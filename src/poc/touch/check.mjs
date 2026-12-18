@@ -57,6 +57,36 @@ try {
   await send('touchEnd');
   await expectText('#held', '—');
 
+  // Simulate the browser losing an end before it reaches the controls.
+  const dropEnd = async () => {
+    await page.evaluate(() => window.addEventListener('touchend', e => e.stopImmediatePropagation(),
+      { capture: true, once: true }));
+    await send('touchEnd');
+  };
+  await send('touchStart', { ...left, y: left.y + 60 });
+  await send('touchMove', left);
+  await expectText('#held', 'sprint');
+  await dropEnd();
+  await send('touchStart', right);
+  await send('touchEnd');
+  await expectText('#last', 'attack');
+  await expectText('#held', '—');
+  assert.equal(await read('#move'), '0.00, 0.00');
+  assert.equal(await page.locator('.stick.live').count(), 0);
+
+  // Recycle the lost charge's ID for a new stick before any other event arrives.
+  await send('touchStart', right);
+  await expectText('#held', 'attack');
+  await dropEnd();
+  const reused = { ...left, id: right.id };
+  await send('touchStart', reused);
+  await expectText('#held', '—');
+  await send('touchMove', { ...reused, x: reused.x + 60 });
+  await expectText('#move', '1.00, 0.00');
+  assert.equal(await read('#held'), 'sprint');
+  await send('touchEnd');
+  await expectText('#held', '—');
+
   // Pinch out from near the centre; check the scale during and after, not just on reload.
   await page.evaluate(() => {
     window.touchLog = [];
@@ -119,13 +149,23 @@ try {
   // Hybrid device: a fine primary pointer does not preclude a first real touch.
   await desktop.locator('#game').evaluate(canvas => {
     const first = new Touch({ identifier: 0, target: canvas, clientX: 90, clientY: 320 });
-    canvas.dispatchEvent(new TouchEvent('touchstart', { changedTouches: [first], bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: [first], changedTouches: [first], bubbles: true, cancelable: true }));
   });
   await desktop.locator('.stick.live').waitFor();
   await desktop.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal(await desktop.locator('.stick.live').count(), 0);
+  // A move alone must also repaint if the stick owner disappeared from the live list.
+  await desktop.locator('#game').evaluate(canvas => {
+    const contact = (identifier, clientX) => new Touch({ identifier, target: canvas, clientX, clientY: 320 });
+    const start = [contact(1, 100), contact(2, 900)];
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: start, changedTouches: start }));
+    if (!document.querySelector('.stick.live')) throw new Error('Stick failed to start');
+    const moved = [contact(2, 940)];
+    canvas.dispatchEvent(new TouchEvent('touchmove', { touches: moved, changedTouches: moved }));
+  });
+  assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, zoom guards, rotation reset + reacquisition, context, desktop.');
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, context, desktop.');
 } finally {
   await browser.close();
   await server.close();
