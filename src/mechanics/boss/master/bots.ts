@@ -352,16 +352,18 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     // the readers: skilled and decent (abilities or not)
     const st = m.debug().state;
     const phase = m.debug().phase;
-    // timestamp every current cue from its first frame (an earlier branch's return must not delay its perception)
+    // timestamp every current cue from its first frame, and END every absent cue's episode, here — before any early return
+    // (a higher-priority branch must neither delay a cue's perception nor let the NEXT occurrence inherit an old episode's
+    // timestamp and miss roll). Bolts and tells are keyed per occurrence already.
     {
       if (fireNear()) {
         if (fireEpisode < 0) fireEpisode = n;
         seen(`fire@${fireEpisode}`);
-      }
+      } else fireEpisode = -1;
       if (open()) {
         if (openEpisode < 0) openEpisode = n;
         seen(`open@${openEpisode}`);
-      }
+      } else openEpisode = -1;
       for (const pr of w.sim.projectiles as ProjectileLike[]) {
         const v = pr.view();
         if (v.kind === 'fireBolt' && v.owner === 'enemy') seen(`bolt@${v.id}`);
