@@ -199,6 +199,7 @@ export interface River {
 /** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
+  | 'campfire' // a camp fire (flames + ink-brush smoke trail); not collidable; `scale` ≈ fire size
   | 'maple' // autumn maple (orange / red, falling leaves); same nominal size + trunk-collision rule as pine / blossom
   | 'bamboo'
   | 'grass'
@@ -238,6 +239,9 @@ export interface EnemySpawn {
   fortId?: number;
   /** For ninjas: their class (default 'blade'). */
   class?: NinjaClass;
+  /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
+   *  alerted. Absent = stand / patrol as usual. */
+  rest?: 'sit';
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -304,6 +308,8 @@ export type AnimState =
   | 'fall'
   | 'land'
   | 'crouch'
+  | 'sit' // resting on the ground (enemies around a camp fire); 'standUp' plays on alert
+  | 'standUp'
   | 'sneak'
   | 'slide'
   // parkour
