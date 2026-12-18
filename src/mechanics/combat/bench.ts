@@ -880,9 +880,18 @@ export const withAbilities =
   (rng) => {
     const bot = inner(rng);
     let lastFire = -Infinity;
+    // one Phase press per occasion: a step the motor refused (no teleport event) is not re-pressed until the bot has
+    // moved 1 m from where it was refused
+    let pressedPhaseAt: { x: number; z: number } | null = null;
+    let refusedAt: { x: number; z: number } | null = null;
     return (s) => {
       const i = bot(s);
       const near = nearest(s);
+      if (pressedPhaseAt) {
+        if (!s.events.some((e) => e.type === 'teleport')) refusedAt = pressedPhaseAt;
+        pressedPhaseAt = null;
+      }
+      if (refusedAt && Math.hypot(s.me.pos.x - refusedAt.x, s.me.pos.z - refusedAt.z) >= 1) refusedAt = null;
       if (!near) return i;
       const close = s.enemies.filter((e) => s.dist(e) < 4).length;
       if (close >= 2 && abReady(s, 'berserk')) press(i, 'ability1');
@@ -892,8 +901,9 @@ export const withAbilities =
         lastFire = s.t;
         return j;
       }
-      if (d > 8 && abReady(s, 'phase')) {
+      if (d > 8 && abReady(s, 'phase') && !refusedAt) {
         const j = s.aim(s.chest(near), ['forward'], ['ability3']);
+        pressedPhaseAt = { x: s.me.pos.x, z: s.me.pos.z };
         return j;
       }
       return i;

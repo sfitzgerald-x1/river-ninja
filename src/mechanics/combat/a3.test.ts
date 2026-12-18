@@ -46,10 +46,17 @@ const view = (w: Arena, yaw: number, down: string[] = [], pressed: string[] = []
 type Hooks = { afterMotor: (ctx: unknown, self: unknown, motor: MotorView) => void; tickClocks: (ctx: unknown) => void };
 const hooks = (w: Arena) => w.kit.combat as unknown as Hooks;
 /** Play the Player's afterMotor call with the motor's answer: `moved` m along +Z, `result` (main's motor does neither). */
-const commit = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: number) => {
+const commit = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: number, sameStep = true) => {
   const m = w.m as MotorView;
-  const fake = { ...m, pos: { ...m.pos, z: m.pos.z + moved }, snapResult: result } as MotorView;
-  hooks(w).afterMotor(w.sim.context(emptyInput(), FIXED_DT), w.p, fake);
+  // (the real view with the answer overridden: its methods — center() — still work)
+  const fake = Object.create(m) as MotorView;
+  Object.defineProperty(fake, 'pos', { value: { ...m.pos, z: m.pos.z + moved } });
+  Object.defineProperty(fake, 'snapResult', { value: result });
+  // (the Player calls the hook inside the step: the context of THAT step — the attempt's own time stamp)
+  const pend = (w.kit.combat as unknown as { phasePending: { time: number } | null }).phasePending;
+  const ctx = w.sim.context(emptyInput(), FIXED_DT);
+  if (pend) ctx.time = sameStep ? pend.time : pend.time + FIXED_DT;
+  hooks(w).afterMotor(ctx, w.p, fake);
 };
 /** A Phase step pressed this step, with the motor's answer played through the hook in the same step. */
 const stepWith = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: number) => {
@@ -202,5 +209,63 @@ describe('A3 · 4: the clocks', () => {
     expect(s.directives.at(-1)!.phased).toBe(true);
     s.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 1);
     expect(views(s)[2].charges).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------- A4
+describe('A4: one Fire picker for the mark and the press; truthful cues after a commit; a pending step commits only in its own step', () => {
+  useDepth(ALL_ON);
+  const noAmmo = (w: Arena) => {
+    (w.kit.combat as unknown as { ammo: number }).ammo = 0;
+  };
+  const who = (w: Arena, p: Vec3 | null) => (p ? (w.ds.find((d) => Math.hypot(chestOf(d).x - p.x, chestOf(d).z - p.z) < 1e-6)?.id ?? null) : null);
+  it('the marked enemy is the one the bolt hits: two targets, the camera turning from −8.6° to +2.3° (the STICKY pick for both)', () => {
+    const D = Math.PI / 180;
+    const w = arena([dummy(50, AT(-21.7, 10), { hp: 999 }), dummy(51, AT(-18.3, 10), { hp: 999 })]);
+    noAmmo(w);
+    const n = 12;
+    for (let k = 0; k <= n; k++) w.step(view(w, (-8.6 + (10.9 * k) / n) * D));
+    const marked = who(w, throwTarget(w));
+    expect(marked).not.toBeNull();
+    w.step(view(w, 2.3 * D, [], [R]));
+    w.step(view(w, 2.3 * D), 50);
+    const direct = w.events('hit').filter((e) => e.kind === 'fire' && !(e as { splash?: boolean }).splash);
+    const first = w.events('hit').find((e) => e.kind === 'fire')!;
+    expect(first.targetId).toBe(marked);
+    void direct;
+  });
+  it("the preview uses the bolt's own cover-aware contact: a body at 7 m behind 6 cm of cover is not the mark; the lock at 11 m is", () => {
+    const w = arena([dummy(50, AT(-20, 11), { hp: 999 }), dummy(51, AT(-19.25, 7), { hp: 999 })]);
+    // cover just beside the bolt's line, hiding the 7 m body's near edge
+    w.sim.physics.addSolid(wall(920, -19.62, 0, 6, -19.56, 3, 8));
+    noAmmo(w);
+    w.step(view(w, 0, [], ['lock' as never]));
+    w.step(view(w, 0));
+    expect(w.events('lockOn').at(-1)?.targetId).toBe(50);
+    expect(who(w, throwTarget(w))).toBe(50);
+  });
+  it('after a committed Phase step the cues and the mark are refreshed in the same step (two steps: 1 → 0.5 → 0, no Phase cue)', () => {
+    if (realHook()) return; // (the Player drives the hook: the reviewer's probes cover it)
+    const w = arena();
+    stepWith(w, 'applied', 6);
+    w.step(emptyInput(), 3);
+    stepWith(w, 'applied', 6);
+    expect(views(w)[2].charges).toBe(0);
+    expect(cues(w)).not.toContain('phase');
+  });
+  it('a pending step commits ONLY from the afterMotor of its own step; every interrupt drops it (parkour, dodge too)', () => {
+    if (realHook()) return;
+    const late = arena();
+    late.step(late.input(['forward'], [F]));
+    commit(late, 'applied', 6, false); // an 'applied' from ANOTHER step must not commit this attempt
+    expect(views(late)[2].charges).toBe(1);
+    expect(ev(late, 'teleport')).toHaveLength(0);
+    for (const reason of ['parkour', 'dodge'] as const) {
+      const w = arena();
+      w.step(w.input(['forward'], [F]));
+      w.kit.combat.interrupt(reason);
+      commit(w, 'applied', 6);
+      expect(views(w)[2].charges, reason).toBe(1);
+    }
   });
 });

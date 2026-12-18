@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, closestPointOnBox, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -410,7 +410,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean } | null = null;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
   private phaseDir: { x: number; z: number } | null = null;
-  private phasePending: { from: Vec3; dir: Vec3; gapOk: boolean } | null = null;
+  private phasePending: { from: Vec3; dir: Vec3; gapOk: boolean; time: number } | null = null;
   /** A3: the directive this step's update returned (afterMotor adds what a committed Phase step grants THIS step). */
   private lastDirective: MotorDirective | null = null;
   /** A2: the Phase step's i-frames run until this combat-clock time (EXACTLY ABILITY.phase.iframes from the press). */
@@ -422,7 +422,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** A2: the attack that ended an invisibility strikes "from the shadows" (× strikeDamageMul, heavy) — bound to THAT
    *  accepted attack: a sword action, a throw or a cast (never an assassination); used once, on its first strike. */
   private shadow: { action?: CombatAction; throw?: object; cast?: object; at?: number } | null = null;
-  /** A2 Fire: the target picked for an ability shot when no shuriken is in hand (the HUD's mark). */
+  /** A4 Fire: the STICKY pick shared by the mark and the press (the marked enemy is the one that gets hit). */
   private readonly fireAim = new AutoAim();
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
@@ -529,7 +529,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.phaseDir = null;
     // (v4.4 seam) a Phase attempt pending this step is dropped when the step's update is interrupted: a hit or death
     // inside it — the Player discards the directive's phaseStep and the motor answers 'blocked' — commits nothing
-    if (reason === 'hurt' || reason === 'dead' || reason === 'respawn') this.phasePending = null;
+    this.phasePending = null;
     // the still Phase ends on damage, a hazard return, death (moving, dodging and parkour do not end it)
     if ((reason === 'hurt' || reason === 'hazard' || reason === 'dead' || reason === 'respawn') && this.ab.stillLeft > 0) this.ab.endStill();
     if (reason === 'dead' || reason === 'respawn') {
@@ -537,9 +537,9 @@ export class PlayerCombat implements PlayerCombatModule {
       this.ab.berserkLeft = 0;
       this.stepIframesUntil = -Infinity;
       this.dodgeBlockUntil = -Infinity;
-      this.phasePending = null;
       this.lockUntil = -Infinity;
       this.autoAim.clear(); // (S2) no sticky pick survives death
+      this.fireAim.clear();
       this.throwPossible = false;
       this.lockOccludedT = 0;
       this.launchY = NaN;
@@ -878,9 +878,9 @@ export class PlayerCombat implements PlayerCombatModule {
     // FIRST body along the bolt's own path (its speed and radius), cover first → no mark
     const fireNow = !a && !this.casting && this.ab.fireReady() && canThrowIn(motor.mode) && !busy;
     if (!(throwReady && this.throwPossible) && fireNow && DEPTH.throwAuto) {
-      const ft = this.fireTargetAt(ctx, self, motor.center(), ctx.input, true);
-      intended = ft ? this.firstBodyOnThrow(ctx, self, motor, ft, true) : null;
-    } else if (throwReady && this.throwPossible) this.fireAim.clear();
+      const ft = this.fireTargetAt(ctx, self, motor.center(), ctx.input);
+      intended = this.firstBodyOnThrow(ctx, self, motor, ft, true);
+    }
     this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
@@ -1452,7 +1452,7 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** The first living hostile body a throw at `aimed` would meet (straight, at COMBAT.shurikenRadius), or null when
    *  cover comes first. */
-  private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor, bolt = false): Actor | null {
+  private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor | null, bolt = false): Actor | null {
     // the projectile's own flight (straight for flatTime, then gravity) over its whole life, step by step, against every
     // hostile body moving at its current velocity (approaching, strafing or retreating); cover first → no mark.
     // (`bolt`: the Fire bolt — its own speed, radius and range, no gravity)
@@ -1473,12 +1473,18 @@ export class PlayerCombat implements PlayerCombatModule {
       if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vel.y -= COMBAT.shurikenGravity * dt;
       const q = { x: p.x + vel.x * dt, y: p.y + vel.y * dt, z: p.z + vel.z * dt };
       const d = { x: q.x - p.x, y: q.y - p.y, z: q.z - p.z };
+      const wall = bolt ? ctx.physics.raycast(p, q) : null;
       let best: Actor | null = null;
-      let bestT = Infinity;
+      let bestT = wall?.t ?? Infinity;
       for (const b of bodies) {
         const k = t + dt; // the body where it is at the end of this step
         const box = { min: { x: b.box.min.x + b.v.x * k, y: b.box.min.y, z: b.box.min.z + b.v.z * k }, max: { x: b.box.max.x + b.v.x * k, y: b.box.max.y, z: b.box.max.z + b.v.z * k } };
-        const h = segmentBox(p, d, box);
+        let h = segmentBox(p, d, box);
+        if (bolt && h && h.t < bestT) {
+          const real = inflateBox(box, -radius);
+          const entry = { x: p.x + d.x * h.t, y: p.y + d.y * h.t, z: p.z + d.z * h.t };
+          if (!ctx.physics.lineOfSight(entry, closestPointOnBox(real, entry))) h = segmentBox(p, d, real);
+        }
         if (h && h.t < bestT) {
           bestT = h.t;
           best = b.a;
@@ -2334,7 +2340,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (pr.ability2 && idle && this.ab.fireReady() && canThrowIn(motor.mode)) {
       this.ab.spendFire();
       const origin = motor.center();
-      const target = this.fireTargetAt(ctx, self, origin, input, false);
+      const target = this.fireTargetAt(ctx, self, origin, input);
       this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target };
       this.lastAttackAt = this.clock; // an attack: it ends a still Phase
     }
@@ -2356,7 +2362,7 @@ export class PlayerCombat implements PlayerCombatModule {
         const rolling = motor.mode === 'dodge' && motor.modeTime < MOVE.dodgeIFrameEnd + EPS;
         const gapOk = !motor.dodgeInvulnerable && !rolling && this.clock >= this.lastProtectedAt + P.iframeGap + FIXED_DT - EPS;
         this.phaseDir = { x: dir.x, z: dir.z };
-        this.phasePending = { from: { ...motor.pos }, dir, gapOk };
+        this.phasePending = { from: { ...motor.pos }, dir, gapOk, time: ctx.time };
       } else if (this.ab.stillReady()) {
         this.ab.startStill();
         ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'phase', pos: { ...motor.pos }, dir: forwardFromYaw(motor.yaw) });
@@ -2374,8 +2380,8 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   afterMotor(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const p = this.phasePending;
-    if (!p) return;
     this.phasePending = null;
+    if (!p || p.time !== ctx.time) return;
     const moved = Math.hypot(motor.pos.x - p.from.x, motor.pos.z - p.from.z);
     if (motor.snapResult !== 'applied' || moved < ABILITY.phase.minDistance - 1e-6) {
       this.ab.refuseStep();
@@ -2390,6 +2396,10 @@ export class PlayerCombat implements PlayerCombatModule {
       this.lastProtectedAt = this.clock;
       this.dodgeBlockUntil = this.stepIframesUntil + P.iframeGap;
       if (d) d.invulnerable = true;
+    }
+    if (d) {
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input);
+      this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
     ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'phase', pos: p.from, dir: p.dir, to: { ...to } });
@@ -2414,11 +2424,14 @@ export class PlayerCombat implements PlayerCombatModule {
     if (dt > 0) this.ab.tick(dt);
   }
 
-  /** Who an ability shot from `origin` goes to: the live lock in sight, else a fresh auto pick (sticky when `keep`). */
-  private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input'], keep: boolean): Actor | null {
+  /**
+   * Who an ability shot from `origin` goes to: the live lock in sight, else the STICKY auto pick (shared pickThrowTarget
+   * with the previous pick as the sticky candidate). ONE picker for the mark and the press (A4 ruling): whichever reads
+   * it in a step gets the same target (a second read in the same step keeps the first's pick).
+   */
+  private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
     if (lt && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
-    if (!keep) this.fireAim.clear();
     return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view) : null;
   }
 
