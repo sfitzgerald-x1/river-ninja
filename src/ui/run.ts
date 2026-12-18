@@ -71,8 +71,6 @@ export function counter(c: Ctx, w: number, scale: number, time: string, kills: n
 }
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
-/** Deaths, as the run publishes them (`RunView.deaths` / `RunResult.deaths`); read optionally until the contract has them. */
-type WithDeaths = { deaths?: number };
 
 function slot(c: Ctx, index: number, skill: AbilityView) {
   if (!skill.unlocked) {
@@ -165,7 +163,7 @@ export const FALLEN_IN = 1;
 /** Death: a light wash over the fallen body, not a page. The block sits in the
  * upper half so the body (screen centre / lower centre) stays clear, and the
  * title is brushed in left to right as the veil arrives. */
-function fallen(c: Ctx, w: number, h: number, room: number, score: { time: number; kills: number; bosses: number } & WithDeaths, age: number) {
+function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResult, 'time' | 'kills' | 'bosses' | 'deaths'>, age: number) {
   const veil = span(age, 0, 0.9);
   const s = Math.min(1.4, w / 385, room * 0.55 / 170), cy = room * 0.36;
   c.save();
@@ -206,10 +204,10 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: { time: numbe
  * viewport; leave room for the label to wrap on narrow portrait displays.
  * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
 export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity) {
-  const score: (RunResult | RunView) & WithDeaths = run.result ?? run, won = run.state === 'won';
+  const score: RunResult | RunView = run.result ?? run, won = run.state === 'won';
   // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
   // run resume, a death ends the run.
-  const deaths = (score as WithDeaths).deaths ?? (run as WithDeaths).deaths ?? (won ? 0 : undefined);
+  const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age));
   const scale = Math.min(1.55, w / 385, room / 446);

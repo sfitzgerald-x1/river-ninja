@@ -108,7 +108,7 @@ describe('deaths', () => {
   });
   it('adds the count to the fallen screen when the run tracks it', () => {
     const { c, lines } = paper();
-    results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses: 2, rank: null, deaths: 4 } as Parameters<typeof results>[3]);
+    results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses: 2, rank: null, deaths: 4 });
     expect(lines).toContain('9 kills   ·   2/4 bosses defeated   ·   4 deaths');
   });
   it('shows the running count next to the time and kills: faint at 0, dark red once he has fallen', () => {

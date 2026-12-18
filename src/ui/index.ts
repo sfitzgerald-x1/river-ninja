@@ -280,7 +280,7 @@ export class InkHud implements Hud {
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
     c.restore();
-    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, (v.run as { deaths?: number } | undefined)?.deaths);
+    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
