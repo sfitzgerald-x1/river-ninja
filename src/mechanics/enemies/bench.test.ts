@@ -1,6 +1,8 @@
 // Pursuit cost (opt-in: RN_BENCH=1 npx vitest run src/mechanics/enemies/bench.test.ts). The river valley's 27 ninjas
 // alerted on a player in the village; per-step cost WITH pursuit vs WITHOUT (PURSUIT.enabled = false: the v2.1
-// behaviour) measured alternately in the same process, so both see the same machine state. No assertion on wall time.
+// behaviour) measured alternately in the same process, so both see the same machine state. The only wall-time
+// assertion (paired: the median of the per-round p99 ratios ≤ PURSUIT_COST_RATIO + BENCH_TOLERANCE) runs under
+// RN_BENCH only — never in the always-on suite.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -13,7 +15,10 @@ import { navFor, PURSUIT } from './nav';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
-function run(pursuit: boolean, seconds = 30): { p50: number; p99: number; max: number } {
+const PURSUIT_COST_RATIO = 1.3;
+const BENCH_TOLERANCE = 0.1; // shared-machine noise between paired rounds
+
+function run(pursuit: boolean, seconds = 30): { mean: number; p50: number; p95: number; p99: number; max: number } {
   PURSUIT.enabled = pursuit;
   const level = buildRiverValley(1);
   const sim = new Sim(level);
@@ -33,7 +38,7 @@ function run(pursuit: boolean, seconds = 30): { p50: number; p99: number; max: n
   }
   ts.sort((a, b) => a - b);
   const q = (p: number) => ts[Math.min(ts.length - 1, Math.floor(p * ts.length))];
-  return { p50: q(0.5), p99: q(0.99), max: ts[ts.length - 1] };
+  return { mean: ts.reduce((a, b) => a + b, 0) / ts.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: ts[ts.length - 1] };
 }
 
 describe.skipIf(env.RN_BENCH !== '1')('pursuit cost (RN_BENCH=1)', () => {
@@ -57,19 +62,23 @@ describe.skipIf(env.RN_BENCH !== '1')('pursuit cost (RN_BENCH=1)', () => {
     };
     const off: number[] = [];
     const on: number[] = [];
+    const ratios: number[] = [];
     const rows: string[] = [];
     for (let k = 0; k < 3; k++) {
       const a = run(false);
       const b = run(true);
       off.push(a.p99);
       on.push(b.p99);
-      rows.push(`round ${k + 1}: without p50 ${a.p50.toFixed(3)} p99 ${a.p99.toFixed(3)} max ${a.max.toFixed(2)} · with p50 ${b.p50.toFixed(3)} p99 ${b.p99.toFixed(3)} max ${b.max.toFixed(2)} ms`);
+      ratios.push(b.p99 / a.p99);
+      const f = (x: typeof a) => `mean ${x.mean.toFixed(3)} p50 ${x.p50.toFixed(3)} p95 ${x.p95.toFixed(3)} p99 ${x.p99.toFixed(3)} max ${x.max.toFixed(2)}`;
+      rows.push(`round ${k + 1}: without ${f(a)} · with ${f(b)} ms · p99 ratio ${(b.p99 / a.p99).toFixed(2)}`);
     }
     PURSUIT.enabled = true;
     proto.route = orig;
     rows.push(`routes: ${rN} queries, ${(rT / Math.max(1, rN)).toFixed(2)} ms mean, ${rMax.toFixed(1)} ms max (3 rounds)`);
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[1];
-    console.log(`[bench] nav: ${g.links.length} links, build ${build.toFixed(0)} ms (graph ${g.buildMs.toFixed(0)} ms)\n[bench] ${rows.join('\n[bench] ')}\n[bench] p99 median: without ${med(off).toFixed(3)} · with ${med(on).toFixed(3)} ms · ratio ${(med(on) / med(off)).toFixed(2)}`);
+    console.log(`[bench] nav: ${g.links.length} links, build ${build.toFixed(0)} ms (graph ${g.buildMs.toFixed(0)} ms)\n[bench] ${rows.join('\n[bench] ')}\n[bench] p99 median: without ${med(off).toFixed(3)} · with ${med(on).toFixed(3)} ms · ratio ${(med(on) / med(off)).toFixed(2)} · median paired ratio ${med(ratios).toFixed(2)}`);
     expect(on.length).toBe(3);
+    expect(med(ratios)).toBeLessThanOrEqual(PURSUIT_COST_RATIO + BENCH_TOLERANCE);
   }, 600_000);
 });

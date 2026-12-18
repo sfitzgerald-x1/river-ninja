@@ -11,9 +11,9 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { passesThroughBodies } from '../shared/separation';
 import { NINJA } from '../shared/tuning';
 import { NinjaActor, squadFor } from './index';
-import { GROUND, navFor, PURSUIT, surfaceAt } from './nav';
+import { GROUND, kickSweep, navFor, prepareNav, PURSUIT, surfaceAt } from './nav';
 import { hazardAt } from './steer';
-import { at, flatLevel, setup, setupReal, solid, spawn } from './testkit';
+import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 const HAZ: ZoneKind[] = ['deepWater', 'killVolume'];
 const LOG = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.PURSUIT_LOG === '1';
@@ -265,7 +265,8 @@ describe('5 — fairness', () => {
       for (const n of w.ninjas) {
         if (!n.alive()) continue;
         const d = n.debug();
-        if (d.footing > PURSUIT.footing - 1 / 60 - 1e-9 && !arrived.has(n.id)) arrived.set(n.id, t);
+        // arrival measured PHYSICALLY (grounded on the roof), never from the footing timer under test
+        if (!arrived.has(n.id) && n.view().grounded && surfaceAt(w.sim.physics, n.pos) === roof && Math.abs(n.pos.y - w.player.pos.y) < 0.4) arrived.set(n.id, t);
         const a = arrived.get(n.id);
         if (a !== undefined && t - a < PURSUIT.footing - 1e-6) expect(d.action === 'windup' || d.action === 'throwWindup').toBe(false);
         if (n.view().telegraph && surfaceAt(w.sim.physics, n.pos) === roof) {
@@ -421,5 +422,244 @@ describe('9 — with the real player (createPlayer + createCombatKit)', () => {
     const r = chase(w, 16);
     expect(r.first, JSON.stringify(r.arrivals)).toBeGreaterThan(0);
     expect(r.second).toBeGreaterThan(0);
+  });
+});
+
+// --------------------------------------------------------------------------------------------- review fixes (c82ad7c)
+const LOGR = LOG;
+/** Physical first grounded occupancy of the player's surface per ninja, and every slash wind-up start on it (B15). */
+function graceRun(w: W, seconds: number) {
+  w.run(0.05);
+  for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+  const phys = w.sim.physics;
+  const target = surfaceAt(phys, w.player.pos);
+  const onAtAlert = new Set(w.ninjas.filter((n) => surfaceAt(phys, n.pos) === target && Math.abs(n.pos.y - w.player.pos.y) < 0.4).map((n) => n.id));
+  const occ = new Map<number, number>();
+  let first = Infinity;
+  const wasWind = new Map<number, boolean>();
+  const tells: { id: number; t: number; own: number; sq: number }[] = [];
+  w.run(seconds, emptyInput(), () => {
+    w.player.health.invuln = 5;
+    assertSafe(w);
+    const t = w.sim.time;
+    for (const n of w.ninjas) {
+      if (!n.alive()) continue;
+      const on = n.view().grounded && surfaceAt(phys, n.pos) === target && Math.abs(n.pos.y - w.player.pos.y) < 0.4;
+      if (on && !onAtAlert.has(n.id) && !occ.has(n.id)) {
+        occ.set(n.id, t);
+        first = Math.min(first, t);
+      }
+      const wind = n.debug().action === 'windup';
+      if (wind && !wasWind.get(n.id) && on && !onAtAlert.has(n.id)) tells.push({ id: n.id, t, own: t - (occ.get(n.id) ?? t), sq: t - first });
+      wasWind.set(n.id, wind);
+    }
+  });
+  return { occ, first, tells, onAtAlert };
+}
+const expectGrace = (r: ReturnType<typeof graceRun>) => {
+  for (const tl of r.tells) {
+    expect(tl.own, JSON.stringify(tl)).toBeGreaterThanOrEqual(PURSUIT.footing - 1e-6);
+    expect(tl.sq, JSON.stringify(tl)).toBeGreaterThanOrEqual(PURSUIT.surfaceDelay - 1e-6);
+  }
+};
+
+describe('review B14–B17 / S50–S53', () => {
+  it('B14: a blocked pair (deep water between it and the wall) never holds a climb token; a clear-side mate lands ≤ 6 s', () => {
+    const level = flatLevel([solid(box3(-40, 0, 5, 40, 3, 15))], [zone('deepWater', box3(-40, -1, 1.5, 40, 1, 2))]);
+    const pos = [at(-1, 0, 0), at(1, 0, 0), at(5, 0, 3), at(-5, 0, 3)];
+    const w = setup(pos.map((p, i) => spawn(970 + i, p, 0, { groupId: 50 })), at(0, 3, 5.38), level);
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const sq = squadFor(w.sim.physics, 50);
+    const run = new Map<number, number>();
+    const maxHeld = new Map<number, number>();
+    let landed = -1;
+    const t0 = w.sim.time;
+    w.run(20, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      assertSafe(w);
+      for (const n of w.ninjas) {
+        const held = sq.climbers.has(n.id);
+        run.set(n.id, held ? (run.get(n.id) ?? 0) + 1 : 0);
+        maxHeld.set(n.id, Math.max(maxHeld.get(n.id) ?? 0, run.get(n.id)!));
+        if (landed < 0 && (n.id === 972 || n.id === 973) && n.view().grounded && n.pos.y > 2.9) landed = w.sim.time - t0;
+      }
+    });
+    if (LOGR) console.log(`[B14] clear-side first landing ${landed.toFixed(2)} s; max consecutive token frames ${JSON.stringify([...maxHeld])}`);
+    expect(landed).toBeGreaterThan(0);
+    expect(landed).toBeLessThanOrEqual(6);
+    expect(maxHeld.get(970)).toBe(0);
+    expect(maxHeld.get(971)).toBe(0);
+    // a clear-side holder holds it only through its manoeuvre (hop + hang + mantle ≈ 1.15 s), not across replans
+    expect(Math.max(maxHeld.get(972)!, maxHeld.get(973)!)).toBeLessThanOrEqual(Math.ceil((PURSUIT.hopTime + PURSUIT.hangTime + 0.5 + PURSUIT.holdMax + 0.5) * 60));
+  });
+
+  // B15 — arrival grace on every way onto the player's surface (steps, walks, hops, climbs)
+  const graceCases: [string, () => W][] = [
+    ['Heron gatehouse roof from the wall-walk W', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(110 + i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), valleyLevel())],
+    ['Heron gatehouse roof from the wall-walk E', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(134 - i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), valleyLevel())],
+    ['Heron gatehouse roof from the ground S', () => setup(squad4(at(122, 0, 80), 51), at(122, 28.5, 88.75), valleyLevel())],
+    ['terrace 86 from terrace 85', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(-80 + i * 1.5, 5.5, -127), 0, { groupId: 51 })), at(-78, 8, -103), valleyLevel())],
+    ['village roof from the street', () => setup(squad4(at(-58, 0, -243), 51), at(-70, 4.5, -243), valleyLevel())],
+  ];
+  for (const [name, mk] of graceCases)
+    it(`B15: ${name} — no slash telegraph on the surface before 0.6 s after the ninja's own (physical) arrival and 0.8 s after the first`, () => {
+      const r = graceRun(mk(), 14);
+      if (LOGR) console.log(`[B15] ${name}: arrivals ${JSON.stringify([...r.occ].map(([id, t]) => [id, +t.toFixed(2)]))}, tells ${JSON.stringify(r.tells.map((x) => [x.id, Math.round(x.own * 60), Math.round(x.sq * 60)]))}`);
+      expect(r.occ.size).toBeGreaterThan(0);
+      expectGrace(r);
+    });
+  it('B15: a ninja already on the player\'s surface when the alert begins keeps ordinary ground behaviour (it may attack at once)', () => {
+    const w = setup([spawn(990, at(0, 4.1, -1.5), 0, { groupId: 52 })], at(0, 4.1, 0), flatLevel(house()));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let wind = -1;
+    w.run(3, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (wind < 0 && n.debug().action === 'windup') wind = w.sim.time;
+    });
+    expect(wind).toBeGreaterThan(0);
+    expect(n.debug().footing).toBe(0);
+  });
+
+  const kickHazard = (kind: ZoneKind) => {
+    const level = flatLevel([solid(box3(-5, 0, 0, 5, 5.5, 6)), solid(box3(-5, 0, -9, 5, 6, -3))], [zone(kind, box3(-5, 1.85, -1.12, 5, 2.42, -0.98))]);
+    const w = setup([spawn(990, at(0, 0, -2), 0, { groupId: 53 })], at(0, 5.5, 2.5), level);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let inside = 0;
+    let kicks = 0;
+    w.run(10, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (w.sim.physics.inZone(n.bounds(), kind)) inside++;
+      if (n.debug().action === 'kick') kicks++;
+    });
+    const ks = navFor(w.sim.physics).links.filter((l) => l.kind === 'kickUp');
+    // every kept kick-up, swept densely along its executed arcs (kickPose), stays out of the zone
+    const clearOfZone = ks.every((l) => kickSweep(w.sim.physics, l.start, l.kicks!, null) === null);
+    return { inside, kicks, links: ks.length, clearOfZone };
+  };
+  it('B16: a kill volume across the kick arc: every kick-up the graph keeps sweeps clear of it; 0 frames in the zone', () => {
+    const r = kickHazard('killVolume');
+    if (LOGR) console.log(`[B16] killVolume: ${r.links} kick-up links kept (each swept clear), ${r.kicks} kick frames, ${r.inside} frames inside`);
+    expect(r.clearOfZone).toBe(true);
+    expect(r.inside).toBe(0);
+  });
+  it('B16: the same with deep water — 0 frames in the zone', () => {
+    const r = kickHazard('deepWater');
+    if (LOGR) console.log(`[B16] deepWater: ${r.links} kick-up links kept (each swept clear), ${r.kicks} kick frames, ${r.inside} frames inside`);
+    expect(r.clearOfZone).toBe(true);
+    expect(r.inside).toBe(0);
+  });
+  it('B16: without the zone the same alley is kicked (the dense sweep does not reject a clear arc)', () => {
+    const level = flatLevel([solid(box3(-5, 0, 0, 5, 5.5, 6)), solid(box3(-5, 0, -9, 5, 6, -3))]);
+    const w = setup([spawn(990, at(0, 0, -2), 0, { groupId: 53 })], at(0, 5.5, 2.5), level);
+    expect(navFor(w.sim.physics).links.filter((l) => l.kind === 'kickUp').length).toBeGreaterThan(0);
+  });
+
+  it('B17: a concealed player moving sideways does not change the route the pursuer plans (same last-known position)', () => {
+    const trace = (px: number) => {
+      const w = setup([spawn(990, at(0, 0, -5), 0, { groupId: 54 })], at(px, 4.1, -2.4), flatLevel(house()));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), at(0, 4.1, -2.4), 'group');
+      const ids: number[] = [];
+      for (let i = 0; i < 240; i++) {
+        w.player.health.invuln = 5;
+        w.step();
+        const d = n.debug();
+        expect(d.seen).toBe(false);
+        if (['climbJump', 'hop', 'hang', 'mantle', 'climb'].includes(d.action)) break;
+        const r = n['route'] as { id: number }[] | null;
+        ids.push(r && r.length ? r[0].id : -1);
+      }
+      return ids;
+    };
+    const a = trace(0);
+    const b = trace(1.627);
+    const len = Math.min(a.length, b.length);
+    expect(len).toBeGreaterThan(10);
+    expect(b.slice(0, len)).toEqual(a.slice(0, len));
+  });
+
+  it('S50: prepareNav builds the graph once (idempotent) and pursuit uses it', () => {
+    const phys = new PhysicsWorld(flatLevel(house()));
+    prepareNav(phys);
+    const g = navFor(phys);
+    prepareNav(phys);
+    expect(navFor(phys)).toBe(g);
+    expect(g.links.length).toBeGreaterThan(0);
+  });
+
+  it('S51: a gate closed at build time is not baked in — its face has ledge links once it opens; while closed none is used', () => {
+    const wall = solid(box3(-4, 0, 0, 4, 3, 4), 'plaster');
+    const gate = { ...solid(box3(-4, 0, -1.3, 4, 3.5, -0.05), 'wood'), tag: 'gate' };
+    const lvl = flatLevel([wall]);
+    const fresh = navFor(new PhysicsWorld(flatLevel([wall]))).links.filter((l) => l.to === wall.id && l.normal.z === -1).length;
+    const w = setup([spawn(990, at(0, 0, -6), 0, { groupId: 55 })], at(0, 3, 2), lvl);
+    w.sim.physics.setDynamicSolids([gate]);
+    const nav = navFor(w.sim.physics);
+    const southFace = nav.links.filter((l) => l.to === wall.id && l.normal.z === -1).length;
+    expect(fresh).toBeGreaterThan(0);
+    expect(southFace).toBe(fresh);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let southCommit = false;
+    w.run(6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      const l = n['link'] as { normal: Vec3; to: number } | null;
+      if (l && l.normal.z === -1 && ['climbJump', 'hang', 'mantle'].includes(n.debug().action)) southCommit = true;
+    });
+    expect(southCommit).toBe(false);
+  });
+
+  // S53 — vines
+  const strandTower = (h: number): Solid[] => [
+    solid(box3(-2.85, 0, -3, 3, h, 3), 'plaster'),
+    solid(box3(-3, 0, -3, -2.85, h, -0.2), 'plaster'),
+    solid(box3(-3, 0, 0.2, -2.85, h, 3), 'plaster'),
+    { ...solid(box3(-3, 0, -0.2, -2.85, h, 0.2), 'vine'), tag: 'vine', climbable: true },
+  ];
+  it('S53: a one-strand 10 m tower is reached up its vine (first arrival ≤ 9 s); the strand is never a standing surface', () => {
+    const tower = strandTower(10);
+    const w = setup(squad4(at(-10, 0, 0), 56), at(0.5, 10, 0), flatLevel(tower));
+    const nav = navFor(w.sim.physics);
+    expect(nav.surfaces.has(tower[3].id)).toBe(false);
+    expect(nav.links.some((l) => l.kind === 'climb' && l.plan?.solidId === tower[3].id && l.to === tower[0].id)).toBe(true);
+    const r = chase(w, 12);
+    if (LOGR) console.log(`[S53] one-strand tower: first ${r.first.toFixed(2)} s, second ${r.second.toFixed(2)} s`);
+    expect(r.first).toBeGreaterThan(0);
+    expect(r.first).toBeLessThanOrEqual(9);
+  });
+  it('S53: a plain 10 m tower with no climbable face is not reached — no token, the squad throws', () => {
+    const w = setup(squad4(at(-14, 0, 0), 57), at(-2.3, 10, 0), flatLevel([solid(box3(-3, 0, -3, 3, 10, 3), 'plaster')]));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const sq = squadFor(w.sim.physics, 57);
+    w.run(10, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      expect(sq.climbers.size).toBe(0);
+    });
+    expect(w.events('throw', (p) => w.ninjas.some((n) => n.id === p.ownerId)).length).toBeGreaterThan(0);
+  });
+  it('S53: a plain tower reached via an adjacent scalable wall (climb the wall, step across)', () => {
+    const level = flatLevel([solid(box3(0, 0, -3, 6, 10, 3), 'plaster'), { ...solid(box3(-1.5, 0, -3, 0, 10, 3), 'rock'), climbable: true }]);
+    const w = setup(squad4(at(-9, 0, 0), 58), at(3, 10, 0), level);
+    const r = chase(w, 14);
+    expect(r.first).toBeGreaterThan(0);
+  });
+  it('S53: the valley\'s vine-only tower roofs (Heron SW / SE towers) are reached', () => {
+    for (const [roofAt, c] of [
+      [at(98, 32.4, 88), at(98, 0, 78)],
+      [at(146, 32.4, 88), at(146, 0, 78)],
+    ] as [Vec3, Vec3][]) {
+      const w = setup(squad4(c, 59), roofAt, valleyLevel());
+      const r = chase(w, 16);
+      if (LOGR) console.log(`[S53] valley tower roof at ${JSON.stringify(roofAt)}: first ${r.first.toFixed(2)} s, second ${r.second.toFixed(2)} s`);
+      expect(r.first).toBeGreaterThan(0);
+    }
   });
 });

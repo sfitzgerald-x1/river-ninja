@@ -26,7 +26,7 @@ import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { buildRiverValley } from '../../world';
 import { createStage } from '../../core/three';
-import { createNinja, isNinja, NinjaActor, squadsOf } from '../../mechanics/enemies';
+import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { parseSpot, renderableViews } from './views';
 
@@ -59,6 +59,7 @@ const VALLEY_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Village street (squad ahead: ?alert=60)', pos: { x: -54, y: 1, z: -243 }, yaw: -Math.PI / 2 },
   { name: 'Village house roof (they follow you up: hop, eave grab, mantle)', pos: { x: -69, y: 4.5, z: -243 }, yaw: Math.PI / 2 },
   { name: 'Heron Gate wall-walk (8 m, climbable)', pos: { x: 108, y: 28, z: 88.75 }, yaw: Math.PI },
+  { name: 'Heron SW tower roof (one vine strand up its south face: they climb it; ?alert=12)', pos: { x: 98, y: 32.4, z: 88 }, yaw: Math.PI },
 ];
 const RANGE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Start (squad of 4 ahead)', pos: { x: 0, y: 0, z: 0 }, yaw: -0.6 },
@@ -74,6 +75,7 @@ const RANGE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
 const SPOTS = valley ? VALLEY_SPOTS : RANGE_SPOTS;
 
 const sim = new Sim(level);
+prepareNav(sim.physics); // the pursuit nav graph is built at load, not in the first chase (S50)
 const kit = createCombatKit(); // one per Sim: player combat + the shuriken factory share the live-shuriken registry
 const startSpot = SPOTS[parseSpot(params.get('spot'), SPOTS.length)];
 const player = createPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat: kit.combat });
@@ -365,7 +367,7 @@ pocOverlay('Enemy Ninjas & Stealth', [
   'Left click or F: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · R or right click: shuriken',
   'E: assassinate when prompted (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
   valley
-    ? 'G ghost (enemies ignore you) · T teleport: village street → house roof → Heron Gate wall-walk · B ink / greybox characters · ?level=valley (drop it for the test range)'
+    ? 'G ghost (enemies ignore you) · T teleport: village street → house roof → Heron Gate wall-walk → vine tower roof · B ink / greybox characters · ?level=valley (drop it for the test range)'
     : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=valley: the river valley',
   'F1 debug: vision cones tinted by the detection meter, your noise ring, awareness / role labels, ring slots, token lines (red = melee, orange = thrower, blue = pursuer), last-known (red X) and noise (yellow X) markers, pursuit routes (link kinds: hop / ledge / climb / kickUp / drop)',
   'Ninjas: patrol → ? suspicious (meter ≥ 35 %, noise, or a squad-mate’s body) → ! alert (shouts after 0.5 s: kill the spotter first) → searching → back to post',

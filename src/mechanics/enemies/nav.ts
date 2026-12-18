@@ -3,16 +3,23 @@
 //   walk  — an adjacent top within a step (≤ MOVE.stepHeight)
 //   hop   — jump onto a top ≤ the hop apex − 0.15 m (kinematic arc, swept)
 //   ledge — hop, hang from a top edge (≤ apex + body + MOVE.ledgeReachUp above the feet), mantle (house roofs, walls)
-//   climb — a `climbable` face of any height: hop onto it, climb, mantle (v2)
+//   climb — a `climbable` face of any height: hop onto it, climb, mantle (v2); a climbable STRAND narrower than a body
+//           (a vine, ≥ PURSUIT.strandMin wide) leads to the full-size top behind / above it (S53)
+//   kickUp — wall kicks up an alley between two facing plain walls, then the ledge grab + mantle
 //   drop  — step off an edge onto a surface ≤ PURSUIT.maxDrop below, never into a hazard or water
-// Built once per PhysicsWorld from its solids + terrain (no authored data), cached, deterministic. Trunks ('trunk')
-// are never surfaces. Every link's body volumes are validated at build time against solids and hazards; the ninja
-// re-validates them (and living bodies) before and during the manoeuvre. Routes: Dijkstra over link ends.
+// Built once per PhysicsWorld (prepareNav at level load, else lazily on the first query) from its STATIC solids +
+// terrain (no authored data; dynamic solids — a closed gate — are checked at query and commit time, S51), cached,
+// deterministic. Trunks ('trunk') are never surfaces. Every link's body volumes are validated at build time against
+// solids and hazards (the hop and kick arcs densely, with the same pose functions the ninja executes); the ninja
+// re-validates them (and living bodies) before and during the manoeuvre.
+// Routes: A* over link arrivals with a bounded amount of work per query (PURSUIT.maxExpansions expanded and
+// PURSUIT.routeWork relaxed links): a query that runs out returns no route (the squad throws and retries after
+// PURSUIT.noRouteRetry) — an approximation that trades completeness on huge searches for a bounded frame cost.
 import { BODY_SIZE } from '../../core/contract';
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ, yawOf } from '../../core/math';
-import type { PhysicsWorld } from '../../core/physics';
+import { PhysicsWorld } from '../../core/physics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
 import { hazardAt, JUMP_CLEARANCE, STEER } from './steer';
@@ -61,6 +68,10 @@ export const PURSUIT = {
   kickTop: 6.5, // m: highest top edge above the alley floor
   kickGain: 1.7, // m of height gained per kick (at most)
   kickTime: 0.32, // s per kick (wall to wall)
+  kickArc: 0.3, // m the kick arc bulges above the straight rise
+  sweepStep: 0.05, // m between conservative body samples along a hop / kick arc (build, commit and execution)
+  strandMin: 0.3, // m: a climbable strand at least this wide leads up its face to the top behind it (vines, S53)
+  groundCell: 16, // m: ground links are indexed in cells this size (a query gathers only cells near pursuer / target)
   shoutGap: 10, // s: the first pursuit commit after this long shouts (a chase's first commit)
   kickMargin: 0.1, // m: a dodging player's body this close to a hanging / mantling ninja kicks it off
   kickReachDown: 0.4, // m: …including a hanging ninja's dangling legs below its body box
@@ -125,6 +136,8 @@ const unionBox = (a: Box3, b: Box3): Box3 => ({
   max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
 });
 const hazardBox = (phys: PhysicsWorld, b: Box3): boolean => HAZARDS.some((k) => phys.inZone(b, k));
+/** Does the swept hull of two body boxes touch a hazard zone (deep water, kill volume)? (runtime step checks, B16) */
+export const sweptHazard = (phys: PhysicsWorld, a: Box3, b: Box3): boolean => hazardBox(phys, unionBox(a, b));
 
 /**
  * Feet pose along a hop from `a` to `b` at progress k (0..1): the body rises first (to the higher end + hopClear at
@@ -141,14 +154,41 @@ export function hopPose(a: Vec3, b: Vec3, k: number): Vec3 {
 
 /** Is the whole hop arc free of solids and hazards (sampled every ≈ 0.1 m of travel)? */
 function hopClear(phys: PhysicsWorld, a: Vec3, b: Vec3): boolean {
-  const n = Math.max(6, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.1));
-  for (let i = 1; i <= n; i++) {
-    const p = hopPose(a, b, i / n);
-    const box = climbBody({ ...p, y: p.y + 0.02 });
-    if (!phys.isFree(box) || hazardBox(phys, box)) return false;
-  }
-  return true;
+  return sweepArc(phys, (k) => hopPose(a, b, k), hopLength(a, b)) === null;
 }
+/** Arc length estimate of a hop (for the sample count). */
+export const hopLength = (a: Vec3, b: Vec3): number => Math.hypot(b.x - a.x, Math.abs(b.y - a.y) + 2 * PURSUIT.hopClear, b.z - a.z);
+
+/**
+ * Feet pose along ONE kick segment from `a` to `b` at progress u (0..1): eased across the alley, rising on a quarter
+ * sine plus a PURSUIT.kickArc bulge. The single pose function of the kick — graph build, commit check and execution.
+ */
+export function kickPose(a: Vec3, b: Vec3, u: number): Vec3 {
+  const e = u * u * (3 - 2 * u);
+  return { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * Math.sin((Math.PI / 2) * u) + Math.sin(Math.PI * u) * PURSUIT.kickArc, z: a.z + (b.z - a.z) * e };
+}
+
+/**
+ * Conservative sweep of a manoeuvre arc `pose(k)`, k 0..1, sampled every ≤ PURSUIT.sweepStep of travel: every sampled
+ * body free of solids, the hull of each consecutive pair free of hazard zones (a thin zone between two samples is
+ * caught), and — when given — of living bodies. Returns the first blocker or null.
+ */
+export function sweepArc(phys: PhysicsWorld, pose: (k: number) => Vec3, length: number, bodies: ((b: Box3) => boolean) | null = null): 'solid' | 'hazard' | 'body' | null {
+  const n = Math.max(8, Math.ceil(length / PURSUIT.sweepStep));
+  let prev = climbBody({ ...pose(0), y: pose(0).y + 0.02 });
+  for (let i = 1; i <= n; i++) {
+    const p = pose(i / n);
+    const b = climbBody({ ...p, y: p.y + 0.02 });
+    if (!phys.isFree(b)) return 'solid';
+    if (hazardBox(phys, unionBox(prev, b))) return 'hazard';
+    if (bodies && bodies(b)) return 'body';
+    prev = b;
+  }
+  return null;
+}
+
+/** Arc length estimate of a kick segment (for the sample count). */
+export const kickLength = (a: Vec3, b: Vec3): number => Math.hypot(b.x - a.x, b.y - a.y + 2 * PURSUIT.kickArc, b.z - a.z);
 
 /** Can a ninja stand with its feet at p (body free, supported within 0.05 m, no hazard / water)? */
 function standable(phys: PhysicsWorld, p: Vec3): boolean {
@@ -171,6 +211,23 @@ function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, 
   };
 }
 
+const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
+
+/**
+ * The whole kick-up from `from` through the wall contacts `seq`, swept densely along the executed arcs (kickPose)
+ * against solids and hazards (and living bodies when given). Shared by the graph build and the commit check (B16).
+ */
+export function kickSweep(phys: PhysicsWorld, from: Vec3, seq: readonly { pos: Vec3 }[], bodies: ((b: Box3) => boolean) | null): 'solid' | 'hazard' | 'body' | null {
+  let prev = from;
+  for (const k of seq) {
+    const a = prev;
+    const r = sweepArc(phys, (u) => kickPose(a, k.pos, u), kickLength(a, k.pos), bodies);
+    if (r) return r;
+    prev = k.pos;
+  }
+  return null;
+}
+
 /** Feet height at which a body hangs from an edge at `top` (hands just over it). */
 export const hangFeetY = (top: number): number => top - H - PURSUIT.hangReach + 0.1;
 
@@ -181,15 +238,47 @@ export class NavGraph {
   readonly surfaces = new Set<number>();
   buildMs = 0;
 
-  constructor(private readonly phys: PhysicsWorld) {
+  /** The STATIC world the graph is built against (the level's solids + terrain; no dynamic solids: S51). */
+  private readonly phys: PhysicsWorld;
+  /** Ground links bucketed by cell (PURSUIT.groundCell): a query gathers only the cells near pursuer and target. */
+  private readonly groundCells = new Map<number, NavLink[]>();
+  /** Route-query work counters (tests / benches). */
+  queries = 0;
+  relaxed = 0;
+
+  constructor(private readonly live: PhysicsWorld) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    for (const s of phys.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
+    // S51: a gate closed at build time must not be baked in — build against the static geometry only
+    this.phys = new PhysicsWorld(live.level);
+    for (const s of live.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
     for (const l of this.links) {
       let arr = this.out.get(l.from);
       if (!arr) this.out.set(l.from, (arr = []));
       arr.push(l);
+      if (l.from === GROUND) {
+        const k = cellKey(Math.floor(l.start.x / PURSUIT.groundCell), Math.floor(l.start.z / PURSUIT.groundCell));
+        let c = this.groundCells.get(k);
+        if (!c) this.groundCells.set(k, (c = []));
+        c.push(l);
+      }
     }
     this.buildMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+  }
+
+  /** Ground links whose start lies within `r` of `p` (from the cell index; deduplicated by the caller's set). */
+  private groundAround(p: Vec3, r: number, into: Set<NavLink>): void {
+    const c = PURSUIT.groundCell;
+    for (let cx = Math.floor((p.x - r) / c); cx <= Math.floor((p.x + r) / c); cx++)
+      for (let cz = Math.floor((p.z - r) / c); cz <= Math.floor((p.z + r) / c); cz++) {
+        const arr = this.groundCells.get(cellKey(cx, cz));
+        if (arr) for (const l of arr) if (distXZ(l.start, p) <= r) into.add(l);
+      }
+  }
+
+  /** Is a link blocked RIGHT NOW by a dynamic solid (a closed gate) at its take-off or landing? (S51) */
+  private liveBlocked(l: NavLink): boolean {
+    if (l.kind === 'walk') return false;
+    return !this.live.isFree(climbBody({ ...l.end, y: l.end.y + 0.02 })) || !this.live.isFree(climbBody({ ...l.start, y: l.start.y + 0.02 }));
   }
 
   /**
@@ -228,19 +317,9 @@ export class NavGraph {
       const w = { x: k.pos.x - k.normal.x * (R + 0.15), z: k.pos.z - k.normal.z * (R + 0.15) };
       if (phys.isFree({ min: { x: w.x - 0.05, y: k.pos.y + 0.6, z: w.z - 0.05 }, max: { x: w.x + 0.05, y: k.pos.y + 1.2, z: w.z + 0.05 } })) return;
     }
-    // every segment swept (body boxes at both ends and the midpoint, a little higher: the arc)
-    let prev = { ...out };
-    for (const k of seq) {
-      const mid = { x: (prev.x + k.pos.x) / 2, y: Math.max(prev.y, k.pos.y) + 0.3, z: (prev.z + k.pos.z) / 2 };
-      for (const q of [mid, k.pos]) {
-        const b = climbBody({ ...q, y: q.y + 0.02 });
-        if (!phys.isFree(b) || hazardBox(phys, b)) return;
-      }
-      if (!phys.isFree(unionBox(climbBody({ ...prev, y: prev.y + 0.02 }), climbBody({ ...k.pos, y: k.pos.y + 0.02 })))) {
-        // the straight hull may graze a wall at the contacts; the three samples above decide
-      }
-      prev = k.pos;
-    }
+    // every segment swept densely along the REAL eased arc (kickPose — the one the ninja executes), against solids
+    // and hazards (B16)
+    if (kickSweep(phys, out, seq, null) !== null) return;
     const p: ClimbPlan = { ...plan, kind: 'ledge', stand: { ...nearA, y: out.y } as Vec3 };
     if (validateClimb(phys, p, out.y, null) !== null) return;
     void over;
@@ -249,6 +328,46 @@ export class NavGraph {
 
   private add(l: Omit<NavLink, 'id'>): void {
     this.links.push({ ...l, id: this.links.length });
+  }
+
+  /**
+   * S53: a climb link up a climbable STRAND (narrower than a body, ≥ PURSUIT.strandMin) to the full-size top behind /
+   * above it: the column in front of the strand, the mantle sweep over its top and the landing are validated as for any
+   * climb; the strand itself is never a standing surface (the link ends on the solid under the landing).
+   */
+  private strandLink(s: Solid, f: { axis: 'x' | 'z'; at: number; n: Vec3; lo: number; hi: number }): void {
+    const phys = this.phys;
+    const top = s.box.max.y;
+    const a = (f.lo + f.hi) / 2;
+    const ex = f.axis === 'x' ? f.at : a;
+    const ez = f.axis === 'x' ? a : f.at;
+    let over: Vec3 | null = null;
+    let to = -1;
+    for (const inset of [PURSUIT.edgeInset, 0]) {
+      const o = { x: ex - f.n.x * (R + inset), y: top + CLIMB.lift, z: ez - f.n.z * (R + inset) };
+      const g = phys.groundHeight(o.x, o.z, top + 0.05);
+      if (!g.solid || g.solid.id === s.id || g.solid.tag === 'trunk' || Math.abs(g.y - top) > 0.05) continue;
+      const sup = supportAt(phys, o.x, o.z, top + 0.05);
+      if (sup.id === null || Math.abs(sup.y - top) > 0.05 || !standable(phys, { ...o, y: top })) continue;
+      over = o;
+      to = g.solid.id;
+      break;
+    }
+    if (!over) return;
+    const out = { x: ex + f.n.x * (R + 0.03), y: 0, z: ez + f.n.z * (R + 0.03) };
+    const below = supportAt(phys, out.x, out.z, top - 0.05);
+    if (below.id === null || !Number.isFinite(below.y)) return;
+    out.y = below.y;
+    const rise = top - out.y;
+    if (rise < 1 || !standable(phys, out)) return;
+    const roomOut = { x: ex + f.n.x * (CLIMB.standRoom + R), y: out.y, z: ez + f.n.z * (CLIMB.standRoom + R) };
+    const room = unionBox(climbBody({ ...out, y: out.y + 0.02 }), climbBody({ ...roomOut, y: out.y + 0.02 }));
+    if (!phys.isFree(room) || Math.abs(phys.groundHeight(roomOut.x, roomOut.z, out.y + 0.5).y - out.y) > 0.3) return;
+    const plan: ClimbPlan = { ...plan_(s, f, a, out, over, top), kind: 'climb' };
+    if (validateClimb(phys, plan, out.y, null) !== null) return;
+    this.surfaces.add(to);
+    const time = PURSUIT.hopTime + Math.max(0, rise - JUMP_APEX - CLIMB.mantleStart) / CLIMB.speed + CLIMB.mantleTime;
+    this.add({ kind: 'climb', from: below.id, to, start: out, end: { ...over, y: top }, time, normal: f.n, plan });
   }
 
   /** Sample the four top edges of a solid and add the up / down / walk links through each sample. */
@@ -263,7 +382,11 @@ export class NavGraph {
       { axis: 'z' as const, at: b.max.z, n: { x: 0, y: 0, z: 1 }, lo: b.min.x, hi: b.max.x },
     ];
     for (const f of faces) {
-      if (f.hi - f.lo < 2 * R + 0.02) continue;
+      if (f.hi - f.lo < 2 * R + 0.02) {
+        // S53: a climbable strand narrower than a body (a flush vine) leads up its face to the top behind it
+        if (s.climbable && f.hi - f.lo >= PURSUIT.strandMin) this.strandLink(s, f);
+        continue;
+      }
       const count = Math.max(1, Math.floor((f.hi - f.lo - 2 * R) / PURSUIT.sampleStep) + 1);
       const span = f.hi - f.lo - 2 * R;
       for (let k = 0; k < count; k++) {
@@ -359,7 +482,6 @@ export class NavGraph {
     if (from === to) return [];
     const speed = NINJA.chaseSpeed;
     const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
-    const near = (l: NavLink) => l.from !== GROUND || distXZ(l.start, start) <= PURSUIT.planRadius || distXZ(l.start, target) <= PURSUIT.planRadius;
     // a landing a living body stands on right now (a squad-mate already up there, the player) costs extra: pick
     // another column rather than wait under it
     const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < PURSUIT.occupiedRadius && Math.abs(o.y - l.end.y) < 1);
@@ -375,11 +497,16 @@ export class NavGraph {
     const best = new Map<number, number>();
     const prev = new Map<number, number>();
     const heap = new MinHeap();
-    // ground links near the pursuer or the target, filtered ONCE per query (the ground has most of the links)
-    const groundNear = (this.out.get(GROUND) ?? []).filter((l) => !rejected.has(l.id) && near(l));
+    // ground links near the pursuer or the target, gathered ONCE per query from the cell index (S52)
+    this.queries++;
+    const gathered = new Set<NavLink>();
+    this.groundAround(start, PURSUIT.planRadius, gathered);
+    this.groundAround(target, PURSUIT.planRadius, gathered);
+    const groundNear = [...gathered].sort((a, b) => a.id - b.id); // (deterministic order)
     let work = 0;
     const relax = (fromPos: Vec3, surf: number, base: number, parent: number) => {
       for (const l of surf === GROUND ? groundNear : (this.out.get(surf) ?? [])) {
+        if (work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
         work++;
         if (rejected.has(l.id)) continue;
         const c = base + walk(fromPos, l.start, surf) + l.time + penalty(l);
@@ -403,6 +530,7 @@ export class NavGraph {
       if (f > cost + h(l0.end) + 1e-9) continue; // stale entry
       expansions++;
       const l = this.links[id];
+      if (this.liveBlocked(l)) continue; // S51: a dynamic solid (closed gate) blocks this manoeuvre now
       if (l.to === to) {
         const c = cost + walk(l.end, target, to);
         if (c < goalCost) {
@@ -413,6 +541,7 @@ export class NavGraph {
       }
       relax(l.end, l.to, cost, l.id);
     }
+    this.relaxed += work;
     if (goal < 0) return null;
     const out: NavLink[] = [];
     for (let id = goal; id >= 0; id = prev.get(id) ?? -1) out.unshift(this.links[id]);
@@ -479,4 +608,12 @@ export function navFor(phys: PhysicsWorld): NavGraph {
   let g = cache.get(phys);
   if (!g) cache.set(phys, (g = new NavGraph(phys)));
   return g;
+}
+
+/**
+ * Build (and cache) the pursuit nav graph of a simulation's world now — call at level load so the first chase does
+ * not pay for it mid-fight (S50). Idempotent; pursuit builds it lazily otherwise.
+ */
+export function prepareNav(physics: PhysicsWorld): void {
+  navFor(physics);
 }
