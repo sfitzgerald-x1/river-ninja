@@ -316,7 +316,9 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       if (z > tv.revealZ + 20) continue;
       const c = tv.cx(clamp(z, tv.gateZ, tv.revealZ));
       const w = z < tv.gateZ - 1.5 ? 0 : tv.width(clamp(z, tv.gateZ, tv.revealZ));
-      const t = smoothstep(tv.revealZ, tv.revealZ + 20, z);
+      // (the valley OPENS in the last 16 m before the reveal: at the bamboo's end the floor is already the open valley's —
+      // the hillsides step back, and A1's margin lies on its own floor)
+      const t = smoothstep(tv.revealZ - 16, tv.revealZ + 4, z);
       lo3[r] = (c - w / 2) * (1 - t) + lo3[r] * t;
       hi3[r] = (c + w / 2) * (1 - t) + hi3[r] * t;
     }
@@ -920,16 +922,19 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     // (the end's own pitch is 68°: where it meets the slide band the spur's crest still falls at > 53° — a ridge
     // between two planes is gentler than either)
     // (a SMOOTH minimum, 6 m: the spur's crest is rounded, never a knife between the two planes)
-    if (tv && z <= tv.revealZ) return smin(carved(d, x, z, bendBonus(x, z)), 3 + Math.tan((CARVE.endDeg * Math.PI) / 180) * (tv.revealZ - z), 6);
+    // (and it falls only as far as the ground north of the reveal there: the open valley's floor where the bamboo ends,
+    // its own side further out — no dip, no ridge where the two meet)
+    if (tv && z <= tv.revealZ) {
+      const zn = tv.revealZ + 2;
+      const [nl, nr] = floorEdges(zn);
+      const north = sideOpen(Math.max(nl - x, x - nr), zn, x, flat);
+      return smin(carved(d, x, z, bendBonus(x, z)), north + Math.tan((CARVE.endDeg * Math.PI) / 180) * (tv.revealZ - z), 6);
+    }
     // THE REVEAL: for VALLEY_OPEN m past the sides' end the valley opens (low ground ≤ 3 m over the floor right across);
     // the hillsides' ends round down into it as spurs at the slide band's angle (no end face)
     if (tv && z <= tv.revealZ + VALLEY_OPEN + 60) {
-      const zr = tv.revealZ;
-      const tn = Math.tan((CARVE.endDeg * Math.PI) / 180);
-      // (a low band ≤ 2 m right across for 12 m (rule C: nothing in A1's margin stands 2.6 m over its floor) — the view from the bamboo's end to the camp and the bridge — then the
-      // open valley's own sides rise out of it along the road at the slide band's angle)
-      const cap = 2 + tn * Math.max(0, z - zr - (VALLEY_OPEN - 8));
-      return Math.min(sideOpen(d, z, x, flat), cap);
+      // (north of the reveal the open valley's own floor and sides, as they are: the tight valley's hillsides fell to them)
+      return sideOpen(d, z, x, flat);
     }
     return sideOpen(d, z, x, flat);
   };
@@ -984,32 +989,9 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     }
   }
 
-  // --- RIBS: where a shelf step runs up the valley sides (> 2 m beyond the floor edge) the ground along it stands ≥ 9 m
-  // over everything within 6 m — a rock spur down the wall. Without it a ledge of the lower shelf's wall can meet the
-  // upper shelf's side slope at one height where the step runs obliquely, and the step would vanish there.
-  {
-    const src = H.slice();
-    const R = Math.ceil(CONTAIN.reachH / tc.cellSize); // ± a chain's reach: a ledge anywhere a chain could start from
-    for (let r = 0; r < tc.rows; r++) {
-      const z = tc.vz(r);
-      const [xl, xr] = floorEdges(z);
-      for (let c = 0; c < cols; c++) {
-        const i = r * cols + c;
-        if (bdist[i] > 2) continue;
-        const x = tc.vx(c);
-        const d = Math.max(xl - x, x - xr);
-        if (d <= 2) continue;
-        let m = -Infinity;
-        for (let dr = -R; dr <= R; dr++)
-          for (let dc = -R; dc <= R; dc++) {
-            const rr = r + dr;
-            const cc = c + dc;
-            if (rr >= 0 && rr < tc.rows && cc >= 0 && cc < cols) m = Math.max(m, src[rr * cols + cc]);
-          }
-        H[i] = Math.max(H[i], m + 9 * smoothstep(2, 4, d));
-      }
-    }
-  }
+  // (no RIBS any more — the lead's ruling: no blades of rock. Where a shelf step runs up a valley side the step is
+  // carved into the side's slope by `carveSteps` after the water; the containment margin comes from the step itself.)
+  void bdist;
 
   // --- the river's banks: never below its surface + BANK along the course, except where it falls (a gorge there)
   const rs = river;
@@ -1254,8 +1236,6 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   const containD = info.containD;
   const pathD = info.pathD;
   const arenaGroups = info.arenaGroups;
-  const floorEdges = info.floorEdges;
-  const slopeEnd = info.slopeEnd;
   const layout = info.layout;
   const padsAndAnnexes = layout.stops.flatMap((s) => [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]);
   const label = new Int8Array(N);
@@ -1280,15 +1260,26 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   // ledges cannot be reached from below)
   for (let i = 0; i < H.length; i++) {
     if (containD[i] > CONTAIN.reachH + cs || !standable(i)) continue;
-    const c = i % cols;
-    const z = tc.vz((i - c) / cols);
-    const [xl, xr] = floorEdges(z);
-    const x = tc.vx(c);
-    if (Math.max(xl - x, x - xr) > slopeEnd(z) - 0.5) continue;
+    // (every standable cell: the sides are carved slopes now, their standable cells are all reachable candidates)
     lowStand[i] = 1;
   }
   const isPad = (x: number, z: number) => padsAndAnnexes.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
   const raise: [number, number][] = [];
+  // a line cell on the river (above a containment fall) cannot be lifted: its top is the water's surface — the low
+  // ground within reach comes DOWN to the surface − the margin instead (a plunge basin's bank, ≤ a metre or so)
+  const rptsW = layoutRiver(layout).points;
+  const surfaceAt = (x: number, z: number): number | null => {
+    let best: { d: number; y: number } | null = null;
+    for (let k = 0; k + 1 < rptsW.length; k++) {
+      const a = rptsW[k];
+      const b2 = rptsW[k + 1];
+      if (Math.abs(a.y - b2.y) > 1.5) continue; // (not across a fall)
+      const sn = segNear(a.x, a.z, b2.x, b2.z, x, z);
+      if (sn.d < riverWidthAt(layout, a.z) / 2 && (!best || sn.d < best.d)) best = { d: sn.d, y: a.y + (b2.y - a.y) * sn.t };
+    }
+    return best ? best.y : null;
+  };
+  const lowerTo = new Float64Array(N).fill(Infinity);
   for (let r = 0; r < tc.rows; r++)
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
@@ -1300,6 +1291,8 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
       const z = tc.vz(r);
       if (isPad(x, z)) continue;
       let need = -Infinity;
+      const sY0 = surfaceAt(x, z);
+      const sY = sY0 !== null && sY0 > H[i] + 0.3 ? sY0 : null; // (a line cell under the upper reach's water)
       for (let dr = -NR; dr <= NR; dr++)
         for (let dc = -NR; dc <= NR; dc++) {
           const rr = r + dr;
@@ -1307,9 +1300,15 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
           if (rr < 0 || rr >= tc.rows || cc < 0 || cc >= cols || Math.hypot(dr, dc) * cs > CONTAIN.reachH) continue;
           const j = rr * cols + cc;
           if (!lowStand[j] || !arenaGroups.some((ga) => label[j] <= ga && gi > ga)) continue;
+          if (sY !== null) {
+            const to = Math.min(sY, H[i]) - CONTAIN.rule - 0.25; // (the lip's own bed where the reach ends short of it)
+            // (≤ 1.5 m down — a basin's bank, never a pit — and dry ground only)
+            if (H[j] > to && H[j] - to <= 1.5 && !isPad(tc.vx(cc), tc.vz(rr)) && pathD[j] > PATH_SHOULDER + 0.2 && surfaceAt(tc.vx(cc), tc.vz(rr)) === null) lowerTo[j] = Math.min(lowerTo[j], to);
+            continue;
+          }
           need = Math.max(need, H[j] + CONTAIN.rule + 0.2);
         }
-      if (need > H[i]) raise.push([i, need]);
+      if (sY === null && need > H[i]) raise.push([i, need]);
     }
   // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
   // arena's ground (upper group by label): every other upper-group cell within a chain's reach stands ≥ 8.2 m over it
@@ -1340,14 +1339,40 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
         }
     }
   }
-  // TWO cells wide: the line cell and its upper-side 4-neighbours of the same group (a one-vertex rim is a knife edge —
-  // the ground between vertices interpolates down its flanks and an arc passes over them)
+  // NO RAISED RIM (the lead's ruling: no blade of rock): a cell short of the margin lifts the UPPER SHELF behind it — a
+  // tilt of its deficit fading over 12 m back from the lip (≤ 1–2 m over 12 m: a lip that leans out, never a ridge);
+  // paths and pads keep their height
+  const RB = Math.ceil(12 / cs);
+  const lift = new Float32Array(N);
+  // (never the water: the river's course ± its half-width + 3 m, the pond + 3 m)
+  const rpts = layoutRiver(layout).points;
+  const pond = layout.pond;
+  const wetAt = (x: number, z: number) => {
+    if (((x - pond.centre[0]) / (pond.rx + 3)) ** 2 + ((z - pond.centre[1]) / (pond.rz + 3)) ** 2 < 1) return true;
+    for (let k = 0; k + 1 < rpts.length; k++) if (segNear(rpts[k].x, rpts[k].z, rpts[k + 1].x, rpts[k + 1].z, x, z).d < riverWidthAt(layout, rpts[k].z) / 2 + 3) return true;
+    return false;
+  };
   for (const [i, v] of raise) {
-    H[i] = Math.max(H[i], v);
-    const c = i % cols;
-    for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols])
-      if (j >= 0 && j < N && label[j] === label[i] && containD[j] > 0 && pathD[j] > PATH_SHOULDER + 0.2) H[j] = Math.max(H[j], v);
+    const def = v - H[i];
+    if (!(def > 0)) continue;
+    const c0 = i % cols;
+    const r0 = (i - c0) / cols;
+    for (let dr = -RB; dr <= RB; dr++)
+      for (let dc = -RB; dc <= RB; dc++) {
+        const rr = r0 + dr;
+        const cc = c0 + dc;
+        if (rr < 0 || rr >= tc.rows || cc < 0 || cc >= cols) continue;
+        const dist = Math.hypot(dr, dc) * cs;
+        if (dist > 12) continue;
+        const j = rr * cols + cc;
+        if (label[j] !== label[i] || pathD[j] <= PATH_SHOULDER + 0.2 || isPad(tc.vx(cc), tc.vz(rr))) continue;
+        const l = def * (1 - dist / 12);
+        if (l <= lift[j] || wetAt(tc.vx(cc), tc.vz(rr))) continue;
+        lift[j] = l;
+      }
   }
+  for (let j = 0; j < N; j++) if (lift[j] > 0) H[j] += lift[j];
+  for (let j = 0; j < N; j++) if (lowerTo[j] < H[j]) H[j] = lowerTo[j];
 }
 
 }
@@ -1680,8 +1705,15 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     widths.push(ls - isl.r + 1);
   }
   const pondRec: River = { points: pts, widths, surfaceY: pts.map(() => pond.surfaceY), flow: 0 };
+  // every sheer face outside the declared features becomes slope (before the rims: they measure the filled ground)
+  // (alternated: the rims lift the upper side where the fill's foot came near; the fill then carves the new step —
+  // twice, ending on the fill so no face is left)
+  carveSteps(tc, info, [river]);
   // the carve made new line cells beside the channels: the rims again
   containmentRims(tc, info);
+  carveSteps(tc, info, [river]);
+  containmentRims(tc, info);
+  carveSteps(tc, info, [river]);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
@@ -1739,7 +1771,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
     });
   }
-  const rough = roughenCliffs(tc, info, [...reaches, pondRec]);
+  // (the roughening is withdrawn — the lead's ruling replaced it by the carved slopes and the escarpments)
+  const rough: CliffRoughening = { skyline: 0, buttress: 0, painted: 0, maxRaise: 0 };
   benchRoads(tc, info, [...reaches, pondRec]);
   paintSlopes(tc);
   // THE CARVED VALLEY HAS NO FACE (1A-2): from the gate to 80 m past the reveal, outside the declared features, no
@@ -1752,6 +1785,14 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     const lim = Math.tan((67 * Math.PI) / 180) * tc.cellSize;
     const C = tc.cols;
     const R = tc.rows;
+    const ex = new Uint8Array(C * R);
+    for (let r = 0; r < R; r++)
+      for (let c = 0; c < C; c++) {
+        const z = tc.originZ + r * tc.cellSize;
+        if (z < tv.gateZ - 1 || z > tv.revealZ + 80) continue;
+        const i = r * C + c;
+        if (feats.inFeature(tc.originX + c * tc.cellSize, z) || info.pathD[i] < 3 || info.containD[i] < 22) ex[i] = 1;
+      }
     // (until nothing moves: a lowered vertex can leave the one above it steep in turn; ≤ 40 passes)
     let changed = 1;
     for (let pass = 0; pass < 40 && changed > 0; pass++) {
@@ -1760,9 +1801,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
         const z = tc.originZ + r * tc.cellSize;
         if (z < tv.gateZ - 1 || z > tv.revealZ + 80) continue;
         for (let c = 0; c < C; c++) {
-          const x = tc.originX + c * tc.cellSize;
           const i = r * C + c;
-          if (feats.inFeature(x, z) || info.pathD[i] < 3) continue;
+          if (ex[i]) continue;
           let m = Infinity;
           if (c > 0) m = Math.min(m, HH[i - 1]);
           if (c < C - 1) m = Math.min(m, HH[i + 1]);
@@ -2418,7 +2458,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   const g = info.grid;
   const idx = (x: number, z: number) => Math.round((z - g.originZ) / g.cellSize) * g.cols + Math.round((x - g.originX) / g.cellSize);
   const legEnds = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
-  const legOf = (z: number) => 1 + legEnds.filter((e) => z > e).length;
+  const legOf = (z: number) => Math.min(4, 1 + legEnds.filter((e) => z > e).length); // (north of the Shogun's pad is still leg 4)
   const legT = (z: number) => {
     const k = legOf(z) - 1;
     const z0 = k === 0 ? layout.bounds.z0 : legEnds[k - 1];
@@ -2627,6 +2667,8 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
         const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
         const hasSolid = (cx: number) =>
           b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0 ||
+          // (no zone over ground steeper than the walk limit: the slopes' canes are decor only)
+          [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(cx * 4 + ox, cz * 4 + oz) > 48) ||
           [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(cx * 4 + ox, cz * 4 + oz) !== null)); // (or water)
         let r0 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[k] * 4 + 4, cz * 4 + 4));
         if (r0.max - r0.min > 3 || hasSolid(xs[k])) {
@@ -2669,7 +2711,7 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       const { kind, tag } = SEASON_DECOR[bm.kind as Exclude<BiomeKind, 'none' | 'meadow' | 'rock'>];
       const scale = kind === 'bamboo' ? rng.range(0.9, 1.3) : kind === 'maple' || kind === 'blossom' ? rng.range(0.75, 1.1) : rng.range(0.9, 1.4);
       // (trees stand on walkable ground or as decor on the slopes: no trunk collider on the slide band)
-      if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 62 : 64)) continue;
+      if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 35 : 45)) continue; // (walkable ground: the slopes are the slope forest's; canes where their thicket can stand)
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
       // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
       if (kind === 'bamboo') {
@@ -2684,7 +2726,9 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
         // (walk-through lanes every 8 m both ways, 2.4 m wide: a grove always has a 1.6 m corridor through it — the
         // draw above is kept so the rest of the forest is unchanged)
         const lane = (v: number) => ((v % 8) + 8) % 8 < 2.4;
-        if (!info.tight?.onFloor(px, pz) && (lane(px) || lane(pz))) continue;
+        // (on the bamboo road's floor: lanes along the valley only, every 10 m — the undergrowth fills them)
+        const laneZ = (v: number) => ((v % 10) + 10) % 10 < 2.2;
+        if (info.tight?.onFloor(px, pz) ? laneZ(px) : lane(px) || lane(pz)) continue;
         const arr = bamboo.get(key) ?? [];
         arr.push([px, pz]);
         bamboo.set(key, arr);
@@ -4088,12 +4132,15 @@ export function plantUndergrowth(
         const px = x + rng.range(-0.1, 0.1);
         const pz = z + rng.range(-0.1, 0.1);
         const ck = Math.floor(px / 4) * 100000 + Math.floor(pz / 4);
-        let ok = !thicketBlocked.has(ck);
+        // (walk-through lanes, 2.2 m wide every 10 m both ways: every grove keeps a 1.6 m corridor through it — the lanes
+        // carry ferns and shrubs instead, so the cover holds)
+        const lane10 = (v: number) => ((v % 10) + 10) % 10 < 2.2;
+        let ok = !thicketBlocked.has(ck) && !lane10(px) && !lane10(pz);
         if (ok && thicketBlocked.get(ck) === undefined) {
           const tx = Math.floor(px / 4) * 4;
           const tz = Math.floor(pz / 4) * 4;
           const span = b.terrainRange(rectXZ(tx, tz, tx + 4, tz + 4));
-          const solid = span.max - span.min > 3 || b.query(box3(tx, -1e4, tz, tx + 4, 1e4, tz + 4)).length > 0 || [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(tx + ox, tz + oz) !== null));
+          const solid = span.max - span.min > 3 || b.query(box3(tx, -1e4, tz, tx + 4, 1e4, tz + 4)).length > 0 || [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(tx + ox, tz + oz) > 48) || [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(tx + ox, tz + oz) !== null));
           if (solid) thicketBlocked.set(ck, true);
           ok = !solid;
         }
@@ -4313,8 +4360,29 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 14, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 14, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z0 + 14 } });
-  const inRect = (x: number, z: number) => list.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
-  return { list, inFeature: (x, z) => inRect(x, z) || info.boundaryDistance(x, z) < 3 };
+  // THE STAIR CUTS (declared gorges): every stairs path's corridor (± 7 m of its centre line) — a carved notch, its walls
+  // the gorge's
+  const stairs = L.paths.filter((q) => q.stairs).map((q) => q.points.map(pl));
+  for (const st of stairs) {
+    const xs = st.map((q) => q.x);
+    const zs = st.map((q) => q.z);
+    list.push({ kind: 'gorge', name: 'a stair cut', rect: { x0: Math.min(...xs) - 7, z0: Math.min(...zs) - 7, x1: Math.max(...xs) + 7, z1: Math.max(...zs) + 7 } });
+  }
+  const inStair = (x: number, z: number) => stairs.some((st) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < 7));
+  // THE ESCARPMENTS (the three declared 'cliff' features): each containment line across the valley (± 3 m) from side
+  // to side — a waterfall escarpment, its ends set 12 m into the sides' slide bands (beyond, the sides are slope)
+  const g = info.grid;
+  const onLine = (x: number, z: number) => {
+    const i = clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
+    if (info.containD[i] >= 3) return false;
+    // (across the floor and up the sides' flat strips to 12 m into the slide band: its ends set into the hillsides)
+    const [xl, xr] = info.floorEdges(z);
+    const e = info.slopeEnd(z) + 12;
+    return x >= xl - e && x <= xr + e;
+  };
+  for (const ga of info.arenaGroups) list.push({ kind: 'cliff', name: `the escarpment above shelf ${ga}`, rect: { x0: B.x0, z0: B.z0, x1: B.x0, z1: B.z0 } });
+  const inRect = (x: number, z: number) => list.some((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
+  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z) };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
@@ -4420,7 +4488,7 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
   const t = b.terrain;
   const feats = reliefFeatures(info);
   const legEnds = L.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
-  const legOf = (z: number) => 1 + legEnds.filter((e) => z > e).length;
+  const legOf = (z: number) => Math.min(4, 1 + legEnds.filter((e) => z > e).length); // (north of the Shogun's pad is still leg 4)
   const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
   const wet = b.rivers.map((rv) => new RiverIndex(rv, 10));
   const top = CARVE.toeRise + CARVE.slideRise;
@@ -4470,4 +4538,111 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
       }
     }
   return counts;
+}
+
+/**
+ * EVERY SHEER FACE OUTSIDE A DECLARED FEATURE BECOMES SLOPE (legs 2–4, the lead's ruling): the foot of any 2 m step steeper
+ * than CARVE_FILL_DEG is filled up to that pitch (the higher ground stays; the slope reaches out over the lower ground),
+ * repeated until nothing moves. Inside the declared features (the three escarpments on the valley floor, the stair cuts,
+ * the cuts, the falls, the gate's rock, the level edge) the faces stay; pads, paths and water are never raised. Where a
+ * shelf step runs up a valley side it becomes a ≈ 64° slope meeting the side's slide band in a gully ≥ 53°.
+ */
+export const CARVE_FILL_DEG = 69; // (a gully where it meets a 59–65° slide band still falls > 55°)
+export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const cs = tc.cellSize;
+  const feats = reliefFeatures(info);
+  const lim = Math.tan((CARVE_FILL_DEG * Math.PI) / 180) * cs;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const fixed = new Uint8Array(C * R);
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const i = r * C + c;
+      const x = tc.originX + c * cs;
+      const z = tc.originZ + r * cs;
+      // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
+      const B = info.layout.bounds;
+      const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 14 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
+      if (info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
+      else if (idx.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 3;
+      }))
+        fixed[i] = 1;
+      else {
+        // (the pond and its shore + 3 m)
+        const pd = info.layout.pond;
+        if (((x - pd.centre[0]) / (pd.rx + 3)) ** 2 + ((z - pd.centre[1]) / (pd.rz + 3)) ** 2 < 1) fixed[i] = 1;
+      }
+    }
+  let moved = 0;
+  let changed = 1;
+  for (let pass = 0; pass < 60 && changed; pass++) {
+    changed = 0;
+    for (let r = 0; r < R; r++)
+      for (let c = 0; c < C; c++) {
+        const i = r * C + c;
+        if (fixed[i]) continue;
+        let m = -Infinity;
+        if (c > 0) m = Math.max(m, H[i - 1]);
+        if (c < C - 1) m = Math.max(m, H[i + 1]);
+        if (r > 0) m = Math.max(m, H[i - C]);
+        if (r < R - 1) m = Math.max(m, H[i + C]);
+        if (m - H[i] > lim + 1e-6) {
+          H[i] = m - lim;
+          changed++;
+          moved++;
+        }
+      }
+  }
+  // NO SLOT, NO PIT (the escarpments included): a vertex whose two opposite neighbours (N and S, or E and W) both stand
+  // ≥ 3 m over it — a one-cell trench or a pit a label's tongue left — comes up to the lower of the pair
+  const pathOrPad = (i: number) => {
+    const c = i % C;
+    const x = tc.originX + c * cs;
+    const z = tc.originZ + ((i - c) / C) * cs;
+    return info.pathD[i] < 1 || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1) || idx.some((w) => {
+      const h = w.sample(x, z);
+      return !!h && h.dist <= h.halfWidth + 3;
+    });
+  };
+  for (let pass = 0; pass < 4; pass++)
+    for (let r = 1; r < R - 1; r++)
+      for (let c = 1; c < C - 1; c++) {
+        const i = r * C + c;
+        const ew = Math.min(H[i - 1], H[i + 1]);
+        const ns = Math.min(H[i - C], H[i + C]);
+        const up = Math.max(ew, ns);
+        if (up - H[i] < 3 || pathOrPad(i)) continue;
+        H[i] = up;
+        moved++;
+      }
+  return moved;
+}
+
+/** The no-RIB rule (the lead): a terrain blade — a vertex whose two opposite neighbours (E/W or N/S) both fall away
+ *  steeper than 60° (> 3.46 m over 2 m) — anywhere outside the declared features. Returns the blades found. */
+export function terrainRibs(level: Level, exempt: (x: number, z: number) => boolean): { x: number; z: number; drop: number }[] {
+  const t = level.terrain;
+  const C = t.cols;
+  const R = t.rows;
+  const H = t.heights;
+  const lim = Math.tan((60 * Math.PI) / 180) * t.cellSize;
+  const out: { x: number; z: number; drop: number }[] = [];
+  for (let r = 1; r < R - 1; r++)
+    for (let c = 1; c < C - 1; c++) {
+      const i = r * C + c;
+      const ew = Math.min(H[i] - H[i - 1], H[i] - H[i + 1]);
+      const ns = Math.min(H[i] - H[i - C], H[i] - H[i + C]);
+      const drop = Math.max(ew, ns);
+      if (drop <= lim) continue;
+      const x = t.originX + c * t.cellSize;
+      const z = t.originZ + r * t.cellSize;
+      if (exempt(x, z)) continue;
+      out.push({ x, z, drop });
+    }
+  return out;
 }

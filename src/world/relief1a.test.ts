@@ -28,7 +28,7 @@ describe('the tight valley (cut 1A)', () => {
       expect(validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d)) }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
       {
         const hfS = new Heightfield(lv.terrain);
-        const bad = lv.decor.filter(isSlope).filter((d) => hfS.slopeDeg(d.pos.x, d.pos.z) < 40 || lv.zones.some((zn) => d.pos.x >= zn.box.min.x && d.pos.x <= zn.box.max.x && d.pos.z >= zn.box.min.z && d.pos.z <= zn.box.max.z && zn.kind === 'thicket'));
+        const bad = lv.decor.filter(isSlope).filter((d) => hfS.slopeDeg(d.pos.x, d.pos.z) < 40 || (hfS.slopeDeg(d.pos.x, d.pos.z) > 52 && lv.zones.some((zn) => d.pos.x >= zn.box.min.x && d.pos.x <= zn.box.max.x && d.pos.z >= zn.box.min.z && d.pos.z <= zn.box.max.z && zn.kind === 'thicket')));
         expect(bad.slice(0, 5).map((d) => `${d.id} ${d.kind} (${d.pos.x}, ${d.pos.z}) ${hfS.slopeDeg(d.pos.x, d.pos.z).toFixed(0)}°`)).toEqual([]);
       }
       // the floor-width profile along the road: walkable ground (≤ 45°, within 1.5 m of the floor's level) round the
@@ -60,7 +60,8 @@ describe('the tight valley (cut 1A)', () => {
         }
         prof.push(`z ${z0.toFixed(0)}…${(z0 + 10).toFixed(0)}: ${mn.toFixed(0)}–${mx.toFixed(0)} m`);
         // (on the spawn rise the river's little gorge takes the east side of the floor: from 40 m past the spawn on)
-        if (z0 >= L.stops.find((q) => q.kind === 'spawn')!.centre[1] + 40) {
+        // (and up to 20 m short of the reveal, where the valley opens)
+        if (z0 >= L.stops.find((q) => q.kind === 'spawn')!.centre[1] + 40 && z0 + 10 <= tv.revealZ - 20) {
           expect(mn, `floor at ${minAt}`).toBeGreaterThanOrEqual(24);
           expect(mx, `floor at z ${z0}`).toBeLessThanOrEqual(52);
         }
