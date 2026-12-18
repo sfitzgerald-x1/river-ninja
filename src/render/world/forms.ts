@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
-import { Architecture, markRim } from './architecture';
+import { markRim } from './architecture';
+import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
@@ -24,7 +25,7 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
-for (const color of planking) finishes.set(color, 8);
+for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -69,7 +70,7 @@ export function outcrops(walls:readonly Solid[]) {
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms extends Architecture {
+export class Forms extends TollKit {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
@@ -235,7 +236,7 @@ export class Forms extends Architecture {
       this.lanternFoot(s.id,ground);
       return;
     }
-    if (this.landmark(s,w,h,d)) return;
+    if (this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d)) return;
     // The grove crossing has a shallow exposed shoulder. Pond and range
     // cylinders use the exact, vertical roundBoulder contact profile below.
     if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
@@ -695,7 +696,7 @@ export class Forms extends Architecture {
     gnarls.dispose();
   }
 
-  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = []) {
+  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
     if (d.kind === 'torii' || d.tag === 'temple-gate') {
@@ -717,7 +718,7 @@ export class Forms extends Architecture {
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
     }
-    if (this.ornament(d)) return;
+    if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
