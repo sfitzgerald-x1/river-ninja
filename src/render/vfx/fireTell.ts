@@ -8,7 +8,9 @@ const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
 const radialCorrection = 1 / Math.cos(Math.PI / maxEdges);
-export type GroundTell = GameEvents['groundTell'] & { startTime?: number };
+/** `reach` (fireRing): the clear reach (m) along N rays from `a`, ray i at angle 2πi/N from +X
+ * towards +Z. A ring point at radius r on a ray is live only while r <= reach. Absent: unobstructed. */
+export type GroundTell = GameEvents['groundTell'] & { startTime?: number; reach?: readonly number[] };
 const vectors = (count: number) => Array.from({ length: count }, () => new T.Vector3());
 
 /** A lane lights all at once after a warning. A ring is already dangerous
@@ -22,6 +24,9 @@ export class FireTell {
   private points = vectors(maxEdges);
   private normals = vectors(maxEdges);
   private diameter = 0;
+  private radius = 0;
+  // Per-edge wall limit for a ring (m), from `reach` at release: an edge is drawn only inside it.
+  private limits = new Float32Array(maxEdges).fill(Infinity);
   private centre = new T.Vector3();
   // Four 2 m intervals for an 8 m ring. Interpolate height and normal along
   // each spoke without calling the allocating terrain sampler during draw.
@@ -37,8 +42,9 @@ export class FireTell {
     if (!(e.duration > 0)) return;
     if (e.kind === 'fireRing') {
       if (!(radius > 0)) return;
-      this.edges = maxEdges; this.centre.copy(a);
+      this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
       this.diameter = halfWidth > 0 ? 2 * halfWidth : 0.36;
+      this.clip(e.reach);
       const centre = sample?.(a.x, a.z, a.y);
       for (let i = 0; i < this.edges; i++) {
         const angle = i * Math.PI * 2 / this.edges;
@@ -53,6 +59,7 @@ export class FireTell {
       }
     } else {
       if (!b || !(halfWidth > 0)) return;
+      this.limits.fill(Infinity);
       const dir = this.along.subVectors(b, a).setY(0), length = dir.length();
       if (length < 0.001) return;
       this.diameter = 0;
@@ -86,6 +93,23 @@ export class FireTell {
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
   }
 
+  /** Reduce the mechanics' rays to one limit per edge: the nearest wall over every ray the
+   * edge spans, including the rays bracketing its two ends. Once per release. */
+  private clip(reach?: readonly number[]) {
+    this.limits.fill(Infinity);
+    const n = reach?.length ?? 0;
+    if (!reach || n < 4) return;
+    const step = maxEdges / n; // edges per ray
+    for (let i = 0; i < maxEdges; i++) {
+      let limit = Infinity;
+      for (let k = Math.floor(i / step); k <= Math.ceil((i + 1) / step); k++) {
+        const r = reach[((k % n) + n) % n];
+        if (Number.isFinite(r) && r >= 0) limit = Math.min(limit, r);
+      }
+      this.limits[i] = limit;
+    }
+  }
+
   private contract(fraction: number) {
     const step = Math.min(radialSteps - 1, Math.floor(fraction * radialSteps));
     const mix = fraction * radialSteps - step, data = this.profiles;
@@ -106,7 +130,10 @@ export class FireTell {
     if (this.diameter) this.contract(this.remaining / this.duration);
     const pressure = 0.68 + t * 0.32, flash = Math.max(0, t * 5 - 4);
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    // A ring edge behind a wall stays dark until the closing ring passes inside it.
+    const ringRadius = this.diameter ? this.radius * this.remaining / this.duration : 0;
     for (let i = 0; i < this.edges; i++) {
+      if (ringRadius > this.limits[i] + 1e-6) continue;
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next];
       const axis = this.along.subVectors(b, a), len = axis.length();
       if (len < 1e-6) continue;

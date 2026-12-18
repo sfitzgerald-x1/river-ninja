@@ -5,6 +5,7 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
+import type { GroundTell } from './fireTell';
 import { Stamp } from './ink';
 
 const pos = v3(3, 2, 1);
@@ -291,6 +292,24 @@ describe('combat variety', () => {
     }
     expect(sample).toHaveBeenCalledTimes(calls);
     vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
+  });
+  it('keeps a ring behind a wall dark until it closes inside the wall, from the mechanics’ reach', () => {
+    const { vfx, stamps, bus } = harness();
+    // A wall 3 m out across the first eighth of the ring (0°–45°, +X towards +Z); open elsewhere.
+    const reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8));
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach } as GroundTell);
+    const m = new T.Matrix4(), angles = () => Array.from({ length: stamps.count }, (_, i) => {
+      stamps.getMatrixAt(i, m);
+      return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    });
+    vfx.update(0, [], 0);
+    expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    expect(angles().filter(a => a > 50)).not.toHaveLength(0);
+    // Halfway (4 m) the wedge is still behind the wall; at 0.8 m, inside it, the full ring is live.
+    vfx.update(0.8, [], 0.8); expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
+    // Every drawn stamp is still on the exact ring.
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
   });
   it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
     const { vfx, stamps, bus } = harness();
