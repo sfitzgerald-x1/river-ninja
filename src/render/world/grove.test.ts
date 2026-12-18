@@ -13,6 +13,26 @@ function release(grove: Grove) {
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
+it('keeps cedar skirts distinct after kit installation, with one bole per tree and a shared horizon',()=>{
+  const level=makeTestLevel();level.solids=[];level.zones=[];
+  level.decor=['cedar','cryptomeria'].map((tag,id)=>({kind:'pine',tag,id,pos:{x:4*id,y:0,z:0},scale:1,seed:id,yaw:0}));
+  level.solids.push({id:1,tag:'trunk',shape:'cylinder',material:'wood',box:box3(-.31,-.6,-.31,.31,6,.31)});
+  const grove=new Grove(level);
+  expect(grove.trees).toHaveLength(0);
+  expect(grove.stems.map(s=>s.bark)).toEqual([3,3]);
+  grove.install({variants:new Map(),dispose(){}});
+  for(const [z,target] of [[0,'near'],[70,'far'],[150,'horizon']] as const) {
+    grove.update(new T.Vector3(0,1,z));
+    const active=grove.meshes.filter(m=>m.visible);
+    expect(active).toHaveLength(1);
+    expect(active[0].name).toMatch(new RegExp(`cedar-.*${target}$`));
+    expect(active[0].count).toBe(2);
+    active[0].geometry.computeBoundingBox();
+    expect(active[0].geometry.boundingBox!.max.y).toBeGreaterThan(9);
+  }
+  release(grove);
+});
+
 it('never fills an authored clearing with uncollidable thicket canes', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 11, (x, z) => x * .36 + z * .05);

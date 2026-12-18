@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
+export type Plant = 'pine' | 'cedar' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -193,6 +193,30 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, autumn: bo
   crown(last.add(new V(0, .32, 0)), 1.09);
 }
 
+// Sugi: a single straight leader and close, pendant skirts, in contrast
+// to the pine's wide, twisting pads. Crown-only when paired with a bole.
+function cedar(g:Strokes,r:Rng) {
+  const inks=['#284842','#315646','#51774a','#193938'];
+  g.stem(new V(0,2.9,0),new V(0,10.24,0),.14,.015,'#422722');
+  for(let i=0;i<37;i++) {
+    const t=i/37, a=2.4*i+r.range(-.2,.2), y=3.8+6.25*t;
+    const size=(1-t)**.68, span=(.17+1.88*size)*r.range(.81,1.22);
+    const color=r.pick(inks), joint=new V(0,y,0);
+    const tip=radial(a,span,y-.33*size);
+    if(g.near) g.stem(joint,tip,.046*size+.013,.009,'#3b2d29',3);
+    const at=joint.clone().lerp(tip,.59);
+    g.fan(at,.72*span,color,a,-.16);
+    g.fan(at,.62*span,color,a+1.57,1.1);
+    if(g.near) for(let j=0;j<5;j++) {
+      const side=j%2 ? 1 : -1, b=a+side*.94;
+      const root=joint.clone().lerp(tip,.29+.16*j);
+      const drop=root.clone().add(radial(b,.37*span,-.4*span));
+      g.blade(root,drop,b,.079,color);
+      g.fan(drop,.31*span,g.detail.pick(inks),b+.92,.96);
+    }
+  }
+}
+
 function cane(g: Strokes, r: Rng, rigid: boolean) {
   // One tapering leader. The walkable lower storey has no secondary
   // stalks; sprays alternate around the cane, bending under their weight.
@@ -218,6 +242,11 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
  * a few pixels; keep a coloured silhouette without the near branch skeleton. */
 export function horizonCrown(kind: Plant) {
   const g = new Strokes(false, new Rng(218));
+  if(kind==='cedar') {
+    for(let i=0;i<3;i++) for(const a of [0,1.57])
+      g.fan(new V(0,4.62+2.22*i,0),1.93-.39*i,'#315646',a,1.49);
+    return g.finish();
+  }
   const bamboo = kind === 'bamboo', tint = kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
   for (let j = 0; j < 3; j++) {
     const p = radial(j * 2.4, bamboo ? .12 : .44, bamboo ? 4.76+j*1.17 : 3.65+j*1.34);
@@ -230,6 +259,7 @@ export function horizonCrown(kind: Plant) {
 export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple') pine(g, r, kind !== 'pine', variant === 3, kind === 'maple');
+  else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
     cane(g, r, variant === 3);
   }
