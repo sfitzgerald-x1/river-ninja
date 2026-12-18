@@ -22,6 +22,11 @@ const scripted = q.has('run');
 const speed = Number(q.get('speed') ?? 9);
 const look = Number(q.get('look') ?? 1);
 const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
+// route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
+// entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
+// boss arena: the fight comes to the player) instead of running
+const until = (q.get('until') ?? '').toLowerCase();
+const hold = Number(q.get('hold') ?? 0);
 const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
 const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
@@ -70,7 +75,7 @@ const perf = {
   gpu: '',
   warm: null as null | WarmStats,
   rekeys: [] as { material: string; objects: string; perFrame: number }[],
-  level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+  level: {} as { routeNotes?: string[]; routeStart?: number; stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -127,6 +132,16 @@ void (async () => {
       perf.level.stress = stressFoliage(level, cap.sim!.physics, route, { density: foliage });
       probe.note(`stress foliage +${perf.level.stress.added} decor in ${(performance.now() - t).toFixed(0)} ms`);
     };
+  // time the level build on the real load path (the registry's buildLevel, called by the game entry)
+  const { components } = await import('../../game/registry');
+  const buildLevel = components.buildLevel;
+  components.buildLevel = () => {
+    const tb = performance.now();
+    const level = buildLevel();
+    perf.load.buildLevelMs = performance.now() - tb;
+    probe.note(`buildLevel ${perf.load.buildLevelMs.toFixed(0)} ms`);
+    return level;
+  };
   const t0 = performance.now();
   await import('../../game/main');
   cap.bootedAt = performance.now();
@@ -153,7 +168,22 @@ void (async () => {
   let rekeys = new Map<unknown, number>();
   const allocStart = probe.allocMB;
   const whereByFrame: { frame: number; where: string }[] = [];
+  // start at the route point nearest the spawn (a debug start puts the player mid-route)
   let s = 0;
+  {
+    let best = Infinity;
+    for (let a = 0; a <= rail.length; a += 1) {
+      const p = rail.point(a);
+      const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+      if (d < best) {
+        best = d;
+        s = a;
+      }
+    }
+  }
+  perf.level.routeNotes = rail.pts.filter((p) => p.note).map((p) => p.note!);
+  perf.level.routeStart = s;
+  const startPos = { x: player.pos.x, y: player.pos.y, z: player.pos.z };
   let y = player.pos.y;
   let lastSeg = -1;
   let held = 0;
@@ -161,6 +191,14 @@ void (async () => {
   driver.beforeStep = (sm, dt) => {
     if (run.finished) return;
     simT += dt;
+    if (hold > 0) {
+      // stand at the spawn and look around; the encounter comes to the player
+      player.pos.x = startPos.x;
+      player.pos.z = startPos.z;
+      player.vel.x = player.vel.z = 0;
+      if (simT >= hold) run.finished = true;
+      return;
+    }
     s = Math.min(rail.length, s + speed * dt);
     if (s >= rail.length) held += dt;
     const p = rail.sample(s);
@@ -171,6 +209,7 @@ void (async () => {
         probe.where = note;
         probe.note(`enter ${note}`);
         whereByFrame.push({ frame: probe.frame, where: note });
+        if (until && note.toLowerCase().includes(until)) run.finished = true;
       }
     }
     y = sm.physics.groundHeight(p.x, p.z, y + 2.5).y;
@@ -188,6 +227,12 @@ void (async () => {
   };
   driver.beforeFollow = (cam) => {
     const p = rail.sample(s);
+    if (hold > 0) {
+      // full turns round the spawn at the arena: every side of the fight comes into view
+      cam.yaw = (player as { yaw: number }).yaw + simT * 0.6;
+      cam.pitch = lookAround(simT, look).pitch;
+      return { autoYaw: null };
+    }
     const l = lookAround(simT, look);
     cam.yaw = p.yaw + l.yaw;
     cam.pitch = l.pitch;

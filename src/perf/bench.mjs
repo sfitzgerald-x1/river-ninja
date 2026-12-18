@@ -132,8 +132,9 @@ for (let run = 1; run <= runs; run++) {
   const st = r.steady;
   const sy = r.systems;
   console.log(`\n== ${r.label}  [${res.gpu}]  ${unlimited ? 'uncapped' : 'vsync'}  ${fmt(r.durationS)} s, ${f.frames} frames  (wall ${fmt((Date.now() - navStart) / 1000)} s)`);
-  console.log(`load: module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   const lv = res.level ?? {};
+  if (lv.routeNotes) console.log(`route: starts at ${fmt(lv.routeStart ?? 0, 0)} m; sections: ${lv.routeNotes.join(' → ')}`);
+  console.log(`load: buildLevel ${fmt(res.load.buildLevelMs, 0)} ms; module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   console.log(`notes: ${res.notes.slice(0, 8).join(' | ')}`);
   if (res.warm) console.log(`warm-up: ${fmt(res.warm.ms, 0)} ms, +${res.warm.programs} programs (${res.warm.drawPrograms} in draws), ${res.warm.objects} objects, ${res.warm.batches} empty batches filled, ${res.warm.extras} extra scenes`);
   if (lv.stress) console.log(`synthetic foliage: +${lv.stress.added} (${Object.entries(lv.stress.byKind).map(([k, v]) => `${k} ${v}`).join(', ')})`);
@@ -144,6 +145,9 @@ for (let run = 1; run <= runs; run++) {
   for (const [k, v] of Object.entries(sy)) console.log(`${k.padEnd(10)} ${fmt(v.mean, 2).padStart(6)} ${fmt(v.p95, 2).padStart(6)} ${fmt(v.p99, 2).padStart(6)} ${fmt(v.max, 1).padStart(6)}`);
   console.log(`renderer: draws mean ${fmt(r.renderer.callsMean, 0)} max ${r.renderer.callsMax}  tris mean ${fmt(r.renderer.trisMeanK, 0)}k max ${fmt(r.renderer.trisMaxK, 0)}k  programs ${r.renderer.programs}  textures ${r.renderer.textures}`);
   console.log(`heap: ${fmt(r.heap.startMB)} → ${fmt(r.heap.endMB)} MB, alloc ≈ ${fmt(r.heap.allocMBps, 2)} MB/s, GC drops ${r.heap.gcDrops}`);
+  const compiles = r.events.filter((e) => e.kind === 'program');
+  console.log(`first-sight program compiles during the run: ${compiles.length}`);
+  for (const e of compiles.slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
   console.log(`hitches (${r.hitches.length} > 33 ms):`);
   for (const h of r.hitches.slice(0, 40))
     console.log(`  #${h.frame} ${fmt(h.ms)} ms @ ${h.where}  cpu ${fmt(h.cpu)} steps ${h.steps}  ${h.top.map(([c, v]) => `${c} ${fmt(v)}`).join(', ')}${h.events.length ? '  | ' + h.events.join(' ; ') : ''}`);
