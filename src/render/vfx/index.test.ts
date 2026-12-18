@@ -35,10 +35,28 @@ describe('InkVfx', () => {
     vfx.update(0.11, [], 0.11);
     const matrix = new T.Matrix4(); ribbons.getMatrixAt(0, matrix);
     expect(new T.Vector3().setFromMatrixPosition(matrix)).toMatchObject(pos);
-    expect(new T.Vector3().setFromMatrixColumn(matrix, 2).normalize().z).toBe(1);
+    expect(new T.Vector3().setFromMatrixColumn(matrix, 2).normalize().z).toBeCloseTo(1, 12);
     const args = ribbons.geometry.getAttribute('params');
     expect(args.getZ(0)).toBe(3); expect(args.getZ(ribbons.count / 2)).toBe(-3);
     vfx.update(1, [], 1.11); expect(ribbons.count).toBe(0);
+  });
+
+  it('keeps one wet core per swipe through active frames and a fading tail during recovery', () => {
+    const { bus, vfx, ribbons } = harness();
+    for (const [comboIndex, air] of [[0, false], [2, false], [0, true]] as const) {
+      bus.emit('swipe', { ownerId: 1, pos, dir: v3(0, 0, 1), planeNormal: up, radius: 2, arc: 3, comboIndex, air });
+    }
+    const args = ribbons.geometry.getAttribute('params');
+    const cores = () => Array.from({ length: ribbons.count }, (_, i) => i).filter(i => args.getW(i) < 0);
+    vfx.update(0.14, [], 0.14);
+    const [first, third, air] = cores();
+    expect(cores()).toHaveLength(3);
+    expect(args.getX(first)).toBe(1);
+    expect(Math.abs(args.getW(third))).toBeGreaterThan(Math.abs(args.getW(first)));
+    expect(Math.abs(args.getW(air))).toBeGreaterThan(Math.abs(args.getW(first)));
+    vfx.update(0.11, [], 0.25);
+    expect(args.getX(first)).toBeGreaterThan(0); expect(args.getX(first)).toBeLessThan(1);
+    vfx.update(0.15, [], 0.4); expect(ribbons.count).toBe(0);
   });
 
   it('sweeps a closed cross section and casts ballistic drops independent of the camera', () => {
