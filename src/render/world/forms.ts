@@ -223,9 +223,17 @@ export class Forms extends TollKit {
   }
 
   solid(s: Solid, ground?:Heightfield) {
-    const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
+    const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
-    this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    // Older levels embed an entire pier flush in the last bay. Give its
+    // stonework relief in the shared batch (including the walkable cap).
+    // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
+    // alter the collision box or expand the toll gate's vault clearance.
+    const pier = s.tag==='wall-post' && s.group!==101;
+    const reveal = pier ? .03 : 0;
+    const lift = pier ? .018 : 0;
+    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
+    this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -302,8 +310,9 @@ export class Forms extends TollKit {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.capBox(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
-      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
+      // A continuous head stone stands proud of the wall's 8 cm drip edge.
+      this.capBox(tile, 0, h - cap / 2, 0, width + (pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
+      this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
