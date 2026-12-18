@@ -54,7 +54,7 @@ export function ascent():Level {
     rivers:[{points:[{x:-8,y:60},{x:8,y:60}],widths:[43,43],surfaceY:[-.54,-.54],flow:0}]};
   let id=10, lampId=10000; // preserve the authored rock and bell seeds
   function solid(tag:string,x:number,z:number,w:number,h:number,d:number,material:Solid['material']='stone',y=field.height(x,z)) {
-    const s:Solid={id:tag==='toro'||tag==='toro-eave'?lampId++:id++,tag,material,box:{min:{x:x-w/2,y,z:z-d/2},max:{x:x+w/2,y:y+h,z:z+d/2}}};
+    const s:Solid={id:tag==='toro'||tag==='toro-eave'||tag==='toro-cap'?lampId++:id++,tag,material,box:{min:{x:x-w/2,y,z:z-d/2},max:{x:x+w/2,y:y+h,z:z+d/2}}};
     level.solids.push(s); return s;
   }
   function put(kind:DecorKind,x:number,z:number,scale=1,tag?:string,yaw=0,seed=r.int(1,96012)) {
@@ -102,7 +102,8 @@ export function ascent():Level {
       if(z<275) {
         const y=field.height(x,z);
         solid('toro',x,z,.44,2.5,.44,'stone',y-.5).shape='cylinder';
-        solid('toro-eave',x,z,1.34,.6,1.34,'stone',y+2).shape='cylinder';
+        solid('toro-eave',x,z,1.34,.074,1.34,'stone',y+2).shape='cylinder';
+        solid('toro-cap',x,z,.14,.076,.14,'stone',y+2.074).shape='cylinder';
       }
     }
     for(const z of [302,316,330]) solid('temple-wall',side*22,z,.79,2.7,14);

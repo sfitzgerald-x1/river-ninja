@@ -18,6 +18,22 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('releases the original ink-pressure owner even when only stems use its clones',()=>{
+  const level=makeTestLevel(), scene=new T.Scene();
+  level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
+  level.zones=[]; level.forts=[]; level.rivers=[]; level.decor=[];
+  level.solids=[{id:1,material:'wood',tag:'trunk',shape:'cylinder',
+    box:{min:{x:-.1,y:-.3,z:-.1},max:{x:.1,y:4,z:.1}}}];
+  const disposed=vi.spyOn(T.ShaderMaterial.prototype,'dispose');
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  const bark=(scene.getObjectByName('bark-near') as T.Mesh).material as T.ShaderMaterial;
+  const release=vi.fn();
+  bark.uniforms.inkMap.value.addEventListener('dispose',release);
+  world.dispose();world.dispose();
+  expect(disposed.mock.contexts.filter(m=>m instanceof T.ShaderMaterial && m.uniforms===bark.uniforms)).toHaveLength(2);
+  expect(release).toHaveBeenCalledOnce();
+});
+
 it('shares wash uniforms but keeps ordinary, instanced and instance-coloured program keys separate',async()=>{
   const level=makeTestLevel(), scene=new T.Scene();
   level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);

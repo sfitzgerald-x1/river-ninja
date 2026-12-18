@@ -198,9 +198,9 @@ export class Forms extends Architecture {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
-    // Draw the complete lantern from the shaft. Its second, wider solid
-    // only blocks at the shade, not beside the player's legs.
-    if(s.tag==='toro-eave' && s.shape==='cylinder') return;
+    // Draw the complete lantern from the shaft. The rim and cap only
+    // supply the two landing heights of the same carved stone.
+    if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
     if(s.tag==='toro' && s.shape==='cylinder') {
       this.scale=Math.min(w,d)/.44;
       // The swept rim blocks from 2 m up, above the uphill approach.

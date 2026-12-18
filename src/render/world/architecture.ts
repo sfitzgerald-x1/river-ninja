@@ -353,7 +353,7 @@ export abstract class Architecture {
     return true;
   }
 
-  // A weathered tōrō, 2.6 m at unit scale. Turn the lotus foot and the
+  // A weathered tōrō, 2.15 m at unit scale. Turn the lotus foot and the
   // swept stone shade as rings; the carved corners rise above the eaves.
   protected toro(seed:number,base:number) {
     const dark='#4d5956', light='#929789', moss='#7b8b46', r=new Rng(seed);
@@ -382,19 +382,20 @@ export abstract class Architecture {
       this.add(bead,gold,0,1.59,.195,.073,.073,.05);
     }
     this.yaw=yaw;
-    const shade=new T.LatheGeometry([[.06,1.84],[.64,1.912],[.67,2],[.48,2.021],[.28,2.108],[.12,2.256],[0,2.256]].map(([x,y])=>new T.Vector2(x,y)),24);
+    // A player's 70 cm footprint can catch the centre even when their
+    // feet are over the rim. Use a low lotus boss instead of a tall spire.
+    const shade=new T.LatheGeometry([[.06,1.84],[.64,1.912],[.67,2.025],[.48,2.08],[.28,2.107],[.12,2.116],[0,2.116]].map(([x,y])=>new T.Vector2(x,y)),24);
     const p=shade.attributes.position;
     for(let i=0;i<p.count;i++) {
-      const x=p.getX(i),z=p.getZ(i),rise=.102*Math.cos(3*Math.atan2(x,z))**6*(Math.hypot(x,z)/.67)**3;
+      const x=p.getX(i),z=p.getZ(i),rise=.072*Math.cos(3*Math.atan2(x,z))**6*(Math.hypot(x,z)/.67)**3;
       p.setY(i,p.getY(i)+rise);
     }
     this.add(shade,stone,0,0,0,1,1,1);shade.dispose();
-    this.add(round,dark,0,2.252,0,.31,.088,.31);
-    this.add(silk,stone,0,2.378,0,.248,.254,.248);
-    this.add(point,light,0,2.51,0,.143,.18,.143);
+    this.add(round,dark,0,2.113,0,.29,.026,.29);
+    this.add(silk,light,0,2.122,0,.14,.056,.14);
     for(let i=0;i<19;i++) {
       const a=r.range(-.84,1.44)+seed,d=r.range(.29,.55);
-      this.add(bead,moss,Math.sin(a)*d,2.015+.3*(.52-d)+.049*Math.cos(3*a)**6,Math.cos(a)*d,.23,.116,.18);
+      this.add(bead,moss,Math.sin(a)*d,2.062+.108*(.52-d)+.023*Math.cos(3*a)**6,Math.cos(a)*d,.17,.064,.14);
     }
   }
 
