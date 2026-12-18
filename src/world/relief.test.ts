@@ -10,8 +10,7 @@ import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
-  terrainRibs,
-} from './relief';
+  terrainRibs, AIR_MARGIN } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -205,6 +204,12 @@ describe('the ascent relief', () => {
       for (const c of cont) {
         expect(c.crossed, `${c.arena} crossed: ${c.trail}`).toBe(false);
         expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
+        // THE AIR RULE (the motor's measured long jumps): every launch S on the low side and landing T beyond the line
+        // keeps ≥ AIR_MARGIN m beyond airReach(runUp(S), rise, onto, 'max') × AIR_SAFETY (or a rise no jump makes)
+        if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T} (run-up ${c.air.runUp} m, ${c.air.onto}): gap ${c.air.gap} vs reach ${c.air.reach}`).toBeLessThanOrEqual(-AIR_MARGIN);
+        // THE LIP RULE (a solid top beyond the line, or the line's own seal flush with its rim): no standable within 30 m
+        // reaches it by lipReach(gap) + LINE_TOP_MARGIN
+        if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}${c.lip.seal ? ' (the seal)' : ''}: gap ${c.lip.gap}`).toBeGreaterThan(0);
       }
       // escapes: no pocket on any shelf
       const esc = shelfEscapes(lv, p.info, p.sites);

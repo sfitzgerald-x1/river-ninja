@@ -1835,6 +1835,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   carveSteps(tc, info, [river]);
   // (a last rims pass: its tilt is gentle — no face — and the margin is the rims' to keep)
   containmentRims(tc, info);
+  // THE AIR RULE (the motor's measured long jumps): the low side's standable ground within the air reach of a line
+  // comes down until no long jump lands beyond it (with 2 m to spare)
+  airCaps(tc, info, [river]);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
@@ -3393,6 +3396,78 @@ export interface ContainmentResult {
   lowKind: string;
   reached: number;
   mask: Uint8Array;
+  /** THE AIR QUESTION (the motor's measured long jumps): the tightest pair of a reached standable launch cell S on the
+   *  low side and a landing cell T beyond the line — horizontal slack = airReach(runUp(S), T.y − S.y, onto, 'max') ×
+   *  AIR_SAFETY − the gap (> 0: the motor's table says it is made), rise slack = the landing limit − the rise. */
+  air: AirPair | null;
+  /** THE LIP RULE (a SOLID's top beyond the line — a seal, a rock — or any seal): the tightest pair, slack = T.y − S.y −
+   *  (lipReachMirror(gap) + LINE_TOP_MARGIN_MIRROR) (must be > 0: no jump grabs that top). */
+  lip: { S: [number, number, number]; T: [number, number, number]; gap: number; slack: number; seal: boolean } | null;
+}
+export interface AirPair {
+  leak: boolean;
+  S: [number, number, number];
+  T: [number, number, number];
+  runUp: number;
+  onto: 'solid' | 'terrain';
+  gap: number;
+  reach: number;
+  hSlack: number;
+  riseSlack: number;
+}
+
+// ---------------------------------------------------------------------------------------------- the motor's air reach
+/** MIRROR of MOTOR_REACH.air + airReach() (src/mechanics/shared/motorReach.ts on rn/mechanics-lead @ 8f1b963; world
+ *  code does not import mechanics): the largest edge-to-edge gap (m) crossed landing STANDING, by run-up × rise. */
+export const AIR_MIRROR = {
+  runUp: [0, 2, 4, 8, 14],
+  rise: [-4, -2, -1, 0, 1, 2, 3, 3.5, 4],
+  maxSolid: [
+    [18.09, 16.85, 16.34, 15.57, 15.25, 14.59, 13.91, 13.43, 13.11],
+    [27.7, 26.03, 25.19, 24.36, 23.94, 22.69, 21.65, 20.82, 19.78],
+    [27.78, 26.11, 25.28, 24.44, 24.03, 22.78, 21.73, 20.9, 19.86],
+    [27.74, 26.07, 25.24, 24.4, 23.98, 22.73, 21.69, 20.86, 19.82],
+    [27.78, 26.11, 25.28, 24.45, 24.03, 22.78, 21.73, 20.9, 19.86],
+  ],
+  maxTerrain: [
+    [17.44, 16.24, 15.38, 14.74, 13.95, 13.25, 12.14, 11.02, 0],
+    [26.84, 25.16, 24.15, 22.87, 21.84, 20.06, 18.18, 17.06, 0],
+    [26.94, 25.26, 24.23, 22.97, 21.94, 20.16, 17.96, 16.61, 0],
+    [26.87, 25.23, 24.16, 22.94, 21.87, 20.23, 17.94, 16.55, 0],
+    [26.94, 25.26, 24.23, 22.97, 21.94, 20.16, 17.96, 16.61, 0],
+  ],
+} as const;
+export const AIR_REACH_MAX_MIRROR = 27.78;
+/** MIRROR of MOTOR_REACH.lip (rn/mechanics-lead @ dc04efb): the highest SOLID top grabbed (m over the launch) by the
+ *  horizontal distance from the launch edge to the face; beyond 30 m none. */
+export const LIP_MIRROR = { dist: [0, 2, 5, 10, 15, 20, 25], rise: [6.39, 6.7, 6.7, 5.89, 5.81, 3.93, -0.65] } as const;
+export const LINE_TOP_MARGIN_MIRROR = 0.8;
+/** The highest solid top grabbed at `dist` m (an upper bound: the largest measured at this distance or beyond). */
+export function lipReachMirror(dist: number): number {
+  if (dist >= 30) return -Infinity;
+  const L = LIP_MIRROR;
+  let m = -Infinity;
+  for (let k = L.dist.length - 1; k >= 0; k--) {
+    m = Math.max(m, L.rise[k]);
+    if (L.dist[k] <= dist) break;
+  }
+  return m;
+}
+/** The safety factor on the table for the closure (the lead: × 1.05). */
+export const AIR_SAFETY = 1.05;
+/** airReach(runUp, rise, onto, 'max'): the next LARGER run-up and the next LOWER rise; rise above 4 → 0; below −4
+ *  the last segment's slope extrapolated. */
+export function airReachMax(runUp: number, rise: number, onto: 'solid' | 'terrain'): number {
+  const A = AIR_MIRROR;
+  const tbl = onto === 'solid' ? A.maxSolid : A.maxTerrain;
+  if (rise > A.rise[A.rise.length - 1] + 1e-9) return 0;
+  let i = A.runUp.findIndex((r) => r >= Math.max(0, runUp) - 1e-9);
+  if (i < 0) i = A.runUp.length - 1;
+  const row = tbl[i];
+  if (rise < A.rise[0] - 1e-9) return row[0] + ((row[0] - row[1]) / (A.rise[1] - A.rise[0])) * (A.rise[0] - rise);
+  let j = 0;
+  for (let k = 0; k < A.rise.length; k++) if (A.rise[k] <= rise + 1e-9) j = k;
+  return row[j];
 }
 
 /**
@@ -3474,6 +3549,120 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   for (let dr = -NC; dr <= NC; dr++) for (let dc = -NC; dc <= NC; dc++) if (Math.hypot(dr, dc) * cs <= CONTAIN.near) near.push([dr, dc]);
   const lr = layoutRiver(layout);
   const fallFeet = [...lr.fallAfter].filter((k) => k + 1 < lr.points.length).map((k) => lr.points[k + 1]);
+  // THE AIR QUESTION: from every reached standable cell S (dry, no hazard) within AIR_REACH_MAX + 2 m of the far side,
+  // every landing T beyond the line (standable terrain, or a solid's top) within that radius: is the gap inside the
+  // motor's air reach for S's run-up (straight level walkable ground behind S, away from T, ≤ 14 m) and the rise?
+  const AR = Math.ceil((AIR_REACH_MAX_MIRROR + 2) / cs);
+  const airDisk: [number, number, number][] = [];
+  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_REACH_MAX_MIRROR + 2) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  const runUpAt = (i: number, ux: number, uz: number): number => {
+    const x0 = vx(i);
+    const z0 = vz(i);
+    let d = 0;
+    for (let s1 = 1; s1 <= 14; s1++) {
+      const c = Math.round((x0 - ux * s1 - t.originX) / cs);
+      const r = Math.round((z0 - uz * s1 - t.originZ) / cs);
+      if (c < 0 || r < 0 || c >= C || r >= R) break;
+      const j = r * C + c;
+      if (!stand[j] || hazard[j] || !Number.isNaN(water[j]) || Math.abs(g[j] - g[i]) > 0.5) break;
+      d = s1;
+    }
+    return d;
+  };
+  const airPair = (reached: Uint8Array, beyond: (i: number) => boolean): AirPair | null => {
+    const far = new Uint8Array(n);
+    let any = false;
+    for (let i = 0; i < n; i++)
+      if (beyond(i) && stand[i] && Number.isNaN(water[i]) && !hazard[i]) {
+        far[i] = 1;
+        any = true;
+      }
+    if (!any) return null;
+    // (distance to the far side, to skip launch cells out of every reach)
+    const dFar = new Float32Array(n).fill(1e6);
+    for (let i = 0; i < n; i++) if (far[i]) dFar[i] = 0;
+    for (let pass = 0; pass < 2; pass++)
+      for (let k = 0; k < n; k++) {
+        const i = pass === 0 ? k : n - 1 - k;
+        const c = i % C;
+        const sg = pass === 0 ? -1 : 1;
+        if ((sg < 0 ? c > 0 : c < C - 1) && dFar[i + sg] + cs < dFar[i]) dFar[i] = dFar[i + sg] + cs;
+        const j = i + sg * C;
+        if (j >= 0 && j < n && dFar[j] + cs < dFar[i]) dFar[i] = dFar[j] + cs;
+      }
+    let best: AirPair | null = null;
+    for (let i = 0; i < n; i++) {
+      if (!reached[i] || far[i] || !stand[i] || hazard[i] || !Number.isNaN(water[i]) || dFar[i] > AIR_REACH_MAX_MIRROR + 2) continue;
+      const c = i % C;
+      const r = (i - c) / C;
+      for (const [dr, dc, d] of airDisk) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const j = rr * C + cc;
+        if (!far[j]) continue;
+        const rise = g[j] - g[i];
+        const onto = kind[j] === 0 ? 'terrain' : 'solid';
+        if (rise > (onto === 'terrain' ? 4 : 4) + 1e-9) continue;
+        const ru = runUpAt(i, (dc * cs) / d, (dr * cs) / d);
+        const reach = airReachMax(ru, rise, onto) * AIR_SAFETY;
+        if (reach <= 0) continue;
+        const gap = Math.max(0, d - cs);
+        const hSlack = reach - gap;
+        if (best && hSlack <= best.hSlack) continue;
+        // (the flight must clear what lies between: nothing higher than 3.5 m over the higher end — the late double
+        // jump and dash buy airtime, not height — a seal, a wall, a face in the way blocks it)
+        const top = Math.max(g[i], g[j]) + 3.5;
+        let blocked = false;
+        for (let u = 1; u < d / 1 && !blocked; u++) {
+          const f = u / d;
+          const k2 = Math.round(r + dr * f) * C + Math.round(c + dc * f);
+          if (g[k2] > top) blocked = true;
+        }
+        if (blocked) continue;
+        if (!best || hSlack > best.hSlack) best = { leak: hSlack > 0, S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], runUp: ru, onto, gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +((onto === 'terrain' ? 3.5 : 4) - rise).toFixed(2) };
+      }
+    }
+    return best;
+  };
+  // THE LIP RULE: every reached standable S on the low side within 30 m of a solid top T beyond the line (or of any
+  // seal's top): T.y − S.y > lipReachMirror(gap) + LINE_TOP_MARGIN_MIRROR
+  // (its own seal only: a seal behind the player — an earlier line's, seen from above — closes nothing here)
+  const sealOf = new Map<string, Box3>();
+  for (const sb of sealBoxes(layout, info)) sealOf.set(sb.arena, sb.box);
+  {
+    const cgb0 = courtGateBox(layout, info);
+    if (cgb0) sealOf.set('court', cgb0.box);
+  }
+  const lipPair = (reached: Uint8Array, beyond: (i: number) => boolean, seal: Box3 | null): ContainmentResult['lip'] => {
+    let best: ContainmentResult['lip'] = null;
+    const tops: number[] = [];
+    const inSeal = (i: number) => !!seal && vx(i) >= seal.min.x - cs && vx(i) <= seal.max.x + cs && vz(i) >= seal.min.z - cs && vz(i) <= seal.max.z + cs;
+    for (let i = 0; i < n; i++) if ((kind[i] === 3 && inSeal(i)) || (kind[i] !== 0 && kind[i] !== 3 && beyond(i))) tops.push(i);
+    if (!tops.length) return null;
+    const LR = Math.ceil(30 / cs);
+    const isTop = new Uint8Array(n);
+    for (const j of tops) isTop[j] = 1;
+    for (let i = 0; i < n; i++) {
+      if (!reached[i] || isTop[i] || !stand[i] || beyond(i) || !Number.isNaN(water[i])) continue;
+      const c = i % C;
+      const r = (i - c) / C;
+      for (let dr = -LR; dr <= LR; dr++)
+        for (let dc = -LR; dc <= LR; dc++) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+          const j = rr * C + cc;
+          if (!isTop[j]) continue;
+          const gap = Math.max(0, Math.hypot(dr, dc) * cs - cs);
+          const need = lipReachMirror(gap);
+          if (need === -Infinity) continue;
+          const slack = g[j] - g[i] - (need + LINE_TOP_MARGIN_MIRROR);
+          if (!best || slack < best.slack) best = { S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], gap: +gap.toFixed(2), slack: +slack.toFixed(2), seal: kind[j] === 3 };
+        }
+    }
+    return best;
+  };
   const floodFrom = (id: string, isStart: (x: number, z: number, i: number) => boolean, beyond: (i: number) => boolean, ga: number | null): ContainmentResult => {
     const seen = new Uint8Array(n);
     const parent = new Int32Array(n).fill(-1);
@@ -3599,7 +3788,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     }
     }
-    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen };
+    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
     };
   for (const A of arenas.slice(0, -1)) {
     const p = A.pad!;
@@ -5009,4 +5198,143 @@ export function escarpmentFaces(terrain: TerrainData, layout: AscentLayout, info
     }
   });
   return out;
+}
+
+/** The horizontal margin (m) every hard-line pair keeps beyond the motor's air reach × AIR_SAFETY (the lead's ruling). */
+export const AIR_MARGIN = 2;
+/** The least rise (m) from a launch to a landing `gap` m away (edge to edge) that no long jump makes, with AIR_MARGIN
+ *  to spare, from any run-up: > 4 m onto terrain always; lower when the gap is long. */
+export function safeRise(gap: number, onto: 'solid' | 'terrain' = 'terrain'): number {
+  const A = AIR_MIRROR;
+  // (the largest over every run-up: the table is not monotone in run-up — 2 m beats 14 m at some rises)
+  const tbl = onto === 'solid' ? A.maxSolid : A.maxTerrain;
+  const row = A.rise.map((_, k) => Math.max(...tbl.map((rw) => rw[k])));
+  // 'max' lookup: a rise in [r_k, r_k+1) reaches row[k]; safe from r_k up when every row[k..] × safety + margin ≤ gap
+  let rho = 4.2;
+  for (let k = A.rise.length - 1; k >= 0; k--) {
+    if (row[k] * AIR_SAFETY + AIR_MARGIN <= gap) rho = A.rise[k];
+    else break;
+  }
+  return rho;
+}
+
+/**
+ * THE AIR CAPS: on the LOW side of every hard line (the arenas' and the temple court's), every standable cell within
+ * AIR_REACH_MAX + 2 m of a standable cell beyond the line is lowered (never raised) until, for every such pair, the
+ * rise S → T is at least `safeRise(gap)` — no long jump from it lands beyond (with AIR_MARGIN). Pads, path floors and
+ * water are left alone. Returns the vertices lowered.
+ */
+export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const N = H.length;
+  const cs = tc.cellSize;
+  const L = info.layout;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  const wet = (x: number, z: number) => idx.some((w) => {
+    const h = w.sample(x, z);
+    return !!h && h.dist <= h.halfWidth + 1;
+  });
+  const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const cg = courtGroup(L, info);
+  const groups = cg === null ? info.arenaGroups : [...info.arenaGroups, cg];
+  const courtD = cg === null ? null : courtContainD(tc, info, cg);
+  const label = new Int16Array(N);
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) label[r * C + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
+  // (standable by either test — the steepest neighbour step, or the central-difference slope the heightfield reports —
+  // as the rims and the reach flood judge it)
+  const standable = (i: number) => {
+    const c = i % C;
+    let m = 0;
+    for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) if (j >= 0 && j < N) m = Math.max(m, Math.abs(H[i] - H[j]));
+    if (m <= Math.tan((52 * Math.PI) / 180) * cs) return true;
+    const gx = c > 0 && c < C - 1 ? (H[i + 1] - H[i - 1]) / (2 * cs) : 0;
+    const gz = i - C >= 0 && i + C < N ? (H[i + C] - H[i - C]) / (2 * cs) : 0;
+    return Math.atan(Math.hypot(gx, gz)) <= (52 * Math.PI) / 180;
+  };
+  const RAD = AIR_REACH_MAX_MIRROR + 2;
+  const AR = Math.ceil(RAD / cs);
+  const disk: [number, number, number][] = [];
+  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  let lowered = 0;
+  const cut = new Uint8Array(N);
+  const declared = reliefFeatures(info).list.filter((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment')).map((f) => f.rect);
+  for (const ga of groups) {
+    // the far side's standable dry ground at its shelf's height, within RAD of the line
+    const far = new Uint8Array(N);
+    let any = false;
+    for (let i = 0; i < N; i++) {
+      if (label[i] <= ga || (ga === cg && courtD ? courtD[i] : info.containD[i]) > RAD + 4) continue;
+      const x = tc.vx(i % C);
+      const z = tc.vz(Math.floor(i / C));
+      if (!standable(i) || H[i] < info.shelf(x, z) - 2 || wet(x, z)) continue;
+      far[i] = 1;
+      any = true;
+    }
+    if (!any) continue;
+    // (the launch cells: the low side's ground a walker reaches from its paths and pads — never a crest above a slide
+    // band, which nobody stands on — the reach flood then judges the rest, jumps included)
+    const walk = new Uint8Array(N);
+    const q: number[] = [];
+    for (let i = 0; i < N; i++) {
+      if (label[i] > ga || !standable(i)) continue;
+      const x = tc.vx(i % C);
+      const z = tc.vz(Math.floor(i / C));
+      if (info.pathD[i] <= 2 || pads.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1)) {
+        walk[i] = 1;
+        q.push(i);
+      }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const c = i % C;
+      for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) {
+        if (j < 0 || j >= N || walk[j] || label[j] > ga || !standable(j) || Math.abs(H[j] - H[i]) > 1.6) continue;
+        walk[j] = 1;
+        q.push(j);
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      if (!walk[i]) continue;
+      const c = i % C;
+      const r = (i - c) / C;
+      const x = tc.vx(c);
+      const z = tc.vz(r);
+      if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1) || wet(x, z)) continue;
+      let cap = Infinity;
+      for (const [dr, dc, d] of disk) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const j = rr * C + cc;
+        if (!far[j]) continue;
+        cap = Math.min(cap, H[j] - safeRise(Math.max(0, d - cs)));
+      }
+      if (cap < H[i]) {
+        H[i] = cap;
+        cut[i] = 1;
+        lowered++;
+      }
+    }
+    // (no face left where a cap meets the slope above it: from every lowered cell the ground round it, on the same
+    // side, falls to it at ≤ 65° — the hillside behind leans back instead of standing over the cut as a wall; the
+    // declared rock features keep their faces)
+    const STEP = Math.tan((65 * Math.PI) / 180) * cs;
+    const q2: number[] = [];
+    for (let i = 0; i < N; i++) if (cut[i] && label[i] <= ga) q2.push(i);
+    for (let h = 0; h < q2.length; h++) {
+      const i = q2[h];
+      const c = i % C;
+      for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) {
+        if (j < 0 || j >= N || label[j] > ga || H[j] <= H[i] + STEP || info.pathD[j] <= PATH_SHOULDER + 0.5) continue;
+        const x = tc.vx(j % C);
+        const z = tc.vz(Math.floor(j / C));
+        if (declared.some((f) => x >= f.x0 && x <= f.x1 && z >= f.z0 && z <= f.z1) || pads.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1)) continue;
+        H[j] = H[i] + STEP;
+        q2.push(j);
+      }
+    }
+  }
+  return lowered;
 }
