@@ -99,15 +99,25 @@ const r = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x
 export const ASCENT: AscentLayout = {
   bounds: r(-150, -300, 150, 305),
   stops: [
-    { id: 'spawn', name: 'The spawn grove', kind: 'spawn', centre: [60, -250], y: 2, pad: r(57, -253, 63, -247), annex: [r(34, -266, 74, -200)] },
+    { id: 'spawn', name: 'The spawn grove', kind: 'spawn', centre: [60, -250], y: 2, pad: r(57, -253, 63, -247), annex: [r(34, -266, 74, -206)] },
     { id: 'camp', name: 'The sakura camp', kind: 'camp', centre: [40, -195], y: 3, pad: r(30, -205, 50, -185) },
-    { id: 'A1', name: "The Bandit King's toll camp", kind: 'arena', centre: [0, -140], y: 6, pad: r(-16, -156, 16, -124), boss: 'banditKing' },
+    {
+      id: 'A1',
+      name: "The Bandit King's toll camp",
+      kind: 'arena',
+      centre: [0, -140],
+      y: 6,
+      pad: r(-16, -156, 16, -124),
+      // the reinforcements' pockets outside the two vault gaps
+      annex: [r(-20, -143, -16, -138), r(-3.5, -160, 2.5, -156)],
+      boss: 'banditKing',
+    },
     { id: 'stairs', name: 'The gate stairs and the shrine alley', kind: 'path', centre: [-38, -95], y: 14, pad: r(-41, -92, -35, -78) },
     { id: 'pond', name: 'The mirror pond', kind: 'pond', centre: [-30, -38], y: 21 },
     { id: 'A2', name: "The Dragon Empress's lantern court", kind: 'arena', centre: [-20, 15], y: 24, pad: r(-37, 0, -3, 30), annex: [r(-37, 30, -15, 42)], boss: 'dragonEmpress' },
     { id: 'gates', name: 'The thousand gates', kind: 'path', centre: [12, 60], y: 30 },
     { id: 'A3', name: "The Hollow Ronin's sunken shrine", kind: 'arena', centre: [46, 133], y: 46, pad: r(30, 117, 62, 149), boss: 'hollowRonin' },
-    { id: 'gate', name: 'The great stair and the temple gate', kind: 'gate', centre: [43, 216], y: 62, pad: r(34, 205, 52, 233) },
+    { id: 'gate', name: 'The great stair and the temple gate', kind: 'gate', centre: [43, 216], y: 62, pad: r(34, 205, 52, 227) },
     { id: 'A4', name: "The Shogun's hilltop temple", kind: 'temple', centre: [0, 244], y: 72, pad: r(-22, 216, 22, 272), annex: [r(22, 216, 30, 226)], boss: 'shogun' },
   ],
   paths: [
@@ -163,15 +173,15 @@ export const ASCENT: AscentLayout = {
         [-30, 21, -62],
         [-30, 21.5, -47],
         [-30, 22, -38],
-        [-30, 22, -29.5],
-        [-30, 20.35, -27],
-        [-30, 20.35, -24],
-        [-30, 20.35, -21],
-        [-30, 20.35, -18.5],
-        [-30, 21, -15],
+        [-30, 21, -31.5],
+        [-30, 20.35, -28.5],
+        [-30, 20.35, -25.3],
+        [-30, 20.35, -22.1],
+        [-30, 20.35, -18.9],
+        [-30, 21, -15.5],
       ],
     },
-    { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -15], [-30, 24, -2]] },
+    { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -15.5], [-30, 24, -2]] },
     { id: 'A2-floor', name: 'across the lantern court', width: 3, points: [[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]] },
     {
       id: 'thousand-gates',
@@ -201,9 +211,9 @@ export const ASCENT: AscentLayout = {
         [40, 62, 205],
       ],
     },
-    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[40, 62, 205], [40, 62, 214], [46, 62, 230]] },
-    { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[46, 62, 230], [24, 72, 230]] },
-    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[24, 72, 230], [0, 72, 230], [0, 72, 246], [0, 72, 258]] },
+    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[40, 62, 205], [40, 62, 214], [48, 62, 224], [48, 62, 230]] },
+    { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[48, 62, 230], [26, 72, 230]] },
+    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[26, 72, 230], [0, 72, 230], [0, 72, 246], [0, 72, 258]] },
   ],
   river: {
     width: 10,
@@ -227,7 +237,7 @@ export const ASCENT: AscentLayout = {
       [-12, 20, -56], // the spill over the pond's lip
       [-11.4, 8, -57.4], // fall 12
       [0, 7, -78],
-      [15, 6, -105],
+      [19, 6, -105],
       [26, 4.5, -140], // under the toll camp's bridge (deck 6 + 0.4)
       [20, 3, -190],
       [12, 1.5, -240],
