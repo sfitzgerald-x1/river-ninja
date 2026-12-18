@@ -28,7 +28,7 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[]) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array) {
   const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
@@ -36,7 +36,8 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   // low shores are saturated with cool ink even on a flat bank.
   const tones = ['#dbcdb7', '#b6bba1', '#84919c', '#788a8b', '#f6dfbb'].map(c => new T.Color(c));
   // Three independent weights: interpolating paint IDs would invent grass
-  // halfway between rock and earth. Shore/path use their original tint.
+  // halfway between rock and earth. The fourth byte marks waterfall cliffs
+  // independently of the soil on the path above and the shore below.
   const paintMix: number[] = [];
   const steps = new Uint16Array(heights.length);
   let finest = 1;
@@ -48,7 +49,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     const k = 1 - Math.min(.41, Math.max(0, crease * .3));
     const surface = paint?.[i] ?? 0;
     const tone = tones[surface] ?? tones[0];
-    paintMix.push(surface===0?255:0, surface===1?255:0, surface===2?255:0);
+    paintMix.push(surface===0?255:0, surface===1?255:0, surface===2?255:0, scarp?.[i]??0);
     colors.push(tone.r * k, tone.g * k, tone.b * k);
     if (col === cols - 1 || row === rows - 1) continue;
     const twist = heights[i] - heights[i + 1] - heights[i + cols] + heights[i + cols + 1];
@@ -97,7 +98,9 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     if(damp) damp.push(a*damp[i]+b*damp[i+1]+c*damp[i+cols]+d*damp[i+cols+1]);
     for (let k = 3 * i; k < 3 * i + 3; k++) {
       colors.push(a * colors[k] + b * colors[k + 3] + c * colors[k + 3 * cols] + d * colors[k + 3 * cols + 3]);
-      paintMix.push(Math.round(a*paintMix[k] + b*paintMix[k+3] + c*paintMix[k+3*cols] + d*paintMix[k+3*cols+3]));
+    }
+    for (let k=4*i;k<4*i+4;k++) {
+      paintMix.push(Math.round(a*paintMix[k] + b*paintMix[k+4] + c*paintMix[k+4*cols] + d*paintMix[k+4*cols+4]));
     }
     extra.set(key, id);
     return id;
@@ -146,7 +149,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  g.setAttribute('paintMix', new T.Uint8BufferAttribute(paintMix,3,true));
+  g.setAttribute('paintMix', new T.Uint8BufferAttribute(paintMix,4,true));
   if(damp) g.setAttribute('damp',new T.Uint8BufferAttribute(damp,1,true));
   g.setIndex(index);
   g.computeVertexNormals();

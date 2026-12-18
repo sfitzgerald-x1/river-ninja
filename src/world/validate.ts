@@ -3,7 +3,7 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, plainTrunk, RETURN_POSE_MIRROR, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
@@ -39,6 +39,16 @@ export interface ValidateOptions {
    * water. Default: nowhere (only the shallow-water safety rule applies).
    */
   hazardStretch?: (x: number, z: number) => boolean;
+  /** Smallest squad (default 3; a level of boss guards and archer pairs may allow 2). */
+  squadMin?: number;
+  /** Smallest courtyard side (default 30 m: a shogun fort; the ascent's arenas are checked by their own rules). */
+  minCourtyard?: number;
+  /** Require a fort's courtyard to be walled all round (default true; the ascent's arenas are sealed by the relief). */
+  enclosure?: boolean;
+  /** Check the valley forts' gate rules (one ground opening, plugged exactly; default true). The ascent's arenas have an entry and an exit. */
+  gateRules?: boolean;
+  /** Tree trunks: 'valley' (default: sized and climbable by the valley's rules) or 'plain' (the ascent's: `plainTrunk`, never climbable). */
+  trunks?: 'valley' | 'plain';
 }
 
 type WaterAt = (x: number, z: number) => { surfaceY: number } | null;
@@ -115,7 +125,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
-  out.push(...treeProblems(level, phys));
+  out.push(...treeProblems(level, phys, opts));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
   out.push(...rockDecorProblems(level, phys));
@@ -139,7 +149,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     return s;
   };
   /** A body standing at p: on the ground under its centre (± 0.05 m), with clearance, out of deep water and hazards. */
-  const onGround = (what: string, p: Vec3, radius: number, clearance: number) => {
+  const onGround = (what: string, p: Vec3, radius: number, clearance: number, returnPose = false) => {
     if (!Number.isFinite(p.x + p.y + p.z)) return out.push(`${what}: non-finite position`);
     if (!boxContainsXZ(B, p.x, p.z) || p.y < B.min.y || p.y > B.max.y) return out.push(`${what} ${fmt(p)}: outside level.bounds`);
     const g = phys.groundHeight(p.x, p.z, p.y + 0.05).y;
@@ -154,10 +164,95 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     const surface = surfaceAt(p.x, p.z);
     if (surface !== null && surface - p.y > WADE_MAX) out.push(`${what} ${fmt(p)}: stands in ${(surface - p.y).toFixed(2)} m of water (max ${WADE_MAX})`);
     if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, body))) out.push(`${what} ${fmt(p)}: inside a hazard zone`);
+    if (!returnPose) return 0;
+    // A VALID RETURN POSE, by the motor's own predicates (RETURN_POSE, mirrored in metrics): the standing box inside the
+    // bounds; support sampled at the centre and four corners at ± 0.9 × radius — on a solid the centre within 0.05 of
+    // its top and every sample within 0.3, on terrain a normal y ≥ 0.8 and every sample within 0.5; the feet ≤ 0.4 over
+    // the ground under the centre; the box inflated 0.5 m sideways and 0.1 m down touches no kill volume or deep water;
+    // dry (feet > water + 0.02); feet strictly above bounds.min.y + 2. (The settle tolerance needs a physics step: the
+    // POC's level-health tests cover it.)
+    const R = RETURN_POSE_MIRROR;
+    const f = R.footprint * R.radius;
+    const from = p.y + R.maxLift + 0.05;
+    const samples = [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]].map(([dx, dz]) => phys.groundHeight(p.x + dx, p.z + dz, from));
+    const top = Math.max(...samples.map((q) => q.y));
+    const onSolid = samples[0].solid !== null;
+    const not = (why: string) => out.push(`${what} ${fmt(p)}: not a return pose — ${why}`);
+    const box = box3(p.x - R.radius, p.y, p.z - R.radius, p.x + R.radius, p.y + R.height, p.z + R.radius);
+    if (box.min.x < B.min.x || box.max.x > B.max.x || box.min.z < B.min.z || box.max.z > B.max.z || box.max.y > B.max.y) not('the standing box leaves the level bounds');
+    if (onSolid && Math.abs(samples[0].y - top) > R.solidCentreTol) not(`on a solid, its centre is ${(top - samples[0].y).toFixed(2)} m under the support top (≤ ${R.solidCentreTol})`);
+    const reach = onSolid ? R.supportReach : R.terrainSampleDrop;
+    const drop = Math.max(...samples.map((q) => top - q.y));
+    if (drop > reach + 1e-6) not(`a footprint sample is ${drop.toFixed(2)} m under the support top (≤ ${reach}: a step or an edge under the feet)`);
+    if (!onSolid) {
+      const deg = hf.slopeDeg(p.x, p.z);
+      const ny = Math.cos((deg * Math.PI) / 180);
+      if (ny < R.terrainNormalY - 1e-6) not(`stands on a ${deg.toFixed(0)}° slope (normal y ${ny.toFixed(2)} < ${R.terrainNormalY})`);
+    }
+    if (p.y - samples[0].y > R.maxLift + 1e-6) not(`the feet are ${(p.y - samples[0].y).toFixed(2)} m over the ground under the centre (≤ ${R.maxLift})`);
+    const haz = box3(box.min.x - R.hazardMarginXZ, box.min.y - R.hazardMarginY, box.min.z - R.hazardMarginXZ, box.max.x + R.hazardMarginXZ, box.max.y, box.max.z + R.hazardMarginXZ);
+    if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, haz))) not(`a hazard zone within ${R.hazardMarginXZ} m of the standing box`);
+    const surf = surfaceAt(p.x, p.z);
+    if (surf !== null && p.y <= surf + R.dryAbove) not(`not dry (water at ${surf.toFixed(2)}, feet ${p.y.toFixed(2)})`);
+    if (!(p.y > B.min.y + R.killCutoffAbove)) not(`at or below the kill cutoff (bounds.min.y + ${R.killCutoffAbove})`);
     return 0;
   };
-  onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
-  for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
+  // (e) no terrain feature smaller than a footprint: heightfield cells ≥ 0.5 m
+  if (level.terrain.cellSize < 0.5) out.push(`terrain: cell size ${level.terrain.cellSize} m (≥ 0.5: no sub-footprint terrain features under a return pose)`);
+  // the kill cutoff (bounds.min.y + 2) can never reach a floor: bounds.min.y lies ≥ 3 m under the lowest ground of the
+  // level (every terrain cell — riverbeds and pools the player can wade included — and every solid's top)
+  {
+    let lowest = Infinity;
+    for (const h of level.terrain.heights) lowest = Math.min(lowest, h);
+    for (const sd of level.solids) lowest = Math.min(lowest, sd.box.max.y);
+    if (B.min.y > lowest - RETURN_POSE_MIRROR.minBoundsBelowGround) out.push(`bounds: min.y ${B.min.y.toFixed(2)} is within ${RETURN_POSE_MIRROR.minBoundsBelowGround} m of the lowest ground (${lowest.toFixed(2)}) — the kill cutoff (bounds.min.y + 2) must lie well under every floor`);
+  }
+  onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance, true);
+  for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance, true);
+  // debug starts (`Level.sections`, `?at=<id>`): standing poses like a checkpoint, unique ids, a finite yaw
+  const sectionIds = new Set<string>();
+  for (const sc of level.sections ?? []) {
+    if (sectionIds.has(sc.id)) out.push(`section '${sc.id}': duplicate id`);
+    sectionIds.add(sc.id);
+    if (!Number.isFinite(sc.yaw)) out.push(`section '${sc.id}': non-finite yaw`);
+    onGround(`section '${sc.id}'`, sc.pos, BODY.player.radius, ENVELOPE.standClearance, true);
+  }
+
+  // ------------------------------------------------------------------ slivers
+  // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the
+  // motor's standing test); flush vine strands are exempt. Walkable: open sky for 0.5 m over the top's centre.
+  for (const s of level.solids) {
+    if (s.tag === 'vine') continue;
+    const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
+    if (w >= 0.12 - 1e-9) continue;
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (phys.isFree(box3(cx - w / 2 + 1e-3, s.box.max.y + 0.01, cz - w / 2 + 1e-3, cx + w / 2 - 1e-3, s.box.max.y + 0.5, cz + w / 2 - 1e-3)) && s.box.max.y > hf.height(cx, cz) + 0.05)
+      out.push(`solid ${s.id}${s.tag ? ` (${s.tag})` : ''}: a ${w.toFixed(3)} m sliver with a walkable top (≥ 0.12 m, or no open top)`);
+  }
+
+  // ------------------------------------------------------------------ bodies vs seals and gates
+  // Fort.seal boxes are solid from load (until that fort's boss falls) and Fort.gate closes on engagement: no body may
+  // start inside one — the player start, every checkpoint, every enemy and boss spawn (and its patrol points), every
+  // shrine bell spot. A gate overlapping an enemy of ITS OWN fort (a guard in its doorway) is allowed.
+  {
+    const bodies: { what: string; box: Box3; fortId?: number }[] = [];
+    const add = (what: string, p: Vec3, radius: number, height: number, fortId?: number) => bodies.push({ what, box: box3(p.x - radius, p.y, p.z - radius, p.x + radius, p.y + height, p.z + radius), fortId });
+    add('player start', level.spawns.player, BODY.player.radius, BODY.player.height);
+    for (const c of level.checkpoints) add(`checkpoint ${c.id}`, c.pos, BODY.player.radius, BODY.player.height);
+    for (const e of level.spawns.enemies) {
+      const size = e.kind === 'shogun' ? BODY.shogun : BODY.ninja;
+      add(`${e.kind} ${e.id}`, e.pos, size.radius, size.height, e.fortId);
+      e.patrol?.forEach((q, i) => add(`${e.kind} ${e.id} patrol[${i}]`, q, size.radius, size.height, e.fortId));
+    }
+    for (const f of level.forts) if (f.shrine) add(`fort ${f.id} shrine bell`, f.shrine, BODY.player.radius, BODY.player.height);
+    for (const f of level.forts) {
+      (f.seal ?? []).forEach((sb, i) => {
+        for (const bd of bodies) if (boxesOverlap(sb, bd.box)) out.push(`${bd.what}: inside fort ${f.id}'s seal ${i} (solid from load)`);
+      });
+      if (f.gate) for (const bd of bodies) if (boxesOverlap(f.gate, bd.box) && bd.fortId !== f.id) out.push(`${bd.what}: inside fort ${f.id}'s gate (it closes on engagement)`);
+    }
+  }
 
   // ------------------------------------------------------------------ enemies, squads, patrols
   const groups = new Map<number, number>();
@@ -177,7 +272,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       }
     }
   }
-  for (const [g, n] of groups) if (n < 3 || n > 5) out.push(`ninja group ${g}: ${n} ninjas (squads are 3–5)`);
+  const sqMin = opts.squadMin ?? 3;
+  for (const [g, n] of groups) if (n < sqMin || n > 5) out.push(`ninja group ${g}: ${n} ninjas (squads are ${sqMin}–5)`);
 
   // ------------------------------------------------------------------ forts
   for (const e of level.spawns.enemies) {
@@ -193,7 +289,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     else if (boss.kind !== 'shogun' || boss.fortId !== f.id) out.push(`fort ${f.id}: boss ${boss.id} must be a shogun with fortId ${f.id}`);
     const c = f.courtyard;
     if (!insideBox(f.bounds, c)) out.push(`fort ${f.id}: courtyard must lie inside its bounds`);
-    if (c.max.x - c.min.x < 30 || c.max.z - c.min.z < 30) out.push(`fort ${f.id}: courtyard ${(c.max.x - c.min.x).toFixed(1)} × ${(c.max.z - c.min.z).toFixed(1)} m is smaller than 30 × 30`);
+    const cMin = opts.minCourtyard ?? 30;
+    if (c.max.x - c.min.x < cMin || c.max.z - c.min.z < cMin) out.push(`fort ${f.id}: courtyard ${(c.max.x - c.min.x).toFixed(1)} × ${(c.max.z - c.min.z).toFixed(1)} m is smaller than ${cMin} × ${cMin}`);
     let lo = Infinity;
     let hi = -Infinity;
     for (let x = c.min.x; x <= c.max.x + 1e-6; x += 2)
@@ -210,10 +307,10 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       )
     )
       out.push(`fort ${f.id}: courtyard (floor ${floorY.toFixed(2)}) is not covered in 3D by a fortInterior zone (x/z over the courtyard, floor … floor + 3 m)`);
-    out.push(...enclosureProblems(f, floorY, phys));
+    if (opts.enclosure !== false) out.push(...enclosureProblems(f, floorY, phys));
     if (boss && !(boxContainsXZ(c, boss.pos.x, boss.pos.z) && boss.pos.y >= c.min.y && boss.pos.y <= c.max.y)) out.push(`fort ${f.id}: shogun ${boss.id} stands outside the courtyard`);
     if (!f.entrances.length) out.push(`fort ${f.id}: no entrances`);
-    out.push(...gateProblems(f, floorY, phys, level));
+    if (opts.gateRules !== false) out.push(...gateProblems(f, floorY, phys, level));
     f.entrances.forEach((e, i) => {
       if (!sizeOk(e)) return out.push(`fort ${f.id}: entrance ${i} is empty`);
       const hit = phys.querySolids(e);
@@ -227,6 +324,9 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   level.rivers.forEach((r, ri) => {
     if (r.points.length < 2) return out.push(`river ${ri}: needs ≥ 2 points`);
     if (r.widths.length !== r.points.length || r.surfaceY.length !== r.points.length) return out.push(`river ${ri}: points / widths / surfaceY lengths differ (${r.points.length}/${r.widths.length}/${r.surfaceY.length})`);
+    // a waterfall (a near-vertical step: > 1 m of drop per m) is not checked, nor the first 2.5 m below it — the 2 m
+    // terrain grid cannot hold the lip and the plunge in one cell
+    const fall = (k: number) => k >= 0 && k < r.points.length - 1 && Math.abs(r.surfaceY[k] - r.surfaceY[k + 1]) > Math.hypot(r.points[k + 1].x - r.points[k].x, r.points[k + 1].y - r.points[k].y);
     for (let i = 0; i < r.points.length - 1; i++) {
       const a = r.points[i];
       const b = r.points[i + 1];
@@ -235,6 +335,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
         const x = a.x + ((b.x - a.x) * k) / n;
         const z = a.y + ((b.y - a.y) * k) / n;
         if (!boxContainsXZ(B, x, z)) continue;
+        if (fall(i) || (fall(i - 1) && Math.hypot(x - a.x, z - a.y) < 2.5) || (fall(i + 1) && Math.hypot(x - b.x, z - b.y) < 2.5)) continue;
         const s = r.surfaceY[i] + ((r.surfaceY[i + 1] - r.surfaceY[i]) * k) / n;
         if (hf.height(x, z) >= s) {
           out.push(`river ${ri}: terrain ${hf.height(x, z).toFixed(2)} at (${x.toFixed(1)}, ${z.toFixed(1)}) is not below the surface ${s.toFixed(2)}`);
@@ -260,6 +361,18 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       continue;
     }
     if (d.kind === 'mist') continue;
+    // route markers hang where the line needs them (banners on walls, flag lines over gaps): any finite height inside
+    // the level's vertical bounds, no ground contact
+    if ((d.kind as string) === 'routeMarker') {
+      if (!Number.isFinite(d.pos.y) || d.pos.y < B.min.y || d.pos.y > B.max.y) out.push(`decor ${d.id} (routeMarker) ${fmt(d.pos)}: height outside level.bounds`);
+      continue;
+    }
+    // a brazier's fire sits on its bronze stand, 0.885 × scale above the floor (World Art)
+    if (d.kind === 'campfire' && d.tag === 'brazier') {
+      const floor = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y).y;
+      if (Math.abs(d.pos.y - (floor + 0.885 * (d.scale ?? 1))) > 0.05) out.push(`decor ${d.id} (brazier) ${fmt(d.pos)}: must sit 0.885 × scale over the floor (${floor.toFixed(2)})`);
+      continue;
+    }
     const terrain = hf.height(d.pos.x, d.pos.z);
     const g = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y + 0.05).y;
     if (d.pos.y < terrain - 0.6 || d.pos.y > g + 0.1) out.push(`decor ${d.id} (${d.kind}) ${fmt(d.pos)}: not on the ground (terrain ${terrain.toFixed(2)}, ground ${g.toFixed(2)})`);
@@ -525,7 +638,7 @@ function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level)
  * to exactly one tree; trunks keep TREE.minGap from every other solid and TREE.laneClear from patrol legs, spawns,
  * checkpoints and the player start. (Grounding is the GROUNDED_TAGS rule; the main-route clearance is checkMainRoute.)
  */
-function treeProblems(level: Level, phys: PhysicsWorld): string[] {
+function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = {}): string[] {
   const out: string[] = [];
   const trunks = level.solids.filter((s) => s.tag === 'trunk');
   const cell = new Map<string, Solid[]>();
@@ -540,8 +653,18 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   };
   // bamboo is SOFT: drawn (decor) and hiding (thicket zones), never a solid
   for (const s of level.solids) if (s.material === 'bamboo') report(`solid ${s.id}: material bamboo — bamboo is decor only (it never blocks a body, a shot or a line of sight)`);
+  // the slide band's slope forest (decor tagged 'slope…', the terrain coder's): no trunks — instead it stands only on
+  // unwalkable ground (≥ 40°) and never inside a thicket zone
+  const thicketZones = level.zones.filter((z) => z.kind === 'thicket');
+  let slopeBad = 0;
   for (const d of level.decor) {
-    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo') continue;
+    if (!d.tag?.startsWith('slope')) continue;
+    const deg = phys.terrain.slopeDeg(d.pos.x, d.pos.z);
+    const inThicket = thicketZones.some((z) => d.pos.x >= z.box.min.x && d.pos.x <= z.box.max.x && d.pos.z >= z.box.min.z && d.pos.z <= z.box.max.z);
+    if ((deg < 40 || inThicket) && slopeBad++ < 6) report(`slope decor ${d.id} (${d.kind}) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): ${inThicket ? 'inside a thicket zone' : `on ${deg.toFixed(0)}° ground (the slope forest stands on ≥ 40°)`}`);
+  }
+  for (const d of level.decor) {
+    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo' || d.tag?.startsWith('slope')) continue;
     const scale = d.scale ?? 1;
     if (treeHeight(d.kind, scale) < TREE.saplingH) continue;
     const near: Solid[] = [];
@@ -554,14 +677,19 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     const s = near[0];
     owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
-    const hw = trunkHalfWidth(d.kind, scale);
+    // a GREAT tree (decor tag 'great-tree'): its own thick trunk to its fork
+    const plain = opts.trunks === 'plain' ? plainTrunk(scale, d.tag === 'great-tree') : null;
+    const great = plain ?? (d.tag === 'great-tree' ? greatTrunk(scale) : null);
+    const hw = great ? great.half : trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
     if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
     if (s.material !== 'wood') report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is wood`);
-    if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
-    const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
-    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
+    const mustClimb = plain ? false : great ? true : trunkClimbable(d.kind, scale);
+    if (!!s.climbable !== mustClimb) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${mustClimb}`);
+    const rise = great ? great.rise : trunkRise(d.kind, scale);
+    const top = phys.terrain.height(d.pos.x, d.pos.z) + rise;
+    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${rise.toFixed(3)} = ${top.toFixed(3)}`);
   }
   for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
   // clearance: other solids, lanes, spawns, checkpoints
@@ -587,7 +715,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   const g = TREE.minGap;
   for (const s of trunks) {
     const b = s.box;
-    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id);
+    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && o.tag !== 'branch');
     for (const o of others) {
       report(`trunk ${s.id}: within ${g} m of solid ${o.id}${o.tag ? ` (${o.tag})` : ''}`);
       break;
@@ -622,7 +750,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
 function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const zones = level.zones.filter((z) => z.kind === 'thicket');
-  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, r: trunkHalfWidth('bamboo', d.scale ?? 1) }));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo' && !d.tag?.startsWith('slope')).map((d) => ({ x: d.pos.x, z: d.pos.z, r: trunkHalfWidth('bamboo', d.scale ?? 1) }));
   const area = (x0: number, z0: number, x1: number, z1: number) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
   const legs = level.spawns.enemies.filter((e) => e.patrol && e.patrol.length > 1).map((e) => ({ id: e.id, line: [...e.patrol!, e.patrol![0]].map((p) => [p.x, p.z] as [number, number]) }));
   const valley = level.name === VALLEY_NAME;
@@ -666,7 +794,8 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
       }
   }
   const inZone = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
-  for (const g of bambooGroves(level.decor)) {
+  // (the slide band's slope forest and the road verge's young canes are not grove canes: they hide nothing)
+  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope') && d.tag !== 'young'))) {
     if (!isThicketGrove(g)) continue;
     const at = `bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
     const covered = g.canes.filter((c) => inZone(c.x, c.z)).length;
@@ -697,7 +826,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
  */
 export function bambooDensityProblems(level: Level): string[] {
   const out: string[] = [];
-  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, id: d.id }));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo' && !d.tag?.startsWith('slope')).map((d) => ({ x: d.pos.x, z: d.pos.z, id: d.id }));
   if (!canes.length) return out;
   const B = BAMBOO;
   // clumps: single-link at clumpLink
@@ -988,9 +1117,9 @@ export function vineProblems(level: Level, phys: PhysicsWorld): string[] {
 
 /**
  * THE RIVER NEVER FOLDS (a fall is its own record): every flowing reach descends — never rising downstream — at ≤ 10°
- * per segment (a steeper drop is a `Fall`, the reach split at its lip), and every height change between two consecutive
- * flowing reaches is exactly one `Fall` whose lip / foot lie within 0.5 m of the upper reach's end / the lower reach's
- * start surface (and within their half widths + 1 m in plan).
+ * per segment (a steeper drop is a `Fall`, the reach split at its lip), and every height change between two reaches of
+ * one course (joined by continuity, not by their order in `level.rivers`) is exactly one `Fall` whose lip / foot lie
+ * within 0.5 m of the upper reach's end / the lower reach's start surface (and within their half widths + 1 m in plan).
  */
 export function riverFallProblems(level: Level): string[] {
   const out: string[] = [];
@@ -1004,22 +1133,35 @@ export function riverFallProblems(level: Level): string[] {
       if (dy > 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): rises ${dy.toFixed(2)} m downstream`);
       else if (deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): drops at ${deg.toFixed(1)}° (≤ 10°: a steeper drop is a Fall, the reach split at its lip)`);
     }
-  for (let i = 1; i < reaches.length; i++) {
-    const a = reaches[i - 1];
-    const b = reaches[i];
-    const pa = a.points[a.points.length - 1];
-    const pb = b.points[0];
-    const ya = a.surfaceY[a.surfaceY.length - 1];
-    const yb = b.surfaceY[0];
-    if (Math.abs(ya - yb) < 0.5 && Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.5) continue; // a plain join
-    const near = falls.filter(
-      (f) =>
-        Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) <= a.widths[a.widths.length - 1] / 2 + 1 &&
-        Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) <= b.widths[0] / 2 + 1 &&
-        Math.abs(f.lip.y - ya) <= 0.5 &&
-        Math.abs(f.foot.y - yb) <= 0.5,
-    );
-    if (near.length !== 1) out.push(`river: reaches ${i - 1} → ${i} step ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${near.length} matching falls (exactly one)`);
+  // COURSES: reaches join by continuity, never by their order in `level.rivers` (independent rivers may interleave). A
+  // reach's end joins the next reach's start PLAINLY (within its half-width + 1 m in plan, < 0.5 m apart in height) or
+  // through exactly one FALL (lip at the upper end, foot at the lower start, each within half-width + 1 m and 0.5 m).
+  const end = (r: River) => ({ x: r.points[r.points.length - 1].x, z: r.points[r.points.length - 1].y, y: r.surfaceY[r.surfaceY.length - 1], hw: r.widths[r.widths.length - 1] / 2 });
+  const start = (r: River) => ({ x: r.points[0].x, z: r.points[0].y, y: r.surfaceY[0], hw: r.widths[0] / 2 });
+  const used = new Set<number>();
+  for (const [i, ra] of reaches.entries()) {
+    const ea = end(ra);
+    let joined = false;
+    let step: { j: number; dy: number } | null = null;
+    for (const [j, rb] of reaches.entries()) {
+      if (j === i) continue;
+      const sb = start(rb);
+      const d = Math.hypot(ea.x - sb.x, ea.z - sb.z);
+      if (d <= ea.hw + 1 && Math.abs(ea.y - sb.y) < 0.5) {
+        joined = true;
+        continue;
+      }
+      const fs = falls
+        .map((f, fi) => ({ f, fi }))
+        .filter(({ f }) => Math.hypot(f.lip.x - ea.x, f.lip.z - ea.z) <= ea.hw + 1 && Math.abs(f.lip.y - ea.y) <= 0.5 && Math.hypot(f.foot.x - sb.x, f.foot.z - sb.z) <= sb.hw + 1 && Math.abs(f.foot.y - sb.y) <= 0.5);
+      if (fs.length === 1) {
+        joined = true;
+        used.add(fs[0].fi);
+      } else if (fs.length > 1) out.push(`river: reaches ${i} → ${j} at (${ea.x.toFixed(1)}, ${ea.z.toFixed(1)}): ${fs.length} falls join them (exactly one)`);
+      else if (d <= ea.hw + 16 && ea.y - sb.y >= 0.5 && (!step || d < Math.hypot(ea.x - start(reaches[step.j]).x, ea.z - start(reaches[step.j]).z))) step = { j, dy: ea.y - sb.y };
+    }
+    if (!joined && step) out.push(`river: reaches ${i} → ${step.j} step ${step.dy.toFixed(1)} m at (${ea.x.toFixed(1)}, ${ea.z.toFixed(1)}) with 0 matching falls (exactly one)`);
   }
+  for (const [fi, f] of falls.entries()) if (!used.has(fi)) out.push(`river: the fall at (${f.lip.x.toFixed(1)}, ${f.lip.z.toFixed(1)}) joins no two reaches (lip at an upper reach's end, foot at a lower reach's start)`);
   return out;
 }

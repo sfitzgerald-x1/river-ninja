@@ -232,7 +232,8 @@ describe('3D character renderer', () => {
     }
   });
   it('updates King fury and bristle immediately while only the fur links carry hitch debt', async () => {
-    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
     renderer.init(scene);
     await renderer.ready;
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
@@ -2361,7 +2362,7 @@ describe('3D character renderer', () => {
         thrower = new Rig(library, 'player');
       v.anim = 'sprint';
       v.vel.z = 12.5;
-      for (let i = -10; i <= 30; i++) {
+      for (let i = -10; i <= 42; i++) {
         v.animTime = (i + 10) * FIXED_DT;
         run.pose(v, FIXED_DT);
         const throwing = i >= 0 && i < 27;
@@ -2372,14 +2373,21 @@ describe('3D character renderer', () => {
         for (const joint of ['hips', 'footL', 'footR'] as const)
           expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
         expect(thrower.yaw).toBe(run.yaw);
-        if (i === 6) {
+        if (anim === 'throw' && i === 6) {
           const dir = new T.Vector3()
             .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
             .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
             .normalize();
           expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
         }
-        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+        // Fire gathers first, then meets the bolt (not a shoulder ray).
+        // With no event bus the first non-cast view supplies the release.
+        if (anim === 'cast' && i >= 22 && i <= 27) {
+          const palm = new T.Vector3(0, 0.085, 0).applyMatrix4(thrower.parts.handR.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0.24, v.height * 0.6, 0.32))).toBeLessThan(0.002);
+        }
+        if (i < 0 || i >= (anim === 'throw' ? 27 : 40))
+          expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
       thrower.dispose();
       run.dispose();
@@ -2408,6 +2416,34 @@ describe('3D character renderer', () => {
       expect(high - low).toBeGreaterThan(0.24);
     }
     scarf.dispose();
+    brush.dispose();
+  });
+  it.each([30, 60, 144])('opens the sprint stroke to the chase camera and away from either wall at %i Hz', (hz) => {
+    const brush = brushTexture();
+    const v = hero();
+    const neck = new T.Vector3(0, 1.42, 0);
+    v.vel.z = 12.5;
+    for (const side of [0, -1, 1]) {
+      const scarf = new Scarf(washes(brush), true, false);
+      const rig = new Rig(library, 'player');
+      v.anim = side ? 'wallRun' : 'sprint';
+      v.grounded = !side;
+      v.wallNormal = side ? { x: side, y: 0, z: 0 } : null;
+      for (let i = 0; i < 2 * hz; i++) {
+        v.animTime = i / hz;
+        v.pos.z += v.vel.z / hz;
+        rig.pose(v, 1 / hz);
+        neck.set(0, 0, -0.24).applyMatrix4(rig.parts.neck.matrixWorld).add(v.pos);
+        scarf.update(v, neck, 0, 1 / hz, v.animTime);
+        if (i < hz) continue;
+        // Measure the solid stroke before the dry, fragment-discarded tip.
+        const stroke = scarf.points[22];
+        expect((stroke.x - neck.x) * (side || -1)).toBeGreaterThan(side ? 0.5 : 0.65);
+        expect(neck.z - scarf.points.at(-1)!.z).toBeGreaterThan(side ? 2.2 : 2.45);
+      }
+      rig.dispose();
+      scarf.dispose();
+    }
     brush.dispose();
   });
   it('constrains the entire scarf ribbon while sprinting along either wall', () => {
@@ -2896,6 +2932,58 @@ describe('3D character renderer', () => {
     expect(r.parts.sword.matrixWorld.elements[13]).toBeGreaterThan(0.67);
     r.dispose();
   });
+  it.each([false, true])(
+    'follows the closest hearth in world space (named: %s) and goes dark out of range',
+    async (named) => {
+      const renderer = new InkCharacterRenderer();
+      const scene = new T.Scene();
+      const group = new T.Group();
+      group.position.x = 1;
+      const lamp = new T.PointLight(0xff8034, 8, 5);
+      lamp.position.set(1, 0.7, 0);
+      const other = new T.PointLight(0xffffff, 8, 5);
+      other.position.x = named ? 0 : 3;
+      if (named) lamp.name = 'hearth-light';
+      group.add(other, lamp);
+      scene.add(group);
+      renderer.init(scene);
+      await renderer.ready;
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'ninja',
+        ninjaClass: 'bandit',
+        anim: 'sit',
+        pos: { x: 0, y: 0, z: 0 },
+      };
+      renderer.sync([v], FIXED_DT, 1);
+      const coat = scene.getObjectByName('ninja')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      const light: T.Vector4 = coat.material.uniforms.hearth.value;
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      lamp.intensity = 4;
+      renderer.sync([v], FIXED_DT, 2);
+      expect(light.w).toBeCloseTo(0.42);
+      // The nearest usable fallback must survive init, even if it was visited
+      // before the named lamp. No new traversal when the hearth goes dark.
+      other.position.set(1.5, 0.7, 0);
+      lamp.intensity = 0;
+      renderer.sync([v], FIXED_DT, 3);
+      expect(light.x).toBe(2.5);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.intensity = 8;
+      lamp.position.z = 10;
+      renderer.sync([v], FIXED_DT, 4);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.position.z = 0;
+      renderer.sync([v], FIXED_DT, 5);
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      group.position.z = 10;
+      renderer.sync([v], FIXED_DT, 6);
+      expect(light.w).toBe(0);
+      renderer.dispose();
+    },
+  );
   it('keeps the bandit kit and untinted skin from camp sit through combat on a reused blade ID', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -2905,12 +2993,21 @@ describe('3D character renderer', () => {
     renderer.sync([v], FIXED_DT, 0);
     const blade = scene.getObjectByName('ninja')!;
     const kit = model('ninja', 'bandit');
+    // The King's rope, bronze and fur must fit the original grunt batch.
+    expect(kit.index!.count / 3).toBeLessThan(8718);
+    const { swatch } = kit.attributes;
+    const pigments = new Set<number>();
+    for (let i = 0; i < swatch.count; i++) pigments.add(swatch.getY(i));
+    expect([...pigments]).toEqual(expect.arrayContaining([11, 20, 21]));
     v.ninjaClass = 'bandit';
     for (const anim of ['sit', 'standUp', 'run', 'swipe'] as const) {
       v.anim = anim;
       renderer.sync([v], FIXED_DT, 1);
       const root = scene.getObjectByName('ninja')!;
       expect(root).not.toBe(blade);
+      // Coat and skin with their hulls, plus the trail during a swipe.
+      const draws = root.children.filter((o) => o instanceof T.Mesh && o.visible);
+      expect(draws).toHaveLength(anim === 'swipe' ? 5 : 4);
       const coat = root.children[0] as T.Mesh;
       expect(coat.geometry.attributes.swatch.array).toEqual(kit.attributes.swatch.array);
       const skin = root.children.find((o) => o instanceof T.SkinnedMesh && !o.material.defines.HULL) as T.SkinnedMesh<
@@ -3084,6 +3181,57 @@ describe('3D character renderer', () => {
     expect(scene.getObjectByName('player')!.visible).toBe(true);
     expect(scene.getObjectByName('ninja')!.visible).toBe(false);
     renderer.dispose();
+  });
+
+  it('prewarms the thrown iron and the five live Phase passes without leaking a visible prop or ghost', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    expect(renderer.warmVariants()).toHaveLength(0);
+    renderer.sync([v], FIXED_DT, 0);
+    const iron = scene.getObjectByName('cleaver-warm') as T.Mesh;
+    expect(iron.visible).toBe(false);
+    expect(iron.parent).toBe(scene.getObjectByName('player'));
+    expect(scene.children).toHaveLength(2);
+    const variants = renderer.warmVariants();
+    expect(variants).toHaveLength(1);
+    const layers: T.ShaderMaterial[] = [];
+    scene.traverse((o) => {
+      if (o instanceof T.Mesh && o.visible && o.material.uniforms?.ghost) layers.push(o.material);
+    });
+    expect(layers).toHaveLength(5);
+    const state = () => layers.map((m) => [m.transparent, m.depthWrite, m.uniforms.ghost.value]);
+    const initial = state();
+    variants[0].apply();
+    const warm = state();
+    expect(warm.every(([transparent, depth, ghost]) => transparent && !depth && ghost === 1)).toBe(true);
+    variants[0].restore();
+    expect(state()).toEqual(initial);
+    renderer.sync([{ ...v, phased: true, presence: 0.25 }], FIXED_DT, FIXED_DT);
+    expect(state()).toEqual(warm);
+    renderer.syncProjectiles(
+      [
+        {
+          kind: 'cleaver',
+          id: 7,
+          owner: 'enemy',
+          pos: new T.Vector3(),
+          vel: new T.Vector3(1, 0, 0),
+          spin: 0,
+          stuck: false,
+        },
+      ],
+      FIXED_DT,
+      0.1,
+    );
+    const thrown = scene.children.at(-1)!.children[0] as T.Mesh;
+    expect(thrown.material).toBe(iron.material);
+    expect(thrown.geometry).toBe(iron.geometry);
+    expect(iron.visible).toBe(false);
+    renderer.dispose();
+    expect(scene.children).toHaveLength(0);
   });
 
   it.each(['first frame', 'from full presence'])(
@@ -3468,13 +3616,94 @@ describe('3D character renderer', () => {
       }
       if (i === 103 && drop === i) expect(silk.arc).toBeGreaterThan(0.95);
       if ((i === 117 && drop > i) || (!broken && i === drop)) expect(silk.sweep).toBe(1);
-      if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+      if (v.telegraph === 'fire')
+        expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368)), `dragon at tick ${i}`).toBeLessThan(0.003);
       palm.copy(nextPalm);
       cuff.copy(nextCuff);
     }
     expect(silk.lift).toBeCloseTo(0, 5);
     expect(silk.wind).toBeGreaterThan(0);
     rig.dispose();
+  });
+  it.each([30, 60, 144])(
+    'keeps the Empress offering palm fixed, then folds through a refused landing at %i Hz',
+    (hz) => {
+      const r = new Rig(library, 'shogun', 'dragonEmpress');
+      const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8, grounded: false };
+      const mark = new T.Vector3(-0.407, 1.549, 0.368),
+        last = new T.Vector3();
+      let peak = 0,
+        low = Infinity,
+        high = -Infinity,
+        bowed = Infinity;
+      // The court refused the first touchdown at the water's edge. The next
+      // view freezes, rises at dash speed with progress zero, then moves across.
+      for (let f = 0; f <= hz * 4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const held = tick < 90,
+          drop = tick < 110,
+          retry = tick < 137;
+        v.anim = held ? 'levitate' : drop ? 'fall' : retry ? 'levitate' : 'stagger';
+        v.animTime = (tick - (held ? 0 : drop ? 90 : retry ? 110 : 137)) / 60;
+        v.telegraph = held ? 'fire' : undefined;
+        v.animProgress = held ? tick / 90 : retry ? 0 : Math.min(1, v.animTime / 1.5);
+        v.grounded = !retry;
+        v.vel.y = held || v.grounded ? 0 : drop ? -14 : tick === 110 ? 0 : tick < 116 ? 30 : tick < 120 ? 0 : -8;
+        r.pose(v, 1 / hz);
+        const y = r.parts.hood.matrixWorld.elements[13];
+        if (held) {
+          const palm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld);
+          expect(palm.distanceTo(mark)).toBeLessThan(0.01);
+          low = Math.min(low, y);
+          high = Math.max(high, y);
+        }
+        if (v.grounded) bowed = Math.min(bowed, y);
+        const free = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.offhand.matrixWorld);
+        if (f) peak = Math.max(peak, free.distanceTo(last));
+        last.copy(free);
+      }
+      expect(peak).toBeLessThan(0.065 * Math.max(1, 60 / hz));
+      expect(high - low).toBeGreaterThan(0.08);
+      expect(bowed).toBeLessThan(1.12);
+      expect(r.parts.hood.matrixWorld.elements[13]).toBeGreaterThan(1.4);
+      r.dispose();
+    },
+  );
+  it.each([30, 60, 144])('carries the Empress silks beyond a grounded dash and pillar hop at %i Hz', (hz) => {
+    const r = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    for (const anim of ['dodge', 'jump'] as const) {
+      const duration = anim === 'jump' ? 33 : 18;
+      let reach = 0,
+        dip = Infinity,
+        stream = 0,
+        tail = 0;
+      for (let f = 0; f < hz * 1.4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const moving = tick < duration;
+        v.anim = moving ? anim : 'idle';
+        v.animTime = (moving ? tick : tick - duration) / 60;
+        v.animProgress = moving ? tick / duration : 0;
+        v.vel.x = moving && anim === 'jump' ? 7 : 0;
+        v.vel.z = moving && anim === 'dodge' ? 30 : 0;
+        r.pose(v, 1 / hz);
+        if (moving) {
+          reach = Math.max(reach, r.parts.hood.matrixWorld.elements[14]);
+          stream = Math.max(stream, Math.abs(r.parts.sash.matrixWorld.elements[8]));
+        } else {
+          if (tick < duration + 5) tail = Math.max(tail, r.silks!.wind);
+          dip = Math.min(dip, r.parts.hips.matrixWorld.elements[13]);
+          expect(r.parts.bootL.matrixWorld.elements[13]).toBeCloseTo(0.012, 3);
+        }
+      }
+      if (anim === 'dodge') expect(reach).toBeGreaterThan(0.2);
+      else expect(stream).toBeGreaterThan(0.38);
+      expect(dip).toBeLessThan(anim === 'jump' ? 0.8 : 0.85);
+      expect(tail).toBeGreaterThan(0.33);
+      expect(r.silks!.wind).toBeLessThan(0.01);
+      expect(r.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.86);
+    }
+    r.dispose();
   });
   it.each(['glide', 'break'])('settles Empress sleeves across a short capped %s', (mode) => {
     const rig = new Rig(library, 'shogun', 'dragonEmpress');
@@ -3855,10 +4084,14 @@ describe('3D character renderer', () => {
     expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
     expect(tip().y).toBeGreaterThan(0);
     expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
-    v.anim = 'thrust';
-    v.animProgress = 0;
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    v.animProgress = 0.65;
     rig.pose(v, FIXED_DT);
     const atHip = tip();
+    expect(sword.matrixWorld.determinant()).toBe(0);
+    v.anim = 'thrust';
+    v.telegraph = undefined;
     v.animProgress = 0.71;
     rig.pose(v, FIXED_DT);
     expect(tip().distanceTo(atHip)).toBeGreaterThan(1);

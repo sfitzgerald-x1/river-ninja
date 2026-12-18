@@ -39,13 +39,21 @@ export class Heightfield {
 
   /** Unit surface normal at x/z (central differences). */
   normal(x: number, z: number): Vec3 {
+    return this.normalInto(x, z, { x: 0, y: 1, z: 0 });
+  }
+
+  /** Allocation-free `normal`: writes the unit normal at x/z into `out` and returns it. */
+  normalInto(x: number, z: number, out: Vec3): Vec3 {
     const e = this.data.cellSize * 0.5;
     const dx = this.height(x + e, z) - this.height(x - e, z);
     const dz = this.height(x, z + e) - this.height(x, z - e);
     const nx = -dx / (2 * e);
     const nz = -dz / (2 * e);
     const l = Math.hypot(nx, 1, nz);
-    return { x: nx / l, y: 1 / l, z: nz / l };
+    out.x = nx / l;
+    out.y = 1 / l;
+    out.z = nz / l;
+    return out;
   }
 
   /** Slope angle in degrees at x/z. */

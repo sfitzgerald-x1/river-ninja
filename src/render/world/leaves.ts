@@ -3,6 +3,7 @@ import type { Decor, Level } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { WalkingPaths } from './paths';
+import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
 
 // Only shed in stands. Test true distances across bucket boundaries so a
@@ -16,7 +17,7 @@ function canopy(decor:readonly Decor[]) {
     grid.get(key)!.push(d);
   }
   return trees.filter(d=>{
-    if(d.kind==='blossom' && d.scale>=1.65) return true; // the three-graft cherry
+    if(d.kind==='blossom' && d.scale>=1.65) return true; // a mature cherry sheds even in a clearing
     const {x,y,z}=d.pos;
     let count=0;
     for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++) {
@@ -32,7 +33,7 @@ function canopy(decor:readonly Decor[]) {
 // Each spray has a fixed number of slots and no JS simulation. Six lobes,
 // a folded centre and a short petiole keep the silhouette as the leaf tumbles.
 const spray = 84, capacity = 32;
-export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths)) {
+export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor)) {
   const ground = new Heightfield(level.terrain);
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
@@ -40,10 +41,11 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths))
     if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
     const sakura=kind==='blossom' && scale>=1.65;
     const species=kind==='maple'?0:kind==='blossom'?1:kind==='bamboo'?2:tag==='cedar'||tag==='cryptomeria'?3:4;
-    const airCount=sakura?180:[28,12,2,3,3][species];
-    // Reserve sixteen sprays for the hero tree, including a swept carpet
-    // under the branches. Matrix slots are shared with the maple renderer.
-    const r = new Rng(seed), count=sakura ? 16*spray : species===0 ? spray : airCount;
+    const glade=pos===camp?.tree.pos;
+    const airCount=glade?520:sakura?180:[28,12,2,3,3][species];
+    // Reserve 24 sprays for the camp, 16 for other old trees. Ground and
+    // air share the existing 32-spray capacity with the maple renderer.
+    const r = new Rng(seed), count=glade?24*spray:sakura ? 16*spray : species===0 ? spray : airCount;
     const buf = new Float32Array(16 * count);
     const m = new T.Matrix4();
     const drifts = [r.range(-1.8,1.8),r.range(-1.8,1.8)];
@@ -51,20 +53,30 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths))
     for (let j = 0; j < count; j++) {
       const air = j < airCount;
       const a = r.range(0, 6.28), radius = scale * r.range(.22,species===2 ? .85 : species>=3 ? 1.4 : 2.95);
-      const x = pos.x + Math.sin(a) * radius + (air ? 2.6 : .76);
-      const z = pos.z + Math.cos(a) * radius * (air || sakura ? .85 : .22) + (air ? 0 : drifts[j%2]);
+      let x = pos.x + Math.sin(a) * radius + (air ? 2.6 : .76);
+      let z = pos.z + Math.cos(a) * radius * (air || sakura ? .85 : .22) + (air ? 0 : drifts[j%2]);
+      if(glade && air) {
+        // Aim some showers across the sightline to the hearth. The shader
+        // unrolls this displacement backwards to begin inside the crown.
+        x+=2.6; z-=3.4;
+      } else if(glade && j%4!==0) {
+        const u=r.range(-5.1,7.4), band=(j%5)-2;
+        x=pos.x+u;
+        z=pos.z+.57*Math.sin(u*1.25)-.36*u+2.51*band+r.range(-.48,.48);
+      }
       const y = ground.height(x, z) + .027;
-      const crown=species===2 ? T.MathUtils.clamp(8*scale,6,12)*r.range(.84,.99) : scale*r.range(4.5,7.5);
+      const crown=glade ? scale*r.range(3.2,5.5) : species===2 ? T.MathUtils.clamp(8*scale,6,12)*r.range(.84,.99) : scale*r.range(4.5,7.5);
       if(air && pos.y+crown-y<1) continue;
       const height = air ? pos.y+crown-y : 0;
       // The shader reads the size, phase, hue, start height and terrain normal
       // directly from the instance record. No transient vectors in update().
       const n = air ? T.Object3D.DEFAULT_UP : ground.normal(x, z);
-      const size=species===1?r.range(.026,.068):species===2?r.range(.081,.159):species>=3?r.range(.059,.091):r.range(.063,.14);
+      const size=glade ? r.range(.029,air ? .073 : .069) : species===1 ? r.range(.026,.068)
+        : species===2 ? r.range(.081,.159) : species>=3 ? r.range(.059,.091) : r.range(.063,.14);
       m.set(size, r.next(), r.next(), x,
         height, n.x, n.y, y,
         n.z, species===1 ? r.range(.075,.128) : r.range(.11,.175), r.next(), z,
-        species,0,0,1);
+        species,glade?1:0,0,1);
       if (air || !paths.overlaps(x,z,m.elements[0])) m.toArray(buf, 16*used++);
     }
     const cluster = {pos,buf:buf.subarray(0,16*used)};
@@ -100,7 +112,8 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths))
           float t=fract(time*instanceMatrix[1].z+seed);
           float wave=phase+time*2.56;
           p.y+=height*(1.-t)+.23*sin(wave)*sin(t*3.142);
-          p.xz+=vec2(2.6*(t-1.)+.57*sin(wave),.64*cos(wave*.74))*(1.-smoothstep(.75,1.,t));
+          vec2 wind=mix(vec2(2.6,0.),vec2(5.2,-3.4),instanceMatrix[1].w);
+          p.xz+=(wind*(t-1.)+vec2(.57*sin(wave),.64*cos(wave*.74)))*(1.-smoothstep(.75,1.,t));
           float dist=distance(cameraPosition,p);
           q*=smoothstep(0.,.05,t)*(1.-smoothstep(.92,1.,t))*smoothstep(1.,2.4,dist)*(1.-smoothstep(19.,25.,dist));
           float roll=wave*1.54;

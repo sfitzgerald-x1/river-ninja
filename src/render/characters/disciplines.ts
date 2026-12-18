@@ -16,6 +16,7 @@ export class Disciplines {
   // can end a dash anywhere along its arc, including before contact.
   private stowed = 0;
   private extended = 0;
+  private line = 0;
   private follow = 0;
   private point = new T.Vector3();
   private pole = new T.Vector3();
@@ -46,10 +47,27 @@ export class Disciplines {
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
-  private hold(hand: T.Object3D, prop: T.Object3D, scale: number, x: number, y: number, z: number, roll = 0) {
+  private hold(
+    hand: T.Object3D,
+    prop: T.Object3D,
+    scale: number,
+    x: number,
+    y: number,
+    z: number,
+    roll = 0,
+    weight = 1,
+  ) {
     const direction = this.dir.set(x, y, z).normalize();
     this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, 0.059 * scale);
     this.rotation.setFromUnitVectors(axis, direction).multiply(this.twist.setFromAxisAngle(axis, roll));
+    if (weight < 1) {
+      // Blend from this sample's live socket, not a cached frame that a slow
+      // renderer can skip. Include the grip offset as well as the blade angle.
+      prop.matrixWorld.decompose(this.dir, this.twist, this.pole);
+      this.point.lerp(this.dir, 1 - weight);
+      this.rotation.slerp(this.twist, 1 - weight);
+      scale = this.pole.x + weight * (scale - this.pole.x);
+    }
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
@@ -180,18 +198,25 @@ export class Disciplines {
     }
     if (empress) {
       const air = !v.grounded;
-      const { lift, sweep, arc } = rig.silks!;
+      const { lift, sweep, arc, palmDrop, palmSweep } = rig.silks!;
       const cut = a === 'attack' ? Math.sin(10 * v.animTime) * (1 - smoothstep(0.6, 1, p)) : 0;
       const wave = rig.silks!.wave;
       for (const s of sides) {
         const right = s < 0,
-          hand = right ? handR : handL;
+          hand = right ? handR : handL,
+          drop = right ? palmDrop : 1 - lift,
+          reach = right ? palmSweep : sweep;
         if (a !== 'dead') {
           this.point.set(
-            s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
-            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
-            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+            s * (0.352 + (right ? 0.03 : 0.085) * drop - 0.18 * arc + 0.25 * cut),
+            (right ? 1.55 : 1.32) - (right ? 0.371 : 0.431) * drop - 0.23 * reach + drop * s * wave,
+            (right ? 0.35 : 0.226) -
+              (right ? 0.035 : 0.427) * drop +
+              (right ? 0.38 : 0.226) * arc +
+              0.18 * reach +
+              0.34 * s * cut,
           );
+          rig.silks!.gesture(this.point, right);
           contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
         }
         if (air) {
@@ -210,7 +235,7 @@ export class Disciplines {
           right ? sword : offhand,
           k,
           s * (0.78 - 0.48 * arc),
-          right ? 0.035 + 0.17 * (1 - lift) : -0.19 - 0.26 * (1 - lift),
+          right ? 0.035 + 0.17 * drop : -0.19 - 0.26 * drop,
           0.66 + 0.31 * arc - (right ? 0 : 1.04 * (1 - lift)),
         );
       }
@@ -300,7 +325,15 @@ export class Disciplines {
       }
       if (roar) rig.parts.hood.matrixWorld.multiply(this.twistMatrix.makeRotationX(-0.48 * roar));
     } else if (v.ninjaClass === 'bandit') {
-      if (a === 'idle' || a === 'walk') this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56);
+      if (a === 'idle' || a === 'walk' || rig.ambushRise) {
+        const grip = rig.ambushRise ? smoothstep(0, 0.46, v.animTime) : 1;
+        this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56, grip);
+      } else if (a === 'standUp' && p > 0.29) {
+        // Take the flat before the seated pose lets go, then roll into guard.
+        const grip = smoothstep(0.29, 0.38, p);
+        const take = smoothstep(0.39, 0.93, p);
+        this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
+      }
     } else if (a === 'levitate' || a === 'cast') {
       // Master height is animated by mechanics, not motor velocity (vy
       // stays zero). Only the rising levitate carries the fire tell.
@@ -346,39 +379,66 @@ export class Disciplines {
       // Sweep a bearing instead of lerping opposite direction vectors:
       // keep the blade outside the right sleeve, then in front of the haori.
       const portal = a === 'portal' && v.telegraph === 'leap';
-      const load = preparing ? smoothstep(0, 0.66, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
-      const draw = portal ? smoothstep(0.56, 1, p) : a === 'thrust' ? smoothstep(0, 0.65, p) : 0;
+      const load = preparing ? smoothstep(0, v.exposed ? 0.5 : 0.36, p) : portal ? smoothstep(0, 0.34, p) : 0;
+      // Damage sweeps from the very first travel tick. Draw on the last
+      // beat of the tell, not a fixed fraction of the distance travelled.
+      const draw = portal ? smoothstep(0.53, 1, p) : preparing ? smoothstep(0.8, 1, p) : a === 'thrust' ? 1 : 0;
       if (a !== 'recover') {
-        this.extended = a === 'attack' ? 1 : draw;
-        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : a === 'thrust' ? smoothstep(0.65, 1, p) : 0;
-        this.stowed = load * (1 - draw);
+        // A shuriken can interrupt either the hold or the draw. Preserve
+        // the displayed coordinates as he dissolves, including the bearing.
+        if (a === 'portal' && !portal) {
+          const fade = 1 - smoothstep(0, 0.43, p);
+          this.extended = Math.min(this.extended, fade);
+          this.stowed = Math.min(this.stowed, fade);
+          this.line = Math.min(this.line, fade);
+        } else {
+          this.extended = a === 'attack' ? 1 : draw;
+          this.stowed = load * (1 - draw);
+          this.line = portal ? 0 : draw;
+        }
+        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : 0;
       }
+      const ronin = rig.ronin!;
+      // Even the final fractional tick can hit. Fan out only once travel
+      // has stopped; a dash cut short by a wall has less momentum to spend.
+      const sweep = a === 'recover' ? smoothstep(0.25, 0.75, ronin.travel) * smoothstep(0, 0.16, p) : 0;
       const keep = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : 1;
       const reach = this.extended * keep,
-        through = this.follow * keep,
+        through = (this.follow + sweep) * keep,
         stow = this.stowed * keep;
-      const angle = -0.93 - 0.64 * stow + 1.18 * reach + 0.91 * through;
+      const spent = ronin.spent * through;
+      const open = ronin.open;
+      const seat = smoothstep(0.32, 1, stow);
+      ronin.sheathed = stow;
+      const line = this.line * (1 - sweep) * keep;
+      const angle = -0.93 + 2.71 * stow + 1.18 * reach + 0.91 * through - 0.65 * open - 0.171 * line;
+      const lift = -0.435 - 0.19 * stow + 0.456 * reach - 0.17 * through - 0.235 * spent + 0.17 * open;
       this.point.set(
-        -0.435 - 0.065 * stow + 0.245 * reach + 0.28 * through,
-        0.536 + 0.14 * stow + 0.34 * reach - 0.095 * through,
-        0.449 - 0.052 * stow + 0.234 * reach - 0.102 * through,
+        -0.435 + 0.33 * stow + 0.245 * reach + 0.28 * through - 0.21 * open,
+        0.536 + 0.065 * stow + 0.34 * reach - 0.095 * through - 0.127 * spent + 0.165 * open,
+        0.449 + 0.2 * stow + 0.234 * reach - 0.102 * through - 0.32 * open,
       );
+      // Bend the elbow, not the blade. At this bearing the full katana
+      // projects 1.012 m from the wrist; seat its tip at chest height just
+      // inside the iai capsule's 0.60 m lead + 0.90 m radius.
+      this.point.lerp(this.dir.set(-0.19, 1.105, 0.487), line);
+      if (seat > 0) {
+        // Place the guard just in front of the last wrap, allowing the
+        // thickness of the tsuba and the grip-to-wrist offset in hold().
+        this.pole.set(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+        this.pole.addScaledVector(this.dir.set(Math.sin(1.78), -0.625, Math.cos(1.78)).normalize(), -0.225 * k * 0.981);
+        this.point.lerp(this.pole, seat);
+      }
       contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
-      this.hold(
-        handR,
-        sword,
-        k * 0.981,
-        Math.sin(angle),
-        -0.435 + 0.57 * stow + 0.456 * reach - 0.17 * through,
-        Math.cos(angle),
-        0.32 - 1.71 * reach,
-      );
-      contacts.solve(
-        handL,
-        this.point.set(0.252 + 0.18 * reach, 0.65 + 0.19 * reach, 0.179 - 0.45 * reach),
-        false,
-        this.pole.set(1, -0.13, -0.86),
-      );
+      this.hold(handR, sword, k * 0.981, Math.sin(angle), lift, Math.cos(angle), 0.32 - 1.71 * reach);
+      // Seat the left wrist at the saya's last wrap until the draw;
+      // the elbow sweeps behind as the right wrist crosses centre.
+      this.point.set(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+      this.point.lerp(this.dir.set(0.252, 0.65, 0.179), 1 - stow);
+      this.point.x += 0.18 * reach + 0.66 * open + 0.39 * spent;
+      this.point.y += 0.19 * reach - 0.19 * spent + 0.42 * open;
+      this.point.z -= 0.45 * reach + 0.19 * open;
+      contacts.solve(handL, this.point, false, this.pole.set(1, -0.13, -0.86));
     } else if (
       v.boss === 'shogun' &&
       !rig.guard?.guarding &&

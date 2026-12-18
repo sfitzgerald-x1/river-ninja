@@ -96,10 +96,38 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     Object.assign(shader.uniforms, uniforms, {
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
-    shader.vertexShader = `varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+    const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
+    const fan=foliage?'varying float vFanWash;':'';
+    shader.vertexShader = `${bloom}
+      ${fan}
+      #ifdef INK_GROVE
+        attribute float fanWash;
+      #endif
+      #ifdef INK_CROWN_END
+        attribute vec3 crownTarget;
+      #endif
+      varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
-      #include <begin_vertex>`);
+      #ifdef INK_GROVE
+        vFanWash=fanWash;
+      #endif
+      #ifdef INK_BLOOM
+        bloomTier=0.;
+        #ifdef USE_INSTANCING
+          bloomTier=smoothstep(10.,17.,length(instanceMatrix[0].xyz));
+        #endif
+      #endif
+      #include <begin_vertex>
+      #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
+        // Continuous, camera-relative detail reduction, not alpha dithering.
+        // Keep the original rest-space wash and full-sized landmark trees.
+        float reach=max(1.,length(instanceMatrix[0].xyz)/float(INK_CROWN_WIDTH));
+        float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
+        transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
+      #endif`);
     shader.fragmentShader = `${inkWash}
+      ${fan}
+      ${bloom}
       varying vec3 inkPos;
       uniform vec3 inkShade;
       uniform float inkScale;
@@ -130,7 +158,14 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
         #elif defined(INK_BLOOM)
           vec3 rose = mix(vec3(.42,.066,.065),vec3(1.,.77,.679),i);
-          outgoingLight = mix(rose,outgoingLight,.19);
+          // Plum ink beneath the old cherry's low sprays, clean paper at
+          // the tips. Use model-space height so a raking bough stays lit.
+          float tipped=smoothstep(.42,.92,inkPos.y+.21*(wet.b-.5));
+          float blush=clamp(.50*i+.63*tipped,0.,1.);
+          vec3 petals=mix(vec3(.29,.043,.085),vec3(1.,.55,.54),blush);
+          petals=mix(petals,vec3(1.,.88,.82),smoothstep(.63,.99,blush));
+          petals=mix(rose,petals,.8);
+          outgoingLight = mix(mix(rose,petals,bloomTier),outgoingLight,.19);
         #else
           outgoingLight = mix(vec3(.009,.014,.019),vec3(.098,.147,.14),i*i)*.71 + .42*outgoingLight;
         #endif
@@ -152,9 +187,13 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           vec3 wet = diffuseColor.rgb*(.26+.84*bloom);
           outgoingLight=mix(wet,outgoingLight,.25);
           #ifdef USE_COLOR
-          if (vColor.r > vColor.g * 1.25) {
+          if(vFanWash>.5 && vFanWash<1.5) {
             vec3 rose=mix(vec3(.49,.055,.045),vec3(1.,.71,.61),clamp(diffuseColor.g*1.22+bloom*.48,.0,1.));
             outgoingLight=mix(rose,diffuseColor.rgb,.18);
+          } else if(vFanWash>1.5) {
+            // Red ochre in the hollow of the spray, gold along sunlit tips.
+            vec3 autumn=mix(vec3(.21,.013,.004),vColor.rgb,clamp(.24+diffuseColor.r*.66+bloom*.57,0.,1.));
+            outgoingLight=mix(autumn,outgoingLight,.23);
           }
           #endif
           outgoingLight+=vec3(.031,.036,.041)*pow(1.-diffuseColor.a,2.);

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
-import { v3 } from '../../core/math';
+import { v3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
 
@@ -53,7 +55,7 @@ describe('combat variety', () => {
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
-  it('draws the dragon only for the Empress’s own bolts; Shogun, player and unknown bolts keep the comet', () => {
+  it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
     const count = (ownerId: number | null, id: number) => {
@@ -64,8 +66,8 @@ describe('combat variety', () => {
       return stamps.count;
     };
     const dragon = count(2, 11), shogunBolt = count(3, 12), playerBolt = count(1, 13), unknown = count(null, 14);
-    expect(shogunBolt).toBe(unknown);
-    expect(playerBolt).toBe(unknown + 15); // the comet plus the player's 15-fleck launch spray
+    expect(shogunBolt).toBe(13); // his black comet: six ink-and-gold segments and a pale gold head
+    expect(playerBolt).toBe(16 + 15); // his own ink-and-red comet (7 segments, a red spill, an ember head) plus the 15-fleck launch spray
     expect(dragon).not.toBe(unknown);
     // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
     expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
@@ -96,6 +98,16 @@ describe('combat variety', () => {
     for (let c = 0.25; c <= 1.001; c += 0.25) chained = frame(view('levitate', c, c));
     expect(first).toBeLessThan(full - 0.4);
     expect(chained).toBeCloseTo(full, 0);
+  });
+  it('lays the charge mark on a river surface that covers the floor under her', () => {
+    const { bus, vfx, scene } = harness();
+    vfx.setGroundSampler(() => ({ y: 0, normal: up }));
+    vfx.setLevel({ backdrop: {} as Level['backdrop'], rivers: [{ points: [{ x: -20, y: -10 }, { x: 20, y: -10 }], widths: [8, 8], surfaceY: [0.15, 0.15], flow: 1 }] });
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    vfx.update(0.05, [{ ...empress('levitate', 0), charge: 1 } as CharacterView], 1);
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh, m = new T.Matrix4();
+    expect(decals.count).toBeGreaterThan(70);
+    for (let i = 0; i < decals.count; i++) { decals.getMatrixAt(i, m); expect(m.elements[13]).toBeGreaterThan(0.19); }
   });
   it('latches the arch side for the whole cast, so turning never flips a grown dragon across her', () => {
     const { bus, vfx, stamps } = harness();
@@ -292,6 +304,130 @@ describe('combat variety', () => {
     expect(sample).toHaveBeenCalledTimes(calls);
     vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
   });
+  it('keeps a ring behind a wall dark until it closes inside the wall, from the mechanics’ reach', () => {
+    const { vfx, stamps, bus } = harness();
+    // A wall 3 m out across the first eighth of the ring (0°–45°, +X towards +Z); open elsewhere.
+    const reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8));
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach });
+    const m = new T.Matrix4(), angles = () => Array.from({ length: stamps.count }, (_, i) => {
+      stamps.getMatrixAt(i, m);
+      return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    });
+    vfx.update(0, [], 0);
+    expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    expect(angles().filter(a => a > 50)).not.toHaveLength(0);
+    // Halfway (4 m) the wedge is still behind the wall; at 0.8 m, inside it, the full ring is live.
+    vfx.update(0.8, [], 0.8); expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
+    // Every drawn stamp is still on the exact ring.
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
+  });
+  describe('fire ring reach', () => {
+    const angle = (m: T.Matrix4) => (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    const angles = (stamps: T.InstancedMesh) => { const m = new T.Matrix4(); return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return angle(m); }); };
+    const ring = (reach: number[], time = 0) => {
+      const { vfx, stamps, bus } = harness();
+      vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach, startTime: 0 });
+      vfx.update(0.016, [], time);
+      return { vfx, stamps };
+    };
+    it('darkens only the arc between the rays around one blocked ray', () => {
+      // 96 rays, only ray 2 (7.5°) blocked at 3 m: dark strictly between 3.75° and 11.25°.
+      const { stamps } = ring(Array.from({ length: 96 }, (_, i) => (i === 2 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 4 && a < 11)).toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 3.75)).not.toHaveLength(0); // the clear arc before
+      expect(all.filter(a => a > 11.25 && a < 15)).not.toHaveLength(0); // and after, in the same edges
+    });
+    it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
+      const { stamps } = ring(Array.from({ length: 47 }, (_, i) => (i === 1 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 353)).not.toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
+    });
+    // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
+    // camera-facing flames alike): no surviving fragment may fall inside a dark sector. Same maths
+    // as ink.ts (signed distances to the two rays), with a stand-in for its one-pixel margin.
+    const survives = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
+      const start = clip.getZ(i), span = clip.getW(i);
+      if (!(span > 0)) return true;
+      const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
+      const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;
+      return span <= Math.PI ? fromStart >= margin && toEnd <= -margin : !(toEnd > -margin && fromStart < margin);
+    };
+    it('clips every fragment of every stamp, width and tilt included, out of a dark sector', () => {
+      let inside = 0;
+      for (const [n, blocked, radius] of [[96, [2], 8], [160, [2], 3.2], [160, [1, 2], 8], [47, [1], 8], [200, [5], 3.2], [96, [0, 95], 8]] as const) {
+        const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+        bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+          reach: Array.from({ length: n }, (_, i) => ((blocked as readonly number[]).includes(i) ? 0.5 : radius)) });
+        vfx.update(0.016, [], 0.016);
+        const step = 360 / n, dark = blocked.map(k => [(k - 1) * step, (k + 1) * step]);
+        const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute, m = new T.Matrix4(), q = new T.Vector3();
+        for (let i = 0; i < stamps.count; i++) {
+          stamps.getMatrixAt(i, m);
+          for (let u = -0.5; u <= 0.5; u += 0.125) for (let v = -0.5; v <= 0.5; v += 0.125) {
+            q.set(u, v, 0).applyMatrix4(m);
+            const deg = ((Math.atan2(q.z - point.z, q.x - point.x) * 180 / Math.PI) + 360) % 360;
+            const inDark = dark.some(([d0, d1]) => [-360, 0, 360].some(s => deg > d0 + s + 1e-3 && deg < d1 + s - 1e-3));
+            if (!inDark) continue;
+            inside++;
+            expect(survives(clip, i, q.x, q.z)).toBe(false);
+          }
+        }
+      }
+      // The quads really do reach into the dark sectors; only the clip keeps them out.
+      expect(inside).toBeGreaterThan(100);
+    });
+    it('discards a fragment lying exactly on a boundary ray', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      // 160 rays, ray 2 blocked: the live run on its far side starts exactly on ray 3 (6.75°).
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+        reach: Array.from({ length: 160 }, (_, i) => (i === 2 ? 0.5 : 3.2)) });
+      vfx.update(0.016, [], 0.016);
+      const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute;
+      let bounded = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        if (!(clip.getW(i) > 0)) continue;
+        bounded++;
+        for (const angle of [clip.getZ(i), clip.getZ(i) + clip.getW(i)]) for (const r of [2.4, 3.2, 4]) {
+          expect(survives(clip, i, point.x + r * Math.cos(angle), point.z + r * Math.sin(angle))).toBe(false);
+        }
+        // Just inside both rays, it draws.
+        const mid = clip.getZ(i) + clip.getW(i) / 2;
+        expect(survives(clip, i, point.x + 3.2 * Math.cos(mid), point.z + 3.2 * Math.sin(mid))).toBe(true);
+      }
+      expect(bounded).toBeGreaterThan(0);
+    });
+    it('leaves unclipped rings and lanes exactly as before: no clip, full flame widths', () => {
+      for (const tell of [
+        { ownerId: 2, kind: 'fireRing', radius: 0.8 / 0.5, halfWidth: 0.8, a: point, duration: 1.6 },
+        { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach: Array.from({ length: 96 }, () => 8) },
+        { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 },
+      ] as const) {
+        const { vfx, stamps, bus } = harness(); bus.emit('groundTell', tell); vfx.update(0, [], 0);
+        const clip = stamps.geometry.getAttribute('clip'), params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3();
+        const widths = new Set<number>();
+        for (let i = 0; i < stamps.count; i++) {
+          expect(clip.getW(i)).toBe(0);
+          if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
+        }
+        expect([...widths].sort()).toEqual([0.2, 0.3]);
+      }
+    });
+    it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
+      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+    });
+    it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
+      // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
+      const wall = Array.from({ length: 96 }, () => 4);
+      expect(ring(wall, 0.8).stamps.count).toBeGreaterThan(0);
+      expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
+    });
+  });
   it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
     const { vfx, stamps, bus } = harness();
     bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
@@ -361,15 +497,15 @@ describe('arena signals', () => {
     bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: a.pos, duration: 0.5 });
     const translate = vi.fn(), scale = vi.fn(); ctx.translate = translate; ctx.scale = scale;
     vfx.update(0.2, [a], 0.2); vfx.drawScreen(ctx, 960, 540, 0.2, vi.fn());
-    expect(stamps.count).toBe(3 * 19); // no extra actor-anchored windup stamp
+    expect(stamps.count).toBe(3 * 20); // no extra actor-anchored windup stamp
     expect(new Set(translate.mock.calls.map(([x]) => x)).size).toBe(3);
     const sizes = scale.mock.calls.map(([size]) => size).filter(size => size > 1);
     expect(sizes).toHaveLength(3); expect(new Set(sizes).size).toBe(1);
     for (let i = 0; i < 3; i++) if (i !== real) bus.emit('teleportCancelled', { actorId: 2, portalId: i, pos, reason: 'feint' });
     a.anim = 'portal'; a.telegraph = undefined;
-    vfx.update(0, [a], 0.2); expect(stamps.count).toBe(19); expect(drops.count).toBe(0);
+    vfx.update(0, [a], 0.2); expect(stamps.count).toBe(20); expect(drops.count).toBe(0);
     const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(real - 1);
-    vfx.update(0.01, [a], 0.61); expect(drops.count).toBe(28);
+    vfx.update(0.01, [a], 0.61); expect(drops.count).toBe(30);
   });
   it('rejects both late fakes until the next cast, without affecting the same exits on another actor', () => {
     const { vfx, bus, stamps } = harness();
@@ -378,14 +514,14 @@ describe('arena signals', () => {
       phase: 'appear', from: pos, to: v3(portalId - 1, 0, -6), duration: 0.6 });
     for (const portalId of [1, 2]) bus.emit('teleportCancelled', { actorId: 2, portalId, pos, reason: 'feint' });
     for (const id of [0, 1, 2]) open(2, id);
-    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(19);
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(20);
     const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(-1);
     const other = windup('shogun'); other.id = 3; vfx.update(0, [other], 0.1);
-    open(3, 1); vfx.update(0, [], 0.1); expect(stamps.count).toBe(38);
+    open(3, 1); vfx.update(0, [], 0.1); expect(stamps.count).toBe(39);
     vfx.update(1, [], 1.1);
     bus.emit('teleport', { actorId: 2, phase: 'vanish', from: pos, to: pos, duration: 0.1 });
     for (const id of [0, 1, 2]) open(2, id);
-    vfx.update(0.1, [], 1.2); expect(stamps.count).toBe(57);
+    vfx.update(0.1, [], 1.2); expect(stamps.count).toBe(60);
   });
   it.each(['runStart', 'bossDisengaged'] as const)('clears early cancellations at %s including an omitted exit zero', reset => {
     const { vfx, bus, stamps } = harness();
@@ -395,7 +531,7 @@ describe('arena signals', () => {
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(0);
     if (reset === 'runStart') bus.emit('runStart', { at: 0 });
     else bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(19);
+    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(20);
   });
   it('keeps both in-frame warnings above the phase plaque without shifting their bearing', () => {
     const { vfx, bus, ctx, camera } = harness();
@@ -418,7 +554,7 @@ describe('arena signals', () => {
     for (const [actorId, portalId] of [[2, 0], [2, 1], [3, 0]]) bus.emit('teleport', {
       actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'interrupted' });
-    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(38);
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(39);
     bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
     vfx.update(0, [], 0.1); expect(stamps.count).toBe(19);
   });
@@ -426,12 +562,14 @@ describe('arena signals', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
     const player = runner('idle', 0);
     bus.emit('abilityUnlocked', { id: 'phase', pos });
-    function radius(dt: number) {
-      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(3);
+    // The ensō brushes itself round the bell (its arc grows), staying there while the player moves off.
+    const params = ribbons.geometry.getAttribute('params');
+    function arc(dt: number) {
+      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(2);
       ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x); expect(m.elements[14]).toBe(pos.z);
-      return m.elements[0];
+      return Math.abs(params.getZ(0));
     }
-    const start = radius(0.06); player.pos.x = 10; expect(radius(0.2)).toBeGreaterThan(start);
+    const start = arc(0.06); player.pos.x = 10; expect(arc(0.2)).toBeGreaterThan(start);
     vfx.update(1, [player], 1.2); expect(ribbons.count).toBe(0);
   });
   it.each(['sprintAttack', 'slideAttack'] as const)('follows the incoming %s with the correct blade height and trail', anim => {
@@ -495,7 +633,8 @@ describe('four-boss signals', () => {
       for (const exposed of [false, true, true, false]) {
         fill.mockClear(); boss.exposed = exposed; vfx.update(0.02, [boss], 1);
         vfx.drawScreen(ctx, 960, 560, 1, () => ({ visible: true, x: 480, y: 190 }));
-        expect(ribbons.count).toBe(Number(exposed)); expect(fill).toHaveBeenCalledTimes(Number(exposed));
+        // The Ronin's opening adds a floor ring (a dark brush ring, ice and frost countdown, and the opening's frost flash).
+        expect(ribbons.count).toBe(exposed ? 5 : 0); expect(fill).toHaveBeenCalledTimes(Number(exposed));
       }
     }
   });
@@ -546,8 +685,257 @@ describe('four-boss signals', () => {
     const { vfx, ribbons, stamps } = harness();
     const fire = { id: 5, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };
     const axe = { ...fire, id: 6, kind: 'cleaver' as const };
-    vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(2);
+    vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(5); // the blade + 3 tumbling ghosts
     axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
+  });
+  describe('Bandit King', () => {
+    const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
+    const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
+    const strokesOf = (vfx: InkVfx) => (vfx as unknown as { strokes: { type: string; life: number; age: number; id: number; pos: T.Vector3 }[] }).strokes;
+    const leap = (bus: EventBus<GameEvents>, vfx: InkVfx, radius = 2.6) => {
+      vfx.update(0, [king('idle', -8)], 0);
+      // His leap's landing ring; let its tell run out before he lands.
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius });
+      vfx.update(0.7, [king('idle', -8)], 0.7);
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+    };
+    /** Every point the ribbon shader can paint for each live ribbon: its swollen wave edge included. */
+    const painted = (ribbons: T.InstancedMesh) => {
+      const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
+        for (let k = 0; k <= 64; k++) for (const y of [-0.5, 0.5]) {
+          const u = k / 64, load = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+          const r = 1 - (0.5 - y) * width + load * width * wave * 0.038, angle = start + arc * u;
+          out.push(new T.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(m));
+        }
+      }
+      return out;
+    };
+    /** Does the XZ segment centre → p cross the box? (slab test) */
+    const blocked = (c: T.Vector3Like, p: T.Vector3Like, b: { min: T.Vector3Like; max: T.Vector3Like }) => {
+      let lo = 0, hi = 1;
+      for (const [o, d, min, max] of [[c.x, p.x - c.x, b.min.x, b.max.x], [c.z, p.z - c.z, b.min.z, b.max.z]]) {
+        if (Math.abs(d) < 1e-12) { if (o < min || o > max) return false; continue; }
+        const t1 = (min - o) / d, t2 = (max - o) / d;
+        lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+      }
+      return lo <= hi;
+    };
+    it('lands his leap with an ink shock ring racing out to the landing ring, on simulation time', () => {
+      const { bus, vfx, ribbons } = harness(); engage(bus); leap(bus, vfx);
+      const centre = v3(0, 0, -6);
+      const reach = () => Math.max(...painted(ribbons).map(p => Math.hypot(p.x - centre.x, p.z - centre.z)));
+      const slam = () => strokesOf(vfx).find(s => s.life && s.type === 'slam')!;
+      vfx.update(0.05, [king('idle', -6)], 0.75); const early = slam().age;
+      vfx.update(0.2, [king('idle', -6)], 0.75); expect(slam().age).toBe(early); // hit-stop: the shock holds
+      vfx.update(0.4, [king('idle', -6)], 1.15);
+      // The RENDERED edge (the shader's swollen wave) reaches out near the 2.6 m ring, never past it.
+      expect(reach()).toBeGreaterThan(2.3); expect(reach()).toBeLessThanOrEqual(2.6);
+      // An ordinary landing (impact 10, no slam) draws no shock ring.
+      const other = harness(); engage(other.bus); other.vfx.update(0, [king('idle', -6)], 0);
+      other.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 10 }); other.vfx.update(0.05, [king('idle', -6)], 0.05);
+      expect(strokesOf(other.vfx).some(s => s.life && s.type === 'slam')).toBe(false);
+    });
+    it('slams only on the Bandit King’s own leap, consuming that leap’s radius once', () => {
+      const slams = (vfx: InkVfx) => strokesOf(vfx).filter(s => s.life && s.type === 'slam').length;
+      // A hard landing with no King leap behind it: no slam.
+      const a = harness(); engage(a.bus); a.vfx.update(0, [king('idle', -6)], 0);
+      a.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 }); a.vfx.update(0.05, [king('idle', -6)], 0.05);
+      expect(slams(a.vfx)).toBe(0);
+      // The Empress's descent from her levitation (a shogun-kind boss, impact ≈ 16.7), even after a drop of her own.
+      const b = harness(); const empress = { ...windup('shogun'), id: 3, boss: 'dragonEmpress', anim: 'idle', pos: v3(0, 0, -6) } as CharacterView;
+      b.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+      b.vfx.update(0, [empress], 0);
+      b.bus.emit('dropStart', { ownerId: 3, from: v3(0, 2.5, -6), to: v3(0, 0, -6), duration: 0.3, radius: 3 });
+      b.vfx.update(0.4, [empress], 0.4);
+      b.bus.emit('land', { id: 3, pos: v3(0, 0, -6), impact: 16.7 }); b.vfx.update(0.05, [empress], 0.45);
+      expect(slams(b.vfx)).toBe(0);
+      // His leap slams once; a second hard landing without a new leap does not.
+      const c = harness(); engage(c.bus); leap(c.bus, c.vfx);
+      c.vfx.update(0.05, [king('idle', -6)], 0.75); expect(slams(c.vfx)).toBe(1);
+      c.vfx.update(0.6, [king('idle', -6)], 1.4); expect(slams(c.vfx)).toBe(0);
+      c.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 }); c.vfx.update(0.05, [king('idle', -6)], 1.45);
+      expect(slams(c.vfx)).toBe(0);
+    });
+    type Box = { min: Vec3; max: Vec3 };
+    /** Lands a 3 m slam at (0, 0, −6) among `boxes` (on `ground`, if given) and checks every painted point over
+     * its life: ring ribbons at the shader's swollen edge, crack decal corners and dust puff corners all stay
+     * within 3 m and in clear line of the centre. Returns the farthest painted distance and the puffs drawn. */
+    const slamAmong = (boxes: Box[], ground?: (x: number, z: number, nearY: number) => { y: number; normal: Vec3 }, seed?: number) => {
+      const { bus, vfx, ribbons, stamps, scene } = harness(); engage(bus);
+      if (ground) vfx.setGroundSampler(ground);
+      vfx.setLevel({ backdrop: {}, solids: boxes.map((box, id) => ({ id, box, material: 'stone' })) } as unknown as Level);
+      leap(bus, vfx, 3);
+      // The slam's seed turns its cracks and dust round; pin it to sweep them across the cover.
+      if (seed !== undefined) (strokesOf(vfx).find(s => s.life && s.type === 'slam') as unknown as { arc: number }).arc = seed;
+      const centre = v3(0, 0, -6), decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+      const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+      let farthest = 0, puffs = 0;
+      for (const [dt, time] of [[0.05, 0.75], [0.1, 0.85], [0.1, 0.95], [0.15, 1.1], [0.1, 1.2]]) {
+        vfx.update(dt, [king('idle', -6)], time);
+        const points = painted(ribbons);
+        const corners = (mesh: T.InstancedMesh, i: number) => {
+          mesh.getMatrixAt(i, m);
+          for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) points.push(new T.Vector3(x, y, 0).applyMatrix4(m));
+        };
+        for (let i = 0; i < decals.count; i++) corners(decals, i);
+        for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Mist) { corners(stamps, i); puffs++; }
+        for (const p of points) {
+          const d = Math.hypot(p.x - centre.x, p.z - centre.z);
+          farthest = Math.max(farthest, d);
+          expect(d).toBeLessThanOrEqual(3);
+          for (const box of boxes) expect(blocked(centre, p, box)).toBe(false);
+        }
+      }
+      return { farthest, puffs };
+    };
+    it('keeps the slam’s painted ink out of cover and inside its 3 m outer radius', () => {
+      // A 0.4 m pillar 1.2 m east of where he lands, and a wall 2 m north of it, both in the body band.
+      const { farthest } = slamAmong([{ min: v3(1.2, 0, -6.2), max: v3(1.6, 3, -5.8) }, { min: v3(-4, 0, -9), max: v3(4, 3.2, -8) }]);
+      // The open sides still carry it out near the full 3 m.
+      expect(farthest).toBeGreaterThan(2.7);
+    });
+    it('keeps it out of cover on a 25 % slope, where the ring’s plane is tilted', () => {
+      // Ground rising 25 % to the east; pillars uphill, downhill and on both diagonals.
+      const n = { x: -0.25, y: 1, z: 0 }, k = Math.hypot(n.x, n.y);
+      const ramp = (x: number) => ({ y: 0.25 * x, normal: { x: n.x / k, y: n.y / k, z: 0 } });
+      const pillar = (x: number, z: number) => ({ min: v3(x - 0.2, 0.25 * x - 1, z - 0.2), max: v3(x + 0.2, 0.25 * x + 3, z + 0.2) });
+      for (let seed = 0; seed < 6; seed++) {
+        const { farthest } = slamAmong([pillar(1.4, -6), pillar(-1.4, -6), pillar(1.3, -7.3), pillar(-1.3, -4.7), pillar(1.6, -4.4)], ramp, seed * 0.37);
+        expect(farthest).toBeGreaterThan(2.6);
+      }
+    });
+    it('keeps every dust puff’s footprint, not just its centre, out of a sandbag’s shadow', () => {
+      // A1 sandbags (0.8 × 0.4 m, 0.6 m tall) ringed 1.9 m round where he lands, so puffs head into some of them.
+      const bags: Box[] = [];
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4, x = 1.9 * Math.cos(a), z = -6 + 1.9 * Math.sin(a);
+        bags.push({ min: v3(x - 0.4, 0, z - 0.2), max: v3(x + 0.4, 0.6, z + 0.2) });
+      }
+      let puffs = 0;
+      for (let seed = 0; seed < 8; seed++) puffs += slamAmong(bags, undefined, seed * 0.13).puffs;
+      expect(puffs).toBeGreaterThan(0); // the gaps between them still carry dust
+    });
+    it('on the real ascent arena (A1), shades only what the palisade covers and draws every clear direction', async () => {
+      const { buildAscent } = await import('../../world/ascent');
+      const level = buildAscent(1);
+      const { bus, vfx, ribbons, stamps, scene } = harness(); engage(bus);
+      vfx.setLevel(level);
+      // A legal landing 2.4 m from the south palisade (z −156 … −155.5), with crates further off.
+      const at = v3(5, 6, -153.1), view = (y: number) => ({ ...king('idle', 0), pos: v3(at.x, y, at.z) } as CharacterView);
+      vfx.update(0, [view(6)], 0);
+      bus.emit('dropStart', { ownerId: 2, from: v3(at.x, 6, at.z + 2), to: at, duration: 0.6, radius: 3 });
+      vfx.update(0.7, [view(6)], 0.7);
+      bus.emit('land', { id: 2, pos: at, impact: 14 });
+      const cy = at.y + 0.05;
+      const cover = level.solids.map(s => s.box).concat(level.forts.flatMap(f => [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]))
+        .filter(b => b.max.y > cy + 0.3 && b.min.y < cy + 1.8 && b.max.x > at.x - 4 && b.min.x < at.x + 4 && b.max.z > at.z - 4 && b.min.z < at.z + 4);
+      expect(cover.length).toBeGreaterThan(0);
+      const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh, params = stamps.geometry.getAttribute('params');
+      const ring = ribbons.geometry.getAttribute('params'), m = new T.Matrix4();
+      let checked = 0;
+      for (const [dt, time] of [[0.05, 0.75], [0.1, 0.85], [0.1, 0.95], [0.15, 1.1], [0.1, 1.2]]) {
+        vfx.update(dt, [view(6)], time);
+        // Shadows: no painted ink behind cover, none past 3 m.
+        const points = painted(ribbons);
+        const corners = (mesh: T.InstancedMesh, i: number) => {
+          mesh.getMatrixAt(i, m);
+          for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) points.push(new T.Vector3(x, y, 0).applyMatrix4(m));
+        };
+        for (let i = 0; i < decals.count; i++) corners(decals, i);
+        for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Mist) corners(stamps, i);
+        let edge = 0;
+        for (const p of points) {
+          const d = Math.hypot(p.x - at.x, p.z - at.z); edge = Math.max(edge, d);
+          expect(d).toBeLessThanOrEqual(3);
+          for (const box of cover) expect(blocked(at, p, box)).toBe(false);
+        }
+        // Coverage: of the directions with a clear line out to the ring's edge, the ring covers at least 95 %.
+        // Ring angle θ runs along X·cosθ − Z·sinθ (its basis is X and up × X).
+        const spans: [number, number][] = [];
+        for (let i = 0; i < ribbons.count; i++) if (Math.abs(Math.abs(ring.getW(i)) - 0.34) < 1e-3) spans.push([ring.getY(i), ring.getZ(i)]);
+        let clear = 0, drawn = 0;
+        for (let k = 0; k < 720; k++) {
+          const phi = (k + 0.5) * Math.PI / 360, p = { x: at.x + (edge - 0.02) * Math.cos(phi), y: at.y, z: at.z + (edge - 0.02) * Math.sin(phi) };
+          if (cover.some(box => blocked(at, p, box))) continue;
+          clear++;
+          const theta = (((-phi) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+          if (spans.some(([start, arc]) => ((((theta - start) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= arc)) drawn++;
+        }
+        if (edge > 1.5) { expect(drawn / clear).toBeGreaterThanOrEqual(0.95); checked++; }
+        console.log('A1', time, 'edge', edge.toFixed(2), 'clear', (clear / 2).toFixed(1) + '°', 'drawn', (drawn / 2).toFixed(1) + '°');
+      }
+      expect(checked).toBeGreaterThan(2);
+    }, 30000);
+    it('scuffs the ground every 1.1 m of a charge and bursts off the wall he hits', () => {
+      const { bus, vfx, stamps, drops } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -14)], 0);
+      for (let i = 1; i <= 20; i++) vfx.update(1 / 60, [king('rush', -14 + i * 0.28)], i / 60); // 5.6 m
+      expect(strokesOf(vfx).filter(s => s.life && s.type === 'skid')).toHaveLength(5);
+      const before = stamps.count + drops.count;
+      bus.emit('wallContact', { id: 2, pos: v3(0, 1.2, -8), normal: v3(0, 0, -1) });
+      vfx.update(1 / 60, [king('rush', -8.4)], 21 / 60);
+      // 44 splinters, 16 plaster chips and 7 dust puffs, against 14 shards for anyone else.
+      expect(stamps.count + drops.count - before).toBeGreaterThan(50);
+    });
+    it('places charge scuffs by distance at low frame rates, and only for the King', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -14)], 0);
+      // 17 m/s at 10 FPS: 1.7 m per render, five renders.
+      for (let i = 1; i <= 5; i++) vfx.update(0.1, [king('rush', -14 + i * 1.7)], i / 10);
+      const marks = strokesOf(vfx).filter(s => s.life && s.type === 'skid').map(s => s.pos.z).sort((p, q) => p - q);
+      expect(marks).toHaveLength(7); // 8.5 m / 1.1 m
+      marks.forEach((z, k) => expect(z).toBeCloseTo(-14 + 1.1 * (k + 1), 5));
+      // The Shogun charges with the same 'rush' anim: no scuffs for him.
+      const other = harness();
+      const shogun = (z: number) => ({ ...windup('shogun'), boss: 'shogun', anim: 'rush', pos: v3(0, 0, z) } as CharacterView);
+      other.bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'Shogun', fortId: 1 });
+      other.vfx.update(0, [shogun(-14)], 0);
+      for (let i = 1; i <= 5; i++) other.vfx.update(0.1, [shogun(-14 + i * 1.7)], i / 10);
+      expect(strokesOf(other.vfx).some(s => s.life && s.type === 'skid')).toBe(false);
+    });
+    it('clears his slam, scuffs, wall flash and debris when he is defeated, and nobody else’s', () => {
+      const { bus, vfx } = harness(); engage(bus); leap(bus, vfx);
+      vfx.update(0.05, [king('idle', -6)], 0.75);
+      for (let i = 1; i <= 6; i++) vfx.update(1 / 60, [king('rush', -6 + i * 0.3)], 0.75 + i / 60);
+      bus.emit('wallContact', { id: 2, pos: v3(0, 1.2, -4), normal: v3(0, 0, -1) });
+      bus.emit('wallContact', { id: 1, pos: v3(3, 1.2, -4), normal: v3(-1, 0, 0) }); // the player's own
+      vfx.update(1 / 60, [king('rush', -4.2)], 0.9);
+      const flecks = (vfx as unknown as { flecks: { life: number; owner: number }[] }).flecks;
+      const strokes = strokesOf(vfx);
+      expect(strokes.some(s => s.life && s.type === 'slam')).toBe(true);
+      expect(strokes.some(s => s.life && s.type === 'skid')).toBe(true);
+      expect(flecks.filter(f => f.life && f.owner === 2).length).toBeGreaterThan(60);
+      const theirs = flecks.filter(f => f.life && f.owner === -1).length;
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      expect(strokes.some(s => s.life && s.id === 2 && ['slam', 'skid', 'flash'].includes(s.type))).toBe(false);
+      expect(flecks.some(f => f.life && f.owner === 2)).toBe(false);
+      expect(flecks.filter(f => f.life && f.owner === -1).length).toBe(theirs);
+    });
+    it('draws no frozen cleaver on the results screen, and again after the next run starts', () => {
+      const { bus, vfx, ribbons, stamps } = harness();
+      const axe = { id: 6, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'cleaver' as const };
+      vfx.update(0.02, [], 1, [axe]); expect(ribbons.count).toBe(5);
+      bus.emit('runEnd', { result: 'dead', rank: null } as unknown as GameEvents['runEnd']);
+      for (let i = 0; i < 3; i++) { vfx.update(0.02, [], 1.02 + i * 0.02, [axe]); expect(ribbons.count + stamps.count).toBe(0); }
+      bus.emit('runStart', {} as GameEvents['runStart']);
+      vfx.update(0.02, [], 1.2, [axe]); expect(ribbons.count).toBe(5);
+    });
+    it('flares red-ink bristles once he is enraged (phase 3), until the fight ends', () => {
+      const { bus, vfx, stamps } = harness(); engage(bus);
+      const params = stamps.geometry.getAttribute('params');
+      const bristles = () => Array.from({ length: stamps.count }, (_, i) => params.getY(i)).filter(t => t === Stamp.Brush).length;
+      vfx.update(0.016, [king('idle', -8)], 0.1); expect(bristles()).toBe(0);
+      bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 2, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.2); expect(bristles()).toBe(0);
+      bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 3, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.3); expect(bristles()).toBeGreaterThan(15);
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.4); expect(bristles()).toBe(0);
+    });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
     const { bus, vfx, stamps } = harness();
@@ -570,7 +958,9 @@ describe('four-boss signals', () => {
     vfx.update(0.8, [player], 0); stamps.getMatrixAt(7, second); expect(second.equals(first)).toBe(true);
     player.pos.x = 2; vfx.update(0.01, [player], 4.98); stamps.getMatrixAt(7, second);
     expect(second.elements[12] - first.elements[12]).toBeGreaterThan(1);
-    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count + ribbons.count).toBe(0);
+    // The first inactive frame: the spray stops at once, and only the end burst (two rings, no spray) marks it.
+    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count).toBe(0); expect(ribbons.count).toBe(2);
+    vfx.update(0.4, [player], 5.4); expect(stamps.count + ribbons.count).toBe(0);
     player.berserk = true; vfx.update(0.01, [player], 6); bus.emit('playerRespawn', { pos });
     expect(stamps.count + ribbons.count).toBe(0);
   });
@@ -596,8 +986,10 @@ describe('four-boss signals', () => {
     vfx.update(0.05, [player], 0.15); expect(ribbons.count).toBe(3);
     const m = new T.Matrix4(), axis = new T.Vector3(); ribbons.getMatrixAt(0, m);
     expect(m.elements[12]).toBeCloseTo(1); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2);
+    // Near the end its rendered edge (the shader's swell included) reaches out to, never past, 3.5 m.
     vfx.update(0.32, [player], 0.47); ribbons.getMatrixAt(0, m);
-    expect(axis.setFromMatrixColumn(m, 0).length()).toBeCloseTo(3.5, 2);
+    const edge = axis.setFromMatrixColumn(m, 0).length() * (1 + 0.18 * 1.44 * 0.038);
+    expect(edge).toBeGreaterThan(3.3); expect(edge).toBeLessThanOrEqual(3.5);
     bus.emit('throw', { ...bolt, ownerId: 2 }); bus.emit('projectileImpact', impact);
     vfx.update(0.1, [player], 0.57); expect(ribbons.count).toBe(0);
   });
@@ -1293,5 +1685,347 @@ describe('InkVfx', () => {
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
     bus.emit('projectileImpact', { projectileId: 2, pos, normal: up, onEntity: true });
     vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(1);
+  });
+});
+describe('ground sampler reuse', () => {
+  it('copies every sample before the next call: a sampler that reuses ONE result object', async () => {
+    const { FireTell } = await import('./fireTell');
+    // One shared, mutated result: the height is 0.1·x and the normal tilts with x, like a ramp.
+    const shared = { y: 0, normal: { x: 0, y: 1, z: 0 } };
+    const sample = (x: number) => { shared.y = 0.1 * x; shared.normal = { x: -0.1 * x, y: 1, z: 0 }; return shared; };
+    const tell = new FireTell();
+    tell.start({ ownerId: 2, kind: 'fireRing', a: v3(5, 0.5, 0), radius: 3, duration: 1 }, sample);
+    const profiles = (tell as unknown as { profiles: Float32Array | number[] }).profiles;
+    // Every ray's first profile point is the CENTRE's sample (x = 5 → y 0.5, normal x −0.5), not the last spoke's.
+    for (let i = 0; i < 48; i++) {
+      const j = i * 5 * 4;
+      expect(profiles[j]).toBeCloseTo(0.5, 6);
+      expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
+    }
+  });
+});
+describe('Hollow Ronin', () => {
+  const cold = '2b3a50', black = '0d0e12';
+  const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
+  const view = (id: number, extra: Partial<CharacterView>) => ({ ...windup('shogun'), id, anim: 'idle', pos: v3(0, 0, -5), ...extra } as CharacterView);
+  /** The colour of the first (body) crescent a swipe by `ownerId` paints. */
+  const cutColour = (ownerId: number, views: CharacterView[], ronin = true) => {
+    const { bus, vfx, ribbons } = harness(); if (ronin) engage(bus);
+    vfx.update(0, views, 0);
+    bus.emit('swipe', { ownerId, pos: v3(0, 1, -5), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']);
+    vfx.update(0.05, views, 0.05);
+    const c = new T.Color(); ribbons.getColorAt(0, c); return c.getHexString(); // instance colours are float32
+  };
+  it('cuts in cold blue-grey ink for him and his phantoms; black for the player, the Shogun and other phantoms', () => {
+    const player = { ...view(1, {}), kind: 'ninja' } as CharacterView;
+    const ronin = view(2, { boss: 'hollowRonin' }), phantom = { ...view(7, {}), kind: 'ninja', ninjaClass: 'phantom' } as CharacterView;
+    expect(cutColour(2, [ronin])).toBe(cold);
+    expect(cutColour(7, [ronin, phantom])).toBe(cold);
+    expect(cutColour(1, [player, ronin])).toBe(black);
+    expect(cutColour(7, [phantom], false)).toBe(black); // a phantom away from his fight
+    expect(cutColour(2, [view(2, { boss: 'shogun' })], false)).toBe(black);
+  });
+  it('lays his opening ring on the sloped floor, drains it from the published time left, and holds it steady without', () => {
+    const { bus, vfx, ribbons } = harness(); engage(bus);
+    const k = Math.hypot(0.25, 1), normal = { x: -0.25 / k, y: 1 / k, z: 0 };
+    vfx.setGroundSampler(() => ({ y: 1.5, normal }));
+    const ronin = (left?: number) => view(2, { boss: 'hollowRonin', exposed: true, pos: v3(0, 1.5, -5), ...(left === undefined ? {} : { exposedLeft: left }) } as Partial<CharacterView>);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4();
+    const rings = (radius: number) => {
+      const out: { y: number; arc: number; n: T.Vector3 }[] = [];
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - radius) < 1e-3)
+          out.push({ y: m.elements[13], arc: Math.abs(params.getZ(i)), n: new T.Vector3().setFromMatrixColumn(m, 2).normalize() });
+      }
+      return out;
+    };
+    // Opening: the full countdown (ice, 1.24 m), on the floor height and the floor's own normal, plus the frost flash.
+    vfx.update(0.02, [ronin(1.1)], 1);
+    const ice = rings(1.24)[0];
+    expect(ice.y).toBeCloseTo(1.5, 5); expect(ice.arc).toBeCloseTo(2 * Math.PI, 5);
+    expect(ice.n.dot(new T.Vector3(normal.x, normal.y, normal.z))).toBeCloseTo(1, 5);
+    expect(rings(1.3).length).toBe(3); // the dark brush ring, the frost hairline and the flash, just starting out from 1.3 m
+    // Half the published window left: half the arc, whatever wall-clock time says. The flash is gone after 0.35 s.
+    vfx.update(0.5, [ronin(0.55)], 1.5); expect(rings(1.24)[0].arc).toBeCloseTo(Math.PI, 5);
+    expect(ribbons.count).toBe(4);
+    // A recovery extends it: the arc never overflows, it measures against the longer stretch.
+    vfx.update(0.02, [ronin(1.4)], 1.52); expect(rings(1.24)[0].arc).toBeCloseTo(2 * Math.PI, 5);
+    vfx.update(0.02, [ronin(0.7)], 1.54); expect(rings(1.24)[0].arc).toBeCloseTo(Math.PI, 5);
+    // No published time left: a steady full ring, never a guessed countdown, however long it stays open.
+    const steady = harness(); engage(steady.bus); steady.vfx.setGroundSampler(() => ({ y: 1.5, normal }));
+    for (const time of [1, 1.5, 2.5]) {
+      steady.vfx.update(0.5, [ronin()], time);
+      for (let i = 0; i < steady.ribbons.count; i++) {
+        steady.ribbons.getMatrixAt(i, m);
+        if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3)
+          expect(Math.abs(steady.ribbons.geometry.getAttribute('params').getZ(i))).toBeCloseTo(2 * Math.PI, 5);
+      }
+    }
+  });
+  it('takes spirit ink for phantoms of HIS squad only, read from the level’s spawns', () => {
+    const level = { backdrop: {}, spawns: { enemies: [
+      { id: 2, kind: 'shogun', boss: 'hollowRonin', groupId: 30, pos: v3(0, 0, -5), yaw: 0 },
+      { id: 7, kind: 'ninja', ninjaClass: 'phantom', groupId: 30, pos: v3(2, 0, -5), yaw: 0 },
+      { id: 8, kind: 'ninja', ninjaClass: 'phantom', groupId: 31, pos: v3(4, 0, -5), yaw: 0 },
+    ] } } as unknown as Level;
+    const phantom = (id: number) => ({ ...view(id, {}), kind: 'ninja', ninjaClass: 'phantom' } as CharacterView);
+    for (const [id, colour] of [[7, 'b8e6f2'], [8, '0d0e12']] as const) {
+      const { bus, vfx } = harness(); vfx.setLevel(level); engage(bus); // his fight is on for both
+      vfx.update(0, [view(2, { boss: 'hollowRonin' }), phantom(id)], 0);
+      bus.emit('teleport', { actorId: id, phase: 'appear', from: v3(0, 0, -5), to: v3(2, 0, -6), duration: 0.4 });
+      const s = (vfx as unknown as { strokes: { type: string; life: number; color: T.Color }[] }).strokes.find(x => x.life && x.type === 'appear')!;
+      expect(s.color.getHexString()).toBe(colour);
+    }
+  });
+  it('paints each boss’s portal in its own palette: slate for the Ronin, lacquer and gold for the Shogun', () => {
+    const count = (boss: 'hollowRonin' | 'shogun' | undefined) => {
+      const { bus, vfx, stamps } = harness();
+      if (boss) bus.emit('bossEngaged', { enemyId: 2, boss, name: boss, fortId: 1 });
+      vfx.update(0, [view(2, boss ? { boss } : {})], 0);
+      bus.emit('teleport', { actorId: 2, phase: 'vanish', from: v3(0, 0, -6), to: v3(3, 0, -6), duration: 0.3 });
+      vfx.update(0.1, [view(2, boss ? { boss } : {})], 0.1);
+      return stamps.count;
+    };
+    expect(count('hollowRonin')).toBe(20); // slate wash and rift, a narrow frost seam, 12 strands, 4 wisps
+    expect(count('shogun')).toBe(16); // lacquer wash and rift, a gold seam and stroke, 8 ink strands, 4 gold flecks
+    expect(count(undefined)).toBe(19); // any other shogun-kind teleporter: the steel and blue spectral, unchanged
+  });
+  it('unravels him in spirit ink right at the portal the mechanics opened', () => {
+    const { bus, vfx, stamps } = harness(); engage(bus);
+    const to = v3(3, 0, -7);
+    bus.emit('teleport', { actorId: 2, phase: 'vanish', from: to, to: v3(-3, 0, -7), duration: 0.3 });
+    vfx.update(0.1, [view(2, { boss: 'hollowRonin', pos: to })], 0.1);
+    const m = new T.Matrix4();
+    expect(stamps.count).toBeGreaterThan(15);
+    for (let i = 0; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, m);
+      expect(Math.hypot(m.elements[12] - to.x, m.elements[14] - to.z)).toBeLessThan(1.5);
+    }
+  });
+  it('blinks his phantoms in his cold ink, and other phantoms in the usual black and red', () => {
+    for (const ronin of [true, false]) {
+      const { bus, vfx } = harness(); if (ronin) engage(bus);
+      const phantom = { ...view(7, {}), kind: 'ninja', ninjaClass: 'phantom' } as CharacterView;
+      vfx.update(0, [phantom], 0);
+      bus.emit('teleport', { actorId: 7, phase: 'appear', from: v3(0, 0, -5), to: v3(2, 0, -6), duration: 0.4 });
+      const s = (vfx as unknown as { strokes: { type: string; life: number; color: T.Color }[] }).strokes.find(x => x.life && x.type === 'appear')!;
+      expect(s.color.getHexString()).toBe(ronin ? 'b8e6f2' : '0d0e12');
+    }
+  });
+});
+describe('Dragon Empress release', () => {
+  it('ties a fan of bolts to her palm with one flick whose painted ends sit on the palm and the origin, even obliquely', () => {
+    const { bus, vfx, stamps, camera } = harness();
+    // An oblique view: above, to her side and behind, so the palm → origin segment is strongly foreshortened.
+    camera.position.set(2.6, 2.8, -2.2); camera.lookAt(0, 1.4, -6); camera.updateProjectionMatrix();
+    const empress = { ...windup('shogun'), boss: 'dragonEmpress', anim: 'cast', pos: v3(0, 0, -6), yaw: Math.PI } as CharacterView;
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    vfx.update(0, [empress], 0);
+    const origin = v3(0, 1.3, -6);
+    for (let i = 0; i < 5; i++) bus.emit('throw', { ownerId: 2, projectileId: 40 + i, kind: 'fireBolt', pos: origin, vel: v3(Math.sin(i - 2), 0, 8) });
+    vfx.update(0.1, [empress], 0.1);
+    const strokes = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes;
+    expect(strokes.filter(s => s.life && s.type === 'handoff')).toHaveLength(1);
+    // Her palm for yaw π: local (−0.407, 1.549, 0.368) → world (0.407, 1.549, −6.368).
+    const screen = (v: T.Vector3) => { const p = v.clone().project(camera); return new T.Vector2(p.x * camera.aspect, p.y); };
+    const a = screen(new T.Vector3(0.407, 1.549, -6.368)), b = screen(new T.Vector3(origin.x, origin.y, origin.z)), along = b.clone().sub(a), span = along.length();
+    const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+    const flicks: { u0: number; u1: number; off: number }[] = [];
+    for (let i = 0; i < stamps.count; i++) {
+      if (params.getY(i) !== Stamp.Brush) continue;
+      stamps.getMatrixAt(i, m);
+      const ends = [-0.5, 0.5].map(x => screen(new T.Vector3(x, 0, 0).applyMatrix4(m)));
+      const u = ends.map(e => e.clone().sub(a).dot(along) / (span * span));
+      const off = Math.max(...ends.map(e => Math.abs(e.clone().sub(a).cross(along)) / span));
+      if (off < 0.01 * span) flicks.push({ u0: Math.min(...u), u1: Math.max(...u), off });
+    }
+    expect(flicks).toHaveLength(3); // scarlet, orange and the ember core
+    for (const f of flicks) { expect(f.u0).toBeGreaterThanOrEqual(-1e-4); expect(f.u1).toBeLessThanOrEqual(1 + 1e-4); }
+    // The scarlet stroke spans exactly palm → origin on screen.
+    const full = flicks.find(f => f.u1 - f.u0 > 0.99)!;
+    expect(full.u0).toBeCloseTo(0, 3); expect(full.u1).toBeCloseTo(1, 3);
+  });
+});
+describe('the Shogun (final master)', () => {
+  const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+  const master = (extra: Partial<CharacterView> = {}) => ({ ...windup('shogun'), boss: 'shogun', anim: 'idle', pos: v3(0, 0, -5), height: 1.9, ...extra } as CharacterView);
+  it('cuts a black stroke with a thin gold-leaf edge on the arc of his real cut', () => {
+    const { bus, vfx, ribbons } = harness(); engage(bus);
+    vfx.update(0, [master()], 0);
+    bus.emit('swipe', { ownerId: 2, pos: v3(0, 1, -5), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2.6, arc: 2.44, comboIndex: 0 } as GameEvents['swipe']);
+    vfx.update(0.05, [master()], 0.05);
+    const params = ribbons.geometry.getAttribute('params'), c = new T.Color(), m = new T.Matrix4();
+    ribbons.getColorAt(0, c); expect(c.getHexString()).toBe('0d0e12'); // the body: black ink
+    const gold: { width: number; radius: number }[] = [];
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getColorAt(i, c); ribbons.getMatrixAt(i, m);
+      if (c.getHexString() === 'e2b24c') gold.push({ width: Math.abs(params.getW(i)), radius: new T.Vector3().setFromMatrixColumn(m, 0).length() });
+    }
+    expect(gold).toHaveLength(1);
+    expect(gold[0].width).toBeLessThan(0.05); // a hairline, not the player's timed gold band
+    expect(gold[0].radius).toBeGreaterThan(2.6 * 0.9); expect(gold[0].radius).toBeLessThan(2.6 * 1.2); // on his cut's reach
+  });
+  it('casts fire with a hot gold-to-vermilion core in front of his chest that builds toward release', () => {
+    const core = (power: number) => {
+      const { bus, vfx, stamps, ribbons, camera } = harness(); engage(bus);
+      vfx.update(0.05, [master({ anim: 'windup', telegraph: 'fire', animProgress: power, pos: v3(0, 2, -5) })], 0.05);
+      const c = new T.Color(), m = new T.Matrix4(), colours = new Set<string>();
+      let hot = 0, nearest = Infinity, floorPaint = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getColorAt(i, c); stamps.getMatrixAt(i, m); colours.add(c.getHexString());
+        const hex = c.getHexString(), p = new T.Vector3().setFromMatrixPosition(m);
+        if (p.y < 1) floorPaint++;
+        if (hex === 'ff3d12' || hex === 'ffc23d') {
+          hot = Math.max(hot, new T.Vector3().setFromMatrixColumn(m, 0).length());
+          nearest = Math.min(nearest, p.distanceTo(camera.position));
+        }
+      }
+      for (let i = 0; i < ribbons.count; i++) { ribbons.getColorAt(i, c); colours.add(c.getHexString()); }
+      return { hot, nearest, floorPaint, colours };
+    };
+    const early = core(0.15), late = core(1);
+    expect(early.colours.has('ff3d12')).toBe(true); expect(early.colours.has('ffc23d')).toBe(true); // vermilion and its gold heart, early
+    expect(early.hot).toBeGreaterThan(0.6); // already plain early in the charge
+    expect(late.hot).toBeGreaterThan(early.hot * 1.5); // and swelling toward release
+    // Held in front of his body: nearer the camera than his chest (y 2 + 0.58 × 1.9 at z −5) by its 0.45 m offset.
+    expect(late.nearest).toBeLessThan(Math.hypot(5, 2 + 0.58 * 1.9) - 0.3);
+    expect(late.floorPaint).toBe(0); // no ground warning: there is no damage there
+    expect(late.colours.has('d21e0a')).toBe(false); // not the common scarlet wreath
+  });
+  it('marks each phase change with one short ensō round him, gone within a second and with his fight', () => {
+    const { bus, vfx, ribbons } = harness(); engage(bus);
+    const flourish = (vfx: InkVfx) => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life && s.type === 'flourish').length;
+    vfx.update(0, [master()], 0);
+    bus.emit('bossPhase', { enemyId: 2, fortId: 4, phase: 1, boss: 'shogun' }); expect(flourish(vfx)).toBe(0);
+    bus.emit('bossPhase', { enemyId: 2, fortId: 4, phase: 2, boss: 'shogun' });
+    vfx.update(0.3, [master()], 0.3); expect(flourish(vfx)).toBe(1);
+    const m = new T.Matrix4();
+    for (let i = 0; i < ribbons.count; i++) { ribbons.getMatrixAt(i, m); expect(new T.Vector3().setFromMatrixColumn(m, 0).length()).toBeLessThan(1.8); }
+    vfx.update(0.7, [master()], 1.0); expect(flourish(vfx)).toBe(0);
+    bus.emit('bossPhase', { enemyId: 2, fortId: 4, phase: 3, boss: 'shogun' }); vfx.update(0.1, [master()], 1.1); expect(flourish(vfx)).toBe(1);
+    // It stays round him if he moves, and on the floor even if he rises.
+    vfx.update(0.1, [master({ pos: v3(3, 2, -5) })], 1.2);
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      expect(Math.hypot(m.elements[12] - 3, m.elements[14] + 5)).toBeLessThan(1e-3); expect(m.elements[13]).toBeLessThan(0.2);
+    }
+    bus.emit('bossDefeated', { enemyId: 2, fortId: 4, boss: 'shogun' }); expect(flourish(vfx)).toBe(0);
+  });
+  it('rings his shadow-step opening in lacquer and gold on the floor, drained from the published time left', () => {
+    const { bus, vfx, ribbons } = harness(); engage(bus);
+    vfx.setGroundSampler(() => ({ y: 0.4, normal: { x: 0, y: 1, z: 0 } }));
+    const open = (left?: number) => master({ exposed: true, pos: v3(0, 0.4, -5), ...(left === undefined ? {} : { exposedLeft: left }) } as Partial<CharacterView>);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), c = new T.Color();
+    const gold = () => {
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m); ribbons.getColorAt(i, c);
+        if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3) return { arc: Math.abs(params.getZ(i)), colour: c.getHexString(), y: m.elements[13] };
+      }
+      return undefined;
+    };
+    vfx.update(0.02, [open(0.7)], 1); expect(gold()!.colour).toBe('ffc94a'); expect(gold()!.y).toBeCloseTo(0.4, 5);
+    // A broad, opaque band of bright leaf: readable at chase distance, at the same radius and timing.
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3) {
+        expect(Math.abs(params.getW(i))).toBeGreaterThanOrEqual(0.2); expect(params.getX(i)).toBe(1);
+      }
+    }
+    expect(gold()!.arc).toBeCloseTo(2 * Math.PI, 5);
+    vfx.update(0.35, [open(0.35)], 1.35); expect(gold()!.arc).toBeCloseTo(Math.PI, 5);
+    const steady = harness(); engage(steady.bus); steady.vfx.setGroundSampler(() => ({ y: 0.4, normal: { x: 0, y: 1, z: 0 } }));
+    steady.vfx.update(0.02, [open()], 1); steady.vfx.update(1, [open()], 2);
+    for (let i = 0; i < steady.ribbons.count; i++) {
+      steady.ribbons.getMatrixAt(i, m);
+      if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3)
+        expect(Math.abs(steady.ribbons.geometry.getAttribute('params').getZ(i))).toBeCloseTo(2 * Math.PI, 5);
+    }
+  });
+});
+describe('player abilities', () => {
+  // A small world with a terrain RIDGE to the east (1.4–2.0 m out, 2.5 m high) and a LOW WALL to the north
+  // (0.5 m high, 1.6 m out): combat's own hit query (sphere + clearPath with physics line of sight) is the judge.
+  const world = () => {
+    const terrain = terrainFromFn(-8, -8, 0.25, 65, 65, (x, z) => (x >= 1.4 && x <= 2.0 && Math.abs(z) < 1.2 ? 2.5 : 0));
+    const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [lowWall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    return { level, physics: new PhysicsWorld(level) };
+  };
+  const burst = (at: Vec3, normal: Vec3, physics?: PhysicsWorld, level?: Level) => {
+    const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
+    if (level) vfx.setLevel(level);
+    if (physics) vfx.setPhysics(physics);
+    vfx.update(0, [player], 0);
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal });
+    const covers = (vfx as unknown as { burstCovers: { bits: Uint32Array; sectors: number; width: number }[] }).burstCovers;
+    return { bus, vfx, ribbons, stamps, player, covers };
+  };
+  it('keeps each overlapping burst’s own mask: a second, open-ground impact does not repaint the first', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    // A few frames in, the first burst has judged out past the ridge.
+    for (let f = 1; f <= 20; f++) vfx.update(1 / 160, [player], f / 160);
+    const first = covers[0] as unknown as { next: number; rays: Uint32Array; bits: Uint32Array };
+    const judged = first.next, known = (1 << judged) - 1, before = Array.from(first.rays, r => r & known);
+    expect(Math.min(...Array.from(first.bits))).toBeLessThan((1 << (judged - 1)) - 1); // clipped by the ridge
+    // A second bolt lands in the open 0.05 s later, while the first is still burning.
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 8, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: { x: -5, y: 0.3, z: 5 }, projectileId: 8, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    vfx.update(0.05, [player], 0.1);
+    expect(Array.from(first.rays, r => r & known)).toEqual(before); // its judged samples are untouched
+    // The first burst's rings are still arcs (clipped), the second's whole.
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), arcs = { first: [] as number[], second: [] as number[] };
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      (Math.hypot(m.elements[12], m.elements[14]) < 1 ? arcs.first : arcs.second).push(Math.abs(params.getZ(i)));
+    }
+    expect(arcs.first.length).toBeGreaterThan(0); expect(Math.max(...arcs.first)).toBeLessThan(2 * Math.PI - 1e-3);
+    expect(arcs.second.every(a => Math.abs(a - 2 * Math.PI) < 1e-6)).toBe(true);
+  });
+  it('shares one per-frame budget round-robin: a catch-up frame never spikes, and three bursts all show at once', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, stamps, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    for (const [id, x] of [[8, -4], [9, 4]] as const) {
+      bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: id, vel: up, kind: 'fireBolt' });
+      bus.emit('projectileImpact', { pos: { x, y: 0.3, z: 4 }, projectileId: id, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    }
+    // A view from above and behind all three, so their flames and flash are in front of the camera.
+    const camera = (vfx as unknown as { camera: T.PerspectiveCamera }).camera;
+    camera.position.set(0, 9, 14); camera.lookAt(0, 0, 2); camera.updateMatrixWorld();
+    const checks = vi.spyOn(vfx as unknown as { bodyHit: () => boolean }, 'bodyHit');
+    const budget = 10 * 2 * 96 + 3; // ten radial steps of one mask, plus each burst's centre
+    const slotOf = (m: T.Matrix4) => (Math.hypot(m.elements[12], m.elements[14]) < 1 ? 0 : m.elements[12] < 0 ? 1 : 2);
+    const shown = [Infinity, Infinity, Infinity], m = new T.Matrix4();
+    // A 100 ms catch-up frame first, then 60 Hz.
+    let now = 0.1; vfx.update(0.1, [player], now);
+    for (;;) {
+      expect(checks.mock.calls.length).toBeLessThanOrEqual(budget);
+      const judged = covers.slice(0, 3).map(c => Math.min(28, (c as unknown as { next: number }).next - 1));
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const slot = slotOf(m);
+        // Nothing drawn outside judged cells.
+        const width = Math.abs(ribbons.geometry.getAttribute('params').getW(i));
+        expect(new T.Vector3().setFromMatrixColumn(m, 0).length() * (1 + width * 1.44 * 0.038)).toBeLessThanOrEqual(judged[slot] * 0.125 + 1e-6);
+        shown[slot] = Math.min(shown[slot], now);
+      }
+      // Its flames and flash count as showing too (they fill in from the centre first).
+      const centres = [[0, 0], [-4, 4], [4, 4]];
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        const d = centres.map(([x, z]) => Math.hypot(m.elements[12] - x, m.elements[14] - z)), near = d.indexOf(Math.min(...d));
+        if (d[near] < 3.6 && m.elements[13] > 0) shown[near] = Math.min(shown[near], now);
+      }
+      if (now > 0.3) break;
+      checks.mockClear(); now += 1 / 60; vfx.update(1 / 60, [player], now);
+    }
+    // Every burst is on screen within ~100 ms of landing (the round-robin keeps them all moving).
+    for (const at of shown) expect(at).toBeLessThanOrEqual(0.1 + 1 / 60 + 1e-9);
+  });
+  it('draws the burst whole where there is no physics or level (study pages)', () => {
+    const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
+    expect(Math.min(...covers[0].bits)).toBe((1 << 28) - 1); // every cell open
   });
 });

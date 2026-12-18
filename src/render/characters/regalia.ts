@@ -1,6 +1,6 @@
 import type { Brush, Ring } from './model';
 import { hanfu } from './hanfu';
-import { mantle } from './brute';
+import { campCord, mantle } from './brute';
 
 // Keep the same batched socket palette as the hooded cast. The boundary
 // between two fabrics gets a broken outline; embroidery has none.
@@ -82,7 +82,7 @@ export function bandit(b: Brush) {
     const x = 0.24 * cos(a) * k,
       z = 0.198 * sin(a) * k;
     b.loft(
-      i % 3 === 1 ? bronze : ash,
+      i % 3 === 1 ? bronze : ink,
       [
         [x * 0.78, 0.093, z * 0.78, 0.058, 0.021],
         [x, -0.016, z, 0.073, 0.039],
@@ -95,11 +95,11 @@ export function bandit(b: Brush) {
     );
   }
   b.plate(ink, 0, 0.003, 0, 0.261 * k, 0.103, 0.222 * k, 1);
-  b.oval(bronze, 0, 0.051, 0.213 * k, 0.074 * k, 0.067 * k, 0.023);
+  campCord(b);
   b.joint = 'chest';
-  b.oval(ash, 0, 0.162, 0, 0.298 * k, 0.301, 0.218 * k);
-  for (let i = 0; i < 4; i++)
-    b.plate(bronze, 0, -0.038 + 0.062 * i, 0, (0.28 + 0.008 * i) * k, 0.064, 0.228 * k, 0.94, 0.006);
+  b.oval(ink, 0, 0.162, 0, 0.298 * k, 0.301, 0.218 * k);
+  for (let i = 0; i < 2; i++)
+    b.plate(bronze, 0, -0.028 + 0.116 * i, 0, (0.3 + 0.018 * i) * k, 0.127, 0.252 * k, 0.94, 0.006);
   for (const s of sides) {
     b.loft(
       ink,
@@ -110,8 +110,6 @@ export function bandit(b: Brush) {
       ],
       10,
     );
-    for (let i = 0; i < 4; i++)
-      b.oval(bronze, s * (0.187 + 0.012 * i) * k, 0.016 + i * 0.068, 0.222 * k, 0.019, 0.018, 0.014, 0, 6);
   }
   mantle(b);
   b.joint = 'hood';
@@ -156,7 +154,7 @@ export function bandit(b: Brush) {
   }
   for (const side of ['L', 'R'] as const) {
     b.joint = `upper${side}`;
-    b.oval(ash, 0, 0.121, 0, 0.135 * k, 0.205, 0.143 * k);
+    b.oval(ink, 0, 0.121, 0, 0.135 * k, 0.205, 0.143 * k);
     b.joint = `arm${side}`;
     for (let i = 0; i < 4; i++)
       b.plate(
@@ -171,11 +169,54 @@ export function bandit(b: Brush) {
         0.005,
       );
     b.joint = `thigh${side}`;
-    b.oval(ash, 0, 0.161, 0, 0.157 * k, 0.25, 0.161 * k);
+    b.oval(ink, 0, 0.161, 0, 0.157 * k, 0.25, 0.161 * k);
     b.joint = `shin${side}`;
     for (let i = 0; i < 3; i++)
       b.plate(i === 0 ? bronze : ash, 0, 0.108 + 0.065 * i, 0, 0.081, 0.057, 0.085, 0.87, 0.004);
   }
+  // A footed drinking bowl with rolled brass lip, and a pale whetstone.
+  b.joint = 'bow';
+  b.loft(
+    ink,
+    [
+      [0, -0.05, 0, 0.035],
+      [0, -0.027, 0, 0.062],
+      [0, 0.04, 0, 0.097],
+    ],
+    10,
+    0.005,
+  );
+  b.loft(
+    bronze,
+    [
+      [0, 0.034, 0, 0.096],
+      [0, 0.052, 0, 0.099],
+      [0, 0.053, 0, 0.083],
+    ],
+    10,
+    0.003,
+  );
+  b.loft(
+    black,
+    [
+      [0, 0.052, 0, 0.084],
+      [0, 0.03, 0, 0.001],
+    ],
+    10,
+    0,
+  );
+  b.joint = 'arrow';
+  b.loft(
+    steel,
+    [
+      [0, 0, -0.08, 0.046, 0.03],
+      [0, 0, 0.08, 0.046, 0.03],
+    ],
+    8,
+    0.004,
+    [1, 0, 0],
+    true,
+  );
   b.joint = 'sword';
   cleaver(b);
 }
@@ -444,8 +485,8 @@ export function ronin(b: Brush) {
       0.002,
       [0, 1, 0],
     );
-  // Bone fabric over a torn black kimono.
-  b.joint = 'chest';
+  // The spare bow socket follows the chest with a delayed shoulder hinge.
+  b.joint = 'bow';
   for (let i = 0; i < 21; i++) {
     const a = PI * (0.32 + i * 0.09),
       x = cos(a),

@@ -1,12 +1,16 @@
 // K8b.1 — the review of K8b: the CHARGE connects by BODY CONTACT (his footprint swept along the step's travel, + 0.1 m);
 // the flurry's STEP-IN never enters a living body and is the only travel of the tell (no approach velocity carried in);
 // a player hugging him is still hit (no dead zone inside blade reach). On the shared BANDIT_KING numbers.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { BANDIT_KING } from '../shared/tuning';
 import { KING_AI } from './king';
 import { at, flatLevel, setup, setupReal, spawn } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;

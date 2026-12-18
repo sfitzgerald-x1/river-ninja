@@ -1,9 +1,11 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, fracturedRock, roundBoulder } from './boulder';
-import { Architecture } from './architecture';
+import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
+import { markRim } from './architecture';
+import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
+import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
@@ -20,10 +22,10 @@ export function stoneLedge(height: number, tag: Solid['tag']) {
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474';
+const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
-for (const color of planking) finishes.set(color, 8);
+const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -42,7 +44,7 @@ function indexed(g: T.BufferGeometry) {
   return compact;
 }
 const log = indexed(new T.CylinderGeometry(.78,1,1,8));
-const unit = indexed(new T.BoxGeometry());
+const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
@@ -68,7 +70,8 @@ export function outcrops(walls:readonly Solid[]) {
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms extends Architecture {
+export class Forms extends TollKit {
+  private plasterRun = false;
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
@@ -82,20 +85,29 @@ export class Forms extends Architecture {
     mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
-    const finish = finishes.get(color) ?? 0;
+    // Local height on the wall foot and cap survives rotation and stepped runs.
+    const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
+    const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
     // Shale packs pressure and the two local shoulder coordinates in RGB.
-    const patina = g.attributes.patina;
+    const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
-      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+      if (foot || ridge) this.colors.push(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
+      else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
+      else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
-      else this.colors.push(red,green,blue,finish);
+      // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
+      else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
     else for (let i = 0; i < a.count; i++) this.indices.push(base + i);
+  }
+
+  protected capBox(color:string,x:number,y:number,z:number,w:number,h:number,d:number) {
+    this.add(this.winter ? coping : unit,color,x,y,z,w,h,d);
   }
 
   protected box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
@@ -122,7 +134,7 @@ export class Forms extends Architecture {
       const k = 1 - .124 * Math.sqrt(j * 3);
       this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k, h / 5, d * k);
     }
-    this.box(ink, 0, y + h, 0, w * .64, .14, d * .32);
+    this.capBox(ink, 0, y + h, 0, w * .64, .14, d * .32);
     for (const side of [-1, 1]) {
       this.box(ink, side * w * .45, y + .11, 0, w * .18, .14, d + .075, side * .23);
       for (let i = -.45 * w; i < w * .46; i += .34) this.box('#566170', i, y + .10, side * d * .46, .08, .11, .12 * d);
@@ -216,9 +228,17 @@ export class Forms extends Architecture {
   }
 
   solid(s: Solid, ground?:Heightfield) {
-    const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
+    const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
-    this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    // Older levels embed an entire pier flush in the last bay. Give its
+    // stonework relief in the shared batch (including the walkable cap).
+    // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
+    // alter the collision box or expand the toll gate's vault clearance.
+    const pier = s.tag==='wall-post' && s.group!==101;
+    const reveal = pier ? .03 : 0;
+    const lift = pier ? .018 : 0;
+    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
+    this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -229,7 +249,23 @@ export class Forms extends Architecture {
       this.lanternFoot(s.id,ground);
       return;
     }
-    if (this.landmark(s,w,h,d)) return;
+    this.plasterRun=s.tag==='temple-wall';
+    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    this.plasterRun=false;
+    if (built) return;
+    // The grove crossing has a shallow exposed shoulder. Pond and range
+    // cylinders use the exact, vertical roundBoulder contact profile below.
+    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
+      const g=steppingStone(Math.min(w,d)/2,h,s.id);
+      this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+      return;
+    }
+    if(s.tag==='ford-paving') {
+      // No raised curb across the wading line. The water wash carries
+      // the joints where the entire top is below the opaque surface.
+      this.box('#7a837b',0,h/2,0,w,h,d);
+      return;
+    }
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
         const radius = Math.min(w, d) / 2;
@@ -282,8 +318,9 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.box(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
-      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
+      // A continuous head stone stands proud of the wall's 8 cm drip edge.
+      this.capBox(tile, 0, h - cap / 2, 0, width + (pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
+      this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
@@ -482,6 +519,26 @@ export class Forms extends Architecture {
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
   }
 
+  /** Scarp and talus are ink only, never a solid or a second ground. */
+  escarpment(face:Scarp,field:Heightfield) {
+    this.origin.set(0,0,0); this.scale=1; this.yaw=0;
+    const rock=scarpRock(face,field);
+    this.add(rock,scarp,0,0,0,1,1,1); rock.dispose();
+    // A fan of low chips grading out from the foot. Follow the exact bank
+    // rather than spanning a hollow or offering a step up the wall.
+    const {x,z,nx,nz,seed}=face,r=new Rng(seed^0xa341);
+    for(let j=0;j<5;j++) {
+      const t=r.next(), out=.63+1.49*t, across=r.range(-1.36,1.36);
+      const u=x+nz*across+nx*out,v=z-nx*across+nz*out;
+      if(field.normal(u,v).y<.58) continue;
+      const size=(1-.72*t)*r.range(.5,1.44), first=this.points.length;
+      this.add(stone,r.chance(.22)?moss:shale,u,0,v,size,.38*size,.72*size,r.range(-.24,.24));
+      for(let i=first;i<this.points.length;i+=3) {
+        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.135,this.points[i+1]);
+      }
+    }
+  }
+
   /** Slate flakes, moss and wind-blown reeds on the shoulders of a spill.
    * Follow the bank instead of constructing a false ledge over the plunge. */
   spillBanks({lip,dir,halfWidth}:Fall,field:Heightfield) {
@@ -624,7 +681,7 @@ export class Forms extends Architecture {
 
   /** Twisting ribs wrap the physical bole rather than substituting a bent
    * collider. Extend the flare past it only in the top 10 cm of soil. */
-  cherry(d: Decor, radius: number, ground: Heightfield) {
+  cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {
     const r=new Rng(d.seed), g=new Strokes(true,r);
     const {x,y,z}=d.pos;
     this.origin.copy(d.pos); this.scale=1; this.yaw=0;
@@ -639,12 +696,14 @@ export class Forms extends Architecture {
         if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
         previous=p;
       }
-      const root=r.range(1.6,3.4)*radius;
+      const root=(glade?r.range(3.6,6.1):r.range(1.6,3.4))*radius;
       for(let j=0;j<=12;j++) {
-        const t=j/12, angle=a+.12*Math.sin(t*4.5), distance=radius*.66+root*t;
+        const t=j/12, angle=a+(glade ? .17*Math.sin(t*8+a) : .12*Math.sin(t*4.5));
+        const distance=radius*.66+root*t;
         const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
         const dy=ground.height(x+dx,z+dz)-y;
-        const p=new T.Vector3(dx,dy-.05-.05*t,dz);
+        const lift=glade ? -.06+.037*t-.05*t**5+.022*Math.sin(14*t+a) : -.05-.05*t;
+        const p=new T.Vector3(dx,dy+lift,dz);
         if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
         previous=p;
       }
@@ -654,7 +713,7 @@ export class Forms extends Architecture {
     gnarls.dispose();
   }
 
-  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = []) {
+  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
     if (d.kind === 'torii' || d.tag === 'temple-gate') {
@@ -676,7 +735,7 @@ export class Forms extends Architecture {
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
     }
-    if (this.ornament(d)) return;
+    if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
@@ -785,6 +844,29 @@ export class Forms extends Architecture {
     this.yaw = max.x - min.x >= max.z - min.z ? 0 : Math.PI / 2; this.scale = 1;
     for (const side of [-1, 1]) this.box(timber, side * w / 2, h / 2, 0, .07, h, .07);
     for (let y = .18; y < h; y += .35) this.box('#96816a', 0, y, 0, w, .07, .07);
+  }
+
+  /** Low wet flakes; the bed, not the water plane, supports every vertex. */
+  shingle(chips:readonly {x:number;z:number;size:number}[],field:Heightfield) {
+    this.origin.set(0,0,0);this.scale=1;
+    for(const {x,z,size} of chips) {
+      if(field.normal(x,z).y<.81) continue;
+      this.yaw=x+z;
+      this.origin.set(x,0,z);
+      const start=this.points.length;
+      this.add(stone,size>.39?shale:'#545e54',0,0,0,size,size*.49,size*.76,.21);
+      for(let i=start;i<this.points.length;i+=3) {
+        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.11,this.points[i+1]);
+      }
+    }
+  }
+
+  litter(g:T.BufferGeometry, preserveTint=false) {
+    this.origin.set(0,0,0);this.yaw=0;this.scale=1;
+    // Strokes carries its own leaf colours; finish 5 preserves those tints.
+    if(preserveTint) g.setAttribute('patina',g.attributes.color);
+    this.add(g,preserveTint?lamp:ink,0,0,0,1,1,1);
+    g.dispose();
   }
 
   mesh(material: T.Material) { return new T.Mesh(this.geometry(), material); }

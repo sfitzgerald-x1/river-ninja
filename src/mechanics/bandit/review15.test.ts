@@ -1,11 +1,15 @@
 // K8b.3 — the King's VIEW stays truthful on the ground: through tell → three swings → recovery → walk, `grounded` is
 // true on every tick and his feet follow the ground under his footprint (the physics' support probe: the terrain at his
 // centre and four corners at 0.9 × his radius), on flat ground and on a 0.3 slope — the renderer plants his boots on it.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING } from '../shared/tuning';
 import { at, flatLevel, setup, setupReal } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const R = BANDIT_KING.radius;

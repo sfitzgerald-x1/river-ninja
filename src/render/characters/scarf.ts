@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
-import { clamp, damp, smoothstep } from '../../core/math';
+import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import { common, peel, type Washes } from './paint';
 
 const count = 27;
@@ -26,6 +26,13 @@ export class Scarf {
   private fresh = true;
   private spacing = 0;
   private wallPlane = 0;
+  private wall = new T.Vector3();
+  private wallHold = 0;
+  private wallY = 0;
+  private wallAlong = 0;
+  private wallExtent = 0;
+  private sweep = 1;
+  private windYaw = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -130,6 +137,10 @@ export class Scarf {
     });
     this.mesh = new T.Mesh(g, mat);
   }
+  // Even a shortened blink is a cut, never a tug on the departing tail.
+  detach() {
+    this.fresh = true;
+  }
   // The boss can bow below head height on impact. Ramp the cloth up from
   // the collar, leaving room for the camera-facing strip before body contact.
   private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
@@ -142,7 +153,23 @@ export class Scarf {
     const rise = smoothstep(0, reach, radius);
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
-  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+  // The view gives us a normal but no solid bounds. Keep only the last
+  // observed contact patch, expanded by one ribbon reach in the face plane.
+  private onPatch(p: T.Vector3) {
+    return (
+      Math.abs(p.y - this.wallY) <= this.wallExtent &&
+      Math.abs(p.z * this.wall.x - p.x * this.wall.z - this.wallAlong) <= this.wallExtent
+    );
+  }
+  update(
+    v: CharacterView,
+    neck: T.Vector3,
+    yaw: number,
+    dt: number,
+    time: number,
+    floor?: T.Plane,
+    roarAge = Infinity,
+  ) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
     if (this.cape && v.boss === 'shogun') {
@@ -183,15 +210,55 @@ export class Scarf {
     // playable side of the contact plane. The spline uses convex weights.
     const clearPlayer = v.kind === 'shogun' && v.grounded && !this.cape;
     const halfWidth = this.mesh.material.uniforms.width.value;
+    const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
+    const step = clamp(dt, 0, 0.067);
+    const player = v.kind === 'player';
     const n = v.wallNormal;
-    this.wallPlane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
+    // The feet leave first. Keep the last wall fixed in world space while
+    // the trailing cloth clears it; never drag the plane along with the jump.
+    if (n) {
+      this.wall.copy(n);
+      this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth;
+      this.wallHold = player ? 1 : 0;
+      this.wallY = neck.y;
+      this.wallAlong = neck.z * n.x - neck.x * n.z;
+      this.wallExtent = len + halfWidth;
+    } else if (this.wallHold > 0) {
+      // Even a fully extended ribbon must clear the plane before release:
+      // a kick-turn can swing the tip back after a momentary gap. The plane
+      // already includes half-width. One second caps stale contact at corners.
+      const gap = neck.dot(this.wall) - this.wallPlane;
+      // If the knot crosses behind the contact plane the player has passed
+      // an edge. Pulling the first link back to the face would stretch it.
+      const detached = reset || v.grounded || v.anim === 'mantle' || surface !== null;
+      let overlap = this.onPatch(neck);
+      for (let i = 1; !overlap && i < count; i++) overlap = this.onPatch(pts[i]);
+      this.wallHold = detached || gap < 0 || gap > len + 0.05 || !overlap ? 0 : Math.max(0, this.wallHold - step);
+    }
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
-    const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
-      dz = -(fw.z * 0.65 + v.vel.z * 0.083),
-      d = Math.sqrt(dx * dx + dz * dz) || 1;
-    const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
+    // In the chase view straight slipstream points into the lens. Carry the
+    // player's crosswind through the stride, away from the contact wall.
+    let dx = -(fw.x * 0.65 + v.vel.x * 0.083),
+      dz = -(fw.z * 0.65 + v.vel.z * 0.083);
+    const d = Math.sqrt(dx * dx + dz * dz) || 1;
+    if (player) {
+      const side = this.wallHold > 0 && right.dot(this.wall) < -0.5 ? -1 : 1;
+      // Cross to the other shoulder in ~0.22 s without switching sides in one tick.
+      this.sweep = reset ? side : this.sweep + clamp(side - this.sweep, -9 * step, 9 * step);
+      // A reversal should swing the wind around the neck rather than pull
+      // the entire ribbon through it. Ordinary steering tracks exactly.
+      const heading = Math.atan2(dx, dz);
+      const delta = reset ? 0 : angleDiff(this.windYaw, heading);
+      const lag = clamp(delta, -9 * step, 9 * step) - delta;
+      this.windYaw = heading + lag;
+      if (lag) {
+        dx = Math.sin(this.windYaw) * d;
+        dz = Math.cos(this.windYaw) * d;
+        right.set(-Math.cos(yaw + lag), 0, Math.sin(yaw + lag));
+      }
+    }
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
@@ -217,8 +284,7 @@ export class Scarf {
       }
     }
     this.start.copy(pts[0]);
-    const step = clamp(dt, 0, 0.067),
-      iterations = Math.max(1, Math.ceil(step * 90));
+    const iterations = Math.max(1, Math.ceil(step * 90));
     const h = step / iterations;
     const berserk = v.kind === 'player' && v.berserk;
     // Stop forcing the cloth immediately, retaining its simulated momentum.
@@ -226,15 +292,17 @@ export class Scarf {
     for (let j = 1; j <= iterations && step > 0; j++) {
       pts[0].lerpVectors(this.start, neck, j / iterations);
       const drag = Math.exp(-h * 14);
+      const age = roarAge - (iterations - j) * h;
+      const whip = berserk && age >= 0 && age < 0.3;
       // Integrate rather than multiplying global time by a changing speed.
       if (berserk) this.rage = damp(this.rage, 1, 15, h);
-      this.gustPhase += (wind * 4.8 + this.rage * 10) * h;
+      this.gustPhase += (wind * 4.8 + this.rage * 14) * h;
       for (let i = 1; i < count; i++) {
         const p = pts[i],
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
-          this.rage * 0.44 * f * Math.cos(wave) +
+          this.rage * 0.89 * f * Math.cos(wave) +
           (0.136 + 0.33 * wind) * (1 - 0.68 * settle) * Math.sin(wave * 0.71) * f +
           (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
@@ -242,7 +310,7 @@ export class Scarf {
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            ((0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) + 0.41 * this.rage) *
+            ((0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) + 0.74 * this.rage) *
               Math.sin(wave) *
               Math.min(f * 3, 1) +
             f *
@@ -272,11 +340,21 @@ export class Scarf {
         if (stream) {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
-          const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 1.15 * this.rage);
-          const trailing = len * f * 0.972;
-          this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * f * (0.24 + 0.14 * flap) - this.goal.x);
-          this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * f * (0.24 + 0.14 * flap) - this.goal.z);
+          const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 2.2 * this.rage);
+          const trailing = len * f * (player ? 0.91 : 0.972);
+          const side = f * (player ? this.sweep * (1.19 + 0.35 * this.rage + 0.14 * flap) : 0.24 + 0.14 * flap);
+          this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * side - this.goal.x);
+          this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
+        }
+        // A single travelling gust: throw the knot out ahead of the
+        // +150 ms hit and let the loose end crack back under inertia.
+        if (whip) {
+          const t = age - (0.02 + 0.044 * wind) * f;
+          const pulse = smoothstep(0, 0.045, t) * (1 - smoothstep(0.072, 0.158, t));
+          const kick = pulse * f * (1.18 + 4.6 * (1 - wind));
+          this.goal.addScaledVector(right, this.sweep * kick);
+          this.goal.y += kick * (1.24 - 0.9 * f);
         }
         if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
         this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
@@ -294,7 +372,7 @@ export class Scarf {
   private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, clearPlayer: boolean) {
     const pts = this.points,
       prev = this.old,
-      n = v.wallNormal;
+      n = this.wallHold > 0 ? this.wall : v.wallNormal;
     const rest = this.spacing,
       plane = this.wallPlane,
       halfWidth = this.mesh.material.uniforms.width.value;
@@ -317,9 +395,14 @@ export class Scarf {
           b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
           if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
         } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
-        if (n) {
-          b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
-          if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+        if (n && (v.wallNormal || this.onPatch(b))) {
+          // At a patch edge the preceding link can be behind the wall. On
+          // the final forward pass never stretch it to enforce a stale face.
+          const limit = !v.wallNormal && pass === 4 ? Math.min(plane, a.dot(n)) : plane;
+          b.addScaledVector(n, Math.max(0, limit - b.dot(n)));
+          if (pass === 4 && (v.wallNormal || this.onPatch(prev[i]))) {
+            prev[i].addScaledVector(n, Math.max(0, limit - prev[i].dot(n)));
+          }
         }
         if (clearPlayer) {
           b.y += this.liftTail(b, v, halfWidth);
