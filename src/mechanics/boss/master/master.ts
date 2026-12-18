@@ -622,10 +622,12 @@ export class ShogunMaster implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.updatePhase(ctx);
-    // a levitation breaks on three shuriken hits, a drop attack or the player's Fire burst
+    // a levitation breaks on M.fire.breakShurikens (4) thrown hits — a shuriken counts 1, a DIRECT Fire
+    // ABILITY.fire.castBreakWeight (2), a splash or a burn tick none (the Empress's rule) — or at once on a drop attack
     if (levitating) {
       if (hit.kind === 'shuriken') this.breakShurikens++;
-      if (this.breakShurikens >= M.fire.breakShurikens || hit.kind === 'drop' || (hit.kind === 'fire' && poiseOf(hit) > 0)) {
+      else if (hit.kind === 'fire' && isThrownHit(hit) && (hit as { splash?: boolean }).splash !== true) this.breakShurikens += ABILITY.fire.castBreakWeight;
+      if (this.breakShurikens >= M.fire.breakShurikens || hit.kind === 'drop') {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
       }

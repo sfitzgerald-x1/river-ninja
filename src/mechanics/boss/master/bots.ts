@@ -43,7 +43,21 @@ export interface MasterFight {
   uses: Record<string, number>;
   /** His casts started / broken, and by what (the last player hit on him before the fall). */
   casts: number;
+  /** Casts in which he released at least one bolt. */
+  castsCompleted: number;
   broken: Record<string, number>;
+  /** The player's pips lost to his fire (bolts and burning ground). */
+  firePips: number;
+  /** Seconds the fight spent in his phase 2 (0 if never reached). */
+  phase2Time: number;
+  /** Pips regeneration would have given back (noRegen only). */
+  regenSuppressed: number;
+  /** Damage the player dealt him during break stuns (fall + stun after a broken cast). */
+  stunDamage: number;
+  /** Casts with no bolt and no break: the state he left the cast for. */
+  otherEnds: Record<string, number>;
+  /** The player's Fire thrown while he levitates / casts, and how it reached him (a direct hit / only the splash). */
+  castFire: { thrown: number; direct: number; splash: number };
   /** Player hits on him that were deflected (not applied), per his phase; Fire bolts among them. */
   deflects: [number, number, number];
   fireDeflects: number;
@@ -69,6 +83,9 @@ export interface FightOptions {
   trace?: boolean;
   /** Carry-over start: pips (of 5) and Berserk on cooldown. */
   carry?: { pips: number; berserkOnCooldown: boolean };
+  /** Bench-only: suppress the player's regeneration (after every step, any hp gain is undone — regeneration is the only
+   *  heal in this fight; player.ts untouched). */
+  noRegen?: boolean;
   onStep?: (m: import('./master').ShogunMaster, p: Player, t: number) => void;
 }
 
@@ -95,10 +112,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   engage(w);
   const delay = (seed % 4) * DT; // 0–3 frames late, by seed
   const fireOnHim = [0, 1, 2].map(() => ({ applied: 0, refused: 0, evaded: 0 }));
+  const castFire = { thrown: 0, direct: 0, splash: 0 };
   {
     const real = m.receiveHit.bind(m);
     (m as unknown as { receiveHit: typeof m.receiveHit }).receiveHit = (h, c) => {
       const r = real(h, c);
+      if (h.kind === 'fire' && (h as { thrown?: boolean }).thrown && (m.debug().state === 'levitate' || m.debug().state === 'cast')) {
+        if ((h as { splash?: boolean }).splash) castFire.splash++;
+        else castFire.direct++;
+      }
       if (h.kind === 'fire' && (h as { thrown?: boolean }).thrown) {
         const f = fireOnHim[m.debug().phase - 1];
         if ((r as { evaded?: boolean }).evaded) f.evaded++;
@@ -130,7 +152,10 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; third: boolean }[] = [];
   w.sim.events.on('enemyTelegraph', (e) => {
     if (e.enemyId !== MASTER_ID) return;
-    if (e.kind === 'fire') casts++;
+    if (e.kind === 'fire') {
+      casts++;
+      castBolts.push(0);
+    }
     const decent = kind === 'decent';
     tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 });
     if (stallFrom !== null) {
@@ -148,10 +173,12 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       const d = m.debug();
       lastOnMe = `${e.kind}/${d.attack ?? d.state}${d.state === 'chain' ? d.chainCut : ''}`;
       byAttack[lastOnMe] = (byAttack[lastOnMe] ?? 0) + e.damage;
+      if (/fire/i.test(e.kind)) firePips += e.damage;
     }
     if (e.targetId === MASTER_ID && e.attackerId === p.id) {
       lastOnHim = `${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''}`;
       if (berserkOn()) berserkDamage += e.damage;
+      if (inBreakStun) stunDamage += e.damage;
     }
   });
   w.sim.events.on('playerDamaged', (e) => {
@@ -166,6 +193,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let lastThrownKind = '';
   w.sim.events.on('throw', (e) => {
     if (e.ownerId === p.id) lastThrownKind = e.kind ?? 'shuriken';
+    if (e.ownerId === p.id && e.kind === 'fireBolt' && (m.debug().state === 'levitate' || m.debug().state === 'cast')) castFire.thrown++;
+    if (e.ownerId === MASTER_ID && e.kind === 'fireBolt' && castBolts.length) castBolts[castBolts.length - 1]++;
     if (opts.trace && e.ownerId === p.id) trace.push(`${w.sim.time.toFixed(2)} THROW ${e.kind} d ${distXZ(p.pos, m.pos).toFixed(2)} his ${m.debug().state}`);
   });
   if (opts.trace) {
@@ -209,6 +238,14 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     }
   });
   let casts = 0;
+  let inBreakStun = false;
+  let stunDamage = 0;
+  let castPhase = 0;
+  const otherEnds: Record<string, number> = {};
+  const castBolts: number[] = [];
+  let firePips = 0;
+  let phase2Time = 0;
+  let regenSuppressed = 0;
   const broken: Record<string, number> = {};
   let lastOnHim = '';
   let berserkDamage = 0;
@@ -301,10 +338,16 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     const st = m.debug().state;
     const phase = m.debug().phase;
     // a cast: break it — Fire, else three shurikens
+    // (honest) a cast is answered like every other tell: after the bot's own reaction (decent 0.25 ± 0.04 s, both + the
+    // 0–3 frame delay) and never when the bot missed its tell (decent: 20 %); until then — or when missed — it plays on
     if (st === 'levitate' || st === 'cast') {
-      const f = abil.fire ? fireNow() : null;
-      if (f) return f;
-      return n % 10 === 0 ? aimedAt(p, m, [], ['throw']) : aimedAt(p, m, []);
+      let ct: (typeof tells)[number] | undefined;
+      for (let k = tells.length - 1; k >= 0 && !ct; k--) if (tells[k].kind === 'fire') ct = tells[k];
+      if (ct && !ct.miss && now - ct.t >= ct.react) {
+        const f = abil.fire ? fireNow() : null;
+        if (f) return f;
+        return n % 10 === 0 ? aimedAt(p, m, [], ['throw']) : aimedAt(p, m, []);
+      }
     }
     // standing in his fire: Phase through it (a step out), else walk out
     if (fireNear()) {
@@ -361,11 +404,26 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const maxT = opts.maxTime ?? 300;
   let phaseReached = 1;
   for (let k = 0; k < Math.round(maxT / DT) && m.alive() && p.alive(); k++) {
+    const hpBefore = p.hp();
     w.step(policy());
+    if (opts.noRegen && p.alive() && p.hp() > hpBefore) {
+      regenSuppressed += p.hp() - hpBefore;
+      (p as unknown as { health: { hp: number } }).health.hp = hpBefore;
+    }
     opts.onStep?.(m, p, w.sim.time);
     const st = m.debug().state;
     // a broken cast: levitate / cast → fall; credited to the player's last hit on him
-    if ((prevState === 'levitate' || prevState === 'cast') && st === 'fall') broken[lastOnHim || '?'] = (broken[lastOnHim || '?'] ?? 0) + 1;
+    if ((prevState === 'levitate' || prevState === 'cast') && st === 'fall') {
+      broken[lastOnHim || '?'] = (broken[lastOnHim || '?'] ?? 0) + 1;
+      inBreakStun = true;
+    }
+    if (inBreakStun && st !== 'fall' && st !== 'stun') inBreakStun = false;
+    // a cast that ends with no bolt released and no break: how did it end?
+    if ((prevState === 'levitate' || prevState === 'cast') && st !== 'levitate' && st !== 'cast' && st !== 'fall' && castBolts.length && castBolts[castBolts.length - 1] === 0) {
+      const why = !m.alive() ? 'his death' : `${st}${m.debug().phase !== castPhase ? ' (phase change)' : ''}`;
+      otherEnds[why] = (otherEnds[why] ?? 0) + 1;
+    }
+    if (st === 'levitate' && prevState !== 'levitate') castPhase = m.debug().phase;
     prevState = st;
     if (opts.trace) {
       const live = new Set<number>();
@@ -383,6 +441,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     if (opts.trace && (st === 'chain' || st === 'chainWindup')) trace.push(`${w.sim.time.toFixed(2)}   · ${st}/${m.debug().chainCut} d ${distXZ(p.pos, m.pos).toFixed(2)}`);
     phaseReached = Math.max(phaseReached, m.debug().phase);
     if (m.debug().lostPlayer) lostTime += DT;
+    if (m.debug().phase === 2) phase2Time += DT;
     t += DT;
   }
   if (stallFrom !== null) stalls.push(w.sim.time - stallFrom);
@@ -401,7 +460,14 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     killer,
     uses,
     casts,
+    castsCompleted: castBolts.filter((b) => b > 0).length,
     broken,
+    firePips,
+    phase2Time,
+    regenSuppressed,
+    stunDamage,
+    otherEnds,
+    castFire,
     deflects,
     fireDeflects,
     fireOnHim,

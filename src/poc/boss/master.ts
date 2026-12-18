@@ -1,26 +1,24 @@
 // POC scene: THE SHOGUN, REDESIGNED — the run's final boss — on the REAL game stack (createPlayer + createCombatKit,
 // ink characters / VFX / HUD) in the temple hall (36 × 24 m, pillars, beams, braziers; the door closes behind you while
-// he is engaged). The player's three abilities are not in the kit on main yet: this page gives STAND-INS (key 1 grants
-// them; then X Berserk, R Fire, F Phase work as described in src/mechanics/boss/master/bots.ts). Left-hand keys only.
+// he is engaged). Key 1 grants the player's three REAL abilities (the combat kit's Berserk / Fire / Phase — what the
+// shrine bells grant in a run); X / R / F then use them. Left-hand keys only.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { GameEvents, HitInfo, InputState, Level, Solid } from '../../core/contract';
+import type { AbilityId, GameEvents, HitInfo, InputState, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GateController } from '../../core/gates';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
 import type { Vec3 } from '../../core/math';
-import { distXZ, forwardFromYaw } from '../../core/math';
-import { bodyBox } from '../../core/physics';
+import { forwardFromYaw } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createStage } from '../../core/three';
 import { createShogunMaster, isShogunMaster, MASTER_AI, type MasterAttack, type ShogunMaster } from '../../mechanics/boss';
 import { masterSpawn, templeHall } from '../../mechanics/boss/master/testkit';
 import { createCombatKit } from '../../mechanics/combat';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { buildHudView, spawnEnemies } from '../../mechanics/shared/enemy';
 import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
@@ -78,14 +76,15 @@ let slowT = 0;
 let slowScale = 1;
 let slowMo = false;
 
-// ---- stand-in abilities (until the combat kit has them)
+// ---- the real abilities (key 1 grants / revokes all three)
 let granted = false;
-let berserkUntil = -Infinity;
-let berserkReady = 0;
-let fireCharges: number = ABILITY.fire.charges;
-let fireRecharge = 0;
-let phaseReady = 0;
-const bursts: { at: number; aim: Vec3 }[] = [];
+type AbilitySeam = { grantAbility?(id: AbilityId): void; clearAbilities?(): void };
+const combatOf = (pl: Player) => (pl as unknown as { combat: AbilitySeam }).combat;
+function setAbilities(on: boolean): void {
+  const c = combatOf(player);
+  if (on) for (const id of ['berserk', 'fire', 'phase'] as AbilityId[]) c.grantAbility?.(id);
+  else c.clearAbilities?.();
+}
 
 function say(text: string): void {
   log.push({ text, t: performance.now() });
@@ -115,16 +114,12 @@ function reset(): void {
   sim.add(player);
   spawnEnemies(level, { shogun: createShogunMaster }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   master = sim.actors.find(isShogunMaster) as ShogunMaster;
-  // stand-ins wrap the player
-  const realHit = player.receiveHit.bind(player);
-  (player as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => (MOTION || sim.time < berserkUntil ? { applied: false, damage: 0, killed: false } : realHit(h, c as never));
-  const realView = player.view.bind(player);
-  (player as unknown as { view: () => unknown }).view = () => ({ ...realView(), ...(sim.time < berserkUntil ? { berserk: true } : {}) });
-  berserkUntil = -Infinity;
-  berserkReady = 0;
-  fireCharges = ABILITY.fire.charges;
-  phaseReady = 0;
-  bursts.length = 0;
+  // the motion strip's player is untouchable
+  if (MOTION) {
+    const realHit = player.receiveHit.bind(player);
+    (player as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => (MOTION ? { applied: false, damage: 0, killed: false } : realHit(h, c as never));
+  }
+  if (granted) setAbilities(true); // (a reset keeps what key 1 granted)
   vfx.attach(sim.events);
   hud.attach(sim.events);
   prevPos.clear();
@@ -146,7 +141,7 @@ function reset(): void {
     switch (type as string) {
       case 'enemyTelegraph': {
         const d = master.debug();
-        const name = p.kind === 'rush' ? 'RUSH' : p.kind === 'fire' ? 'FIRE (break it: 3 shurikens, a drop attack or your Fire)' : p.kind === 'leap' ? 'SHADOW STEP' : d.attack === 'counter' ? 'COUNTER' : d.attack === 'antiAir' ? 'ANTI-AIR' : d.state === 'chain' ? `cut ${d.chainCut + 2}` : 'CHAIN';
+        const name = p.kind === 'rush' ? 'RUSH' : p.kind === 'fire' ? `FIRE (break it: ${M.fire.breakShurikens} thrown hits — a shuriken 1, your Fire ${ABILITY.fire.castBreakWeight} — or a drop attack)` : p.kind === 'leap' ? 'SHADOW STEP' : d.attack === 'counter' ? 'COUNTER' : d.attack === 'antiAir' ? 'ANTI-AIR' : d.state === 'chain' ? `cut ${d.chainCut + 2}` : 'CHAIN';
         say(`SHOGUN: ${name} (${(p.duration as number).toFixed(2)} s)`);
         break;
       }
@@ -156,6 +151,9 @@ function reset(): void {
         break;
       case 'deflect':
         if (p.targetId === player.id) say('deflected (Berserk)');
+        break;
+      case 'abilityUsed':
+        if (p.ownerId === player.id) say(p.id === 'berserk' ? 'BERSERK: 5 s invincible' : p.id === 'fire' ? 'FIRE' : p.to ? 'PHASE: a step' : 'PHASE: invisible');
         break;
       case 'bossEngaged':
         say('The Shogun draws — the door closes');
@@ -192,65 +190,6 @@ if (MOTION) {
   say(`motion strip: t = ${MOTION_T.toFixed(1)} s`);
 }
 
-function useBerserk(): void {
-  if (!granted || sim.time < berserkReady) return;
-  berserkUntil = sim.time + ABILITY.berserk.duration;
-  berserkReady = berserkUntil + ABILITY.berserk.cooldown;
-  say('BERSERK (stand-in): 5 s invincible');
-}
-function useFire(): void {
-  if (!granted || fireCharges <= 0 || !master.alive()) return;
-  fireCharges--;
-  const from = { x: player.pos.x, y: player.pos.y + 1.1, z: player.pos.z };
-  const aim = { x: master.pos.x, y: master.pos.y + 1, z: master.pos.z };
-  const d = Math.hypot(aim.x - from.x, aim.y - from.y, aim.z - from.z) || 1;
-  if (d > ABILITY.fire.range) return;
-  const k = ABILITY.fire.boltSpeed / d;
-  sim.events.emit('throw', { ownerId: player.id, projectileId: 99999, pos: from, vel: { x: (aim.x - from.x) * k, y: (aim.y - from.y) * k, z: (aim.z - from.z) * k }, kind: 'fireBolt' });
-  bursts.push({ at: sim.time + ABILITY.fire.startup + d / ABILITY.fire.boltSpeed, aim });
-  say(`FIRE (stand-in): ${fireCharges} charges left`);
-}
-function usePhase(i: InputState): void {
-  if (!granted || sim.time < phaseReady) return;
-  const yaw = i.cameraYaw ?? cam.yaw;
-  const mvx = (i.down.right ? 1 : 0) - (i.down.left ? 1 : 0);
-  const mvz = (i.down.forward ? 1 : 0) - (i.down.back ? 1 : 0);
-  const f = forwardFromYaw(yaw);
-  const r = { x: f.z, z: -f.x };
-  let dir = { x: f.x * mvz + r.x * mvx, z: f.z * mvz + r.z * mvx };
-  if (Math.hypot(dir.x, dir.z) < 0.1) dir = { x: -f.x, z: -f.z };
-  const l = Math.hypot(dir.x, dir.z);
-  for (const s of [1, 0.6]) {
-    const to = { x: player.pos.x + (dir.x / l) * ABILITY.phase.distance * s, y: player.pos.y + 0.05, z: player.pos.z + (dir.z / l) * ABILITY.phase.distance * s };
-    if (sim.physics.isFree(bodyBox({ pos: to, radius: 0.35, height: 1.7 }))) {
-      player.pos.x = to.x;
-      player.pos.z = to.z;
-      prevPos.delete(player.id);
-      phaseReady = sim.time + ABILITY.phase.recharge;
-      say('PHASE (stand-in): 6 m');
-      return;
-    }
-  }
-}
-function tickAbilities(): void {
-  if (fireCharges < ABILITY.fire.charges) {
-    fireRecharge += FIXED_DT;
-    if (fireRecharge >= ABILITY.fire.recharge) {
-      fireCharges++;
-      fireRecharge = 0;
-    }
-  }
-  for (let i = bursts.length - 1; i >= 0; i--) {
-    if (sim.time < bursts[i].at) continue;
-    const b = bursts.splice(i, 1)[0];
-    if (master.alive() && distXZ(master.pos, b.aim) <= ABILITY.fire.burstRadius) {
-      const h = makeHit(player, master, { kind: 'fire', damage: ABILITY.fire.damage, poiseDamage: ABILITY.fire.poise, knockback: 0 });
-      h.pos = { ...b.aim };
-      deliverHit(sim.context(emptyInput(), FIXED_DT), master, h);
-    }
-  }
-}
-
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const ctx = sim.context(emptyInput(), FIXED_DT);
@@ -261,7 +200,8 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'Digit1':
       granted = !granted;
-      say(granted ? 'stand-in abilities GRANTED: X Berserk · R Fire · F Phase' : 'stand-in abilities revoked');
+      setAbilities(granted);
+      say(granted ? 'abilities GRANTED: X Berserk · R Fire · F Phase' : 'abilities revoked');
       break;
     case 'Digit2':
       master.debugSetPhase(ctx, 2);
@@ -299,10 +239,10 @@ window.addEventListener('keydown', (e) => {
 pocOverlay('The Shogun — the final boss', [
   'Real player + combat kit, ink characters / VFX / HUD in the temple hall. Walk in through the door (it closes behind you). Click the view to capture the mouse; Esc releases it.',
   `A master, not a brute: ${M.hp} HP, poise ${M.poise}. PHASE 1 — the CHAIN (three cuts; the THIRD comes LATE: do not panic-roll), the COUNTER (two light hits on him within ${M.counter.within} s → he sidesteps and cuts back: hit him once, or in his recovery), the RUSH from ≥ ${M.rush.minRange} m (roll sideways).`,
-  `PHASE 2 (${Math.round(M.phases[0] * 100)} %) adds FIRE: he levitates and casts three bolts that burn the ground — break the cast with ${M.fire.breakShurikens} shurikens, a drop attack from a beam, or your Fire. PHASE 3 (${Math.round(M.phases[1] * 100)} %) adds the SHADOW STEP: a portal behind you, then he is EXPOSED for ${M.step.exposed} s.`,
+  `PHASE 2 (${Math.round(M.phases[0] * 100)} %) adds FIRE: he levitates and casts three bolts that burn the ground — break the cast with ${M.fire.breakShurikens} thrown hits (a shuriken counts 1, your Fire ${ABILITY.fire.castBreakWeight}; its splash none) or a drop attack from a beam. PHASE 3 (${Math.round(M.phases[1] * 100)} %) adds the SHADOW STEP: a portal behind you, then he is EXPOSED for ${M.step.exposed} s.`,
   'W A S D move (camera-relative) · Space jump · Shift tap: dodge roll · Shift held: sprint · C or Ctrl: sneak · jump onto the pillars to wall-kick up to the beams; drop attack from there',
-  `Left click: sword (hold, then release = charge spin) · E: throw a shuriken · Q: lock-on · X: Berserk · R: Fire · F: Phase (stand-ins: press 1 first). AMBUSH while he is dormant: × ${AMBUSH.damageMul} damage, once.`,
-  'Debug: 1 grant / revoke the stand-in abilities · 2 / 3 phase · 4 chain · 5 rush · 6 fire · V shadow step · Z reset · G slow motion · B greybox ⇄ ink · F1 overlay (state, poise, counter, fire coverage, step candidates) · T: scene → the legacy brute',
+  `Left click: sword (hold, then release = charge spin) · E: throw a shuriken · Q: lock-on · X: Berserk · R: Fire · F: Phase (press 1 first: grants all three). AMBUSH while he is dormant: × ${AMBUSH.damageMul} damage, once.`,
+  'Debug: 1 grant / revoke the three abilities · 2 / 3 phase · 4 chain · 5 rush · 6 fire · V shadow step · Z reset · G slow motion · B greybox ⇄ ink · F1 overlay (state, poise, counter, fire coverage, step candidates) · T: scene → the legacy brute',
 ]);
 
 // ---------------------------------------------------------------- debug layer
@@ -364,7 +304,7 @@ function drawDebugText(ctx: CanvasRenderingContext2D): void {
     `SHOGUN ${master.alive() ? d.state : 'DEAD'} ${d.stateT.toFixed(2)} s${d.attack ? ` (${d.attack})` : ''} · phase ${d.phase} · hp ${master.hp().toFixed(0)}/${M.hp} · poise ${d.poise.toFixed(0)}/${M.poise}${d.exposed ? ' · EXPOSED' : ''}${d.berserkAnswer ? ' · giving ground (you are berserk)' : ''}${d.lostPlayer ? ' · LOST YOU (phased)' : ''}`,
     `counter: ${d.counterHits} light hit(s) in the window${d.counterArmed ? '' : ' (not armed now)'} · fire coverage ${(d.fireCoverage * 100).toFixed(0)} % (cap ${Math.round(MASTER_AI.fireCoverageCap * 100)} %) · ${d.firePatches} patch(es) · levitation ${d.levitation.toFixed(1)} m · break shurikens ${d.breakShurikens}/${M.fire.breakShurikens}`,
     `cooldowns fire ${d.cooldowns.fire.toFixed(1)} · rush ${d.cooldowns.rush.toFixed(1)} · step ${d.cooldowns.step.toFixed(1)} · combos ${d.combos} · last step search rejects: ground ${d.stepCandidates.ground} · spot ${d.stepCandidates.spot} · line ${d.stepCandidates.line}`,
-    `you: ${player.motor.mode} hp ${player.hp()}${granted ? ` · berserk ${sim.time < berserkUntil ? 'ON' : sim.time < berserkReady ? `${(berserkReady - sim.time).toFixed(0)} s` : 'ready'} · fire ${fireCharges} · phase ${sim.time < phaseReady ? `${(phaseReady - sim.time).toFixed(0)} s` : 'ready'}` : ' · (press 1 for the stand-in abilities)'}${slowMo ? ' · SLOW × 0.2' : ''}`,
+    `you: ${player.motor.mode} hp ${player.hp()}${granted ? ` · ${(player.hud().abilities ?? []).map((a) => `${a.id} ${a.active ? 'ON' : a.charges !== undefined ? `${a.charges}` : a.cooldown > 0 ? `${a.cooldown.toFixed(0)} s` : 'ready'}`).join(' · ')}` : ' · (press 1 for the abilities)'}${slowMo ? ' · SLOW × 0.2' : ''}`,
   ];
   lines.forEach((l, k) => ctx.fillText(l, 18, Hh - 30 - (lines.length - k) * 15));
   const now = performance.now();
@@ -380,9 +320,6 @@ const loop = new Loop({
   step(dt) {
     const i: InputState = input.sample(dt);
     if (i.pressed.debug) debug = !debug;
-    if (i.pressed.ability1) useBerserk();
-    if (i.pressed.ability2) useFire();
-    if (i.pressed.ability3) usePhase(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;
@@ -392,7 +329,6 @@ const loop = new Loop({
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale * (slowMo ? 0.2 : 1));
     gates.step();
-    tickAbilities();
     if (FREEZE && master.alive()) {
       const c = sim.context(i, FIXED_DT);
       if (freezeArmed && sim.time > 0.6) {
