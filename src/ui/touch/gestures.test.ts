@@ -91,6 +91,42 @@ describe('look and sword share the right thumb', () => {
 });
 
 describe('independent touch identifiers', () => {
+  it('cancels missing owners without a slash and preserves a live finger on another target', () => {
+    vi.useFakeTimers();
+    const { g, attack } = setup();
+    g.start(0, 70, 320, 'stick');
+    g.drag(0, 70, 240, 10);
+    g.start(2, 280, 180, 'look');
+    g.start(3, 320, 400, 'jump');
+    g.start(4, 250, 400, 'throw');
+    const live = [{ identifier: 3 }];
+    expect(g.reconcile(live)).toBe(true);
+    expect(g.stick.id).toBeNull();
+    expect(g.move).toEqual({ x: 0, y: 0 });
+    expect(g.down).toMatchObject({ sprint: false, jump: true, throw: false });
+    vi.advanceTimersByTime(300);
+    expect(attack).not.toContain(true);
+    expect(g.reconcile(live)).toBe(false);
+  });
+
+  it('frees a reused identifier before assigning its fresh contact', () => {
+    vi.useFakeTimers();
+    const { g } = setup();
+    g.start(0, 240, 200, 'look');
+    vi.advanceTimersByTime(250);
+    expect(g.down.attack).toBe(true);
+    const fresh = [{ identifier: 0 }];
+    expect(g.reconcile(fresh, fresh)).toBe(true);
+    g.start(0, 100, 250, 'stick');
+    g.drag(0, 160, 250, 300);
+    expect(g.down.attack).toBe(false);
+    expect(g.move.x).toBe(1);
+    expect(g.reconcile(fresh, fresh)).toBe(true);
+    g.start(0, 80, 200, 'stick');
+    expect(g.stick).toMatchObject({ id: 0, x: 80, y: 200 });
+    expect(g.move).toEqual({ x: 0, y: 0 });
+  });
+
   it('keeps roles across halves and ignores competing fingers', () => {
     const { g, input } = setup();
     g.start(7, 90, 200, 'stick');
