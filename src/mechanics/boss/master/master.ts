@@ -48,6 +48,7 @@ import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { BoundsMemo } from '../shared/boundsmemo';
+import { exposedLeftView } from '../shared/exposed';
 
 export const MR = M.radius;
 export const MH = M.height;
@@ -2258,6 +2259,7 @@ export class ShogunMaster implements BossActor {
       ...(this.presence < 1 ? { presence: this.presence } : {}),
       ...(tele ? { telegraph: tele, telegraphCommitted: true } : {}),
       exposed: this.exposed(),
+      ...exposedLeftView(this.exposed(), this.exposedT), // the shadow step's exposed window (M.step.exposed)
       ...this.motionHints(),
     };
   }
