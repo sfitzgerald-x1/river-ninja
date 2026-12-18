@@ -71,6 +71,7 @@ export function outcrops(walls:readonly Solid[]) {
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
+  private plasterRun = false;
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
@@ -84,13 +85,17 @@ export class Forms extends TollKit {
     mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
-    const finish = finishes.get(color) ?? 0;
+    // Local height on the wall foot and cap survives rotation and stepped runs.
+    const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
+    const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
     // Shale packs pressure and the two local shoulder coordinates in RGB.
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
-      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+      if (foot || ridge) this.colors.push(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
+      else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
+      else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
@@ -236,7 +241,10 @@ export class Forms extends TollKit {
       this.lanternFoot(s.id,ground);
       return;
     }
-    if (this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d)) return;
+    this.plasterRun=s.tag==='temple-wall';
+    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    this.plasterRun=false;
+    if (built) return;
     // The grove crossing has a shallow exposed shoulder. Pond and range
     // cylinders use the exact, vertical roundBoulder contact profile below.
     if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
@@ -844,9 +852,11 @@ export class Forms extends TollKit {
     }
   }
 
-  litter(g:T.BufferGeometry) {
+  litter(g:T.BufferGeometry, preserveTint=false) {
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
-    this.add(g,ink,0,0,0,1,1,1);
+    // Strokes carries its own leaf colours; finish 5 preserves those tints.
+    if(preserveTint) g.setAttribute('patina',g.attributes.color);
+    this.add(g,preserveTint?lamp:ink,0,0,0,1,1,1);
     g.dispose();
   }
 
