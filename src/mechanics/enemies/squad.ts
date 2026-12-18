@@ -75,17 +75,22 @@ export class Squad {
     this.leaveRing(id);
   }
 
-  /** Freshest player position any member perceived or shouted (the ring centre), and its sim time. */
+  /** Freshest player position any member perceived or shouted (the ring centre), its observation time and source rank. */
   center: Vec3 | null = null;
-  private centerTime = -Infinity;
+  centerTime = -Infinity;
+  centerRank = -1;
   private assignedAt = NaN;
 
-  /** A member shares a perceived (seen / heard) or shouted player position at sim time `time`. */
-  share(pos: Vec3, time: number): void {
-    if (time < this.centerTime) return;
+  /**
+   * A member shares a player position OBSERVED at sim time `time` by a source of rank `rank` (enemies/ninja.ts KNOW:
+   * sight > hearing > hit estimate > relayed). Older observations are rejected; at equal time a lower rank is too.
+   */
+  share(pos: Vec3, time: number, rank = 0): void {
+    if (time < this.centerTime || (time === this.centerTime && rank < this.centerRank)) return;
     if (this.center && (this.center.x !== pos.x || this.center.y !== pos.y || this.center.z !== pos.z)) this.assignedAt = NaN; // re-spread on the next call
     this.center = { ...pos };
     this.centerTime = time;
+    this.centerRank = rank;
   }
 
   /**

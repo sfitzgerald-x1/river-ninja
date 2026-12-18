@@ -9,7 +9,7 @@ import { throwShuriken } from '../shared/enemy';
 import { stubShuriken } from '../shared/testing/stubs';
 import { chestOf } from '../shared/targeting';
 import { NINJA } from '../shared/tuning';
-import { JUMP_CLEARANCE, squadFor } from './index';
+import { JUMP_CLEARANCE, NINJA_AI, squadFor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
 
 const PI = Math.PI;
@@ -618,5 +618,125 @@ describe('S11 — a successful detour does not abandon the way home', () => {
     w.run(50, emptyInput(), () => (maxZ = Math.max(maxZ, n.pos.z)));
     expect(maxZ).toBeGreaterThan(56);
     expect(distXZ(n.pos, post)).toBeLessThan(0.5);
+  });
+});
+
+describe('B8 — one absolute watchdog per goal (U-shaped obstacles)', () => {
+  /** An open-backed enclosure: back wall at z 6…6.4, side walls to z 12, inner width `w`. */
+  const uShape = (w: number) => {
+    const h = w / 2;
+    return flatLevel([solid(box3(-h - 0.4, 0, 6, h + 0.4, 4, 6.4)), solid(box3(-h - 0.4, 0, 6, -h, 4, 12)), solid(box3(h, 0, 6, h + 0.4, 4, 12))]);
+  };
+  const settles = (w: ReturnType<typeof setup>) => {
+    const n = w.ninjas[0];
+    const p0 = { ...n.pos };
+    w.run(3);
+    return distXZ(n.pos, p0);
+  };
+
+  for (const width of [8, 3.2]) {
+    it(`${width} m: an investigation out of the U ends within its cap, then the ninja goes home`, () => {
+      const w = setup([spawn(900, at(0, 0, 9), PI)], at(-50, 0, -50), uShape(width));
+      w.sim.player = null;
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), at(0, 0, 0), 'noise');
+      w.run(NINJA_AI.investigateCap + NINJA.suspiciousTime + NINJA_AI.suspiciousPause + 1);
+      expect(w.awarenessOf(900).map((e) => e.level)).toEqual(['suspicious', 'unaware']);
+      w.run(NINJA_AI.returnCap + 2);
+      expect(n.awareness()).toBe('unaware');
+      expect(settles(w)).toBeLessThan(0.05); // home (or guarding where it gave up) — not looping
+    });
+
+    it(`${width} m: a return into the U ends within its cap (home, or standing guard where it gave up)`, () => {
+      const w = setup([spawn(900, at(0, 0, 0), 0)], at(-50, 0, -50), uShape(width));
+      w.sim.player = null;
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), at(0, 0, 9), 'noise'); // the stimulus inside the U: the way back out is the trap
+      w.run(NINJA_AI.investigateCap + NINJA.suspiciousTime + NINJA_AI.suspiciousPause + NINJA_AI.returnCap + 3);
+      expect(w.awarenessOf(900).map((e) => e.level)).toEqual(['suspicious', 'unaware']);
+      expect(n.debug().role === 'guard' || n.debug().role === 'return').toBe(true);
+      expect(settles(w)).toBeLessThan(0.05);
+      expect(n.debug().role).toBe('guard');
+    });
+  }
+});
+
+describe('S14 — shared positions carry their observation time and source rank', () => {
+  for (const order of ['fifth last', 'fifth first'] as const) {
+    it(`an occluded squad-mate shouting an older hit estimate never relocates the ring or the fighters (${order})`, () => {
+      const level = flatLevel([solid(box3(-14, 0, -8, -6, 4, -7.5))]);
+      const fighters = [spawn(900, at(-10, 0, 9.5), PI), spawn(901, at(-6.5, 0, 6), -PI / 2), spawn(902, at(-13.5, 0, 6), PI / 2), spawn(903, at(-10, 0, 2.5), 0)];
+      const fifth = spawn(905, at(-10, 0, -12), 0);
+      const w = setup(order === 'fifth last' ? [...fighters, fifth] : [fifth, ...fighters], at(-10, 0, 6), level);
+      w.run(0.1);
+      const ns = w.ninjas.filter((n) => n.id !== 905);
+      const f = w.ninjas.find((n) => n.id === 905)!;
+      for (const n of ns) n.notice(w.ctx(), w.player.pos, 'group');
+      w.run(1);
+      w.player.health.invuln = 99; // keep the player standing still for the measurement
+      deliverHit(w.ctx(), f, makeHit(w.player, f, { kind: 'shuriken', damage: 8, knockback: 2.5 }));
+      const estimate = f.debug().lastKnown!;
+      expect(distXZ(estimate, w.player.pos)).toBeGreaterThan(8); // the hit estimate is far from the player
+      const sq = squadFor(w.sim.physics, 1);
+      let shouted = false;
+      w.run(1.5, emptyInput(), () => {
+        if (f.debug().shoutFlash > 0) shouted = true;
+        if (sq.center) expect(distXZ(sq.center, w.player.pos)).toBeLessThan(3);
+        for (const n of ns) if (n.alive() && n.debug().lastKnown) expect(distXZ(n.debug().lastKnown!, w.player.pos)).toBeLessThan(3);
+      });
+      expect(shouted).toBe(true);
+    });
+  }
+
+  it('Squad.share rejects older observations and, at equal time, lower ranks', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-50, 0, -50), flatLevel());
+    w.run(0.05);
+    const sq = squadFor(w.sim.physics, 1);
+    sq.share(at(1, 0, 1), 5, 3);
+    sq.share(at(9, 0, 9), 4, 3); // older
+    expect(sq.center).toEqual(at(1, 0, 1));
+    sq.share(at(9, 0, 9), 5, 0); // same time, relayed < sight
+    expect(sq.center).toEqual(at(1, 0, 1));
+    sq.share(at(2, 0, 2), 6, 0); // newer, even if relayed
+    expect(sq.center).toEqual(at(2, 0, 2));
+  });
+});
+
+describe('S15 — the lunge re-checks body clearance every step', () => {
+  it('a player walking INTO the lunge (mercy window active) never gets closer than the bodies allow', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, 1.89), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let onset = false;
+    let min = Infinity;
+    w.run(
+      1.5,
+      () => {
+        if (!onset && n.debug().action === 'strike') {
+          onset = true;
+          w.player.health.invuln = 5;
+        }
+        return onset ? scriptedInput(['sneak', 'back']) : emptyInput();
+      },
+      () => {
+        min = Math.min(min, distXZ(n.pos, w.player.pos));
+      },
+    );
+    expect(onset).toBe(true);
+    expect(min).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3);
+  });
+});
+
+describe('nit — the respawn listener is removed when the ninja dies', () => {
+  it('unsubscribes on death', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-50, 0, -50), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    expect(n.listeningForRespawns()).toBe(true);
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 0 }));
+    expect(n.listeningForRespawns()).toBe(false);
   });
 });
