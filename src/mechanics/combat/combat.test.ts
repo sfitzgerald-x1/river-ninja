@@ -199,9 +199,13 @@ describe('shadow swipe', () => {
     w.tap('attack');
     w.step(emptyInput(), 20);
     const gap = 2.6 - w.p.pos.z - 0.7; // vs. where the dummy stood (the hit knocks it back)
-    expect(w.p.pos.z - z0).toBeGreaterThan(0.3);
-    expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.1); // ≤ one 60 Hz step of lunge past it
-    expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.3); // the lunge also stops the moment the blade connects
+    // the lunge closes in at the speed that would reach strike distance by the end of the active frames, and stops
+    // on the very tick the blade connects (first active frame): it never passes strike distance
+    const s0 = COMBAT.swipes[0];
+    const lungeV = (2.6 - 0.7 - COMBAT.strikeDistance) / (s0.startup + s0.active);
+    expect(w.p.pos.z - z0).toBeCloseTo(lungeV * stepAt(s0.startup) * FIXED_DT, 2);
+    expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.02);
+    expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.35);
     expect(w.events('hit')).toHaveLength(1); // closed in and landed
     // no target: the full step along the camera forward
     const v = arena(AT(-20, 0), 0);
@@ -1013,5 +1017,136 @@ describe('review S9: aim with the real kit', () => {
     expect(free.events('hit')).toHaveLength(0);
     const v = free.events('throw')[0].vel;
     expect(Math.atan2(v.x, v.z)).toBeGreaterThan(deg(10)); // went where the camera looked, not at the dummy
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ re-review fixes
+describe('re-review B4: no shuriken damage through thin cover', () => {
+  for (const z of [0.8, 0.9]) {
+    it(`the B2 wall stops a throw at a dummy pressed against it (dummy at z ${z}, real kit)`, () => {
+      const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, z))]);
+      w.sim.physics.setDynamicSolids([wall(9001, -21, 0, 0.38, -19, 3, 0.44)]);
+      w.settle();
+      expect(w.ds[0].bounds().min.z).toBeGreaterThan(0.44); // really behind the wall…
+      expect(w.ds[0].bounds().min.z - COMBAT.shurikenRadius).toBeLessThan(0.38); // …but its inflated box reaches past it
+      w.clear();
+      const i = w.input([], ['throw']);
+      i.cameraPos = { x: -20, y: 2.2, z: -5 };
+      w.step(i);
+      w.step(emptyInput(), 30);
+      expect(w.events('throw')).toHaveLength(1);
+      expect(w.events('hit')).toHaveLength(0);
+      expect(w.ds[0].hp()).toBe(100);
+      const imp = w.events('projectileImpact');
+      expect(imp).toHaveLength(1);
+      expect(imp[0].onEntity).toBe(false);
+      expect(imp[0].pos.z).toBeCloseTo(0.38, 2);
+    });
+  }
+  it('without the wall the same throw hits', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 0.9))]);
+    w.settle();
+    const i = w.input([], ['throw']);
+    i.cameraPos = { x: -20, y: 2.2, z: -5 };
+    w.step(i);
+    w.step(emptyInput(), 30);
+    expect(w.events('hit')).toHaveLength(1);
+  });
+});
+
+describe('re-review S10: the plunge needs vertical proximity both ways', () => {
+  it('no assassination metres below a target lifted to y 15 during a plunge from y 6', () => {
+    const w = arena(AT(-20, 0, 6), 0, [dummy(50, AT(-18.6, 0), { awareness: 'unaware', hp: 30 })]);
+    w.step();
+    w.clear();
+    w.step(w.input([], ['attack']));
+    expect(w.kit.combat.phase()).toBe('plunge');
+    w.ds[0].pos.y = 15;
+    w.ds[0].vel.y = 0;
+    let n = 0;
+    while (w.kit.combat.phase() === 'plunge' && n++ < 60) {
+      w.ds[0].pos.y = 15; // held up there (no gravity for this test)
+      w.ds[0].vel.y = 0;
+      w.step();
+    }
+    w.step(emptyInput(), 20);
+    expect(w.events('assassinate')).toHaveLength(0);
+    expect(w.ds[0].hp()).toBe(30);
+    expect(w.p.view().invulnerable).toBe(false);
+  });
+});
+
+describe('re-review S11: contact brakes the lunge on the same tick', () => {
+  it('the step after the strike carries no forward drive', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 2.6))]);
+    w.settle();
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 10);
+    const hitStep = stepAt(COMBAT.swipes[0].startup); // the first active frame connects
+    expect(w.ds[0].log).toHaveLength(1);
+    const d = w.directives[hitStep];
+    expect(d.setVelXZ).toEqual({ x: 0, z: 0 });
+    expect(w.directives.slice(hitStep + 1).every((x) => !x.setVelXZ || (x.setVelXZ.x === 0 && x.setVelXZ.z === 0))).toBe(true);
+  });
+});
+
+describe('re-review S12: attacks can cut the tail of a dodge roll', () => {
+  const roll = () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.step(w.input([], ['dodge'])); // the roll starts (modeTime 0)
+    expect(w.p.mode).toBe('dodge');
+    return w;
+  };
+  const ticksTo = (t: number) => Math.round(t / FIXED_DT);
+  it('a press 0.30 s in does nothing until the roll allows it, then the buffered swipe starts', () => {
+    const w = roll();
+    w.step(emptyInput(), ticksTo(0.3) - 1);
+    w.clear();
+    w.step(w.input([], ['attack'])); // modeTime 0.30
+    expect(w.p.modeTime).toBeLessThan(MOVE.dodgeCancelFrom);
+    expect(w.events('swipe')).toHaveLength(0);
+    let n = 0;
+    while (w.events('swipe').length === 0 && n++ < 10) w.step();
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(w.p.mode).toBe('dodge');
+    expect(w.p.modeTime).toBeGreaterThanOrEqual(MOVE.dodgeCancelFrom - 1e-9);
+    expect(w.p.modeTime).toBeLessThan(MOVE.dodgeCancelFrom + FIXED_DT * 1.5);
+  });
+  it('a press 0.34 s in starts the swipe that step, and it survives until the stub roll ends on its own', () => {
+    const w = roll();
+    w.step(emptyInput(), ticksTo(0.34) - 1);
+    w.clear();
+    w.step(w.input([], ['attack']));
+    expect(w.p.modeTime).toBeGreaterThanOrEqual(0.33);
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(w.directives[0].anim?.anim).toBe('swipe');
+    let n = 0;
+    while (w.p.mode === 'dodge' && n++ < 30) {
+      w.step();
+      if (w.p.mode === 'dodge') expect(w.kit.combat.phase()).toBe('swipe');
+    }
+    expect(w.kit.combat.phase()).toBe('swipe'); // still running after the roll ended
+  });
+  it('the assassination prompt follows the same rule', () => {
+    const w = arena(AT(-20, -1.2), 0, [dummy(50, AT(-20, 3.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.settle();
+    w.step(w.input(['forward'], ['dodge'])); // roll toward its back
+    w.step(w.input([]), 3);
+    expect(w.kit.combat.hud().prompt).toBeNull(); // rolling (not sneaking, i-frames): nothing
+  });
+});
+
+describe('re-review N12: charge values are not biased', () => {
+  it('exact boundaries snap, everything else is exact', async () => {
+    const { chargeFor, spinFor } = await import('./playerCombat');
+    expect(chargeFor(COMBAT.chargeHold)).toBe(0);
+    expect(chargeFor(COMBAT.chargeFull)).toBe(1);
+    expect(chargeFor(18 * FIXED_DT)).toBe(0);
+    expect(chargeFor(60 * FIXED_DT)).toBe(1);
+    expect(chargeFor(0.65)).toBeCloseTo(0.5, 12);
+    expect(spinFor(chargeFor(COMBAT.chargeHold)).damage).toBe(COMBAT.spin.damageMin);
+    expect(spinFor(chargeFor(39 * FIXED_DT)).heavy).toBe(true);
   });
 });

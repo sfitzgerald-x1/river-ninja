@@ -21,12 +21,6 @@ import { chestOf } from '../../mechanics/shared/targeting';
 import { StubPlayer, TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { NINJA } from '../../mechanics/shared/tuning';
 
-// core Input calls canvas.requestPointerLock() without handling its promise; where pointer lock is refused (headless
-// browsers, sandboxed frames) that rejection must not count as a page error. Reported to the captain via the lead.
-window.addEventListener('unhandledrejection', (e) => {
-  const r = e.reason as { name?: string; message?: string } | undefined;
-  if (r && (r.name === 'WrongDocumentError' || /pointer lock/i.test(r.message ?? ''))) e.preventDefault();
-});
 const stage = createStage();
 const level: Level = makeTestLevel();
 new GreyboxWorld().init(level, stage.scene, stage.renderer);

@@ -20,7 +20,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
-import { canAttackIn, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
+import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { chestOf, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { LockOn } from './lockOn';
@@ -34,6 +34,8 @@ const PLUNGE_STRIKE_GAP = 0.3;
 const PLUNGE_MAX_XZ = 14;
 /** A plunge that lands this far above the target's head (stuck on a ledge) is abandoned instead of striking. */
 const PLUNGE_ABORT_GAP = 1.0;
+/** A plunge whose feet end up this far below the target's feet has missed it. */
+const PLUNGE_BELOW = 0.5;
 /** Lower bound on the plunge's time-to-impact estimate (one 60 Hz step). */
 const MIN_IMPACT_TIME = 1 / 60;
 /** Ledge guard of the swipe lunge: probe the ground this far ahead of the feet… */
@@ -107,7 +109,8 @@ interface AssassinAction {
   /** Seconds the plunge before this strike took (0 for 'behind'): anim progress spans plunge + COMBAT.assassinTime. */
   lead: number;
 }
-type CombatAction = SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction;
+/** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
+type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction) & { inRoll?: boolean };
 
 export interface PlayerCombatDeps {
   shuriken: ShurikenFactory;
@@ -121,7 +124,10 @@ const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
 /** Charge 0..1 for a press held `holdT` seconds: 0 at COMBAT.chargeHold, 1 at COMBAT.chargeFull. */
-export const chargeFor = (holdT: number): number => clamp((holdT - COMBAT.chargeHold) / (COMBAT.chargeFull - COMBAT.chargeHold) + EPS, 0, 1);
+export const chargeFor = (holdT: number): number => {
+  const c = (holdT - COMBAT.chargeHold) / (COMBAT.chargeFull - COMBAT.chargeHold);
+  return c <= EPS ? 0 : c >= 1 - EPS ? 1 : c; // snap only the exact boundaries (n · FIXED_DT float residue)
+};
 
 /** Spin numbers for a charge value. */
 export function spinFor(charge: number) {
@@ -235,18 +241,23 @@ export class PlayerCombat implements PlayerCombatModule {
       a.first = false;
     }
     // an action in progress dies when the motor leaves the modes that can attack (the real Player also interrupts)
-    if (this.action && (motor.mode === 'hurt' || motor.mode === 'dead' || (this.action.kind !== 'plunge' && this.action.kind !== 'assassinate' && !canAttackIn(motor.mode)))) {
+    // (an action started in the cancellable tail of a dodge roll keeps running while the motor still reports 'dodge':
+    // the real motor ends the roll when it sees the action's anim; the StubPlayer just lets the roll run out)
+    const keeps = (k: CombatAction) => k.kind === 'plunge' || k.kind === 'assassinate' || canAttackIn(motor.mode) || (motor.mode === 'dodge' && k.inRoll);
+    if (this.action && (motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
     }
     this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
-    this.assassin = this.action === null && canAttackIn(motor.mode) ? findAssassinationTarget(ctx, self) : null;
+    this.assassin = this.action === null && canStartAttack(motor) ? findAssassinationTarget(ctx, self) : null;
+    const before = this.action;
     this.start(ctx, self, motor);
+    if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     if (!this.holding && this.action?.kind !== 'windup') this.chargeArmed = false;
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
-    this.drive = this.swipeDrive(ctx, self, motor);
     const pogo = this.strike(ctx, self, motor);
+    this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     this.handleThrow(ctx, self, motor);
     return this.directive(motor, pogo);
   }
@@ -283,6 +294,10 @@ export class PlayerCombat implements PlayerCombatModule {
           return;
         }
         const gap = motor.pos.y - t.bounds().max.y;
+        if (motor.pos.y < t.pos.y - PLUNGE_BELOW) {
+          this.action = null; // fell past it (or it was lifted away): no strike from below
+          return;
+        }
         if (!motor.grounded) a.airborne = true;
         if (gap <= PLUNGE_STRIKE_GAP || (motor.grounded && a.airborne)) {
           // the strike needs contact: close horizontally, nothing in between, the target still unaware
@@ -305,7 +320,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Start a new action from presses / holds. */
   private start(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const input = ctx.input;
-    if (!canAttackIn(motor.mode)) return;
+    if (!canStartAttack(motor)) return;
     const a = this.action;
     // assassination replaces the swipe when the prompt shows
     if (!a && this.assassin && (input.pressed.interact || input.pressed.attack)) {

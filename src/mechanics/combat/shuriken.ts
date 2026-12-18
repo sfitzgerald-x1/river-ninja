@@ -7,7 +7,7 @@
 // enemy that is 'unaware'); solids / terrain catch it: it sticks (view.stuck) for COMBAT.shurikenStuckTime.
 import type { Actor, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { inflateBox, segmentBox } from '../../core/math';
+import { closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
@@ -77,11 +77,15 @@ export class Shuriken implements Cuttable {
     let target: Actor | null = null;
     for (const a of ctx.actors) {
       if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId) continue;
-      const h = segmentBox(this.pos, d, inflateBox(a.bounds(), COMBAT.shurikenRadius));
-      if (h && h.t < bestT) {
-        bestT = h.t;
-        target = a;
-      }
+      const body = a.bounds();
+      const h = segmentBox(this.pos, d, inflateBox(body, COMBAT.shurikenRadius));
+      if (!h || h.t >= bestT) continue;
+      // the inflated box reaches out by the shuriken's radius; thin cover can sit inside that margin, so the contact
+      // only counts when the entry point actually sees the body (no damage through a wall the body leans on)
+      const entry = { x: this.pos.x + d.x * h.t, y: this.pos.y + d.y * h.t, z: this.pos.z + d.z * h.t };
+      if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry))) continue;
+      bestT = h.t;
+      target = a;
     }
     if (target) {
       const at = { x: this.pos.x + d.x * bestT, y: this.pos.y + d.y * bestT, z: this.pos.z + d.z * bestT };
