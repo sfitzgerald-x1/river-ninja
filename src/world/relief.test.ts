@@ -307,7 +307,8 @@ describe('the ascent relief', () => {
         if (d < VIEW_LANE) expect(so.box.max.y - hfv.height(cx, cz), `solid ${so.id} (${so.tag}) in the spawn's view lane`).toBeLessThanOrEqual(0.5);
       }
       const prof: number[] = [];
-      for (let u = 0; u <= L; u += 2) prof.push(hfv.height(ax.from[0] + ux * u, ax.from[2] + uz * u));
+      // (the lane's rules hold on the first leg only — 55 m down from the spawn's rise; past it the axis crosses the river)
+      for (let u = 0; u <= Math.min(L, 55); u += 2) prof.push(hfv.height(ax.from[0] + ux * u, ax.from[2] + uz * u));
       let bump = 0;
       for (let k = 1; k + 1 < prof.length; k++) bump = Math.max(bump, Math.abs(prof[k - 1] - 2 * prof[k] + prof[k + 1]));
       console.log(`spawn view lane: ${L.toFixed(0)} m, profile ${prof.filter((_, k) => k % 5 === 0).map((v) => v.toFixed(1)).join(' ')}; worst bump ${bump.toFixed(2)} m`);
