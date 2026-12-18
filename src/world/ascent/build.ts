@@ -397,14 +397,35 @@ function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
   const segs: [number, number, number, number, number][] = [];
   for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.4]);
   const wet = (x: number, z: number) => segs.some(([ax, az, bx, bz, m]) => Math.hypot(...nearestOn([ax, 0, az], [bx, 0, bz], x, z)) < m);
-  const onPath = (x: number, z: number) => ASCENT.paths.some((p) => p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, x, z)) < p.width / 2 + 0.15));
+  const onOther = (own: AscentPath, x: number, z: number) => ASCENT.paths.some((p) => p !== own && p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, x, z)) < p.width / 2 + 0.15));
   const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
-  const H = DECOR_SIZE.rock.h;
+  // the renderer drops a loose stone whose footprint crosses a fold (the ground > 0.14 m under the tangent plane at its
+  // centre within 1.65 / 1.48 × its diameter): only ground that passes with a margin (0.12 m) takes a stone
+  const flat = (x: number, z: number, D: number) => {
+    const e = (D / 1.48) * 1.65;
+    const h0 = b.th(x, z);
+    const gx = (b.th(x + 0.25, z) - b.th(x - 0.25, z)) / 0.5;
+    const gz = (b.th(x, z + 0.25) - b.th(x, z - 0.25)) / 0.5;
+    for (const i of [-1, -0.5, 0, 0.5, 1])
+      for (const j of [-1, -0.5, 0, 0.5, 1]) if (h0 + gx * i * e + gz * j * e - b.th(x + i * e, z + j * e) > 0.12) return false;
+    return true;
+  };
   let n = 0;
-  const put = (x: number, z: number, h: number) => {
-    if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.4)) return;
-    b.decorAt('rock', r3(x), r3(z), { scale: r3(h / H), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(x, z) - 0.4 * h) });
-    n++;
+  let count = 0;
+  /** A stone of long diameter D (m; the renderer's path-edge scale) at (x, z), or a nudge up to ± 0.3 m along the normal
+   *  (nx, nz) onto ground that takes it; never nearer the centre than `minOff`. */
+  const put = (own: AscentPath, cx: number, cz: number, nx: number, nz: number, off: number, minOff: number, D: number) => {
+    for (const dd of [0, 0.1, -0.1, 0.2, -0.2, 0.3, -0.3]) {
+      const o = off + dd;
+      if (o < minOff) continue;
+      const x = cx + nx * o;
+      const z = cz + nz * o;
+      if (onOther(own, x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.4) || !flat(x, z, D)) continue;
+      b.decorAt('rock', r3(x), r3(z), { scale: r3(D), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(x, z)) });
+      n++;
+      return true;
+    }
+    return false;
   };
   for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
     const pts = p.points;
@@ -419,15 +440,17 @@ function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
         const nz = -(bx - ax) / len;
         let t = carry;
         for (; t < len; t += rng.range(1, 2)) {
-          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
-          const roll = rng.next();
-          const h = roll < 0.08 ? 0.48 : rng.range(0.15, 0.45);
+          // stones 0.3–0.5 m across, every third 0.55–0.7 m; centred on the road's edge ± 0.3 m, never within 1.6 m of
+          // the centre line (+ their own half); one in ten skipped
+          const big = count++ % 3 === 2;
+          const D = big ? rng.range(0.55, 0.7) : rng.range(0.3, 0.5);
+          const jit = rng.range(-0.3, 0.3);
           if (rng.next() < 0.1) continue;
-          const x = ax + ((bx - ax) * t) / len + side * nx * off;
-          const z = az + ((bz - az) * t) / len + side * nz * off;
-          put(x, z, h);
-          // now and then a smaller stone tucked beside it
-          if (rng.next() < 0.15) put(x + side * nx * 0.35 + rng.range(-0.2, 0.2), z + side * nz * 0.35 + rng.range(-0.2, 0.2), Math.min(h, rng.range(0.12, 0.25)));
+          const cx = ax + ((bx - ax) * t) / len;
+          const cz = az + ((bz - az) * t) / len;
+          const minOff = Math.max(1.6, p.width / 2 - 0.2) + D / 2;
+          const off = Math.max(minOff, p.width / 2 + D / 2 - 0.1 + jit);
+          put(p, cx, cz, side * nx, side * nz, off, minOff, D);
         }
         carry = t - len;
       }
