@@ -164,14 +164,8 @@ export class Grove {
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
       let rigid = (kind === 'pine' || kind === 'cedar' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
-      if(kind==='cedar' && !rigid) {
-        const radius=.28*scale;
-        rigid=new Stem({id:seed,tag:'trunk',material:'wood',shape:'cylinder',box:{
-          min:{x:p.x-radius,y:p.y-.6,z:p.z-radius},
-          max:{x:p.x+radius,y:p.y+5.59*scale,z:p.z+radius},
-        }});
-        this.stems.push(rigid);
-      }
+      // An upright cedar is obstacle-sized. Never invent one from decor.
+      if(kind==='cedar' && (!rigid || rigid.bamboo)) return;
       if (kind === 'bamboo' && !rigid) {
         // Decor-only on the ascent. Give each authored cane one render stem
         // using World's dimensions. Never add anything to the physics level.
