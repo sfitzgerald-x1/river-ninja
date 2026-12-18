@@ -8,6 +8,10 @@
 //             roll away. Punishes wall stuns / staggers / recoveries, clears henchmen when the King is not threatening,
 //             otherwise kites at 6–8 m.
 //   decent  — skilled with a 0.25 s ± 0.04 reaction and 20 % of the tells missed
+// BENCH HONESTY (audit, after the Shogun's): every cue a bot answers — a tell, a landing ring, an OPENING it sees in
+// the King's view (wall stun, teeter, recovery), a perfect dodge's riposte — goes through one reaction rule: ONE roll
+// per occurrence on its first visible frame (decent / camper: 0.25 s ± 0.04 and 20 % missed; skilled: a seeded 0–3
+// frame delay), cleared when the cue ends (botkit Cues). The rolls come from their own seeded stream.
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -24,7 +28,7 @@ import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
 
-import { aimedAt as aimed, alongYaw as along, gruntRollReach } from './botkit';
+import { aimedAt as aimed, alongYaw as along, Cues, gruntRollReach, type CueRecord } from './botkit';
 
 /** camper: a DECENT player who starts on the watch platform and stays up there throwing shurikens at the King while he
  *  is below (dodging his cleavers like a decent player); knocked off, or with the King on the perch, it fights as decent. */
@@ -61,6 +65,8 @@ export interface FightResult {
   kingSwingHits: number;
   /** Charges that ended teetering at a ledge (the river bank). */
   teeters: number;
+  /** The view cues (openings, ripostes) with their rolls and first answers — when opts.cueLog. */
+  cues?: CueRecord[];
 }
 
 interface Tell {
@@ -74,8 +80,12 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
+  // the reaction rolls of the honest bench (their own stream: the tell rolls above keep their seeds)
+  const crng = new Rng(0xc0e5 + seed * 131);
+  /** Skilled: a seeded 0–3 frame delay on every cue. */
+  const frames03 = () => Math.floor(crng.next() * 4) * DT;
   const ascent = (opts.camp ?? 'toll') === 'ascent';
   const deck = ascent ? ASCENT.deck : PLATFORM;
   const start = kind === 'camper' ? at((deck.min.x + deck.max.x) / 2 + rng.range(-0.4, 0.4), deck.top + 0.001, (deck.min.z + deck.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
@@ -88,10 +98,10 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   const p = w.player as unknown as Player;
   const decent = kind === 'decent' || kind === 'camper';
   const tells: Tell[] = [];
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : 0, answered: false }));
+  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : frames03(), answered: false }));
   const rings: { t: number; to: { x: number; y: number; z: number }; dur: number; radius: number; miss: boolean; react: number }[] = [];
   w.sim.events.on('dropStart', (e) => {
-    if (e.ownerId !== p.id) rings.push({ t: w.sim.time, to: { ...e.to }, dur: e.duration, radius: e.radius, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : 0 });
+    if (e.ownerId !== p.id) rings.push({ t: w.sim.time, to: { ...e.to }, dur: e.duration, radius: e.radius, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : frames03() });
   });
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
@@ -165,6 +175,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     perfectAt = w.sim.time;
     riposted = false;
   });
+  // the view cues: decent / camper react in 0.25 s ± 0.04 and miss 20 % of occurrences; skilled 0–3 frames
+  const cues = new Cues(() => (decent ? { react: 0.25 + crng.range(-0.04, 0.04), miss: crng.next() < 0.2 } : { react: frames03(), miss: false }), !!opts.cueLog);
   const yard = w.sim.level.forts[0]?.courtyard ?? null;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
   const space = (yaw: number): number => {
@@ -240,6 +252,11 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     // ---------------- skilled / decent
     const k = king && king.alive() ? king : null;
     const kd = k ? distXZ(p.pos, k.pos) : Infinity;
+    // every view cue is updated on every frame, before any branch may return (first frame seen, cleared when it ends)
+    const kv = k ? k.view() : null;
+    const kingOpen = !!kv && (kv.anim === 'stagger' || ((kv.anim === 'recover' || kv.anim === 'throw') && kv.animProgress < 0.6));
+    cues.update('open', kingOpen, now);
+    cues.update('riposte', kind === 'skilled' && !riposted && now - perfectAt <= DEPTH.riposteWindow - DT, now);
     if (now < sideUntil) return along(p, sideYaw, k ?? nearest() ?? null);
     // THE ROAD: walk it until the ambush springs (nobody fights a bamboo grove it has not seen)
     if (road && living().every((a) => isBandit(a) && a.isLurking())) return along(p, 0, null, ['forward']);
@@ -349,11 +366,12 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       }
     }
     // 2a'. skilled: the riposte after a perfect dodge — the first swipe the roll's tail allows, at a grunt in its lunge
-    if (kind === 'skilled' && !riposted && now - perfectAt <= DEPTH.riposteWindow - DT && now - rollAt >= MOVE.dodgeCancelFrom) {
+    if (cues.ready('riposte', now) && now - rollAt >= MOVE.dodgeCancelFrom) {
       const r = living()
         .filter((a) => isBandit(a) && distXZ(a.pos, p.pos) <= DEPTH.riposteRange)
         .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
       if (r) {
+        cues.answer('riposte', now);
         riposted = true;
         lastAtk = n;
         return aimed(p, r, [], ['attack']);
@@ -388,17 +406,14 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (d > 2.3 && left > 0.2) return aimed(p, owner, ['forward']);
     }
     // 3. punish: the King stunned / staggered / recovering (a charge spin into a long opening)
-    if (k) {
-      const v = k.view();
-      const open = v.anim === 'stagger' || ((v.anim === 'recover' || v.anim === 'throw') && v.animProgress < 0.6);
-      if (open) {
-        if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
-        if (n - lastAtk >= RHYTHM) {
-          lastAtk = n;
-          return aimed(p, k, [], ['attack']);
-        }
-        return aimed(p, k, []);
+    if (k && cues.ready('open', now)) {
+      cues.answer('open', now);
+      if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
+      if (n - lastAtk >= RHYTHM) {
+        lastAtk = n;
+        return aimed(p, k, [], ['attack']);
       }
+      return aimed(p, k, []);
     }
     // 4. henchmen: clear the nearest one while the King is not on top of us
     const bandit = living()
@@ -476,6 +491,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     kingSwings,
     kingSwingHits,
     teeters,
+    cues: opts.cueLog ? cues.log : undefined,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
   };
 }

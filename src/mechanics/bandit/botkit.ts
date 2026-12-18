@@ -34,3 +34,49 @@ export function alongYaw(from: Actor, yaw: number, look: Actor | null, down: Act
   i.aimDir = look ? norm3(sub3(chestOf(look), i.cameraPos)) : { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
   return i;
 }
+
+/**
+ * BENCH HONESTY (the audit after the Shogun's): ONE rule for every cue a bot answers that is not an enemyTelegraph /
+ * dropStart event (an opening seen in a view — a wall stun, a teeter, a recovery —, a perfect dodge's riposte, a grunt
+ * left open). Call `update(key, visible, now)` EVERY frame for every cue, before any branch can return (so a cue is
+ * seen on its first visible frame even while a higher-priority action runs, and is cleared the frame it ends); then
+ * `ready(key, now)` says whether the bot may answer it. Each OCCURRENCE (visible → invisible) gets ONE roll — its
+ * reaction delay and whether it is missed — drawn on its first frame; a second occurrence after a gap starts a new wait.
+ */
+export interface CueRecord {
+  key: string;
+  start: number;
+  react: number;
+  miss: boolean;
+  /** First frame the bot answered it (null: never). */
+  answeredAt: number | null;
+}
+export class Cues {
+  private live = new Map<string, CueRecord>();
+  readonly log: CueRecord[] = [];
+  constructor(
+    private readonly roll: () => { react: number; miss: boolean },
+    private readonly keepLog = false,
+  ) {}
+  update(key: string, visible: boolean, now: number): void {
+    const c = this.live.get(key);
+    if (!visible) {
+      if (c) this.live.delete(key);
+      return;
+    }
+    if (c) return;
+    const r = this.roll();
+    const rec: CueRecord = { key, start: now, react: r.react, miss: r.miss, answeredAt: null };
+    this.live.set(key, rec);
+    if (this.keepLog) this.log.push(rec);
+  }
+  ready(key: string, now: number): boolean {
+    const c = this.live.get(key);
+    return !!c && !c.miss && now - c.start >= c.react - 1e-9;
+  }
+  /** The bot acts on `key` this frame (records the first answer). */
+  answer(key: string, now: number): void {
+    const c = this.live.get(key);
+    if (c && c.answeredAt === null) c.answeredAt = now;
+  }
+}
