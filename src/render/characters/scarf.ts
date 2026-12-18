@@ -20,6 +20,8 @@ export class Scarf {
   private facing = new T.Quaternion();
   private fw = new T.Vector3();
   private right = new T.Vector3();
+  private capeFront = new T.Vector3();
+  private slipstream = 0;
   private fresh = true;
   private gustPhase = 0;
   private rage = 0;
@@ -72,7 +74,7 @@ export class Scarf {
             float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
             // Vertical sections keep the two hems ordered even in tight
             // bends; a rotating ribbon normal folds the gold seam over itself.
-            mvPosition.y+=(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
+            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
           #else
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
@@ -136,6 +138,15 @@ export class Scarf {
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+    // Cloth lags turns, but the back of the armour follows the actor.
+    const master = this.cape && v.boss === 'shogun';
+    let back = 0;
+    if (master) {
+      this.capeFront.set(Math.sin(yaw), 0, Math.cos(yaw));
+      // The airborne wrist trails the shoulder before the spawn salute.
+      back = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
+      this.slipstream = damp(this.slipstream, v.anim === 'rush' ? 1 : 0, v.anim === 'rush' ? 28 : 6, dt);
+    }
     yaw += this.turnLag;
     const pts = this.points,
       prev = this.old;
@@ -323,6 +334,14 @@ export class Scarf {
         const pinned = 1 - smoothstep(0, 0.34, u);
         p.addScaledVector(this.right, pinned * (0.392 - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
         p.y -= 0.037 * pinned;
+        // Braking a rush can send the free end past the hilt. Keep each
+        // vertical section behind the cuirass, with room for the folds to
+        // trail instead of piling every section onto the same plane.
+        if (master) {
+          const clearance = back - u * (1.24 + 1.02 * this.slipstream);
+          p.addScaledVector(this.capeFront, Math.min(0, clearance - p.dot(this.capeFront)));
+          p.y = clamp(p.y, -0.14 - u * 0.52, 0.14 + u * 0.47);
+        }
       }
       for (let j = columns * i; j < columns * (i + 1); j++) {
         position.setXYZ(j, p.x, p.y, p.z);

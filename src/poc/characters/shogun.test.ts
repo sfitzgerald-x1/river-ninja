@@ -6,6 +6,8 @@ import { harness } from '../../mechanics/boss/testing';
 import { at, setup } from '../../mechanics/boss/master/testkit';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
+import { Scarf } from '../../render/characters/scarf';
+import { brushTexture, washes } from '../../render/characters/paint';
 
 // Replay actual views (including progress resets and the one-tick idle).
 let library: Library;
@@ -81,38 +83,161 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
   },
 );
 
-it.each(['chain', 'counter', 'antiAir', 'rush', 'step'] as const)(
-  'keeps the master sword on the swipe tick during %s',
-  (kind) => {
-    const w = setup(at(0, 0, kind === 'step' || kind === 'rush' ? -3 : 4));
-    const r = new Rig(library, 'shogun', 'shogun');
-    const prior = new Vector3();
-    let hits = 0;
-    let max = 0;
-    for (let tick = -60; tick <= 170; tick++) {
-      if (tick === 0) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
-      if (tick >= 0) w.step();
-      const v = w.master.view();
-      if (tick < 0) {
-        v.anim = 'idle';
-        v.grounded = true;
-        v.animTime = (tick + 60) / 60;
-      }
-      r.pose(v, FIXED_DT);
-      const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld);
-      if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
-      prior.copy(tip);
-      const count = w.events('swipe').length;
-      if (count > hits) {
-        expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
-        expect(Math.abs(tip.x)).toBeLessThan(0.25);
-        hits = count;
-      }
-      if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
+it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the swipe tick during %s', (kind) => {
+  const w = setup(at(0, 0, kind === 'step' ? -3 : 4));
+  const r = new Rig(library, 'shogun', 'shogun');
+  const prior = new Vector3();
+  let hits = 0;
+  let max = 0;
+  for (let tick = -60; tick <= 170; tick++) {
+    if (tick === 0) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+    if (tick >= 0) w.step();
+    const v = w.master.view();
+    if (tick < 0) {
+      v.anim = 'idle';
+      v.grounded = true;
+      v.animTime = (tick + 60) / 60;
     }
-    expect(max).toBeLessThan(0.48);
-    expect(hits).toBe(kind === 'chain' ? 3 : kind === 'rush' ? 0 : 1);
-    r.dispose();
+    r.pose(v, FIXED_DT);
+    const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld);
+    if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
+    prior.copy(tip);
+    const count = w.events('swipe').length;
+    if (count > hits) {
+      expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
+      expect(tip.y).toBeLessThan(1.5);
+      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      hits = count;
+    }
+    if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
+  }
+  expect(max).toBeLessThan(0.48);
+  expect(hits).toBe(kind === 'chain' ? 3 : 1);
+  r.dispose();
+});
+
+it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (interval) => {
+  const w = setup(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const tip = new Vector3(),
+    prev = new Vector3();
+  let strikes = 0;
+  for (let tick = -60; tick < 58; tick++) {
+    if (tick === 0) {
+      // Falling target: feet at 2.19 m on the swipe tick.
+      Object.assign(w.player.pos, at(0, 5.72, 5));
+      w.player.grounded = false;
+      expect(w.master.debugStartAttack('antiAir', w.ctx())).toBe(true);
+    }
+    w.step();
+    if ((tick + 1) % interval !== 0) continue;
+    const v = w.master.view();
+    rig.pose(v, interval * FIXED_DT);
+    const blade = rig.parts.sword.matrixWorld;
+    tip.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
+    if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    const swipe = w.events('swipe')[strikes];
+    if (swipe) {
+      strikes++;
+      const centre = swipe.p.pos as { y: number };
+      expect(w.events('hit', (p) => p.kind === 'enemySlash' && Number(p.damage) > 0)).toHaveLength(1);
+      expect(w.player.pos.y).toBeGreaterThan(2);
+      expect(Math.abs(tip.y + v.pos.y - centre.y)).toBeLessThan(0.12);
+      expect(tip.y).toBeGreaterThan(blade.elements[13] + 0.8);
+      expect(tip.y).toBeGreaterThan(prev.y);
+      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      expect(tip.z).toBeGreaterThan(0.6);
+    }
+    prev.copy(tip);
+  }
+  expect(strikes).toBe(1);
+  rig.dispose();
+});
+
+it.each([6, 10])('presents the point before launch and through the enemyRush hit at %i m', (distance) => {
+  const w = setup(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const tip = new Vector3(),
+    prev = new Vector3();
+  const onLine = (p: Vector3) => {
+    expect(Math.abs(p.x)).toBeLessThan(0.1);
+    expect(p.z).toBeGreaterThan(1.3);
+    expect(p.y).toBeGreaterThan(0.8);
+    expect(p.y).toBeLessThan(1.3);
+  };
+  let launched = false,
+    hits = 0;
+  for (let tick = -60; tick < 90; tick++) {
+    if (tick === 0) {
+      w.player.pos.z = 6 - distance;
+      expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+    }
+    w.step();
+    const v = w.master.view();
+    rig.pose(v, FIXED_DT);
+    tip.set(0, 0, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
+    if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    if (v.anim === 'rush') {
+      if (!launched) onLine(prev);
+      launched = true;
+      onLine(tip);
+    }
+    const dealt = w.events('hit', (p) => p.kind === 'enemyRush' && Number(p.damage) > 0);
+    if (dealt.length > hits) {
+      expect(v.anim).toBe('rush');
+      onLine(tip);
+      hits = dealt.length;
+    }
+    prev.copy(tip);
+  }
+  expect(launched).toBe(true);
+  expect(hits).toBe(1);
+  rig.dispose();
+});
+
+it.each(['chain', 'counter', 'antiAir', 'rush', 'step', 'fire'] as const)(
+  'keeps the mantle behind the torso and sword through %s and braking',
+  (kind) => {
+    const w = setup(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const map = brushTexture(),
+      cape = new Scarf(washes(map), false, true, true);
+    const up = Object3D.DEFAULT_UP,
+      neck = new Vector3(),
+      point = new Vector3();
+    const spline = cape.mesh.geometry.attributes.position;
+    for (let tick = -30; tick < 145; tick++) {
+      if (tick === 0) {
+        w.player.pos.z = kind === 'rush' ? 0 : kind === 'step' || kind === 'fire' ? -3 : 4;
+        expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+      }
+      w.step();
+      const v = w.master.view();
+      rig.pose(v, FIXED_DT);
+      neck.set(0, 0, -0.52).applyMatrix4(rig.parts.neck.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
+      cape.turnLag = rig.guard?.active ? rig.guard.cloth : 0;
+      cape.update(v, neck, rig.yaw, FIXED_DT, w.sim.time);
+      // Shader expansion is vertical in world space. Probe the torso
+      // cylinder and separate the entire sheet from the blade in actor Z.
+      const chest = rig.parts.chest.matrixWorld.elements;
+      let front = -Infinity, radius = Infinity;
+      for (let i = 0; i < spline.count; i++) {
+        point.fromBufferAttribute(spline, i).add(cape.mesh.position).sub(v.pos).applyAxisAngle(up, -rig.yaw);
+        radius = Math.min(radius, Math.hypot(point.x - chest[12], point.z - chest[14]));
+        front = Math.max(front, point.z);
+      }
+      expect(radius).toBeGreaterThan(0.26);
+      expect(front).toBeLessThan(chest[14]);
+      const blade = rig.parts.sword.matrixWorld;
+      if (blade.determinant()) {
+        const tip = point.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
+        expect(Math.min(blade.elements[14], tip.z) - front).toBeGreaterThan(0.1);
+      }
+      if (tick > 5 && v.anim === 'idle') break;
+    }
+    cape.dispose();
+    map.dispose();
+    rig.dispose();
   },
 );
 

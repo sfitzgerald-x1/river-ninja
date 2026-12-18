@@ -24,6 +24,26 @@ export class Disciplines {
   private twist = new T.Quaternion();
   private descending = false;
   private fireRecovery = false;
+  private slashProgress = -1;
+  private slashTime = 0;
+  private rising = false;
+
+  // All three tells use 'slash'. Measure the duration from two samples:
+  // the master's vertical cut takes 0.40 s, counter 0.35 s, chain 0.50 s.
+  // The first displayed animTime is zero even when progress is already
+  // nonzero. Differences also work with skipped ticks and repeated poses.
+  private readSlash(v: CharacterView) {
+    if (v.anim === 'windup' && v.telegraph === 'slash') {
+      const advance = v.animProgress - this.slashProgress;
+      if (this.slashProgress < 0 || advance < 0) this.rising = false;
+      else if (advance > 0) this.rising = Math.abs((v.animTime - this.slashTime) / advance - 0.4) < 0.02;
+      this.slashProgress = v.animProgress;
+      this.slashTime = v.animTime;
+    } else {
+      this.slashProgress = -1;
+      if (v.anim !== 'attack' || v.telegraph) this.rising = false;
+    }
+  }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
   private hold(hand: T.Object3D, prop: T.Object3D, scale: number, x: number, y: number, z: number, roll = 0) {
@@ -137,6 +157,7 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
+    if (v.boss === 'shogun') this.readSlash(v);
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
       const gather = smoothstep(0, 0.23, p),
@@ -374,10 +395,26 @@ export class Disciplines {
       let arc = 0,
         raise = 0,
         reach = 0;
-      if (a === 'windup') {
-        arc = preparing ? -1.51 : -1.08 * (1 - smoothstep(0.61, 1, p));
-        raise = preparing ? -0.34 : -0.14 + 0.83 * Math.sin(Math.PI * p);
-        reach = preparing ? -0.6 : smoothstep(0.61, 1, p);
+      let lift = 0;
+      if (this.rising) {
+        // Cut up from the low outside guard, meeting the airborne swipe
+        // above the kabuto. Carry the point through the short attack tail.
+        lift = a === 'windup' ? smoothstep(0.43, 1, p) : 1;
+        const follow = a === 'attack' ? smoothstep(0, 0.12, v.animTime) : 0;
+        arc = -1.08 + 1.27 * lift + 0.38 * follow;
+        raise = Math.tan(-0.31 + 1.42 * lift + 0.22 * follow);
+        reach = lift;
+      } else if (preparing) {
+        // Travel and damage start on the same tick. Present the point
+        // before launch, not partway through the dash.
+        const draw = smoothstep(0.48, 0.94, p);
+        arc = -1.51 + 1.66 * draw;
+        reach = 1.6 * draw - 0.6;
+        raise = -0.34 + 0.27 * draw;
+      } else if (a === 'windup') {
+        reach = smoothstep(0.61, 1, p);
+        arc = -1.08 * (1 - reach);
+        raise = -0.14 + 0.83 * Math.sin(Math.PI * p);
       } else if (a === 'rush') {
         // A single long passing stride through the burst: the lead leg
         // tucks as the trailing boot kicks back, then opens for landing.
@@ -399,10 +436,9 @@ export class Disciplines {
             this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.106 + (s < 0 ? -0.32 : 0.7) * stride),
           );
         }
-        const cut = smoothstep(0.06, 0.82, p);
-        arc = -1.51 + 1.77 * cut;
-        reach = 1.6 * cut - 0.6;
-        raise = -0.34 + cut * 0.27;
+        arc = 0.15;
+        reach = 1;
+        raise = -0.07 + 0.045 * stride;
       } else if (a === 'attack') {
         const side = v.comboIndex === 1 ? -1 : 1;
         // The chain keeps one animTime across all cuts, but progress
@@ -428,7 +464,11 @@ export class Disciplines {
       contacts.solve(
         handR,
         this.point
-          .set(-0.21 + 0.083 * arc, 1.03 + 0.141 * reach + 0.15 * raise, 0.252 + 0.21 * reach)
+          .set(
+            -0.21 + 0.083 * arc,
+            1.03 + 0.141 * reach + 0.15 * Math.min(raise, 1) + 0.38 * lift,
+            0.252 + 0.21 * reach - 0.14 * lift,
+          )
           .multiplyScalar(k),
         false,
         this.pole.set(-1, -0.49, -0.25),
