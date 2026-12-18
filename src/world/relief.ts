@@ -27,7 +27,7 @@ const BAND_PER = 12;
 /** Height differences up to this are ramps, not bands. */
 const RAMP_MAX = 5;
 /** Clear ground beside a path centre line beyond its half width (m): the path's own floor. */
-const PATH_SHOULDER = 0.8;
+const PATH_SHOULDER = 2.2; // a cut's floor is ≥ 3 vertices wide: its middle column is standable and the footprint never rides the walls
 /** Blend from a path's floor to the shelf: smooth when they nearly agree, a 30° side when the path is above (a causeway),
  *  a sheer wall when it is below (a cut). */
 const PATH_BLEND = 6;
@@ -655,6 +655,31 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       if (!changed) break;
     }
   }
+  // CUT WALLS, re-imposed after every cleanup: beside each climbing leg (above its foot shelf) the band from its floor's
+  // edge to 4 m beyond takes the leg's upper group (pads and annexes excepted) — a cut's wall can never erode away, and
+  // nothing lies level with the cut floor beyond a seal
+  for (const q of paths)
+    for (let k = 0; k + 1 < q.pts.length; k++) {
+      const a = q.pts[k];
+      const b = q.pts[k + 1];
+      if (Math.abs(b.y - a.y) <= 0.3) continue;
+      const hw = q.p.width / 2;
+      const lo = groupCeil(Math.min(a.y, b.y));
+      const R2 = hw + PATH_SHOULDER + 4;
+      tc.forEachIn(rectXZ(Math.min(a.x, b.x) - R2, Math.min(a.z, b.z) - R2, Math.max(a.x, b.x) + R2, Math.max(a.z, b.z) + R2), (i, x, z) => {
+        const sn = segNear(a.x, a.z, b.x, b.z, x, z);
+        const off = sn.d - hw;
+        if (off <= PATH_SHOULDER || off > PATH_SHOULDER + 4 || sn.t <= 0 || sn.t >= 1) return;
+        const y = a.y + (b.y - a.y) * sn.t;
+        const g = groupCeil(y);
+        if (g <= lo || label[i] >= g) return;
+        if (padsAndAnnexes.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
+        if (pathDist(x, z) - hw <= PATH_SHOULDER) return; // another path's floor
+        label[i] = g;
+        const gr = groups[g];
+        shelfY[i] = gr.lo === gr.hi ? gr.lo : Math.max(gr.lo, Math.min(gr.hi, y));
+      });
+    }
   // smooth the ranged groups within their own label (two passes of a separable 9-tap box, same-label taps only)
   {
     const ranged = groups.map((gr) => gr.lo !== gr.hi);
@@ -898,7 +923,23 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
 
   // --- pads and annexes: flat at y inside, blended outside (before the paths: a stair that climbs across a pad wins)
   for (const s of layout.stops)
-    for (const p of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) tc.pad(rectXZ(p.x0, p.z0, p.x1, p.z1), s.y, PAD_BLEND);
+    for (const p of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) {
+      // flat inside; the blend outside only over ground of the pad's own shelf group (a higher shelf keeps its step
+      // right at the pad's edge — an arena's walls stand on its edge with the step behind them)
+      const gp = groupOf(s.y);
+      tc.forEachIn(rectXZ(p.x0 - PAD_BLEND, p.z0 - PAD_BLEND, p.x1 + PAD_BLEND, p.z1 + PAD_BLEND), (i, x, z) => {
+        const ox = x < p.x0 ? p.x0 - x : x > p.x1 ? x - p.x1 : 0;
+        const oz = z < p.z0 ? p.z0 - z : z > p.z1 ? z - p.z1 : 0;
+        if (ox === 0 && oz === 0) {
+          H[i] = s.y;
+          return;
+        }
+        if (label[i] !== gp) return;
+        const t = Math.hypot(ox, oz) / PAD_BLEND;
+        if (t >= 1) return;
+        H[i] = s.y + (H[i] - s.y) * smoothstep(0, 1, t);
+      });
+    }
 
   // --- paths: their floor, and the blend to the shelf (smooth, a causeway side or a cut wall)
   const pathD = new Float32Array(H.length).fill(1e6);
@@ -1130,12 +1171,12 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     if (Math.max(xl - x, x - xr) > slopeEnd(z) - 0.5) continue;
     lowStand[i] = 1;
   }
-  const isPad = (x: number, z: number) => padsAndAnnexes.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1);
+  const isPad = (x: number, z: number) => padsAndAnnexes.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
   const raise: [number, number][] = [];
   for (let r = 0; r < tc.rows; r++)
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
-      if (containD[i] > 0 || pathD[i] <= 1) continue;
+      if (containD[i] > 0 || pathD[i] <= PATH_SHOULDER + 0.2) continue;
       const gi = label[i];
       // the upper side of the line only
       if (!arenaGroups.some((ga) => gi > ga && [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols].some((j) => j >= 0 && j < N && label[j] <= ga))) continue;
@@ -1709,7 +1750,24 @@ export function pathGrades(level: Level, layout: AscentLayout): PathGrade[] {
         const z1 = az + (bz - az) * t1;
         if (wet(x0, z0) || wet(x1, z1) || nearRiver(x0, z0) || nearRiver(x1, z1)) continue; // bridges + abutments / stones
         const run = Math.hypot(x1 - x0, z1 - z0);
-        const gr = run > 0.5 ? (Math.atan(Math.abs(hf.height(x1, z1) - hf.height(x0, z0)) / run) * 180) / Math.PI : 0;
+        let gr = run > 0.5 ? (Math.atan(Math.abs(hf.height(x1, z1) - hf.height(x0, z0)) / run) * 180) / Math.PI : 0;
+        // the body's footprint (the structures coder's route rule): corners ± 0.35 m across, the rise over 0.75 m
+        // ahead and behind, ≤ 35°
+        {
+          const ux = (bx - ax) / L;
+          const uz = (bz - az) / L;
+          for (const side of [-0.35, 0, 0.35]) {
+            const px = x0 - uz * side;
+            const pz = z0 + ux * side;
+            // (on this path only: not behind its first point or ahead of its last — a stair joins there)
+            const first = i === 0 && k === 0;
+            const last = i + 2 === p.points.length && k + 1 >= n;
+            const ahead = last || nearRiver(px + ux * 0.75, pz + uz * 0.75) || wet(px + ux * 0.75, pz + uz * 0.75) ? 0 : Math.abs(hf.height(px + ux * 0.75, pz + uz * 0.75) - hf.height(px, pz));
+            const behind = first || nearRiver(px - ux * 0.75, pz - uz * 0.75) || wet(px - ux * 0.75, pz - uz * 0.75) ? 0 : Math.abs(hf.height(px, pz) - hf.height(px - ux * 0.75, pz - uz * 0.75));
+            const rise = Math.max(ahead, behind); // (not under a bridge deck or over the pond)
+            gr = Math.max(gr, (Math.atan(rise / 0.75) * 180) / Math.PI);
+          }
+        }
         if (gr > max) {
           max = gr;
           at = [x0, z0];
@@ -2029,8 +2087,36 @@ export function stepCrossings(layout: AscentLayout, info: ReliefInfo): StepCross
   return out;
 }
 
-/** The seal per arena (but the last): a gate across the exit path where it first climbs out of the arena's shelf (path
- *  width + 1 m shoulders each side, 0.6 m thick, 8 m tall), as the structures coder builds them (SEAL_AT). */
+function advanceSeal(layout: AscentLayout, c: StepCrossing): StepCrossing {
+  const path = layout.paths.find((q) => q.id === c.path);
+  if (!path) return c;
+  const rects = layout.stops.flatMap((s) => [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]);
+  const clearOf = (x: number, z: number) => {
+    const reach = c.width / 2 + PATH_SHOULDER + 3;
+    return !rects.some((r) => Math.max(r.x0 - x, 0, x - r.x1) ** 2 + Math.max(r.z0 - z, 0, z - r.z1) ** 2 < reach * reach);
+  };
+  if (clearOf(c.x, c.z)) return c;
+  let started = false;
+  for (let k = 0; k + 1 < path.points.length; k++) {
+    const [ax, ay, az] = path.points[k];
+    const [bx, by, bz] = path.points[k + 1];
+    const L = Math.hypot(bx - ax, bz - az);
+    if (L < 1e-6) continue;
+    for (let u = 0; u <= L; u += 0.5) {
+      const x = ax + ((bx - ax) * u) / L;
+      const z = az + ((bz - az) * u) / L;
+      if (!started) {
+        if (Math.hypot(x - c.x, z - c.z) < 0.6) started = true;
+        continue;
+      }
+      if (clearOf(x, z)) return { ...c, x, z, y: ay + ((by - ay) * u) / L, dx: (bx - ax) / L, dz: (bz - az) / L };
+    }
+  }
+  return c;
+}
+
+/** The seal per arena (but the last): a gate across the exit path where it first climbs out of the arena's shelf (the
+ *  path's floor + 0.5 m into the cut's walls each side, 0.6 m thick, 8 m tall), as the structures coder builds them. */
 export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: string; at: StepCrossing; box: Box3 }[] {
   const xs = stepCrossings(layout, info);
   const out: { arena: string; at: StepCrossing; box: Box3 }[] = [];
@@ -2038,9 +2124,12 @@ export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: stri
   for (const a of arenas.slice(0, -1)) {
     const p = a.pad!;
     const g = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
-    const c = xs.find((q) => q.from === g && q.to === g + 1);
-    if (!c) continue;
-    const half = c.width / 2 + 1;
+    const c0 = xs.find((q) => q.from === g && q.to === g + 1);
+    if (!c0) continue;
+    // up the path from the crossing to the first point where no pad / annex lies within 3 m of the cut's floor (a
+    // terrace beside the cut would be level with the floor beyond the seal): the stretch below is the arena's side
+    const c = advanceSeal(layout, c0);
+    const half = c.width / 2 + PATH_SHOULDER + 0.5; // across the floor and into the cut's walls
     const nx = -c.dz;
     const nz = c.dx;
     const pts = [-1, 1].flatMap((s1) => [-1, 1].map((s2) => [c.x + nx * half * s1 + c.dx * 0.3 * s2, c.z + nz * half * s1 + c.dz * 0.3 * s2]));
@@ -2136,7 +2225,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         }
       }
   }
-  const pathFloor = (i: number) => info.pathD[i] <= 1;
+  const pathFloor = (i: number) => info.pathD[i] <= PATH_SHOULDER + 0.2;
   const arenas = layout.stops.filter((s) => s.boss);
   const out: ContainmentResult[] = [];
   const RC = Math.ceil(CONTAIN.reachH / cs);
