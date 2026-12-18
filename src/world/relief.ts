@@ -197,6 +197,8 @@ export function riverWidthAt(layout: AscentLayout, z: number): number {
 /** The valley river's width (1A-2) and its wading depth. */
 export const VALLEY_RIVER_W = 5;
 const VALLEY_RIVER_DEPTH = 0.55;
+/** The Bandit King's wading reach beside the first arena (m). */
+const WADING_DEPTH = 0.35;
 
 /** The profile stops (levels), south → north. */
 function levelsOf(layout: AscentLayout): { z: number; y: number; id: string }[] {
@@ -1706,7 +1708,11 @@ const DEPTH = { run: 0.85, plunge: 2.4, pond: 2 };
 export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: ReliefInfo): AscentWater {
   const { points: rp, fallAfter } = layoutRiver(layout);
   const pond = layout.pond;
-  const depths = rp.map((p) => (riverWidthAt(layout, p.z) === VALLEY_RIVER_W ? VALLEY_RIVER_DEPTH : DEPTH.run));
+  // (beside the first arena's pad — the Bandit King's camp — a WADING reach: 0.4 m, no hazard; the camp's edge stands
+  // over it as a bank)
+  const a1p = layout.stops.find((q) => q.boss && q.pad)?.pad;
+  const wading = (p: { x: number; z: number }) => !!a1p && p.x > a1p.x1 && p.x < a1p.x1 + 12 && p.z >= a1p.z0 - 12 && p.z <= a1p.z1 + 3;
+  const depths = rp.map((p) => (wading(p) ? WADING_DEPTH : riverWidthAt(layout, p.z) === VALLEY_RIVER_W ? VALLEY_RIVER_DEPTH : DEPTH.run));
   const plunges: AscentWater['plunges'] = [];
   for (const k of fallAfter) {
     const drop = rp[k].y - rp[k + 1].y;
@@ -2777,6 +2783,20 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
+  // the TOLL BRIDGE's deck stand-in over the Bandit King's wading reach (the structures coder's deck: x 16…35.5 at the
+  // toll road's last crossing, y 6.02) — the road meets the camp's floor over the water
+  {
+    const toll = layout.paths.find((q) => q.id === 'toll-road');
+    const a1p = layout.stops.find((q) => q.boss && q.pad)?.pad;
+    if (toll && a1p) {
+      const end = toll.points[toll.points.length - 1];
+      const zb = end[2];
+      let x1 = a1p.x1;
+      for (const v of toll.points) if (Math.abs(v[2] - zb) < 0.5 && v[0] > x1) x1 = v[0];
+      x1 = Math.max(x1, a1p.x1 + 12);
+      b.solid(box3(a1p.x1, end[1] - 0.4, zb - 2, x1, end[1] + 0.02, zb + 2), 'wood', { tag: 'bridge' });
+    }
+  }
   for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });

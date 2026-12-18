@@ -8,7 +8,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN } from './relief';
 import { validateLevel } from './validate';
@@ -118,22 +118,29 @@ describe('the ascent relief', () => {
       // (cut 1A: the squads' opener faces in the tight valley are gone — no rock solid on its floor; the first lesson
       // moves to the gate stairs' approach. Openers outside the valley still stand where they fit.)
       for (const o of p.info.openers) expect(p.info.tight?.onFloor((o.face.x0 + o.face.x1) / 2, (o.face.z0 + o.face.z1) / 2) ?? false, `opener ${o.name} in the valley`).toBe(false);
-      // cut 1: the A1 RIVER SIDE — stones ≤ 4.4 m apart over wading water (≤ 0.6 m), no hazard within 3 m, a rock step
-      // ≤ 2.2 m over the last stone, the bank ledge 2.5–3 m over the camp floor
+      // cut 1, stage 1A: the Bandit King's WADING REACH — along the camp's east side (z −156…−124) the river runs 2.5–3 m
+      // under the camp's floor, 0.25–0.5 m deep, against the pad's edge, no deepWater zone there; the stepping-stone
+      // crossing south of the toll bridge (z ≈ −158) shallow (≤ 0.5 m) all the way across
       {
-        const rs = riverSide(ASCENT)!;
-        expect(rs, 'river side').toBeTruthy();
-        expect(rs.stones.length).toBeGreaterThanOrEqual(2);
-        for (let k = 0; k + 1 < rs.stones.length; k++) expect(Math.abs(rs.stones[k].x - rs.stones[k + 1].x)).toBeLessThanOrEqual(4.4);
-        for (const st of rs.stones) expect(rs.surfaceY - hf.height(st.x, st.z), `water at the stone (${st.x.toFixed(1)}, ${st.z})`).toBeLessThanOrEqual(0.6);
-        const hz = lv.zones.filter((zn) => zn.kind === 'deepWater');
-        expect(hz.some((zn) => zn.box.max.x > rs.cx - rs.hw - 3 && zn.box.min.x < rs.cx + rs.hw + 3 && zn.box.max.z > rs.z - 3 && zn.box.min.z < rs.z + 3)).toBe(false);
-        const a1 = ASCENT.stops.find((q) => q.boss)!;
-        expect(rs.ledge.top - a1.y).toBeGreaterThanOrEqual(2.5);
-        expect(rs.ledge.top - a1.y).toBeLessThanOrEqual(3);
-        expect(rs.step.top - rs.stones[rs.stones.length - 1].top).toBeLessThanOrEqual(2.2);
-        expect(rs.ledge.top - rs.step.top).toBeLessThanOrEqual(2.2);
-        // (the grab ledge over the camp is the structures coder's, set into the bank — no stand-in in the preview)
+        const a1 = ASCENT.stops.find((q) => q.boss && q.pad)!;
+        const P = a1.pad!;
+        const ris = lv.rivers.map((r) => new RiverIndex(r, 8));
+        const wAt = (x: number, z: number) => ris.map((ri) => ri.surfaceAt(x, z)).find((v) => v !== null) ?? null;
+        for (let z = P.z0; z <= P.z1; z += 2) {
+          const s0 = wAt(P.x1 + 2, z);
+          expect(s0, `wading water at (${P.x1 + 2}, ${z})`).not.toBeNull();
+          expect(a1.y - s0!, `bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
+          expect(a1.y - s0!, `bank at z ${z}`).toBeLessThanOrEqual(3);
+          for (let x = P.x1 + 1; x <= P.x1 + 12; x += 1) {
+            const s1 = wAt(x, z);
+            if (s1 !== null) expect(s1 - hf.height(x, z), `depth at (${x}, ${z})`).toBeLessThanOrEqual(0.55);
+          }
+        }
+        expect(lv.zones.some((zn) => zn.kind === 'deepWater' && zn.box.max.x > P.x1 && zn.box.min.x < P.x1 + 14 && zn.box.max.z > P.z0 && zn.box.min.z < P.z1)).toBe(false);
+        for (let x = P.x1; x <= P.x1 + 22; x += 1) {
+          const s1 = wAt(x, -158);
+          if (s1 !== null) expect(s1 - hf.height(x, -158), `the stones' crossing at (${x}, −158)`).toBeLessThanOrEqual(0.5);
+        }
       }
       // cut 1: the island's wading shelf (0.5 m deep from r to r + 3, then a clean step ≥ 0.5 m within 1 m), and the
       // stepping stones' line over wading water (≤ 0.6 m deep within 3 m of it): never a swim / wade hand-over

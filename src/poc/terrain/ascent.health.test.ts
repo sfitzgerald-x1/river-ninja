@@ -230,7 +230,11 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
             i.held.sprint = 1;
             const now = player.motor.pos;
             const stalled = Math.hypot(now.x - last.x, now.z - last.z) < 0.05;
-            if (stalled && player.motor.mode === 'ground') {
+            // (a body left hanging on a ledge whose mantle is blocked lets go: a player presses sneak there)
+            if (player.motor.mode === 'ledgeHang') {
+              i.pressed.sneak = true;
+              i.down.sneak = true;
+            } else if (stalled && player.motor.mode === 'ground') {
               i.pressed.jump = true;
               i.down.jump = true;
             }
