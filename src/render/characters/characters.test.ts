@@ -1215,6 +1215,38 @@ describe('3D character renderer', () => {
       }
   });
 
+  function backSlashExit(v: CharacterView, t: number, exit: 'idle' | 'walk') {
+    const u = Math.max(0, Math.min(1, (t - 0.14) / 0.2));
+    v.anim = t < 0.36 ? 'backSlash' : exit;
+    v.animTime = t < 0.36 ? t : t - 0.36;
+    v.animProgress = t < 0.36 ? t / 0.36 : 0;
+    v.plantAt = t < 0.36 ? 0.34 / 0.36 : undefined;
+    v.vel.z = t >= 0.36 && exit === 'walk' ? 1.2 : 0;
+    v.pos.z = -2.2 * u * (2 - u) + v.vel.z * (t - 0.36);
+  }
+
+  it('releases the back-slash support shoe continuously across the toe-off hold', () => {
+    const sample = (dt: number) => {
+      const r = new Rig(library, 'player'),
+        v = hero();
+      r.pose(v, 1 / 15);
+      for (let i = 0; i <= 10; i++) {
+        backSlashExit(v, i / 15, 'walk');
+        r.pose(v, 1 / 15);
+      }
+      backSlashExit(v, 10 / 15 + dt, 'walk');
+      r.pose(v, dt);
+      const toe = new T.Vector3().setFromMatrixPosition(r.parts.footR.matrixWorld).add(v.pos);
+      r.dispose();
+      return toe;
+    };
+    // Sample the same toe-off 0.1 ms apart, straddling 12% of the 140 ms step.
+    const before = sample(0.01675),
+      after = sample(0.01685);
+    expect(after.y).toBeGreaterThan(before.y);
+    expect(after.distanceTo(before)).toBeLessThan(0.001);
+  });
+
   it.each(['idle', 'walk'] as const)('lands a skipped 340 ms back-slash plant into %s at 15 Hz', (exit) => {
     const r = new Rig(library, 'player'),
       v = hero();
@@ -1226,14 +1258,7 @@ describe('3D character renderer', () => {
     );
     r.pose(v, 1 / 15);
     for (let i = 0; i < 13; i++) {
-      const t = i / 15,
-        u = Math.max(0, Math.min(1, (t - 0.14) / 0.2));
-      v.anim = i <= 5 ? 'backSlash' : exit;
-      v.animTime = i <= 5 ? t : t - 0.36;
-      v.animProgress = i <= 5 ? t / 0.36 : 0;
-      v.plantAt = i <= 5 ? 0.34 / 0.36 : undefined;
-      v.vel.z = i > 5 && exit === 'walk' ? 1.2 : 0;
-      v.pos.z = -2.2 * u * (2 - u) + v.vel.z * (t - 0.36);
+      backSlashExit(v, i / 15, exit);
       r.pose(v, 1 / 15);
       for (const foot of feet) {
         const h = foot.matrixWorld.elements[13];

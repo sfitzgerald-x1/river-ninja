@@ -180,8 +180,12 @@ export class Contacts {
       } else if (state.outgoing || state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
         const t = (state.step = Math.min(1, state.step + dt / 0.14));
         const lift = Math.sin(Math.PI * t);
-        w = state.outgoing ? (1 - t) * (1 - t) : 1 - smoothstep(0.11, 1, t);
-        if (state.outgoing && state.point.y < 0.03 && t <= 0.12) w = 1;
+        if (state.outgoing) {
+          // Start the quadratic at full weight after the planted toe lifts.
+          const hold = state.point.y < 0.03 ? 0.12 : 0;
+          const remaining = Math.min(1, (1 - t) / (1 - hold));
+          w = remaining * remaining;
+        } else w = 1 - smoothstep(0.11, 1, t);
         const arc = 0.014 + 0.135 * lift;
         dy = Math.max(0, arc - foot.y);
         if (state.outgoing) dy = Math.max(arc, foot.y + (state.point.y - foot.y) * w) - foot.y;
