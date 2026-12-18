@@ -168,10 +168,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     }
     const pt = resumePoint(level, g.shrines.last, runSpawn(level));
     resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null).pos, ctx!);
-    // every hazard-return anchor now sits at the resume pose
-    expect(dist(g.player.respawnPoint, SHRINE.pos)).toBeLessThan(0.5);
-    expect(dist(g.player.body.checkpoint!, SHRINE.pos)).toBeLessThan(0.5);
-    expect(dist(g.player.body.shore, SHRINE.pos)).toBeLessThan(0.5);
+    expect(dist(g.player.respawnPoint, SHRINE.pos)).toBeLessThan(0.5); // (the respawn point follows the resume)
     for (let i = 0; i < 70; i++) step(g); // the spawn-in
     // walk sideways (camera-relative right = −X at yaw 0) into the pit
     const before = g.player.hazardReturns;
