@@ -21,9 +21,10 @@ export const MOVE = {
   sprintHold: 0.2,
   /** Once sprinting, the sprint stays latched after the key is released while move input stays above this magnitude. */
   sprintLatchInput: 0.7,
-  sprintGrace: 0.3, // s of airtime / wall contact / slide that keeps the latched sprint
+  sprintGrace: 0.3, // s the move input may dip below sprintLatchInput (or the body may be on a wall / in a mantle) before the latch drops; airtime with the stick held never drops it
   groundAccel: 60,
   groundDecel: 70,
+  overspeedDecel: 10, // ground speed above the current cap (after a slide, wall run, wall jump, dodge) bleeds off at this rate instead of braking
   turnRate: 16, // rad/s the body yaw follows the velocity direction (dampAngle rate)
   sprintTurnRate: 9,
   skidSpeed: 9, // reversing (> 120° input change) above this speed shows 'skid' ≤ 0.15 s
@@ -54,12 +55,16 @@ export const MOVE = {
   wallCoyote: 0.1,
   wallRunMinSpeed: 6, // horizontal speed needed at contact
   wallRunAlongMaxAngleDeg: 60, // velocity within this angle of the wall plane → run ALONG it; steeper → run UP it
+  wallRunMinApproachDeg: 15, // grounded: the velocity must point at least this much INTO the wall (grazing a wall while running does not start a wall run)
   wallRunSpeed: 10.5, // minimum speed along the wall (faster entries are kept, capped at sprintSpeed)
   wallRunTime: 1.1, // s along a wall (≈ 11 m)
   wallRunGravityMul: 0.12,
   wallRunLift: 2.5, // vy is raised to at least this on entry
   wallRunUpSpeed: 9.5, // initial vertical speed running straight up a wall
   wallRunUpTime: 0.5, // s; height gained ≈ 3 m, then ledge grab or wall slide
+  // WALL FRESHNESS: wall run, wall jump and the double-jump refill need a FRESH wall — any wall after ground / climb /
+  // ledge hang, else one that differs from the last wall used this airtime (other solid, or other face of the same
+  // solid). A stale wall can only be slid down. Alternating shaft walls stay fresh; one plain wall = one run + one jump.
   // --- climbing (Solid.climbable faces and 'climb' zones); W/S = up/down, A/D = left/right as seen facing the wall ---
   climbUpSpeed: 4.2,
   climbDownSpeed: 5.5,
@@ -70,6 +75,9 @@ export const MOVE = {
   ledgeReachUp: 0.45, // ledge top may be this far above the body top…
   ledgeReachDown: 0.3, // …or this far below it
   ledgeRegrabDelay: 0.25,
+  ledgeGrabMaxVy: 3, // no ledge grab while rising faster than this (a jump never stalls on a lip)
+  ledgeHangMin: 0.1, // s a grab is held before held-forward turns it into a mantle (so the grab reads on screen)
+  mantleExitSpeed: 5, // forward speed out of a mantle while forward is held
   mantleTime: 0.32,
   vaultMaxHeight: 1.25, // grounded, ≥ vaultMinSpeed into an obstacle up to this tall with room on top: auto-vault, speed kept
   vaultMinSpeed: 5,
@@ -82,6 +90,7 @@ export const MOVE = {
   slideTime: 0.8,
   slideEndSpeed: 3.5, // also the crawl speed kept while a ceiling prevents standing
   slideJumpSpeed: 11, // long jump out of a slide (keeps horizontal speed)
+  slideSteerRate: 2.5, // rad/s the slide direction can be steered
   // --- dodge (i-frames; there is no block). Fires on the dodge PRESS. ---
   dodgeTime: 0.45,
   dodgeSpeedStart: 12,
@@ -91,7 +100,7 @@ export const MOVE = {
   dodgeCancelFrom: 0.32, // a jump or an attack may cut the roll's tail from here (i-frames are over)
   dodgeCooldown: 0.6, // from dodge start
   airDashTime: 0.2,
-  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime
+  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime, restored ONLY by standing on the ground / finishing a mantle (not by walls, climbs or ledges)
   airDashIFrameStart: 0.02,
   airDashIFrameEnd: 0.17,
   airDashExitMul: 0.6,
@@ -227,7 +236,7 @@ export const NINJA = {
   chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
   accel: 40,
   turnRate: 10,
-  jumpSpeed: 11.5,
+  jumpSpeed: 11.5, // apex ≈ 1.97 m at 60 Hz: obstacles up to jumpArc(jumpSpeed, false).apex − 0.15 (≈ 1.8 m) are jumped, taller ones are walked around
   // vision cone (perception.ts VisionParams)
   visionRange: 16,
   visionRangeAlert: 24,
@@ -266,7 +275,7 @@ export const NINJA = {
   shurikenDamage: 1,
   throwRelease: 0.15, // length of the 'throw' release pose after the telegraph
   throwHoldMax: 2.5, // s a thrower keeps its token while it has no line of sight
-  trackGrace: 0.6, // s an alert ninja keeps tracking the player's true position after losing sight
+  trackGrace: 0.6, // s an alert ninja keeps heading for the player's last OBSERVED position (it may extrapolate the last observed velocity) before the lose-sight timer starts; it never reads the live position of an unperceived player
   meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
   hurtTime: 0.3,
   staggerTime: 0.6, // heavy hits

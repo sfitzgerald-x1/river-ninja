@@ -111,8 +111,10 @@ safe ground with the mercy window; dead only at 0 HP.
   `MechanicsHitInfo.poiseDamage` (`HitSpec.poiseDamage` → `makeHit` → `deliverHit` → `receiveHit`; read with
   `poiseOf(hit)`), never scaled by HP resistance. Heavy player hits: finisher, spin at charge ≥ 0.5, assassination.
 - Bodies are solid to each other (`shared/separation.ts`): each actor calls `applySeparation(ctx, self, body, grounded)`
-  once per step before its own `moveAndCollide`. Equal bodies share the push; a shogun never yields (others slide
-  around him); a dodging player passes through everyone — rolling through an enemy is the core defensive move.
+  (passing its real `body` with `vel`) once per step before its own `moveAndCollide`. It removes the part of the
+  actor's velocity that points into an overlapped body and resolves the overlap in one step, so nobody runs through
+  anybody. Equal bodies share the correction; a shogun never yields (others slide around him); a dodging player passes
+  through everyone — rolling through an enemy is the core defensive move.
 - Projectiles resolve the earliest impact along each step's segment (`segmentBox` entry `t` on inflated body boxes vs.
   the `raycast` `t` for solids / terrain).
 
@@ -230,12 +232,13 @@ doubleJump / fall / wallJump; `wallRun` (along; `wallNormal` set), `wallRunUp`, 
 | Ground | sneak 2.2, walk 3.5, run 8.5, sprint 12.5 m/s. Velocity steers toward `moveDirWorld(input)` × speed: accel 60, decel 70 m/s². Body yaw follows the velocity (16 rad/s, 9 while sprinting). Auto step 0.4 m, snap-down 0.3 m. Sprint: X, or Shift still held 0.2 s after its dodge; it latches while move input stays > 0.7 and survives 0.3 s of airtime / wall contact / slide. |
 | Jump | gravity 32 rising, × 1.35 falling, × 0.6 at the apex while Space is held; terminal 38. Jump 12.1 m/s → 2.2 m apex; release cuts vy × 0.45. Double jump 10.4 m/s (+1.6 m), once per airtime; restored by ground, wall jump, wall run, climb, ledge. Air accel 22, air decel 4. |
 | Forgiveness | coyote 0.10 s, jump buffer 0.12 s, wall coyote 0.10 s, wall stick 0.15 s, ledge re-grab delay 0.25 s. |
-| Wall run | Any vertical solid face ≥ 1.5 m tall (steep terrain is not runnable). Contact at ≥ 6 m/s: velocity within 60° of the wall plane → run **along** it at max(entry speed, 10.5) for up to 1.1 s with gravity × 0.12 (≈ 11 m); otherwise run **up** it at 9.5 m/s decaying over 0.5 s (≈ 3 m), ending in a ledge grab or wall slide. Once per wall until grounded or wall-jumped. |
+| Wall run | Any vertical solid face ≥ 1.5 m tall (steep terrain is not runnable). Contact at ≥ 6 m/s: velocity within 60° of the wall plane → run **along** it at max(entry speed, 10.5) for up to 1.1 s with gravity × 0.12 (≈ 11 m); otherwise run **up** it at 9.5 m/s decaying over 0.5 s (≈ 3 m), ending in a ledge grab or wall slide. Once per fresh wall (see Wall freshness). |
 | Wall slide / jump | pressing into a wall while falling caps fall speed at 4 m/s. Wall jump: 7.5 m/s along the normal + 11.5 up, tangential speed kept, 0.14 s input lock toward the wall. |
+| Wall freshness | Wall run (along or up), wall jump and the double-jump refill are granted only by a FRESH wall: any wall after touching the ground, a climb or a ledge hang — otherwise one that differs from the last wall used this airtime (another solid, or another face of the same solid). The wall just used is stale: it can still be slid down, nothing more. Alternating shaft walls are always fresh; a single wall gives one run + one jump, so plain walls keep their height limit (REACH.wallRunUpStep). The air dash is restored only by standing on the ground (or finishing a mantle). |
 | Climb | `climbable` faces and `climb` zones. W / S = up 4.2 / down 5.5, A / D = sideways 3.5 as seen facing the wall. Space = climb leap (10 m/s along the held direction, default up; re-grabs; 0.25 s cooldown); S + Space = wall jump away; C = let go. Reaching the top mantles automatically. |
 | Ledge | grab when a solid's top edge is within +0.45 / −0.3 m of the body top and there is room to stand on it. Mantle 0.32 s. Vault: grounded, ≥ 5 m/s, obstacle ≤ 1.25 m with room on top → 0.3 s, speed kept. |
 | Slide | C / Ctrl at ≥ 6 m/s on the ground: speed × 1.15 (cap 15), friction 7, ≤ 0.8 s, body 1.05 m. Space = long jump (speed kept, 11 m/s up). Under a low ceiling it becomes a 3.5 m/s crawl until there is headroom. |
-| Dodge | fires on the Shift press: roll 0.45 s, 12 → 5 m/s (≈ 3.8 m), i-frames 0.03–0.30 s, body 1.05 m; from 0.32 s a jump or an attack may cut its tail; cooldown 0.6 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
+| Dodge | fires on the Shift press: roll 0.45 s, 12 → 5 m/s (≈ 3.8 m), i-frames 0.03–0.30 s, body 1.05 m; from 0.32 s a jump or an attack may cut its tail (`canStartAttack`: combat starts the action, the motor ends the roll when it sees the directive's `anim`); cooldown 0.6 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
 | Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, `splash`); horizontal speed ≥ 10.5 at the surface → run on it for up to 1.6 s at any depth; deeper → swim 3.5 m/s (jump × 0.8). `deepWater` zones while submerged are a hazard. |
 | Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 3 m) heal fully and set the respawn. |
 | Stealth out | sneak on the ground: 2.2 m/s, body 1.05 m, noise 0. Noise radii: walk 3, run 7, sprint 10, hard landing 8 m (one step). |
@@ -362,9 +365,10 @@ of its `groupId` within 28 m gets `notice(…, 'group')`; killing it first preve
 ### Movement (no navmesh in v1)
 
 Steering on the heightfield: seek the goal in a straight line; probe 1.5 m ahead (`groundHeight`, a body-box `isFree`
-check, and a wall contact from `moveAndCollide`) — a step ≤ 0.4 m is walked, an obstacle ≤ 2 m is jumped (11.5 m/s), a
+check, and a wall contact from `moveAndCollide`) — a step ≤ 0.4 m is walked, a solid obstacle up to the usable jump apex (≈ 1.8 m) is jumped (11.5 m/s; continuous walkable slopes are simply walked), a
 drop ≤ 6 m is taken, anything else makes it slide along the wall normal / try the other side for 1 s. Never enter
-`deepWater` or `killVolume`. Unreachable for 2 s (e.g. the player is on a roof) → hold position and throw. Chase 7.5 m/s.
+`deepWater` or `killVolume` — lunges included. A blocked ninja follows the wall in one direction until clear; an
+investigation or return with no net progress for ≈ 6 s ends (look around, go back). Unreachable for 2 s (e.g. the player is on a roof) → hold position and throw. Chase 7.5 m/s.
 v2: climbing pursuers on climbable faces.
 
 ### Combat (alert), coordinated by one `Squad` per `groupId` per Sim
@@ -374,8 +378,11 @@ v2: climbing pursuers on climbable faces.
 - Melee: within 1.9 m → telegraph 0.42 s (`windup`, `enemyTelegraph` 'slash') → lunge 9 m/s for 0.12 s toward the
   player's position at telegraph end, wedge 2.0 m / 110° / ± 1.0 m active 0.10 s (`attack`, `swipe` event), damage 1,
   knockback 7 → `recover` 0.5 s (the punish window) → release the token, rejoin the ring.
-- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw') → shuriken 22 m/s at the player's chest (no lead: strafing or a
-  dodge avoids it); cooldown 2.2–3.4 s; only with line of sight.
+- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw') → shuriken 22 m/s, flat (no gravity), spawned AT the chest and
+  aimed at the player's last observed chest position (no lead: strafing or a dodge avoids it); cooldown 2.2–3.4 s; needs
+  a valid sighting at telegraph start and at release.
+- Ninjas act only on what they perceive: pursuit and aiming use positions from `canSee` / `canHear` / `notice`, never
+  the live position of an unperceived player (`trackGrace` only delays the lose-sight timer).
 - Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
   0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
   id while alert.
