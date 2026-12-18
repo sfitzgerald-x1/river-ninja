@@ -6,6 +6,9 @@ import { crescent, streak } from '../render/vfx/brush';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { Danger } from './danger';
+import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
+import { RunInk, results } from './run';
+import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -104,13 +107,14 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.fillStyle = P.ink; c.fillRect(0, -6, span, 13);
   const filled = span * ratio(boss.hp, boss.maxHp);
   c.fillStyle = P.goldDark; c.fillRect(0, -4, filled, 9);
-  c.fillStyle = P.gold; c.fillRect(0, -4, filled, 5);
+  const pigment = boss.id ? dye[BOSS_ORDER.indexOf(boss.id)] : P.gold;
+  c.fillStyle = pigment; c.fillRect(0, -4, filled, 5);
   c.save(); c.translate(-span * 0.1, -6); streak(c, span * 1.25, 3, P.ink, 75);
   c.translate(0, 14); streak(c, span * 1.23, 2.4, P.ink, 47); c.restore();
   for (let i = 0; i <= 2; i++) {
     c.save(); c.translate(span * i / 2, 0); c.rotate(Math.PI / 4);
     c.fillStyle = P.ink; c.fillRect(-7, -7, 14, 14);
-    c.fillStyle = P.gold; c.fillRect(-4, -4, 8, 8); c.restore();
+    c.fillStyle = pigment; c.fillRect(-4, -4, 8, 8); c.restore();
   }
   c.restore();
 }
@@ -131,6 +135,7 @@ function defeated(c: Ctx, width: number, height: number) {
 }
 
 export class InkHud implements Hud {
+  readonly drawsRun = true;
   private view: HudView | null = null;
   private flash = 0;
   private pair = 0;
@@ -138,6 +143,7 @@ export class InkHud implements Hud {
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
+  private run = new RunInk();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
@@ -148,10 +154,17 @@ export class InkHud implements Hud {
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.dispose(); this.danger.clear();
+    this.dispose(); this.danger.clear(); this.run.clear();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
+      bus.on('bossEngaged', e => { if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name); }),
+      bus.on('bossDefeated', () => this.run.clear()),
+      bus.on('bossDisengaged', () => this.run.clear()),
+      bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
+      bus.on('runStart', () => {
+        this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
+      }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
@@ -168,6 +181,7 @@ export class InkHud implements Hud {
     this.flash = Math.max(0, this.flash - dt * 4);
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
+    if (!hud.paused) this.run.update(dt);
     this.danger.update(dt, hud);
     this.cues.update(dt, hud);
   }
@@ -175,6 +189,13 @@ export class InkHud implements Hud {
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
+    if (v.run && v.run.state !== 'running') {
+      const end = v.run.result ?? v.run;
+      return results(c, width, height, {
+        won: v.run.state === 'won', time: end.time, kills: end.kills, reached: end.bosses + 1,
+        scores: v.run.leaderboard ?? [], place: v.run.rank ?? undefined,
+      });
+    }
     if (v.dead) return defeated(c, width, height);
     if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown);
     c.save();
@@ -208,6 +229,7 @@ export class InkHud implements Hud {
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
     c.restore();
+    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden);
     if (v.lockOn) {
       const p = project(v.lockOn);
       if (p.visible) {

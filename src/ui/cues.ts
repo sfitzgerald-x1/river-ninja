@@ -1,11 +1,14 @@
-import type { AnimState, ControlCue, GameEvents, HudView } from '../core/contract';
+import type { AbilityId, AnimState, ControlCue as CoreCue, GameEvents, HudView } from '../core/contract';
 import type { EventBus } from '../core/events';
 
+// Remain exhaustive on both sides of the staged core affordance rollout.
+export type ControlCue = CoreCue | AbilityId | 'shrine';
+
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
-const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack'];
+const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
 const melee: ControlCue[] = ['dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
-const combat: ControlCue[] = ['attack', 'charge', 'lockOn', 'throw', 'switchTarget'];
+const combat: ControlCue[] = ['attack', 'charge', 'rush', 'inkFire', 'shadowStep', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
@@ -80,6 +83,9 @@ export class CueQueue {
     return [
       () => this.pause(false),
       bus.on('playerRespawn', () => this.clear()),
+      bus.on('runStart', () => this.clear()),
+      bus.on('abilityUsed', e => { if (e.ownerId === this.player) this.used(e.id); }),
+      bus.on('abilityUnlocked', () => this.used('shrine')),
       bus.on('jump', e => {
         if (e.id === this.player) this.used(e.kind === 'ground' ? 'jump' : e.kind === 'double' ? 'doubleJump' : 'wallJump');
       }),
@@ -133,6 +139,7 @@ export class CueQueue {
         if (!v.lockOn) now.add('lockOn');
       }
     }
+    if (v.prompt && /shrine|bell/i.test(v.prompt)) now.add('shrine');
     if (v.prompt && /assassinate|plunge/i.test(v.prompt)) {
       if (/plunge/i.test(v.prompt) || (!v.affordances && a && !a.grounded)) now.add('plunge');
       if (!now.has('plunge')) now.add('assassinate');
@@ -166,7 +173,7 @@ export class CueQueue {
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.
     const fighting = this.encounter || v.lockOn || v.boss || this.available.has('attack') || this.available.has('charge');
-    const urgent = v.prompt ? this.ready('plunge') ?? this.ready('assassinate') : this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
+    const urgent = v.prompt ? this.ready('shrine') ?? this.ready('plunge') ?? this.ready('assassinate') : this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
       ?? (v.affordances ? this.first(melee) : undefined) ?? this.first(parkour)
       ?? (fighting ? this.first(combat) : undefined);
     const candidate = v.prompt ? urgent : urgent ?? this.first(basics) ?? this.ready('slide') ?? this.first(combat);

@@ -1,8 +1,8 @@
-import type { ControlCue, HudView } from '../core/contract';
+import type { HudView } from '../core/contract';
 import { clamp, smoothstep } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
-import type { CueQueue } from './cues';
+import type { ControlCue, CueQueue } from './cues';
 
 type Ctx = CanvasRenderingContext2D;
 type Label = readonly [key: string, verb: string];
@@ -16,7 +16,8 @@ const labels: Record<ControlCue, Label> = {
   swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
   throw: ['Right click', 'Throw shuriken'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['E', 'Assassinate'], plunge: ['E', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'],
+  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['E', 'Ring the shrine bell'],
+  rush: ['V', 'Rush'], inkFire: ['G', 'Hold for Ink Fire'], shadowStep: ['Z', 'Shadow Step'],
 };
 function lesson(id: ControlCue, v: HudView): Label {
   if (id === 'climb' && v.player && !v.player.grounded) return ['W', 'Hold toward the wall'];
@@ -99,6 +100,8 @@ const movement: Label[] = [
   ['X', 'Sprint beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
+  ['V', 'Rush'], ['G', 'Hold for Ink Fire · release to cast'],
+  ['Z', 'Shadow Step · teleport'],
 ];
 const combat: Label[] = [
   ['Left click / F', 'Strike · time it to cut an arrow'], ['Left click / F', 'Strike on gold glint for a strong chain'],
@@ -106,6 +109,7 @@ const combat: Label[] = [
   ['Right click / R', 'Throw a shuriken'], ['E', 'Interact · assassinate from behind'], ['E', 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
+  ['E', 'Ring shrine bell · heal and claim power'],
   ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 
@@ -122,14 +126,14 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number) {
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
   const tall = w / h < 0.97;
-  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1140 : 668), 1.55);
+  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55);
   c.translate(w / 2, h / 2); c.scale(scale, scale);
-  const top = tall ? -508 : -272;
+  const top = tall ? -575 : -317;
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & parkour', movement, tall ? -211 : -445, top + 65);
-  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 542 : 65));
+  column(c, 'Movement & powers', movement, tall ? -211 : -445, top + 65);
+  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 649 : 65));
   c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
   c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
   c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
