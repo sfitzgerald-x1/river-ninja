@@ -267,6 +267,12 @@ export class FortRites {
     );
   }
 
+  restore(fortId: Fort['id'], rung: boolean) {
+    const bell = this.bells.get(fortId);
+    if (rung) bell?.claim();
+    else bell?.reveal();
+  }
+
   open(fortId: Fort['id']) {
     for (const exit of this.seals.get(fortId) ?? []) exit.open();
     this.bells.get(fortId)?.reveal();

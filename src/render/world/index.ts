@@ -282,6 +282,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
+  restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);

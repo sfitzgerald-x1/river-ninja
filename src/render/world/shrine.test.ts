@@ -189,6 +189,30 @@ describe('exit seals and shrine bells', () => {
     art.dispose();
   });
 
+  it.each([false, true])('restores a saved bell silently without opening its seal (rung: %s)', rung => {
+    const events = new EventBus<GameEvents>();
+    const art = new FortRites(new T.Group(), level, material, events);
+    const {bell, light} = art.bells.get(camp.id)!;
+    let emitted = 0;
+    events.onAny(() => emitted++);
+    art.restore(-1, rung);
+    expect(bell.visible).toBe(false);
+    art.restore(camp.id, rung);
+    art.restore(camp.id, rung);
+    expect(emitted).toBe(0);
+    expect(bell.visible).toBe(true);
+    expect(light.visible).toBe(!rung);
+    expect(art.seals.get(camp.id)![0].barrier.visible).toBe(true);
+
+    events.emit('bossDefeated', {fortId:camp.id, enemyId:camp.bossSpawnId});
+    expect(light.visible).toBe(!rung);
+    events.emit('abilityUnlocked', {id:'berserk', pos:camp.shrine!});
+    art.restore(camp.id, rung); // A late restore cannot undo a live claim.
+    expect(light.visible).toBe(false);
+    expect(emitted).toBe(2);
+    art.dispose();
+  });
+
   it('drops subscriptions on unload and supports levels without an event bus', () => {
     const events = new EventBus<GameEvents>();
     const old = new FortRites(new T.Group(),level,material,events);
