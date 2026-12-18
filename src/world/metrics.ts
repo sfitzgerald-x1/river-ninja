@@ -109,7 +109,7 @@ export const BAMBOO = {
   /** A grove is a thicket (needs zones) with ≥ thicketCanes canes, ≥ thicketMin × thicketMin m and one cane per thicketArea m². */
   thicketCanes: 12,
   thicketMin: 6,
-  thicketArea: 12,
+  thicketArea: 16,
   /** Thicket zones cover ≥ this share of a thicket grove's canes. */
   zoneCover: 0.75,
   /** A thicket zone's top is at most this far above the lowest ground under it (it follows the local ground). */

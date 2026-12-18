@@ -458,6 +458,25 @@ describe('buildRiverValley', () => {
     for (const seed of [9, 15, 28, 35]) expect(validateLevel(buildRiverValley(seed)), `seed ${seed}`).toEqual([]);
   }, 300000);
 
+  it('bamboo density at ANY position (seed 1): the reviewer window at (143.353, 33.204) holds ≤ 11 canes, and a 0.1 m sweep of every 4 × 4 m window over each grove finds none over 11', () => {
+    const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => d.pos);
+    const inWin = (x: number, z: number) => canes.filter((c) => c.x >= x && c.x <= x + 4 && c.z >= z && c.z <= z + 4).length;
+    expect(inWin(143.353, 33.204)).toBeLessThanOrEqual(11);
+    let worst = 0;
+    for (const g of GROVES.get(level)!) {
+      const { cx, cz, rx, rz } = g.spec;
+      const local = canes.filter((c) => Math.abs(c.x - cx) <= rx + 5 && Math.abs(c.z - cz) <= rz + 5);
+      for (let x = cx - rx - 4; x <= cx + rx; x += 0.1)
+        for (let z = cz - rz - 4; z <= cz + rz; z += 0.1) {
+          let n = 0;
+          for (const c of local) if (c.x >= x && c.x <= x + 4 && c.z >= z && c.z <= z + 4) n++;
+          worst = Math.max(worst, n);
+        }
+    }
+    console.log(`bamboo: densest 4 × 4 m window (0.1 m sweep) ${worst} canes; ${canes.length} canes`);
+    expect(worst).toBeLessThanOrEqual(11);
+  }, 300000);
+
   it('thickets, vines and enemy classes: bamboo hides, forts are climbed by vines, every squad has an archer, three phantoms', () => {
     const th = level.zones.filter((z) => z.kind === 'thicket');
     console.log(`thickets: ${th.length} — ${th.map((z) => `${(z.box.max.x - z.box.min.x).toFixed(1)} × ${(z.box.max.z - z.box.min.z).toFixed(1)} m at (${((z.box.min.x + z.box.max.x) / 2).toFixed(0)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(0)})`).join('; ')}`);

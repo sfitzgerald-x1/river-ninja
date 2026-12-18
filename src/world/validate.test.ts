@@ -122,13 +122,31 @@ describe('validateLevel', () => {
       b.pos.z = a.pos.z;
       expect(has(l, /bamboo canes \d+ and \d+ of two clumps: 0\.\d+ m apart \(≥ 0\.9\)|centres .* m apart \(≥ 1\.4\)/)).toBe(true);
     }
-    // twelve canes crowded into one 4 × 4 m square of the lattice
+    // twelve canes crowded into one 4 × 4 m square
     {
       const l = copy();
       const a = canes()[0];
       let id = 99200;
       for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: Math.floor(a.pos.x) + 30.2 + i * 1.2, y: 0, z: Math.floor(a.pos.z) + 0.2 + j * 1.2 }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
       expect(has(l, /bamboo: 12 canes in the 4 × 4 m square/)).toBe(true);
+    }
+    // … and twelve OFF the 1 m lattice (a square at a fractional corner: no lattice square holds more than 11 of them)
+    {
+      const l = copy();
+      const a = canes()[0];
+      let id = 99250;
+      const ox = Math.floor(a.pos.x) + 30.5;
+      const oz = Math.floor(a.pos.z) + 0.5;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: ox + i * 1.95, y: 0, z: oz + j * 1.3 }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, /bamboo: 12 canes in the 4 × 4 m square at \(\d+\.500, /)).toBe(true);
+    }
+    // four canes 0.4 m apart in a line: one clump of four (clumps are 1–3 canes)
+    {
+      const l = copy();
+      const a = canes()[0];
+      let id = 99280;
+      for (let i = 0; i < 4; i++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: a.pos.x + 60 + i * 0.4, y: 0, z: a.pos.z }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, new RegExp(`bamboo clump of 4 canes at \\(${(a.pos.x + 60.6).toFixed(2)}, ${a.pos.z.toFixed(2)}\\)`))).toBe(true);
     }
     // a cane on a grove's footpath, and canes filling every clearing
     {
