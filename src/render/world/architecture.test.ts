@@ -32,6 +32,30 @@ describe('ascent kit',()=>{
       }
     }
   });
+  it('closes the valley mouth with a pair of iron-bound doors under a tiled, swept roof',()=>{
+    const f=new Forms();
+    for(const [id,[tag,x,y,z,w,h,d]] of ([
+      ['gatepost',-6,0,-1.3,1.2,10.6,2.6],['gatepost',4.8,0,-1.3,1.2,10.6,2.6],
+      ['gate-door',-4.8,0,-.6,9.6,6.5,1.2],['gatehouse',-4.8,6.5,-1,9.6,3.5,2],
+      ['gatehouse-roof',-6,10,-1.5,12,.6,3],
+    ] as const).entries()) {
+      f.solid({id,tag,material:tag==='gatehouse-roof'?'roof':'wood',box:{min:{x,y,z},max:{x:x+w,y:y+h,z:z+d}}});
+    }
+    const mesh=f.mesh(new T.MeshBasicMaterial()),g=mesh.geometry;
+    g.computeBoundingBox();
+    expect(g.boundingBox!.max.y).toBeCloseTo(10.6,4);
+    expect(g.boundingBox!.max.z).toBeCloseTo(1.5,4);
+    const ray=new T.Raycaster();
+    for(const side of [-1,1]) for(const x of [-5.97,-4.81,-4.6,-.18,0,1.86,4.81,5.9]) {
+      for(const y of [.041,1.6,2.8,5.2,6.501,9.86]) {
+        ray.ray.origin.set(x,y,4*side); ray.ray.direction.set(0,0,-side);
+        expect(ray.intersectObject(mesh)[0]?.distance,`${side} ${x} ${y}`).toBeLessThan(3.5);
+      }
+    }
+    const c=g.attributes.color;
+    for(const finish of [2,3,4,5]) expect(c.array.some((v,i)=>i%4===3&&v===finish)).toBe(true);
+    g.dispose(); (mesh.material as T.Material).dispose();
+  });
   it('keeps the passage clear below the swept gate and successive torii',()=>{
     const portals=level.decor.filter(d=>d.kind==='torii'||d.tag==='temple-gate');
     expect(portals.length).toBe(10);
