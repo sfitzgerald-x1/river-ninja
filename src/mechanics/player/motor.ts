@@ -3575,8 +3575,24 @@ export class Motor implements MotorView {
       const b = this.bounds(h, q);
       const yy = Math.max(prev.y, q.y);
       const lift = this.bounds(h, { x: prev.x, y: yy, z: prev.z });
-      if (!ph.isFree(b) || ph.inZone(b, 'killVolume') || !ph.isFree(lift) || ph.inZone(lift, 'killVolume')) break;
-      if (!this.sweepClear(prev.x, prev.z, q.x, q.z, yy, h)) break;
+      if (!ph.isFree(lift) || ph.inZone(lift, 'killVolume')) break;
+      if (!ph.isFree(b) || ph.inZone(b, 'killVolume') || !this.sweepClear(prev.x, prev.z, q.x, q.z, yy, h)) {
+        // v4.5: stopped by a solid / kill volume inside this segment — end at its first contact (bisected to < 1 mm
+        // along the segment at the segment's height), not at the previous sample
+        let lo = 0;
+        let hiF = 1;
+        const L = Math.hypot(q.x - prev.x, q.z - prev.z);
+        const pt = (f: number) => ({ x: prev.x + (q.x - prev.x) * f, y: yy, z: prev.z + (q.z - prev.z) * f });
+        while ((hiF - lo) * L > 0.0005) {
+          const mid = (lo + hiF) / 2;
+          const m = pt(mid);
+          const mb = this.bounds(h, m);
+          if (ph.isFree(mb) && !ph.inZone(mb, 'killVolume') && this.sweepClear(prev.x, prev.z, m.x, m.z, yy, h)) lo = mid;
+          else hiF = mid;
+        }
+        if (lo * L > 1e-4) path.push({ p: pt(lo), s: s - step + lo * L });
+        break;
+      }
       path.push({ p: q, s });
       prev = q;
     }
@@ -3642,8 +3658,10 @@ export class Motor implements MotorView {
   /**
    * v4.4: the body box (radius BODY_R, height h, feet at y) moved STRAIGHT and horizontally from (ax, az) to (bx, bz)
    * touches no solid, no kill volume and no terrain — judged by the actual time of overlap per candidate (the swept
-   * AABB: overlap on every axis at the same time; the enclosing box only FINDS candidates; a round solid is checked at
-   * that time with the physics' own test), terrain sampled every 2.5 cm.
+   * AABB: overlap on every axis at the same time; the enclosing box only FINDS candidates). v4.5: a ROUND solid by the
+   * exact time the body's box meets its circle (the body centre's path against the rectangle rounded by the circle's
+   * radius); TERRAIN by traversing the heightfield cells each of the five footprint paths crosses and taking the exact
+   * maximum of the bilinear surface along each piece — nothing narrower than a sample can be skipped.
    */
   sweepClear(ax: number, az: number, bx: number, bz: number, y: number, h: number): boolean {
     const ph = this.ctx.physics;
@@ -3668,23 +3686,97 @@ export class Motor implements MotorView {
       const t1 = Math.min(x1, z1);
       return t0 < t1 ? [t0, t1] : null;
     };
-    const at = (t: number) => this.bounds(h, { x: ax + dx * t, y, z: az + dz * t });
+    /** The body centre's path (open interval, unclipped) inside |x − cx| < hx, |z − cz| < hz. */
+    const rect = (cx: number, cz: number, hx: number, hz: number): [number, number] => {
+      const ax0 = (lo: number, hi: number, a0: number, d: number): [number, number] => {
+        if (Math.abs(d) < 1e-12) return a0 > lo && a0 < hi ? [-Infinity, Infinity] : [1, 0];
+        const t0 = (lo - a0) / d;
+        const t1 = (hi - a0) / d;
+        return t0 < t1 ? [t0, t1] : [t1, t0];
+      };
+      const [x0, x1] = ax0(cx - hx, cx + hx, ax, dx);
+      const [z0, z1] = ax0(cz - hz, cz + hz, az, dz);
+      return [Math.max(x0, z0), Math.min(x1, z1)];
+    };
+    /** The body centre's path (open interval) inside the circle (px, pz, r). */
+    const disc = (px: number, pz: number, r: number): [number, number] => {
+      const fx = ax - px;
+      const fz = az - pz;
+      const A = dx * dx + dz * dz;
+      const B = 2 * (fx * dx + fz * dz);
+      const C = fx * fx + fz * fz - r * r;
+      if (A < 1e-18) return C < 0 ? [-Infinity, Infinity] : [1, 0];
+      const D = B * B - 4 * A * C;
+      if (D <= 0) return [1, 0];
+      const q = Math.sqrt(D);
+      return [(-B - q) / (2 * A), (-B + q) / (2 * A)];
+    };
+    /** Does the moving body's box ever overlap the round solid (circle-vs-rectangle, the physics' own rule)? */
+    const roundHit = (b: Box3): boolean => {
+      const cx = (b.min.x + b.max.x) / 2;
+      const cz = (b.min.z + b.max.z) / 2;
+      const rc = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      // the body box overlaps the circle while its CENTRE is inside the rectangle (half R) rounded by rc — a convex
+      // set, so the path meets it in one interval: the union of its two slabs and four corner discs
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const [t0, t1] of [rect(cx, cz, R + rc, R), rect(cx, cz, R, R + rc), disc(cx - R, cz - R, rc), disc(cx + R, cz - R, rc), disc(cx - R, cz + R, rc), disc(cx + R, cz + R, rc)]) {
+        if (t0 < t1) {
+          lo = Math.min(lo, t0);
+          hi = Math.max(hi, t1);
+        }
+      }
+      return Math.max(lo, 0) < Math.min(hi, 1);
+    };
     for (const sd of ph.querySolids(enc)) {
-      const w = when(sd.box);
-      if (!w) continue;
+      if (!when(sd.box)) continue;
       if ((sd as { shape?: string }).shape !== 'cylinder') return false;
-      // (a round stem inside its box: the physics' own test, finely across the box-overlap interval)
-      const m = Math.max(2, Math.ceil(((w[1] - w[0]) * Math.hypot(dx, dz)) / 0.02));
-      for (let k = 0; k <= m; k++) if (!ph.isFree(at(w[0] + ((w[1] - w[0]) * k) / m))) return false;
+      if (roundHit(sd.box)) return false;
     }
     for (const z of ph.level.zones) if (z.kind === 'killVolume' && when(z.box)) return false;
-    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.025));
+    // terrain: the five footprint paths (centre + corners at 0.9 R, the physics' clearance samples), cell by cell —
+    // within a cell the bilinear surface along a straight path is a quadratic in t: its exact maximum per piece
+    const T = ph.terrain;
+    const td = T.data;
+    const cs = td.cellSize;
+    const gx1 = td.originX + (td.cols - 1) * cs;
+    const gz1 = td.originZ + (td.rows - 1) * cs;
     const fr = R * 0.9;
-    for (let k = 0; k <= n; k++) {
-      const cx = ax + (dx * k) / n;
-      const cz = az + (dz * k) / n;
-      const top = Math.max(ph.terrain.height(cx, cz), ph.terrain.height(cx - fr, cz - fr), ph.terrain.height(cx + fr, cz - fr), ph.terrain.height(cx - fr, cz + fr), ph.terrain.height(cx + fr, cz + fr));
-      if (y < top - 0.001) return false; // (the physics EPS)
+    for (const [ox, oz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]]) {
+      const px = ax + ox;
+      const pz = az + oz;
+      const ts = [0, 1];
+      const cross = (p0: number, d: number, g0: number, g1: number) => {
+        if (Math.abs(d) < 1e-12) return;
+        const lo = Math.min(p0, p0 + d);
+        const hi = Math.max(p0, p0 + d);
+        for (let k = Math.ceil((Math.max(lo, g0) - g0) / cs); g0 + k * cs < Math.min(hi, g1); k++) {
+          const t = (g0 + k * cs - p0) / d;
+          if (t > 0 && t < 1) ts.push(t);
+        }
+      };
+      cross(px, dx, td.originX, gx1);
+      cross(pz, dz, td.originZ, gz1);
+      ts.sort((a, b) => a - b);
+      const hAt = (t: number) => T.height(px + dx * t, pz + dz * t);
+      for (let i = 0; i + 1 < ts.length; i++) {
+        const t0 = ts[i];
+        const t1 = ts[i + 1];
+        if (t1 - t0 < 1e-12) continue;
+        const f0 = hAt(t0);
+        const f1 = hAt(t1);
+        const tm = (t0 + t1) / 2;
+        const fm = hAt(tm);
+        let top = Math.max(f0, f1, fm);
+        const w = (t1 - t0) / 2;
+        const qa = (f0 + f1 - 2 * fm) / (2 * w * w);
+        const qb = (f1 - f0) / (2 * w);
+        if (qa < -1e-12) {
+          const tv = tm - qb / (2 * qa);
+          if (tv > t0 && tv < t1) top = Math.max(top, fm - (qb * qb) / (4 * qa));
+        }
+        if (y < top - 0.001) return false; // (the physics EPS)
+      }
     }
     return true;
   }

@@ -5,6 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
+import { naturalRock, outcrops } from './forms';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -101,8 +102,10 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
+      if(naturalRock(s)) continue;
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
