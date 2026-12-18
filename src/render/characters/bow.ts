@@ -8,7 +8,7 @@ const forward = new T.Vector3(0, 0, 1);
 export function arrowGeometry() {
   // +Z along velocity. The tip, not the middle of the shaft, is the hit point.
   const shapes = [
-    new T.CylinderGeometry(0.012, 0.012, 0.84, 6).rotateX(Math.PI / 2).translate(0, 0, -0.51),
+    new T.CylinderGeometry(0.012, 0.012, 0.8, 6).rotateX(Math.PI / 2).translate(0, 0, -0.53),
     new T.ConeGeometry(0.043, 0.145, 4).rotateX(Math.PI / 2).translate(0, 0, -0.072),
     ...[0, Math.PI / 2].map((a) => new T.BoxGeometry(0.011, 0.074, 0.142).rotateZ(a).translate(0, 0, -0.83)),
   ];

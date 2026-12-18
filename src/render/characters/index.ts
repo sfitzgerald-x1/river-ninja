@@ -175,14 +175,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
         this.scene.add(g);
       }
       g.position.copy(p.pos);
-      if (this.dir.copy(p.vel).lengthSq() > 0.001) g.quaternion.setFromUnitVectors(this.axis, this.dir.normalize());
-      const body = g.children[0] as T.Mesh;
       const arrow = p.kind === 'arrow';
+      // Stuck arrows carry a 1 mm/s direction hint, not motion. They can
+      // first enter the scene after impact, without a previous flight pose.
+      if (this.dir.copy(p.vel).lengthSq() > (p.stuck && arrow ? 0 : 0.001))
+        g.quaternion.setFromUnitVectors(this.axis, this.dir.normalize());
+      const body = g.children[0] as T.Mesh;
       const dart = p.kind === 'kunai' || arrow;
       body.geometry = arrow ? this.arrow : dart ? this.dart : this.star;
       body.material = p.owner === 'enemy' ? this.red : this.black;
       if (!p.stuck || g.children[1].visible || dart)
-        body.rotation.set(dart ? 0 : p.stuck ? 1.28 : 0.38, 0, p.spin, 'ZXY');
+        body.rotation.set(dart ? 0 : p.stuck ? 1.28 : 0.38, 0, arrow ? 0 : p.spin, 'ZXY');
       g.children[1].visible = !p.stuck && !arrow;
     }
     for (const [id, g] of this.stars)

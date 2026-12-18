@@ -965,10 +965,13 @@ describe('3D character renderer', () => {
     expect(shape.geometry).not.toBe(geometry);
     expect(shape.material).not.toBe(material);
     renderer.syncProjectiles(
-      [{ ...star, kind: 'arrow', owner: 'enemy', vel: { x: 1, y: 0, z: 0 }, stuck: true }],
+      [{ ...star, kind: 'arrow', owner: 'enemy', vel: { x: 0.0006, y: -0.0008, z: 0 }, stuck: true }],
       0,
       0,
     );
+    const direction = shape.getWorldDirection(new T.Vector3());
+    expect(direction.distanceTo(new T.Vector3(0.6, -0.8, 0))).toBeLessThan(1e-6);
+    expect(shape.rotation.z).toBe(0);
     shape.geometry.computeBoundingBox();
     expect(shape.geometry.boundingBox!.min.z).toBeLessThan(-0.85);
     expect(shape.geometry.boundingBox!.max.z).toBeCloseTo(0, 1);
