@@ -97,11 +97,11 @@ describe.each(['stub', 'real'] as Kind[])('player seam with the %s player', (kin
 });
 
 describe('real player only', () => {
-  it('E behind a sneaking approach assassinates silently (real combat kit)', () => {
+  it('attack behind a sneaking approach assassinates silently (real combat kit)', () => {
     const w = setupReal([spawn(900, at(-10, 0, 10), 0), spawn(901, at(-4, 0, 14), 0)], at(-10, 0, 8.6));
     w.run(0.3, scriptedInput(['sneak']));
     expect(w.player.hud().prompt).not.toBeNull();
-    w.run(0.05, scriptedInput(['sneak'], ['interact']));
+    w.run(0.05, scriptedInput(['sneak'], ['attack'])); // assassination is ATTACK in the conditions (interact is gamepad-only)
     w.run(1);
     expect(w.ninjas[0].alive()).toBe(false);
     expect(w.ninjas[0].view().anim).toBe('assassinated');
