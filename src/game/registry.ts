@@ -7,6 +7,7 @@ import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
 import { createArcher } from '../mechanics/archer';
+import { createBandit, createBanditKing } from '../mechanics/bandit';
 import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
@@ -52,8 +53,8 @@ export const components = {
   },
   spawnEnemies(sim: Sim, level: Level): void {
     // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-    const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom });
-    const shogun = byBoss({ hollowRonin: createHollowRonin }, createShogun);
+    const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
+    const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing }, createShogun);
     spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
