@@ -122,3 +122,20 @@ it('anchors the dragon to her raised position but the heat shimmer to the ground
   expect(Math.max(...mists)).toBeGreaterThan(2.5 + 1.5); // the palm flame
   expect(Math.min(...mists)).toBeLessThan(0.5); // the shimmer
 });
+
+it('marks the ground under her charge: an ink pool and a brushed ring that closes as the charge fills', () => {
+  const floor = -0.5, raised = center.clone().setY(2.5);
+  const arcs = (power: number) => {
+    ribbons.list.length = decals.list.length = 0;
+    fx.dragonCast(raised, 0, 2.1, power, floor);
+    return { arcs: ribbons.list.map(r => r.arc), pool: Math.max(...decals.list.map(d => new T.Vector3().setFromMatrixColumn(d.transform, 0).length())), heights: decals.list.map(d => d.transform.elements[13]) };
+  };
+  const early = arcs(0.2), full = arcs(1);
+  expect(early.arcs).toHaveLength(3); expect(full.arcs[0]).toBeCloseTo(2 * Math.PI);
+  expect(full.arcs[0]).toBeGreaterThan(3 * early.arcs[0]);
+  expect(full.pool).toBeGreaterThan(early.pool * 1.5);
+  // On the floor below her raised body, not at her feet.
+  for (const y of [...early.heights, ...full.heights]) expect(y).toBeCloseTo(floor + 0.05, 5);
+  // Several metres across at release: readable from 20 m.
+  expect(full.pool).toBeGreaterThan(5);
+});

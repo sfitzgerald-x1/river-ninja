@@ -6,9 +6,10 @@ import { Batch, Stamp } from './ink';
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
 const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember = new T.Color('#ffce59');
+const crimson = new T.Color('#8e0f1c');
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
 const bronze = new T.Color('#e48b40');
-const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1);
+const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
@@ -229,7 +230,25 @@ export class Encounters {
     }
     this.p.copy(pos); this.p.y = floor + 0.3;
     this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
+    this.chargeMark(pos.x, floor, pos.z, power);
     return side;
+  }
+  /** The ground tell under her charge: a crimson ink pool soaking out under her, an ember
+   * heart, and one loaded brush stroke drawn round it as the charge fills (a full circle at
+   * release). Flat on the floor, so it reads from behind her and from 20 m. */
+  private chargeMark(x: number, floor: number, z: number, power: number) {
+    const on = unit(power * 4), r = 0.9 + 1.6 * unit(power), t = this.t;
+    const c = this.center.set(x, floor + 0.05, z);
+    const b = this.cross.crossVectors(y, x_axis);
+    this.m.makeBasis(x_axis, b, y).scale(this.scale.set(2.2 * r, 2.2 * r, 1)).setPosition(c);
+    this.decals.add(this.m, crimson, 0.62 * on, Stamp.Spill);
+    this.m.makeBasis(x_axis, b, y).scale(this.scale.set(1.1 * r, 1.1 * r, 1)).setPosition(c);
+    this.decals.add(this.m, ember, (0.4 + 0.15 * Math.sin(t * 7)) * on, Stamp.Mist);
+    // The charge clock: starts at her back-left and closes the circle at release.
+    const arc = Math.max(0.05, unit(power)) * tau;
+    this.ring(c, r, y, x_axis, -t * 0.4, arc, -0.24, ink, on, 0.05);
+    this.ring(c, r * 0.985, y, x_axis, -t * 0.4, arc, 0.13, scarlet, on, 0.06);
+    this.ring(c, r * 0.99, y, x_axis, -t * 0.4, arc * 0.97, 0.045, ember, on, 0.065);
   }
   /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {
