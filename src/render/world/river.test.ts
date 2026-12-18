@@ -37,6 +37,49 @@ it('never infers a cascade from a steep reach, even a short height jump',()=>{
   }
 });
 
+it.each([-1,1])('closes the 20 cm split one metre inside a 90° downhill bend (%i)',sign=>{
+  const r=course([[0,2,-10],[0,1,0],[sign*10,0,0]]);
+  r.widths=[4,4,4];
+  const [mesh]=riverMeshes(r,new T.Texture(),makeTestLevel().backdrop);
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const u of [1,.2,1.95]) {
+    const heights=[-.0001,.0001].map(offset=>{
+      ray.ray.origin.set(sign*u,4,-u+offset);
+      return ray.intersectObject(mesh)[0].point.y;
+    });
+    expect(Math.abs(heights[0]-heights[1])).toBeLessThan(.0001);
+  }
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
+// Raycast the actual triangulated water (not its idealised circular cap).
+function wet(sheet:T.Mesh,head:T.Mesh,pool:T.Mesh) {
+  const p=sheet.geometry.attributes.position;
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const [j,mesh] of [[0,head],[3,pool]] as const) for(let k=j;k<p.count;k+=4) {
+    const a=new T.Vector3().fromBufferAttribute(p,k),b=new T.Vector3().fromBufferAttribute(p,Math.min(k+4,p.count-4+j));
+    for(const f of [0,.5]) {
+      ray.ray.origin.lerpVectors(a,b,f);ray.ray.origin.y+=2;
+      const hit=ray.intersectObject(mesh)[0];
+      expect(hit,`dry row ${j} at ${k} + ${f}`).toBeDefined();
+      if(j===0) expect(hit.point.y).toBeCloseTo(a.y,5);
+      else expect(hit.point.y).toBeGreaterThan(a.y);
+      expect(hit.point.y).toBeLessThan(p.getY(k+(j===3?-1:1)));
+    }
+  }
+}
+
+it('meets offset and turning reaches even with a narrower pool and different endpoint heights',()=>{
+  const field=new T.Texture(),b=makeTestLevel().backdrop;
+  const f={lip:{x:0,y:9,z:0},foot:{x:.3,y:1,z:1.5},dir:{x:0,z:1},drop:8,halfWidth:5};
+  const upper=course([[-4,9,-28],[1,8.6,-5.5]]);
+  const lower={...course([[2,.61,6.5],[9,.4,32]]),widths:[6,4]};
+  const [head]=riverMeshes(upper,field,b,[f]), [pool]=riverMeshes(lower,field,b,[f]);
+  const [sheet,mist]=waterfall(f,field,[upper,lower]);
+  wet(sheet,head,pool);
+  for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
+
 it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reach widths',halfWidth=>{
   const field=new T.Texture(), b=makeTestLevel().backdrop;
   const f:Fall={lip:{x:0,y:9,z:0},foot:{x:0,y:1,z:1.5},dir:{x:0,z:1},drop:8,halfWidth};
@@ -50,6 +93,7 @@ it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reac
     expect(p.getX(p.count-4+j)).toBeCloseTo(-halfWidth,5);
   }
   for(let i=0;i<p.count;i+=4) expect(Math.hypot(p.getX(i),p.getZ(i)+7)).toBeLessThan(6);
+  wet(sheet,head,pool);
   expect(head.material.defines.CREST).toBe(true);
   expect(pool.material.defines.PLUNGE).toBe(true);
   expect(pool.material.uniforms.span.value).toBe(halfWidth);

@@ -42,9 +42,9 @@ export function riverGeometry(r: River) {
     if(!valid[i]) { along+=length; continue; }
     const a=r.points[i], t=tangents[i], start=r.widths[i]/2, end=r.widths[i+1]/2;
     const before=turns[i], after=turns[i+1] ?? (closed ? turns[0] : 0);
-    function vertex(s:number,u:number,projected=s) {
+    function vertex(s:number,u:number,projected=s,elevation=projected) {
       const f=projected/length;
-      positions.push(a.x+s*t.x-u*t.y,T.MathUtils.lerp(r.surfaceY[i],r.surfaceY[i+1],f),a.y+s*t.y+u*t.x);
+      positions.push(a.x+s*t.x-u*t.y,T.MathUtils.lerp(r.surfaceY[i],r.surfaceY[i+1],elevation/length),a.y+s*t.y+u*t.x);
       uv.push(u/Math.max(1e-6,T.MathUtils.lerp(start,end,f)),along+projected);
       // Keep the physics UV clamped, but let the wash continue through
       // each semicircle rather than stretching one scanline over 5 m.
@@ -52,11 +52,31 @@ export function riverGeometry(r: River) {
     }
     for(const side of [-1,1]) {
       let poly=[{s:0,u:0},{s:0,u:side*start},{s:length,u:side*end},{s:length,u:0}];
-      poly=clip(poly,p=>p.s-Math.tan(before/2)*p.u);
-      poly=clip(poly,p=>length-p.s-Math.tan(after/2)*p.u);
-      const base=positions.length/3;
-      for(const p of poly) vertex(p.s,p.u);
-      for(let k=2;k<poly.length;k++) indices.push(base,base+k-1,base+k);
+      const left=Math.tan(before/2), right=Math.tan(after/2);
+      poly=clip(poly,p=>p.s-left*p.u);
+      poly=clip(poly,p=>length-p.s-right*p.u);
+      // Both banks of an inside miter share the junction elevation. Ease
+      // back into the sampled plane in a wedge, leaving the outer bank,
+      // centreline and longitudinal UVs untouched. Never bridge a drop.
+      const slope=Math.abs(r.surfaceY[i+1]-r.surfaceY[i])/length;
+      const feather=(k:number)=>k*grade/Math.max(.001,grade-slope*Math.hypot(1,k)-.001);
+      const startCut=feather(left),endCut=feather(right);
+      const emit=(part:Section[])=>{
+        const base=positions.length/3;
+        for(const {s,u} of part) {
+          const y=Math.abs(s-left*u)<1e-7 ? 0 : Math.abs(length-s-right*u)<1e-7 ? length : s;
+          vertex(s,u,s,y);
+        }
+        for(let k=2;k<part.length;k++) indices.push(base,base+k-1,base+k);
+      };
+      if(slope && (Math.max(0,startCut*side)+Math.max(0,endCut*side))*Math.max(start,end)<length) {
+        for(const cut of [(p:Section)=>p.s-startCut*p.u,(p:Section)=>length-p.s-endCut*p.u]) {
+          if(!poly.some(p=>cut(p)<-1e-7)) continue;
+          emit(clip(poly,p=>-cut(p)));poly=clip(poly,cut);
+        }
+      }
+      if(left*side>0 && right*side<=0 && poly.length) poly.unshift(poly.pop()!);
+      emit(poly);
     }
     function fan(s:number,radius:number,angle:number,turn:number) {
       const base=positions.length/3;
@@ -77,6 +97,33 @@ export function riverGeometry(r: River) {
   // joint at a large world offset must not become a vertical wedge.
   const position=new T.Float32BufferAttribute(positions,3);
   const a=new T.Vector3(), b=new T.Vector3(), c=new T.Vector3();
+  // A very tight inner bank can be shorter than the run needed to
+  // descend at 10°. Relax those triangles instead of punching holes. Weld
+  // coincident seam copies in XYZ (separate UVs and separate falls stay so).
+  const nodes=new Map<string,{y:number}>();
+  const shared=Array.from({length:position.count},(_,i)=>{
+    const key=`${position.getX(i)}:${position.getY(i)}:${position.getZ(i)}`;
+    if(!nodes.has(key)) nodes.set(key,{y:position.getY(i)});
+    return nodes.get(key)!;
+  });
+  for(let pass=0;pass<32;pass++) {
+    let changed=false;
+    for(let i=0;i<indices.length;i+=3) {
+      const ia=indices[i],ib=indices[i+1],ic=indices[i+2];
+      const A=shared[ia],B=shared[ib],C=shared[ic];
+      a.fromBufferAttribute(position,ia).y=A.y;
+      b.fromBufferAttribute(position,ib).y=B.y;
+      c.fromBufferAttribute(position,ic).y=C.y;
+      b.sub(a).cross(c.sub(a));
+      const rise=Math.hypot(b.x,b.z),limit=Math.abs(b.y)*grade;
+      if(!limit || rise<=limit) continue;
+      const mean=(A.y+B.y+C.y)/3,scale=.995*limit/rise;
+      for(const p of [A,B,C]) p.y=mean+(p.y-mean)*scale;
+      changed=true;
+    }
+    if(!changed) break;
+  }
+  shared.forEach((p,i)=>position.setY(i,p.y));
   let count=0;
   for(let i=0;i<indices.length;i+=3) {
     a.fromBufferAttribute(position,indices[i]);

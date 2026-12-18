@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
-import { crestWash, feeds, receives } from './falls';
+import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, Fall, River } from '../../core/contract';
@@ -462,7 +462,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   if(!geo.index!.count) return [];
   // Foam belongs to the wet pool surface. Never project a plane through the bank.
   const f=falls.find(drop=>receives(r,drop));
-  const pool=f ? new T.Vector4(f.foot.x,f.foot.z,f.dir.x,f.dir.z) : null;
+  const hit=f && capContact(r,false,f.halfWidth,0);
+  const pool=hit && f ? new T.Vector4(hit.x,hit.z,f.dir.x,f.dir.z) : null;
   const end=r.points.at(-1)!;
   const upper=falls.find(drop=>feeds(r,drop));
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
@@ -472,7 +473,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
     defines:{PLUNGE:!!f,CREST:!!upper},
     uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      pool:{value:pool}, span:{value:f?.halfWidth??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
+      pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
       cap:{value:new T.Vector3(end.x,end.y,r.widths.at(-1)!*.5)} },
     fog: true, lights: true, side: T.DoubleSide,
     vertexShader: `
