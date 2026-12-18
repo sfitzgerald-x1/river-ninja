@@ -57,6 +57,8 @@ const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
+/** Body checks per frame for all Ink Fire burst masks together: 5 radial steps of one 96-sector mask. */
+const burstChecksPerFrame = 5 * 2 * 96;
 type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
@@ -114,6 +116,8 @@ export class InkVfx implements VfxSystem {
   private burstCovers = Array.from({ length: 4 }, () => new BurstMask());
   private groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   private burstSlot = 0;
+  /** Body checks left this frame for every burst fill together (about 0.8 ms on A1). */
+  private burstBudget = 0;
   /** Live physics for line of sight (the game's), or one built once from the level; none on bare study pages. */
   private physics?: PhysicsWorld;
   private ownPhysics?: PhysicsWorld;
@@ -609,14 +613,18 @@ export class InkVfx implements VfxSystem {
     if (!(this.physics ?? this.levelPhysics())) { mask.open(at); return; }
     mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
   }
-  /** Judge radial samples of `mask` up to sample `upTo` (all rays), at least `budget` new ones this frame. */
-  private burstFill(mask: BurstMask, upTo: number, budget: number) {
+  /** Judge radial samples of `mask` up to sample `upTo` (all rays), at least `want` new ones, within the frame's
+   * shared budget (`burstBudget` body checks across every burst this frame: a catch-up frame never spikes). */
+  private burstFill(mask: BurstMask, upTo: number, want: number) {
     const physics = this.physics ?? this.levelPhysics();
     if (!physics || mask.next > mask.steps) return;
-    const last = Math.min(mask.steps, Math.max(upTo, mask.next + budget - 1));
+    const n2 = 2 * mask.sectors, afford = Math.floor(this.burstBudget / n2);
+    if (afford <= 0) return;
+    const last = Math.min(mask.steps, Math.max(upTo, mask.next + want - 1), mask.next + afford - 1);
+    this.burstBudget -= (last - mask.next + 1) * n2;
     const at = this.burstAt; at.x = mask.cx; at.y = mask.cy; at.z = mask.cz;
     this.losFrom.x = at.x; this.losFrom.y = at.y; this.losFrom.z = at.z;
-    const n2 = 2 * mask.sectors, half = mask.width / 2, dr = mask.dr;
+    const half = mask.width / 2, dr = mask.dr;
     for (let j = mask.next; j <= last; j++) {
       if (j === 0) {
         if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
@@ -632,7 +640,9 @@ export class InkVfx implements VfxSystem {
   }
   /** Would combat's burst at `at` hit a standard body standing at (x, z)? */
   private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
-    const g = physics.groundHeight(x, z, at.y + 1.5, this.groundOut).y;
+    // Stand the body where an actor would stand: on the highest support within the sphere's vertical reach (a 2.2 m
+    // stone platform's top, a terrace), never inside a solid.
+    const g = physics.groundHeight(x, z, at.y + 3.5, this.groundOut).y;
     const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
     if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) > 3.5) return false;
     const to = this.losTo;
@@ -1639,6 +1649,7 @@ export class InkVfx implements VfxSystem {
     }
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
+    this.burstBudget = burstChecksPerFrame;
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;

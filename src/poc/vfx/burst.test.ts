@@ -27,9 +27,10 @@ const level = (fn: (x: number, z: number) => number, solids: Solid[] = []) => ({
   backdrop: {}, terrain: terrainFromFn(-10, -10, 0.25, 81, 81, fn), solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] },
 } as unknown as Level);
 
-/** Combat's own verdict: would its 3.5 m burst at `at` hit a standard body (0.6 × 1.7 m) standing at (x, z)? */
-function combatHits(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
-  const g = physics.groundHeight(x, z, at.y + 1.5).y;
+/** Combat's own verdict: would its 3.5 m burst at `at` hit a standard body (0.6 × 1.7 m) standing at (x, z)?
+ * `feet` gives the body's real footing (e.g. a platform top); else it stands on the highest support in reach. */
+function combatHits(physics: PhysicsWorld, at: Vec3, x: number, z: number, feet?: (x: number, z: number) => number) {
+  const g = feet ? feet(x, z) : physics.groundHeight(x, z, at.y + 3.5).y;
   const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
   const body = { id: 90, faction: 'enemy', alive: () => true, bounds: () => box } as unknown as Actor;
   return targetsInSphere({ actors: [body], physics } as unknown as SimContext, at, 3.5, () => true).length === 1;
@@ -44,9 +45,10 @@ function emittedRings(lvl: Level, at: Vec3, times: number[]) {
   bus.emit('throw', { pos: { x: -9, y: 1, z: -9 }, ownerId: 1, projectileId: 7, vel: { x: 1, y: 0, z: 0 }, kind: 'fireBolt' });
   bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
   const frames: { r: number; arcs: [number, number][] }[] = [], m = new T.Matrix4(), params = ribbons.geometry.getAttribute('params');
-  let last = 0;
+  // Frames at 60 Hz, as in the game: the masks fill outward within a shared per-frame budget.
+  let now = 0;
   for (const time of times) {
-    vfx.update(time - last, [player], time); last = time;
+    while (now < time - 1e-9) { const dt = Math.min(1 / 60, time - now); now += dt; vfx.update(dt, [player], now); }
     const frame = { r: 0, arcs: [] as [number, number][] };
     for (let i = 0; i < ribbons.count; i++) {
       if (Math.abs(Math.abs(params.getW(i)) - 0.18) > 1e-4) continue;
@@ -63,17 +65,19 @@ function emittedRings(lvl: Level, at: Vec3, times: number[]) {
 /** Check one frame's ink ring against combat: every drawn angle hits across the ring's band; ≥ 95 % of the
  * angles where combat hits across the band (on all sub-rays of that angle) are drawn. Ring angle θ runs along
  * X·cosθ − Z·sinθ. */
-function judge(physics: PhysicsWorld, at: Vec3, r: number, arcs: [number, number][]) {
+function judge(physics: PhysicsWorld, at: Vec3, r: number, arcs: [number, number][], feet?: (x: number, z: number) => number) {
   const band = [r * (1 - 0.18), r * (1 + 0.18 * 1.44 * 0.038)];
   const drawn = (theta: number) => arcs.some(([s, a]) => ((((theta - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a + 1e-9);
-  const hitsAt = (theta: number) => band.every(rr => combatHits(physics, at, at.x + rr * Math.cos(theta), at.z - rr * Math.sin(theta)));
+  const hitsAt = (theta: number) => band.every(rr => combatHits(physics, at, at.x + rr * Math.cos(theta), at.z - rr * Math.sin(theta), feet));
   let lies = 0, clear = 0, shown = 0;
   for (let k = 0; k < 720; k++) {
     const theta = (k + 0.5) * Math.PI / 360;
     const hits = hitsAt(theta);
     if (drawn(theta) && !hits) lies++;
-    // "Clearly hittable": this angle and its neighbours a sector-edge away (3.75°) all hit.
-    if (hits && hitsAt(theta - 0.0654) && hitsAt(theta + 0.0654)) { clear++; if (drawn(theta)) shown++; }
+    // "Clearly hittable": this angle and its neighbours one sector away (3.75°) all hit, and still hit one cell
+    // (0.125 m) further out: the mask is judged on a 3.75° × 0.125 m lattice.
+    const clearly = (a: number) => hitsAt(a) && combatHits(physics, at, at.x + (band[1] + 0.125) * Math.cos(a), at.z - (band[1] + 0.125) * Math.sin(a), feet);
+    if (hits && clearly(theta) && clearly(theta - 0.0654) && clearly(theta + 0.0654)) { clear++; if (drawn(theta)) shown++; }
   }
   return { lies, clear, shown };
 }
@@ -109,6 +113,27 @@ describe('Ink Fire burst against combat’s targetsInSphere', () => {
       if (clear) { expect(shown / clear).toBeGreaterThanOrEqual(0.95); checked++; }
     }
     expect(checked).toBeGreaterThan(2);
+  });
+  it('a stone platform: ink on the ninja standing on its top, where combat hits him', () => {
+    // A 2.2 m stone platform from 2.4 m east (a solid, not terrain); the burst at 0.5 m on the ground beside it.
+    const platform = { id: 1, box: { min: { x: 2.4, y: 0, z: -2 }, max: { x: 5, y: 2.2, z: 2 } }, material: 'stone' } as Solid;
+    const onTop = (x: number, z: number) => (x >= 2.4 && x <= 5 && Math.abs(z) <= 2 ? 2.2 : 0); // the actor's real feet
+    const at = { x: 0, y: 0.5, z: 0 };
+    const { physics, frames } = emittedRings(level(() => 0, [platform]), at, [0.06, 0.08, 0.1, 0.12, 0.15, 0.2, 0.3, 0.4]);
+    expect(combatHits(physics, at, 2.8, 0, onTop)).toBe(true); // Sol's ninja on the platform, 2.8 m away
+    let platformShown = 0;
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      const { lies, clear, shown } = judge(physics, at, f.r, f.arcs, onTop);
+      expect(lies).toBe(0);
+      if (clear) expect(shown / clear).toBeGreaterThanOrEqual(0.95);
+      // When the ring's band passes 2.8 m, it is there out over the platform (−30° … +30°).
+      if (f.r * 0.82 <= 2.8 && f.r >= 2.8) for (let d = -30; d <= 30; d += 1) {
+        const theta = (((d * Math.PI / 180) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        if (f.arcs.some(([s, a]) => ((((theta - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a)) platformShown++;
+      }
+    }
+    expect(platformShown).toBeGreaterThan(50);
   });
   it('a ridge and a low wall: cut at the ridge, drawn over the low wall', () => {
     const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;

@@ -1984,6 +1984,33 @@ describe('player abilities', () => {
     expect(arcs.first.length).toBeGreaterThan(0); expect(Math.max(...arcs.first)).toBeLessThan(2 * Math.PI - 1e-3);
     expect(arcs.second.every(a => Math.abs(a - 2 * Math.PI) < 1e-6)).toBe(true);
   });
+  it('shares one per-frame budget across every burst’s fill: a catch-up frame never spikes, and nothing unjudged shows', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    for (const [id, x] of [[8, -4], [9, 4]] as const) {
+      bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: id, vel: up, kind: 'fireBolt' });
+      bus.emit('projectileImpact', { pos: { x, y: 0.3, z: 4 }, projectileId: id, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    }
+    const probe = vi.spyOn(physics, 'groundHeight');
+    vfx.update(0.1, [player], 0.1); // one 100 ms catch-up frame with three bursts wanting most of their masks
+    expect(probe.mock.calls.length).toBeLessThanOrEqual(5 * 2 * 96 + 1); // the shared budget (+ a centre check)
+    // Whatever is drawn lies inside judged cells only.
+    const judged = covers.slice(0, 3).map(c => (c as unknown as { next: number }).next - 1);
+    expect(Math.min(...judged)).toBeLessThan(28); // not all filled yet…
+    const m = new T.Matrix4();
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      const slot = Math.hypot(m.elements[12], m.elements[14]) < 1 ? 0 : m.elements[12] < 0 ? 1 : 2;
+      expect(new T.Vector3().setFromMatrixColumn(m, 0).length() * (1 + 0.18 * 1.44 * 0.038)).toBeLessThanOrEqual(judged[slot] * 0.125 + 1e-6);
+    }
+    // …and later frames keep judging, each within the same budget.
+    const judgedNow = () => covers.slice(0, 3).reduce((sum, c) => sum + Math.min(29, (c as unknown as { next: number }).next), 0);
+    for (let f = 1; f <= 6; f++) {
+      const before = judgedNow(); probe.mockClear(); vfx.update(1 / 60, [player], 0.1 + f / 60);
+      expect(probe.mock.calls.length).toBeLessThanOrEqual(5 * 2 * 96 + 3);
+      expect(judgedNow() - before).toBe(5); // the whole budget goes on judging while cells are still wanted
+    }
+  });
   it('draws the burst whole where there is no physics or level (study pages)', () => {
     const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
     expect(Math.min(...covers[0].bits)).toBe((1 << 28) - 1); // every cell open
