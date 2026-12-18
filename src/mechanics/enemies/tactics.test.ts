@@ -69,58 +69,107 @@ describe('S24 — a low climbable wall: the hop never snaps the body down', () =
   }
 });
 
+export interface TellRun {
+  id: number;
+  kind: string;
+  start: number;
+  end: number;
+}
+export interface Release {
+  id: number;
+  t: number;
+  kind: 'slash' | 'throw';
+  projectileId?: number;
+}
+export interface PlayerHit {
+  attackerId: number;
+  t: number;
+  kind: string;
+}
+/**
+ * S31 / S33 fairness check (pure, so a negative control can feed it synthetic data). Returns the violations.
+ * - every release consumes exactly ONE telegraph run of its own kind by the same ninja, which must END at the release
+ *   (|end − t| ≤ dt: the run closes on the frame the release replaces it) and last the real telegraph (± dt);
+ * - every slash hit on the player falls inside the strike interval of a paired slash release by its attacker;
+ * - every shuriken hit belongs to a paired throw release by its attacker whose projectile vanished on that step.
+ */
+export function fairnessViolations(runs: TellRun[], releases: Release[], hits: PlayerHit[], gone: Map<number, number>, dt: number): string[] {
+  const bad: string[] = [];
+  const used = new Set<TellRun>();
+  const paired: Release[] = [];
+  for (const r of [...releases].sort((a, b) => a.t - b.t)) {
+    const need = r.kind === 'slash' ? NINJA.slashTelegraph : NINJA.throwTelegraph;
+    const run = runs.find((x) => !used.has(x) && x.id === r.id && x.kind === r.kind && Math.abs(x.end - r.t) <= dt + 1e-6);
+    if (!run) {
+      bad.push(`${r.kind} release by ${r.id} at ${r.t.toFixed(3)} without its own telegraph ending there`);
+      continue;
+    }
+    used.add(run);
+    if (Math.abs(run.end - run.start - need) > dt + 1e-6) bad.push(`${r.kind} by ${r.id} at ${r.t.toFixed(3)}: tell ${(run.end - run.start).toFixed(3)} s ≠ ${need}`);
+    else paired.push(r);
+  }
+  for (const h of hits) {
+    if (h.kind === 'enemySlash') {
+      const ok = paired.some((r) => r.kind === 'slash' && r.id === h.attackerId && h.t >= r.t - 1e-9 && h.t <= r.t + NINJA.slashActive + dt + 1e-6);
+      if (!ok) bad.push(`slash hit by ${h.attackerId} at ${h.t.toFixed(3)} outside a paired strike`);
+    } else if (h.kind === 'enemyShuriken') {
+      const ok = paired.some((r) => r.kind === 'throw' && r.id === h.attackerId && r.projectileId !== undefined && gone.has(r.projectileId) && Math.abs(gone.get(r.projectileId)! - h.t) <= dt + 1e-6);
+      if (!ok) bad.push(`shuriken hit by ${h.attackerId} at ${h.t.toFixed(3)} not from a paired throw`);
+    }
+  }
+  return bad;
+}
+
 describe('fairness', () => {
-  /**
-   * S31: every telegraph run is paired with ITS OWN release (the ninja's next swipe for 'slash', its next throw for
-   * 'throw'); runs interrupted before a release are discarded; the paired run must last exactly the real telegraph
-   * (± one frame). Every hit on the player must come from an attacker whose latest release before the hit was paired.
-   */
   for (const size of [4, 6]) {
-    it(`${size}-squad: each release follows its own telegraph of the real duration (CharacterView.telegraph); slashes of different ninjas never land within ${TACTICS.slashSpacing} s; ≥ 2 attackers completed attacks`, () => {
+    it(`${size}-squad: each release consumes its own telegraph of the real duration (CharacterView.telegraph); hits tie to their strike / projectile; slashes of different ninjas never land within ${TACTICS.slashSpacing} s; ≥ 2 attackers completed attacks`, () => {
       const w = setup(squadOf(size), at(0, 0, 0), flatLevel());
       alertAll(w);
-      const runs = new Map<number, { kind: string; start: number; end: number }[]>();
+      const runs: TellRun[] = [];
       const open = new Map<number, { kind: string; start: number } | null>();
+      const live = new Set<number>();
+      const gone = new Map<number, number>();
+      const stepStart = () => w.sim.time - 1 / 60; // events of the step just run carry the step's start time
       w.run(20, emptyInput(), () => {
         for (const n of w.ninjas) {
           const k = n.view().telegraph;
           const cur = open.get(n.id) ?? null;
           if (cur && cur.kind !== k) {
-            const arr = runs.get(n.id) ?? [];
-            arr.push({ ...cur, end: w.sim.time });
-            runs.set(n.id, arr);
+            runs.push({ id: n.id, ...cur, end: stepStart() });
             open.set(n.id, null);
           }
-          if (k && !(open.get(n.id) ?? null)) open.set(n.id, { kind: k, start: w.sim.time });
+          if (k && !(open.get(n.id) ?? null)) open.set(n.id, { kind: k, start: stepStart() });
         }
+        const now = new Set(w.sim.projectiles.map((p) => p.id));
+        for (const id of live) if (!now.has(id)) gone.set(id, stepStart());
+        live.clear();
+        for (const id of now) live.add(id);
       });
       const dt = 1 / 60;
-      const paired = new Map<number, number[]>(); // attacker → release times that were paired with a full telegraph
-      const releases = [
-        ...w.events('swipe', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'slash' })),
-        ...w.events('throw', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'throw' })),
+      const releases: Release[] = [
+        ...w.events('swipe', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'slash' as const })),
+        ...w.events('throw', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'throw' as const, projectileId: e.p.projectileId as number })),
       ];
-      for (const r of releases) {
-        const need = r.kind === 'slash' ? NINJA.slashTelegraph : NINJA.throwTelegraph; // the shuriken leaves as the tell ends
-        const own = (runs.get(r.id) ?? []).filter((x) => x.kind === r.kind && x.start < r.t + 1e-9);
-        const last = own[own.length - 1];
-        expect(last, `${r.kind} release by ${r.id} at ${r.t.toFixed(3)} has a telegraph`).toBeDefined();
-        // the tell's whole run, from its first frame to the frame the release replaces it
-        const span = last.end - last.start;
-        expect(Math.abs(span - need), `${r.kind} by ${r.id} at ${r.t.toFixed(3)}: tell ${span.toFixed(3)} s`).toBeLessThanOrEqual(dt + 1e-6);
-        const arr = paired.get(r.id) ?? [];
-        arr.push(r.t);
-        paired.set(r.id, arr);
-      }
-      const hits = w.events('hit', (p) => p.targetId === w.player.id && w.ninjas.some((n) => n.id === p.attackerId));
-      for (const h of hits) expect((paired.get(h.p.attackerId as number) ?? []).some((t) => t <= h.time + 1e-9 && t >= h.time - 3), `hit at ${h.time.toFixed(2)}`).toBe(true);
-      const completed = [...paired.keys()];
-      expect(completed.length).toBeGreaterThanOrEqual(2);
+      const hits: PlayerHit[] = w.events('hit', (p) => p.targetId === w.player.id && w.ninjas.some((n) => n.id === p.attackerId)).map((e) => ({ attackerId: e.p.attackerId as number, t: e.time, kind: e.p.kind as string }));
+      expect(fairnessViolations(runs, releases, hits, gone, dt)).toEqual([]);
+      expect(new Set(releases.map((r) => r.id)).size).toBeGreaterThanOrEqual(2);
+      expect(hits.length).toBeGreaterThan(0);
       const slashes = w.events('swipe', (p) => w.ninjas.some((n) => n.id === p.ownerId));
       for (let i = 1; i < slashes.length; i++)
         if (slashes[i].p.ownerId !== slashes[i - 1].p.ownerId) expect(slashes[i].time - slashes[i - 1].time).toBeGreaterThanOrEqual(TACTICS.slashSpacing - 1e-6);
     });
   }
+  it('negative control: a duplicate release 0.1 s after the first with no new tell is rejected', () => {
+    const dt = 1 / 60;
+    const runs: TellRun[] = [{ id: 1, kind: 'slash', start: 1, end: 1 + NINJA.slashTelegraph }];
+    const ok: Release[] = [{ id: 1, kind: 'slash', t: 1 + NINJA.slashTelegraph }];
+    expect(fairnessViolations(runs, ok, [], new Map(), dt)).toEqual([]);
+    const dup: Release[] = [...ok, { id: 1, kind: 'slash', t: 1 + NINJA.slashTelegraph + 0.1 }];
+    expect(fairnessViolations(runs, dup, [], new Map(), dt).length).toBe(1);
+    // a hit outside the paired strike interval, and a shuriken hit with no vanished projectile, are rejected too
+    expect(fairnessViolations(runs, ok, [{ attackerId: 1, t: 1 + NINJA.slashTelegraph + 0.5, kind: 'enemySlash' }], new Map(), dt).length).toBe(1);
+    expect(fairnessViolations([], [], [{ attackerId: 1, t: 2, kind: 'enemyShuriken' }], new Map(), dt).length).toBe(1);
+  });
 });
 
 describe('EXPOSURE — ringers wait outside the player’s reach, angularly separated', () => {
@@ -147,11 +196,13 @@ describe('EXPOSURE — ringers wait outside the player’s reach, angularly sepa
 
 describe('PINCER — the second melee attacker strikes from the opposite side, on the player’s commitment', () => {
   it('every wind-up of the non-lead attacker starts ≥ pincerMinDeg away from the lead (around the player)', () => {
-    const w = setup(squadOf(4), at(0, 0, 0), flatLevel());
+    let checked = 0;
+    // several formations (4- and 6-squads, radius 3…5 m): token rotation timing differs, so non-lead wind-ups occur
+    for (const [size, r] of [[4, 3], [4, 3.5], [4, 4], [4, 4.5], [4, 5], [6, 3.5], [6, 4.5]] as const) {
+    const w = setup(squadOf(size, r), at(0, 0, 0), flatLevel());
     alertAll(w);
     const sq = squadFor(w.sim.physics, 10);
     const prev = new Map<number, string>();
-    let checked = 0;
     w.run(15, emptyInput(), () => {
       w.player.health.invuln = 5;
       for (const n of w.ninjas) {
@@ -168,6 +219,7 @@ describe('PINCER — the second melee attacker strikes from the opposite side, o
         prev.set(n.id, a);
       }
     });
+    }
     expect(checked).toBeGreaterThanOrEqual(1);
   });
   it('a placed pincer attacker that sees the player swing starts its telegraph at once (real player)', () => {

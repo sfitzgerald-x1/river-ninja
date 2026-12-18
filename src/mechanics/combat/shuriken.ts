@@ -43,7 +43,10 @@ export interface Cuttable extends ProjectileLike {
   flightPreview(ctx: SimContext): { from: Vec3; d: Vec3; tMax: number } | null;
 }
 
-export const isCuttable = (p: ProjectileLike): p is Cuttable => typeof (p as Partial<Cuttable>).cut === 'function';
+export const isCuttable = (p: ProjectileLike): p is Cuttable => {
+  const c = p as Partial<Cuttable>;
+  return typeof c.cut === 'function' && typeof c.flightPreview === 'function' && typeof c.radius === 'number' && Number.isFinite(c.radius) && c.radius > 0;
+};
 
 export class Shuriken implements Cuttable {
   readonly id: number;
@@ -96,8 +99,15 @@ export class Shuriken implements Cuttable {
   flightStep(stepDt: number): { dt: number; vel: Vec3; d: Vec3 } | null {
     const dt = Math.min(stepDt, Math.max(0, this.life - this.age));
     if (dt <= LIFE_EPS) return null;
-    const vel = { x: this.vel.x, y: this.age + dt > this.flatTime ? this.vel.y - this.gravity * dt : this.vel.y, z: this.vel.z };
-    return { dt, vel, d: { x: vel.x * dt, y: vel.y * dt, z: vel.z * dt } };
+    // gravity only over the part of the step past flatTime (onset inside a step: hit-stop / fractional dt); semi-implicit
+    // over that falling part. Sub-nanosecond splits snap to a whole step (a 60 Hz trajectory is bit-identical to before)
+    let fallingDt = Math.min(dt, Math.max(0, this.age + dt - this.flatTime));
+    if (fallingDt < LIFE_EPS) fallingDt = 0;
+    else if (dt - fallingDt < LIFE_EPS) fallingDt = dt;
+    const vy = this.vel.y - this.gravity * fallingDt;
+    const vel = { x: this.vel.x, y: vy, z: this.vel.z };
+    const dy = fallingDt === dt ? vy * dt : this.vel.y * (dt - fallingDt) + vy * fallingDt;
+    return { dt, vel, d: { x: vel.x * dt, y: dy, z: vel.z * dt } };
   }
 
   flightPreview(ctx: SimContext): { from: Vec3; d: Vec3; tMax: number } | null {
@@ -113,7 +123,7 @@ export class Shuriken implements Cuttable {
   }
 
   update(ctx: SimContext): void {
-    if (!this.live) return;
+    if (!this.live || ctx.dt <= 0) return; // a zero-length step (full pause) changes nothing — it must not read as expiry
     if (this.stuck) {
       this.stuckLeft -= ctx.dt;
       if (this.stuckLeft <= 0) this.live = false;

@@ -39,6 +39,7 @@ scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
+  'G climb · B archer · P phantom',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
 stage.onResize((w, h, dpr) => {
@@ -113,13 +114,16 @@ let running = false,
   time = 0,
   start = 0,
   jump = -1;
+let study = '';
 function change(i: number) {
+  study = '';
   select.selectedIndex = (i + states.length) % states.length;
   running = false;
   start = time;
   runButton.textContent = 'Run　R';
 }
 function run() {
+  study = '';
   running = !running;
   jump = -1;
   start = time;
@@ -144,6 +148,15 @@ document.querySelector('#prev')!.addEventListener('click', () => change(select.s
 window.addEventListener('keydown', (e) => {
   if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
   switch (e.code) {
+    case 'KeyG':
+    case 'KeyB':
+    case 'KeyP':
+      change(states.indexOf(e.code === 'KeyG' ? 'climb' : 'idle'));
+      study = e.code === 'KeyG' ? 'climb' : e.code === 'KeyB' ? 'archer' : 'phantom';
+      focus = study === 'climb' ? 0 : 1;
+      zoom = 1;
+      orbit = study === 'climb' ? -0.42 : 0;
+      break;
     case 'KeyV':
       composite = !composite;
       break;
@@ -177,6 +190,7 @@ window.addEventListener('keydown', (e) => {
     case 'Digit1':
     case 'Digit2':
     case 'Digit3': {
+      study = '';
       const n = Number(e.code.slice(-1)) - 1;
       focus = focus === n ? -1 : n;
       orbit = 0;
@@ -224,11 +238,17 @@ function view(kind: CharacterKind, i: number): CharacterView {
     ].includes(anim)
   )
     anim = 'idle';
-  const theta = t * 1.42 * (flip ? -1 : 1),
+  const sprintSpeed = kind === 'ninja' ? 7.5 : 12.5;
+  const theta = t * (sprintSpeed / 7) * (flip ? -1 : 1),
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
   const yaw =
-    (running ? theta + Math.PI / 2 : atContact ? (b ? -Math.PI / 2 : Math.PI / 2) : [0.609, -0.39, -0.221][i]) + flip;
+    study === 'archer'
+      ? 1.21 + flip
+      : study === 'phantom'
+        ? 0.8 + flip
+        : (running ? theta + Math.PI / 2 : atContact ? (b ? -Math.PI / 2 : Math.PI / 2) : [0.609, -0.39, -0.221][i]) +
+          flip;
   const f = forwardFromYaw(yaw),
     r = rightFromYaw(yaw);
   const speed =
@@ -237,9 +257,11 @@ function view(kind: CharacterKind, i: number): CharacterView {
       : anim === 'sneak'
         ? 1.35
         : anim === 'run'
-          ? 5
+          ? kind === 'ninja'
+            ? 7.5
+            : 8.5
           : running || ['waterSkim', 'wallRun', 'sprint'].includes(anim)
-            ? 10
+            ? sprintSpeed
             : 0;
   const pos = running
     ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
@@ -254,7 +276,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
         : null;
   const tells = b ? (['sweep', 'slam', 'thrust', 'slash'] as const) : (['slash', 'throw'] as const);
   if (anim === 'airSwipe') pos.y = 0.43 + 0.15 * Math.sin(Math.min(at / 1.02, 1) * Math.PI);
-  return {
+  const v: CharacterView = {
     id: i + 1,
     kind,
     pos,
@@ -281,6 +303,32 @@ function view(kind: CharacterKind, i: number): CharacterView {
     aim: f,
     targetId: null,
   };
+  if (anim === 'climb') {
+    const u = t % 4;
+    const rise = Math.min(1.5, u) - clamp(u - 2, 0, 1.5);
+    const direction = u < 1.5 ? 1 : u >= 2 && u < 3.5 ? -1 : 0;
+    v.pos.y = rise * 1.42;
+    v.vel.y = direction * 1.42;
+    v.climbDir = { x: 0, y: direction };
+  }
+  if (study === 'archer') {
+    const u = t % 2;
+    const aim = [0, 0.38, -0.36][Math.floor(t / 2) % 3];
+    v.ninjaClass = 'archer';
+    v.comboIndex = 0;
+    v.anim = u < 1.15 ? 'bowDraw' : u < 1.54 ? 'bowRelease' : 'recover';
+    v.animTime = u < 1.15 ? u : u < 1.54 ? u - 1.15 : u - 1.54;
+    v.animProgress = v.animTime / (u < 1.15 ? 1.15 : u < 1.54 ? 0.39 : 0.46);
+    v.aim = { x: f.x * Math.cos(aim), y: Math.sin(aim), z: f.z * Math.cos(aim) };
+  } else if (study === 'phantom') {
+    const u = t % 3;
+    v.ninjaClass = 'phantom';
+    v.presence = 1 - clamp((u - 0.42) / 0.64, 0, 1) + clamp((u - 1.27) / 0.64, 0, 1);
+    v.anim = u < 1.27 ? 'idle' : u < 2.17 ? 'portal' : u < 2.48 ? 'leapStrike' : 'recover';
+    v.animTime = u < 1.27 ? u : u < 2.17 ? u - 1.27 : u < 2.48 ? u - 2.17 : u - 2.48;
+    v.animProgress = v.animTime / (u < 1.27 ? 1.27 : u < 2.17 ? 0.9 : u < 2.48 ? 0.31 : 0.52);
+  }
+  return v;
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
 const names = ['River Ninja', 'Red Ninja', 'Shogun'];
@@ -303,29 +351,30 @@ function frame(now: number) {
   wall.visible = !!contact;
   if (contact) {
     wall.position.copy(selected.pos).addScaledVector(contact, -BODY_SIZE[selected.kind].radius);
-    wall.position.y += 0.83;
+    wall.position.y = selected?.anim === 'climb' ? 1.94 : 0.83;
     wall.rotation.y = yawOf(contact);
   }
   for (const s of shade) s.visible = false;
   for (const v of views) {
     const s = shade[v.id - 1];
-    s.visible = !contact;
+    s.visible = !contact && (v.presence ?? 1) === 1;
     s.position.set(v.pos.x, 0, v.pos.z);
   }
   cast.sync(views, dt, time);
   const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
-    .filter((v) => v.anim === 'throw' && v.animProgress >= release(v))
+    .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
-      const f = forwardFromYaw(v.yaw),
-        d = 0.74 + (v.animProgress - release(v)) * 4;
+      const archer = v.anim === 'bowRelease';
+      const f = archer ? v.aim! : forwardFromYaw(v.yaw),
+        d = archer ? 0.91 + v.animTime * 12 : 0.74 + (v.animProgress - release(v)) * 4;
       return {
         id: v.id,
-        kind: 'shuriken' as const,
+        kind: archer ? ('arrow' as const) : ('shuriken' as const),
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
-        pos: { x: v.pos.x + d * f.x, y: 1, z: v.pos.z + d * f.z },
+        pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
         vel: f,
-        spin: time * 23,
+        spin: archer ? 0 : time * 23,
         stuck: v.animProgress === 1,
       };
     });
@@ -333,7 +382,11 @@ function frame(now: number) {
   const b = selected?.kind === 'shogun';
   target.set(
     selected?.pos.x ?? 0,
-    running ? 1.08 + views[0].pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
+    running
+      ? 1.08 + views[0].pos.y * 0.52
+      : selected
+        ? (b ? 1.32 : 0.796) + (selected.anim === 'climb' ? selected.pos.y : 0)
+        : 1.241,
     selected?.pos.z ?? 0,
   );
   camera.fov = 33;
@@ -377,16 +430,24 @@ function frame(now: number) {
       return;
     c.fillStyle = '#201e21';
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
-    c.fillText(names[indices[i]], x, y);
+    c.fillText(v.ninjaClass ? display(v.ninjaClass) : names[indices[i]], x, y);
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
     const action =
-      v.anim === 'swipe'
-        ? `Sword · ${v.comboIndex + 1} / 3`
-        : v.anim === 'alerted' && b
-          ? 'Phase roar'
-          : display(v.anim);
+      (v.presence ?? 1) < 1
+        ? v.anim === 'idle'
+          ? 'Vanish'
+          : 'Appear'
+        : v.ninjaClass === 'archer' && v.anim === 'bowDraw'
+          ? v.animProgress < 0.48
+            ? 'Draw'
+            : 'Aim'
+          : v.anim === 'swipe'
+            ? `Sword · ${v.comboIndex + 1} / 3`
+            : v.anim === 'alerted' && b
+              ? 'Phase roar'
+              : display(v.anim);
     c.fillText(action.toUpperCase(), x, y + 24);
     c.letterSpacing = '0px';
   });
