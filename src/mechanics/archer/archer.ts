@@ -852,28 +852,6 @@ export class ArcherActor implements EnemyActor {
       this.supportY = this.pos.y;
       this.phys = ctx.physics;
     }
-    if (!this.dead && !this.unlisten) {
-      this.unlisten = [
-        // the run resumes (a shrine, a reload): stand down — aggro dropped, its arrow cut, back to its post and scan
-        ctx.events.on('playerRespawn', () => {
-          this.respawned = true;
-          this.standDownForResume(this.lastCtx ?? ctx);
-        }),
-        ctx.events.on('playerDied', () => this.standDownForResume(this.lastCtx ?? ctx)),
-        ctx.events.on('throw', (e) => {
-          if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
-        }),
-        ctx.events.on('projectileImpact', (e) => {
-          if (e.projectileId === this.arrowId) {
-            this.unland('arrow'); // its arrow resolved
-            this.book?.cancel(this.id);
-            this.arrowProj = null;
-          }
-          if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
-          if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
-        }),
-      ];
-    }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
@@ -1890,25 +1868,50 @@ export class ArcherActor implements EnemyActor {
       this.admission = 'inert';
       return false;
     }
+    // ARCH-RETIRE.2: the owner of the id is the EARLIEST eligible same-id archer in the CURRENT ctx.actors (not dead, not
+    // retired, not inert — still-untouched ones included), resolved BEFORE any registry entry, listener or effect
+    const owner = ctx.actors.find((a): a is ArcherActor => a instanceof ArcherActor && a.id === this.id && !a.dead && !a.retired && a.admission !== 'inert');
+    if (owner && owner !== this) {
+      this.rejectAsDuplicate(ctx);
+      return false;
+    }
     let reg = LIVE_ARCHERS.get(ctx.physics);
     if (!reg) LIVE_ARCHERS.set(ctx.physics, (reg = new Map()));
     const prev = reg.get(this.id);
     if (prev && prev !== this) {
-      const live = ctx.actors.includes(prev) && !prev.dead && !prev.retired && prev.admission !== 'inert';
-      if (live) {
-        const mine = ctx.actors.indexOf(this);
-        const theirs = ctx.actors.indexOf(prev);
-        if (mine >= 0 && mine < theirs) {
-          prev.rejectAsDuplicate(ctx); // this one is earlier in the sim's order: it is the original
-        } else {
-          this.rejectAsDuplicate(ctx);
-          return false;
-        }
-      } else if (!prev.retired) prev.retire(ctx);
+      // a registered same-id archer still live in the sim comes LATER in its order (this one is the owner): a duplicate;
+      // one no longer in the sim (removed without retire()) is retired now, while it still owns its claims
+      if (ctx.actors.includes(prev) && !prev.dead && !prev.retired && prev.admission !== 'inert') prev.rejectAsDuplicate(ctx);
+      else if (!prev.retired) prev.retire(ctx);
     }
     reg.set(this.id, this);
     this.admission = 'admitted';
+    if (!this.dead) this.listen(ctx); // ARCH-RETIRE.2: installed at admission, whichever entry point admitted it
     return true;
+  }
+  /** Its listeners (the stand-down on his death / the resume, his shuriken throws, projectile impacts): once, at admission. */
+  private listen(ctx: SimContext): void {
+    if (this.unlisten) return;
+    this.unlisten = [
+      // the run resumes (a shrine, a reload): stand down — aggro dropped, its arrow cut, back to its post and scan
+      ctx.events.on('playerRespawn', () => {
+        this.respawned = true;
+        this.standDownForResume(this.lastCtx ?? ctx);
+      }),
+      ctx.events.on('playerDied', () => this.standDownForResume(this.lastCtx ?? ctx)),
+      ctx.events.on('throw', (e) => {
+        if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+      }),
+      ctx.events.on('projectileImpact', (e) => {
+        if (e.projectileId === this.arrowId) {
+          this.unland('arrow'); // its arrow resolved
+          this.book?.cancel(this.id);
+          this.arrowProj = null;
+        }
+        if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
+        if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
+      }),
+    ];
   }
   private rejectAsDuplicate(ctx: SimContext): void {
     const first = this.admission !== 'inert';
