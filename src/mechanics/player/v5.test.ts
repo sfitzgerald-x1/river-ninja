@@ -114,8 +114,14 @@ describe('3: a grounded wader on a steep bank keeps the plain body-box hazard te
     const r = rig({ x: 7, y: 0.4, z: 35 }, { level: steep });
     const yaw = Math.atan2(0 - 7, 45 - 35);
     const atDamage: { mode: MotorMode; grounded: boolean }[] = [];
-    // the hazard test runs after the motor step and emits before the return: capture the state it judged
-    r.sim.events.on('playerDamaged', () => atDamage.push({ mode: r.p.motor.mode, grounded: r.p.motor.grounded }));
+    // the hazard test runs after the motor step, before the return resets the pose: capture the state it judged
+    // (v5.0: a water return emits nothing — the motor's reset is where it happens)
+    const body = r.p.body as unknown as { reset: (...a: unknown[]) => void };
+    const reset0 = body.reset.bind(body);
+    body.reset = (...a: unknown[]) => {
+      atDamage.push({ mode: r.p.motor.mode, grounded: r.p.motor.grounded });
+      reset0(...a);
+    };
     let groundedOnSteep = 0;
     for (let i = 0; i < 600 && atDamage.length === 0; i++) {
       r.step({ move: { x: 0, y: 0.35 }, yaw });
@@ -123,6 +129,7 @@ describe('3: a grounded wader on a steep bank keeps the plain body-box hazard te
     }
     expect(groundedOnSteep, 'never grounded on the unwalkable bank').toBe(0);
     expect(atDamage.length, 'sliding into the zoned deep river is the normal hazard result').toBeGreaterThan(0);
+    expect(r.events('playerDamaged')).toHaveLength(0);
     for (const d of atDamage) expect(d.mode === 'swim' || !d.grounded, JSON.stringify(d)).toBe(true);
   });
   it('standing GROUNDED with wet feet on a shelf edge over a deep centre sample (centre normal walkable) is never charged', () => {
