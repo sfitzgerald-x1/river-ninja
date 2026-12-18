@@ -173,6 +173,44 @@ it('keeps loose stones below 14 cm on valley hillsides, including the reported 2
   g.dispose();
 });
 
+it('buries the outer shard at the gorge vault on the original valley grade',()=>{
+  const level=buildRiverValley(), field=new Heightfield(level.terrain);
+  const rock=level.solids.find(s=>s.tag==='rock' && s.box.min.x===-21 && Math.abs(s.box.min.z-169.6)<.01)!;
+  const f=new Forms(); f.scree(rock,field);
+  const g=f.geometry(), p=g.attributes.position;
+  let worst=-Infinity, checked=0;
+  for(const x of [rock.box.min.x,rock.box.max.x]) for(const z of [rock.box.min.z,rock.box.max.z]) {
+    const y=field.height(x,z);
+    if(y>rock.box.max.y-.2 || y<rock.box.min.y-.12) continue;
+    const base=(checked++*4+3)*34;
+    const offsets=Array.from({length:34},(_,j)=>p.getY(base+j)-field.height(p.getX(base+j),p.getZ(base+j)));
+    worst=Math.max(worst,Math.min(...offsets));
+  }
+  expect(checked).toBeGreaterThan(0);
+  expect(worst).toBeLessThan(-.118);
+  g.dispose();
+});
+
+it.each(['rock','outcrop'])('embeds each %s corner shard on its own downhill footprint',tag=>{
+  const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.48*x-.27*z+.05*x*z));
+  const f=new Forms();
+  f.scree({id:160,box:box3(-1,-2,-1,1,2,1),material:'rock',tag},field);
+  const g=f.geometry(), p=g.attributes.position;
+  // Four fans of four loose, 34-vertex shale pieces precede the side chips.
+  // Check each piece independently: a buried neighbour can mask a floater.
+  expect(p.count).toBeGreaterThanOrEqual(16*34);
+  for(let j=0;j<16;j++) {
+    const offsets=Array.from({length:34},(_,k)=>{
+      const i=j*34+k;
+      return p.getY(i)-field.height(p.getX(i),p.getZ(i));
+    });
+    expect(Math.min(...offsets),`shard ${j}`).toBeLessThan(-.05);
+    expect(Math.max(...offsets)).toBeGreaterThan(.035);
+    expect(Math.max(...offsets)).toBeLessThanOrEqual(.13501);
+  }
+  g.dispose();
+});
+
 it('embeds each piece of scree in sloped terrain', () => {
   const terrain = new Heightfield(terrainFromFn(-8,-8,1,20,20,(x,z) => x*.34-z*.12));
   const f = new Forms();
