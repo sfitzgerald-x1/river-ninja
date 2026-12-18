@@ -13,7 +13,7 @@ vi.mock('../world/pigment', async importOriginal => ({
   ...await importOriginal<typeof import('../world/pigment')>(), inkField: () => new T.Texture(),
 }));
 
-// Runs once World Art's renderer publishes `weatherCover` (rn/world-art-weather-cover); skipped before that.
+// Runs once World Art's renderer publishes `weatherCover` (rn/world-art-weather-cover, 92b026e); skipped before that.
 // The real A4 great hall on the built ascent, with World Art's renderer-produced cover (its drawn roofs and eaves) and
 // the live physics, wired exactly as the game does: setLevel, setPhysics, setWeatherCover.
 it.skipIf(!('weatherCover' in InkWorldRenderer.prototype))('keeps snow from under the real A4 hall’s drawn roofs and eaves, and nowhere else', () => {
@@ -38,20 +38,19 @@ it.skipIf(!('weatherCover' in InkWorldRenderer.prototype))('keeps snow from unde
     time += 2; vfx.update(1 / 60, [], time);
     return mask.covered(x, y, z);
   };
+  // Expected values against World Art's 92b026e cover (approved), at fixed points.
   // Just outside the south doors, under the eave (past the collision roof), at head height and up near the eave.
   expect(at(0, 74.5, 243.5)).toBe(1);
   expect(at(0, 81, 243.5)).toBe(1);
+  // The raised gable's edge: the four nearest columns blend (half under the eave, half not), so flakes thin out here.
+  expect(at(0, 81.2, 242.6)).toBeCloseTo(0.7, 5);
   // The open court in front of the hall: open sky.
   for (const z of [238, 240, 241.9]) expect(at(0, 74.5, z), `court z ${z}`).toBe(0);
-  // In front of the pagoda: the mask agrees with the published cover (as World Art tightens the eave boxes, this
-  // follows them; with 0c66a75 the lowest eave's box still reaches 3.6 cm past this point, z ≥ 281.204, lip 71.34)...
-  const published = (x: number, y: number, z: number) =>
-    cover.some(b => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z && y <= b.max.y);
-  expect(Math.round(at(-5, 71, 281.24))).toBe(published(-5, 71, 281.24) ? 1 : 0);
-  // ...and a column in front of whichever eave lip is there is open sky.
-  const lip = Math.min(...cover.filter(b => -5 >= b.min.x && -5 <= b.max.x && b.min.z > 270 && b.min.z < 290).map(b => b.min.z));
-  expect(at(-5, 71, Math.min(lip, 281.24) - 0.6)).toBe(0);
-  // Genuinely above every roof of the hall (its upper roof reaches y 98.7 in 0c66a75, so 95 is still inside it): open.
+  // The pagoda forecourt: open in front of its lowest eave, covered under it.
+  expect(at(-5, 71, 281.24)).toBe(0);
+  expect(at(-5, 71, 280.64)).toBe(0);
+  expect(at(-5, 71, 282.25)).toBe(1);
+  // Genuinely above every roof of the hall (its upper roof box reaches past y 95): open.
   const ridge = Math.max(...cover.filter(b => b.min.x <= 0 && b.max.x >= 0 && b.min.z <= 255 && b.max.z >= 255).map(b => b.max.y));
   expect(ridge).toBeGreaterThan(89);
   expect(at(0, ridge + 1, 255)).toBe(0);
