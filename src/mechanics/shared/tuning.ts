@@ -384,7 +384,7 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 24, // three shurikens, or two swipes and a touch
+  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
   visionRangeAlert: 34,
   visionDownDeg: 70, // perches look down
@@ -399,7 +399,14 @@ export const ARCHER = {
   // --- the shot ('shoot' telegraph → arrow) ---
   drawTelegraph: 0.9, // notch + aim, visible the whole time; enemyTelegraph carries this duration
   aimLock: 0.25, // the aim is frozen this long before release: a sidestep, sprint-carve or dodge inside it avoids the arrow
-  lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed
+  lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed [REFERENCE ONLY since archer v1: the literal rule hit 0 % of moving targets; the archer uses leadSpeedCap / leadJitter]
+  leadSpeedCap: 9, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk is hit, a run is grazed, a sprint outruns the aim); a climber's vertical speed is led too
+  leadJitter: 0.15, // ± fraction of the lead distance per shot (seeded)
+  // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
+  watchRange: 32, // m: it sees a player on a watched route this far while unaware
+  watchRadius: 6, // m (horizontal) around a watch point that counts as "on the route"
+  watchDwell: 2.5, // s facing each watch point…
+  postDwell: 3, // …and facing its post yaw in between
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,

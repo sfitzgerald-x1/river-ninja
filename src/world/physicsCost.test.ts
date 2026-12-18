@@ -1,11 +1,16 @@
-// Physics cost probe: a body sprinting through the densest stand of tree trunks, 10,000 moveAndCollide steps.
-import { expect, it } from 'vitest';
+// Physics cost probe: a body sprinting through the densest stand of tree trunks — 1,500 moveAndCollide steps always,
+// 10,000 (best of three, ms per 1,000 steps) with RN_BENCH=1. Structural checks (contacts, finite pose) always.
+import { expect, it, vi } from 'vitest';
 import { BENCH } from './bench';
 import { FIXED_DT } from '../core/contract';
 import { PhysicsWorld, type Body } from '../core/physics';
 import { buildRiverValley } from './riverValley';
 
-it('physics cost: 10,000 moveAndCollide steps through the densest forest (ms per 1,000 steps)', () => {
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
+
+it('physics cost: moveAndCollide steps through the densest forest (1,500; 10,000 with RN_BENCH=1) — contacts happen, the pose stays finite', { timeout: 60_000 }, () => {
+  const STEPS = BENCH ? 10000 : 1500;
   const level = buildRiverValley(1);
   const phys = new PhysicsWorld(level);
   const trunks = level.solids.filter((s) => s.tag === 'trunk');
@@ -24,7 +29,7 @@ it('physics cost: 10,000 moveAndCollide steps through the densest forest (ms per
     body.pos.y = phys.groundHeight(body.pos.x, body.pos.z).y;
     let grounded = true;
     const t0 = performance.now();
-    for (let k = 0; k < 10000; k++) {
+    for (let k = 0; k < STEPS; k++) {
       body.vel.y = grounded ? 0 : body.vel.y - 32 * FIXED_DT;
       const c = phys.moveAndCollide(body, FIXED_DT, { wasGrounded: grounded, stepHeight: 0.4, snapDown: 0.3 });
       grounded = c.grounded;
@@ -36,12 +41,14 @@ it('physics cost: 10,000 moveAndCollide steps through the densest forest (ms per
         body.vel.z = body.pos.z > best.z + 20 ? -1.3 - (lane % 3) * 0.4 : 1.3 + (lane % 3) * 0.4;
       }
     }
-    return { ms: performance.now() - t0, contacts };
+    return { ms: performance.now() - t0, contacts, finite: [body.pos.x, body.pos.y, body.pos.z].every(Number.isFinite) };
   };
-  run(); // warm
-  const runs = [run(), run(), run()].sort((a, b) => a.ms - b.ms);
-  const r = runs[1];
-  console.log(`physics cost: ${trunks.length} trunks, ${level.solids.length} solids; densest 40 × 40 m window at (${best.x}, ${best.z}) holds ${best.n} trunks; ${(r.ms / 10).toFixed(2)} ms per 1,000 steps median (best ${(runs[0].ms / 10).toFixed(2)}; ${r.contacts} wall contacts in 10,000 steps)`);
+  if (BENCH) run(); // warm
+  const runs = (BENCH ? [run(), run(), run()] : [run()]).sort((a, b) => a.ms - b.ms);
+  const r = runs[Math.floor(runs.length / 2)];
+  console.log(`physics cost: ${trunks.length} trunks, ${level.solids.length} solids; densest 40 × 40 m window at (${best.x}, ${best.z}) holds ${best.n} trunks; ${((r.ms / STEPS) * 1000).toFixed(2)} ms per 1,000 steps (${STEPS} steps, ${runs.length} run(s); ${r.contacts} wall contacts)`);
+  expect(r.contacts).toBeGreaterThan(0);
+  expect(r.finite).toBe(true);
   // the best run (load only adds), generous ceiling
-  if (BENCH) expect(runs[0].ms / 10).toBeLessThan(20); // wall clock: opt-in (RN_BENCH=1)
+  if (BENCH) expect((runs[0].ms / STEPS) * 1000).toBeLessThan(20); // wall clock: opt-in (RN_BENCH=1)
 });
