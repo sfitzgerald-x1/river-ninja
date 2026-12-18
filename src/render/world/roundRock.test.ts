@@ -6,9 +6,43 @@ import {BODY_SIZE} from '../../core/contract';
 import {ground} from './ground';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import {makeTestLevel} from '../../core/testLevel';
-import {Forms} from './forms';
+import {Forms,outcrops} from './forms';
 import {fracturedRock} from './boulder';
 import {walkStudy} from '../../poc/world-art/walk';
+
+// Maximum height on the triangle clipped to the player's square. A ray grid
+// misses narrow sprays and the last millimetre of a graze at the corner.
+function footprint(mesh:T.Mesh, foot:number, bounds:T.Box3) {
+  const {index,attributes:{position:p}}=mesh.geometry;
+  const faces:{tri:T.Vector3[];min:T.Vector3;max:T.Vector3}[]=[];
+  for(let k=0;k<index!.count;k+=3) {
+    const tri=[0,1,2].map(i=>new T.Vector3().fromBufferAttribute(p,index!.getX(k+i)));
+    const box=new T.Box3().setFromPoints(tri);
+    if(bounds.intersectsBox(box)) faces.push({tri,min:box.min,max:box.max});
+  }
+  faces.sort((a,b)=>b.max.y-a.max.y);
+  return (x:number,z:number)=>{
+    let top=-Infinity;
+    for(const {tri,min,max} of faces) {
+      if(max.y<=top) break;
+      if(max.x<x-foot || min.x>x+foot || max.z<z-foot || min.z>z+foot) continue;
+      let polygon=tri;
+      for(const axis of ['x','z'] as const) for(const sign of [-1,1]) {
+        const cut=(axis==='x'?x:z)+sign*foot;
+        const clipped:T.Vector3[]=[];
+        for(let i=0;i<polygon.length;i++) {
+          const a=polygon[i],b=polygon[(i+1)%polygon.length];
+          const da=(a[axis]-cut)*sign,db=(b[axis]-cut)*sign;
+          if(da<=0) clipped.push(a);
+          if((da<=0)!==(db<=0)) clipped.push(a.clone().lerp(b,da/(da-db)));
+        }
+        polygon=clipped;
+      }
+      for(const v of polygon) top=Math.max(top,v.y);
+    }
+    return top;
+  };
+}
 
 it('supports the full player footprint even when only its outside corner catches a rock',()=>{
   const level=walkStudy(false,true),field=new Heightfield(level.terrain);
@@ -24,35 +58,66 @@ it('supports the full player footprint even when only its outside corner catches
     throw new Error('unresolved drop');
   };
   const rocks=level.solids.filter(s=>s.shape==='cylinder' && s.material==='rock');
-  const f=new Forms();
-  for(const s of rocks) { f.solid(s,field); f.moss(s,field); f.scree(s,field); }
-  const tor=[ground(level.terrain,material,level.solids),f.mesh(material)];
+  const f=new Forms(),groups=outcrops(level.solids);
+  expect(groups).toHaveLength(1);
+  for(const s of rocks) f.solid(s,field);
+  const stone=f.mesh(material);
+  f.outcropDetail(groups[0],field);
+  const detail=f.mesh(material);
+  // The reviewed 13-piece bank cost ~25,200 triangles, ~21,000 in dressing.
+  const dressing=detail.geometry.index!.count/3;
+  expect(dressing).toBeGreaterThan(0);
+  expect(dressing).toBeLessThan(1800);
+  expect(stone.geometry.index!.count/3+dressing).toBeLessThan(10000);
+  const tor=[ground(level.terrain,material,level.solids),stone,detail];
   expect(rocks).toHaveLength(13);
-  const at=drop(new PhysicsWorld(level),-7.95,77.115,8);
-  let support=-Infinity;
-  for(const i of [-1,-.9,0,.9,1]) for(const j of [-1,-.9,0,.9,1]) {
-    ray.ray.origin.set(-7.95+i*foot,8,77.115+j*foot);
-    support=Math.max(support,ray.intersectObjects(tor)[0]?.point.y??-Infinity);
-  }
+  const physicsAll=new PhysicsWorld(level);
+  const bounds=new T.Box3().setFromObject(stone).expandByScalar(2*foot);
+  bounds.expandByPoint(new T.Vector3(-7.95-foot,0,77.115+foot));
+  bounds.max.y=Infinity;
+  const surfaces=tor.map(mesh=>footprint(mesh,foot,bounds));
+  const visible=(x:number,z:number)=>Math.max(...surfaces.map(surface=>surface(x,z)));
+  const low=drop(physicsAll,-7.10,68.50,5);
+  expect(low.grounded).toBe(true);
+  expect(low.solid?.id).toBe(89);
+  expect(low.y).toBeCloseTo(1.635,3);
+  expect(Math.abs(visible(-7.10,68.50)-low.y)).toBeLessThan(.052);
+  const at=drop(physicsAll,-7.95,77.115,8);
+  const support=visible(-7.95,77.115);
   expect(Math.abs(at.y-support),`reported landing on ${at.solid?.id??'terrain'}`).toBeLessThan(.052);
   expect(at.solid).toBeNull();
   expect(at.grounded).toBe(true);
   expect(field.height(-9,74)).toBeGreaterThan(5);
+  // Exercise the original 93 even if the outcrop budget skips it. Its
+  // overhanging strand used to reach y=1.902 above rock 89's lower landing.
+  const base=walkStudy(false,false).terrain;
+  const y=new Heightfield(base).height(-6.69,69.48);
+  const old93={id:93,material:'rock' as const,tag:'outcrop',shape:'cylinder' as const,
+    box:box3(-7.23,y-.62,68.94,-6.15,y+1.35,70.02)};
+  f.moss(old93,field);
+  const strand=f.mesh(material);
+  expect(footprint(strand,foot,bounds)(-7.10,68.50)).toBeLessThan(low.y+.052);
+  strand.geometry.dispose();
   for(const mesh of tor) mesh.geometry.dispose();
 
-  // Drop against each solid in isolation: neighbours cannot hide a bad rim.
+  // Drop against the whole bank AND each solid without the lifted shoulder:
+  // neighbours cannot hide a bad rim, or project above a lower landing.
   // A square foot first touches the disc at its nearest corner, or along a
   // side on the cardinal axes. Sweep inward from a 1 mm overlap.
   for(const s of rocks) {
     const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,r=(max.x-min.x)/2;
     expect(max.y-field.height(x,z)).toBeLessThan(1.5);
-    const physics=new PhysicsWorld({...level,solids:[s]});
+    const physics=new PhysicsWorld({...level,terrain:base,solids:[s]});
     const forms=new Forms();forms.solid(s,field);const mesh=forms.mesh(material);
     for(let j=0;j<64;j++) for(const inset of [.001,.02,.08]) {
       const a=j*Math.PI/32,dx=Math.cos(a),dz=Math.sin(a);
       const px=x+(r-inset)*dx,pz=z+(r-inset)*dz;
       const tx=px+(Math.abs(dx)<1e-8?0:Math.sign(dx)*foot);
       const tz=pz+(Math.abs(dz)<1e-8?0:Math.sign(dz)*foot);
+      const landing=drop(physicsAll,tx,tz,5);
+      const difference=Math.abs(visible(tx,tz)-landing.y);
+      expect(landing.grounded).toBe(true);
+      expect(difference,`bank ${s.id} landing=${landing.solid?.id} x=${tx} z=${tz}`).toBeLessThan(.052);
       const hit=drop(physics,tx,tz,max.y+1);
       expect(hit.solid).toBe(s);
       expect(hit.grounded).toBe(true);
@@ -65,6 +130,13 @@ it('supports the full player footprint even when only its outside corner catches
   material.dispose();
 });
 
+it('shares detail transitively across tile seams but not with stepping stones or distant banks',()=>{
+  const rock=(x:number)=>({id:x,material:'rock' as const,shape:'cylinder' as const,tag:'rock',
+    box:box3(x-.6,0,0,x+.6,1,1.2)});
+  const connected=[rock(63),rock(64),rock(65)],single=rock(67);
+  expect(outcrops([...connected,{...rock(66),tag:'stepping-stone'},single])).toEqual([connected,[single]]);
+});
+
 it('starts the low shoulder at least a third of a metre below the high cheek on each crest profile',()=>{
   for(const seed of [84,85,86]) {
     const g=fracturedRock(1,2,seed),p=g.attributes.position;
@@ -75,7 +147,7 @@ it('starts the low shoulder at least a third of a metre below the high cheek on 
   }
 });
 
-it('keeps every exposed study flank and the mossy upper 30 cm inside the cylinder',()=>{
+it('keeps every exposed study flank and all trailing moss inside the cylinder',()=>{
   const level=walkStudy(false,true), field=new Heightfield(level.terrain);
   const rocks=level.solids.filter(s=>s.shape==='cylinder' && s.material==='rock');
   expect(rocks.map(s=>s.id)).toEqual(expect.arrayContaining([85,89]));
@@ -88,7 +160,7 @@ it('keeps every exposed study flank and the mossy upper 30 cm inside the cylinde
       let excess=0, lowest=Infinity, highest=-Infinity;
       for(let i=0;i<p.count;i++) {
         const x=p.getX(i),y=p.getY(i),z=p.getZ(i),d=Math.hypot(x-cx,z-cz);
-        if(y>=(stone?field.height(x,z):max.y-.3)) excess=Math.max(excess,d-r);
+        if(!stone || y>=field.height(x,z)) excess=Math.max(excess,d-r);
         if(stone && y>=max.y-.05 && d>r-.1) {
           lowest=Math.min(lowest,y); highest=Math.max(highest,y);
         }

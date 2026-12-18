@@ -249,7 +249,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           // On an incline wash the ochre and sage more deeply, without
           // replacing painted earth or grass with blue slate.
           vec3 soil=vec3(.376,.31,.215)*surfaceMix.r+vec3(.15,.205,.142)*surfaceMix.g;
-          vec3 hillside=soil*(.88+.41*grain+.29*pool-.32*marks)+vec3(.15,.215,.257)*surfaceMix.b;
+          vec3 stone=mix(vec3(.105,.13,.148),vec3(.353,.311,.227),
+            smoothstep(.21,.86,f.g+.71*grain+.29*pool));
+          vec3 hillside=soil*(.88+.41*grain+.29*pool-.32*marks)+stone*surfaceMix.b;
           float painted=dot(surfaceMix,vec3(1.));
           col+=slope*(hillside-col*painted);
           #ifdef WALKING_PATHS
@@ -345,13 +347,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             paperInk=mix(paperInk,vec3(.116,.163,.063)*value*(.47+.6*plate),.85*smoothstep(.65,.8,wet));
             // Break up the pale, disc-like crown with an angled cleavage
             // plane. Carry the ink edge down the cheek and into its neighbour.
-            float joint=.48*p.x+.71*p.z-.21*p.y+.16*abs(fract(.86*p.x-.3*p.z)-.5)+.11*stone.g;
-            float split=fract(joint), aa=min(.1,.64*fwidth(joint));
-            float edge=1.-smoothstep(.003,.016+aa,abs(split-.5));
+            float joint=.87*p.x+1.38*p.z-.53*p.y+.46*abs(fract(1.63*p.x-.7*p.z)-.5)+.15*stone.g;
+            float split=fract(joint), aa=min(.096,.64*fwidth(joint));
+            float edge=(1.-smoothstep(.006,.033+aa,abs(split-.5)))*smoothstep(.19,.49,stone.g+.52*grain);
             float lip=smoothstep(.5,.53+aa,split)*(1.-smoothstep(.53,.63,split));
-            paperInk*=.65+.44*smoothstep(.33,.62,split)+.24*step(.52,tint.r);
-            paperInk*=1.-.79*edge;
-            paperInk+=vec3(.18,.17,.15)*lip*(.42+stone.r);
+            paperInk*=.55+.55*smoothstep(.36,.54,split)+.28*step(.52,tint.r);
+            paperInk*=1.-.96*edge;
+            paperInk+=vec3(.26,.231,.19)*lip*(.42+stone.r);
           } else if(finish>10.5) {
             // A flat kick or grab face cut through the surrounding cliff.
             vec3 rock=mix(vec3(.21,.245,.236),vec3(.15,.215,.257),slope);
@@ -489,7 +491,30 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float growth=smoothstep(.57,.77,damp*.23+cleft.r+.34*grain+.16*lip);
             face=mix(face,vec3(.077,.13,.058)*(.44+ledge+.37*gap),growth*.64);
             paperInk=mix(paperInk,face,sheer*.89);
-          #ifndef TERRAIN
+          #ifdef TERRAIN
+            // Dipping beds, sheared at widely spaced cross faults. Keep the
+            // strokes in world space across crests and tile boundaries. The
+            // dry edge skips over hollows; wet ink collects below the lip.
+            float strike=.66*p.x-.32*p.z-.19*p.y+.71*cleft.g+.23*grain+.27*fine.r;
+            float seam=fract(strike);
+            float dip=1.24*p.y+.36*p.x+.27*p.z+.47*abs(seam-.38)
+              +.41*floor(strike)+.29*fine.g+.21*grain+.22*abs(slab-.34);
+            float bed=fract(dip);
+            float blur=min(.5,fwidth(dip));
+            float crack=min(min(seam,1.-seam)*1.65,min(bed,1.-bed));
+            float broken=smoothstep(.24,.62,f.g+.56*grain+.38*(fine.r-.5));
+            float line=(1.-smoothstep(.003,.014+.046*broken+blur,crack))*(1.-2.*blur);
+            float flake=smoothstep(.72,.93,bed)*(1.-smoothstep(.93,1.,bed));
+            vec3 plate=paperInk*(.52+.69*bed+.39*seam);
+            plate+=vec3(.19,.165,.131)*flake*broken*(1.-2.*blur);
+            plate*=1.-line*(.39+.59*broken);
+            float moss=smoothstep(.44,.68,fine.g+.29*grain+.23*pool-.23*surfaceMix.b+.13*bed);
+            plate=mix(plate,vec3(.123,.151,.061)*(.48+fine.r),moss*.84);
+            // Ochre spalls and fine moss feather the transition to soil.
+            float toe=4.*surfaceMix.b*(1.-surfaceMix.b);
+            plate+=toe*vec3(.35,.245,.134)*smoothstep(.48,.69,grain+.74*fine.g+.18*seam);
+            paperInk=mix(paperInk,plate,mineralSlope);
+          #else
             // Broken, dipping laminations instead of stacked block courses.
             float layer=p.y*1.27+.18*p.x-.15*p.z+.26*cleft.r+.08*grain;
             float aa=min(.5,fwidth(layer));

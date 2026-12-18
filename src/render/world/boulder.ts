@@ -19,7 +19,8 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     const tilt=Math.cos(a-2*phase);
     const ramp=T.MathUtils.clamp(.5+.44*tilt+.18*shear-.13*cheek,0,1);
     const drop=profile===0?ramp:profile===1?(ramp>.6?1:.16):1-(1-ramp)**2;
-    const edge=1-2*drop, chip=chipLimit*(.69+.22*drop+.09*fault);
+    const edge=T.MathUtils.clamp(-1.76*tilt+.55*cheek+.42*shear,-1,1);
+    const chip=chipLimit*(.69+.22*drop+.09*fault);
     // The low cheek starts rolling over well down the face. Keep the
     // last 10 cm of chamfer separate from the walkable, chipped crest.
     const roll=Math.min(.66*radius,h*.47)*(.13+.78*drop+.09*fault);
@@ -27,8 +28,8 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     const knee=shoulder*(.47+.21*shear+.16*fault);
     const levels=[0,Math.min(.055,h*.045),knee*.86,knee,shoulder,
       shoulder+(h+relief*edge-shoulder)*(.27+.36*ramp),h+relief*edge,
-      h+relief*(profile===2?.76-.91*ramp:.81*edge+.17*cheek)];
-    const cuts=[.103,-.002,-gouge*(.55+.45*cheek),-.003,-.003,-chip*(.23+.51*drop),-chip];
+      h+relief*(.81*edge+.17*cheek)];
+    const cuts=[.103,-.002,-gouge*(.55+.45*cheek),-.003,-gouge*drop,-chip*(1-drop)*.7,-chip];
     const values=[.29,.57,.09,.84,.28+.29*shear,.36+.53*drop,.48+.37*edge,.59+.33*shear];
     for(let row=0;row<levels.length;row++) {
       const top=row===rows-1;
@@ -42,13 +43,14 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     }
   }
   // Offset the high point so one dipped cheek runs into the next rock.
-  points.push(radius*.32*Math.cos(phase*2),h+relief,radius*.32*Math.sin(phase*2),0,0,0);
+  points.push(-radius*.32*Math.cos(phase*2),h+relief,-radius*.32*Math.sin(phase*2),0,0,0);
   patina.push(.95,.615,.41,.12,.5,.5);
 
   // A square foot can land on a sliver of the circle. Carry the fracture
   // planes out to that contact instead of ending them at the chipped ridge.
-  // Refine only this edge (≤0.4 mm chord loss), not the whole side wall.
-  const first=peak+2, span=2*Math.acos(1-.0004/radius);
+  // A drop 1 mm inside one fragment can graze the higher neighbour by
+  // under 0.1 mm. Refine only this edge, not the whole side wall.
+  const first=peak+2, span=2*Math.acos(1-.00006/radius);
   for(let i=0;i<n;i++) {
     const j=i*rows+6,k=((i+1)%n)*rows+6;
     const a=angle(i), arc=angle(i+1)-a, steps=Math.ceil(arc/span);
@@ -57,7 +59,7 @@ export function fracturedRock(radius:number,h:number,seed:number) {
       const at=points.length/3, next=i===n-1 && s===steps-1 ? first : at+1;
       // Do not trace a continuous level outline. Let a few downward
       // cleaves cut through the highlighted planes along the perimeter.
-      const cut=Math.max(0,Math.cos(5*(a+arc*t)-phase));
+      const cut=Math.max(0,Math.cos(5*(a+arc*t)-phase))**4;
       const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
       points.push(radius*x,y,radius*z);
       patina.push(.28+.14*Math.cos(arc*t+a+phase),.5+.5*x,.5+.5*z);
