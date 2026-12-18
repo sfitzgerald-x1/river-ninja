@@ -1,5 +1,6 @@
 import * as T from 'three';
-import type { Level, WorldRenderer } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
@@ -7,6 +8,7 @@ import { Pond, stillWater } from './pond';
 import { Forms } from './forms';
 import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
+import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Grove, upright } from './grove';
@@ -28,6 +30,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
+  private rites?: FortRites;
   private sun?: T.DirectionalLight;
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
@@ -37,7 +40,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
 
-  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer) {
+  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>) {
     this.dispose();
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
@@ -88,6 +91,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
     }
     for (const d of level.decor) {
+      if (bellMarker(d)) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
@@ -119,7 +123,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.leaves = mapleLeaves(level);
       this.root.add(this.leaves.mesh);
     }
-    const formMaterial = batches.size || this.grove.stems.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
+    const formMaterial = batches.size || this.grove.stems.length || hasRites || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events);
     const forms = new Forms();
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
@@ -167,7 +173,10 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
-  update(camera: T.PerspectiveCamera, time: number, dt: number) {
+  setSealOpen(fortId: number) { this.rites?.open(fortId); }
+
+  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
+    this.rites?.update(time, dt);
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
     this.updateFog?.(camera.position.y, camera.userData.overview);
@@ -180,7 +189,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera)) this.stems?.update(camera.position);
+    if (this.grove?.update(camera, dt, actors)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -197,6 +206,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   dispose() {
     this.root.removeFromParent();
+    this.rites?.dispose(); this.rites = undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;
     if (this.forest) {
@@ -206,6 +216,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);
+      if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);
       if (mesh instanceof T.InstancedMesh) mesh.dispose();
       const shader = mesh.material as T.ShaderMaterial;
       if (shader.uniforms) for (const [name, u] of Object.entries(shader.uniforms)) {
