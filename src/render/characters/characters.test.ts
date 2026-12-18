@@ -2905,12 +2905,21 @@ describe('3D character renderer', () => {
     renderer.sync([v], FIXED_DT, 0);
     const blade = scene.getObjectByName('ninja')!;
     const kit = model('ninja', 'bandit');
+    // The King's rope, bronze and fur must fit the original grunt batch.
+    expect(kit.index!.count / 3).toBeLessThan(8718);
+    const { swatch } = kit.attributes;
+    const pigments = new Set<number>();
+    for (let i = 0; i < swatch.count; i++) pigments.add(swatch.getY(i));
+    expect([...pigments]).toEqual(expect.arrayContaining([11, 20, 21]));
     v.ninjaClass = 'bandit';
     for (const anim of ['sit', 'standUp', 'run', 'swipe'] as const) {
       v.anim = anim;
       renderer.sync([v], FIXED_DT, 1);
       const root = scene.getObjectByName('ninja')!;
       expect(root).not.toBe(blade);
+      // Coat and skin with their hulls, plus the trail during a swipe.
+      const draws = root.children.filter((o) => o instanceof T.Mesh && o.visible);
+      expect(draws).toHaveLength(anim === 'swipe' ? 5 : 4);
       const coat = root.children[0] as T.Mesh;
       expect(coat.geometry.attributes.swatch.array).toEqual(kit.attributes.swatch.array);
       const skin = root.children.find((o) => o instanceof T.SkinnedMesh && !o.material.defines.HULL) as T.SkinnedMesh<
