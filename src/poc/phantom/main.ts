@@ -174,8 +174,8 @@ window.addEventListener('keydown', (e) => {
 pocOverlay('Phantom Ninja', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox test range: two PHANTOMS and a blade in one squad on the meadow. Click the view to capture the mouse; Esc releases it.',
   `After spotting you a phantom vanishes (${PHANTOM.vanishTime} s), is gone (${PHANTOM.unseenTime} s), then an ink portal opens OUT OF YOUR VIEW (behind you, on your flank, or ≥ ${PHANTOM.appearAboveMin} m above you) — ${PHANTOM.appearTell} s tell — and it leaps out at you (${PHANTOM.leapTime} s): dodge-roll in the last moment. Then it is open for ${PHANTOM.recover} s: punish it (${PHANTOM.hp} HP).`,
-  'W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · hold Shift or X: sprint · Ctrl hold / C toggle: sneak (assassinate an unaware phantom: E) · jump onto walls to climb',
-  'Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken · Q: lock-on — a swipe or a shuriken during the tell interrupts the leap',
+  'W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · Shift held: sprint · Ctrl hold / C toggle: sneak (assassinate an unaware phantom — or any phantom while you are Phased: left click when the prompt shows) · jump onto walls to climb',
+  'Left click: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash — pushes it back; sliding: leg sweep — knocks it down, even mid-leap) · E: throw a shuriken · Q: lock-on · X: Berserk, R: Fire, F: Phase (when unlocked) — a swipe or a shuriken during the tell interrupts the leap',
   'T: teleport (meadow → by the crates → fort courtyard → tower roof) · Z: reset · B: greybox characters ⇄ ink · V: (debug) turn the camera to the next portal · G: (debug) slow motion × 0.2',
   'F1: debug — every appear candidate of each phantom\'s last search (green valid; red in view, orange no line, purple leap blocked, grey floor / edge / slope / bounds, brown solid / body, blue hazard, indigo leash / closed-gate side), the view cone the search used (red lines, ± 60°) and the chosen point (ring)',
 ]);

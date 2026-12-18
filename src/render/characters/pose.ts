@@ -53,6 +53,11 @@ const actions: Partial<Record<AnimState, string>> = {
   assassinated: 'Death02',
 };
 const light = ['Sword_Light_A', 'Sword_Light_B', 'Sword_Light_C'];
+// A quick Fire shot uses the player's moving throw layer, not the Empress's
+// hovering legs. Airborne casts still use the two-palm aerial release.
+function throwing(v: CharacterView) {
+  return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && v.grounded);
+}
 const timed = new Set<AnimState>([
   'swipe',
   'airSwipe',
@@ -308,7 +313,7 @@ export class Rig {
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
       return this.variant === 'banditKing' ? (a === 'rush' ? 'Sprint_Loop' : 'Crouch_Idle_Loop') : 'Sword_Dash';
-    if (a === 'levitate' || a === 'cast') return 'Idle_Loop';
+    if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
     if (a === 'shadowStep') return 'Sword_Aerial_B';
     if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
     if (this.variant === 'banditKing' && (a === 'windup' || a === 'attack') && v.telegraph !== 'slam')
@@ -334,7 +339,7 @@ export class Rig {
       ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack' || a === 'leapStrike')
     )
       return (this.strike = 'Sword_Dash');
-    if (a === 'throw' && v.kind === 'player') {
+    if (throwing(v) && v.kind === 'player') {
       // Combat overrides anim, but not the motor's posture or velocity.
       const speed = Math.hypot(v.vel.x, v.vel.z);
       if (!v.grounded) return v.vel.y > 0 ? actions.jump! : actions.fall!;
@@ -364,7 +369,7 @@ export class Rig {
     const p = clamp(v.animProgress, 0, 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     let seconds = v.animTime * (this.boss ? 0.77 : 1);
-    const layer = a === 'throw' && v.kind === 'player';
+    const layer = throwing(v) && v.kind === 'player';
     const striking =
       a === 'attack' ||
       a === 'sweep' ||
@@ -729,7 +734,7 @@ export class Rig {
       this.launchYaw += angleDiff(this.launchYaw, v.yaw);
       this.yaw = this.clingYaw + (this.launchYaw - this.clingYaw) * smoothstep(0.035, 0.215, v.animTime);
     }
-    if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
+    if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
     this.scene.scale.setScalar(this.scale);
@@ -814,7 +819,7 @@ export class Rig {
             a === 'skid' ||
             a === 'walk' ||
             a === 'idle' ||
-            (a === 'throw' && v.kind === 'player')),
+            (throwing(v) && v.kind === 'player')),
         this.fade,
         dt,
       );
@@ -824,7 +829,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (a === 'throw' && v.aim) this.groundedAim(v);
+    if (throwing(v) && v.aim) this.groundedAim(v);
     if (v.height < 1.35) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)
@@ -853,7 +858,7 @@ export class Rig {
       this.variant === 'bandit' ||
       a === 'rush' ||
       a === 'levitate' ||
-      a === 'cast' ||
+      (a === 'cast' && !throwing(v)) ||
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
