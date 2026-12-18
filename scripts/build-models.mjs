@@ -41,6 +41,7 @@ export const KEEP = {
     'Sword_Heavy_A', 'Sword_Heavy_A_Rec', 'Sword_Heavy_B', 'Sword_Heavy_C', 'Sword_Heavy_D', 'Sword_Heavy_Combo',
     'Sword_Aerial_A', 'Sword_Aerial_B', 'Sword_Aerial_Combo_Loop', 'Sword_Dash', 'Sword_GroundPound', 'Sword_UpperCut',
     'OverhandThrow', 'Hit_Knockback', 'Turn180_L', 'Turn180_R', 'Walk_Fwd_Loop',
+    'Bow_Aim_Neutral', 'Bow_Aim_Up', 'Bow_Aim_Down', 'Bow_Notch', 'Bow_Shoot', 'Bow_RapidShoot_Loop',
   ],
 };
 

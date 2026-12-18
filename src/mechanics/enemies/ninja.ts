@@ -18,7 +18,7 @@ import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, findClimb, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { squadFor, type Squad } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTop, hazardAt, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult } from './steer';
+import { groundTop, hazardAt, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult, surfaceTravel } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -180,6 +180,7 @@ export class NinjaActor implements EnemyActor {
   private backstepDir: Vec3 = { x: 0, y: 0, z: 1 };
   private backstepLen = 0;
   private backstepSupport = 0;
+  private brakeNext = false;
   private pincerWait = 0;
   /** Seconds left in which light hits deal damage but do not interrupt (after a flinch ends: anti-stunlock). */
   private flinchImmunity = 0;
@@ -546,6 +547,12 @@ export class NinjaActor implements EnemyActor {
     this.steer.tick(dt);
     this.lastGoal = null;
     this.forceVel = null;
+    if (this.brakeNext) {
+      // the back-step ended last tick: zero horizontal speed (no coasting)
+      this.vel.x = 0;
+      this.vel.z = 0;
+      this.brakeNext = false;
+    }
     this.shoutFlash = Math.max(0, this.shoutFlash - dt);
 
     if (this.dead) {
@@ -1029,10 +1036,25 @@ export class NinjaActor implements EnemyActor {
       if (impossible) goal = null;
       else if (dxz < bandMin) goal = ringAt(Math.min(bandMin + 1, bandMax));
       else if (dxz > bandMax) goal = ringAt(Math.max(bandMax - 1, bandMin));
-      const r = goal ? this.moveTo(ctx, goal, NINJA.chaseSpeed, 0.5) : 'arrived';
+      // S35: a retreat never leaves the current surface (defensive moves: one rule with the back-step and the ring)
+      let cornered = false;
+      if (goal && dxz < bandMin) {
+        const c = this.onSurface(ctx, goal);
+        if (c.clipped) {
+          goal = c.goal;
+          cornered = distXZ(goal, this.pos) < 0.3;
+        }
+      }
+      const r = goal && !cornered ? this.moveTo(ctx, goal, NINJA.chaseSpeed, 0.5) : 'arrived';
       if (r !== 'moving') this.wantYaw = yawToward(this.pos, target);
       const inBand = dxz >= bandMin - 0.5 && dxz <= bandMax + 0.5;
-      if (holds && clearShot && p && this.grounded && (inBand || r !== 'moving') && dxz <= bandMax + 0.5) this.startThrow(ctx, p);
+      // cornered at the edge: a legal close throw (clear shot) or give the reservation back
+      if (holds && clearShot && p && this.grounded && (inBand || r !== 'moving' || cornered) && dxz <= bandMax + 0.5) this.startThrow(ctx, p);
+      else if (holds && cornered && !clearShot) {
+        squad.releaseThrow(this.id);
+        this.throwHold = 0;
+        this.throwCooldown = NINJA_AI.throwAbortCooldown;
+      }
       else if (holds && this.throwHold >= NINJA.throwHoldMax) {
         squad.releaseThrow(this.id);
         this.throwHold = 0;
@@ -1042,7 +1064,9 @@ export class NinjaActor implements EnemyActor {
     }
 
     // ring: circle the player at an evenly spread slot
-    const slot = squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target;
+    const ring = squad.ringSlot(this.id, ctx.time, ctx.physics);
+    // a ring move never leaves the current surface either (S35); with no ring slot it closes in on the player
+    const slot = ring ? this.onSurface(ctx, ring).goal : target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
@@ -1173,7 +1197,8 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     if (!placed) this.pincerWait = 0;
-    if (this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+    // in position (or arriving) it watches the player — its strike cue needs a sighting
+    if (this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3) !== 'moving' || placed) this.wantYaw = yawToward(this.pos, target);
   }
 
   /** The player is SEEN committed to an attack: a swipe, an air swipe, a charge or a spin (perception rules apply). */
@@ -1198,7 +1223,7 @@ export class NinjaActor implements EnemyActor {
     // isolated: a short hop (the full combo still lands); with a squad-mate near: out of swipe 2 (B13)
     let supported = false;
     for (const m of this.squad?.members.values() ?? [])
-      if (m !== this && m.alive() && distXZ(m.pos, this.pos) <= TACTICS.backstepSupportRadius) supported = true;
+      if (m !== this && m.alive() && distXZ(m.pos, this.pos) <= TACTICS.backstepSupportRadius && Math.abs(m.pos.y - this.pos.y) <= TACTICS.backstepSupportDy) supported = true;
     const want = supported ? TACTICS.backstepDistSupported : TACTICS.backstepDistIsolated;
     const d = Math.min(want, this.backstepTravel(ctx, dir, want), this.bodyClearance(ctx, dir));
     this.backstepFrom = { ...this.pos };
@@ -1213,21 +1238,23 @@ export class NinjaActor implements EnemyActor {
 
   /**
    * How far the back-step may travel along `dir` (≤ want): its own support rule (S27) — never lose more than
-   * TACTICS.backstepMaxDrop relative to the take-off support, never into a hazard or a solid; clipped before an edge.
+   * TACTICS.defensiveMaxDrop relative to the take-off support, never into a hazard or a solid; clipped before an edge.
    */
   private backstepTravel(ctx: SimContext, dir: Vec3, want: number): number {
-    const phys = ctx.physics;
-    const base = groundTop(phys, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
-    let ok = 0;
-    for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
-      const x = this.pos.x + dir.x * s;
-      const z = this.pos.z + dir.z * s;
-      const g = groundTop(phys, x, z, this.pos.y + MOVE.stepHeight + 0.05);
-      if (base - g.y > TACTICS.backstepMaxDrop || g.y - base > MOVE.stepHeight) break;
-      if (hazardAt(phys, { x, y: g.y, z }) || !phys.isFree(bodyBox({ pos: { x, y: Math.max(g.y, this.pos.y) + 0.02, z }, radius: R * 0.95, height: H - 0.05 }))) break;
-      ok = s;
-    }
-    return ok;
+    return surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.defensiveMaxDrop, true);
+  }
+
+  /** A steered defensive goal (throw-band retreat, ring slot) clipped so the move never leaves the current surface. */
+  private onSurface(ctx: SimContext, goal: Vec3): { goal: Vec3; clipped: boolean } {
+    const dx = goal.x - this.pos.x;
+    const dz = goal.z - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.05) return { goal, clipped: false };
+    const dir = { x: dx / d, y: 0, z: dz / d };
+    const t = surfaceTravel(ctx.physics, this.pos, dir, d, TACTICS.defensiveMaxDrop, false);
+    if (t >= d - 0.05) return { goal, clipped: false };
+    const back = Math.max(0, t - R); // keep the body's footprint on the surface
+    return { goal: { x: this.pos.x + dir.x * back, y: this.pos.y, z: this.pos.z + dir.z * back }, clipped: true };
   }
 
   /** Progress bookkeeping toward the player; flips `unreachable` after NINJA_AI.unreachableTime without progress. */
@@ -1304,14 +1331,13 @@ export class NinjaActor implements EnemyActor {
           const nx = this.pos.x + this.backstepDir.x * step;
           const nz = this.pos.z + this.backstepDir.z * step;
           const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
-          if (this.backstepSupport - g.y > TACTICS.backstepMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
+          if (this.backstepSupport - g.y > TACTICS.defensiveMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
         }
+        // the final tick's displacement is applied too (the configured distance is the real one), then it BRAKES
         this.forceVel = { x: (this.backstepDir.x * step) / ctx.dt, y: 0, z: (this.backstepDir.z * step) / ctx.dt };
         if (t >= TACTICS.backstepTime || (step === 0 && t > ctx.dt)) {
           this.endAction();
-          this.forceVel = { x: 0, y: 0, z: 0 };
-          this.vel.x = 0;
-          this.vel.z = 0;
+          this.brakeNext = true;
           this.flinchImmunity = NINJA.hurtImmunity; // the back-step is the light flinch
         }
         return;
