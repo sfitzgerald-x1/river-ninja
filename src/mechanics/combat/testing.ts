@@ -9,6 +9,8 @@ import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import type { MotorDirective, PlayerActor, PlayerCombatModule, PlayerOptions } from '../shared/player';
 import { TrainingDummy, type DummyOptions } from '../shared/testing/stubs';
+import { afterEach, beforeEach } from 'vitest';
+import { DEPTH, type DepthConfig } from './depth';
 import { createCombatKit } from './kit';
 
 export const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -85,4 +87,19 @@ export function makeArena<P extends PlayerActor>(make: PlayerMaker<P>, spawn: Ve
       directives.length = 0;
     },
   };
+}
+
+/**
+ * Run the enclosing describe's tests with these DEPTH switches (restored after each test). Used where a test pins a
+ * mechanic the depth rules deliberately leave alone (e.g. cancel / buffer ordering on a plain swipe); the depth rules
+ * themselves are pinned in depth.test.ts.
+ */
+export function useDepth(cfg: Partial<DepthConfig>): void {
+  const saved = { ...DEPTH };
+  beforeEach(() => {
+    Object.assign(DEPTH, saved, cfg);
+  });
+  afterEach(() => {
+    Object.assign(DEPTH, saved);
+  });
 }

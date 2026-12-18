@@ -1,16 +1,18 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
-import type { Actor, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
+import type { Actor, BossId, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
+import { createArcher } from '../mechanics/archer';
 import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
+import { createHollowRonin } from '../mechanics/ronin';
 import { createPlayer } from '../mechanics/player';
-import { buildHudView, byClass, spawnEnemies } from '../mechanics/shared/enemy';
+import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
@@ -29,6 +31,11 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
+/** Route `kind: 'shogun'` spawns by `EnemySpawn.boss` to each boss's module; unlisted bosses use `fallback`. */
+export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory {
+  return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
+}
+
 // One combat kit per Sim: player combat + the shuriken factory share its registry.
 let kit = createCombatKit();
 
@@ -45,8 +52,9 @@ export const components = {
   },
   spawnEnemies(sim: Sim, level: Level): void {
     // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
-    const ninja = byClass({ blade: createNinja, heavy: createHeavy, phantom: createPhantom });
-    spawnEnemies(level, { ninja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom });
+    const shogun = byBoss({ hollowRonin: createHollowRonin }, createShogun);
+    spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),

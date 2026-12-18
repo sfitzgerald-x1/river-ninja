@@ -226,7 +226,7 @@ climb attaches while airborne and holding toward the face, in an airtime that be
 fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
 climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach (≥ 30° off the normal).
 On the ground, head-on contact with a climbable face never starts a wall run either (no unrequested run-up): you stop.
-Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`, bamboo clumps included) are never wall-run;
+Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`) are never wall-run (bamboo has no solids);
 a run aimed off a trunk's centre deflects around it. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
 back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
 ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
@@ -308,11 +308,11 @@ Files: `src/mechanics/combat/**` (`playerCombat.ts`, `lockOn.ts`, `shuriken.ts`,
 
 | Input | Action |
 |---|---|
-| left mouse / F | shadow swipe (tap ×3 = combo); keep held ≥ 0.3 s then release = circular charge spin |
-| right mouse / R | throw a shuriken at the screen centre (lock target if locked) |
-| E (or left mouse) when the prompt shows | assassinate |
+| left mouse (gamepad X) | shadow swipe (tap ×3 = combo); keep held ≥ 0.3 s then release = circular charge spin; assassinate when the prompt shows |
+| right mouse (gamepad RB) | the HEAVY stroke (§11.10) |
+| E | throw a shuriken (lock target → auto-target → along the aim, §11.9) |
 | Q / middle mouse | lock on to the enemy nearest the screen centre / unlock |
-| Shift | dodge (cancels a swipe) |
+| Shift (gamepad B) | dodge (cancels a swipe) |
 
 ### State machine (inside `PlayerCombatModule`)
 
@@ -462,7 +462,7 @@ safely when it stops being valid).
 ### POC `pages/enemies.html` (port 5176)
 
 Third-person on the test range with its ninja groups plus a 4-ninja squad near the spawn. Player = `StubPlayer` with a
-tiny POC-local attack (F / left mouse = 10-damage wedge with soft target; E or attack on a `findAssassinationTarget`
+tiny POC-local attack (left mouse = 10-damage wedge with soft target; E or attack on a `findAssassinationTarget`
 result = assassination) until combat merges. Debug (F1, on by default): vision cones drawn on the ground, tinted by
 meter; the player's noise ring; awareness labels (`stage.project`); ring slots and tokens; last-known-position marker.
 G = ghost (enemies ignore the player), T = teleport between groups.
@@ -683,6 +683,12 @@ Chained moves keep speed; nothing new needs a key (left hand + mouse rule).
 - **Terrain variety.** Rock outcrops and boulders, stepped terraces, ravines and gullies, overhangs, natural arches,
   fallen-log bridges, varied slope bands, rapids with rocks. No flat empty meadow larger than ≈ 25 × 25 m.
 - **Thickets.** Every bamboo grove ≥ 6 × 6 m is a 'thicket' zone sized to what is drawn.
+- **Bamboo never blocks.** User: "The bamboo forrest sould never be so thick that you cant walk through it, and it
+  should bend out of your way rather than hard blocking you". Canes are decor plus the 'thicket' zone — no solids in
+  any level: bodies, projectiles and sight lines pass (the thicket rule alone decides who is seen); the renderer bends
+  the drawn canes away from nearby bodies. No slow-down; sprinting through rustles. Density, validated per grove:
+  cane centres ≥ 0.9 m apart (clump centres ≥ 1.4 m), ≤ 0.7 canes per m² over any 4 × 4 m window, a 1.6 m cane-free
+  corridor on footpaths, one clearing ≥ 4 m. Tree trunks keep their round solids.
 - **Spawns.** Squads of 3+ carry 1 archer (2 in squads of 5+) on their high ground; a few phantoms in groves, on
   village roofs and near the forts.
 
@@ -881,25 +887,31 @@ answer with a ≥ 8-frame window; damage 1–2 pips; adds and boss share squad s
 0.25 s); `telegraphCommitted` set while a light hit will not interrupt; a mashing bot must lose every boss; targets
 are for the bots — a "decent" bot (0.25 s reactions, 20 % missed tells) and a "skilled" one.
 
-1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, damage taken × 0.8, poise 90). Rash: short tells
+1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, poise 90; damage taken × 0.5 while GUARDED —
+   outside his openings — × 1.0 in his openings (recoveries, release, stagger) and × 1.5 while wall-stunned; his poise
+   only drops in openings or from hits of ≥ 25 poise; the heavy stroke pierces the guard). Rash: short tells
    for his size, long reach, punishable recklessness. CHARGE — a 0.7 s snort-and-scrape tell, then a 14 m bull rush
    (2 pips); into a wall, crate stack or palisade he is STUNNED 1.6 s (the intended punish; a sidestep or roll through
    works). CLEAVER FLURRY — three swings (0.5 s tell, then 0.35 s apart, 1 pip each), ends in a 0.9 s recovery.
    LEAPING CHOP — jumps to the player's position (0.8 s, landing ring), 2 pips in 3 m. CLEAVER THROW at range (1 pip,
-   cuttable). Henchmen: 3 BANDITS at the start; 2 more vault the palisade at 66 % and at 33 % (never more than 4
-   alive). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
+   cuttable; against a player perched out of reach he throws every 2.5 s and leaps onto the perch). Henchmen: 3 BANDITS
+   at the start; 1 more vaults the palisade at 66 % and 2 at 33 % (never more than 4 alive; they flee when he falls). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
    ≥ 60 %.
-   BANDIT (new ninja class): a cleaver brawler — 30 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
-   1 pip), poor discipline (up to 3 may wind up at once, but spaced), flinches on every hit, no shurikens, no ring.
+   BANDIT (new ninja class): a cleaver brawler — 50 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
+   1 pip), at most 2 wind up at once and only from ≥ 100° apart around the player; a flinch is followed by 0.9 s in
+   which light hits no longer flinch, and a swing past 60 % of its tell trades; no shurikens, no ring.
 2. **THE DRAGON EMPRESS** (human size; 360 HP, poise 70). Mobility and area denial. She dashes 9 m between points and
    hops onto lanterns and pillars. FIRE: she LEVITATES 2.5 m and charges 1.2 s (the tell), then casts one of — a FAN
    (five bolts in 60°), a LINE (a wall of fire across the court), a RING (closing on the player's position) — each
    leaving burning ground for 4 s (1 pip per second in it; at most 35 % of the court burning; never on water). While
-   levitating she is out of sword reach: answer with shurikens (3 hits break the cast and drop her, stunned 1.5 s), a
-   drop attack from a lantern or wall kick, or — later — Shadow Step. After every cast she lands for 1.2 s. In melee:
-   a fast two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (never more: the two-heavies rule). Targets: skilled
+   levitating she is out of sword reach: answer with shurikens (4 hits break the cast and drop her, stunned 1.5 s), a
+   drop attack from a lantern or wall kick, or a Fire burst. After every cast she lands for 1.2 s. In melee: a fast
+   two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (the user's spec; never more) and they TAKE TURNS: at most one
+   is in a wind-up or strike at a time (she holds one of the squad's two melee tokens while engaged), and neither
+   starts a wind-up while her fire is airborne (from her cast's release until its last fire has landed + 0.5 s) — fire
+   and steel never have to be dodged together. Targets: skilled
    80–110 s; decent wins ≥ 50 %.
-3. **THE HOLLOW RONIN** (human size; 300 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
+3. **THE HOLLOW RONIN** (human size; 360 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
    any sword hit that would land makes him teleport away untouched (a free evade, 0.3 s) — shurikens too. EXPOSED:
    for 0.9 s after any teleport of his own (attack or evade) and during his recoveries he cannot evade and takes
    × 1.25 — the view says so (`exposed`). Attacks: STEP-STRIKE — vanishes, a portal opens behind / beside the player
@@ -976,16 +988,21 @@ feels like the player is crabwalking."
   the body toward a target outside that step.
 - Lock-on no longer strafes: `faceYaw` only during an attack / charge / throw action and `lockFaceHold` after it;
   otherwise the body faces where it moves. The camera frames the target; each attack snaps to it on frame one.
+- A live lock owns swipe yaw (a nearer soft target never pulls a swipe off it). An UNSEEN lock target (`presence`
+  < 0.5: a phantom mid-teleport, the Ronin's feint) is aimed at where it was last seen — yaw, lunge, throw and the HUD
+  lock point freeze there, the lock and its timers are kept, and everything snaps back when it reappears.
 
 ### 11.9 Throws and assassinations (controls)
 
 User: "Maybe e is shuriken, and assassinate is just attack when in the conditions for an assassination" · "shurikens
 should auto lock on the nearest eligible enemy when within range" · "assassination should not work on major enemies".
-- E (also R, right click) throws. Assassinate = attack (F / left click) while the prompt shows; nothing needs a
-  keyboard `interact`.
+- E throws (gamepad: its throw button). Assassinate = attack (left click) while the prompt shows; nothing needs a
+  keyboard `interact`. Right click / RB is the heavy stroke (§11.10); R and F are abilities; dodge is Shift / B.
 - AUTO-TARGET (`pickThrowTarget`, `throwAim`): lock-on target first; else the best eligible hostile — alive, visible
   from the chest, within 20 m and within 65° of the camera heading; nearest wins, with enemies near the screen centre
-  counted as closer; the pick is sticky. The throw leads a moving target (≤ 9 m/s of its speed). Nobody eligible →
+  counted as closer; the pick is sticky. An enemy that has not noticed the player is eligible only within
+  `throwAutoUnawareDeg` (8°) of the crosshair, so a distraction throw flies where it is aimed. The throw leads a
+  moving target (≤ 9 m/s of its speed). Nobody eligible →
   straight along the aim. `CombatHud.throwTarget` / `HudView.throwTarget` mark who would be hit. Stealth rules
   unchanged (× 2 on an unaware target; a throw reveals you in a thicket). Ammo, regen and cooldown are unchanged, so
   a throw-only bot still cannot clear a squad.
@@ -993,3 +1010,72 @@ should auto lock on the nearest eligible enemy when within range" · "assassinat
   behind-kill, no plunge. An unaware major takes an AMBUSH instead (`AMBUSH`): the first hit from behind or above
   deals × 2; a heavy is poise-broken by it, a boss takes × 2 poise damage. Light enemies (blade, archer, phantom,
   bandit) are assassinated as before.
+
+### 11.10 A second verb, directional attacks, the dodge-counter (main's mouse-camera combat)
+
+User: "keep investing in the current combat direction on main" (the alternative — a chase camera with the mouse free
+for flicks or right-hand buttons — is explored on the standalone branch `rn/steer`, never merged without the user's
+say). Numbers: `STROKES`, `LAUNCH` (shared tuning); `MechanicsHitInfo.pierce` / `.launch`, `armourMul`, `launchOf`.
+
+- **HEAVY — right click** (action `heavy`). One committed brush stroke: 0.28 s start-up (a dodge cancels only its
+  first 0.12 s; any hit on the player interrupts it), planted through 0.42 s of recovery, 22 damage, 40 poise. It
+  PIERCES armour and guard (the heavy samurai's × 0.6, the Bandit King's guard), staggers light enemies and interrupts
+  a COMMITTED wind-up. Never chains into itself; a whiff pays the usual costs. Hold does nothing (the charged verb is
+  the spin on left click).
+- **Mixes.** L → H: the heavy comes out faster (0.2 s). **L, L, H = LAUNCHER**: a rising cut that throws light
+  enemies into the air (`LAUNCH`: ≈ 0.6 s; up to 3 air hits juggle; they land into a get-up; launch and knockdown
+  share one immunity clock); a heavy samurai and bosses take its 45 poise instead (L, L, H breaks a fresh heavy
+  samurai). **H → L**: only when the heavy HIT, a light press links into light step 2. A true feint (cancelling the
+  heavy's wind-up into a light) waits until an enemy reacts to wind-ups.
+- **Directional lights** — the stick at the press, against the attack bearing (lock → soft target → camera), no new
+  keys; neutral = the plain combo. FORWARD (as step 1, target out of plain reach): THRUST, a 3.2 m line stab that
+  lunges 2.4 m and hits everything on the line — the gap closer. BACK: RETREATING SLASH, a wide cut and a 2.2 m hop
+  back (no i-frames, no chain, 1.5 s cooldown, validated footing). SIDEWAYS: WIDE ARC, 220° with a short sidestep —
+  for a ring of enemies, weaker on one.
+- **Dodge-counter.** The perfect-dodge riposte (§10.3) stays on left click; right click inside the same window is a
+  heavy with 0.08 s start-up.
+- **Who needs what.** Blade: timed lights; its committed strike is beaten by a dodge or a heavy. Heavy samurai:
+  heavies / L, L, H (armour and poise), never light mashing. Bandits: wide arc and spin for the swarm; a heavy cuts
+  through their flinch immunity. Archer: thrust and sprint attack to close; lights cut arrows. Phantom: the
+  after-teleport window; thrust reaches it. Bandit King: heavies pierce his guard, the wall stun is still the big
+  opening. Ronin: unchanged — only his exposed window counts. Empress: break the cast, punish the landing.
+- **Fairness gates** (bots, real kit): a heavy-mash bot and a back-slash kiter lose like light mash does (4-squad:
+  ≤ 40 % wins or ≥ 4 pips lost); skilled play with the new verbs clears a 4-squad no slower than today and beats two
+  heavy samurai faster than light-only play; every boss bench is re-run with a heavy-mash cohort.
+- **Order.** Combat: V1 = heavy + pierce + L / H mixes + launcher + counter-heavy; V2 = directional lights; then the
+  abilities (§11.3). Receivers (blade, archer, bandit, phantom: launched; heavy samurai, King: pierce) follow V1 as
+  small commits per module.
+
+### 11.11 Platforming challenges in the ascent (world + terrain; movement supplies the numbers)
+
+User: "We should add some platforming challenges to the game to get into certain boss areas or get advantageous
+postions. I find the wall running and jumping to be very nice, I want to feel inclined to try it".
+
+- **Lines.** A LINE is a designed chain of 2–6 parkour moves (wall run, wall kick, ledge grab / shimmy, mantle, gap
+  jump, vine) with a start, an end and a payoff. Every line is level data (`Level.routes`: id, kind, start, end, the
+  move list with its surfaces, par time) so the validator, the map and the tests read the same thing.
+- **Kinds and payoffs** — the payoff is always real and visible from the main path:
+  ENTRY (the way into an arena) · OPENER (a perch above a squad: drop attack or plunge on an unaware guard) · FLANK
+  (comes out behind or above an archer post) · SHORTCUT (skips a fight or a long stair: run time is the score) · CACHE
+  (ends at an ink cache: restores ONE pip, never above the maximum; one per stretch between arenas, four in the run).
+- **Where.** A lesson line before the first squad (one wall run over a shallow stream by the spawn grove: failing is
+  wet feet). Every squad on the path has at least one OPENER or FLANK line; every stretch has one SHORTCUT and one
+  CACHE. Arenas: the Bandit King and the Empress keep their walk-in gates and each gets an optional high ENTRY that
+  drops in from above (a free opening hit: the ambush); the Hollow Ronin's sunken shrine is ENTERED by a line — a
+  short, easy one (three moves) that everyone can do, and a longer, faster one beside the waterfall; the temple gate
+  keeps the earlier choice: fight the two heavies at the front, or take the roof-and-eave line over them.
+- **One-way.** A high entry ends in a drop of ≥ 8 m (or onto the arena's central platform): no line can be climbed
+  back out of a sealed arena, and none crosses a closed seal.
+- **Forgiving.** No kill volume or deep-water hazard under or within 3 m of any line; a fall lands on walkable ground
+  or shallow water, at most 15 s of walking from the line's start. Mandatory lines use every move at ≤ 65 % of the
+  motor's measured limit, optional ones at ≤ 85 %.
+- **Readable.** Surfaces meant for a wall run or kick carry tag `runnable`, intended ledges `grab`; the renderer marks
+  them (ink-stroke banners on walls, prayer-flag lines over gaps, worn chalk on ledges — decor kind `routeMarker`).
+  The start of every line is visible from the path, and its end from its start.
+- **Numbers.** `MOTOR_REACH` (shared; measured by the movement suite on the budgeted motor, with a test that fails if
+  the motor drifts): wall-run length and height change at run and sprint speed, gap widths for jump / double jump /
+  dash at 0, ± 1 and ± 2 m of height, kick-ladder rise per pair of walls 2.5–4 m apart, ledge-grab reach, eave
+  reach, vine climb speed. Lines are built from it, never from guesses.
+- **Proof.** Per line: a reach-model check in `validateLevel`, and the real player driven by the route bot with
+  input jitter (mandatory lines 5 of 5 at ± 3 ticks; optional 4 of 5 at ± 2 ticks), plus the fall test (drop out at
+  each move: lands safe, walks back). Par times are measured, and each SHORTCUT must beat the path it skips.

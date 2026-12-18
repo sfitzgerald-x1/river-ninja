@@ -67,12 +67,15 @@ export const CROUCH_HEIGHT = 1.05;
  *  move:     W A S D (gamepad left stick) — CAMERA-RELATIVE
  *  look:     mouse (click the canvas to capture the pointer; Esc releases) / gamepad right stick
  *  jump:     Space            (gamepad A)
- *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
+ *  dodge:    Shift tap        (gamepad B)       — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
  *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
- *  throw:    E (right mouse also works, untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in
- *            range (a lock-on target wins). User: "Maybe e is shuriken".
+ *  heavy:    right mouse      (gamepad RB) — RESERVED for the heavy stroke (inert until combat consumes 'heavy'): the second sword verb: a committed heavy stroke (breaks poise, pierces
+ *            guard). Mixes with light swipes (light→heavy, light-light-heavy launcher); WASD held at a light swipe picks
+ *            a directional stroke (forward thrust / back slash / wide arc). User combat direction 2026-12-18.
+ *  throw:    E (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range (a lock-on target wins).
+ *            User: "Maybe e is shuriken".
  *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
  *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
  *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
@@ -101,8 +104,10 @@ export type Action =
    *  ability2 = Fire (R), ability3 = Phase (F). Left hand. */
   | 'ability1'
   | 'ability2'
-  | 'ability3';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3'];
+  | 'ability3'
+  /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
+  | 'heavy';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -224,11 +229,12 @@ export type DecorKind =
   | 'bridge'
   | 'mist'
   | 'stoneLantern'
-  | 'fence';
+  | 'fence'
+  | 'routeMarker'; // a platforming line's ink marker (tag 'banner' on a runnable wall, 'flags' across a gap, 'chalk' on a ledge lip); not collidable
 export interface Decor {
   id: number;
   kind: DecorKind;
-  pos: Vec3; // base point on the ground
+  pos: Vec3; // base point on the ground; a 'routeMarker' may have an ELEVATED anchor (flags strung across a gap, a banner on a wall)
   yaw: number;
   scale: number;
   seed: number;
@@ -308,6 +314,56 @@ export interface Level {
   forts: Fort[];
   checkpoints: Checkpoint[];
   backdrop: Backdrop;
+  /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
+   *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
+  routes?: ParkourRoute[];
+  /** Optional pickups (ink caches). Rule (same as GameEvents.pickup): on touch the game heals a living player by up to one
+   *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
+   *  emitted. Absent = none. */
+  pickups?: Pickup[];
+}
+
+export type ParkourMove = 'wallRun' | 'wallKick' | 'gap' | 'ledge' | 'mantle' | 'vine' | 'runUp' | 'shimmy' | 'drop';
+/** One move of a line. `at` is the move's world-space FEET ENDPOINT (where the player's feet are when the move is done);
+ *  its start is the previous move's `at` (or `route.start` for the first), and the last move's `at` equals `route.end`.
+ *  Validators and the route bot read these; wall / ledge roles are derived from the referenced ids — authors never
+ *  overwrite `Solid.tag` (roof graphs and other systems read it). */
+export type ParkourStep =
+  | {
+      move: 'gap';
+      at: Vec3;
+      /** Which reach limit the gap is authored against (MOTOR_REACH): a plain jump, a double jump, or an air dash. */
+      mode: 'jump' | 'doubleJump' | 'airDash';
+    }
+  | {
+      move: Exclude<ParkourMove, 'gap'>;
+      at: Vec3;
+      /** The solid the move uses (a runnable wall, an intended ledge, a vine solid). */
+      solidId?: number;
+      /** A climb Zone the move uses instead (a vine / climbable zone that is not a solid). */
+      zoneId?: number;
+    };
+export interface ParkourRoute {
+  id: number;
+  /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
+   *  shortcut (must beat the walked path's par) · cache (ends at a pickup). */
+  kind: 'lesson' | 'entry' | 'opener' | 'flank' | 'shortcut' | 'cache';
+  start: Vec3;
+  end: Vec3;
+  /** The intended moves in order (see ParkourStep for the endpoint convention). */
+  moves: ParkourStep[];
+  /** Expected completion time (s) for a competent player. */
+  par: number;
+  /** True: the only way forward (validators demand 5 / 5 jittered bot passes). Absent = optional. */
+  mandatory?: boolean;
+  /** Fort.id of the arena this line enters, if any. */
+  arena?: number;
+}
+export interface Pickup {
+  id: number;
+  pos: Vec3;
+  /** 'pip': restores one health pip (never above max). */
+  kind: 'pip';
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +442,14 @@ export type AnimState =
   | 'slideAttack' // attack while sliding: a low leg cut
   | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
   | 'getUp' // rising from a knockdown
-  | 'berserk'; // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  | 'berserk' // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  // combat variety (user 2026-12-18): the heavy verb, its launcher, directional light strokes
+  | 'heavyAttack' // right-click heavy stroke
+  | 'launcher' // light-light-heavy: a rising stroke that throws a light enemy into the air
+  | 'lunge' // forward-held light: a closing thrust
+  | 'backSlash' // back-held light: a retreating slash (a short hop back)
+  | 'wideSlash' // side-held light: a wide arc for groups
+  | 'launched'; // a light enemy thrown into the air by a launcher (juggle window)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -430,6 +493,17 @@ export interface CharacterView {
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
+  /** Optional body-language hints (the Shogun's fluid footwork; any actor may set them). MECHANICS set them; CHARACTERS
+   *  read them for posing. Absent = derive from yaw / velocity.
+   *  lookYaw: absolute world yaw (radians) the head and shoulders face — they lead the hips into a turn.
+   *  turnDir: an intended turn in progress, actor-relative (-1 left / 0 none / 1 right).
+   *  feint: a half-step that will not commit. While feinting, mechanics leave `telegraph` / `telegraphCommitted` unset and
+   *  emit no `enemyTelegraph`, so VFX shows no attack tell for it.
+   *  stance: 'guard' (light, breathing, ready) or 'planted' (weight set before a commitment). */
+  lookYaw?: number;
+  turnDir?: -1 | 0 | 1;
+  feint?: boolean;
+  stance?: 'guard' | 'planted';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -602,6 +676,8 @@ export type ControlCue =
   | 'waterRun'
   | 'swim'
   | 'attack'
+  | 'heavy'
+  | 'launcher'
   | 'charge'
   | 'throw'
   | 'lockOn'
@@ -615,14 +691,16 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
    *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
-  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean; /** pressed inside a swipeWindow: the stronger timed swipe */ timed?: boolean };
+  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean; /** pressed inside a swipeWindow: the stronger timed swipe */ timed?: boolean;
+    /** Which stroke (absent = an ordinary combo swipe): directional lights, the heavy, the launcher. */
+    style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
   hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
@@ -645,6 +723,11 @@ export interface GameEvents {
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
+  /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
+   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
+    startTime?: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
@@ -674,6 +757,9 @@ export interface GameEvents {
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
+  /** A pickup (Level.pickups) took effect: a living player touched it and HP increased (by up to one pip); it is now spent.
+   *  Emitted once, for HUD / VFX. At full HP nothing happens: no heal, no event, the pickup stays available. */
+  pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
   /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };
@@ -736,6 +822,12 @@ export interface Actor {
   maxHp(): number;
   awareness(): Awareness;
   canBeAssassinatedBy?(attacker: Actor): boolean;
+  /** Optional: true once this actor should leave the simulation for good (a despawned reinforcement, a fled
+   *  henchman). The Sim removes it at the NEXT settlement, which runs right after each step's actor loop (so an actor
+   *  marked gone during the actor loop is removed before that step's projectiles run; one marked gone during the
+   *  projectile phase stays until the next step's settlement). Dead bodies are NOT gone (corpses stay); the registered
+   *  player is never removed. */
+  gone?(): boolean;
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
   view(): CharacterView;
@@ -759,6 +851,11 @@ export interface SimContext {
   actors: Actor[];
   player: Actor | null;
   spawnProjectile(p: ProjectileLike): void;
+  /** Add an actor mid-step (boss reinforcements). It joins `actors` at the NEXT settlement, right after the actor loop:
+   *  a spawn made during the actor loop is not visible to actors later in that loop, is visible to that step's
+   *  projectiles, and first updates next step; a spawn made during the projectile phase joins after the next step's
+   *  actor loop. Every actor updates at most once per step. Use `nextId()` for its id. */
+  spawnActor(a: Actor): void;
   nextId(): number;
 }
 

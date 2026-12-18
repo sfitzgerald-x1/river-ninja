@@ -383,7 +383,7 @@ describe('events, stealth and view', () => {
     const vault: number[] = [];
     r3.until(() => r3.p.pos.z > 21, () => {
       if (r3.p.view().anim === 'vault') vault.push(r3.p.view().animProgress);
-      return { down: ['forward'] };
+      return { move: { x: 0, y: 0.7 } }; // (a normal vault: a full-speed one is a shorter speed vault, see v12)
     }, 200);
     expect(vault.length).toBe(frames(MOVE.vaultTime));
     expect(rising(vault)).toBe(true);

@@ -136,7 +136,7 @@ describe('the sword and targeting around round stems', () => {
     expect(w.p.pos.y).toBeGreaterThan(2.9); // standing on the post's round top
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
@@ -182,7 +182,7 @@ describe('from inside a thicket (zones never block combat: line of sight is soli
       w.step(w.input(['sneak']), 10);
       expect(w.sim.physics.inZone(w.ds[0].bounds(), 'thicket'), `inside ${inside}`).toBe(inside);
       expect(w.kit.combat.hud().prompt).toBe('Assassinate');
-      w.step(w.input(['sneak'], ['interact']));
+      w.step(w.input(['sneak'], ['attack']));
       w.step(w.input(['sneak']), 50);
       expect(w.ds[0].alive()).toBe(false);
     }
