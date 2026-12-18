@@ -100,7 +100,7 @@ export const MOVE = {
   dodgeCancelFrom: 0.32, // a jump or an attack may cut the roll's tail from here (i-frames are over)
   dodgeCooldown: 0.6, // from dodge start
   airDashTime: 0.2,
-  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime, restored ONLY by standing on the ground / finishing a mantle (not by walls, climbs or ledges)
+  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime, restored by dry ground, a finished mantle, a climb / ledge hang, or swimRecover s of calm swimming — never by wall runs, wall jumps or skim contact
   airDashIFrameStart: 0.02,
   airDashIFrameEnd: 0.17,
   airDashExitMul: 0.6,
@@ -134,6 +134,9 @@ export const MOVE = {
   hazardMarginXZ: 0.5, // the standing body keeps this far from hazard zones sideways
   hazardMarginY: 0.1, // … and this far above them
   safeReturnRadius: 3,
+  // --- climbing starts only from the air (user rule): jump onto a climbable face; the ground never climbs ---
+  climbMinAirTime: 0.15, // a fall (no jump) must have lasted this long before a climb may attach
+  wallRunMinWidth: 1.2, // faces narrower than this (tree trunks, posts) cannot be wall-run
   // --- climbing under a lip ---
   overhangReach: 0.9, // ledge probe height when climbing directly under an overhang (tower roofs)
   // --- landing ---
