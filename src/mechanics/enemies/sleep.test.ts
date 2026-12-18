@@ -1000,3 +1000,44 @@ describe('E-SLEEP.4 (review): the last member replaced, a pending duplicate and 
     expect(cut).toBe(1);
   });
 });
+
+describe('E-SLEEP.4 (review) 3, through the REAL Sim (core #220 passes the step\'s context): no test-side canSleep calls', () => {
+  for (const style of ['new array', 'in place'] as const) {
+    it(`a DORMANT squad wakes for a shogun added at runtime by replacing the actor array (${style}), no member updating first`, () => {
+      const w = setupActivated([spawn(2201, at(0, 0, 0), 0, { groupId: 220 }), spawn(2202, at(4, 0, 0), 0, { groupId: 220 })], at(0, 0, 150), wideFlat());
+      const placeholder = { id: 2203, alive: () => false, update: () => undefined, faction: 'enemy', pos: at(0, 0, 0) } as unknown as Actor;
+      w.sim.add(placeholder);
+      w.run(1);
+      let updates = 0;
+      for (const n of w.ninjas) {
+        const u = n.update.bind(n);
+        n.update = (c) => {
+          updates++;
+          u(c);
+        };
+      }
+      w.run(1);
+      expect(updates, 'dormant before the swap').toBe(0);
+      const boss = createShogun({ id: 2204, kind: 'shogun', pos: at(8, 0, 0), yaw: 0, groupId: 220 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken }) as unknown as Actor;
+      if (style === 'new array') w.sim.actors = w.sim.actors.map((a) => (a === placeholder ? boss : a));
+      else w.sim.actors.splice(w.sim.actors.indexOf(placeholder), 1, boss);
+      w.step(emptyInput());
+      expect(updates, 'both blades updated on the very next step').toBe(2);
+      w.run(1);
+      expect(updates).toBe(2 * (1 + 60));
+    });
+  }
+  it('one group scan per step through the real Sim: 4 blades + 4 archers of one squad in 60 actors', () => {
+    const w = setupActivated(Array.from({ length: 4 }, (_, i) => spawn(2210 + i, at(i * 3, 0, 0), 0, { groupId: 221 })), at(0, 0, 100), wideFlat());
+    for (let i = 0; i < 4; i++) w.sim.add(createArcher({ id: 2220 + i, kind: 'ninja', class: 'archer', pos: at(i * 3, 0, 6), yaw: 0, groupId: 221 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken }));
+    for (let i = 0; i < 51; i++) w.sim.add({ id: 2300 + i, alive: () => false, update: () => undefined, faction: 'enemy', groupId: 221, pos: at(0, 0, 0) } as unknown as Actor);
+    w.run(0.25);
+    expect(w.sim.actors.length).toBe(60);
+    const sq = squadFor(w.sim.physics, 221);
+    const r0 = sq.othersReads;
+    w.run(1);
+    const perStep = (sq.othersReads - r0) / 60;
+    if (LOG) console.log(`[sleep 4] real Sim, 60 actors: ${perStep} group scans per step`);
+    expect(perStep).toBe(1);
+  });
+});
