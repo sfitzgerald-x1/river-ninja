@@ -284,16 +284,30 @@ export class Player implements PlayerActor {
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
     const consulted = m.mode !== 'hurt';
-    const d = (this.directive = consulted ? this.combat.update(ctx, this, m) : FREE);
+    // (v4.4 H3: a snap answer is visible only in the afterMotor of the step that produced it — never to update)
+    m.snapResult = undefined;
+    const hp0 = this.health.hp;
+    let d = (this.directive = consulted ? this.combat.update(ctx, this, m) : FREE);
     if (!consulted) this.hooks().tickClocks?.(ctx);
+    // v4.4 H2: a hit taken INSIDE update (hurt or death) cancels the directive's move: the motor does not execute its
+    // phaseStep / snapTo (snapResult 'blocked'), combat still gets its one afterMotor, and the blink is not published
+    const moves = !!(d as { phaseStep?: unknown }).phaseStep || !!d.snapTo;
+    const cancelled = consulted && moves && (this.health.hp < hp0 || !this.alive() || (m.mode as string) === 'hurt' || (m.mode as string) === 'dead');
+    if (cancelled) d = this.directive = { ...d, phaseStep: undefined, snapTo: undefined, vanish: undefined } as MotorDirective;
+    // v4.4 H1: the still Phase (and Berserk) of THIS step's directive is in force during the motor's step — its body
+    // contact (separation inside the move) reads it; only the blink that depends on a successful snap waits for afterMotor
+    const wasPhased = this.phased;
+    this.berserk = !!d.berserk;
+    this.phased = !!d.phased;
+    this.vanish = !!(d as { vanish?: boolean }).vanish && !(d as { phaseStep?: unknown }).phaseStep && !d.snapTo;
     // 3. motor
     const res = m.step(ctx, ctx.input, d);
+    if (cancelled) m.snapResult = 'blocked';
     // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
     // snapTo) — in this same step, BEFORE anything the Player derives from combat for it (the ability flags below,
     // the stealth profile, the view, i-frames read by later actors' hits) is read
     if (consulted) this.hooks().afterMotor?.(ctx, this, m);
     this.berserk = !!d.berserk;
-    const wasPhased = this.phased;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish;
     // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player

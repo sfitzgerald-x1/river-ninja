@@ -3537,9 +3537,12 @@ export class Motor implements MotorView {
     const FOOT = [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]];
     const path: { p: Vec3; s: number }[] = [];
     let prev = { ...this.pos };
+    // v4.4: once the path loses walkable support (ground falling away beyond snapDown) its height is FIXED for the rest
+    // of the sweep — no step-up onto a far face (a far deck at the same height or lower is a valid end; higher: a wall)
+    let floating = !ground;
     for (let s = step; s <= A.distance + 1e-9; s += step) {
       const q = { x: this.pos.x + ux * s, y: prev.y, z: this.pos.z + uz * s };
-      if (ground) {
+      if (!floating) {
         // v4.2: FOOTPRINT-aware support (the leading corners meet a ramp, kerb, step or stair before the centre does);
         // when the body's box itself meets a riser first, the step-up walking uses (≤ stepHeight, walkable, head room)
         const reach = prev.y + MOVE.stepHeight + 0.01;
@@ -3564,20 +3567,16 @@ export class Motor implements MotorView {
         const rise = top - prev.y;
         if (rise > MOVE.stepHeight + 1e-9 || (rise > 0.01 && !walk)) break; // a rise it could not walk
         if (rise >= -MOVE.snapDown) q.y = Math.max(top + LOCAL.restEps, prev.y - MOVE.snapDown); // follow the ground
-        // (ground falling away further: crossed at the current height)
+        else floating = true; // (ground falling away further: crossed at the current height, from here on)
       }
-      // v4.2: CONTINUOUS sweep — the body's box over the whole segment (the union of its boxes at both ends, at the
-      // higher of the two heights: a step up lifts in place, a step down drops at the far end), so a solid or kill
-      // volume narrower than the sample spacing between two samples cannot be skipped; and the pose itself
+      // CONTINUOUS sweep (v4.2; v4.4: by the actual time of overlap): the body's box moved over the whole segment at the
+      // higher of the two heights (a step up lifts in place, a step down drops at the far end) — a solid or kill volume
+      // narrower than the sample spacing cannot be skipped, and a corner passed diagonally is not hit by mistake
       const b = this.bounds(h, q);
       const yy = Math.max(prev.y, q.y);
-      const b0 = this.bounds(h, { x: prev.x, y: yy, z: prev.z });
-      const b1 = this.bounds(h, { x: q.x, y: yy, z: q.z });
-      const sweep: Box3 = {
-        min: { x: Math.min(b0.min.x, b1.min.x), y: yy, z: Math.min(b0.min.z, b1.min.z) },
-        max: { x: Math.max(b0.max.x, b1.max.x), y: yy + h, z: Math.max(b0.max.z, b1.max.z) },
-      };
-      if (!ph.isFree(b) || !ph.isFree(sweep) || ph.inZone(b, 'killVolume') || ph.inZone(sweep, 'killVolume')) break;
+      const lift = this.bounds(h, { x: prev.x, y: yy, z: prev.z });
+      if (!ph.isFree(b) || ph.inZone(b, 'killVolume') || !ph.isFree(lift) || ph.inZone(lift, 'killVolume')) break;
+      if (!this.sweepClear(prev.x, prev.z, q.x, q.z, yy, h)) break;
       path.push({ p: q, s });
       prev = q;
     }
@@ -3641,6 +3640,56 @@ export class Motor implements MotorView {
   }
 
   /**
+   * v4.4: the body box (radius BODY_R, height h, feet at y) moved STRAIGHT and horizontally from (ax, az) to (bx, bz)
+   * touches no solid, no kill volume and no terrain — judged by the actual time of overlap per candidate (the swept
+   * AABB: overlap on every axis at the same time; the enclosing box only FINDS candidates; a round solid is checked at
+   * that time with the physics' own test), terrain sampled every 2.5 cm.
+   */
+  sweepClear(ax: number, az: number, bx: number, bz: number, y: number, h: number): boolean {
+    const ph = this.ctx.physics;
+    const R = BODY_R;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const enc: Box3 = { min: { x: Math.min(ax, bx) - R, y, z: Math.min(az, bz) - R }, max: { x: Math.max(ax, bx) + R, y: y + h, z: Math.max(az, bz) + R } };
+    const span = (a0: number, d: number, lo: number, hi: number): [number, number] => {
+      // centre(t) = a0 + d·t; the body [c − R, c + R] overlaps (lo, hi) while c − R < hi and c + R > lo
+      if (Math.abs(d) < 1e-12) return a0 - R < hi && a0 + R > lo ? [0, 1] : [1, 0];
+      let t0 = (lo - R - a0) / d;
+      let t1 = (hi + R - a0) / d;
+      if (t0 > t1) [t0, t1] = [t1, t0];
+      return [Math.max(0, t0), Math.min(1, t1)];
+    };
+    /** The time interval [t0, t1] the moving body overlaps box `o` on every axis at once, or null. */
+    const when = (o: Box3): [number, number] | null => {
+      if (o.max.y <= y || o.min.y >= y + h) return null;
+      const [x0, x1] = span(ax, dx, o.min.x, o.max.x);
+      const [z0, z1] = span(az, dz, o.min.z, o.max.z);
+      const t0 = Math.max(x0, z0);
+      const t1 = Math.min(x1, z1);
+      return t0 < t1 ? [t0, t1] : null;
+    };
+    const at = (t: number) => this.bounds(h, { x: ax + dx * t, y, z: az + dz * t });
+    for (const sd of ph.querySolids(enc)) {
+      const w = when(sd.box);
+      if (!w) continue;
+      if ((sd as { shape?: string }).shape !== 'cylinder') return false;
+      // (a round stem inside its box: the physics' own test, finely across the box-overlap interval)
+      const m = Math.max(2, Math.ceil(((w[1] - w[0]) * Math.hypot(dx, dz)) / 0.02));
+      for (let k = 0; k <= m; k++) if (!ph.isFree(at(w[0] + ((w[1] - w[0]) * k) / m))) return false;
+    }
+    for (const z of ph.level.zones) if (z.kind === 'killVolume' && when(z.box)) return false;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.025));
+    const fr = R * 0.9;
+    for (let k = 0; k <= n; k++) {
+      const cx = ax + (dx * k) / n;
+      const cz = az + (dz * k) / n;
+      const top = Math.max(ph.terrain.height(cx, cz), ph.terrain.height(cx - fr, cz - fr), ph.terrain.height(cx + fr, cz - fr), ph.terrain.height(cx - fr, cz + fr), ph.terrain.height(cx + fr, cz + fr));
+      if (y < top - 0.001) return false; // (the physics EPS)
+    }
+    return true;
+  }
+
+  /**
    * v4.2: a clear pose for the end of a wedged still Phase — `stored` (the last pose during it that overlapped no body)
    * re-validated NOW (free, supported within snapDown, out of hazards and deep water, no living body), else the nearest
    * such pose within 1.5 m; each reached by a swept straight line from where he is. Null: stay (separation works).
@@ -3657,15 +3706,9 @@ export class Motor implements MotorView {
       if (w && w.depth >= MOVE.shallowDepth && p.y < w.surfaceY) return null;
       return p;
     };
-    const swept = (to: Vec3) => {
-      const n = Math.max(1, Math.ceil(Math.hypot(to.x - this.pos.x, to.z - this.pos.z) / 0.05));
-      const y = Math.max(this.pos.y, to.y);
-      for (let k = 1; k <= n; k++) {
-        const b = this.bounds(STAND_HEIGHT, { x: this.pos.x + ((to.x - this.pos.x) * k) / n, y, z: this.pos.z + ((to.z - this.pos.z) * k) / n });
-        if (!ph.isFree(b) || ph.inZone(b, 'killVolume')) return false;
-      }
-      return true;
-    };
+    // (v4.4: every rollback is a CONTINUOUS sweep of the real body, and never longer than 1.5 m — the cached pose too)
+    const swept = (to: Vec3) =>
+      Math.hypot(to.x - this.pos.x, to.z - this.pos.z) <= 1.5 + 1e-9 && this.sweepClear(this.pos.x, this.pos.z, to.x, to.z, Math.max(this.pos.y, to.y), STAND_HEIGHT);
     if (stored) {
       const v = clear(stored);
       if (v && swept(v)) return v;
