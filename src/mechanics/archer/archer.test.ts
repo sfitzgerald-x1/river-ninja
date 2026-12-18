@@ -1523,7 +1523,7 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
   const angle = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const setScanT = (a: ArcherActor, t: number) => ((a as unknown as { watchT: number }).watchT = t);
 
-  it('scanYaw aims LIVE from where it stands at every range (no threshold, no snap); with no valid bearing it HOLDS its current yaw', () => {
+  it('scanYaw aims LIVE from where it stands at every range (no threshold, no snap); within 0.15 m a point keeps its last valid bearing; with none ever it HOLDS its current yaw', () => {
     const w = arena([archerSpawn(1011, at(0, 0, 0), 0)], at(0, 0, -60), { player: 'stub' });
     const a = w.archers[0];
     const P = at(0.65, 0, -1.6);
@@ -1543,13 +1543,17 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
       prev = y;
     }
     expect(jump).toBeLessThan((1 * PI) / 180);
-    // coincident (< 0.15 m): no bearing — it holds the yaw it has now (no turn toward any authored direction)
+    // close lane 5: within 0.15 m a point keeps its LAST VALID bearing (never drops out, never jumps)
+    a.pos = at(P.x + 0.2, 0, P.z);
+    const lastValid = a.scanYaw()!;
     a.pos = at(P.x + 0.05, 0, P.z);
     a.yaw = -PI / 2;
-    expect(angle(a.scanYaw()!, -PI / 2)).toBeLessThan(1e-6);
+    expect(angle(a.scanYaw()!, lastValid)).toBeLessThan(1e-6);
+    // no valid bearing ever (a fresh watch list read from on top of its point): it HOLDS the yaw it has now
+    a.setWatch([P]);
     a.pos = at(P.x, 0, P.z); // exactly on it
     a.yaw = 0.3;
-    expect(angle(a.scanYaw()!, 0.3)).toBeLessThan(1e-6);
+    expect(angle(a.scanYaw(a.lookout.postDwell + 0.1)!, 0.3)).toBeLessThan(1e-6);
   });
 
   // close lane 2 ---------------------------------------------------------------------------------------------------
@@ -1752,6 +1756,194 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
     const best = bestOffAxis(a, pts);
     console.log(`close lane 4 shove: heading = a fresh lookout's there; worst point ${((Math.max(...best) * 180) / PI).toFixed(2)}° off-axis over a cycle`);
     expect(Math.max(...best)).toBeLessThanOrEqual(usable + 1e-9);
+  });
+
+  // close lane 5 ---------------------------------------------------------------------------------------------------
+  type Grp = { pts: Vec3[] };
+  type Frz = { groups: Grp[]; from: number };
+  const guts5 = (a: ArcherActor) =>
+    a as unknown as { watchT: number; seen: boolean; returning: boolean; frozenScan: (Frz & { at: Vec3 }) | null; shareIndex(f: Frz, local: number): number; lastBearing: Map<Vec3, number> };
+  /** The active group at scan time t (after scanYaw(t) has run): its members' valid bearings, and the worst off-axis one. */
+  const worstMember = (a: ArcherActor, t: number, heading: number) => {
+    const g5 = guts5(a);
+    const f = g5.frozenScan;
+    if (!f || !f.groups.length) return 0;
+    const L5 = a.lookout;
+    const n = a.scanDirections().length;
+    const cycle = L5.postDwell + L5.watchDwell * n;
+    const u = ((t % cycle) + cycle) % cycle;
+    const i = Math.min(n - 1, Math.floor((u - L5.postDwell) / L5.watchDwell));
+    const local = u - L5.postDwell - i * L5.watchDwell;
+    const grp = f.groups[g5.shareIndex(f, local)];
+    let worst = 0;
+    for (const q of grp.pts) {
+      const b = Math.hypot(q.x - a.pos.x, q.z - a.pos.z) >= 0.15 ? yawTo(a.pos, q) : g5.lastBearing.get(q);
+      if (b === undefined) continue;
+      worst = Math.max(worst, angle(heading, b));
+    }
+    return worst;
+  };
+  const pt5 = (f: Vec3, b: number, r: number) => at(f.x + r * Math.sin((b * PI) / 180), f.y, f.z + r * Math.cos((b * PI) / 180));
+  const L5 = at(0, 0, 1.2);
+  const drift5 = [pt5(L5, 0, 0.2), pt5(L5, 70, 0.7)];
+
+  it("close lane 5: the reviewer's mid-dwell 0.30 m and 0.49 m pushes along 33° — every member stays inside 40° of the heading, and a stationary player on the first lane is seen within one group share", () => {
+    const rows: string[] = [];
+    for (const d of [0.3, 0.49]) {
+      const w = arena([archerSpawn(1661, at(0, 0, 0), PI, { watch: drift5 })], at(0, 0, -65), { player: 'stub' });
+      Object.assign(w.player, { noBodyContact: true });
+      const a = w.archers[0];
+      w.run(0.1);
+      a.pos = { ...L5 };
+      const g5 = guts5(a);
+      g5.watchT = 6.01;
+      a.scanYaw();
+      const displaced = pt5(L5, 33, d);
+      a.pos = { ...displaced };
+      const h = a.scanYaw()!;
+      const worst = worstMember(a, g5.watchT, h);
+      const first = yawTo(a.pos, drift5[0]);
+      (w.player as { pos: Vec3 }).pos = pt5(displaced, (first * 180) / PI, 3);
+      const share = a.lookout.watchDwell / Math.max(1, g5.frozenScan!.groups.length);
+      let seenAt = -1;
+      const t0 = w.sim.time;
+      w.run(share + 0.5, undefined, () => {
+        if (seenAt < 0 && g5.seen) seenAt = w.sim.time - t0;
+        return seenAt >= 0;
+      });
+      // control: a fresh lookout standing there (the reviewer's ≈ 6.1 s)
+      const v = arena([archerSpawn(1661, at(0, 0, 0), PI, { watch: drift5 })], at(0, 0, -65), { player: 'stub' });
+      Object.assign(v.player, { noBodyContact: true });
+      const b = v.archers[0];
+      v.run(0.1);
+      b.pos = { ...displaced };
+      guts5(b).watchT = 6.01;
+      (v.player as { pos: Vec3 }).pos = { ...w.player.pos };
+      let fresh = -1;
+      const f0 = v.sim.time;
+      v.run(18, undefined, () => {
+        if (fresh < 0 && guts5(b).seen) fresh = v.sim.time - f0;
+        return fresh >= 0;
+      });
+      rows.push(`${d} m: heading ${((h * 180) / PI).toFixed(1)}°, worst member ${((worst * 180) / PI).toFixed(1)}° off-axis, ${g5.frozenScan!.groups.length} group(s); the player on the first lane seen after ${seenAt.toFixed(2)} s (one share ${share.toFixed(1)} s; a fresh lookout there ${fresh.toFixed(2)} s)`);
+      expect(worst).toBeLessThanOrEqual(usable + 1e-9);
+      expect(seenAt).toBeGreaterThanOrEqual(0);
+      // within one group share (+ the turn to it and the notice), and never later than a fresh lookout standing there
+      expect(seenAt).toBeLessThanOrEqual(share + 0.5);
+      expect(seenAt).toBeLessThanOrEqual(fresh + 0.25);
+    }
+    console.log(`close lane 5 pushes:\n  ${rows.join('\n  ')}`);
+  });
+
+  it("close lane 5: the reviewer's rear sneak contact — the real player leaning in from behind along 33°: the watched point never leaves the cone; sight frames ≥ the same route stopped short of contact", () => {
+    const P5 = at(0, 0, 1.4);
+    const Q5 = at(0.7 * Math.sin((70 * PI) / 180), 0, 1.2 + 0.7 * Math.cos((70 * PI) / 180));
+    const run = (contact: boolean) => {
+      const w = arena([archerSpawn(1661, at(0, 0, 0), PI, { watch: [P5, Q5] })], at(0, 0, -65));
+      const a = w.archers[0];
+      w.run(0.1);
+      a.pos = { ...L5 };
+      const g5 = guts5(a);
+      g5.watchT = 6.1;
+      w.run(2);
+      const mv = (33 * PI) / 180;
+      Object.assign(w.player.pos, at(-0.71 * Math.sin(mv), 0, L5.z - 0.71 * Math.cos(mv)));
+      w.setCamera(mv);
+      let seen = 0;
+      let worst = 0;
+      let moved = 0;
+      for (let f = 0; f < 180; f++) {
+        const gap = Math.hypot(a.pos.x - w.player.pos.x, a.pos.z - w.player.pos.z);
+        w.step(contact || gap > 0.9 ? w.input(['forward', 'sneak']) : w.input());
+        if (g5.seen) seen++;
+        worst = Math.max(worst, angle(a.yaw, yawTo(a.pos, P5)));
+        moved = Math.max(moved, Math.hypot(a.pos.x - L5.x, a.pos.z - L5.z));
+      }
+      w.run(0.7);
+      return { seen, worst, moved, aware: a.awareness() };
+    };
+    const short = run(false);
+    const contact = run(true);
+    console.log(`close lane 5 sneak contact: stopped short ${short.seen} sight frames (${short.aware}); with contact (pushed ${(contact.moved * 100).toFixed(1)} cm) ${contact.seen} (${contact.aware}); the watched point at most ${((contact.worst * 180) / PI).toFixed(1)}° off its body yaw`);
+    expect(contact.seen).toBeGreaterThanOrEqual(short.seen);
+    expect(contact.worst).toBeLessThanOrEqual((50 * PI) / 180);
+  });
+
+  it('close lane 5: the coverage invariant — every frame of a dwell, every member with a bearing within 40° of the heading — over the 72 + 120 placements and 60 s of seeded random sub-0.5 m nudges', () => {
+    const shapes5: Vec3[][] = [[fwd(0, 6)], [fwd(-0.2, 6), fwd(0.2, 6)], [fwd(0, 2), fwd((30 * PI) / 180, 20)], [at(0, 0, 2.2), at(0, 0, 2.35), at(0.69, 0, 1.33)], drift5];
+    let worst = 0;
+    let frames = 0;
+    let cases = 0;
+    for (const pts of shapes5)
+      for (const r of [0.5, 1.2, 2.4])
+        for (let k = 0; k < 8; k++) {
+          const w = arena([archerSpawn(1662, at(0, 0, 0), 0, { watch: pts })], at(0, 0, -65), { player: 'stub' });
+          const a = w.archers[0];
+          a.pos = fwd((k * PI) / 4, r);
+          cases++;
+          const cyc = a.scanCycle();
+          for (let t = 0; t < cyc; t += 1 / 60) {
+            const y = a.scanYaw(t);
+            if (y === null) continue;
+            frames++;
+            worst = Math.max(worst, worstMember(a, t, y));
+          }
+        }
+    // 60 s in the sim with a random nudge (< 0.5 m) every second
+    let rng = 12345;
+    const rand = () => ((rng = (rng * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const w = arena([archerSpawn(1663, at(0, 0, 0), 0, { watch: drift5.concat([fwd(0.4, 6)]) })], at(0, 0, -65), { player: 'stub' });
+    const a = w.archers[0];
+    const g5 = guts5(a);
+    let worstSim = 0;
+    for (let f = 0; f < 3600; f++) {
+      if (f % 60 === 30) {
+        const ang = rand() * 2 * PI;
+        const d = rand() * 0.49;
+        a.pos = at(a.pos.x + Math.sin(ang) * d, a.pos.y, a.pos.z + Math.cos(ang) * d);
+      }
+      w.step();
+      const y = a.scanYaw(g5.watchT);
+      if (y === null || g5.returning) continue;
+      worstSim = Math.max(worstSim, worstMember(a, g5.watchT, y));
+    }
+    console.log(`close lane 5 invariant: ${cases} placements, ${frames} dwell frames — worst member ${((worst * 180) / PI).toFixed(2)}° off the heading; 60 s of random nudges — worst ${((worstSim * 180) / PI).toFixed(2)}° (usable 40°)`);
+    expect(cases).toBe(120);
+    expect(worst).toBeLessThanOrEqual(usable + 1e-9);
+    expect(worstSim).toBeLessThanOrEqual(usable + 1e-9);
+  });
+
+  it('close lane 5: a walk home drops the dwell\'s groups — the first resumed scan aims as a fresh lookout would there', () => {
+    const pts = [at(0.31, 0, 0.28), at(0.4, 0, 0.55)];
+    const w = arena([archerSpawn(1664, at(0, 0, 0), PI, { watch: pts })], at(0, 0, -65), { player: 'stub' });
+    w.player.stealth = () => ({ hidden: true, untargetable: true, phased: true, noiseRadius: 0, sneaking: false });
+    const a = w.archers[0];
+    const g5 = guts5(a);
+    g5.watchT = 6.1;
+    w.step();
+    const before = g5.frozenScan;
+    for (const dx of [9, -9, 9, -9]) {
+      deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'sprintSlash', damage: 0, knockback: at(dx, 1, 0), pos: { ...a.pos }, heavy: false });
+      w.run(14 / 60);
+    }
+    let resumed: { at: Vec3; mine: number; fresh: number } | null = null;
+    let returned = false;
+    for (let i = 0; i < 1800 && !resumed; i++) {
+      w.step();
+      if (g5.returning) returned = true;
+      if (returned && !g5.returning && a.awareness() === 'unaware') {
+        const y = a.scanYaw(g5.watchT);
+        if (y === null) continue;
+        const v = arena([archerSpawn(1665, at(0, 0, 0), PI, { watch: pts })], at(0, 0, -65), { player: 'stub' }).archers[0];
+        v.pos = { ...a.pos };
+        resumed = { at: { ...a.pos }, mine: y, fresh: v.scanYaw(g5.watchT)! };
+      }
+    }
+    console.log(`close lane 5 return: walked home ${returned}; first resumed scan at (${resumed?.at.x.toFixed(3)}, ${resumed?.at.z.toFixed(3)}): ${((resumed!.mine * 180) / PI).toFixed(2)}° vs a fresh lookout ${((resumed!.fresh * 180) / PI).toFixed(2)}°; pre-hit cache reused ${g5.frozenScan === before}`);
+    expect(returned).toBe(true);
+    expect(resumed).not.toBeNull();
+    expect(g5.frozenScan).not.toBe(before);
+    expect(angle(resumed!.mine, resumed!.fresh)).toBeLessThan(1e-6);
   });
 
   it('close lane 2: setWatch drops the previous list\'s facing — a new list is aimed from scratch', () => {
