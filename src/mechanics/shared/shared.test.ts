@@ -834,6 +834,21 @@ describe('separation', () => {
     expect(separationPush(c, boss)).toEqual({ x: 0, y: 0, z: 0 });
     expect(separationPush(c, nearBoss).z).toBeCloseTo(14, 5); // it takes nearly the whole 0.4 m correction: capped at maxSpeed
   });
+  it('a vanished actor (noBodyContact) pushes nobody and is pushed by nobody; contact returns with its body', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const boss = new TrainingDummy({ id: 60, pos: AT(-15, 0.05), kind: 'shogun', hp: 320 }); // 5 cm from the player
+    sim.add(boss);
+    settle(5);
+    p.pos.y = boss.pos.y;
+    const c = { ...ctx(), actors: [p, boss] };
+    expect(Math.hypot(separationPush(c, p).x, separationPush(c, p).z)).toBeGreaterThan(1);
+    Object.defineProperty(boss, 'noBodyContact', { value: true, configurable: true });
+    expect(separationPush(c, p)).toEqual({ x: 0, y: 0, z: 0 });
+    expect(separationPush(c, boss)).toEqual({ x: 0, y: 0, z: 0 });
+    Object.defineProperty(boss, 'noBodyContact', { value: false, configurable: true });
+    expect(Math.hypot(separationPush(c, p).x, separationPush(c, p).z)).toBeGreaterThan(1);
+  });
   it('nobody runs through a body: a sprinting player is stopped by a ninja and by the shogun; a roll passes through', () => {
     const { sim, settle } = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });

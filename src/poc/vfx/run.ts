@@ -7,11 +7,14 @@ import { clamp, v3, yawOf } from '../../core/math';
 const release = v3(0.86, 1.92, -3.8), landingNormal = v3(0, 1, 0);
 const gate = v3(0.86, 0, -3.8), left = v3(-1.96, 0, -1.81), near = v3(1.12, 0, -0.48);
 const start = v3(-1.62, 0, 0.78);
+const exits = [v3(-2.55, 0, -2.64), v3(0, 0, -3.1), v3(2.6, 0, -1.92)];
 const ease = (t: number) => clamp(t, 0, 1);
 
 /** Scripted opportunities, not a second game simulation. */
 export class RunStudy {
   private boss = -1;
+  private phase: 1 | 2 | 3 = 1;
+  private real = 0;
   private age = 0;
   private move = -1;
   private pos = new Vector3();
@@ -30,7 +33,7 @@ export class RunStudy {
   constructor(private player: CharacterView, private foe: CharacterView, private hud: HudView, private bus: EventBus<GameEvents>) {}
 
   enter(index: number) {
-    this.boss = index; this.age = 0; this.move = this.action = this.dash = this.cast = -1;
+    this.boss = index; this.phase = 1; this.age = 0; this.move = this.action = this.dash = this.cast = -1;
     this.player.phased = this.player.hidden = this.player.berserk = this.hud.hidden = false;
     this.hud.dead = this.hud.paused = false; this.hud.prompt = null; this.zones.length = 0;
     this.bus.emit('runStart', { at: 0 });
@@ -79,6 +82,12 @@ export class RunStudy {
     if (key === 'Tab' || key === 'KeyP') { this.hud.paused = !this.hud.paused; return; }
     if (this.hud.paused) return;
     if (key === 'KeyC' || key === 'KeyK') { this.end(key === 'KeyC'); return; }
+    if (key === 'KeyQ' && this.hud.boss && this.phase < 3) {
+      this.phase = this.phase === 1 ? 2 : 3;
+      this.hud.boss.hp = this.phase === 2 ? 10 : 5;
+      this.bus.emit('bossPhase', { enemyId: this.foe.id, fortId: this.boss, phase: this.phase, boss: this.foe.boss });
+      return;
+    }
     if (key === 'KeyB' && this.hud.boss) {
       this.bus.emit('bossDefeated', { enemyId: this.foe.id, fortId: this.boss, boss: this.hud.boss.id });
       this.move = -1; run.kills++; run.bosses++; this.foe.presence = 0; this.foe.exposed = false;
@@ -90,7 +99,7 @@ export class RunStudy {
     if (key === 'Mouse0') this.reveal();
     if (key === 'Mouse0' && this.hud.prompt) {
       const skill = this.hud.abilities![this.boss]; skill.unlocked = true; this.hud.prompt = null;
-      this.bus.emit('abilityUnlocked', { id: skill.id, pos: this.player.pos }); return;
+      this.bus.emit('abilityUnlocked', { id: skill.id, pos: gate }); return;
     }
     const i = ['KeyX', 'KeyR', 'KeyF'].indexOf(key);
     if (i !== -1) {
@@ -134,7 +143,10 @@ export class RunStudy {
       f.anim = 'idle'; f.telegraph = undefined;
       if (this.move === 0) this.bus.emit('enemyTelegraph', { enemyId: f.id, pos: gate, kind: 'rush', duration: 0.7 });
       if (this.move === 1) this.bus.emit('enemyTelegraph', { enemyId: f.id, pos: gate, kind: 'fire', duration: 0.95 });
-      if (this.move === 2) this.blink(f, false);
+      if (this.move === 2) {
+        if (this.boss === 2) this.real = (this.real + 1) % exits.length;
+        this.blink(f, false);
+      }
       if (this.move === 3) {
         this.target.copy(this.player.pos);
         Object.assign(this.cleaver.vel, this.travel.copy(this.target).sub(release).divideScalar(0.8));
@@ -144,6 +156,12 @@ export class RunStudy {
   }
   private blink(actor: CharacterView, opening: boolean) {
     const foe = actor === this.foe;
+    if (foe && this.boss === 2 && opening) {
+      exits.forEach((to, portalId) => this.bus.emit('teleport', {
+        actorId: actor.id, portalId, phase: 'appear', from: gate, to, duration: 0.6,
+      }));
+      return;
+    }
     this.bus.emit('teleport', { actorId: actor.id, phase: opening ? 'appear' : 'vanish', from: foe ? gate : this.dashFrom,
       to: foe ? left : this.dashTo, duration: !foe ? 0.1 : opening ? 0.34 : 0.38 });
   }
@@ -184,7 +202,7 @@ export class RunStudy {
     if (this.cast >= 0) {
       const age = this.age - this.cast, flight = age - 0.15, travel = this.castFrom.distanceTo(this.castTo) / 24;
       const bolt = this.bolt;
-      this.player.anim = 'throw'; this.player.animProgress = ease(age / 0.45);
+      this.player.anim = 'cast'; this.player.animTime = age; this.player.animProgress = ease(age / 0.45);
       if (flight >= 0 && flight - dt < 0) this.bus.emit('throw', {
         ownerId: this.player.id, projectileId: bolt.id, kind: bolt.kind, pos: this.castFrom, vel: bolt.vel,
       });
@@ -227,9 +245,17 @@ export class RunStudy {
       if (t < 0.38) f.presence = 1 - t / 0.38;
       else {
         if (t >= 0.53 && t - dt < 0.53) this.blink(f, true);
-        Object.assign(f.pos, left); f.presence = ease((t - 0.53) / 0.34); this.face();
-        f.anim = f.presence < 1 ? 'portal' : t < 1.57 ? 'recover' : 'idle';
-        f.exposed = t >= 0.87 && t < 0.87 + (this.boss === 3 ? 0.7 : 0.9);
+        const feint = this.boss === 2, reveal = feint ? 0.99 : 0.53;
+        if (feint && t >= reveal && previous < reveal) {
+          exits.forEach((pos, portalId) => {
+            if (portalId !== this.real) this.bus.emit('teleportCancelled', { actorId: f.id, pos, portalId, reason: 'feint' });
+          });
+        }
+        const landed = feint ? 1.13 : 0.87;
+        f.presence = ease((t - reveal) / (landed - reveal));
+        if (t >= reveal) { Object.assign(f.pos, feint ? exits[this.real] : left); this.face(); }
+        f.exposed = t >= landed && t < landed + (feint ? 0.9 : 0.7);
+        f.anim = f.presence < 1 ? 'portal' : f.exposed ? 'recover' : 'idle';
       }
     } else if (this.move === 3) {
       const flight = t - 0.55, blade = this.cleaver;
