@@ -1,7 +1,7 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -199,6 +199,27 @@ export class Player implements PlayerActor {
   }
   maxHp(): number {
     return this.health.max;
+  }
+  /** The shrine bell (PlayerActor seam, src/game/shrines.ts): unlock a boss ability — forwarded to the combat module
+   *  (idempotent there; a module without abilities ignores it). */
+  grantAbility(id: AbilityId): void {
+    this.combat.grantAbility?.(id);
+  }
+  /** A new run: lock every ability again and clear their cooldowns (forwarded to the combat module). */
+  clearAbilities(): void {
+    this.combat.clearAbilities?.();
+  }
+  /**
+   * The bell's full restore (PlayerActor seam): HP to the maximum and combat's `refill` (shurikens, ability charges /
+   * cooldowns); the regen timer restarts. Emits nothing (the game emits `abilityUnlocked`). A DEAD player is not
+   * restored (only respawn brings him back; nothing changes); during the spawn-in he is alive and is restored. Hurt /
+   * knockdown, the mercy window and an active ability are left as they are (a restore is not a reset).
+   */
+  restore(_ctx: SimContext): void {
+    if (!this.alive()) return;
+    this.health.hp = this.health.max;
+    this.regenT = 0;
+    this.combat.refill?.();
   }
   awareness(): Awareness {
     return 'unaware';
