@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
+import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
   kind: 'pine' | 'blossom' | 'maple' | 'summer';
@@ -95,6 +96,11 @@ export async function readForest(signal?: AbortSignal) {
       return { geometry: part.geometry, material };
     }));
   }
+  // A few small trees end below head height. Join those boles to their
+  // lifted forks with a slim, tapered leader in the existing bark wash.
+  const leader=new T.CylinderGeometry(.32,.48,1,8).translate(0,.5,0);
+  leader.computeBoundingSphere();
+  variants.set('Leader',[{geometry:leader,material:variants.get('CommonTree_1')![0].material}]);
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
     for (const [name, parts] of variants) if (!name.startsWith('Maple_') && !name.startsWith('Summer_')) {
@@ -109,11 +115,52 @@ export async function readForest(signal?: AbortSignal) {
   } };
 }
 
+// Bound the underside of each cultivar once, not millions of transformed
+// vertices per level. Assign whole triangles to their lowest 5% height band.
+function canopyProfile(parts:Part[]) {
+  const bands=new Map<number,{floor:number;radius:number;lever:number}>();
+  for(const {geometry} of parts) {
+    const p=geometry.attributes.position, index=geometry.index;
+    for(let i=0;i<(index?.count??p.count);i+=3) {
+      let floor=Infinity, radius2=0, lever=0;
+      for(let j=i;j<i+3;j++) {
+        const k=index?.getX(j)??j, y=p.getY(k);
+        floor=Math.min(floor,y);
+        radius2=Math.max(radius2,p.getX(k)**2+p.getZ(k)**2);
+        lever=Math.max(lever,Math.abs(y-.405));
+      }
+      const id=Math.floor(floor*20);
+      const band=bands.get(id)??{floor,radius:0,lever:0};
+      band.floor=Math.min(floor,band.floor);
+      band.radius=Math.max(band.radius,Math.sqrt(radius2));
+      band.lever=Math.max(band.lever,lever);
+      bands.set(id,band);
+    }
+  }
+  return [...bands.values()];
+}
+
+// Bilinear terrain reaches its maximum at a corner of a clipped grid cell.
+function uphill(field:Heightfield,x:number,z:number,r:number) {
+  const {originX,originZ,cellSize}=field.data;
+  let high=-Infinity;
+  for(let i=Math.floor((x-r-originX)/cellSize);i<=Math.ceil((x+r-originX)/cellSize);i++) {
+    const u=T.MathUtils.clamp(originX+i*cellSize,x-r,x+r);
+    for(let j=Math.floor((z-r-originZ)/cellSize);j<=Math.ceil((z+r-originZ)/cellSize);j++) {
+      const v=T.MathUtils.clamp(originZ+j*cellSize,z-r,z+r);
+      high=Math.max(high,field.height(u,v));
+    }
+  }
+  return high;
+}
+
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
-  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>) {
+  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield) {
     const groups = new Map<string, Row[]>();
+    const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
+    const leaders:Row[]=[];
     for (const { kind, matrix, seed, stem, scenery } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height);
@@ -123,16 +170,40 @@ export class Forest {
         // there, preserving the anchor for culling, sway and reflections.
         // Two opposing, unequal low grafts close the underside of the
         // crown. Each uses the same bark & leaf draws as the main leader.
-        const cherry=kind==='blossom';
+        const cherry=kind==='blossom', scale=matrix.elements[5];
+        const x=matrix.elements[12],root=matrix.elements[13],z=matrix.elements[14];
+        const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
+        profiles.set(key,profile);
+        const top=stem.box.max.y;
+        let join=top;
         for(const side of [0,-1,1]) {
           const rise=side ? (cherry?4.15:4.98)+.53*side : cherry?8:9.1;
-          const spread=(cherry?10.7:12.8)*(side?.72:1);
+          const spread=(cherry?10.7:12.8)*(side ? .72 : 1);
           const lift=2.34+.16*Math.sin(seed*2.41)+side*.19;
           const lean=side*(cherry?3.29:2.81);
-          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread,rise,spread));
-          graft.elements[4]+=lean;
-          graft.setPosition(-.405*lean,lift-.405*rise,0);
-          groups.get(key)!.push({matrix:matrix.clone().multiply(graft),anchor:matrix,stem,scenery,kind,skirt:!!side});
+          // Keep 2.24 m of clearance even on a small tree. Beside a cliff
+          // shorten the uphill reach rather than lifting a fork up the wall.
+          let width=1, pivot=lift*scale;
+          if(terrain) for(;;width*=.75) {
+            pivot=lift*scale;
+            for(const band of profile) {
+              const r=width*scale*(spread*band.radius+Math.abs(lean)*band.lever);
+              const high=Math.max(0,uphill(terrain,x,z,r)-root);
+              pivot=Math.max(pivot,high+2.24+(.405-band.floor)*rise*scale);
+            }
+            if(root+pivot<=top+.54 || width<.1) break;
+          }
+          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread*width,rise,spread*width));
+          graft.elements[4]+=lean*width;
+          graft.setPosition(-.405*lean*width,pivot/scale-.405*rise,0);
+          const world=matrix.clone().multiply(graft);
+          join=Math.max(join,root+pivot+.13);
+          groups.get(key)!.push({matrix:world,anchor:matrix,stem,scenery,kind,skirt:!!side});
+        }
+        if(join>top && kit.variants.has('Leader')) {
+          const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
+          const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
+          leaders.push({matrix:leader,anchor:matrix,stem,scenery,kind});
         }
         continue;
       }
@@ -157,6 +228,7 @@ export class Forest {
         }
       }
     }
+    if(leaders.length) groups.set('Leader',leaders);
     for (const [key, rows] of groups) {
       const parts = kit.variants.get(key)!;
       const batch = (near: boolean) => parts.map(({ geometry, material }) => {

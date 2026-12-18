@@ -5,6 +5,32 @@ import {PhysicsWorld} from '../../core/physics';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import {makeTestLevel} from '../../core/testLevel';
 import {Forms} from './forms';
+import {walkStudy} from '../../poc/world-art/walk';
+
+it('keeps every exposed study flank and the mossy upper 30 cm inside the cylinder',()=>{
+  const level=walkStudy(false,true), field=new Heightfield(level.terrain);
+  const rocks=level.solids.filter(s=>s.shape==='cylinder' && s.material==='rock');
+  expect(rocks.map(s=>s.id)).toEqual(expect.arrayContaining([86,89]));
+  for(const s of rocks) {
+    const {min,max}=s.box, cx=(min.x+max.x)/2,cz=(min.z+max.z)/2,r=Math.min(max.x-min.x,max.z-min.z)/2;
+    for(const stone of [true,false]) {
+      const f=new Forms();
+      if(stone) f.solid(s,field); else f.moss(s,field);
+      const g=f.geometry(), p=g.attributes.position;
+      let excess=0, lowest=Infinity, highest=-Infinity;
+      for(let i=0;i<p.count;i++) {
+        const x=p.getX(i),y=p.getY(i),z=p.getZ(i),d=Math.hypot(x-cx,z-cz);
+        if(y>=(stone?field.height(x,z):max.y-.3)) excess=Math.max(excess,d-r);
+        if(stone && y>=max.y-.05 && d>r-.1) {
+          lowest=Math.min(lowest,y); highest=Math.max(highest,y);
+        }
+      }
+      expect(excess,`${s.id} ${stone?'stone':'moss'}`).toBeLessThan(.00001);
+      if(stone) expect(highest-lowest).toBeGreaterThan(.072);
+      g.dispose();
+    }
+  }
+});
 
 it('leaves a bare dressed rim, with broken moss patches inset from the collision circle',()=>{
   const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.47*x+.28*z));
@@ -55,7 +81,7 @@ it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and
       if(y>h-.3) expect(r).toBeLessThanOrEqual(radius+.00001);
       if(y>h-.05 && r>radius*.5) narrow=Math.min(r,narrow);
       expect(y).toBeLessThan(h+.05);
-      if(r>radius+.1) expect(y).toBeLessThan(field.height(x,z));
+      if(r>radius+.00001) expect(y).toBeLessThan(field.height(x,z));
       wide=Math.max(wide,r);
     }
     expect(narrow).toBeLessThan(radius-.015);

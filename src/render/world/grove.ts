@@ -143,6 +143,7 @@ export class Grove {
   readonly stems: Stem[] = [];
   readonly trees: Sapling[] = [];
   private forest?: Forest;
+  private readonly terrain: Heightfield;
   readonly canes: CaneSpring[] = [];
   private readonly bambooStands: Stand[] = [];
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
@@ -215,7 +216,7 @@ export class Grove {
         this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
       }
     };
-    const terrain = new Heightfield(level.terrain);
+    const terrain = this.terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
@@ -287,7 +288,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit);
+    this.forest = new Forest(this.trees, kit, this.terrain);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {

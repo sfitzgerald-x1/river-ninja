@@ -64,7 +64,7 @@ describe('ascent kit',()=>{
     const small=forms.geometry();small.computeBoundingBox();
     expect(small.boundingBox!.max.y).toBeLessThan(1);small.dispose();
     const solid={id:13,tag:'toro',material:'stone' as const,shape:'cylinder' as const,
-      box:{min:{x:-.67,y:-.7,z:-.67},max:{x:.67,y:2.6,z:.67}}};
+      box:{min:{x:-.22,y:-.7,z:-.22},max:{x:.22,y:1.8,z:.22}}};
     const malformed={...solid,shape:'box' as const};
     forms.decor(decor,slope,[malformed]);
     const fallback=forms.geometry();fallback.computeBoundingBox();
@@ -90,32 +90,39 @@ describe('ascent kit',()=>{
     expect(moss).toBeGreaterThan(80);
     g.dispose();
   });
-  it('backs all eight torii-walk lights with a single blocking cylinder and a buried plinth',()=>{
+  it('matches the narrow shafts and wide eaves of all eight torii-walk lights to separate cylinders',()=>{
     const physics=new PhysicsWorld(level),lights=level.solids.filter(s=>s.tag==='toro');
     expect(lights).toHaveLength(8);
     for(const s of lights) {
-      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-1;
+      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-.9;
       const d=level.decor.find(d=>d.tag==='toro' && d.pos.x===x && d.pos.z===z)!;
-      const forms=new Forms();forms.solid(s,field);forms.decor(d,field,lights);
+      const shade=level.solids.find(t=>t.tag==='toro-eave' && Math.abs(t.box.min.x+.67-x)<.001 && Math.abs(t.box.min.z+.67-z)<.001)!;
+      expect(shade.box.min.y).toBeCloseTo(max.y,5);
+      const forms=new Forms();forms.solid(s,field);forms.solid(shade,field);forms.decor(d,field,lights);
       const g=forms.geometry();g.computeBoundingBox();
-      expect(g.boundingBox!.max.y).toBeCloseTo(max.y,4);
+      expect(g.boundingBox!.max.y).toBeCloseTo(shade.box.max.y,4);
       const p=g.attributes.position, radius=(max.x-min.x)/2;
+      const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=new T.Mesh(g,mat);
       let eave=0;
       for(let i=0;i<p.count;i++) {
         const r=Math.hypot(p.getX(i)-x,p.getZ(i)-z);
-        if(p.getY(i)>max.y-.7) eave=Math.max(eave,r);
-        expect(r).toBeLessThanOrEqual(radius+.0001);
+        if(p.getY(i)>max.y) eave=Math.max(eave,r);
+        else if(p.getY(i)>d.pos.y+.3) expect(r).toBeLessThan(radius+.04);
       }
-      expect(eave).toBeCloseTo(radius,4);
+      expect(eave).toBeCloseTo((shade.box.max.x-shade.box.min.x)/2,4);
       for(let j=0;j<12;j++) {
         const dx=Math.cos(j*Math.PI/6),dz=Math.sin(j*Math.PI/6);
         expect(g.boundingBox!.min.y).toBeLessThan(field.height(x+.49*dx,z+.49*dz));
-        expect(physics.raycast({x:x+dx,y,z:z+dz},{x,y,z})?.solid?.id).toBe(s.id);
-        const lip=max.y-.59, offset=eave-.01;
-        expect(physics.raycast({x:x+dx-dz*offset,y:lip,z:z+dz+dx*offset},
-          {x:x-dx-dz*offset,y:lip,z:z-dz+dx*offset})?.solid?.id).toBe(s.id);
+        const ray=new T.Raycaster(new T.Vector3(x+dx,y,z+dz),new T.Vector3(-dx,0,-dz));
+        const contact=physics.raycast(ray.ray.origin,{x,y,z})!;
+        expect(contact.solid?.id).toBe(s.id);
+        expect(Math.abs(ray.intersectObject(mesh)[0].distance-(1-radius))).toBeLessThan(.01);
+        const offset=eave-.01, across=(h:number)=>physics.raycast({x:x+dx-dz*offset,y:h,z:z+dz+dx*offset},
+          {x:x-dx-dz*offset,y:h,z:z-dz+dx*offset});
+        expect(across(y)?.solid).not.toBe(s);
+        expect(across(max.y+.21)?.solid?.id).toBe(shade.id);
       }
-      g.dispose();
+      mat.dispose();g.dispose();
     }
   });
   it('keeps the passage clear below the swept gate and successive torii',()=>{

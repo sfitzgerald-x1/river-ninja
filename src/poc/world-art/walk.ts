@@ -80,7 +80,7 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
     }
     place('stoneLantern',5.55*side,61,1.25);
     if(season==='winter') continue;
-    place('maple',7.1*side,66,1.24,season==='summer'?'summer':undefined);
+    place(season==='blossom'?'blossom':'maple',7.1*side,66,1.24,season==='summer'?'summer':undefined);
   }
   // Reproduce each stand from gameplay data, including the actual hit volumes.
   if(stand==='winter') {level.backdrop.snow={line:-.2,full:.35};stand='bamboo';}

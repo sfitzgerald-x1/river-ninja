@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { Heightfield } from '../../core/terrain';
+import { readForest } from './nature';
 import { buildRiverValley } from '../../world';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
@@ -50,13 +52,27 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   g.dispose(); release(batches.meshes);
 });
 
-it('fits the production valley hardwoods to their full blocking cylinders, from root to top',()=>{
-  const level=buildRiverValley();
+// Parse the real quantized meshes; only the browser transport and image decode are stubbed.
+async function valleyKit() {
+  const fs=await import('node:'+'fs/promises');
+  const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
+  vi.stubGlobal('self',globalThis);
+  vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1}));
+  const fetch=globalThis.fetch;
+  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
+    Promise.resolve(new Response(bytes)) : fetch(url,init));
+  try { return await readForest(); } finally { vi.unstubAllGlobals(); }
+}
+
+it('fits assembled valley hardwoods to their cylinders and keeps streamed branches above head height',async()=>{
+  const level=buildRiverValley(), field=new Heightfield(level.terrain), kit=await valleyKit();
   level.zones=[];
   level.decor=level.decor.filter(d=>d.kind==='maple'||d.kind==='blossom');
   const grove=new Grove(level), bark=bole(true), v=new T.Vector3();
   let overhang=0, gap=0, tallest=0, count=0;
-  for(const {stem,scenery,matrix} of grove.trees) {
+  let clearance=Infinity, grafts=0;
+  for(const tree of grove.trees) {
+    const {stem,scenery,matrix}=tree;
     if(scenery || !stem.forked) continue;
     count++;
     const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
@@ -72,6 +88,47 @@ it('fits the production valley hardwoods to their full blocking cylinders, from 
     }
     expect(top).toBeCloseTo(max.y,4);
   }
+  // The mirror pass exposes all installed instance transforms, even for
+  // grafts out of the current frustum. Match the fork pivot to its root.
+  const installed=grove.install(kit);
+  const joins=new Map<typeof grove.trees[number],number>();
+  const owner=(transform:T.Matrix4)=>{
+    v.set(0,.405,0).applyMatrix4(transform);
+    return grove.trees.find(t=>Math.abs(t.matrix.elements[12]-v.x)<.001 && Math.abs(t.matrix.elements[14]-v.z)<.001)!;
+  };
+  grove.reflect((mesh,transforms)=>{
+    if(mesh.name==='Leader-near') for(const t of transforms) {
+      const tree=owner(t);
+      expect(t.elements[13]).toBeLessThan(tree.stem.box.max.y);
+      joins.set(tree,t.elements[13]+t.elements[5]);
+    }
+  });
+  grove.reflect((mesh,transforms)=>{
+    const p=mesh.geometry.attributes.position;
+    for(const transform of transforms) {
+      const tree=owner(transform);
+      if(tree.scenery || !tree.stem.forked) continue;
+      const {min,max}=tree.stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+      const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
+      const leader=mesh.name==='Leader-near';
+      if(!leader) grafts++;
+      let attached=false;
+      const tip=joins.get(tree)??max.y;
+      for(let i=0;i<p.count;i++) {
+        v.fromBufferAttribute(p,i).applyMatrix4(transform);
+        const r=Math.hypot(v.x-cx,v.z-cz);
+        if(leader) overhang=Math.max(overhang,r-radius);
+        if(r<=radius && v.y<=tip) attached=true;
+        if(r>radius+.00001)
+          clearance=Math.min(clearance,v.y-Math.max(tree.matrix.elements[13],field.height(v.x,v.z)));
+      }
+      if(!Array.isArray(mesh.material) && !mesh.material.alphaTest) expect(attached).toBe(true);
+    }
+  });
+  for(const mesh of installed) mesh.dispose();
+  kit.dispose();
+  expect(grafts).toBe(6*count); // wood + leaves, on all three grafts
+  expect(clearance).toBeGreaterThan(2.2);
   expect(count).toBeGreaterThan(0);
   expect(tallest).toBeGreaterThan(6);
   expect(overhang).toBeLessThan(.00001);

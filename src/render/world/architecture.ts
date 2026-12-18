@@ -358,28 +358,28 @@ export abstract class Architecture {
   protected toro(seed:number,base:number) {
     const dark='#4d5956', light='#929789', moss='#7b8b46', r=new Rng(seed);
     const shaft=new T.LatheGeometry([
-      [.49,base],[.49,.13],[.38,.21],[.34,.27],[.28,.33],[.21,.35],[.18,.49],
-      [.16,.93],[.21,.97],[.21,1.04],[.17,1.08],[.26,1.16],[.42,1.23],[.42,1.33],
-    ].map(([x,y])=>new T.Vector2(x,y)),12);
+      [.33,base],[.33,.09],[.29,.14],[.24,.22],[.22,.34],[.22,.49],
+      [.216,.93],[.22,.97],[.22,1.04],[.21,1.08],[.22,1.16],[.24,1.23],[.24,1.33],
+    ].map(([x,y])=>new T.Vector2(x,y)),20);
     this.add(shaft,stone,0,0,0,1,1,1);shaft.dispose();
-    for(const [h,w] of [[.13,.97],[.36,.53],[.99,.46],[1.26,.88],[1.86,.86]])
+    for(const [h,w] of [[.09,.67],[.36,.46],[.99,.46],[1.26,.49],[1.86,.86]])
       this.add(round,dark,0,h,0,w,.056,w);
     for(let i=0;i<12;i++) {
       const a=i*Math.PI/6,x=Math.cos(a),z=Math.sin(a);
-      this.add(bead,light,.306*x,.274,.306*z,.16,.187,.16);
-      if(r.chance(.5)) this.add(bead,moss,.38*x,.167,.38*z,.238,.102,.227);
+      this.add(bead,light,.233*x,.175,.233*z,.115,.135,.115);
+      if(r.chance(.5)) this.add(bead,moss,.29*x,.106,.29*z,.14,.083,.14);
     }
-    this.box('#ffac52',0,1.59,0,.53,.51,.53);
+    this.box('#ffac52',0,1.59,0,.305,.51,.305);
     const yaw=this.yaw;
     for(let j=0;j<4;j++) {
       this.yaw=yaw+j*Math.PI/2;
-      this.box(stone,.269,1.59,.269,.113,.57,.113);
+      this.box(stone,.15,1.59,.15,.054,.57,.054);
       for(const side of [-1,1]) {
-        this.box(dark,0,1.59,.276,.035,.59,.033,side*.785);
-        this.box(light,0,1.59+.236*side,.272,.536,.063,.068);
+        this.box(dark,0,1.59,.16,.026,.49,.026,side*.56);
+        this.box(light,0,1.59+.236*side,.156,.3,.063,.04);
       }
-      this.box(dark,0,1.59,.28,.164,.164,.042,Math.PI/4);
-      this.add(bead,gold,0,1.59,.314,.09,.09,.066);
+      this.box(dark,0,1.59,.17,.12,.12,.032,Math.PI/4);
+      this.add(bead,gold,0,1.59,.195,.073,.073,.05);
     }
     this.yaw=yaw;
     const shade=new T.LatheGeometry([[.06,1.84],[.64,1.912],[.67,2],[.48,2.021],[.28,2.108],[.12,2.256],[0,2.256]].map(([x,y])=>new T.Vector2(x,y)),24);

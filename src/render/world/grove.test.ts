@@ -22,6 +22,7 @@ it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s stud
   const grove=new Grove(level);
   expect(grove.stems.length).toBe(solids.length);
   expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
   if(kind==='summer') {
     expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
     expect(grove.meshes.some(m=>m.name==='summer-horizon')).toBe(true);

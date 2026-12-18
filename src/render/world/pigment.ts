@@ -319,6 +319,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // A stain crosses the arris without changing its height.
             float wet=texture2D(field,.29*p.xz+vec2(.037,.29)*p.y).r+.21*grain+.17*stone.g+.12*top;
             paperInk=mix(paperInk,vec3(.116,.163,.063)*value*(.47+.6*plate),.85*smoothstep(.65,.8,wet));
+            // Break up the pale, disc-like crown with an angled cleavage
+            // plane. Carry the ink edge down the cheek and into its neighbour.
+            float joint=.48*p.x+.71*p.z-.21*p.y+.16*abs(fract(.86*p.x-.3*p.z)-.5)+.11*stone.g;
+            float split=fract(joint), aa=min(.1,.64*fwidth(joint));
+            float edge=1.-smoothstep(.003,.016+aa,abs(split-.5));
+            float lip=smoothstep(.5,.53+aa,split)*(1.-smoothstep(.53,.63,split));
+            paperInk*=.65+.44*smoothstep(.33,.62,split)+.24*step(.52,tint.r);
+            paperInk*=1.-.79*edge;
+            paperInk+=vec3(.18,.17,.15)*lip*(.42+stone.r);
           } else if(finish>10.5) {
             // A flat kick or grab face cut through the surrounding cliff.
             vec3 rock=mix(vec3(.21,.245,.236),vec3(.15,.215,.257),slope);

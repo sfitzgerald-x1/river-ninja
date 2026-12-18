@@ -198,9 +198,12 @@ export class Forms extends Architecture {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    // Draw the complete lantern from the shaft. Its second, wider solid
+    // only blocks at the shade, not beside the player's legs.
+    if(s.tag==='toro-eave' && s.shape==='cylinder') return;
     if(s.tag==='toro' && s.shape==='cylinder') {
-      this.scale=Math.min(w,d)/1.34; // diameter of the swept eave
-      this.origin.y=b.y-2.6*this.scale;
+      this.scale=Math.min(w,d)/.44;
+      this.origin.y=b.y-1.8*this.scale;
       this.lanternFoot(s.id,ground);
       return;
     }
@@ -426,7 +429,7 @@ export class Forms extends Architecture {
       for(let i=0;i<4;i++) {
         const a=phase+offset+i*.078/radius;
         const x=Math.sin(a),z=Math.cos(a);
-        for(let u=.14;u<run*(1-.22*i);u+=.089) {
+        for(let u=.39;u<run*(1-.22*i);u+=.089) {
           const q=.059*(1-.61*u/run), wave=.08*Math.sin(u*5);
           const p=new T.Vector3(cx+x*(radius-.012)+z*wave,max.y-u,cz+z*(radius-.012)-x*wave);
           f.pad(p,q,.072,q,moss,6);
@@ -439,7 +442,7 @@ export class Forms extends Architecture {
     for(let i=0;i<4;i++) {
       const angle=phase+1.21+i*1.67, drift=r.range(-.64,.64);
       const length=Math.min(max.y-min.y-.18,r.range(.44,1.32));
-      const start=r.range(.12,.32);
+      const start=r.range(.34,.47);
       let p=new T.Vector3(cx+(radius-.05)*Math.sin(angle),max.y-start,cz+(radius-.05)*Math.cos(angle));
       for(let u=.08;u<length;u+=.08) {
         const a=angle+(u*drift+.06*Math.sin(u*8))/radius;
@@ -459,7 +462,7 @@ export class Forms extends Architecture {
       const a=phase+i*2.4, x=Math.sin(a),z=Math.cos(a);
       const foot=new T.Vector3(cx+x*(radius+.09),0,cz+z*(radius+.09));
       foot.y=field.height(foot.x,foot.z);
-      if(foot.y<min.y-.1 || foot.y>max.y-.4) continue;
+      if(foot.y<min.y-.1 || foot.y>max.y-.55) continue;
       for(let k=-4;k<=4;k++) {
         const b=a+.29*k, len=r.range(.24,.62);
         const tip=foot.clone().add(new T.Vector3(len*Math.sin(b),.37*len,len*Math.cos(b)));
