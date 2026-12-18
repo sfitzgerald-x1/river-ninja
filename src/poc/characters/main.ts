@@ -611,15 +611,21 @@ function frame(now: number) {
     const action = exhibit
       ? turn
         ? 'Turntable'
-        : v.exposed
-          ? 'Exposed'
-          : v.anim === 'levitate'
-            ? 'Ink Fire · charge'
-            : v.anim === 'cast'
-              ? 'Ink Fire · release'
-              : v.telegraph
-                ? `Windup · ${display(v.telegraph)}`
-                : display(v.anim)
+        : v.phased
+          ? 'Phase · invisible'
+          : v.berserk
+            ? `Berserk · ${v.anim}`
+            : v.kind === 'player' && v.anim === 'shadowStep'
+              ? 'Phase · blink'
+              : v.exposed
+                ? 'Exposed'
+                : v.anim === 'levitate'
+                  ? 'Ink Fire · charge'
+                  : v.anim === 'cast'
+                    ? 'Ink Fire · release'
+                    : v.telegraph
+                      ? `Windup · ${display(v.telegraph)}`
+                      : display(v.anim)
       : study === 'spawn'
         ? 'Ink entry'
         : study === 'heavy' && v.telegraph

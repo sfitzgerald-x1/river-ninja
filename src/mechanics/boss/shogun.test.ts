@@ -6,6 +6,7 @@ import { deliverHit, makeHit, type HitSpec } from '../shared/damage';
 import { buildHudView, isBossActor } from '../shared/enemy';
 import { yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, NINJA, PLAYER, SHOGUN } from '../shared/tuning';
+import { AMBUSH } from '../shared/tuning';
 import { slamCenter } from './attacks';
 import { BOSS_ID, harness, type Harness } from './testing';
 
@@ -16,8 +17,11 @@ const DODGE_LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
 /** Boss post (0,0,5) facing −Z (toward the gate): "in front" = smaller z. */
 const inFront = (d: number) => ({ x: 0, y: 0, z: 5 - d });
 
-function hit(h: Harness, spec: Partial<HitSpec> & { damage: number }) {
-  return deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...spec }));
+/** A player hit. A dormant shogun is engaged first (no AMBUSH) unless `ambush: true`. */
+function hit(h: Harness, spec: Partial<HitSpec> & { damage: number; ambush?: boolean }) {
+  const { ambush, ...rest } = spec;
+  if (!ambush && h.boss.currentState() === 'dormant') h.boss.notice(h.ctx(), h.player.pos, 'boss');
+  return deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...rest }));
 }
 const swipe = (h: Harness) => hit(h, { kind: 'swipe', damage: COMBAT.swipes[0].damage, poiseDamage: COMBAT.swipes[0].poise });
 /** Damage with no poise (for phase tests). */
@@ -389,33 +393,49 @@ describe('shogun: defence, poise, phases', () => {
   });
 });
 
-describe('shogun: ambush', () => {
-  it('sneaking behind a dormant shogun opens an ambush: 30 % of max HP once, engages, 1 s stagger', () => {
+describe('shogun: never assassinated; AMBUSH while dormant', () => {
+  it('a major: canBeAssassinatedBy is always false (dormant, sneaking behind, plunging)', () => {
     const h = harness({ player: { x: 0, y: 0, z: 6.6 } });
-    h.step(4); // standing (not sneaking): no opening from behind
-    expect(h.boss.canBeAssassinatedBy(h.player)).toBe(false);
     h.step(4, scriptedInput(['sneak']));
-    expect(h.player.sneaking).toBe(true);
     expect(h.boss.currentState()).toBe('dormant');
-    expect(h.boss.canBeAssassinatedBy(h.player)).toBe(true);
-    const r = hit(h, { kind: 'assassination', damage: COMBAT.assassinDamage, heavy: true, knockback: 0 });
-    expect(r.damage).toBeCloseTo(SHOGUN.ambushDamageFrac * SHOGUN.hp, 9);
-    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp * (1 - SHOGUN.ambushDamageFrac), 9);
-    expect(r.staggered).toBe(true);
-    expect(h.events('bossEngaged')).toHaveLength(1);
     expect(h.boss.canBeAssassinatedBy(h.player)).toBe(false);
-    expect(countAnim(h, 'stagger', 600, scriptedInput(['sneak']))).toBe(steps(SHOGUN.ambushStagger));
-    // engaged: another assassination hit is just a finisher (finisher damage × his armour)
-    const again = hit(h, { kind: 'assassination', damage: COMBAT.assassinDamage, heavy: true, knockback: 0 });
-    expect(again.damage).toBeCloseTo(COMBAT.swipes[2].damage * ARMOUR, 9);
+    h.player.pos = { x: 0.5, y: 2.9 + 4, z: 5.5 };
+    expect(h.boss.canBeAssassinatedBy(h.player)).toBe(false);
   });
 
-  it('a plunge from above opens it without sneaking; never once engaged', () => {
-    const h = harness({ player: { x: 0, y: 0, z: -25 } });
-    h.player.pos = { x: 0.5, y: 2.9 + 4, z: 5.5 }; // falling past his head
-    expect(h.boss.canBeAssassinatedBy(h.player)).toBe(true);
-    h.boss.notice(h.ctx(), h.player.pos, 'boss');
-    expect(h.boss.canBeAssassinatedBy(h.player)).toBe(false);
+  it(`the first hit from behind a dormant shogun: damage × AMBUSH.damageMul and poise × AMBUSH.bossPoiseMul, once; no free stagger`, () => {
+    const h = harness({ player: { x: 0, y: 0, z: 6.6 } }); // behind him (he faces +Z from z 5? his back is toward the player)
+    h.step(2);
+    const back = h.boss.yaw + Math.PI;
+    h.player.pos = { x: h.boss.pos.x + Math.sin(back) * 1.5, y: 0, z: h.boss.pos.z + Math.cos(back) * 1.5 };
+    const r = hit(h, { kind: 'swipe', damage: 10, heavy: false, knockback: 0, ambush: true });
+    expect(r.damage).toBeCloseTo(10 * ARMOUR * AMBUSH.damageMul, 9);
+    expect(h.boss.poise).toBeCloseTo(SHOGUN.poise - 10 * AMBUSH.bossPoiseMul, 9);
+    expect(r.staggered).toBe(false);
+    expect(h.events('bossEngaged')).toHaveLength(1);
+    const again = hit(h, { kind: 'swipe', damage: 10, heavy: false, knockback: 0, ambush: true });
+    expect(again.damage).toBeCloseTo(10 * ARMOUR, 9); // once
+  });
+
+  it('a drop attack on a dormant shogun is an ambush from any side; a hit from the front or a shuriken is not; an assassination hit counts as a finisher', () => {
+    const front = harness({ player: { x: 0, y: 0, z: 6.6 } });
+    front.step(2);
+    const f = front.boss.yaw;
+    front.player.pos = { x: front.boss.pos.x + Math.sin(f) * 1.5, y: 0, z: front.boss.pos.z + Math.cos(f) * 1.5 };
+    expect(hit(front, { kind: 'swipe', damage: 10, heavy: false, knockback: 0, ambush: true }).damage).toBeCloseTo(10 * ARMOUR, 9);
+    const drop = harness({ player: { x: 0, y: 0, z: 6.6 } });
+    drop.step(2);
+    drop.player.pos = { x: drop.boss.pos.x + Math.sin(drop.boss.yaw) * 1.0, y: 0, z: drop.boss.pos.z + Math.cos(drop.boss.yaw) * 1.0 };
+    expect(hit(drop, { kind: 'drop', damage: 20, heavy: true, knockback: 0, ambush: true }).damage).toBeCloseTo(20 * ARMOUR * AMBUSH.damageMul, 9);
+    const star = harness({ player: { x: 0, y: 0, z: 6.6 } });
+    star.step(2);
+    const b = star.boss.yaw + Math.PI;
+    star.player.pos = { x: star.boss.pos.x + Math.sin(b) * 3, y: 0, z: star.boss.pos.z + Math.cos(b) * 3 };
+    expect(hit(star, { kind: 'shuriken', damage: 6, heavy: false, knockback: 0, ambush: true }).damage).toBeCloseTo(6 * SHOGUN.shurikenTakenMul, 9);
+    const fin = harness({ player: { x: 0, y: 0, z: 6.6 } });
+    fin.step(2);
+    fin.boss.notice(fin.ctx(), fin.player.pos, 'boss');
+    expect(hit(fin, { kind: 'assassination', damage: COMBAT.assassinDamage, heavy: true, knockback: 0, ambush: true }).damage).toBeCloseTo(COMBAT.swipes[2].damage * ARMOUR, 9);
   });
 });
 

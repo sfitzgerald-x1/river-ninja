@@ -23,9 +23,10 @@ import { fortOf, type AlertReason, type BossActor } from '../shared/enemy';
 import { clearPath, closestPointOnSegment, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { passesThroughBodies } from '../shared/separation';
-import { assassinationOpening, canHear, canSee } from '../shared/perception';
+import { canHear, canSee } from '../shared/perception';
+import { isAmbushHit } from '../heavy/ambush';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, SHOGUN } from '../shared/tuning';
+import { AMBUSH, COMBAT, SHOGUN } from '../shared/tuning';
 import { ATTACKS, BELOW_DISTANCE, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHAIN_CHANCE, CHEST_HEIGHT, reachableSlamCenter, sweepWedge, telegraphFor, thrustCapsule, UNREACHABLE_WAIT, upSlashCenter, WALK_CONE, WALL_STUN_ANGLE_DEG, type AttackDef, type AttackId } from './attacks';
 
 /** 'stun' = thrust wall stun (anim 'stagger', damage × staggerDamageMul, poise untouched); 'stagger' = poise break. */
@@ -225,9 +226,10 @@ export class Shogun implements BossActor {
     return this.state;
   }
 
-  /** Ambush: only while dormant and only once — sneaking behind him, or plunging from the wall top / tower. */
-  canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && this.state === 'dormant' && !this.ambushUsed && assassinationOpening(attacker, this) !== null;
+  /** A major enemy is never assassinated (shared isMajorEnemy); a dormant shogun is AMBUSHED instead (receiveHit). */
+  readonly major = true;
+  canBeAssassinatedBy(_attacker: Actor): boolean {
+    return false;
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
@@ -239,23 +241,13 @@ export class Shogun implements BossActor {
   // ---------------------------------------------------------------- taking hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
-    // Ambush: an assassination on a dormant shogun = 30 % of max HP (its 9999 is ignored), engage, 1 s stagger.
-    if (hit.kind === 'assassination' && this.state === 'dormant' && !this.ambushUsed) {
-      this.ambushUsed = true;
-      const r = this.health.damage(SHOGUN.ambushDamageFrac * this.health.max);
-      this.engage(ctx);
-      if (r.killed) {
-        this.die(ctx);
-        return { applied: true, damage: r.damage, killed: true };
-      }
-      this.poiseIdle = 0;
-      this.enterStagger(SHOGUN.ambushStagger);
-      this.updatePhase(ctx);
-      return { applied: true, damage: r.damage, killed: false, staggered: true };
-    }
-    // Engaged he cannot be assassinated: such a hit counts as a sword finisher (damage and poise).
+    // AMBUSH: the first player hit (not a shuriken) on a DORMANT shogun from behind or from above (a drop attack):
+    // damage × AMBUSH.damageMul (after his armour) and poise × AMBUSH.bossPoiseMul — no free stagger, once.
+    const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
+    if (ambush) this.ambushUsed = true;
+    // He is never assassinated: an 'assassination' hit counts as a sword finisher (damage and poise).
     const asFinisher = hit.kind === 'assassination';
-    const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
+    const raw = (asFinisher ? COMBAT.swipes[2].damage : hit.damage) * (ambush ? AMBUSH.damageMul : 1);
     const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : SHOGUN.damageTakenMul;
     // poise-break stagger and the thrust wall stun both open him up (× 1.5): the stun is the reward for baiting him
     const staggerMul = this.state === 'stagger' || this.state === 'stun' ? SHOGUN.staggerDamageMul : 1;
@@ -272,7 +264,7 @@ export class Shogun implements BossActor {
     // Hits never interrupt him (`heavy` included). Only a poise break does — poise is never scaled by his armour.
     let staggered = false;
     if (this.state !== 'stagger' && this.state !== 'roar') {
-      this.poise -= asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
+      this.poise -= (asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit)) * (ambush ? AMBUSH.bossPoiseMul : 1);
       if (this.poise <= 0) {
         this.poise = 0;
         this.enterStagger(SHOGUN.staggerTime);
