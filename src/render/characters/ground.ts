@@ -48,17 +48,33 @@ export class GroundFit {
     this.state = '';
   }
 
-  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow) {
-    const down = v.anim === 'knockdown';
+  private cachePlane(v: CharacterView, sample?: GroundSampler) {
     if (this.state !== v.anim) {
-      // One sample on landing and one on rising, including any knockback.
+      // One sample on launch (or knockdown), then refresh at get-up.
       const { x, y, z } = v.pos;
       const ground = sample?.(x, z, y);
       this.origin.set(x, ground?.y ?? 0, z);
       this.normal.copy(ground?.normal ?? up).normalize();
       this.state = v.anim;
     }
-    const w = down ? smoothstep(0.09, 0.31, v.animProgress) : 1 - smoothstep(0.61, 0.88, v.animProgress);
+  }
+
+  // Vertical closing speed relative to the slope under the moving root.
+  // Uphill the body can approach the plane before its world-space apex.
+  approach(v: CharacterView, sample?: GroundSampler) {
+    this.cachePlane(v, sample);
+    return -this.normal.dot(v.vel) / Math.max(0.1, this.normal.y);
+  }
+
+  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow, landing = 0) {
+    const down = v.anim === 'knockdown',
+      descending = v.anim === 'launched';
+    this.cachePlane(v, sample);
+    const w = descending
+      ? landing
+      : down
+        ? smoothstep(0.09, 0.31, v.animProgress)
+        : 1 - smoothstep(0.61, 0.88, v.animProgress);
     const delta = this.local.subVectors(v.pos, this.origin).dot(this.normal);
     const n = this.local.copy(this.normal).applyAxisAngle(up, -rig.yaw);
     this.turn.setFromUnitVectors(up, n).slerp(this.inverse.identity(), 1 - w);
@@ -66,10 +82,14 @@ export class GroundFit {
     // needs this plane after the torso has returned to vertical.
     n.applyQuaternion(this.inverse.copy(this.turn).invert());
     bow?.pose(v, rig.parts, n, delta);
-    if (!w) return;
+    if (!w && down) return;
     // Cloth compresses against the back, rather than propping up the
     // whole body by the length of the hanging tunic or the hat brim.
-    const fold = down ? smoothstep(0.24, 0.36, v.animProgress) : 1 - smoothstep(0.43, 0.64, v.animProgress);
+    const fold = descending
+      ? landing
+      : down
+        ? smoothstep(0.24, 0.36, v.animProgress)
+        : 1 - smoothstep(0.43, 0.64, v.animProgress);
     for (const panel of this.panels) {
       const i = panel.index;
       const k = i === hip ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
@@ -78,8 +98,13 @@ export class GroundFit {
       panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);
       m.copy(panel.folded);
     }
-    // Test only visible sockets, after IK and the bow/string transforms.
-    let min = Math.min(rig.parts.hood.matrixWorld.elements[13] - 0.2, rig.parts.hips.matrixWorld.elements[13] - 0.115);
+    // The rigid boot socket stops short of the skinned toes. Test the
+    // articulated extremities against the same plane as the visible costume.
+    let min = Math.min(
+      rig.parts.hood.matrixWorld.elements[13] - 0.2,
+      rig.parts.hips.matrixWorld.elements[13] - 0.115,
+      delta + rig.skinFloor(n),
+    );
     for (let j = 0; j < this.support.length; j++) {
       const m = rig.matrices[j].elements,
         pts = this.support[j];
@@ -90,9 +115,9 @@ export class GroundFit {
       const d = n.x * m[12] + n.y * m[13] + n.z * m[14] + delta;
       for (let i = 0; i < pts.length; i += 3) min = Math.min(min, d + x * pts[i] + y * pts[i + 1] + z * pts[i + 2]);
     }
-    // Preserve airborne frames. Tilt the skeleton and its rigid sockets
-    // together; bow/string sockets are detached from the skeleton.
-    const lift = (w * Math.max(0, 0.004 - min)) / Math.max(0.1, this.normal.y);
+    // Clearance is a constraint, not an animation weight. Even a barely
+    // tilted costume must clear the uphill edge at its displayed position.
+    const lift = Math.max(0, 0.004 - min) / Math.max(0.1, this.normal.y);
     this.shift.makeRotationFromQuaternion(this.turn).setPosition(0, lift, 0);
     const { scene, parts } = rig;
     scene.position.applyMatrix4(this.shift);

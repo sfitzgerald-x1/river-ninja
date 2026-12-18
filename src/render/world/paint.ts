@@ -1,8 +1,15 @@
-import type { Level } from '../../core/contract';
+import type { DecorKind, Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { Rng } from '../../core/math';
 import { brush, dab } from '../ink/brush';
 import { type CoverageInput, packCoverage } from './coverage';
+
+// Only grounded props consume brush randomness. Adding a marker must not
+// shift the seeded wash or the worn track under later torii.
+const groundWash = new Set<DecorKind>([
+  'pine', 'campfire', 'maple', 'bamboo', 'grass', 'reeds', 'rock', 'lantern',
+  'torii', 'banner', 'blossom', 'boat', 'house', 'pagoda', 'bridge', 'stoneLantern', 'fence',
+]);
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type PaintData = Pick<Level, 'terrain' | 'decor' | 'solids' | 'backdrop'>;
@@ -18,7 +25,7 @@ export function paint(c: Context, level: PaintData, preview = false) {
   const ink = '#000';
   for (const d of level.decor) {
     const { x, y, z } = d.pos;
-    if (d.kind === 'mist' || Math.abs(y - terrain.height(x, z)) > 1.7) continue;
+    if (!groundWash.has(d.kind) || Math.abs(y - terrain.height(x, z)) > 1.7) continue;
     if (d.kind === 'torii') {
       c.save(); c.translate(x, z); c.rotate(-d.yaw); c.scale(d.scale, d.scale);
       for (const side of [-1, 1]) for (let i = 1; i <= 11; i++) {
