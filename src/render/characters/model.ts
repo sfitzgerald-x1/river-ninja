@@ -512,13 +512,15 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     return b.geometry();
   }
   if (variant === 'dragonEmpress' || variant === 'hollowRonin') {
-    if (variant === 'dragonEmpress') empress(b);
-    else {
+    if (variant === 'dragonEmpress') {
+      empress(b);
+      return b.geometry();
+    } else {
       ronin(b);
       sword(b, false);
     }
     b.joint = 'neck';
-    b.oval(variant === 'dragonEmpress' ? red : 17, 0, 0, -0.033, 0.287, 0.151, 0.313);
+    b.oval(17, 0, 0, -0.033, 0.287, 0.151, 0.313);
     return b.geometry();
   }
   if (boss) armor(b);
