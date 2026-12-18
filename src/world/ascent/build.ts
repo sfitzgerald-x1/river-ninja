@@ -9,6 +9,7 @@ import { LevelBuilder } from '../builder';
 import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
 import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
+import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
@@ -866,6 +867,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     hook.placeRocks(b, ctx);
     for (const sd of b.solids.slice(n0)) hookSolids.push(sd.id);
   }
+  // natural rock is round (the lead's rule): every rock box the relief, the landform pass and I placed becomes the round
+  // solid inscribed in it (runnable / grab faces, seals and ≤ 0.5 m boxes stay)
+  const rocksRounded = roundRocks(b);
+  void rocksRounded;
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
   for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
