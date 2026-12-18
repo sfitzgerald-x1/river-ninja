@@ -33,6 +33,8 @@ export class Squad {
   }
   /** Ids holding a melee token (≤ NINJA.meleeTokens). */
   readonly melee = new Set<number>();
+  /** EnemySpawn.ambush: sim time the squad's ambush sprang (once; null = not yet) and where the player stood then. */
+  ambushAt: number | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
   /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */

@@ -136,7 +136,7 @@ const telegraphs: { id: number; until: number }[] = [];
 
 pocOverlay('Movement & Parkour', [
   'Click the view to capture the mouse (look around); Esc releases it',
-  'W A S D: move (camera-relative)',
+  'W A S D: move (camera-relative; two keys = a crisp diagonal)',
   'Sword: left click (hold: charge the spin) · assassinate: left click when the prompt shows · shuriken: E · lock-on: Q (or middle click) · abilities when unlocked: X Berserk · R Fire · F Phase',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
   'Shift: tap = dodge roll / air dash (i-frames) · hold = sprint (out of the roll; only while held)',

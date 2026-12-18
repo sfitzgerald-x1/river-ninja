@@ -1,16 +1,18 @@
 // Enemies v4 (plan §11.3): reactions to the player's new base moves — the SLIDE ATTACK's leg cut ('legSweep': a blade is
 // knocked down per shared KNOCKDOWN) and the SPRINT ATTACK ('sprintSlash': a push along the attacker's heading) — and
 // PHASE (an untargetable, phased player: lost like a broken line of sight; a phased attacker may assassinate).
-import { afterEach, describe, expect, it } from 'vitest';
-import type { HitKind, Solid } from '../../core/contract';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
-import { box3, distXZ } from '../../core/math';
+import { box3, boxesOverlap as boxesOverlapT, distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
-import { KNOCKDOWN, NINJA } from '../shared/tuning';
+import { KNOCKDOWN, LAUNCH, NINJA } from '../shared/tuning';
 import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
+import { createBandit } from '../bandit';
+import { stubShuriken } from '../shared/testing/stubs';
 import type { Action } from '../../core/contract';
 
 const PI = Math.PI;
@@ -806,4 +808,664 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
       else expect(pushed).toBeGreaterThan(1.7);
     }
   });
+});
+
+// ---------------------------------------------------------------------------------------------- v4.3 review fixes
+describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealth veto', () => {
+  const pushX = (w: ReturnType<typeof setup>, n: NinjaActor, kb: Vec3) => {
+    const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+    h.knockback = { ...kb };
+    return deliverHit(w.ctx(), n, h);
+  };
+  it('B-a: a natural slash tell on a 3 m deck, the player then across the gap: the lunge never drops more than TACTICS.pushMaxDrop', () => {
+    const decks = [solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(1.9, 0, -5, 10, 3, 8))];
+    const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), flatLevel(decks));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let struck = false;
+    let minY = Infinity;
+    for (let i = 0; i < 100; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      const a = n.debug().action;
+      // during the tell he steps across the gap onto the other deck (same height), in the blade's view
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { x: 2.3, y: 3.001, z: 0 };
+      }
+      if (a === 'strike') struck = true;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y); // (a later pursuit drop link is legal)
+    }
+    if (LOG) console.log(`[v4.3 B-a] strike ${struck}, lowest feet in strike / recover ${minY.toFixed(3)} m`);
+    expect(moved && struck).toBe(true);
+    expect(n.debug().lastKnown?.x).toBeCloseTo(2.3, 1); // the lunge aimed across the gap
+    expect(minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop);
+  });
+  it('B-a (inward lip): a blade grounded on a 3 m deck LIP (x 0.26 / 0.29 / 0.31, the deck ends at 0) keeps its full lunge inward and hits', () => {
+    for (const x of [0.26, 0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), -PI / 2)], at(-2.02, 3, 0), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      expect(n['grounded'], `x ${x}`).toBe(true); // held up by the engine's full-footprint rule
+      n.notice(w.ctx(), w.player.pos, 'group');
+      let moved = false;
+      let planned = -1;
+      let minY = Infinity;
+      const hits0 = w.events('hit').length;
+      for (let i = 0; i < 120; i++) {
+        w.step(emptyInput());
+        const a = n.debug().action;
+        if (a === 'windup' && !moved) {
+          moved = true;
+          w.player.pos = { x: -2.55, y: 3.001, z: 0 }; // he steps back during the tell (still in view)
+        }
+        if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+        if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+      }
+      const hits = w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length;
+      if (LOG) console.log(`[v4.3 lip] x ${x}: planned lunge ${planned.toFixed(3)} m, hits ${hits}, lowest feet ${minY.toFixed(3)}`);
+      expect(planned, `x ${x}`).toBeGreaterThan(0.8);
+      expect(hits, `x ${x}`).toBeGreaterThan(0);
+      expect(minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
+  // a natural tell, the player stepping to `to` during it; returns the planned lunge, hits on him and the lowest feet
+  const tellAndStep = (w: ReturnType<typeof setup>, n: NinjaActor, to: Vec3, shared = false) => {
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let planned = -1;
+    let minY = Infinity;
+    const hits0 = w.events('hit').length;
+    for (let i = 0; i < 120; i++) {
+      w.step(emptyInput());
+      const a = n.debug().action;
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { ...to };
+        if (shared) n.notice(w.ctx(), { ...to }, 'group'); // (a squad-mate's sighting: he left the blade's cone)
+      }
+      if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+    }
+    return { moved, planned, minY, hits: w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length, x: n.pos.x };
+  };
+  it('B-a (parallel to the lip): a blade on the lip (x 0.29 / 0.31) lunging ALONG the edge keeps its full reach and hits', () => {
+    for (const x of [0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), 0)], at(x, 3, 2.02), flatLevel([solid(box3(-10, 0, -5, 0, 3, 8))]));
+      w.run(0.05);
+      const r = tellAndStep(w, w.ninjas[0], { x, y: 3.001, z: 2.55 });
+      if (LOG) console.log(`[v4.3 parallel] x ${x}: planned ${r.planned.toFixed(3)} m, hits ${r.hits}, lowest ${r.minY.toFixed(3)}`);
+      expect(r.moved && r.planned > 0.8, `x ${x}`).toBe(true);
+      expect(r.hits, `x ${x}`).toBeGreaterThan(0);
+      expect(r.minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
+  it('B-a (narrow beam): a blade on a 0.2 m beam off its centre, the player stepping to the opposite deck — it stays on the beam', () => {
+    const level = flatLevel([solid(box3(-0.1, 0, -5, 0.1, 3, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    const w = setup([spawn(900, at(0.15, 3, 0), 0)], at(0.15, 3, 2.0), level);
+    w.run(0.05);
+    expect(w.ninjas[0]['grounded']).toBe(true); // standing on the beam by the engine's overlap rule
+    const r = tellAndStep(w, w.ninjas[0], { x: 1.9, y: 3.001, z: 2.4 });
+    if (LOG) console.log(`[v4.3 beam] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned >= 0).toBe(true);
+    expect(r.minY).toBeGreaterThan(2.9);
+  });
+  it('B-a (step down): a lunge carries down 1.4 m and 1.5 m (reach), and stops at the edge of a 1.51 m drop', () => {
+    for (const d of [1.4, 1.5, 1.51]) {
+      const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 5)), solid(box3(0, 0, -5, 10, 3 - d, 5))]);
+      const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), level);
+      w.run(0.05);
+      const n = w.ninjas[0];
+      const r = tellAndStep(w, n, { x: 2.3, y: 3 - d + 0.001, z: 0 });
+      if (LOG) console.log(`[v4.3 down ${d}] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}, x ${r.x.toFixed(3)}`);
+      if (d <= TACTICS.pushMaxDrop) expect(r.minY, `${d}`).toBeLessThan(3 - d + 0.1); // reached the lower floor
+      else expect(r.minY, `${d}`).toBeGreaterThan(2.9); // stopped at the edge
+    }
+  });
+  it('B-a (part 5): every strike / recovery frame is tested, not only the first airborne one — a legal first drop onto a narrow tread never carries on into a 3 m fall', () => {
+    const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(0.04, 0, -5, 0.17, 2.1, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    // (the tell is drawn with him still on the first deck's lip — a player on the other deck draws a pursuit instead)
+    const w = setup([spawn(900, at(0.2, 3, 0), PI / 2)], at(0.3, 3, 0.75), level);
+    w.run(0.05);
+    const r = tellAndStep(w, w.ninjas[0], { x: 2.3, y: 3.001, z: 0 }, true);
+    if (LOG) console.log(`[v4.3 tread] planned ${r.planned.toFixed(3)} m, lowest feet ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned > 0.5).toBe(true); // a real lunge toward the tread and the gap
+    expect(r.minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop - 1e-6);
+  });
+  it('B-a (part 5): support removed under a striking blade — it falls at once (the rejected step is resolved again; no stale grounded flag)', () => {
+    const w = setup([spawn(900, at(0, 3, 0), 0)], at(0, 3, 1.8), flatLevel());
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-5, 0, -5, 5, 3, 5), 'wood'), tag: 'lift' }]);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let removedAt = -1;
+    let y03 = NaN;
+    for (let i = 0; i < 240; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      if (removedAt < 0 && n.debug().action === 'strike') {
+        removedAt = i;
+        w.sim.physics.setDynamicSolids([]);
+      }
+      if (removedAt >= 0 && i === removedAt + 18) y03 = n.pos.y;
+    }
+    if (LOG) console.log(`[v4.3 hover] feet 0.3 s after the platform vanished: ${y03.toFixed(3)} m`);
+    expect(removedAt).toBeGreaterThanOrEqual(0);
+    expect(y03).toBeLessThan(2.5); // falling, not hovering until the recovery ends
+  });
+  it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    pushX(w, n, { x: -9, y: 0, z: 0 }); // primes any cache with the distant water
+    w.run(0.6, emptyInput(), () => (w.player.health.invuln = 5));
+    const x = n.pos.x;
+    w.sim.physics.level.zones = [zone('killVolume', box3(x + 0.49, -0.2, -3, x + 3, 2, 3))];
+    n['flinchImmunity'] = 0;
+    pushX(w, n, { x: 9, y: 0, z: 0 });
+    let inZone = false;
+    w.run(0.6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
+    });
+    expect(n.alive()).toBe(true);
+    expect(inZone).toBe(false);
+  });
+  it('S-a: overlapping water zones do not pin a blade — a push travels toward the union\'s exit', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(-4, -1, -3, 0.12, 0.5, 3)), zone('deepWater', box3(-0.12, -1, -3, 4, 0.5, 3))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    const z0 = n.pos.z;
+    pushX(w, n, { x: 0, y: 0, z: 9 });
+    let maxZ = z0;
+    w.run(2.3, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      maxZ = Math.max(maxZ, n.pos.z);
+    });
+    if (LOG) console.log(`[v4.3 S-a] pushed ${(maxZ - z0).toFixed(3)} m through overlapping water`);
+    expect(maxZ - z0).toBeGreaterThan(1.5);
+  });
+  it('S-b: one HIDDEN frame while cover already blocks the view is no stealth loss (no replay); a hidden veto in the open still replays', () => {
+    const run = (wall: boolean, hiddenFrames: number, dist: number) => {
+      const w = setup([spawn(900, at(0, 0, dist), PI)], at(0, 0, 0), flatLevel());
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), w.player.pos, 'group');
+      w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+      if (wall) w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, dist / 2 - 0.1, 3, 3, dist / 2 + 0.1), 'wood'), tag: 'gate' }]);
+      const st = w.player.stealth.bind(w.player);
+      let k = 0;
+      w.player.stealth = () => (k < hiddenFrames ? { ...st(), hidden: true } : st());
+      let reacted = false;
+      w.run(1, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+        k++;
+      });
+      const latched = n['lostToStealth'] as boolean;
+      w.player.stealth = st;
+      w.sim.physics.setDynamicSolids([]);
+      w.run(1.5, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+      });
+      return { reacted, latched };
+    };
+    // cover + one hidden frame inside the reveal range: cover blocked the view, not his stealth → no loss, no replay
+    expect(run(true, 1, 1.8)).toEqual({ reacted: false, latched: false });
+    // hidden beyond the reveal range in the open: the profile itself vetoed the sighting → a stealth loss is recorded
+    const w = setup([spawn(900, at(0, 0, 8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true });
+    w.run(0.4, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(distXZ(n.pos, w.player.pos)).toBeGreaterThan(2.5); // still outside the reveal range
+    expect(n['lostToStealth']).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------- LAUNCHED (plan §11.10)
+describe('launched — the launcher throws a grounded light blade into the air (shared LAUNCH)', () => {
+  const launcher = (w: ReturnType<typeof setup>, n: NinjaActor, kb = 0) => {
+    const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: kb, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+    h.launch = LAUNCH.vy;
+    return deliverHit(w.ctx(), n, h);
+  };
+  const airHit = (w: ReturnType<typeof setup>, n: NinjaActor) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }));
+  it('a grounded blade mid (committed) wind-up: launched (anim launched), wind-up cancelled, every token released; apex ≈ 2 m; lands into getUp LAUNCH.landGetUp, then the knockdown immunity', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 240 && !(n.debug().action === 'windup' && n.view().animProgress >= TACTICS.commitFrac); i++) {
+      w.player.health.invuln = 5;
+      w.step();
+    }
+    expect(n.debug().action).toBe('windup');
+    const sq = squadFor(w.sim.physics, 0);
+    const y0 = n.pos.y;
+    launcher(w, n);
+    expect(n.debug().action).toBe('launched');
+    w.player.health.invuln = 5;
+    w.step(); // (the view is refreshed by the ninja's update)
+    expect(n.view().anim).toBe('launched');
+    expect(n.view().telegraph).toBeUndefined();
+    expect(sq.melee.has(n.id)).toBe(false);
+    let apex = n.pos.y;
+    let landed = -1;
+    let upAt = -1;
+    let struck = false;
+    const t0 = w.sim.time;
+    for (let i = 0; i < 180 && upAt < 0; i++) {
+      w.player.health.invuln = 5;
+      w.step();
+      apex = Math.max(apex, n.pos.y);
+      const a = n.debug().action;
+      if (a === 'strike') struck = true;
+      if (a === 'getUp' && landed < 0) landed = w.sim.time - t0;
+      if (landed >= 0 && a !== 'getUp' && upAt < 0) upAt = w.sim.time - t0;
+    }
+    if (LOG) console.log(`[launch] apex ${(apex - y0).toFixed(2)} m, landed ${landed.toFixed(2)} s, up ${upAt.toFixed(2)} s`);
+    expect(struck).toBe(false);
+    expect(apex - y0).toBeGreaterThan(1.8);
+    expect(upAt - landed).toBeCloseTo(LAUNCH.landGetUp, 1);
+    // the shared immunity: another launcher now is only the heavy hit it also is (a stagger)
+    launcher(w, n);
+    expect(n.debug().action).not.toBe('launched');
+  });
+  it('juggle: the first LAUNCH.juggleMax air hits lift it by juggleVy × falloff^k; later air hits only damage', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['health'].hp = 999;
+    launcher(w, n);
+    w.run(0.3, emptyInput(), () => (w.player.health.invuln = 5));
+    const lifts: number[] = [];
+    for (let k = 0; k < LAUNCH.juggleMax + 1; k++) {
+      n.vel.y = -1;
+      airHit(w, n);
+      lifts.push(n.vel.y);
+      expect(n.debug().action).toBe('launched');
+    }
+    for (let k = 0; k < LAUNCH.juggleMax; k++) expect(lifts[k]).toBeCloseTo(LAUNCH.juggleVy * Math.pow(LAUNCH.juggleFalloff, k), 6);
+    expect(lifts[LAUNCH.juggleMax]).toBe(-1); // only damage
+  });
+  it('a first launch needs footing: an airborne (jumping) blade takes the launcher as a heavy hit', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.pos.y = 0.5;
+    n.vel.y = 2;
+    n['grounded'] = false;
+    launcher(w, n);
+    expect(n.debug().action).toBe('stagger');
+  });
+  it('never into a hazard: launched toward a kill volume / deep water beside it, the airborne body stays out', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel([], [zone(k, box3(-3, -1, 2.3, 3, 2, 6))]));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      launcher(w, n, 9); // knockback +Z, toward the zone 0.15 m behind its back
+      let inZone = false;
+      w.run(2, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        inZone ||= w.sim.physics.inZone(n.bounds(), k);
+      });
+      expect(inZone, k).toBe(false);
+      expect(n.alive(), k).toBe(true);
+    }
+  });
+});
+
+// ------------------------------------------------------------------------------------- AMBUSH (EnemySpawn.ambush)
+describe('blade AMBUSH (EnemySpawn.ambush: passive in cover until the group springs; bandit reference)', () => {
+  const road = { at: at(0, 0, 0), radius: 3 };
+  const amb = (id: number, x: number, z: number, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), PI, { groupId: 30, ambush: road, ...extra });
+  const world = (spawns = [amb(900, -4, 6), amb(901, 4, 6), amb(902, 0, 8)]) => {
+    const w = setup(spawns, at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    return w;
+  };
+  const strikeStart = (n: NinjaActor) => n.debug().action === 'windup' || n.debug().action === 'throwWindup';
+  it('in plain view they stay passive (crouched); the road trigger springs the group once: one event at the cover centroid, a COUNTED rise, no strike start before 0.8 s', () => {
+    const w = world();
+    for (let z = -20; z <= -4; z += 0.1) {
+      w.player.pos = at(0, 0, z);
+      w.player.health.invuln = 5;
+      w.step();
+    }
+    for (const n of w.ninjas) {
+      expect(n.awareness()).toBe('unaware');
+      expect(n.ambushPhase()).toBe('hidden');
+      expect(n.view().anim).toBe('crouch');
+      expect(distXZ(n.pos, n.spawnPos)).toBeLessThan(0.05);
+    }
+    expect(w.events('ambush')).toHaveLength(0);
+    w.player.pos = at(0, 0, -2.5); // inside the road radius
+    w.step();
+    const ev = w.events('ambush');
+    expect(ev).toHaveLength(1);
+    expect(ev[0].p.groupId).toBe(30);
+    expect(ev[0].p.duration as number).toBeGreaterThanOrEqual(0.6);
+    expect((ev[0].p.pos as Vec3).x).toBeCloseTo(0, 6);
+    expect((ev[0].p.pos as Vec3).z).toBeCloseTo((6 + 6 + 8) / 3, 6);
+    const rise = Math.round(NINJA_AI.ambushTell / (1 / 60));
+    let frames = 0;
+    for (; frames < 200 && w.ninjas.some((n) => n.inAmbush()); frames++) {
+      for (const n of w.ninjas) if (n.inAmbush()) expect(n.view().anim === 'standUp' || n.ambushPhase() === 'rise').toBe(true);
+      w.player.health.invuln = 5;
+      w.step();
+    }
+    expect(frames).toBe(rise); // counted frames, from the tick after the spring
+    const t0 = ev[0].time;
+    let firstStrike = Infinity;
+    w.run(4, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      for (const n of w.ninjas) if (strikeStart(n)) firstStrike = Math.min(firstStrike, w.sim.time - t0);
+    });
+    if (LOG) console.log(`[ambush] rise ${frames} frames, first strike start ${firstStrike.toFixed(3)} s after the event`);
+    expect(firstStrike).toBeGreaterThanOrEqual(NINJA_AI.ambushNoStrike - 1e-6);
+    expect(firstStrike).toBeLessThan(4);
+    w.player.pos = at(0, 0, -30);
+    w.run(1);
+    w.player.pos = at(0, 0, -1);
+    w.run(0.5);
+    expect(w.events('ambush')).toHaveLength(1); // once
+  });
+  it('after the rise an UNSEEN player is searched for at the road point (suspicious, investigating ambush.at)', () => {
+    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel([solid(box3(-6, 0, 3.6, -2, 3, 4))])); // a wall between it and the road
+    w.run(0.05);
+    const n = w.ninjas[0];
+    w.player.pos = at(0, 0, -2.5);
+    w.step();
+    w.player.pos = at(0, 0, -12); // he walked on, out of sight
+    for (let i = 0; i < 60 && n.inAmbush(); i++) w.step();
+    expect(n.inAmbush()).toBe(false);
+    expect(n.awareness()).toBe('suspicious');
+    expect(distXZ((n['stim'] as Vec3 | null) ?? at(99, 0, 99), road.at)).toBeLessThan(0.01);
+  });
+  it('blind to its group shouts: an ordinary squad-mate that spots him does not spring it; a route 4 m ABOVE the road point does not either', () => {
+    const w = setup([amb(900, -4, 6), spawn(950, at(0, 0, -6), PI, { groupId: 30 })], at(0, 0, -12), flatLevel());
+    w.run(3, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(w.ninjas.find((n) => n.id === 950)!.awareness()).not.toBe('unaware');
+    expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase()).toBe('hidden');
+    const v = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel([solid(box3(-3, 0, -3, 3, 4, 3))])); // a bridge deck 4 m up
+    v.run(0.05);
+    v.player.pos = at(0, 4, 0);
+    v.run(1, emptyInput(), () => (v.player.health.invuln = 5));
+    expect(v.events('ambush')).toHaveLength(0);
+  });
+  it('a struck lurker springs the group (one event); it rises like the others and its first strike starts ≥ 0.8 s later', () => {
+    const w = world();
+    w.player.pos = at(-4, 0, 3.5);
+    const n = w.ninjas[0];
+    n['health'].hp = 999;
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    expect(w.events('ambush')).toHaveLength(1);
+    expect(n.ambushPhase()).toBe('rise');
+    const t0 = w.sim.time;
+    let first = Infinity;
+    w.run(2, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (strikeStart(n)) first = Math.min(first, w.sim.time - t0);
+    });
+    expect(n.inAmbush()).toBe(false);
+    expect(first).toBeGreaterThanOrEqual(NINJA_AI.ambushNoStrike - 1e-6);
+  });
+  it('FOUND (within 2 m): passive and assassinable while he stays within 3 m; the road trigger springs only the others; a strike on it springs it individually (no second event); moving away also makes it join', () => {
+    const make = () => {
+      const w = setup([spawn(900, at(3.2, 0, 1.2), PI, { groupId: 30, ambush: { at: at(0, 0, 0), radius: 3 } }), amb(901, -4, 6)], at(0, 0, -20), flatLevel());
+      w.run(0.05);
+      return { w, a: w.ninjas.find((n) => n.id === 900)!, b: w.ninjas.find((n) => n.id === 901)! };
+    };
+    const { w, a, b } = make();
+    w.player.pos = at(4.6, 0, 0.1); // 1.8 m from 900, outside the road radius
+    w.run(0.2, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(a.ambushPhase()).toBe('found');
+    w.player.pos = at(2.6, 0, 0.3); // within 3 m of 900 and inside the road radius: springs 901 only
+    w.run(1.2, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(w.events('ambush')).toHaveLength(1);
+    expect(b.inAmbush()).toBe(false);
+    expect(a.ambushPhase()).toBe('found');
+    expect(a.awareness()).toBe('unaware');
+    a['health'].hp = 999;
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    expect(a.ambushPhase()).toBe('rise');
+    expect(w.events('ambush')).toHaveLength(1);
+    // moving away: a second world, the found one joins once he leaves
+    const m = make();
+    m.w.player.pos = at(4.6, 0, 0.1);
+    m.w.run(0.2, emptyInput(), () => (m.w.player.health.invuln = 5));
+    m.w.player.pos = at(2.6, 0, 0.3);
+    m.w.run(0.3, emptyInput(), () => (m.w.player.health.invuln = 5));
+    expect(m.a.ambushPhase()).toBe('found');
+    m.w.player.pos = at(-1, 0, -4);
+    m.w.run(1.2, emptyInput(), () => (m.w.player.health.invuln = 5));
+    expect(m.a.inAmbush()).toBe(false);
+    expect(m.a.awareness()).not.toBe('unaware');
+  });
+  it('discovery is evaluated for the WHOLE group before springing: the outcome does not depend on update order', () => {
+    for (const order of [0, 1]) {
+      // 900 (road trigger side) and 901 (1.8 m from where the player steps): one step springs and finds at once
+      const s900 = spawn(900, at(-4, 0, 6), PI, { groupId: 30, ambush: road });
+      const s901 = spawn(901, at(2.2, 0, 1.0), PI, { groupId: 30, ambush: road });
+      const w = setup(order ? [s901, s900] : [s900, s901], at(0, 0, -20), flatLevel());
+      w.run(0.05);
+      w.player.pos = at(0.9, 0, -0.2); // inside the road radius AND within 2 m of 901
+      w.step();
+      expect(w.events('ambush'), `order ${order}`).toHaveLength(1);
+      expect(w.ninjas.find((n) => n.id === 901)!.ambushPhase(), `order ${order}`).toBe('found');
+      expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase(), `order ${order}`).toBe('rise');
+    }
+  });
+});
+
+describe('launched — launchable(), the juggle rule, the airborne hazard guard', () => {
+  const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
+    const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+    h.launch = LAUNCH.vy;
+    return deliverHit(w.ctx(), n, h);
+  };
+  it('ONE predicate: launchable() is what the receiver uses — grounded / immune / down / lurking decide; an ineligible launch is a heavy stagger', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI), spawn(901, at(3, 0, 6), PI, { groupId: 31, ambush: { at: at(30, 0, 30), radius: 2 } })], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas.find((x) => x.id === 900)!;
+    n['health'].hp = 999;
+    expect(n.launchable()).toBe(true);
+    // immune (the shared knockdown / launch clock)
+    n['downImmunity'] = 1;
+    expect(n.launchable()).toBe(false);
+    launcher(w, n);
+    expect(n.debug().action).toBe('stagger');
+    n['downImmunity'] = 0;
+    w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+    // airborne
+    n['grounded'] = false;
+    expect(n.launchable()).toBe(false);
+    n['grounded'] = true;
+    // launched → not launchable again (juggle instead)
+    expect(n.launchable()).toBe(true);
+    launcher(w, n);
+    expect(n.debug().action).toBe('launched');
+    expect(n.launchable()).toBe(false);
+    // lying in wait
+    const lurker = w.ninjas.find((x) => x.id === 901)!;
+    expect(lurker.inAmbush()).toBe(true);
+    expect(lurker.launchable()).toBe(false);
+  });
+  it('other airborne hits never raise or zero vertical speed (only the juggle rule lifts)', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['health'].hp = 999;
+    n.pos.y = 1;
+    n['grounded'] = false;
+    n.vel.y = -2.5;
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 9, heavy: true }));
+    expect(n.vel.y).toBe(-2.5);
+  });
+  it('a STRAIGHT-UP launch under a kill volume 2 m above never enters it (every resolved step checked, vertical included)', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel([], [zone('killVolume', box3(-2, 2, -0.2, 2, 5, 3.8))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    launcher(w, n);
+    expect(n.debug().action).toBe('launched');
+    let inZone = false;
+    w.run(2, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
+    });
+    expect(inZone).toBe(false);
+    expect(n.alive()).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------------ v5.1 review fixes
+describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roster, single-class groups, launch landing', () => {
+  const road = (x: number, z: number) => ({ at: at(x, 0, z), radius: 3 });
+  const amb = (id: number, x: number, z: number, r = road(0, 0), extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), PI, { groupId: 40, ambush: r, ...extra });
+  it('1: the trigger is POSITIONAL — a PHASED player crossing the road at 12.5 m/s springs the group', () => {
+    const w = setup([amb(900, -4, 6), amb(901, 4, 6)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+    for (let z = -10; z <= 10; z += 12.5 / 60) {
+      w.player.pos = at(0, 0, z);
+      w.step();
+    }
+    expect(w.events('ambush')).toHaveLength(1);
+    for (const n of w.ninjas) expect(n.ambushPhase()).not.toBe('hidden');
+  });
+  it('2: one FOUND blade never vetoes its group: it stays passive, the squad-mate with another road point rises, one event', () => {
+    const w = setup([amb(900, 1, 0), amb(901, 20, 8, road(20, 0))], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    w.player.pos = at(0, 0, 0.3); // inside 900's road radius, 1 m from it
+    w.step();
+    w.step();
+    expect(w.events('ambush')).toHaveLength(1);
+    expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase()).toBe('found');
+    expect(w.ninjas.find((n) => n.id === 901)!.ambushPhase()).toBe('rise');
+  });
+  it('3: a hit on a squad-mate AFTER discovery releases the found blade (ordered by sequence, not by a captured time)', () => {
+    const w = setup([amb(900, 1, 0), amb(901, 6, 3)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    w.player.pos = at(0, 0, 0.3);
+    w.run(0.233, emptyInput(), () => (w.player.health.invuln = 5));
+    const a = w.ninjas.find((n) => n.id === 900)!;
+    const b = w.ninjas.find((n) => n.id === 901)!;
+    expect(a.ambushPhase()).toBe('found');
+    b['health'].hp = 999;
+    deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    w.step();
+    expect(a.ambushPhase()).toBe('rise');
+  });
+  it('4: a LETHAL ordinary hit on a lurker springs the surviving group; an assassination stays silent', () => {
+    for (const kind of ['swipe', 'assassination'] as const) {
+      const w = setup([amb(900, -4, 6), amb(901, 4, 6)], at(0, 0, -20), flatLevel());
+      w.run(0.05);
+      const v = w.ninjas.find((n) => n.id === 900)!;
+      deliverHit(w.ctx(), v, makeHit(w.player, v, { kind, damage: 999, knockback: 0 }));
+      w.step();
+      expect(v.alive()).toBe(false);
+      const other = w.ninjas.find((n) => n.id === 901)!;
+      if (kind === 'swipe') {
+        expect(w.events('ambush'), kind).toHaveLength(1);
+        expect(other.ambushPhase(), kind).toBe('rise');
+      } else {
+        expect(w.events('ambush'), kind).toHaveLength(0);
+        expect(other.ambushPhase(), kind).toBe('hidden');
+      }
+    }
+  });
+  it('5: the cover centroid is of ALL the group ambush spawns, whatever the actor order (player spawned inside the trigger)', () => {
+    for (const order of [0, 1]) {
+      const s = [amb(900, -4, 6), amb(901, 4, 6), amb(902, 0, 6)];
+      const w = setup(order ? [...s].reverse() : s, at(0, 0, 0), flatLevel());
+      w.step();
+      const ev = w.events('ambush');
+      expect(ev, `order ${order}`).toHaveLength(1);
+      const p = ev[0].p.pos as Vec3;
+      expect(p.x, `order ${order}`).toBeCloseTo(0, 6);
+      expect(p.z, `order ${order}`).toBeCloseTo(6, 6);
+    }
+  });
+  it('6: a mixed blade / bandit group is not supported — one dev warning from EXPLICIT ambush metadata; the blades spring as their own group', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    // an ORDINARY bandit of the same group that merely has an isLurking() method: no warning (v5.2)
+    const plain = createBandit(spawn(911, at(8, 0, 6), PI, { groupId: 40, class: 'bandit' }), w.sim.physics.level, { shuriken: stubShuriken });
+    (plain as unknown as { isLurking: () => boolean }).isLurking = () => false;
+    w.sim.add(plain);
+    w.run(0.05);
+    w.player.pos = at(0, 0, -2);
+    w.step();
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('mixes blades')).length).toBe(0);
+    // an ambush-marked bandit (its level spawn carries `ambush`): one warning; the blades are their own group
+    const v = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    const bs = spawn(910, at(4, 0, 6), PI, { groupId: 40, ambush: road(0, 0), class: 'bandit' });
+    v.sim.physics.level.spawns.enemies.push(bs);
+    v.sim.add(createBandit(bs, v.sim.physics.level, { shuriken: stubShuriken }));
+    v.run(0.05);
+    v.player.pos = at(0, 0, -2);
+    v.step();
+    v.player.pos = at(0, 0, -1);
+    v.step();
+    expect(v.events('ambush').length).toBeGreaterThanOrEqual(1);
+    expect(v.ninjas.find((n) => n.id === 900)!.ambushPhase()).not.toBe('hidden');
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('mixes blades')).length).toBe(1);
+    warn.mockRestore();
+  });
+  it('2b (v5.2): a lethal swipe on a SOLO lurker emits no ambush cue (nobody is left to rise)', () => {
+    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    w.step();
+    expect(n.alive()).toBe(false);
+    expect(w.events('ambush')).toHaveLength(0);
+  });
+  it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
+    const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      deliverHit(w.ctx(), n, h);
+    };
+    const cases: [string, Solid[], boolean][] = [
+      ['wall across z 0.66–0.82', [solid(box3(-3, 0, 0.66, 3, 4, 0.82))], false],
+      ['a separate platform across a gap', [solid(box3(1.6, 0, -3, 5, 1.2, 3))], false],
+      ['a sitting blade at (0, 0, 1.50)', [], true],
+    ];
+    for (const [name, extra, body] of cases) {
+      const spawns = [spawn(900, at(0, 3, 0), PI)];
+      if (body) spawns.push(spawn(950, at(0, 0, 1.5), PI, { rest: 'sit' }));
+      const w = setup(spawns, at(0, 3, -1.6), flatLevel(extra, [zone('killVolume', box3(-1.2, -1, -1.2, 1.2, 1, 1.2))]));
+      w.sim.physics.setDynamicSolids([{ ...solid(box3(-1.5, 0, -1.5, 1.5, 3, 1.5), 'wood'), tag: 'lift' }]);
+      w.run(0.05);
+      const n = w.ninjas.find((x) => x.id === 900)!;
+      const x0 = { ...n.pos };
+      launcher(w, n);
+      w.sim.physics.setDynamicSolids([]); // the lift vanishes
+      let maxXZ = 0;
+      let overlap = false;
+      let launchedFor = 0;
+      const other = w.ninjas.find((x) => x.id === 950);
+      w.run(3, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        maxXZ = Math.max(maxXZ, distXZ(n.pos, x0));
+        if (other && n.alive()) overlap ||= boxesOverlapT(n.bounds(), other.bounds());
+        if (n.alive() && n.debug().action === 'launched') launchedFor += 1 / 60;
+      });
+      if (LOG) console.log(`[v5.2 launch] ${name}: max horizontal ${maxXZ.toFixed(3)} m, launched for ${launchedFor.toFixed(2)} s, alive ${n.alive()}`);
+      expect(maxXZ, name).toBeLessThan(0.05); // no drift here (straight up): never moved sideways
+      expect(overlap, name).toBe(false);
+      expect(launchedFor, name).toBeLessThan(0.72 * 2 + 0.3 + 0.6); // the launch + the 0.3 s hold + the fall
+    }
+  });
+
 });

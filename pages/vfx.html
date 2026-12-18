@@ -28,6 +28,11 @@
     </style>
   </head>
   <body>
-    <script type="module" src="../src/poc/vfx/main.ts"></script>
+    <script type="module">
+      const fixture = new URLSearchParams(location.search);
+      if (fixture.has('card')) import('../src/poc/vfx/card.ts');
+      else if (fixture.has('death')) import('../src/poc/vfx/death.ts');
+      else import('../src/poc/vfx/main.ts');
+    </script>
   </body>
 </html>
