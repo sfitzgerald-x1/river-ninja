@@ -43,7 +43,10 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
     return fillText.mock.calls.map(([text]) => text);
   }
   bus.emit('abilityUnlocked', { id: 'inkFire', pos: v3() });
-  expect(draw()).toEqual(expect.arrayContaining(['Leaderboard', 'REACHED BOSS  III', '01:13.750    ·    17 kills']));
+  expect(draw()).toEqual(['Defeated', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
+  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
+  view.run = { ...result, result, rank: null, state: 'won' };
+  expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   bus.emit('runStart', { at: 0 });
   view.dead = false; view.run = { state: 'running', time: 0, kills: 0, bosses: 0 };
   const labels = draw(); expect(labels).toContain('00:00'); expect(labels).not.toContain('NEW ABILITY');
@@ -51,7 +54,31 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   expect(draw()).toContain('The Bandit King'); hud.dispose();
 });
 
-it('projects a visible target only and adds the left-hand interaction key once', () => {
+it('dismisses only the engaged boss title on first attack, not the ability ceremony', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const fillText = vi.fn(), pos = v3();
+  const c = new Proxy({ fillText, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0, boss: null,
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  function labels() {
+    fillText.mockClear(); hud.update(0.25, view); hud.draw(c, 960, 540, 0, vi.fn());
+    return fillText.mock.calls.map(([text]) => text);
+  }
+  const engage = () => bus.emit('bossEngaged', { enemyId: 5, name: 'The Hollow Ronin', boss: 'hollowRonin', fortId: 3 });
+  const blink = (actorId: number) => bus.emit('teleport', { actorId, phase: 'vanish', from: pos, to: pos, duration: 0.4 });
+  engage(); blink(5); expect(labels()).not.toContain('The Hollow Ronin'); // 3 → F, before first draw
+  engage(); blink(1); expect(labels()).toContain('The Hollow Ronin');
+  bus.emit('enemyTelegraph', { enemyId: 5, kind: 'fire', duration: 1, pos });
+  expect(labels()).not.toContain('The Hollow Ronin');
+  engage(); bus.emit('abilityUsed', { ownerId: 5, id: 'rush', pos, dir: pos });
+  expect(labels()).not.toContain('The Hollow Ronin');
+  bus.emit('abilityUnlocked', { id: 'shadowStep', pos }); blink(5);
+  expect(labels()).toContain('NEW ABILITY'); hud.dispose();
+});
+
+it('projects a visible target only and adds the assassination binding once', () => {
   const hud = new InkHud();
   const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,
     hidden: true, prompt: 'Assassinate', paused: false, dead: false, lockOn: v3(1, 2, 3) };
@@ -64,14 +91,14 @@ it('projects a visible target only and adds the left-hand interaction key once',
   hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(project).toHaveBeenCalledWith(view.lockOn);
   expect(translate).toHaveBeenCalledWith(334, 71);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['E', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
   translate.mockClear(); project.mockReturnValue({ visible: false, x: 334, y: 71 });
-  view.prompt = 'E — Assassinate'; hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
+  view.prompt = 'F / Click — Assassinate'; hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(334, 71);
   expect(wash).toHaveBeenCalledOnce();
   expect(translate).toHaveBeenCalledWith(320, 240);
   translate.mockClear(); view.hidden = false;
   hud.update(1, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(320, 240);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['E', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
 });

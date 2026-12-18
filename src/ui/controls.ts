@@ -14,9 +14,9 @@ const labels: Record<ControlCue, Label> = {
   wallRun: ['X', 'Sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
   ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['X', 'Sprint across water'],
   swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
-  throw: ['Right click', 'Throw shuriken'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
-  assassinate: ['E', 'Assassinate'], plunge: ['E', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['E', 'Ring the shrine bell'],
+  throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
+  assassinate: ['F / Click', 'Assassinate'], plunge: ['F / Click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
+  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['F / Click', 'Strike the bell'],
   rush: ['V', 'Rush'], inkFire: ['G', 'Hold for Ink Fire'], shadowStep: ['Z', 'Shadow Step'],
 };
 function lesson(id: ControlCue, v: HudView): Label {
@@ -25,7 +25,6 @@ function lesson(id: ControlCue, v: HudView): Label {
   if (id === 'charge' && v.charge) return [v.mouseLocked ? 'Left click' : 'F', 'Release to spin'];
   // The first click captures the pointer instead of attacking.
   if (v.mouseLocked === false) {
-    if (id === 'throw') return ['R', labels[id][1]];
     if (id === 'attack' || id === 'charge' || id === 'cutArrow' || id === 'dropAttack') return ['F', labels[id][1]];
   }
   return labels[id];
@@ -86,8 +85,11 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const narrowBoss = v.boss && w / scale < 1040;
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
-  if (v.prompt) caption(c, ['E', v.prompt.replace(/^\[?E\b\]?\s*[—:\-]?\s*/i, '')], w / 2, y, scale * 0.91, 1);
-  else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
+  if (v.prompt) {
+    const verb = v.prompt.replace(/^\[?(?:E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+    const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
+    caption(c, action, w / 2, y, scale * 0.91, 1);
+  } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }
 
@@ -106,10 +108,10 @@ const movement: Label[] = [
 const combat: Label[] = [
   ['Left click / F', 'Strike · time it to cut an arrow'], ['Left click / F', 'Strike on gold glint for a strong chain'],
   ['Left click / F', 'Hold, then release to spin'], ['Left click / F', 'Dive from a high fall or wall kick'],
-  ['Right click / R', 'Throw a shuriken'], ['E', 'Interact · assassinate from behind'], ['E', 'Plunge from above an unaware foe'],
+  labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
-  ['E', 'Ring shrine bell · heal and claim power'],
+  [labels.shrine[0], 'Strike the bell · heal and claim power'],
   ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 

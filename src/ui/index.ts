@@ -158,9 +158,12 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      bus.on('bossEngaged', e => { if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name); }),
-      bus.on('bossDefeated', () => this.run.clear()),
-      bus.on('bossDisengaged', () => this.run.clear()),
+      bus.on('bossEngaged', e => { if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId); }),
+      bus.on('enemyTelegraph', e => this.run.dismissIntro(e.enemyId)),
+      bus.on('teleport', e => this.run.dismissIntro(e.actorId)),
+      bus.on('abilityUsed', e => this.run.dismissIntro(e.ownerId)),
+      bus.on('bossDefeated', e => this.run.dismissIntro(e.enemyId)),
+      bus.on('bossDisengaged', e => this.run.dismissIntro(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       bus.on('runStart', () => {
         this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
@@ -189,13 +192,7 @@ export class InkHud implements Hud {
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') {
-      const end = v.run.result ?? v.run;
-      return results(c, width, height, {
-        won: v.run.state === 'won', time: end.time, kills: end.kills, reached: end.bosses + 1,
-        scores: v.run.leaderboard ?? [], place: v.run.rank ?? undefined,
-      });
-    }
+    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run);
     if (v.dead) return defeated(c, width, height);
     if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown);
     c.save();

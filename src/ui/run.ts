@@ -1,4 +1,4 @@
-import type { AbilityView } from '../core/contract';
+import type { AbilityView, RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -86,13 +86,17 @@ export class RunInk {
   private age = Infinity;
   private index = 0;
   private boss = '';
+  private introActor?: number;
   private tick = -1;
   private label = '';
-  clear() { this.age = Infinity; }
-  introduce(index: number, name: string) {
-    this.age = 0; this.index = index; this.boss = name;
+  clear() { this.age = Infinity; this.introActor = undefined; }
+  introduce(index: number, name: string, actor: number) {
+    this.age = 0; this.index = index; this.boss = name; this.introActor = actor;
   }
-  unlock(index: number) { this.introduce(index, ''); }
+  dismissIntro(actor: number) { if (this.introActor === actor) this.clear(); }
+  unlock(index: number) {
+    this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
+  }
   update(dt: number) { this.age += dt; }
   draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, powers?: readonly Skill[], hidden = false) {
     if (elapsed !== undefined) {
@@ -113,50 +117,32 @@ export class RunInk {
   }
 }
 
-interface RecordRow { time: number; kills: number }
-interface Results extends RecordRow { won: boolean; reached: number; scores: readonly RecordRow[]; place?: number }
-
-// Two halves of the same scroll; stack them on a narrow display. Times are never
-// re-ranked on this side: the game owns the order and the highlight, including ties.
-export function results(c: Ctx, w: number, h: number, r: Results) {
-  const narrow = w < 0.98 * h, rows = Math.min(5, r.scores.length);
+/** Single run above the game's DOM share link. Its bottom is at 84% of the
+ * viewport; leave room for the label to wrap on narrow portrait displays. */
+export function results(c: Ctx, w: number, h: number, run: RunView) {
+  const score = run.result ?? run, won = run.state === 'won';
+  const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
+  const scale = Math.min(1.55, w / 385, room / 446);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
-  c.translate(w / 2, h / 2);
-  const scale = Math.min(1.45, w / (narrow ? 428 : 870), h / (narrow ? 835 : 545)); c.scale(scale, scale);
-  const bottom = narrow ? 378 : 225;
-  c.save(); c.translate(narrow ? 0 : -214, narrow ? -217 : -27); c.textAlign = 'center';
-  summit(c, 0, -92, 1.03, r.won);
-  c.fillStyle = P.ink; c.font = `italic bold 62px ${script}`;
-  c.fillText(r.won ? 'Victory' : 'Defeated', 0, 47);
-  pull(c, -133, 57, 297, 4, P.scarfRed);
-  heading(c, r.won ? 'FOUR BOSSES DEFEATED' : `REACHED BOSS  ${roman[clamp(r.reached - 1, 0, 3)]}`, 0, 91, P.enemyRedDark);
-  c.fillStyle = P.ink; c.font = `bold 24px ${type}`;
-  c.fillText(`${clock(r.time, true)}    ·    ${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`, 0, 131); c.restore();
-  c.save(); c.translate(narrow ? 0 : 191, narrow ? 9 : -169); c.textAlign = 'center';
-  c.fillStyle = P.ink; c.font = `italic bold 33px ${script}`; c.fillText('Leaderboard', 0, 0);
-  heading(c, 'FASTEST CLEARS', 0, 28, P.washDeep);
-  c.translate(-169, 71); c.textAlign = 'left';
-  heading(c, 'RANK', 8, 0, P.ink); heading(c, 'TIME', 124, 0, P.ink); heading(c, 'KILLS', 268, 0, P.ink);
-  pull(c, -10, 10, 372, 3.5, P.ink);
-  if (!rows) {
-    c.fillStyle = P.inkSoft; c.font = `italic 18px ${type}`;
-    c.textAlign = 'center'; c.fillText('Defeat all four bosses in one life', 169, 98);
-    c.fillText('to record your first time.', 169, 124);
+  c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
+  summit(c, 0, won ? -115 : -100, 1.05, won);
+  if (!won) c.translate(0, 15);
+  c.fillStyle = P.ink; c.font = `italic bold 65px ${script}`;
+  c.fillText(won ? 'Victory' : 'Defeated', 0, 34);
+  pull(c, -146, 45, 306, 4, P.scarfRed);
+  c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
+  c.font = `bold 22px ${type}`;
+  c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 142, 350);
+  if (won) {
+    c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
+    c.fillText('No deaths', 0, 185);
+    pull(c, -93, 177, 34, 2.7, P.scarfRed); pull(c, 62, 177, 34, 2.7, P.scarfRed);
   }
-  for (let i = 0; i < rows; i++) {
-    const entry = r.scores[i], y = 45 + i * 43, marked = r.won && i + 1 === r.place;
-    if (marked) {
-      c.save(); c.globalAlpha = 0.22; pull(c, -65, y - 9, 494, 34, P.scarfRed); c.restore();
-      c.fillStyle = P.enemyRedDark; c.font = `bold 12px ${type}`; c.fillText('YOU', 51, y - 1);
-    }
-    c.fillStyle = marked ? P.enemyRedDark : P.ink; c.font = `italic bold 21px ${type}`;
-    c.fillText(pad(i + 1), 19, y); c.font = `${marked ? 'bold ' : ''}21px ${type}`;
-    c.fillText(clock(entry.time, true), 99, y); c.textAlign = 'center'; c.fillText(String(entry.kills), 298, y); c.textAlign = 'left';
-  }
-  c.restore(); c.textAlign = 'center'; c.fillStyle = P.ink;
-  if (r.place && r.won && r.place > rows) {
-    c.font = `italic 17px ${type}`; c.fillText(`Your rank: ${r.place}`, narrow ? 0 : 191, narrow ? 345 : 169);
-  }
-  c.font = `bold 18px ${type}`; c.fillText('R   /   Space   /   Click    ·    New run', 0, bottom);
-  pull(c, -95, bottom + 12, 211, 2.7, P.scarfRed); c.restore();
+  c.restore();
+  // Below the share link, independent of the height of the printed score.
+  c.translate(w / 2, h * 0.92);
+  const hint = Math.min(1.25, w / 325, h / 370); c.scale(hint, hint);
+  c.fillStyle = P.ink; c.font = `bold 18px ${type}`;
+  c.fillText('R   /   Space   /   Click    ·    New run', 0, 3, 300);
+  pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
 }

@@ -1,16 +1,15 @@
 import { Vector3 } from 'three';
 import { ABILITY_ORDER, BOSS_NAMES, BOSS_ORDER, type CharacterView, type FireZoneView, type GameEvents,
-  type HudView, type ProjectileView, type RunResult } from '../../core/contract';
+  type HudView, type ProjectileView } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, v3, yawOf } from '../../core/math';
 
-const scores: RunResult[] = [[249.72, 19], [266.139, 27], [309.81, 32], [357.62, 26], [375.047, 44]].map(
-  ([time, kills]) => ({ time, kills, completed: true, bosses: 4, at: 0 }));
+const release = v3(0.86, 1.92, -3.8), landingNormal = v3(0, 1, 0);
 const gate = v3(0.86, 0, -3.8), left = v3(-1.96, 0, -1.81), near = v3(1.12, 0, -0.48);
 const start = v3(-1.62, 0, 0.78), landing = v3(1.48, 0, -1.59);
 const ease = (t: number) => clamp(t, 0, 1);
 
-/** Scripted opportunities, not a second game simulation. No leaderboard storage. */
+/** Scripted opportunities, not a second game simulation. */
 export class RunStudy {
   private boss = -1;
   private age = 0;
@@ -18,6 +17,8 @@ export class RunStudy {
   private pos = new Vector3();
   private travel = new Vector3();
   private ball: ProjectileView = { id: 805, owner: 'enemy', kind: 'fireBolt', pos: v3(), vel: v3(), spin: 0, stuck: false };
+  private cleaver: ProjectileView = { id: 806, owner: 'enemy', kind: 'cleaver', pos: v3(), vel: v3(), spin: 0, stuck: false };
+  private target = new Vector3();
   private action = -1;
   private dash = -1;
   private dashFrom = new Vector3(); private dashTo = new Vector3();
@@ -46,11 +47,11 @@ export class RunStudy {
   }
   private end(won: boolean) {
     const run = this.hud.run!;
-    const result = won ? scores[1] : { time: run.time, kills: run.kills, bosses: run.bosses, at: 0, completed: false };
+    const result = { time: run.time, kills: run.kills, bosses: won ? 4 : run.bosses, at: 0, completed: won };
     this.hud.dead = !won;
-    this.hud.run = { ...result, state: won ? 'won' : 'dead', result, rank: won ? 2 : null, leaderboard: scores };
+    this.hud.run = { ...result, state: won ? 'won' : 'dead', result };
     this.zones.length = 0;
-    this.bus.emit('runEnd', { result, rank: this.hud.run.rank ?? null });
+    this.bus.emit('runEnd', { result, rank: null });
   }
   key(key: string) {
     if (/^Digit[1-4]$/.test(key)) { this.enter(Number(key[5]) - 1); return; }
@@ -68,10 +69,10 @@ export class RunStudy {
       this.move = -1; run.kills++; run.bosses++; this.foe.presence = 0; this.foe.exposed = false;
       this.hud.boss = null; this.zones.length = 0;
       if (this.boss === 3) this.end(true);
-      else this.hud.prompt = 'Ring shrine bell';
+      else this.hud.prompt = 'Strike the bell';
       return;
     }
-    if (key === 'KeyE' && this.hud.prompt) {
+    if (key === 'KeyF' && this.hud.prompt) {
       const skill = this.hud.abilities![this.boss]; skill.unlocked = true; this.hud.prompt = null;
       this.bus.emit('abilityUnlocked', { id: skill.id, pos: this.player.pos }); return;
     }
@@ -87,7 +88,8 @@ export class RunStudy {
       return;
     }
     if (key === 'KeyF' && this.hud.boss) {
-      this.move = this.boss === 3 ? (this.move + 1) % 3 : this.boss;
+      if (this.boss === 0) this.move = this.move === 0 ? 3 : 0;
+      else this.move = this.boss === 3 ? (this.move + 1) % 3 : this.boss;
       this.action = this.age;
       const f = this.foe;
       Object.assign(f.pos, gate); f.presence = 1; f.exposed = false; this.face();
@@ -95,6 +97,11 @@ export class RunStudy {
       if (this.move === 0) this.bus.emit('abilityUsed', { ownerId: f.id, id: 'rush', pos: gate, dir: this.travel.subVectors(near, gate).normalize(), to: near });
       if (this.move === 1) this.bus.emit('enemyTelegraph', { enemyId: f.id, pos: gate, kind: 'fire', duration: 0.95 });
       if (this.move === 2) this.blink(f, false);
+      if (this.move === 3) {
+        this.target.copy(this.player.pos);
+        Object.assign(this.cleaver.vel, this.travel.copy(this.target).sub(release).divideScalar(0.8));
+        this.bus.emit('enemyTelegraph', { enemyId: f.id, pos: gate, kind: 'throw', duration: 0.55 });
+      }
     }
   }
   private blink(actor: CharacterView, opening: boolean) {
@@ -112,6 +119,7 @@ export class RunStudy {
   }
   step(dt: number, shots: ProjectileView[]) {
     if (this.hud.run?.state !== 'running' || this.hud.paused) return;
+    const previous = this.age - this.action;
     this.age += dt; this.hud.run.time += dt;
     for (const skill of this.hud.abilities!) skill.cooldown = Math.max(0, skill.cooldown - dt);
     for (let i = this.zones.length - 1; i >= 0; i--) {
@@ -163,6 +171,21 @@ export class RunStudy {
         Object.assign(f.pos, left); f.presence = ease((t - 0.53) / 0.34); this.face();
         f.anim = f.presence < 1 ? 'portal' : t < 1.57 ? 'recover' : 'idle';
         f.exposed = t >= 0.87 && t < 0.87 + (this.boss === 3 ? 0.7 : 0.9);
+      }
+    } else if (this.move === 3) {
+      const flight = t - 0.55, blade = this.cleaver;
+      f.telegraph = flight < 0 ? 'throw' : undefined;
+      f.anim = flight < 0 ? 'windup' : flight < 0.38 ? 'throw' : 'idle';
+      f.animProgress = flight < 0 ? ease(t / 0.55) : ease(flight / 0.38);
+      if (flight < 0) return;
+      if (previous < 0.55) {
+        this.bus.emit('throw', { ownerId: f.id, projectileId: blade.id, kind: blade.kind, pos: release, vel: blade.vel });
+      }
+      if (flight < 0.8) {
+        Object.assign(blade.pos, this.pos.copy(release).addScaledVector(blade.vel, flight));
+        blade.spin = flight * 17; shots.push(blade);
+      } else if (previous - 0.55 < 0.8) {
+        this.bus.emit('projectileImpact', { projectileId: blade.id, pos: this.target, normal: landingNormal, onEntity: false });
       }
     }
   }

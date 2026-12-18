@@ -23,18 +23,18 @@ rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events
 const characters = new InkCharacterRenderer();
 characters.init(scene);
 pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
-  '<b>1–4</b> Choose boss', '<b>F</b> Attack · repeat as Shogun', '<b>B</b> Defeat boss',
-  '<b>E</b> Claim ability', '<b>V / G / Z</b> Rush · fire · step',
+  '<b>1–4</b> Choose boss', '<b>F</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
+  '<b>F / Click</b> Strike the bell', '<b>V / G / Z</b> Rush · fire · step',
   '<b>C / X</b> Victory / defeat', '<b>R</b> Restart', '<b>Mouse</b> Orbit · zoom',
   '<a href="vfx.html">Return to combat studies</a>',
 ] : [
   '<a href="?run">Rehearse the four bosses</a>',
-  '<b>F</b> Swipe on gold · hold to spin', '<b>R</b> Throw at center',
+  '<b>F</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
   '<b>Space twice</b> F on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>X</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
-  '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
+  '<b>C</b> Hide · F finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>5</b> Phantom · repeat to cancel', '<b>6</b> Rear portal',
   '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
@@ -296,8 +296,14 @@ function action(code: string) {
   if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
-    case 'KeyF': if (canDive()) startDive(); else if (held < 0) held = time; break;
-    case 'KeyR': launch(); break;
+    case 'KeyF':
+      if (view.prompt) {
+        events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
+        strike(enemy, true, true); view.prompt = null;
+      } else if (canDive()) startDive();
+      else if (held < 0) held = time;
+      break;
+    case 'KeyE': case 'KeyR': launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
@@ -321,9 +327,6 @@ function action(code: string) {
       jump = time; player.grounded = false; break;
     case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
     case 'KeyX': takeHit(1); break;
-    case 'KeyE':
-      events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
-      strike(enemy, true, true); view.prompt = null; break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
       view.prompt = view.hidden ? 'Assassinate' : null; break;
@@ -354,7 +357,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
 canvas.addEventListener('mousedown', e => {
   if (study && view.run?.state !== 'running') { study.key('KeyR'); return; }
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
-  action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
+  action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'KeyF');
 }, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
 document.addEventListener('pointerlockchange', cancelAttack, listeners);

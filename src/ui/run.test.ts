@@ -15,19 +15,29 @@ describe('four-boss scroll', () => {
     expect(clock(60.014, true)).toBe('01:00.014');
     expect(clock(3601)).toBe('60:01');
   });
-  it('keeps the supplied order for ties and marks the ranked run only once', () => {
+  it('prints only the finished score on an unranked victory, even if the running totals differ', () => {
     const { c, lines } = paper();
-    const scores = [{ time: 90, kills: 10 }, { time: 90, kills: 22 }];
-    results(c, 1280, 720, { won: true, time: 90, kills: 22, reached: 4, scores, place: 2 });
-    expect(lines.filter(v => v === 'YOU')).toHaveLength(1);
-    expect(lines.indexOf('10')).toBeLessThan(lines.indexOf('YOU'));
-    expect(lines.indexOf('22')).toBeGreaterThan(lines.indexOf('YOU'));
+    const result = { time: 90.03, kills: 22, bosses: 4, completed: true, at: 0 };
+    results(c, 1280, 720, { state: 'won', time: 90, kills: 21, bosses: 3, result, rank: null });
+    expect(lines).toEqual(['Victory', '01:30.030', '22 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   });
-  it('shows progress and no rank on death even when the board is empty', () => {
+  it.each([0, 2, 3])('reports %i actual defeats on a failed run, not the next encounter', bosses => {
     const { c, lines } = paper();
-    results(c, 390, 844, { won: false, time: 85, kills: 9, reached: 3, scores: [] });
-    expect(lines).toContain('REACHED BOSS  III'); expect(lines).not.toContain('YOU');
-    expect(lines.some(v => v.includes('first time'))).toBe(true);
+    results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses, rank: null });
+    expect(lines).toEqual(['Defeated', '01:25.000', `9 kills   ·   ${bosses}/4 bosses defeated`, expect.stringContaining('New run')]);
+  });
+  it.each([[1280, 720], [960, 540], [844, 390], [390, 844], [320, 568]])('keeps text clear of the DOM link at %i×%i', (w, h) => {
+    const { c } = paper();
+    const stack: number[][] = [];
+    let y = 0, scale = 1;
+    c.save = () => { stack.push([y, scale]); }; c.restore = () => { [y, scale] = stack.pop()!; };
+    c.translate = (_, dy) => { y += dy * scale; }; c.scale = (_, sy) => { scale *= sy; };
+    c.fillText = (text, _, dy) => {
+      const baseline = y + dy * scale;
+      if (text.includes('New run')) expect(baseline - 18 * scale).toBeGreaterThan(h * 0.84);
+      else expect(baseline + 14 * scale).toBeLessThan(h * 0.84 - (w < 460 ? 90 : 48));
+    };
+    results(c, w, h, { state: 'won', time: 85, kills: 9, bosses: 4 });
   });
   it('uses the supplied clock, rounds cooldowns up, and reveals the earned key only after unlock', () => {
     const { c, lines } = paper(), ink = new RunInk();

@@ -96,8 +96,9 @@ export class CueQueue {
       bus.on('dropStart', e => { if (e.ownerId === this.player) this.used('dropAttack'); }),
       bus.on('chargeRelease', e => { if (e.ownerId === this.player) this.used('charge'); }),
       bus.on('throw', e => {
-        if (e.ownerId === this.player) this.used('throw');
-        else if (e.kind === 'arrow') {
+        if (e.ownerId === this.player) {
+          if (e.kind === undefined || e.kind === 'shuriken') this.used('throw');
+        } else if (e.kind === 'arrow') {
           // Misses may expire without an impact event.
           if (this.arrows.size >= 64) this.arrows.delete(this.arrows.values().next().value!);
           this.arrows.add(e.projectileId);

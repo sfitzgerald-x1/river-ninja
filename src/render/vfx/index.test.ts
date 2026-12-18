@@ -58,6 +58,49 @@ describe('four-boss signals', () => {
       }
     }
   });
+  it.each([[0, 8], [-1, 8], [1, 8], [-10, -4], [10, -4]])('tracks exposed bosses at x=%i z=%i independently of portal lifetime', (x, z) => {
+    const { vfx, bus, ctx, camera } = harness();
+    const boss = windup('shogun'); boss.pos = v3(x, 0, z); boss.exposed = true;
+    const fill = vi.fn(), rotate = vi.fn(), scale = vi.fn();
+    ctx.fillText = fill; ctx.rotate = rotate; ctx.scale = scale;
+    camera.position.y = boss.height / 2; camera.updateMatrixWorld();
+    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const draw = () => {
+      fill.mockClear(); rotate.mockClear(); scale.mockClear();
+      vfx.drawScreen(ctx, 320, 568, 3, () => ({ visible: false, x: NaN, y: NaN }));
+    };
+    vfx.update(0, [boss], 1); draw();
+    const first = scale.mock.calls[0];
+    expect(first).toBeDefined();
+    vfx.update(2, [boss], 1); draw(); // hit stop: wall time isn't exposure time
+    expect(scale.mock.calls[0]).toEqual(first);
+    expect(fill).toHaveBeenCalledOnce();
+    const [text, px, py, width] = fill.mock.calls[0], angle = rotate.mock.calls[0][0];
+    expect(text).toBe('Strike now'); expect(ctx.fillStyle).toBe('#b6f4ff');
+    expect(px - width / 2).toBeGreaterThan(0); expect(px + width / 2).toBeLessThan(320);
+    expect(py).toBeGreaterThan(14); expect(py).toBeLessThan(560);
+    if (x) expect(Math.sign(Math.cos(angle))).toBe(Math.sign(x));
+    if (z > 0) expect(Math.sin(angle)).toBeGreaterThan(0);
+    boss.exposed = false; vfx.update(0, [boss], 1); draw();
+    expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
+    boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); draw();
+    expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
+  });
+  it('clamps the full strike label at the viewport edge and treats projector overscan as off-screen', () => {
+    const { vfx, bus, ctx } = harness();
+    const boss = windup('shogun'); boss.pos = v3(11, 0, -3); boss.exposed = true;
+    const fill = vi.fn(), rotate = vi.fn(); ctx.fillText = fill; ctx.rotate = rotate;
+    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'shogun', name: 'Shogun', fortId: 4 });
+    vfx.update(0, [boss], 0);
+    for (const x of [1, 959, 970]) {
+      fill.mockClear(); rotate.mockClear();
+      vfx.drawScreen(ctx, 960, 540, 0, () => ({ visible: true, x, y: 2 }));
+      const [, px, py, width] = fill.mock.calls[0];
+      expect(px - width / 2).toBeGreaterThan(0); expect(px + width / 2).toBeLessThan(960);
+      expect(py).toBeGreaterThan(14); expect(rotate.mock.calls.length > 0).toBe(x > 960);
+    }
+  });
   it('paints airborne fire and cleavers from snapshots, never stuck or missing ones', () => {
     const { vfx, ribbons, stamps } = harness();
     const fire = { id: 5, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };

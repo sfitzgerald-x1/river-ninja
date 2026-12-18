@@ -8,6 +8,10 @@ import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters } from './encounters';
 
+function inFrame(p: ReturnType<ScreenProjector>, w: number, h: number) {
+  return p.visible && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h;
+}
+
 // Slash commitment belongs to the blade, not the other classes that share its slash pose.
 const commitFrac = 0.25; // Fallback until enemy views supply telegraphCommitted.
 function isBlade(a: CharacterView) {
@@ -54,6 +58,7 @@ export class InkVfx implements VfxSystem {
   private boss?: BossId;
   private bossActor = -1;
   private exposedAt?: number;
+  private exposureProgress = 0;
   private stepper = -1;
   private ribbons?: Batch;
   private stamps?: Batch;
@@ -680,18 +685,27 @@ export class InkVfx implements VfxSystem {
       this.scatter(s.pos, dir, 11, 1.45, 0.96, ink, Stamp.Mist, true);
     }
   }
-  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, s: Stroke) {
+  private strikeLabel(c: CanvasRenderingContext2D, w: number, h: number, x: number, y: number) {
+    // The shared projector accepts 20% overscan. Keep even the italic overhang
+    // and dark outline inside the viewport, not just the text's centre.
+    const size = clamp(h / 41, 14, 24), span = Math.min(size * 6, Math.max(1, w - 16));
+    const margin = Math.min(w / 2, span / 2 + 8);
+    x = clamp(x, margin, w - margin); y = clamp(y, size + 6, h - size * 0.4 - 4);
+    c.save(); c.textAlign = 'center'; c.font = `italic bold ${size}px Georgia, serif`;
+    c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
+    c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
+  }
+  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'strike') {
     const camera = this.camera!;
-    const p = this.p.copy(s.pos).applyMatrix4(camera.matrixWorldInverse);
-    const t = s.age / s.life;
+    const p = this.p.copy(pos).applyMatrix4(camera.matrixWorldInverse);
     const scale = clamp(Math.min(w / 1120, h / 660), 0.59, 1.4);
     // Use signed camera coordinates, not a divided projection: points behind us would
     // otherwise point left when they are actually on the player's right, and vice versa.
     const x = p.x * camera.projectionMatrix.elements[0], y = -p.y * camera.projectionMatrix.elements[5];
-    if (p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
+    if (mode !== 'strike' && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
       // The small eye shines even through occluding foliage. The cut itself is depth-tested.
       const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
-      glint(c, w * (1 - x / p.z) * 0.5, h * (1 - y / p.z) * 0.5, eye, s.color === spectral ? '#69dafa' : P.scarfRed);
+      glint(c, w * (1 - x / p.z) * 0.5, h * (1 - y / p.z) * 0.5, eye, mode === 'spectral' ? '#69dafa' : P.scarfRed);
       return;
     }
     // Preserve elevation across the camera plane. Only turn down once the
@@ -710,7 +724,18 @@ export class InkVfx implements VfxSystem {
     const offset = Math.abs(px - w / 2) - 70 * scale;
     const reserve = offset < Math.min(w * 0.49, 172) ? 160 : offset < Math.min(365, w * 0.43) ? 90 : 0;
     if (reserve) py = Math.min(py, h - Math.min(0.46 * h, reserve + 12 * scale));
-    portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, s.color === spectral);
+    if (mode === 'strike') {
+      // Keep the arrow and its caption together below the ability dials / timer.
+      if (px < 295 * scale) py = Math.max(py, Math.min(h * 0.48, 185 * scale + 26));
+      else if (px > w - 263 * scale) py = Math.max(py, Math.min(h * 0.48, 80 * scale + 22));
+    }
+    portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, mode !== 'portal');
+    if (mode === 'strike') {
+      const side = Math.abs(dx) > Math.abs(dy);
+      const inset = 68 * scale;
+      this.strikeLabel(c, w, h, side ? px - Math.sign(dx) * (inset + clamp(h / 41, 14, 24) * 3) : px,
+        py + (side ? 5 : -Math.sign(dy) * (inset + 12)));
+    }
   }
   private dive(s: Stroke, t: number) {
     const actor = this.actor(s.id);
@@ -1012,7 +1037,8 @@ export class InkVfx implements VfxSystem {
     if (!a || a.hp <= 0) return;
     if (a.exposed) {
       this.exposedAt ??= time;
-      fx.exposed(a.pos, a.height, 1 - (time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
+      this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
+      fx.exposed(a.pos, a.height, 1 - this.exposureProgress);
     }
     if (a.telegraph === 'fire') fx.levitate(a.pos, a.height, unit(a.animProgress));
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {
@@ -1128,11 +1154,13 @@ export class InkVfx implements VfxSystem {
     this.decals.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
   }
 
-  drawScreen(c: CanvasRenderingContext2D, w: number, h: number, time: number, project: ScreenProjector) {
+  drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
-      if (s.type === 'appear' && this.camera) this.portalCue(c, w, h, s);
+      if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
+        this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === spectral ? 'spectral' : 'portal');
+      }
       if (s.type !== 'mark') continue;
       const p = project(s.pos); if (!p.visible) continue;
       const scale = 1.22 + 0.48 * Math.sin(Math.PI * unit(s.age * 4.5));
@@ -1141,16 +1169,17 @@ export class InkVfx implements VfxSystem {
     }
     if (this.exposedAt !== undefined) {
       const a = this.actor(this.bossActor);
-      if (a?.exposed) {
+      if (a?.exposed && a.hp > 0 && this.camera) {
+        // The portal has usually already closed. Follow the live boss instead,
+        // using the torso for bearings if the marker over its head is out of view.
         this.p.copy(a.pos); this.p.y += a.height + 0.35;
-        const point = project(this.p);
-        if (point.visible) {
-          const size = clamp(h / 41, 14, 24);
-          c.save(); c.textAlign = 'center'; c.font = `italic bold ${size}px Georgia, serif`;
-          c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
-          const y = Math.max(size + 6, point.y - size * 3);
-          c.strokeText('Strike now', point.x, y); c.fillText('Strike now', point.x, y); c.restore();
+        let point = project(this.p);
+        if (!inFrame(point, w, h)) {
+          this.p.copy(a.pos); this.p.y += a.height * 0.5;
+          point = project(this.p);
         }
+        if (inFrame(point, w, h)) this.strikeLabel(c, w, h, point.x, point.y - clamp(h / 41, 14, 24) * 3);
+        else this.portalCue(c, w, h, this.p, this.exposureProgress, 'strike');
       }
     }
     if (!this.perfect && !this.finish && !this.damage) return;
