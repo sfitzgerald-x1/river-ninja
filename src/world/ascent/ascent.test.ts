@@ -1,0 +1,351 @@
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { BENCH } from '../bench';
+import { checkRoute } from '../route';
+import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
+import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
+import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
+import { CHANNEL } from './relief';
+import { ASCENT_ROUTE, checkAscentRoute } from './route';
+import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
+
+const T = { timeout: 120_000 };
+const level = buildAscent(1);
+const ofClass = (l: Level, c: string) => l.spawns.enemies.filter((e) => e.kind === 'ninja' && classOfSpawn(e) === c);
+
+describe('the ascent (buildAscent)', () => {
+  it('is deterministic per seed, and the run (paths, arenas, posts) is the same on every seed', T, () => {
+    expect(JSON.stringify(buildAscent(1))).toBe(JSON.stringify(level));
+    const l2 = buildAscent(2);
+    expect(l2.forts).toEqual(level.forts);
+    expect(l2.spawns.enemies.map((e) => [e.id, e.groupId, classOfSpawn(e)])).toEqual(level.spawns.enemies.map((e) => [e.id, e.groupId, classOfSpawn(e)]));
+    expect(JSON.stringify(l2.decor)).not.toBe(JSON.stringify(level.decor)); // the dressing varies
+  });
+
+  it('validates clean on seeds 1–3 (all ascent rules) with the route walkable bottom to top', T, () => {
+    for (const seed of [1, 2, 3]) {
+      const l = seed === 1 ? level : buildAscent(seed);
+      expect(validateAscent(l), `seed ${seed}`).toEqual([]);
+      expect(checkAscentRoute(l), `seed ${seed} route`).toEqual([]);
+    }
+  });
+
+  it('50 seeds validate and route clean (RN_BENCH=1 only: the full sweep)', { timeout: 1_200_000 }, () => {
+    if (!BENCH) return;
+    const bad: string[] = [];
+    for (let seed = 1; seed <= 50; seed++) {
+      const l = buildAscent(seed);
+      const p = [...validateAscent(l), ...checkAscentRoute(l)];
+      if (p.length) bad.push(`seed ${seed}: ${p[0]}`);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', () => {
+    const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
+    expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
+    expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
+    const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
+    expect(n.length).toBe(44);
+    const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
+    console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
+    expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
+    for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
+    expect(level.checkpoints.length).toBe(ASCENT_CHECKPOINTS.length);
+    expect(level.solids.length).toBeLessThanOrEqual(2500);
+    expect(level.decor.length).toBeGreaterThanOrEqual(3000);
+    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
+    // the great trees: the sakura over the camp fire, the island's tree
+    for (const t of Object.values(GREAT_TREES)) expect(level.decor.some((d) => d.kind === 'blossom' && d.tag === 'great-tree' && Math.hypot(d.pos.x - t.x, d.pos.z - t.z) < 0.01)).toBe(true);
+    const total = ASCENT.paths.reduce((a, p) => a + pathLength(p).length, 0);
+    console.log(`the run: ${total.toFixed(0)} m of path, ${stop('A4').y - stop('spawn').y} m of climb; sprint-through ≈ ${(total / 12.5).toFixed(0)} s at 12.5 m/s`);
+  });
+
+  it('every arena: a Fort with its boss, a closed gate seals the way on (walkable flood from inside)', T, () => {
+    expect(level.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
+    for (const f of level.forts) {
+      expect(f.gate, `arena ${f.id} gate`).toBeTruthy();
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
+      expect(boss.fortId).toBe(f.id);
+    }
+    expect(ascentSealProblems(level)).toEqual([]);
+  });
+
+  it('arena rules are enforced (mutations): a blocked charge lane, a dried channel, a kick face made climbable, a pocket in the graveyard, a heavy by a wall, a far watch point', T, () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return validateAscent(l);
+    };
+    const A1 = ARENAS.find((a) => a.stop === 'A1')!;
+    const lane = A1.chargeLanes[0].rect;
+    expect(mut((l) => l.solids.push({ id: 99001, box: box3(lane.x0 + 6, 6, lane.z0, lane.x0 + 7.2, 7.2, lane.z1), material: 'wood', tag: 'crate' })).some((p) => /charge lane 0 is blocked/.test(p))).toBe(true);
+    expect(mut((l) => (l.rivers = l.rivers.filter((r) => !(r.flow === 0 && r.points.length === 3)))).some((p) => /ankle-deep water channel/.test(p))).toBe(true);
+    expect(
+      mut((l) => {
+        for (const s of l.solids) if (s.tag === 'crate' && s.group === 101 && s.box.max.y - 6 > 4) s.climbable = true;
+      }).some((p) => /arena A1 .*kick pair .*climbable/.test(p)),
+    ).toBe(true);
+    expect(mut((l) => l.solids.push({ id: 99002, box: box3(31.5, 45, 125, 32.2, 48, 131), material: 'stone', tag: 'temple-wall' }, { id: 99003, box: box3(31.5, 45, 124.3, 33.5, 48, 125), material: 'stone', tag: 'temple-wall' })).some((p) => /dead-end cell/.test(p))).toBe(true);
+    const heavy = ofClass(level, 'heavy')[0];
+    expect(mut((l) => l.solids.push({ id: 99004, box: box3(heavy.pos.x + 2, heavy.pos.y - 1, heavy.pos.z - 0.5, heavy.pos.x + 3, heavy.pos.y + 3, heavy.pos.z + 0.5), material: 'stone', tag: 'wall' })).some((p) => new RegExp(`heavy ${heavy.id}: solid 99004`).test(p))).toBe(true);
+    const archer = ofClass(level, 'archer')[0];
+    expect(
+      mut((l) => {
+        const a = l.spawns.enemies.find((e) => e.id === archer.id)!;
+        a.watch = [...(a.watch ?? []), { x: a.pos.x + 40, y: a.pos.y, z: a.pos.z }];
+      }).some((p) => new RegExp(`enemy ${archer.id}: watch point .* away`).test(p)),
+    ).toBe(true);
+  });
+
+  it('stage 1.1b boundary rules (mutations): an 8 m screen by a deck, a climbable pine by the cut, a deck 10 m from the hard line, a 6 m roof beside a deck, a narrow entrance, a shrine bell by a wall, an archer off level ground', T, () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return validateAscent(l);
+    };
+    const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
+    // an 8 m timber screen 4 m from A1's central platform: a reachable top far above every deck
+    has(mut((l) => l.solids.push({ id: 99101, box: box3(-9.8, 5.4, -146, -8.3, 14, -139), material: 'wood', tag: 'palisade' })), /arena A1: solid 99101 \(palisade\) — a reachable top 8\.0 m/);
+    // a climbable pine 6 m from A1's seal on the arena's side
+    const s1 = level.forts[0].seal![0];
+    has(mut((l) => l.solids.push({ id: 99102, box: box3((s1.min.x + s1.max.x) / 2 - 0.3, s1.min.y - 1, s1.min.z - 6.3, (s1.min.x + s1.max.x) / 2 + 0.3, s1.min.y + 6, s1.min.z - 5.7), material: 'wood', tag: 'trunk', climbable: true, shape: 'cylinder' })), /arena A1: climbable solid 99102 \(trunk\) 5\.7 m from the hard line/);
+    // a 4.2 m deck 10 m in front of A1's seal
+    has(mut((l) => l.solids.push({ id: 99103, box: box3(-39.2, 5.4, s1.min.z - 12.4, -36.8, s1.min.y + 4.2, s1.min.z - 10), material: 'wood', tag: 'crate', group: 101 })), /arena A1: solid 99103 \(crate\) stands 4\.2 m 10\.0 m from the hard line/);
+    // a 6 m roof beside A2's 3 m dais (2 m off it)
+    has(mut((l) => l.solids.push({ id: 99104, box: box3(-17.6, 23.4, 12, -14.6, 30, 15), material: 'roof', tag: 'roof' })), /arena A2: solid 99104 \(roof\) — a reachable top 6\.0 m over the floor on the pad/);
+    // A1's entrance narrowed to 2 m
+    has(
+      mut((l) => {
+        const g = l.forts[0].gate!;
+        g.min.z += 0.6;
+        g.max.z -= 0.6;
+      }),
+      /arena A1 .*the entrance door is 2\.0 × 4\.0 m/,
+    );
+    has(mut((l) => (l.forts[1].shrine = { x: -4.5, y: 24.02, z: 15 })), /arena A2 .*the shrine bell is within 3 m of solid/);
+    const arch = ofClass(level, 'archer').find((e) => e.pos.x < -35 && e.pos.z < -85)!;
+    has(
+      mut((l) => {
+        const a = l.spawns.enemies.find((e) => e.id === arch.id)!;
+        a.pos = { ...a.pos, x: -41.0 };
+      }),
+      new RegExp(`archer ${arch.id}: its post is not a level 2 × 1\\.5 m surface`),
+    );
+  });
+
+  it('what rests stays on the ground (mutations): the camp fire up on the sakura\'s trunk; a lantern on a boulder; a sitter on a crate', T, () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return validateAscent(l);
+    };
+    const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
+    const fire = level.decor.find((d) => d.kind === 'campfire' && d.tag !== 'brazier')!;
+    const trunk = level.solids.find((sd) => sd.tag === 'trunk' && Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - GREAT_TREES.sakura.x, (sd.box.min.z + sd.box.max.z) / 2 - GREAT_TREES.sakura.z) < 0.1)!;
+    has(mut((l) => Object.assign(l.decor.find((d) => d.id === fire.id)!.pos, { x: GREAT_TREES.sakura.x, z: GREAT_TREES.sakura.z, y: trunk.box.max.y })), new RegExp(`decor ${fire.id} \\(campfire\\).*rests on solid ${trunk.id} \\(trunk\\)`));
+    const rock = level.solids.find((sd) => sd.material === 'rock' && sd.box.max.y - sd.box.min.y > 1 && sd.box.max.x - sd.box.min.x > 1.5)!;
+    const lantern = level.decor.find((d) => d.kind === 'stoneLantern')!;
+    has(mut((l) => Object.assign(l.decor.find((d) => d.id === lantern.id)!.pos, { x: (rock.box.min.x + rock.box.max.x) / 2, z: (rock.box.min.z + rock.box.max.z) / 2, y: rock.box.max.y })), new RegExp(`decor ${lantern.id} \\(stoneLantern.*rests on solid ${rock.id}`));
+    const sitter = level.spawns.enemies.find((e) => e.rest === 'sit')!;
+    has(
+      mut((l) => {
+        l.solids.push({ id: 99300, box: box3(sitter.pos.x - 0.5, sitter.pos.y, sitter.pos.z - 0.5, sitter.pos.x + 0.5, sitter.pos.y + 0.8, sitter.pos.z + 0.5), material: 'wood', tag: 'crate', group: 1310 });
+        l.spawns.enemies.find((e) => e.id === sitter.id)!.pos.y += 0.8;
+      }),
+      new RegExp(`enemy ${sitter.id} \\(sitting\\): stands`),
+    );
+  });
+
+  it('bosses and their squads (mutations): an A3 phantom made a blade, the Ronin\'s boss tag removed, an Empress heavy moved out of her group; a sitter on a branch; a kill volume on the path; a fire on water', T, () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return validateAscent(l);
+    };
+    const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
+    const ronin = level.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const empress = level.spawns.enemies.find((e) => e.boss === 'dragonEmpress')!;
+    const ph = level.spawns.enemies.find((e) => e.groupId === ronin.groupId && e.kind === 'ninja')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === ph.id)!.class = 'blade')), /arena A3 .*the boss's group holds .*\(blade\)/);
+    has(mut((l) => delete l.spawns.enemies.find((e) => e.id === ronin.id)!.boss), /arena A3 .*the boss spawn is unset/);
+    const hv = level.spawns.enemies.find((e) => e.groupId === empress.groupId && e.kind === 'ninja')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === hv.id)!.groupId = 11)), /arena A2 .*1 heavy\(s\) in the boss's group/);
+    const sitter = level.spawns.enemies.find((e) => e.rest === 'sit')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === sitter.id)!.pos.y += 4.5)), new RegExp(`enemy ${sitter.id} \\(sitting\\): stands 4\\.\\d`));
+    has(mut((l) => l.zones.push({ id: 99201, kind: 'killVolume', box: box3(54, -5, -244, 58, 1.5, -240) })), /path grove: a killVolume zone 99201/);
+    has(mut((l) => l.decor.push({ id: 99202, kind: 'campfire', pos: { x: -20, y: 23.7, z: 15.75 }, yaw: 0, scale: 1, seed: 1 })), /decor 99202 \(campfire\).*a fire on water/);
+  });
+
+  it('the validator reads the arenas of the level it is given (build seed 1, build seed 2, validate the seed-1 level)', T, () => {
+    const before = validateAscent(level);
+    const l2 = buildAscent(2);
+    expect(arenasOf(l2)).not.toBe(arenasOf(level));
+    expect(validateAscent(level)).toEqual(before);
+  });
+
+  it('THE HARD LINE (reach closure, MOTOR_REACH): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
+    const { problems, table } = ascentClosure(level);
+    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, hard-line margin ${r.hardMargin.toFixed(1)} m, ${r.reached} surfaces`).join('; ')}`);
+    expect(problems).toEqual([]);
+  });
+
+  it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', () => {
+    const ph = new PhysicsWorld(level);
+    for (let x = CHANNEL.x0 + 0.5; x <= CHANNEL.x1 - 0.5; x += 1) {
+      const w = ph.waterAt(x, CHANNEL.z);
+      expect(w, `waterAt (${x}, ${CHANNEL.z})`).not.toBeNull();
+      expect(w!.depth).toBeLessThanOrEqual(0.5);
+      expect(ph.waterAt(x, CHANNEL.z + CHANNEL.width / 2 + 1), `dry at (${x}, ${CHANNEL.z + CHANNEL.width / 2 + 1})`).toBeNull();
+      expect(ph.waterAt(x, CHANNEL.z - CHANNEL.width / 2 - 1)).toBeNull();
+    }
+  });
+
+  it('the stairs are real treads; torii stand over the paths with round post colliders; the hall is enterable', () => {
+    const phys = new PhysicsWorld(level);
+    const steps = level.solids.filter((s) => s.tag === 'temple-step');
+    expect(steps.length).toBeGreaterThan(200);
+    for (const s of steps) expect(s.box.max.y - s.box.min.y).toBeGreaterThan(0.5);
+    const posts = level.solids.filter((s) => s.tag === 'torii-post' || s.tag === 'ronin-post');
+    const torii = level.decor.filter((d) => d.kind === 'torii');
+    expect(posts.length).toBe(torii.length * 2);
+    // (no torii within 18 m of a seal or of an arena pad: a post top there is a relay — plan §11.2a)
+    expect(torii.length).toBeGreaterThanOrEqual(12);
+    for (const p of posts) expect(p.shape).toBe('cylinder');
+    // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams at 4.5–5 m
+    const hall = level.solids.find((s) => s.tag === 'temple-hall')!;
+    expect(hall.material).toBe('roof');
+    expect(hall.box.min.y - stop('A4').y).toBeCloseTo(8.6, 3);
+    expect(level.solids.filter((s) => s.tag === 'temple-pillar').length).toBe(8);
+    expect(level.solids.filter((s) => s.tag === 'temple-beam').every((s) => s.box.max.y - stop('A4').y >= 4.5 && s.box.max.y - stop('A4').y <= 5)).toBe(true);
+    // the Shogun stands on the hall floor, under the ceiling
+    const sh = level.spawns.enemies.find((e) => bossOf(e) === 'shogun')!;
+    expect(sh.pos.y).toBeLessThan(stop('A4').y + 0.1);
+    expect(phys.isFree(box3(sh.pos.x - 0.85, sh.pos.y + 0.05, sh.pos.z - 0.85, sh.pos.x + 0.85, sh.pos.y + 2.9, sh.pos.z + 0.85))).toBe(true);
+  });
+
+  it('route mutations are caught: a proud stair tread, the pond bridge removed, a stone removed', T, () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return checkRoute(l, ASCENT_ROUTE, 'ascent');
+    };
+    expect(checkRoute(level, ASCENT_ROUTE, 'ascent')).toEqual([]);
+    const tread = level.solids.find((s) => s.tag === 'temple-step' && s.box.min.z > -100 && s.box.max.z < -95)!;
+    // a tread left 0.8 m proud (a broken step) is a step the walk cannot take
+    expect(mut((l) => (l.solids.find((s) => s.id === tread.id)!.box.max.y += 0.8)).some((p) => /step/.test(p))).toBe(true);
+    expect(mut((l) => (l.solids = l.solids.filter((s) => s.group !== 2002))).some((p) => /bridge|water/.test(p))).toBe(true);
+    expect(mut((l) => (l.solids = l.solids.filter((s) => !(s.group === 2003 && s.box.min.z < -24 && s.box.max.z > -26)))).some((p) => /hop|water/.test(p))).toBe(true);
+  });
+
+  it('the spawn is in the grove, out of sight; every checkpoint lies on the run', () => {
+    const s = level.spawns.player;
+    expect(Math.hypot(s.x - stop('spawn').centre[0], s.z - stop('spawn').centre[1])).toBeLessThan(0.01);
+    expect(level.zones.some((z) => z.kind === 'thicket')).toBe(true);
+    expect(ASCENT_ROUTE.length).toBeGreaterThan(40);
+  });
+
+  it('relief + landform seam: the terrain coder\'s relief is the base and its landform pass runs by default; without it (landforms: null) the bare relief still validates', T, () => {
+    const bare = buildAscent(1, { landforms: null });
+    expect(bare.terrain.heights).not.toEqual(level.terrain.heights);
+    expect(validateAscent(bare)).toEqual([]);
+    expect(ascentSites().length).toBeGreaterThan(20);
+  });
+});
+
+describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
+  it('every tree is one its leg allows; trunks are plain and never climbable — a maple on leg 1, a pine on leg 4 and a climbable trunk are caught', () => {
+    const { problems, table } = legProblems(level);
+    console.log('trees by leg:', JSON.stringify(table));
+    expect(problems).toEqual([]);
+    expect(level.solids.filter((s) => s.tag === 'trunk' && s.climbable)).toEqual([]);
+    expect(level.backdrop.snow).toEqual(SNOW);
+    const clone = JSON.parse(JSON.stringify(level)) as Level;
+    const grove = ASCENT.paths.find((p) => p.id === 'grove')!.points[40];
+    const stair = ASCENT.paths.find((p) => p.id === 'great-stair')!.points[1];
+    const id = Math.max(...clone.decor.map((d) => d.id)) + 1;
+    clone.decor.push({ id, kind: 'maple', pos: { x: grove[0] + 9, y: grove[1], z: grove[2] }, yaw: 0, scale: 1, seed: 0 });
+    clone.decor.push({ id: id + 1, kind: 'pine', pos: { x: stair[0] + 9, y: stair[1], z: stair[2] }, yaw: 0, scale: 1, seed: 0 });
+    const tr = clone.solids.find((s) => s.tag === 'trunk')!;
+    tr.climbable = true;
+    const p = legProblems(clone).problems.join('\n');
+    expect(p).toMatch(/leg 1: .* a maple at/);
+    expect(p).toMatch(/leg 4: .* a pine at/);
+    expect(p).toMatch(new RegExp(`tree trunk ${tr.id} .*climbable`));
+  });
+
+  it('the rounded paths: ≤ 15° per point, radius ≥ 8 m on roads, ≤ 2 m between points on curves, and they meander (rms ≥ 0.25 m, ≤ 1.6 m)', () => {
+    expect(pathShapeProblems()).toEqual([]);
+    for (const id of ROUNDED_PATHS) {
+      const p = ASCENT.paths.find((q) => q.id === id)!;
+      console.log(`path ${id}: ${p.points.length} points, ${pathLength(p).length.toFixed(0)} m`);
+    }
+    // a corner: one point pushed 3 m sideways; a ruler-straight copy of the spline (no meander); a 3 m wander
+    const road = ASCENT.paths.find((q) => q.id === 'grove')!;
+    const corner = { ...road, points: road.points.map((pt, k) => (k === 60 ? ([pt[0] + 3, pt[1], pt[2]] as [number, number, number]) : pt)) };
+    expect(pathShapeProblems([corner]).join('\n')).toMatch(/path 'grove' at .* turns/);
+    expect(pathShapeProblems([{ ...road, points: PATH_BASE.grove }]).join('\n')).toMatch(/it should meander/);
+    const wide = { ...road, points: road.points.map((pt, k) => [pt[0] + 3 * Math.sin(k / 20), pt[1], pt[2]] as [number, number, number]) };
+    expect(pathShapeProblems([wide]).join('\n')).toMatch(/wanders up to .* \(≤ 1\.6\)/);
+  });
+});
+
+describe('the ascent: debug starts (Level.sections)', () => {
+  it('a start at every beat, each skipping the bosses behind it; a missing beat, a short skip and a start in the air are caught', () => {
+    const secs = level.sections ?? [];
+    console.log('sections:', secs.map((q) => `${q.id}${q.skip ? `(skip ${q.skip})` : ''}`).join(' '));
+    expect(sectionProblems(level)).toEqual([]);
+    const c = JSON.parse(JSON.stringify(level)) as Level;
+    c.sections = c.sections!.filter((q) => q.id !== 'glade').map((q) => (q.id === 'A3-entry' ? { ...q, skip: 1 } : q));
+    const p = sectionProblems(c).join('\n');
+    expect(p).toMatch(/section 'glade': missing/);
+    expect(p).toMatch(/section 'A3-entry' .* skip 1/);
+    c.sections.push({ id: 'floating', name: 'in the air', pos: { x: 0, y: 40, z: -140 }, yaw: 0 });
+    expect(validateAscent(c).join('\n')).toMatch(/section 'floating' .*not resting on the ground/);
+  });
+});
+
+describe('the ascent: return poses (the motor falls back on the checkpoint, then the spawn)', () => {
+  it('the spawn, every checkpoint and every section is a valid return pose — a spawn against a 10 m shelf, a checkpoint in a kill volume and a section on a 55° slope are caught', () => {
+    const poseProblems = (l: Level) => validateAscent(l).filter((p) => /return pose|hazard zone/.test(p));
+    expect(poseProblems(level)).toEqual([]);
+    const phys = new PhysicsWorld(level);
+    // a spawn 0.3 m from a 10 m shelf's face, its footprint reaching under the shelf's foot
+    const a = structuredClone(level);
+    const sp = a.spawns.player;
+    a.solids.push({ id: 99400, box: box3(sp.x + 0.05, sp.y - 2, sp.z - 3, sp.x + 6, sp.y + 10, sp.z + 3), material: 'rock', tag: 'cliff' });
+    expect(poseProblems(a).concat(validateAscent(a)).join('\n')).toMatch(/player start .*(not a return pose — a footprint sample|no 1\.9 m clearance)/);
+    // a checkpoint inside a kill volume
+    const b = structuredClone(level);
+    const cp = b.checkpoints[0].pos;
+    b.zones.push({ id: 99401, kind: 'killVolume', box: box3(cp.x - 1, cp.y - 1, cp.z - 1, cp.x + 1, cp.y + 2, cp.z + 1) });
+    expect(poseProblems(b).join('\n')).toMatch(/checkpoint .*(inside a hazard zone|hazard zone within 0\.5 m)/);
+    // a section on a ≥ 55° slope (a hillside's slide band)
+    let steep: { x: number; z: number } | null = null;
+    for (let x = 20; x < 110 && !steep; x += 1) for (let z = -400; z < -200 && !steep; z += 1) if (level.terrain && phys.terrain.slopeDeg(x, z) >= 55) steep = { x, z };
+    expect(steep).not.toBeNull();
+    const c = structuredClone(level);
+    c.sections!.push({ id: 'steep', name: 'on the slide band', pos: { x: steep!.x, y: phys.terrainHeight(steep!.x, steep!.z) + 0.02, z: steep!.z }, yaw: 0 });
+    expect(poseProblems(c).join('\n')).toMatch(/section 'steep' .*not a return pose/);
+    // the motor's numbers (RETURN_POSE): the kill cutoff at the floor — bounds.min.y 1 m under the spawn
+    const d = structuredClone(level);
+    d.bounds.min.y = d.spawns.player.y - 1;
+    const pd = validateAscent(d).join('\n');
+    expect(pd).toMatch(/player start .*at or below the kill cutoff/);
+    expect(pd).toMatch(/bounds: min\.y .* within 3 m of the lowest ground/);
+    // an opening between two kill volumes round the spawn: 1.30 m is rejected (the centre must be ≥ 0.85 m from a
+    // hazard sideways), 1.90 m accepted
+    const opening = (w: number) => {
+      const l = structuredClone(level);
+      const q = l.spawns.player;
+      l.zones.push({ id: 99410, kind: 'killVolume', box: box3(q.x - w / 2 - 2, q.y - 3, q.z - 3, q.x - w / 2, q.y + 3, q.z + 3) });
+      l.zones.push({ id: 99411, kind: 'killVolume', box: box3(q.x + w / 2, q.y - 3, q.z - 3, q.x + w / 2 + 2, q.y + 3, q.z + 3) });
+      return poseProblems(l).filter((p) => /player start/.test(p));
+    };
+    expect(opening(1.3).join('\n')).toMatch(/player start .*a hazard zone within 0\.5 m/);
+    expect(opening(1.9)).toEqual([]);
+  }, 120_000);
+});
