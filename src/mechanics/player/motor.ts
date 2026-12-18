@@ -100,6 +100,14 @@ export const LOCAL = {
   steepGraceGap: 0.25,
   /** A box top within this of the feet under the centre is box support even where core reports the terrain (a tie). */
   steepBoxTol: 0.02,
+  /** The uphill sample of the lip exception must be within this of the footprint support (m). */
+  steepLipTol: 0.1,
+  /** Normal-y hysteresis for a body that is already grounded (≈ 0.75° of slope): no flicker on a wobbling ≈ 50° bank. */
+  steepGroundHyst: 0.01,
+  /** The no-walking-into-refused-ground guard looks at least this far ahead along the step (m). */
+  steepGuardAhead: 0.15,
+  /** A terrain block (core's slope rule stopping a grounded step) keeps the push into it stripped within this (m). */
+  terrainBlockRadius: 0.3,
 } as const;
 /** Ground contacts whose normal y is below this are too steep to stand on (core's MAX_WALK_SLOPE_DEG): slide. */
 const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
@@ -309,6 +317,9 @@ export class Motor implements MotorView {
   private lastSteepN: Vec3 | null = null;
   /** Horizontal speed the current steep slide was entered with (caps the ground slide out of it). */
   private steepEntryH = 0;
+  /** Core blocked a grounded step at too-steep terrain: its horizontal normal and where (terrainBlockRadius). */
+  private terrainBlockN: Vec3 | null = null;
+  private terrainBlockAt: Vec3 | null = null;
   private steepMiss = 0;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
@@ -439,6 +450,8 @@ export class Motor implements MotorView {
     this.steepS = 0;
     this.lastSteepN = null;
     this.steepMiss = 0;
+    this.terrainBlockN = null;
+    this.terrainBlockAt = null;
     this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.clearQueued();
@@ -1125,11 +1138,62 @@ export class Motor implements MotorView {
    * Is the terrain at (x, z) (centre normal `n`) really too steep to stand on? Also steep a body radius UPHILL: a steep
    * centre normal with the flat top right uphill is a rounded lip the footprint already stands on, not a slope.
    */
-  private steepTerrain(x: number, z: number, n: Vec3): boolean {
-    if (n.y >= STEEP_NY) return false;
+  private steepTerrain(x: number, z: number, n: Vec3, lim: number = STEEP_NY): boolean {
+    if (n.y >= lim) return false;
     const h = Math.hypot(n.x, n.z);
     if (h < 1e-9) return true;
-    return this.ctx.physics.terrain.normal(x - (n.x / h) * BODY_R, z - (n.z / h) * BODY_R).y < STEEP_NY;
+    const t = this.ctx.physics.terrain;
+    const ux = x - (n.x / h) * BODY_R;
+    const uz = z - (n.z / h) * BODY_R;
+    if (t.normal(ux, uz).y < lim) return true;
+    // the lip exception needs the walkable uphill sample to BE the support (S1b): within steepLipTol of the five-point
+    // footprint support there — an unrelated shelf nearby does not count
+    return Math.abs(t.height(ux, uz) - this.footprintTerrain(x, z)) > LOCAL.steepLipTol;
+  }
+
+  /**
+   * The grounding test at the PROPOSED next centre (same box-support rule, same lip exception, same five-point support):
+   * if it would refuse the ground there, remove the step's uphill component.
+   */
+  private refuseSteepUphill(): void {
+    if (this.ctx.dt <= 0) return;
+    const n = this.refusedAhead();
+    if (!n) return;
+    const h = Math.hypot(n.x, n.z);
+    if (h < 1e-9) return;
+    const ux = -n.x / h; // uphill (the normal leans downhill)
+    const uz = -n.z / h;
+    const up = this.vel.x * ux + this.vel.z * uz;
+    if (up > 0) {
+      this.vel.x -= ux * up;
+      this.vel.z -= uz * up;
+    }
+    // what is left: downhill movement may walk off onto the steep slope (it then slides down); contour movement that
+    // still leads onto refused ground (a curved bank) stops instead
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp < 1e-6 || -(this.vel.x * ux + this.vel.z * uz) > 0.1 * sp) return;
+    if (this.refusedAhead()) this.vel.x = this.vel.z = 0;
+  }
+
+  /**
+   * The grounding test at a probe ahead along the current horizontal velocity (at least steepGuardAhead, so the body
+   * stops at a stable distance instead of creeping in step by step): the terrain normal there when that ground would be
+   * refused (same box-support rule, same lip exception, same five-point support), else null. It uses the full walk
+   * limit, while the grounding test refuses only steepGroundHyst below it: a margin between "do not walk there" and
+   * "not ground", so no step ends on refused ground.
+   */
+  private refusedAhead(): Vec3 | null {
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp < 1e-6) return null;
+    const ahead = Math.max(sp * this.ctx.dt, LOCAL.steepGuardAhead);
+    const x = this.pos.x + (this.vel.x / sp) * ahead;
+    const z = this.pos.z + (this.vel.z / sp) * ahead;
+    const ph = this.ctx.physics;
+    const n = ph.terrain.normal(x, z);
+    if (n.y >= STEEP_NY) return null;
+    const box = ph.groundHeight(x, z, this.pos.y + MOVE.stepHeight);
+    if (box.solid && box.y >= this.footprintTerrain(x, z) - LOCAL.steepBoxTol) return null; // a box to step onto
+    return this.steepTerrain(x, z, n, STEEP_NY) ? n : null;
   }
 
   /** Still over the same too-steep terrain, its support within steepGraceGap below the feet (no solid in between). */
@@ -2558,6 +2622,24 @@ export class Motor implements MotorView {
       this.vel.y = applyGravity(d.setVelY, this.ctx.dt, false, d.gravityScale);
       if (d.setVelY > 0) wasGrounded = false;
     }
+    // never walk INTO ground the grounding test below would refuse (re-review S1): a grounded step whose proposed centre
+    // is on too-steep terrain loses its uphill component (contour and downhill movement, jumps, box step-ups stay)
+    const groundMove = wasGrounded && (this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge') && !this.skimming;
+    if (groundMove) {
+      this.refuseSteepUphill();
+      // core stopped a grounded step at too-steep terrain (a terrain "wall": its slope rule): while the body stays
+      // where it was stopped and still pushes into it, keep that push stripped, so the body rests there instead of
+      // re-accelerating into it every other step (walk ↔ idle treadmill); moving away or turning off releases it
+      const bn = this.terrainBlockN;
+      if (bn && this.terrainBlockAt) {
+        const into = this.vel.x * bn.x + this.vel.z * bn.z;
+        const away = Math.hypot(this.pos.x - this.terrainBlockAt.x, this.pos.z - this.terrainBlockAt.z);
+        if (into < 0 && away <= LOCAL.terrainBlockRadius) {
+          this.vel.x -= bn.x * into;
+          this.vel.z -= bn.z * into;
+        } else this.terrainBlockN = this.terrainBlockAt = null;
+      }
+    } else this.terrainBlockN = this.terrainBlockAt = null;
     const body = { pos: this.pos, vel: this.vel, radius: BODY_R, height: this.height };
     if (this.beforeMove && (free || this.mode === 'airDash' || this.mode === 'hurt' || this.mode === 'dead')) this.beforeMove(this.ctx, body, wasGrounded);
     this.vPre = { ...this.vel };
@@ -2573,12 +2655,15 @@ export class Motor implements MotorView {
     // samples, so it counts as ground there (also when core itself left it ungrounded on that contact).
     // A box top level with the terrain at the feet (core's tie-break reports the terrain) is box support, not a slope.
     this.steepN = null;
+    // hysteresis: a body that WAS grounded keeps ground down to steepGroundHyst below the walk limit (no flicker on a
+    // curved bank whose normal wobbles around 50°); landing still needs the full walk limit
+    const lim = wasGrounded ? STEEP_NY - LOCAL.steepGroundHyst : STEEP_NY;
     if (c.groundSolid === null && c.groundNormal.y < STEEP_NY) {
       const box = this.ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + LOCAL.steepBoxTol);
       if (box.solid && this.pos.y - box.y <= LOCAL.steepBoxTol) {
         c.grounded = true;
         c.groundSolid = box.solid;
-      } else if (this.steepTerrain(this.pos.x, this.pos.z, c.groundNormal)) {
+      } else if (this.steepTerrain(this.pos.x, this.pos.z, c.groundNormal, lim)) {
         c.grounded = false;
         this.steepN = { ...c.groundNormal };
       } else c.grounded = true;
@@ -2586,6 +2671,16 @@ export class Motor implements MotorView {
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;
+    if (groundMove) {
+      const tw = c.walls.find((w) => w.solid === null);
+      if (tw) {
+        const h = Math.hypot(tw.normal.x, tw.normal.z);
+        if (h > 1e-6) {
+          this.terrainBlockN = { x: tw.normal.x / h, y: 0, z: tw.normal.z / h };
+          this.terrainBlockAt = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+        }
+      }
+    }
     return c;
   }
 

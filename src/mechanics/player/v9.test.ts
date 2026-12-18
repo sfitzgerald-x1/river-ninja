@@ -327,3 +327,74 @@ describe('re-review B1: a sprint into a steep slide never multiplies speed (slid
         console.info(`slide entry ${h} m at ${deg}°: ${out.join('; ')}`);
       });
 });
+
+// ---------------------------------------------------------------------------------------------- re-review S1 / S1b
+describe('re-review S1: never walk into ground the grounding test refuses (no feet chatter at a ≈ 50° bank)', () => {
+  /** Hold `input` for `steps`; count rendered-anim changes and steepSliding flips; check every pose. */
+  function hold(r: Rig, input: InputSpec, steps: number) {
+    let anims = 0;
+    let flips = 0;
+    let invalid = 0;
+    let prevA = r.p.view().anim;
+    let prevS = r.p.body.steepSliding;
+    for (let i = 0; i < steps; i++) {
+      r.step(input);
+      const a = r.p.view().anim;
+      if (a !== prevA) anims++;
+      prevA = a;
+      if (r.p.body.steepSliding !== prevS) flips++;
+      prevS = r.p.body.steepSliding;
+      if (!r.sim.physics.isFree(r.p.bounds())) invalid++;
+    }
+    return { anims, flips, invalid };
+  }
+  it('real valley (113, 0, 233.75), W held facing east for 5 s: ≤ 6 rendered-anim transitions, no slide flicker, every pose free', () => {
+    const valley = buildRiverValley();
+    const r = rig({ x: 113, y: 0, z: 233.75 }, { yaw: Math.PI / 2, level: (l) => Object.assign(l, valley) });
+    const t = hold(r, { down: ['forward'], yaw: Math.PI / 2 }, 300);
+    console.info(`S1 x113 hold: ${t.anims} anim transitions, ${t.flips} slide flips, end ${JSON.stringify(r.p.pos)}`);
+    expect(t.anims).toBeLessThanOrEqual(6);
+    expect(t.flips).toBeLessThanOrEqual(2);
+    expect(t.invalid).toBe(0);
+  });
+  it('≥ 40 real bank approaches from walkable ground, W held toward the grade for 5 s: < 5 % with > 8 transitions (anim or slide), 0 invalid poses', () => {
+    const valley = buildRiverValley();
+    const base = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) });
+    const ph = base.sim.physics;
+    const t = ph.terrain;
+    const b = valley.bounds;
+    const starts: { x: number; z: number; yaw: number }[] = [];
+    // (≥ 20 m inside the level bounds: holding W into the world edge is not a bank)
+    for (let z = b.min.z + 20; z < b.max.z - 20; z += 4)
+      for (let x = b.min.x + 20; x < b.max.x - 20; x += 4) {
+        const n = t.normal(x, z);
+        if (n.y >= STEEP_NY || n.y < 0.45) continue; // a bank between ≈ 50° and ≈ 63°
+        const h = Math.hypot(n.x, n.z);
+        const sx = x + (n.x / h) * 1.5; // 1.5 m downhill
+        const sz = z + (n.z / h) * 1.5;
+        if (t.normal(sx, sz).y < STEEP_NY + 0.05) continue;
+        const w = ph.waterAt(sx, sz);
+        if (w && w.surfaceY > t.height(sx, sz)) continue;
+        if (ph.groundHeight(sx, sz).solid) continue;
+        starts.push({ x: sx, z: sz, yaw: Math.atan2(-n.x, -n.z) });
+      }
+    const stride = Math.max(1, Math.floor(starts.length / 80));
+    const pick = starts.filter((_, i) => i % stride === 0).slice(0, 80);
+    expect(pick.length).toBeGreaterThanOrEqual(40);
+    let bad = 0;
+    let invalid = 0;
+    const worst: string[] = [];
+    for (const s of pick) {
+      const r = rig({ x: s.x, y: t.height(s.x, s.z), z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
+      const res = hold(r, { down: ['forward'], yaw: s.yaw }, 300);
+      invalid += res.invalid;
+      if (res.anims > 8 || res.flips > 8) {
+        bad++;
+        worst.push(`(${s.x.toFixed(1)}, ${s.z.toFixed(1)}) anims ${res.anims} flips ${res.flips}`);
+      }
+    }
+    console.info(`S1 bank group: ${pick.length} approaches, > 8 transitions: ${bad} (${((100 * bad) / pick.length).toFixed(1)} %) ${worst.join('; ')}`);
+    expect(bad / pick.length).toBeLessThan(0.05);
+    expect(invalid).toBe(0);
+  }, 300_000);
+});
