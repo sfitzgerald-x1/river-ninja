@@ -294,13 +294,15 @@ function buildSave(): RunSave {
     savedAt: 0,
   };
 }
-function writeSave(throttled = false): void {
+function writeSave(): void {
   if (!runLive || !run.running) return; // never before the restore (it would save a zeroed clock), never after the end
-  store.write(buildSave(), throttled);
+  store.write(buildSave()); // deduped: an unchanged snapshot is not rewritten
 }
-window.addEventListener('pagehide', () => writeSave(true));
+// unload flushes always land when anything changed (no time throttle: a reload right after an event save must keep the
+// newer clock, kills and pickups)
+window.addEventListener('pagehide', () => writeSave());
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') writeSave(true);
+  if (document.visibilityState === 'hidden') writeSave();
 });
 
 /** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
@@ -519,7 +521,7 @@ const loop = new Loop({
     if (runEnded) endClock.tick(frameDt);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
-    if (hv.run.shareUrl && !debugStart) { // a practice (debug) start is not a real run: no share link
+    if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
     }

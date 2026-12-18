@@ -9,7 +9,7 @@
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
 //     back fresh on every resume until the boss falls, then the whole group stays dead for good.
 import type { AbilityId, BossId, Level } from '../core/contract';
-import { ABILITY_ORDER } from '../core/contract';
+import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 
 export const SAVE_VERSION = 1;
 export const SAVE_PREFIX = 'river-ninja.run';
@@ -98,6 +98,13 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
   if (!Array.isArray(o.abilities)) return null;
   const abilities = (o.abilities as unknown[]).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
+  // consistency: the boss count is what the beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in
+  // order), whatever the stored number says; only beaten forts can have a rung bell
+  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
+  const beatenBosses = new Set(beaten.map((b) => b.boss).filter(Boolean));
+  let bosses = 0;
+  while (bosses < BOSS_ORDER.length && beatenBosses.has(BOSS_ORDER[bosses])) bosses++;
+  const beatenForts = new Set(beaten.map((b) => b.fortId));
   const p = o.pose as SavedPose | null;
   const pose = p && typeof p === 'object' && fin(p.x) && fin(p.y) && fin(p.z) && fin(p.yaw) ? { x: p.x, y: p.y, z: p.z, yaw: p.yaw } : null;
   return {
@@ -110,9 +117,9 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     time: Math.max(0, o.time),
     kills: Math.max(0, o.kills), // a score total (streak weights may make it fractional)
     deaths: Math.max(0, Math.floor(o.deaths)),
-    bosses: Math.max(0, Math.floor(o.bosses)),
-    beaten: (o.beaten as BeatenFort[]).map((b) => (b.boss ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId })),
-    rung,
+    bosses,
+    beaten,
+    rung: rung.filter((id) => beatenForts.has(id)),
     abilities,
     killed,
     counted,
@@ -123,10 +130,10 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
 
 export const serializeSave = (s: RunSave): string => JSON.stringify(s);
 
-/** The save in storage for one level + seed. Inert for practice starts and after close() (victory / new run). Event writes
- *  (shrine, boss, death) are immediate; `throttled` writes (pagehide / visibility hidden) at most once per minIntervalMs. */
+/** The save in storage for one level + seed. Inert for practice starts and after close() (victory / new run). Every write
+ *  (shrine, boss, bell, death, and the pagehide / hidden flush) lands at once unless the snapshot is unchanged. */
 export class RunStore {
-  private lastWrite = -Infinity;
+  private lastBody: string | null = null;
   private closed = false;
 
   constructor(
@@ -134,7 +141,6 @@ export class RunStore {
     readonly key: { level: string; seed: number },
     readonly practice: boolean,
     private readonly now: () => number = () => Date.now(),
-    private readonly minIntervalMs = 1000,
   ) {}
 
   get active(): boolean {
@@ -150,17 +156,19 @@ export class RunStore {
     }
   }
 
-  /** Write `s` (stamped with savedAt). Returns whether it was written. */
-  write(s: RunSave, throttled = false): boolean {
+  /** Write `s` (stamped with savedAt) unless it is identical to the last snapshot written: deduped, never throttled by
+   *  time, so an unload flush right after an event save still lands any newer clock, kill or pickup. Returns whether it
+   *  was written. */
+  write(s: RunSave): boolean {
     if (!this.active) return false;
-    const t = this.now();
-    if (throttled && t - this.lastWrite < this.minIntervalMs) return false;
+    const body = serializeSave({ ...s, savedAt: 0 });
+    if (body === this.lastBody) return false;
     try {
-      this.storage!.setItem(saveKey(this.key), serializeSave({ ...s, savedAt: t }));
+      this.storage!.setItem(saveKey(this.key), serializeSave({ ...s, savedAt: this.now() }));
     } catch {
       return false; // quota / blocked: the run goes on unsaved
     }
-    this.lastWrite = t;
+    this.lastBody = body;
     return true;
   }
 

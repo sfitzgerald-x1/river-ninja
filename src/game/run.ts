@@ -126,11 +126,11 @@ export class RunTracker {
     this.offs.push(
       events.on('hit', (e) => {
         if (this.state !== 'running' || (this.dying && !resume) || !e.killed || e.attackerId !== this.playerId()) return;
-        // each spawn id counts once (a respawned boss escort re-killed adds nothing); runtime ids always count
-        if (e.targetId < RUNTIME_ID_BASE) {
-          if (this.counted.has(e.targetId)) return;
-          this.counted.add(e.targetId);
-        }
+        // each spawn id counts once (a respawned boss escort re-killed adds nothing). Runtime actors (the Bandit King's
+        // reinforcements, ids from ctx.nextId) carry no stable key — a resume calls in a fresh wave with new ids — so
+        // they never score (Sol review: farmable otherwise). A stable key (groupId + wave / slot) can admit them later.
+        if (e.targetId >= RUNTIME_ID_BASE || this.counted.has(e.targetId)) return;
+        this.counted.add(e.targetId);
         this.kills++;
       }),
       events.on('bossDefeated', (e) => {

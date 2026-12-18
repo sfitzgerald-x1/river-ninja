@@ -149,7 +149,7 @@ describe('run save', () => {
     run.step(1 / 60);
     expect(run.view().state).toBe('won');
     expect(mem.map.has(saveKey(KEY))).toBe(false);
-    expect(store.write(sample(), true)).toBe(false); // the pagehide after the victory
+    expect(store.write({ ...sample(), time: 999 })).toBe(false); // the pagehide after the victory
     expect(mem.map.has(saveKey(KEY))).toBe(false);
   });
 
@@ -164,16 +164,31 @@ describe('run save', () => {
     expect(a.write(sample())).toBe(false);
   });
 
-  it('throttles pagehide / visibility writes, never event writes', () => {
+  it('an unload flush right after an event save still lands a changed snapshot; identical snapshots are deduped', () => {
     let t = 0;
     const mem = new MemStorage();
-    const store = new RunStore(mem, KEY, false, () => t, 1000);
-    expect(store.write(sample(), true)).toBe(true);
-    t = 200;
-    expect(store.write(sample(), true)).toBe(false);
-    expect(store.write(sample())).toBe(true); // a death / shrine / boss write is never throttled
-    t = 1300;
-    expect(store.write(sample(), true)).toBe(true);
+    const store = new RunStore(mem, KEY, false, () => t);
+    expect(store.write(sample())).toBe(true); // the event save (a shrine, say)
+    t = 900; // a reload 900 ms later: newer clock, one more kill, one more spent pickup
+    const newer = sample({ time: 735.4, kills: 42, counted: [101, 102, 140, 201, 202], spent: [3, 9, 11] });
+    expect(store.write(newer)).toBe(true);
+    expect(store.load()).toMatchObject({ time: 735.4, kills: 42, spent: [3, 9, 11] });
+    mem.writes = 0;
+    t = 950;
+    expect(store.write(newer)).toBe(false); // pagehide after visibility-hidden: nothing changed, nothing rewritten
+    expect(mem.writes).toBe(0);
+    expect(store.write({ ...newer, time: 735.5 })).toBe(true);
+  });
+
+  it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {
+    const over = parseSave(serializeSave(sample({ bosses: 3 })), KEY)!; // claims 3, beat 2
+    expect(over.bosses).toBe(2);
+    const under = parseSave(serializeSave(sample({ bosses: 0 })), KEY)!;
+    expect(under.bosses).toBe(2);
+    // out of order: the Empress without the King proves nothing (RunTracker's in-order rule)
+    const gap = parseSave(serializeSave(sample({ bosses: 1, beaten: [{ fortId: 2, boss: 'dragonEmpress' }], rung: [1, 2] })), KEY)!;
+    expect(gap.bosses).toBe(0);
+    expect(gap.rung).toEqual([2]); // a bell can only be rung at a beaten fort
   });
 
   it('killed spawn ids are filtered on restore; a beaten fort loses its whole group and its seal', () => {
@@ -254,9 +269,7 @@ describe('run tracker: resume mode', () => {
     hit(bus, 601);
     hit(bus, 601);
     hit(bus, 602);
-    hit(bus, 10_004); // runtime ids (reinforcements) always count
-    hit(bus, 10_005);
-    expect(run.view().kills).toBe(4);
+    expect(run.view().kills).toBe(2);
     const snap = run.snapshot();
     expect(snap.counted).toEqual([601, 602]);
     const bus2 = new EventBus<GameEvents>();
@@ -264,9 +277,33 @@ describe('run tracker: resume mode', () => {
     again.start();
     again.restore(snap);
     hit(bus2, 601);
-    expect(again.view().kills).toBe(4);
+    expect(again.view().kills).toBe(2);
     hit(bus2, 603);
-    expect(again.view().kills).toBe(5);
+    expect(again.view().kills).toBe(3);
+  });
+
+  it('Bandit King reinforcements are not farmable: kill one, resume, kill its replacement — the score is unchanged', () => {
+    const bus = new EventBus<GameEvents>();
+    const run = new RunTracker(bus, () => 1, () => '', () => 0, 2, { resumeOnDeath: true });
+    run.start();
+    hit(bus, 501); // a seated henchman (a spawn id): scores once
+    expect(run.view().kills).toBe(1);
+    hit(bus, 10_012); // a phase-wave reinforcement (runtime id, no stable key)
+    const before = run.view().kills;
+    expect(before).toBe(1);
+    // die → resume: the fort group comes back fresh and the King calls the wave again, with new runtime ids
+    bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } });
+    run.step(2);
+    expect(run.takeResume()).toBe(true);
+    hit(bus, 10_031); // its replacement
+    hit(bus, 501); // the respawned henchman again
+    expect(run.view().kills).toBe(before);
+    // and from a restored snapshot (a reload) the same
+    const again = new RunTracker(bus, () => 1, () => '', () => 0, 2, { resumeOnDeath: true });
+    again.start();
+    again.restore(run.snapshot());
+    hit(bus, 10_012);
+    expect(again.view().kills).toBe(before);
   });
 
   it('a victory with deaths names them on the end result and the share text', async () => {
