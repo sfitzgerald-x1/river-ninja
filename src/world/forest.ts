@@ -111,7 +111,7 @@ const segDistXZ = (poly: [number, number][], x: number, z: number): number => {
 /**
  * Grow a walkable bamboo grove (metrics BAMBOO; bamboo is SOFT — decor only, no solids): Poisson-disk style dart
  * throwing of clumps of 1–3 thin canes, clump centres 1.4 m apart in the dense knots of a noise field to 2.6 m in the
- * fringes, canes of two clumps ≥ 0.9 m apart, never more than 0.7 canes per m² over any 4 × 4 m square (1 m steps),
+ * fringes, canes of two clumps ≥ 0.9 m apart, never more than 0.7 canes per m² over any 4 × 4 m square (any position),
  * two meandering 1.6 m cane-free paths along and across the grove, at least one clearing ≥ 4 m across. `allowed(x, z,
  * R)` is the caller's site rule for a clump of radius R (slope, water, keep-outs, lanes, routes); every clump also keeps
  * TREE.minGap from the solids already placed. Each cane = one 'bamboo' decor entry (tag 'cane'): its width is the
@@ -147,25 +147,33 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   const clumps: BambooGrove['clumps'] = [];
   const hash = new Map<string, number[]>();
   const key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
-  const tries = Math.round(area * 3);
-  // the density grid: canes per 1 m cell over the grove (± one window), for the ≤ maxDensity rule on every window
+  const tries = Math.round(area * 8);
+  // the density rule (≤ maxDensity over EVERY window × window square, at any position): checked exactly against the
+  // canes placed so far — the densest windows are those with a cane on their min-x edge and one on their min-z edge
   const W = B.window;
-  const dx0 = Math.floor(spec.cx - spec.rx) - W;
-  const dz0 = Math.floor(spec.cz - spec.rz) - W;
-  const dnx = Math.ceil(2 * spec.rx) + 2 * W + 2;
-  const dnz = Math.ceil(2 * spec.rz) + 2 * W + 2;
-  const dens = new Int16Array(dnx * dnz);
   const maxIn = Math.floor(B.maxDensity * W * W + 1e-9);
-  /** Would adding these canes push any W × W window (1 m steps) over maxIn canes? */
+  const placed: { x: number; z: number }[] = [];
+  const cellOf = new Map<string, number[]>();
+  const ck = (x: number, z: number) => `${Math.floor(x / W)},${Math.floor(z / W)}`;
+  /** Would adding these canes push any W × W window over maxIn canes? */
   const crowded = (cs: Cane[]): boolean => {
+    const near: { x: number; z: number }[] = [...cs];
+    const seen = new Set<number>();
+    for (const c of cs)
+      for (let a = -1; a <= 1; a++)
+        for (let d = -1; d <= 1; d++)
+          for (const k of cellOf.get(`${Math.floor(c.x / W) + a},${Math.floor(c.z / W) + d}`) ?? [])
+            if (!seen.has(k)) {
+              seen.add(k);
+              near.push(placed[k]);
+            }
     for (const c of cs) {
-      const ci = Math.floor(c.x) - dx0;
-      const cj = Math.floor(c.z) - dz0;
-      for (let wj = cj - W + 1; wj <= cj; wj++)
-        for (let wi = ci - W + 1; wi <= ci; wi++) {
+      const xs = near.filter((p) => p.x <= c.x && p.x >= c.x - W).map((p) => p.x);
+      const zs = near.filter((p) => p.z <= c.z && p.z >= c.z - W).map((p) => p.z);
+      for (const wx of xs)
+        for (const wz of zs) {
           let n = 0;
-          for (let j = wj; j < wj + W; j++) for (let i = wi; i < wi + W; i++) if (i >= 0 && j >= 0 && i < dnx && j < dnz) n += dens[j * dnx + i];
-          for (const o of cs) if (o.x >= wi + dx0 && o.x < wi + dx0 + W && o.z >= wj + dz0 && o.z < wj + dz0 + W) n++;
+          for (const p of near) if (p.x >= wx && p.x <= wx + W && p.z >= wz && p.z <= wz + W) n++;
           if (n > maxIn) return true;
         }
     }
@@ -212,7 +220,10 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const probe = box3(x - R, -1e4, z - R, x + R, 1e4, z + R);
     if (!b.clearOf(probe, TREE.minGap)) continue;
     hash.set(key(x, z), [...(hash.get(key(x, z)) ?? []), clumps.length]);
-    for (const c of canes) dens[(Math.floor(c.z) - dz0) * dnx + Math.floor(c.x) - dx0]++;
+    for (const c of canes) {
+      cellOf.set(ck(c.x, c.z), [...(cellOf.get(ck(c.x, c.z)) ?? []), placed.length]);
+      placed.push({ x: c.x, z: c.z });
+    }
     clumps.push({ x, z, R, group: firstGroup + clumps.length, canes });
   }
   // --- emit: one decor entry per cane (soft: no collider)
@@ -222,4 +233,29 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
       b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
     }
   return { spec, paths: [along, across, ...(spec.paths ?? [])], clearings, clumps };
+}
+
+/**
+ * The densest `w` × `w` square over a set of points (closed edges, any position): the maximum is reached by a square
+ * with a point on its min-x edge and a point on its min-z edge, so only those are tested. Returns its count and corner.
+ */
+export function densestWindow(pts: { x: number; z: number }[], w: number): { n: number; x: number; z: number } {
+  let best = { n: 0, x: 0, z: 0 };
+  if (!pts.length) return best;
+  const cell = new Map<string, number[]>();
+  const k = (x: number, z: number) => `${Math.floor(x / w)},${Math.floor(z / w)}`;
+  pts.forEach((p, i) => cell.set(k(p.x, p.z), [...(cell.get(k(p.x, p.z)) ?? []), i]));
+  for (const p of pts) {
+    // squares whose min-x edge is p.x: their points lie in p's cell column and the next
+    const near: { x: number; z: number }[] = [];
+    for (let a = 0; a <= 1; a++) for (let d = -1; d <= 1; d++) for (const i of cell.get(`${Math.floor(p.x / w) + a},${Math.floor(p.z / w) + d}`) ?? []) near.push(pts[i]);
+    const inX = near.filter((q) => q.x >= p.x && q.x <= p.x + w);
+    for (const q of inX) {
+      if (q.z > p.z || q.z < p.z - w) continue; // the min-z edge on a point at or below p (p must be inside)
+      let n = 0;
+      for (const r of inX) if (r.z >= q.z && r.z <= q.z + w) n++;
+      if (n > best.n) best = { n, x: p.x, z: q.z };
+    }
+  }
+  return best;
 }

@@ -211,6 +211,21 @@ export function carveWater(tc: TerrainComposer, L: AscentLayout = ASCENT): Retur
       });
     }
     tc.carveRiver(r, { depths: r.points.map(() => RIVER_DEPTH), bankSlope: Math.tan((62 * Math.PI) / 180), bankReach: 5 });
+    // a flat-bottomed slot: the whole channel at full depth, its sides sheer (no wading shelf: deep water starts at the
+    // bank, so a few long hazard boxes cover it — ascent/hazards.ts)
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const a = r.points[i];
+      const b = r.points[i + 1];
+      const hw = r.widths[i] / 2;
+      tc.forEachIn(rectXZ(Math.min(a.x, b.x) - hw, Math.min(a.y, b.y) - hw, Math.max(a.x, b.x) + hw, Math.max(a.y, b.y) + hw), (v, x, z) => {
+        const ex = b.x - a.x;
+        const ez = b.y - a.y;
+        const t = clamp(((x - a.x) * ex + (z - a.y) * ez) / (ex * ex + ez * ez || 1), 0, 1);
+        if (Math.hypot(x - (a.x + ex * t), z - (a.y + ez * t)) >= hw) return;
+        const sy = r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t;
+        tc.heights[v] = Math.min(tc.heights[v], sy - RIVER_DEPTH);
+      });
+    }
   }
   tc.carveRiver(rv.pond, { depths: rv.pond.points.map(() => L.pond.depth), bankSlope: Math.tan((30 * Math.PI) / 180), bankReach: 2 });
   // the island: flat at its top to 2/3 of its radius, then down to below the water at its edge (dry banks emerge

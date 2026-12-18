@@ -7,7 +7,7 @@ import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatT
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
-import { GROVE_DATA } from './forest';
+import { densestWindow, GROVE_DATA } from './forest';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
@@ -167,6 +167,42 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
   for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
 
+  // ------------------------------------------------------------------ slivers
+  // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the
+  // motor's standing test); flush vine strands are exempt. Walkable: open sky for 0.5 m over the top's centre.
+  for (const s of level.solids) {
+    if (s.tag === 'vine') continue;
+    const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
+    if (w >= 0.12 - 1e-9) continue;
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (phys.isFree(box3(cx - w / 2 + 1e-3, s.box.max.y + 0.01, cz - w / 2 + 1e-3, cx + w / 2 - 1e-3, s.box.max.y + 0.5, cz + w / 2 - 1e-3)) && s.box.max.y > hf.height(cx, cz) + 0.05)
+      out.push(`solid ${s.id}${s.tag ? ` (${s.tag})` : ''}: a ${w.toFixed(3)} m sliver with a walkable top (≥ 0.12 m, or no open top)`);
+  }
+
+  // ------------------------------------------------------------------ bodies vs seals and gates
+  // Fort.seal boxes are solid from load (until that fort's boss falls) and Fort.gate closes on engagement: no body may
+  // start inside one — the player start, every checkpoint, every enemy and boss spawn (and its patrol points), every
+  // shrine bell spot. A gate overlapping an enemy of ITS OWN fort (a guard in its doorway) is allowed.
+  {
+    const bodies: { what: string; box: Box3; fortId?: number }[] = [];
+    const add = (what: string, p: Vec3, radius: number, height: number, fortId?: number) => bodies.push({ what, box: box3(p.x - radius, p.y, p.z - radius, p.x + radius, p.y + height, p.z + radius), fortId });
+    add('player start', level.spawns.player, BODY.player.radius, BODY.player.height);
+    for (const c of level.checkpoints) add(`checkpoint ${c.id}`, c.pos, BODY.player.radius, BODY.player.height);
+    for (const e of level.spawns.enemies) {
+      const size = e.kind === 'shogun' ? BODY.shogun : BODY.ninja;
+      add(`${e.kind} ${e.id}`, e.pos, size.radius, size.height, e.fortId);
+      e.patrol?.forEach((q, i) => add(`${e.kind} ${e.id} patrol[${i}]`, q, size.radius, size.height, e.fortId));
+    }
+    for (const f of level.forts) if (f.shrine) add(`fort ${f.id} shrine bell`, f.shrine, BODY.player.radius, BODY.player.height);
+    for (const f of level.forts) {
+      (f.seal ?? []).forEach((sb, i) => {
+        for (const bd of bodies) if (boxesOverlap(sb, bd.box)) out.push(`${bd.what}: inside fort ${f.id}'s seal ${i} (solid from load)`);
+      });
+      if (f.gate) for (const bd of bodies) if (boxesOverlap(f.gate, bd.box) && bd.fortId !== f.id) out.push(`${bd.what}: inside fort ${f.id}'s gate (it closes on engagement)`);
+    }
+  }
+
   // ------------------------------------------------------------------ enemies, squads, patrols
   const groups = new Map<number, number>();
   for (const e of level.spawns.enemies) {
@@ -273,6 +309,12 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       continue;
     }
     if (d.kind === 'mist') continue;
+    // route markers hang where the line needs them (banners on walls, flag lines over gaps): any finite height inside
+    // the level's vertical bounds, no ground contact
+    if ((d.kind as string) === 'routeMarker') {
+      if (!Number.isFinite(d.pos.y) || d.pos.y < B.min.y || d.pos.y > B.max.y) out.push(`decor ${d.id} (routeMarker) ${fmt(d.pos)}: height outside level.bounds`);
+      continue;
+    }
     // a brazier's fire sits on its bronze stand, 0.885 × scale above the floor (World Art)
     if (d.kind === 'campfire' && d.tag === 'brazier') {
       const floor = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y).y;
@@ -712,7 +754,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
  * Bamboo density (BAMBOO; both levels) — a grove never LOOKS like a wall:
  *  - canes of different clumps (a clump = canes within clumpLink of each other) stand ≥ caneGap apart, clump centres
  *    ≥ spacing[0] apart;
- *  - ≤ maxDensity canes per m² over every window × window square on a 1 m lattice;
+ *  - clumps of 1–3 canes; ≤ maxDensity canes per m² over every window × window square at any position;
  *  - every carved footpath of a grove (the builder's GROVE_DATA) keeps a pathWidth cane-free corridor (no cane centre
  *    within pathWidth / 2 of its line);
  *  - every grove has a clearing ≥ 2 × clearingR[0] across with no cane in it.
@@ -746,6 +788,17 @@ export function bambooDensityProblems(level: Level): string[] {
   };
   for (let i = 0; i < canes.length; i++)
     for (const j of near(i, B.caneGap - 1e-6)) if (j > i && find(i) !== find(j)) report(`bamboo canes ${canes[i].id} and ${canes[j].id} of two clumps: ${Math.hypot(canes[i].x - canes[j].x, canes[i].z - canes[j].z).toFixed(2)} m apart (≥ ${B.caneGap})`, 'gap');
+  // clumps are 1–3 canes (canes linked within clumpLink, transitively)
+  {
+    const members = new Map<number, number[]>();
+    canes.forEach((_, i) => members.set(find(i), [...(members.get(find(i)) ?? []), i]));
+    for (const m of members.values())
+      if (m.length > 3) {
+        const cx = m.reduce((a, i) => a + canes[i].x, 0) / m.length;
+        const cz = m.reduce((a, i) => a + canes[i].z, 0) / m.length;
+        report(`bamboo clump of ${m.length} canes at (${cx.toFixed(2)}, ${cz.toFixed(2)}) (1–3 canes, linked within ${B.clumpLink} m)`, 'clump');
+      }
+  }
   const centres = new Map<number, { x: number; z: number; n: number }>();
   canes.forEach((c, i) => {
     const r = find(i);
@@ -763,21 +816,11 @@ export function bambooDensityProblems(level: Level): string[] {
       for (let b = -1; b <= 1; b++)
         for (const j of ccell.get(`${Math.floor(cs[i].x / 2) + a},${Math.floor(cs[i].z / 2) + b}`) ?? [])
           if (j > i && Math.hypot(cs[j].x - cs[i].x, cs[j].z - cs[i].z) < B.spacing[0] - 1e-6) report(`bamboo clumps at (${cs[i].x.toFixed(2)}, ${cs[i].z.toFixed(2)}) and (${cs[j].x.toFixed(2)}, ${cs[j].z.toFixed(2)}): centres ${Math.hypot(cs[j].x - cs[i].x, cs[j].z - cs[i].z).toFixed(2)} m apart (≥ ${B.spacing[0]})`, 'centres');
-  // density windows (summed-area table on a 1 m lattice)
+  // density: the densest W × W square at ANY position (densestWindow: a cane on its min-x edge and one on its min-z edge)
   const W = B.window;
-  const x0 = Math.floor(Math.min(...canes.map((c) => c.x))) - W;
-  const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - W;
-  const nx = Math.floor(Math.max(...canes.map((c) => c.x))) - x0 + W + 1;
-  const nz = Math.floor(Math.max(...canes.map((c) => c.z))) - z0 + W + 1;
-  const sat = new Int32Array((nx + 1) * (nz + 1));
-  for (const c of canes) sat[(Math.floor(c.z) - z0 + 1) * (nx + 1) + Math.floor(c.x) - x0 + 1]++;
-  for (let j = 1; j <= nz; j++) for (let i = 1; i <= nx; i++) sat[j * (nx + 1) + i] += sat[(j - 1) * (nx + 1) + i] + sat[j * (nx + 1) + i - 1] - sat[(j - 1) * (nx + 1) + i - 1];
-  const maxIn = B.maxDensity * W * W;
-  for (let j = 0; j + W <= nz; j++)
-    for (let i = 0; i + W <= nx; i++) {
-      const n = sat[(j + W) * (nx + 1) + i + W] - sat[j * (nx + 1) + i + W] - sat[(j + W) * (nx + 1) + i] + sat[j * (nx + 1) + i];
-      if (n > maxIn + 1e-9) report(`bamboo: ${n} canes in the ${W} × ${W} m square at (${x0 + i}, ${z0 + j}) (≤ ${B.maxDensity} per m²)`, 'density');
-    }
+  const maxIn = Math.floor(B.maxDensity * W * W + 1e-9);
+  const dw = densestWindow(canes, W);
+  if (dw.n > maxIn) report(`bamboo: ${dw.n} canes in the ${W} × ${W} m square at (${dw.x.toFixed(3)}, ${dw.z.toFixed(3)}) (≤ ${maxIn}: ${B.maxDensity} per m²)`, 'density');
   // footpaths and clearings (the builder's grove data)
   for (const g of GROVE_DATA.get(level) ?? []) {
     const at = `grove '${g.spec.name ?? `${g.spec.cx}, ${g.spec.cz}`}'`;

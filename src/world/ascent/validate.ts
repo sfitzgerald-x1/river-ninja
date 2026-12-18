@@ -11,6 +11,7 @@ import { ARENAS, classOfSpawn, type ArenaInfo } from './arenas';
 import { buildAscent, GROVES } from './build';
 import { ASCENT, stop } from './layout';
 import { inCorridor } from './relief';
+import { Columns, KICK, reachFlood } from './containment';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
 export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
@@ -48,17 +49,67 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
         best = Math.max(best, r);
       }
     if (best < A.clearRadius) out.push(`${at}: the largest clear circle is ${best.toFixed(1)} m (needs ${A.clearRadius})`);
-    // --- drop perches: standable tops 2.5–8 m over the floor, over or at the edge of the floor, with headroom
-    const perches = solidsIn(phys, c.min.x - 1, c.min.z - 1, c.max.x + 1, c.max.z + 1, y + 2.5, y + 8).filter((s) => {
-      const top = s.box.max.y - y;
-      if (top < 2.5 || top > 8) return false;
-      if ((s.box.max.x - s.box.min.x) * (s.box.max.z - s.box.min.z) < 0.25 || Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) < 0.4) return false;
+    // --- standable surfaces in the arena (a body fits on top: headroom 1.7 m over its centre)
+    const B = f.bounds;
+    const standable = (s: Solid) => {
       const cx = (s.box.min.x + s.box.max.x) / 2;
       const cz = (s.box.min.z + s.box.max.z) / 2;
-      return phys.isFree(box3(cx - 0.2, s.box.max.y + 0.02, cz - 0.2, cx + 0.2, s.box.max.y + 1.9, cz + 0.2));
-    });
-    if (perches.length < 2) out.push(`${at}: ${perches.length} drop perch(es) 2.5–8 m over the floor (needs ≥ 2)`);
-    // --- kick pairs: two facing plain faces 2.5–4 m apart, each ≥ 1.2 m wide and ≥ 4 m tall
+      return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) >= 0.6 && phys.isFree(box3(cx - 0.2, s.box.max.y + 0.02, cz - 0.2, cx + 0.2, s.box.max.y + 1.7, cz + 0.2));
+    };
+    const tops = solidsIn(phys, B.min.x, B.min.z, B.max.x, B.max.z, y + 0.6, y + 7.5).filter((s) => s.box.max.y > y + 0.6 + 1e-6 && s.box.max.y < y + 7.5 && standable(s));
+    // ≥ 1 raised platform: top 2.6–4.5 m over the floor, ≥ 2 × 2 m
+    // (a roofed hall: its beams up to 5 m under the ceiling)
+    const platforms = tops.filter((s) => s.box.max.y - y >= 2.6 - 1e-6 && s.box.max.y - y <= (A.roofed ? 5 : 4.5) + 1e-6 && s.box.max.x - s.box.min.x >= 2 - 1e-6 && s.box.max.z - s.box.min.z >= 2 - 1e-6);
+    if (platforms.length < 1) out.push(`${at}: no raised platform (top 2.6–${A.roofed ? 5 : 4.5} m, ≥ 2 × 2 m)`);
+    // no player-only perch: every standable top more than 2.6 m over the floor is ≥ 2 × 2 m with 3 m of headroom (the boss fits)
+    for (const s of tops)
+      if (s.box.max.y - y > 2.6 + 1e-6) {
+        const cx = (s.box.min.x + s.box.max.x) / 2;
+        const cz = (s.box.min.z + s.box.max.z) / 2;
+        const fits = s.box.max.x - s.box.min.x >= 2 - 1e-6 && s.box.max.z - s.box.min.z >= 2 - 1e-6 && phys.isFree(box3(cx - 0.85, s.box.max.y + 0.02, cz - 0.85, cx + 0.85, s.box.max.y + 3, cz + 0.85));
+        if (!fits) out.push(`${at}: solid ${s.id} (${s.tag}) is a player-only perch ${(s.box.max.y - y).toFixed(1)} m up (needs ≥ 2 × 2 m and 3 m of headroom, or no standable top)`);
+      }
+    // containment: the perimeter stands ≥ 8 m over the floor (a cap above it); nothing standable > 0.6 m within 12 m of it
+    if (!A.roofed) {
+      for (const r of A.perimeter) {
+        const cx = (r.x0 + r.x1) / 2;
+        const cz = (r.z0 + r.z1) / 2;
+        const col = phys.querySolids(box3(cx - 0.05, y, cz - 0.05, cx + 0.05, y + 30, cz + 0.05));
+        const topHere = Math.max(...col.map((s) => s.box.max.y), -Infinity);
+        if (topHere < y + 8 - 1e-6) out.push(`${at}: the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)}) stands ${(topHere - y).toFixed(1)} m over the floor (≥ 8)`);
+        // a wall carries its inward-pitched cap (ridge ≥ 0.8 m over the 8 m line); a building's own roof stands in for it
+        else if (!col.some((s) => s.tag === 'crimson-pavilion') && !col.some((s) => s.tag === 'wall-cap' && s.box.max.y >= y + 8.8 - 1e-6)) out.push(`${at}: the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)}) has no wall-cap to 8.8 m`);
+      }
+      const rd = (s: Solid) => Math.min(...A.perimeter.map((r) => Math.hypot(Math.max(r.x0 - s.box.max.x, 0, s.box.min.x - r.x1), Math.max(r.z0 - s.box.max.z, 0, s.box.min.z - r.z1))));
+      for (const s of tops) if (rd(s) < 12 - 1e-6) out.push(`${at}: solid ${s.id} (${s.tag}) stands ${(s.box.max.y - y).toFixed(1)} m over the floor ${rd(s).toFixed(1)} m from the containment line (> 0.6 m only ≥ 12 m away)`);
+      const trees = phys.querySolids(box3(B.min.x - 12, y - 2, B.min.z - 12, B.max.x + 12, y + 30, B.max.z + 12)).filter((s) => s.climbable);
+      for (const s of trees) if (rd(s) < 12 - 1e-6 && boxContainsXZ(B, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)) out.push(`${at}: climbable solid ${s.id} (${s.tag}) ${rd(s).toFixed(1)} m from the containment line (≥ 12)`);
+    }
+    // the entrance door (Fort.gate): ≥ 3 m wide, ≥ 3.2 m high, capped above to the wall's top
+    const g = f.gate;
+    if (!g) out.push(`${at}: no entrance door (Fort.gate)`);
+    else {
+      if (Math.max(g.max.x - g.min.x, g.max.z - g.min.z) < 3 - 1e-6 || g.max.y - g.min.y < 3.2 - 1e-6) out.push(`${at}: the entrance door is ${Math.max(g.max.x - g.min.x, g.max.z - g.min.z).toFixed(1)} × ${(g.max.y - g.min.y).toFixed(1)} m (≥ 3 × 3.2)`);
+      const gx = (g.min.x + g.max.x) / 2;
+      const gz = (g.min.z + g.max.z) / 2;
+      if (!A.roofed && !phys.querySolids(box3(gx - 0.05, g.max.y + 0.01, gz - 0.05, gx + 0.05, g.max.y + 0.02, gz + 0.05)).some((s) => s.box.max.y >= y + 8 - 1e-6)) out.push(`${at}: the entrance door is not capped to the wall's top`);
+    }
+    // the way on: sealed (Fort.seal: the exit door + the stair-foot seal) and a shrine bell spot (arenas 1–3)
+    if (A.exit) {
+      if (!f.seal || f.seal.length < 2) out.push(`${at}: Fort.seal has ${f.seal?.length ?? 0} box(es) (the exit door + the way-on seal)`);
+      const sh = f.shrine;
+      if (!sh) out.push(`${at}: no shrine bell spot (Fort.shrine)`);
+      else {
+        const near = phys.querySolids(box3(sh.x - 3, y + 0.1, sh.z - 3, sh.x + 3, y + 1.9, sh.z + 3)).filter((s) => Math.hypot(Math.max(s.box.min.x - sh.x, 0, sh.x - s.box.max.x), Math.max(s.box.min.z - sh.z, 0, sh.z - s.box.max.z)) < 3);
+        if (near.length) out.push(`${at}: the shrine bell is within 3 m of solid ${near[0].id} (${near[0].tag})`);
+        if (Math.abs(phys.groundHeight(sh.x, sh.z, y + 1).y - y) > 0.2) out.push(`${at}: the shrine bell is not on the arena floor`);
+        if (phys.waterAt(sh.x, sh.z)) out.push(`${at}: the shrine bell stands in water`);
+        if (!boxContainsXZ(c, sh.x, sh.z)) out.push(`${at}: the shrine bell is off the fight floor`);
+        const centre = { x: (c.min.x + c.max.x) / 2, y: y + 1.5, z: (c.min.z + c.max.z) / 2 };
+        if (!phys.lineOfSight(centre, { x: sh.x, y: y + 1.5, z: sh.z })) out.push(`${at}: the shrine bell cannot be seen from the arena's centre`);
+      }
+    }
+    // --- kick pairs: two facing plain faces 2.5–4 m apart, each ≥ 1.2 m wide and ≥ 4 m tall, ≥ 4.5 m from the perimeter
     let pairs = 0;
     for (const k of A.kickPairs) {
       const L = k.lane;
@@ -78,6 +129,10 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
           const wide = k.axis === 'z' ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
           if (wide < 1.2 - 1e-6) return `solid ${s.id}'s face is ${wide.toFixed(2)} m wide (≥ 1.2)`;
           if (s.box.max.y - y < 4 - 1e-6) return `solid ${s.id} is ${(s.box.max.y - y).toFixed(2)} m tall (≥ 4)`;
+          if (!A.roofed) {
+            const d = Math.min(...A.perimeter.map((r) => Math.hypot(Math.max(r.x0 - s.box.max.x, 0, s.box.min.x - r.x1), Math.max(r.z0 - s.box.max.z, 0, s.box.min.z - r.z1))));
+            if (d < 4.5 - 1e-6) return `solid ${s.id} is ${d.toFixed(1)} m from the containment line (a kick alley against it; ≥ 4.5)`;
+          }
         }
         return null;
       })();
@@ -177,6 +232,16 @@ function watchProblems(level: Level, phys: PhysicsWorld): string[] {
       else if (!phys.lineOfSight(chest, w)) out.push(`enemy ${e.id}: no clear line to its watch point (${w.x}, ${w.y}, ${w.z})`);
     }
     if (classOfSpawn(e) === 'archer' && !e.watch.length) out.push(`archer ${e.id}: watches nothing`);
+    // a posted archer never leaves its post surface: it is level (± 0.1 m) over a 2 × 1.5 m area round the post
+    if (classOfSpawn(e) === 'archer') {
+      const y0 = phys.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.3).y;
+      const flat = (hx: number, hz: number) => {
+        for (let dx = -hx; dx <= hx + 1e-9; dx += 0.25)
+          for (let dz = -hz; dz <= hz + 1e-9; dz += 0.25) if (Math.abs(phys.groundHeight(e.pos.x + dx, e.pos.z + dz, y0 + 0.3).y - y0) > 0.1) return false;
+        return true;
+      };
+      if (!flat(1, 0.75) && !flat(0.75, 1)) out.push(`archer ${e.id}: its post is not a level 2 × 1.5 m surface (± 0.1 m)`);
+    }
   }
   for (const e of level.spawns.enemies) if (classOfSpawn(e) === 'archer' && !e.watch) out.push(`archer ${e.id}: no watch points (each guarded route has its own archer)`);
   return out;
@@ -194,11 +259,83 @@ function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
     .map((e) => `enemy ${e.id}: sees the spawn`);
 }
 
+/**
+ * The way-on seal of each arena (Fort.seal's last box: where the exit path climbs out of the arena's shelf) holds the
+ * containment line: it is ≥ 8 m tall; within 12 m of it on the arena side nothing standable stands more than 0.6 m
+ * over its floor (no lip, crate, rock or perch to start a climb from) and nothing climbable stands at all.
+ */
+export function sealProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const f of level.forts) {
+    const sb = f.seal?.[f.seal.length - 1];
+    if (!sb || (f.seal?.length ?? 0) < 2) continue;
+    const at = `fort ${f.id} seal`;
+    const floor = sb.min.y;
+    if (sb.max.y - floor < 8 - 1e-6) out.push(`${at}: ${(sb.max.y - floor).toFixed(1)} m tall (≥ 8)`);
+    const sc = { x: (sb.min.x + sb.max.x) / 2, z: (sb.min.z + sb.max.z) / 2 };
+    const ac = { x: (f.courtyard.min.x + f.courtyard.max.x) / 2, z: (f.courtyard.min.z + f.courtyard.max.z) / 2 };
+    const dSeal = Math.hypot(sc.x - ac.x, sc.z - ac.z);
+    const arenaSide = (s: Solid) => Math.hypot((s.box.min.x + s.box.max.x) / 2 - ac.x, (s.box.min.z + s.box.max.z) / 2 - ac.z) < dSeal;
+    const dist = (s: Solid) => Math.hypot(Math.max(sb.min.x - s.box.max.x, 0, s.box.min.x - sb.max.x), Math.max(sb.min.z - s.box.max.z, 0, s.box.min.z - sb.max.z));
+    for (const s of phys.querySolids(box3(sb.min.x - 12, floor - 5, sb.min.z - 12, sb.max.x + 12, floor + 30, sb.max.z + 12))) {
+      if (dist(s) >= 12 || !arenaSide(s)) continue;
+      // the arena's own containment line (perimeter, caps, lintels, the pavilion: ≥ 8 m over its floor) is out of reach
+      const arenaFloor = arenas().find((a) => a.fortId === f.id)?.floorY ?? floor;
+      if (!s.climbable && s.box.max.y >= arenaFloor + 8 - 1e-6) continue;
+      if (s.climbable) out.push(`${at}: climbable solid ${s.id} (${s.tag}) ${dist(s).toFixed(1)} m from it on the arena side (none within 12 m)`);
+      else if (s.box.max.y > floor + 0.6 + 1e-6 && s.box.max.y < sb.max.y && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) >= 0.6) {
+        const cx = (s.box.min.x + s.box.max.x) / 2;
+        const cz = (s.box.min.z + s.box.max.z) / 2;
+        if (phys.isFree(box3(cx - 0.2, s.box.max.y + 0.02, cz - 0.2, cx + 0.2, s.box.max.y + 1.7, cz + 0.2)))
+          out.push(`${at}: solid ${s.id} (${s.tag}) is standable ${(s.box.max.y - floor).toFixed(1)} m over its floor ${dist(s).toFixed(1)} m from it on the arena side (the seal must stand 8 m over anything standable within 12 m)`);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Containment with the parkour envelope (containment.ts KICK: jump 2.2, grab 3.6, plain run-up to 6.7, leaps ≤ 5 m,
+ * climbable faces): from the middle of each open arena with its entrance door and its seals closed, every surface the
+ * flood reaches lies inside the arena (Fort.bounds). Returns the problems and a table row per arena: the highest
+ * surface reached within 12 m of the line, and the lowest top of the containment line (perimeter walls / caps).
+ */
+export function ascentContainment(level: Level): { problems: string[]; table: { arena: string; highest: number; lowestLine: number }[] } {
+  const problems: string[] = [];
+  const table: { arena: string; highest: number; lowestLine: number }[] = [];
+  for (const A of arenas()) {
+    const f = level.forts.find((ff) => ff.id === A.fortId);
+    if (!f || A.roofed) continue;
+    const B = f.bounds;
+    const extra = [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])];
+    const cols = new Columns(level, extra, { x0: B.min.x - 14, z0: B.min.z - 14, x1: B.max.x + 14, z1: B.max.z + 14 });
+    const start = { x: (f.courtyard.min.x + f.courtyard.max.x) / 2 + 3, z: (f.courtyard.min.z + f.courtyard.max.z) / 2 + 3, y: A.floorY };
+    const reach = reachFlood(cols, start, KICK);
+    const outside = reach.outside({ x0: B.min.x, z0: B.min.z, x1: B.max.x, z1: B.max.z }, 0.25);
+    if (outside.length) problems.push(`arena ${A.stop}: the parkour flood leaves it (${outside.length} cells), first at (${outside[0].x.toFixed(1)}, ${outside[0].y.toFixed(1)}, ${outside[0].z.toFixed(1)})`);
+    const lineTops = A.perimeter.map((r) => {
+      const cx = (r.x0 + r.x1) / 2;
+      const cz = (r.z0 + r.z1) / 2;
+      return Math.max(...cols.phys.querySolids(box3(cx - 0.05, A.floorY, cz - 0.05, cx + 0.05, A.floorY + 30, cz + 0.05)).map((s) => s.box.max.y), A.floorY);
+    });
+    // the highest surface reached within 12 m of the line (inside the arena)
+    let highNear = -Infinity;
+    for (const [k, ys] of reach.reached) {
+      const p = cols.centre(k);
+      if (!boxContainsXZ(B, p.x, p.z)) continue;
+      const d = Math.min(...A.perimeter.map((r) => Math.hypot(Math.max(r.x0 - p.x, 0, p.x - r.x1), Math.max(r.z0 - p.z, 0, p.z - r.z1))));
+      if (d < 12) highNear = Math.max(highNear, ...ys);
+    }
+    table.push({ arena: A.stop, highest: highNear - A.floorY, lowestLine: Math.min(...lineTops) - A.floorY });
+  }
+  return { problems, table };
+}
+
 /** Every ascent rule (empty = valid). */
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
   const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
-  out.push(...arenaProblems(level, phys), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level));
+  out.push(...arenaProblems(level, phys), ...sealProblems(level, phys), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
@@ -300,11 +437,13 @@ export function ascentSealProblems(level: Level): string[] {
     if (!next[f.id] || !f.gate) continue;
     // from INSIDE this arena with its gate closed (the others open), the stop beyond it is out of reach
     const inside = { x: (f.courtyard.min.x + f.courtyard.max.x) / 2, z: (f.courtyard.min.z + f.courtyard.max.z) / 2 };
-    // the pad-edge door AND the seal on the way on (ArenaInfo.seal) closed
-    const seal = arenas().find((a) => a.fortId === f.id)?.seal;
-    const reach = floodWalk(level, seal ? [f.gate, seal] : [f.gate], inside);
+    // the seals (Fort.seal: the exit door + the way-on seal) closed: with the entrance closed or open, the way on stays
+    // out of reach on foot
     const beyond = nextAt(next[f.id]);
-    if (reach(beyond.x, beyond.z)) out.push(`arena ${f.id} (${f.name}): with its gate closed the way on (${next[f.id]}) is still reachable`);
+    for (const open of [false, true]) {
+      const reach = floodWalk(level, [...(open ? [] : [f.gate]), ...(f.seal ?? [])], inside);
+      if (reach(beyond.x, beyond.z)) out.push(`arena ${f.id} (${f.name}): with its seals closed and its entrance ${open ? 'open' : 'closed'} the way on (${next[f.id]}) is still reachable`);
+    }
   }
   return out;
 }

@@ -90,7 +90,7 @@ export interface AscentLayout {
   };
   groups: AscentGroup[];
   closeQuarters: AscentCloseQuarters[];
-  /** Shrine bells: one per mini-boss arena, where its boss stands (struck when he falls). */
+  /** Shrine bells: one per mini-boss arena, on its floor near the exit (Fort.shrine: where the bell appears when he falls). */
   bells: { stop: string; at: [number, number] }[];
 }
 
@@ -158,6 +158,7 @@ export const ASCENT: AscentLayout = {
       points: [
         [0, 6, -124],
         [-20, 6, -118],
+        [-38, 6, -118], // v0.6: ≥ 5 m straight along the stair cut's axis before its foot (the seal stands there)
         [-38, 6, -114],
         [-38, 14, -92],
       ],
@@ -220,16 +221,16 @@ export const ASCENT: AscentLayout = {
     points: [
       [70, 66, 236], // the spring below the hilltop
       [76, 60, 200],
-      [76.4, 52, 198.6], // fall 8
-      [80, 52, 165],
-      [80.3, 44, 163.5], // fall 8 (the great stair's lower band)
+      [76.4, 55.7, 198.6], // fall 4.3
+      [80, 55.5, 165], // ≥ 8.5 m over the A3 shelf above its containment fall (v0.5)
+      [80.3, 44, 163.5], // fall 11.5 (the great stair's lower band)
       [84, 44, 132], // past the sunken shrine
       [78, 43, 106],
       [77.4, 34, 104.6], // fall 9 (A3 → A2 upper band)
-      [72, 33, 92],
-      [56, 32, 66],
-      [52, 31.5, 58],
-      [51.2, 23.5, 56.7], // fall 8 (A3 → A2 lower band)
+      [72, 34, 92], // a level leg above the A2 containment fall (v0.5)
+      [56, 34, 66],
+      [52, 34, 58],
+      [51.2, 23.5, 56.7], // fall 10.5 (A3 → A2 lower band)
       [46, 23, 46],
       [32, 22.5, 22],
       [12, 20.5, -20],
@@ -244,10 +245,10 @@ export const ASCENT: AscentLayout = {
       [5, 0.5, -305],
     ],
     falls: [
-      { at: 1, drop: 8 },
-      { at: 3, drop: 8 },
+      { at: 1, drop: 4.3 },
+      { at: 3, drop: 11.5 },
       { at: 6, drop: 9 },
-      { at: 10, drop: 8 },
+      { at: 10, drop: 10.5 },
       { at: 16, drop: 12 },
     ],
   },
@@ -268,14 +269,14 @@ export const ASCENT: AscentLayout = {
   closeQuarters: [
     { name: 'the shrine alley', stop: 'stairs', lane: r(-39.5, -92, -36.5, -78), axis: 'z', wallHeight: 5 },
     { name: 'the slot ravine', stop: 'gates', lane: r(39, 86, 43, 100), axis: 'z', wallHeight: 6 },
-    { name: 'the toll camp crate wall', stop: 'A1', lane: r(-14, -153, -11, -141), axis: 'z', wallHeight: 4.5 },
-    { name: 'the lantern court', stop: 'A2', lane: r(-34, 4, -31, 26), axis: 'z', wallHeight: 4.5 },
+    { name: 'the toll camp kick screens', stop: 'A1', lane: r(-10, -151, -7, -144), axis: 'z', wallHeight: 8 },
+    { name: 'the lantern court', stop: 'A2', lane: r(-32, 7, -30, 10), axis: 'x', wallHeight: 8 },
     { name: 'the great hall pillars', stop: 'A4', lane: r(-12, 250, -9, 266), axis: 'z', wallHeight: 6 },
   ],
   bells: [
-    { stop: 'A1', at: [0, -146] },
-    { stop: 'A2', at: [-20, 22] },
-    { stop: 'A3', at: [46, 138] },
+    { stop: 'A1', at: [0, -128.5] },
+    { stop: 'A2', at: [-11.5, 26.6] },
+    { stop: 'A3', at: [46.5, 144.5] },
   ],
 };
 

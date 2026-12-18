@@ -267,12 +267,12 @@ describe('seated senses and distractions (enemies v3 rules)', () => {
 });
 
 describe('assassination, flinch, stagger, death', () => {
-  it('an unaware archer is assassinated from behind while sneaking, and by a plunge from above', () => {
+  it('an unaware archer is assassinated from behind while sneaking, and by a plunge from above (attack when the prompt shows)', () => {
     const w = arena([archerSpawn(710, at(0, 0, 2), 0)], at(0, 0, 0)); // archer faces +z, player behind it
     w.run(0.5, () => w.input(['sneak']));
     const a = w.archers[0];
     expect(a.canBeAssassinatedBy(w.player)).toBe(true);
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     w.run(1, () => w.input(['sneak']));
     expect(a.alive()).toBe(false);
     expect(a.view().anim).toBe('assassinated');
@@ -282,7 +282,7 @@ describe('assassination, flinch, stagger, death', () => {
     v.run(0.5);
     const b = v.archers[0];
     expect(assassinationOpening(v.player, b)).toBe('above');
-    v.step(v.input([], ['interact']));
+    v.step(v.input([], ['attack']));
     v.run(1.5);
     expect(b.alive()).toBe(false);
   });
