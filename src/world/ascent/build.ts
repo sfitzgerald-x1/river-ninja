@@ -962,6 +962,32 @@ function dropCrowdedTrees(b: LevelBuilder): void {
   }
 }
 
+/**
+ * `TerrainData.arenaEdges` (renderer-only): the grid edges across an arena-exit escarpment — for every vertex on a
+ * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
+ * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
+ */
+export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
+  const out: number[] = [];
+  const N = t.cols * t.rows;
+  if (info.containD.length !== N) return out;
+  const vx = (i: number) => t.originX + (i % t.cols) * t.cellSize;
+  const vz = (i: number) => t.originZ + Math.floor(i / t.cols) * t.cellSize;
+  for (let i = 0; i < N; i++) {
+    if (info.containD[i] !== 0) continue;
+    const c = i % t.cols;
+    const si = info.shelfIndex(vx(i), vz(i));
+    for (const j of [c > 0 ? i - 1 : -1, c < t.cols - 1 ? i + 1 : -1, i - t.cols, i + t.cols]) {
+      if (j < 0 || j >= N) continue;
+      const sj = info.shelfIndex(vx(j), vz(j));
+      if (!info.arenaGroups.some((g) => si > g && sj <= g)) continue;
+      if (!(t.heights[i] > t.heights[j])) continue;
+      out.push(i, j);
+    }
+  }
+  return out;
+}
+
 /** In the reveal's river-bank clearing: the last 20 m of the road, within REVEAL_CLEARING.bank m (+ r) of the bank. */
 function inRevealClearing(b: LevelBuilder, x: number, z: number, r = 0): boolean {
   if (z < REVEAL_CLEARING.z0 - r) return false;
@@ -1384,6 +1410,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
   const level = b.build(bounds, backdrop);
+  level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)

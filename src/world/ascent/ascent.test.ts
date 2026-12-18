@@ -5,7 +5,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
 import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
-import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
+import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
@@ -192,6 +192,31 @@ describe('the ascent (buildAscent)', () => {
     const { problems, table } = ascentClosure(level);
     console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, ${r.reached} surfaces; the line's top ${r.line ? `${r.line.solid} ${r.line.top.toFixed(2)} over ${r.line.surface} by ${r.line.rise.toFixed(2)} at ${r.line.dist.toFixed(1)} m (slack ${r.line.slack.toFixed(2)})` : 'no landing'}; the far side ${r.slack ? `${r.slack.from} → ${r.slack.to}: ${r.slack.h.toFixed(2)} m across, ${r.slack.rise.toFixed(2)} m of rise` : '—'}`).join(' | ')}`);
     expect(problems).toEqual([]);
+  });
+
+  it('arenaEdges (renderer-only): every pair is a cardinal grid edge across an arena-exit escarpment, lip strictly above foot (seeds 1–3, 7, 42)', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const l = ascentOf(seed);
+      const t = l.terrain;
+      const e = t.arenaEdges ?? [];
+      const info = RELIEF_OF.get(l)!;
+      expect(e.length % 2).toBe(0);
+      expect(e.length, `seed ${seed}: some faces tagged`).toBeGreaterThan(0);
+      const by = new Map<number, number>();
+      for (let k = 0; k < e.length; k += 2) {
+        const [i, j] = [e[k], e[k + 1]];
+        const [ci, ri, cj, rj] = [i % t.cols, Math.floor(i / t.cols), j % t.cols, Math.floor(j / t.cols)];
+        expect(Math.abs(ci - cj) + Math.abs(ri - rj), `seed ${seed}: pair ${i}, ${j} is a cardinal edge`).toBe(1);
+        expect(t.heights[i] > t.heights[j], `seed ${seed}: lip ${i} above foot ${j}`).toBe(true);
+        const at = (v: number) => [t.originX + (v % t.cols) * t.cellSize, t.originZ + Math.floor(v / t.cols) * t.cellSize] as const;
+        const si = info.shelfIndex(...at(i));
+        const sj = info.shelfIndex(...at(j));
+        const g = info.arenaGroups.find((gg) => si > gg && sj <= gg);
+        expect(g, `seed ${seed}: pair ${i}, ${j} crosses an arena's step`).not.toBeUndefined();
+        by.set(g!, (by.get(g!) ?? 0) + 1);
+      }
+      console.log(`arenaEdges (seed ${seed}): ${e.length / 2} pairs — ${[...by].map(([g, n], k) => `A${k + 1} (shelf group ${g}) ${n}`).join(', ')}`);
+    }
   });
 
   it('each seal is a tall gate: when it opens (bossDefeated) only the leaves (Fort.seal) go — posts and lintel stay, the opening ≥ 2 m wide with ≥ 2.2 m of headroom, and the route walks through it (the real player: ascentDrive)', T, () => {
