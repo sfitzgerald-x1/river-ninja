@@ -8,6 +8,7 @@ import { InkCharacterRenderer } from '../../render/characters';
 import { contactWall, paper, shadows } from './paper';
 import { ascent, titles, studyHeight } from './ascent';
 import { momentum } from './momentum';
+import { strokes } from './strokes';
 import './style.css';
 
 const stage = createStage(),
@@ -42,7 +43,7 @@ const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
   'G climb · J wall kick + dive · B archer · P phantom',
-  'H heavy · I ink entry · K camp · L momentum',
+  'H heavy · I ink entry · K camp · L momentum · M strokes',
   '4–7 bosses · 8 bandit · 9 abilities · T turntable · U slow charge',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
@@ -134,9 +135,9 @@ function showcase(n: number, rotating = false) {
   zoom = 1;
   pitch = 0.114;
 }
-function momentumStudy() {
+function momentumStudy(mode: 'momentum' | 'strokes' = 'momentum') {
   change(0);
-  study = 'momentum';
+  study = mode;
   focus = 0;
   orbit = -1.09;
   flip = 0;
@@ -194,6 +195,9 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyT':
       showcase(role, study !== 'ascent' || !turn);
+      break;
+    case 'KeyM':
+      momentumStudy('strokes');
       break;
     case 'KeyL':
       momentumStudy();
@@ -483,6 +487,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     if (spin) v.pos.z += v.aim.z * 0.63 * (1 - (1 - Math.min(1, v.animTime / 0.1)) ** 2);
   }
   if (study === 'momentum') momentum(v, t);
+  if (study === 'strokes') strokes(v, t);
   return v;
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
@@ -521,7 +526,7 @@ function frame(now: number) {
     s.visible = !contact && (v.presence ?? 1) === 1 && (study !== 'kick' || v.pos.y < 0.4);
     s.position.set(v.pos.x, 0, v.pos.z);
   }
-  if (study === 'momentum') cast.sync(views, dt / 2, time / 2);
+  if (study === 'momentum' || study === 'strokes') cast.sync(views, dt / 2, time / 2);
   else cast.sync(views, dt, time);
   const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0.25 : v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
@@ -536,7 +541,7 @@ function frame(now: number) {
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
         pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
         vel: f,
-        spin: archer ? 0 : time * 23,
+        spin: archer || v.boss === 'banditKing' ? 0 : time * 23,
         stuck: v.animProgress === 1,
       };
     });
@@ -552,6 +557,7 @@ function frame(now: number) {
     selected?.pos.z ?? 0,
   );
   if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
+  if (study === 'strokes') target.y = 1.23 + views[0].pos.y * 0.65;
   const exhibit = study === 'ascent';
   if (exhibit) target.y = 0.49 * studyHeight[role] + views[0].pos.y;
   camera.fov = 33;
@@ -670,7 +676,8 @@ function frame(now: number) {
 function openStudy() {
   const query = new URLSearchParams(location.search);
   const key = query.get('study');
-  if (key?.toUpperCase() === 'L') momentumStudy();
+  if (key?.toUpperCase() === 'M') momentumStudy('strokes');
+  else if (key?.toUpperCase() === 'L') momentumStudy();
   else if (key?.toUpperCase() === 'U') holdStudy();
   else if (key && /^[4-9]$/.test(key)) showcase(Number(key) - 4, query.has('turn'));
   else return;
@@ -678,7 +685,7 @@ function openStudy() {
   if (!query.has('tick') || !Number.isInteger(tick) || tick < 0 || tick > 900) return;
   for (let i = 0; i <= tick; i++) {
     time = i / 60;
-    const rate = study === 'momentum' ? 0.5 : 1;
+    const rate = study === 'momentum' || study === 'strokes' ? 0.5 : 1;
     cast.sync([view(kinds[focus], focus)], rate / 60, time * rate);
   }
   pause();
