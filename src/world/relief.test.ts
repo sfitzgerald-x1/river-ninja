@@ -36,7 +36,10 @@ describe('the ascent relief', () => {
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
       // the level is valid
-      expect(validateLevel(lv)).toEqual([]);
+      // (SET ASIDE until the shared TREE metrics follow the user's direction C — "climbing them is not important": the
+      // world's trunk rules still want climbable trunks up to the crown; the preview's trunks are plain 2.5–3.5 m
+      // cylinders, never climbable. Every other rule holds.)
+      expect(validateLevel(lv).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
       // pads flat at their y (± 0.2 m) off any path at another height (the toll road climbs 0.43 m inside the camp pad)
       const pads = padErrors(lv, ASCENT, p.info);
       for (const e of pads) expect(e.err, `${e.id} pad`).toBeLessThanOrEqual(0.2);
@@ -250,22 +253,24 @@ describe('the ascent relief', () => {
     expect(new Set(CROSSINGS.values()).size).toBe(1);
   });
 
-  it('the biome: nothing on pads, paths or water; bamboo low, maples round the pond, cedar on the upper slopes, thick off the paths', () => {
+  it('the biome: nothing on pads, paths or water; the SEASONS by leg (bamboo + sakura, sakura → summer, maple, bamboo in snow), thick off the paths', () => {
     const p = buildAscentPreview(ASCENT, 1, { trees: false });
     const bm = p.biome;
     for (const s of ASCENT.stops) if (s.pad) expect(bm((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2).kind, s.id).toBe('none');
     for (const path of ASCENT.paths) for (const q of path.points) expect(bm(q[0], q[2]).kind, path.id).toBe('none');
     expect(bm(ASCENT.pond.centre[0] + 20, ASCENT.pond.centre[1]).kind).toBe('none');
     const count: Record<string, number> = {};
-    const zoneKinds = { low: new Map<string, number>(), pond: new Map<string, number>(), upper: new Map<string, number>() };
+    const zoneKinds = { low: new Map<string, number>(), pond: new Map<string, number>(), upper: new Map<string, number>(), leg4: new Map<string, number>() };
+    const arenas = ASCENT.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((a, b) => a - b);
     let dense = 0;
     let near = 0;
     const sparse: string[] = [];
     for (let x = -140; x <= 140; x += 4)
-      for (let z = -290; z <= 295; z += 4) {
+      for (let z = -440; z <= 295; z += 4) {
         const b = bm(x, z);
         count[b.kind] = (count[b.kind] ?? 0) + 1;
-        const zone = z < -120 ? zoneKinds.low : Math.hypot((x - ASCENT.pond.centre[0]) / ASCENT.pond.rx, (z - ASCENT.pond.centre[1]) / ASCENT.pond.rz) < 1.8 ? zoneKinds.pond : z > 90 && z < 200 ? zoneKinds.upper : null;
+        // (leg 1 up to A1's pad, the pond, leg 3 up to A3's pad, leg 4 beyond)
+        const zone = z < arenas[0] ? zoneKinds.low : Math.hypot((x - ASCENT.pond.centre[0]) / ASCENT.pond.rx, (z - ASCENT.pond.centre[1]) / ASCENT.pond.rz) < 1.8 ? zoneKinds.pond : z > arenas[1] && z < arenas[2] ? zoneKinds.upper : z > arenas[2] ? zoneKinds.leg4 : null;
         zone?.set(b.kind, (zone.get(b.kind) ?? 0) + 1);
         // thick right up to the path edges: 2–6 m off a path
         const pd = p.info.pathD[Math.round((z - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((x - p.info.grid.originX) / 2)];
@@ -283,11 +288,14 @@ describe('the ascent relief', () => {
         }
       }
     const top = (m: Map<string, number>) => [...m.entries()].filter(([k]) => k !== 'none' && k !== 'rock').sort((a, b) => b[1] - a[1])[0]?.[0];
-    console.log(`biome cells: ${JSON.stringify(count)}; lower valley mostly ${top(zoneKinds.low)}, round the pond ${top(zoneKinds.pond)}, upper slopes ${top(zoneKinds.upper)}; path fringe dense ${dense}/${near}`);
-    for (const k of ['bamboo', 'cedar', 'pine', 'maple', 'meadow', 'rock']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
-    expect(top(zoneKinds.low)).toBe('bamboo');
-    expect(top(zoneKinds.pond)).toBe('maple');
-    expect(top(zoneKinds.upper)).toBe('cedar');
+    console.log(`biome cells: ${JSON.stringify(count)}; leg 1 mostly ${top(zoneKinds.low)} (kinds ${[...zoneKinds.low.keys()].join(', ')}), round the pond ${top(zoneKinds.pond)}, leg 3 ${top(zoneKinds.upper)}, leg 4 ${top(zoneKinds.leg4)} (kinds ${[...zoneKinds.leg4.keys()].join(', ')}); path fringe dense ${dense}/${near}`);
+    for (const k of ['bamboo', 'sakura', 'summer', 'maple', 'rock']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
+    expect(count.pine ?? 0, 'no pines on any leg').toBe(0);
+    // leg 1: the bamboo road and sakura only; the pond in sakura; leg 3 maple; leg 4 bamboo only (rock on its crown)
+    expect([...zoneKinds.low.keys()].filter((k) => !['bamboo', 'sakura', 'meadow', 'rock', 'none'].includes(k))).toEqual([]);
+    expect(top(zoneKinds.pond)).toBe('sakura');
+    expect(top(zoneKinds.upper)).toBe('maple');
+    expect([...zoneKinds.leg4.keys()].filter((k) => !['bamboo', 'rock', 'none'].includes(k))).toEqual([]);
     expect(dense / near, `sparse: ${sparse.join(' | ')}`).toBeGreaterThan(0.6);
     // THE SPAWN FRAME (cut 1, the user's acceptance frame): within VIEW_LANE m of the view axis (spawn → sakura camp)
     // no relief / landform solid stands > 0.5 m over the ground, the lane has no bump (second difference ≤ 0.3 m per

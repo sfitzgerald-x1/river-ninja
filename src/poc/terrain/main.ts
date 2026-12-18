@@ -83,7 +83,7 @@ function ascentMarkers(level: Level): THREE.Group {
 }
 
 type Rgb = [number, number, number];
-const BIOME_RGB: Record<BiomeKind, Rgb> = { bamboo: [0.55, 0.8, 0.3], cedar: [0.1, 0.38, 0.2], pine: [0.25, 0.5, 0.45], maple: [0.92, 0.42, 0.15], meadow: [0.85, 0.85, 0.5], rock: [0.45, 0.42, 0.4], none: [1, 1, 1] };
+const BIOME_RGB: Record<BiomeKind, Rgb> = { sakura: [0.98, 0.65, 0.78], summer: [0.2, 0.62, 0.25], bamboo: [0.55, 0.8, 0.3], cedar: [0.1, 0.38, 0.2], pine: [0.25, 0.5, 0.45], maple: [0.92, 0.42, 0.15], meadow: [0.85, 0.85, 0.5], rock: [0.45, 0.42, 0.4], none: [1, 1, 1] };
 const FLOOD_RGB: Rgb[] = [[0.95, 0.55, 0.1], [0.2, 0.55, 0.95], [0.75, 0.25, 0.85]];
 /** The overlay colour at vertex i / (x, z) for a mode, or null (not drawn). */
 function overlayColour(mode: number, level: Level, preview: AscentPreview | null, hf: Heightfield, sd: Float32Array, floods: Uint8Array[]) {
