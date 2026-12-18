@@ -35,6 +35,7 @@ const runs = Number(opt('--runs', '1'));
 const extra = opt('--query', '');
 const foliage = opt('--foliage', '');
 const trace = flag('--trace');
+const heap = flag('--heap'); // V8 sampling heap profile over the run: who allocates (GC churn), incl. collected objects
 const unlimited = flag('--unlimited');
 const base = process.env.PERF_BASE || 'http://127.0.0.1:5189/';
 mkdirSync(out, { recursive: true });
@@ -61,6 +62,12 @@ for (let run = 1; run <= runs; run++) {
       path: join(out, `trace-${level}.json`),
       categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.frame', 'v8', 'v8.execute', 'disabled-by-default-v8.cpu_profiler', 'disabled-by-default-v8.gc', 'blink.user_timing', 'gpu'],
     });
+  let cdp = null;
+  if (heap) {
+    cdp = await page.context().newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+  }
+  let heapOn = false;
   const navStart = Date.now();
   await page.goto(url, { waitUntil: 'load' });
   // screenshot the overlay part-way through
@@ -78,6 +85,10 @@ for (let run = 1; run <= runs; run++) {
       console.log(`  … ${((Date.now() - t0) / 1000).toFixed(0)} s: ${st.frames ?? 0} frames, ${st.spawn ? 'playing' : 'loading'} ${st.where ?? ''}`);
     }
     if (st.done) break;
+    if (cdp && !heapOn && st.spawn) {
+      heapOn = true;
+      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 16384, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    }
     if (!shot && st.spawn && Date.now() - t0 > 4000) {
       const est = await page.evaluate(() => window.__perf.probe.count);
       if (est > 60 * shotAt) {
@@ -91,6 +102,23 @@ for (let run = 1; run <= runs; run++) {
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
   const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
+  let heapTop = null;
+  if (cdp && heapOn) {
+    const { profile } = await cdp.send('HeapProfiler.stopSampling');
+    const by = new Map();
+    let total = 0;
+    const walk = (n) => {
+      total += n.selfSize;
+      if (n.selfSize) {
+        const f = n.callFrame;
+        const k = `${f.functionName || '(anon)'} ${f.url.replace(/^https?:\/\/[^/]+\//, '').replace(/\?.*$/, '')}:${f.lineNumber + 1}`;
+        by.set(k, (by.get(k) ?? 0) + n.selfSize);
+      }
+      for (const c of n.children) walk(c);
+    };
+    walk(profile.head);
+    heapTop = { total, top: [...by].sort((a, b) => b[1] - a[1]).slice(0, 25) };
+  }
   closing = true;
   await browser.close();
   if (res.error) {
@@ -107,7 +135,7 @@ for (let run = 1; run <= runs; run++) {
   console.log(`load: module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   const lv = res.level ?? {};
   console.log(`notes: ${res.notes.slice(0, 8).join(' | ')}`);
-  if (res.warm) console.log(`warm-up: ${fmt(res.warm.ms, 0)} ms, +${res.warm.programs} programs, ${res.warm.objects} objects`);
+  if (res.warm) console.log(`warm-up: ${fmt(res.warm.ms, 0)} ms, +${res.warm.programs} programs (${res.warm.drawPrograms} in draws), ${res.warm.objects} objects, ${res.warm.batches} empty batches filled, ${res.warm.extras} extra scenes`);
   if (lv.stress) console.log(`synthetic foliage: +${lv.stress.added} (${Object.entries(lv.stress.byKind).map(([k, v]) => `${k} ${v}`).join(', ')})`);
   console.log(`level: ${lv.decor} decor (${Object.entries(lv.byKind ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}), ${lv.solids} solids, ${lv.zones} zones, ${lv.actors} actors`);
   console.log(`frame  mean ${fmt(f.mean)}  p95 ${fmt(f.p95)}  p99 ${fmt(f.p99)}  max ${fmt(f.max)} ms   >33 ms: ${f.over33}  >50 ms: ${f.over50}   fps ${fmt(f.fps)}`);
@@ -124,6 +152,12 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (heapTop) {
+    const secs = r.durationS;
+    console.log(`allocation (sampled, incl. collected): ${fmt(heapTop.total / 1048576 / secs, 1)} MB/s; top allocators (MB/s):`);
+    for (const [k, v] of heapTop.top) console.log(`  ${fmt(v / 1048576 / secs, 2).padStart(6)}  ${k}`);
+    writeFileSync(join(out, `heap-${tag}.json`), JSON.stringify(heapTop, null, 1));
+  }
   if (errors.length) console.log('page errors:\n  ' + errors.slice(0, 10).join('\n  '));
   if (trace) {
     const { analyzeTrace } = await import('./trace.mjs');

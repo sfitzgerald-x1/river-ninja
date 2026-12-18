@@ -1,12 +1,13 @@
 // Performance regression guard (CI-safe: no GPU, no browser). Every level the game ships (the valley; the ascent once
 // src/world/ascent exists on this branch) is checked for:
 //   1. decor / actor counts (what the renderer must instance, what the sim must step)           — always enforced
-//   2. draw calls along the route: the ink world renderer's real scene graph, culled from a chase
-//      camera every 15 m of the route (main pass; characters / VFX / post / shadow excluded)        — always enforced
+//   2. draw calls along the route: the ink world renderer's real scene graph WITH THE SHIPPED FOREST
+//      (public/nature/forest.glb served from disk; the test fails if it does not load — never the fallback), culled
+//      from a chase camera every 15 m of the route (main pass; characters / VFX / post / shadow excluded) — always
 //   3. allocation per fixed sim step (the real player + every enemy class + bosses, the player
 //      railed along the route): V8's sampling heap profiler counts what minor GCs collect too     — always enforced
-//   4. wall time per sim step (p50 / p99 / max)                                                    — printed; enforced
-//      only under RN_BENCH=1 (a loaded machine must not fail a merge on timing):
+//   4. wall time per sim step (p50 / p99 / max) — a separate route pass, run (and enforced) only under RN_BENCH=1
+//      (a loaded machine must not fail a merge on timing; it also saves ≈ 4 s of CI):
 //        RN_BENCH=1 npx vitest run src/perf/budget.test.ts --no-file-parallelism
 // The real-GPU frame-time check is src/perf/bench.mjs (run before each big visual landing).
 import * as T from 'three';
@@ -15,7 +16,7 @@ import type { Level } from '../core/contract';
 import { prepareNav } from '../mechanics/enemies';
 import { InkWorldRenderer } from '../render/world';
 import { buildRiverValley, MAIN_ROUTE } from '../world';
-import { gameSim, stubCanvas } from './headless';
+import { gameSim, serveShippedAssets, stubCanvas } from './headless';
 import { Rail, type RailPoint } from './route';
 import { percentile } from './stats';
 
@@ -83,13 +84,25 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     expect(actors).toBeLessThanOrEqual(BUDGET.actors);
   }, 60_000);
 
-  it('world draw calls along the route', () => {
+  it('world draw calls along the route (shipped forest)', async () => {
     stubCanvas();
     const level = levelOf(c);
     const scene = new T.Scene();
     const fake = { shadowMap: { enabled: false, type: 0 }, capabilities: { getMaxAnisotropy: () => 1 }, getContext: () => null } as unknown as T.WebGLRenderer;
     const world = new InkWorldRenderer();
-    world.init(level, scene, fake);
+    const unserve = await serveShippedAssets(decodeURIComponent(new URL('../../public/', import.meta.url).pathname));
+    let trees = 0;
+    try {
+      world.init(level, scene, fake);
+      // the forest kit streams in: wait for the shipped one (InkWorldRenderer.ready once it lands; the field until then)
+      const w = world as unknown as { ready?: Promise<void>; forest?: { meshes: T.Object3D[] }; grove?: { trees: unknown[] } };
+      await w.ready;
+      for (let t = 0; !w.forest && (w.grove?.trees.length ?? 0) > 0 && t < 400; t++) await new Promise((r) => setTimeout(r, 50));
+      trees = w.grove?.trees.length ?? 0;
+      if (trees) expect(w.forest?.meshes.length ?? 0, 'the shipped forest (public/nature/forest.glb) did not load: this guard must not measure the fallback').toBeGreaterThan(0);
+    } finally {
+      unserve();
+    }
     const cam = new T.PerspectiveCamera(60, 16 / 9, 0.1, 4000);
     const rail = new Rail(c.route);
     const frustum = new T.Frustum();
@@ -121,12 +134,12 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     }
     world.dispose?.();
     const mean = draws.reduce((a, b) => a + b, 0) / draws.length;
-    console.log(`[perf] ${c.name}: world draws along the route mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views)`);
+    console.log(`[perf] ${c.name}: world draws along the route (shipped forest, ${trees} trees) mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views)`);
     expect(worst.n).toBeLessThanOrEqual(BUDGET.drawsMax);
     expect(mean).toBeLessThanOrEqual(BUDGET.drawsMean);
   }, 120_000);
 
-  it('sim step: wall time along the route (enforced under RN_BENCH)', () => {
+  it.runIf(BENCH)('sim step: wall time along the route (RN_BENCH=1)', () => {
     const g = gameSim(levelOf(c), c.route, 12);
     prepareNav(g.sim.physics); // the game builds nav at load
     for (let i = 0; i < 60; i++) g.step(); // JIT warm-up
@@ -140,11 +153,9 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     const mean = times.reduce((a, b) => a + b, 0) / times.length;
     const p99 = percentile(sorted, 0.99);
     const max = sorted[sorted.length - 1];
-    console.log(`[perf] ${c.name}: ${times.length} sim steps, ${g.sim.actors.length} actors — step mean ${mean.toFixed(2)} ms, p50 ${percentile(sorted, 0.5).toFixed(2)}, p99 ${p99.toFixed(2)}, max ${max.toFixed(1)} ms${BENCH ? '' : ' (not enforced: RN_BENCH=1 enforces)'}`);
-    if (BENCH) {
-      expect(p99).toBeLessThanOrEqual(BUDGET.stepP99);
-      expect(max).toBeLessThanOrEqual(BUDGET.stepMax);
-    }
+    console.log(`[perf] ${c.name}: ${times.length} sim steps, ${g.sim.actors.length} actors — step mean ${mean.toFixed(2)} ms, p50 ${percentile(sorted, 0.5).toFixed(2)}, p99 ${p99.toFixed(2)}, max ${max.toFixed(1)} ms`);
+    expect(p99).toBeLessThanOrEqual(BUDGET.stepP99);
+    expect(max).toBeLessThanOrEqual(BUDGET.stepMax);
   }, 180_000);
 
   it('sim step: allocation along the route', async () => {

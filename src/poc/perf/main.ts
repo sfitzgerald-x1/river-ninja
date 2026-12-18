@@ -13,7 +13,7 @@ import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
-import { frames, warmUp } from '../../perf/warmup';
+import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -48,9 +48,13 @@ if (warm) {
       probe.note(`forest wait ${(performance.now() - tw).toFixed(0)} ms (forest ${w?.forest ? 'in' : 'missing'}, ${w?.grove?.trees?.length ?? 0} trees)`);
       const { renderer, scene: sc, three, post } = cap;
       if (!renderer || !sc || !three) return;
-      perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)));
+      // off-scene paths: each pond's mirror scene into its own target (the game needs InkWorldRenderer to expose these;
+      // proposed as warmExtras(); the private fields are read here)
+      const ponds = (cap.world as unknown as { ponds?: { scene: WarmExtra['scene']; target: WarmExtra['target'] }[] } | null)?.ponds ?? [];
+      const extra: WarmExtra[] = ponds.map((p) => ({ scene: p.scene, target: p.target }));
+      perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)), extra);
       await frames(3); // spawn after the GPU has drained the warm-up draw (everything unculled: ~40 ms of GPU work)
-      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw pass, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects`);
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors`);
     });
   };
 }
@@ -63,7 +67,7 @@ const perf = {
   load: {} as Record<string, number>,
   csv: () => '',
   gpu: '',
-  warm: null as null | { ms: number; programs: number; drawPrograms: number; objects: number },
+  warm: null as null | WarmStats,
   level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;

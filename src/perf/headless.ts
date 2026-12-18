@@ -91,5 +91,66 @@ export function stubCanvas(): void {
     c.addEventListener = () => undefined;
     return c;
   };
-  G.document = { createElement: (n: string) => (n === 'canvas' ? make() : { style: {} }) };
+  // an <img> that "decodes" to 1×1 without reading anything: textures exist (so their owners can dispose them) but
+  // carry no pixels; nothing is uploaded headless
+  const img = () => {
+    const on: Record<string, ((e: unknown) => void)[]> = {};
+    const el: Record<string, unknown> = {
+      style: {},
+      width: 1,
+      height: 1,
+      naturalWidth: 1,
+      naturalHeight: 1,
+      addEventListener: (t: string, f: (e: unknown) => void) => (on[t] ??= []).push(f),
+      removeEventListener: (t: string, f: (e: unknown) => void) => (on[t] = (on[t] ?? []).filter((g) => g !== f)),
+    };
+    Object.defineProperty(el, 'src', { set: () => setTimeout(() => (on.load ?? []).forEach((f) => f({ type: 'load' })), 0) });
+    return el;
+  };
+  G.document = {
+    createElement: (n: string) => (n === 'canvas' ? make() : n === 'img' ? img() : { style: {} }),
+    createElementNS: (_ns: string, n: string) => (n === 'canvas' ? make() : n === 'img' ? img() : { style: {} }),
+  };
+  G.self ??= globalThis;
+}
+
+/**
+ * Serve the shipped `public/` assets to three's loaders in node: relative URLs resolve against a local origin and
+ * `fetch` reads the file from disk (`root` = the repo's public/ directory). Images are not decoded (no DOM): textures
+ * stay empty, geometry / materials / instancing are the shipped ones. Returns the undo.
+ */
+export async function serveShippedAssets(root: string): Promise<() => void> {
+  const fs = (await import(/* @vite-ignore */ 'node:fs/promises' as string)) as { readFile(p: string): Promise<Uint8Array> };
+  const G = globalThis as Record<string, unknown>;
+  const OrigRequest = G.Request as typeof Request;
+  const origFetch = G.fetch as typeof fetch;
+  const ORIGIN = 'http://shipped.assets/';
+  const hadProgress = 'ProgressEvent' in G;
+  // three's FileLoader reports download progress with ProgressEvent (a DOM class node lacks)
+  if (!hadProgress)
+    G.ProgressEvent = class {
+      constructor(
+        readonly type: string,
+        init: { lengthComputable?: boolean; loaded?: number; total?: number } = {},
+      ) {
+        Object.assign(this, init);
+      }
+    };
+  G.Request = class extends OrigRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === 'string' ? new URL(input, ORIGIN).href : input, init);
+    }
+  };
+  G.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, ORIGIN);
+    if (url.origin + '/' !== ORIGIN && url.protocol !== 'file:') return origFetch(input, init);
+    const path = url.protocol === 'file:' ? decodeURIComponent(url.pathname).replace(/^.*\/nature\//, 'nature/') : decodeURIComponent(url.pathname).replace(/^\//, '');
+    const body = await fs.readFile(`${root.replace(/\/$/, '')}/${path}`);
+    return new Response(body as unknown as BodyInit, { status: 200 });
+  };
+  return () => {
+    G.Request = OrigRequest;
+    G.fetch = origFetch;
+    if (!hadProgress) delete G.ProgressEvent;
+  };
 }
