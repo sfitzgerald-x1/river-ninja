@@ -188,7 +188,20 @@ export class PhysicsWorld {
           if (solidOverlaps(s, b)) out.push(s);
         }
       }
-    if (out.length > 1) out.sort((p, q) => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0));
+    // insertion sort by insertion order: allocation-free (Array#sort allocates its sort state on every call), and the
+    // candidate lists are short; long lists keep the library sort
+    if (out.length > 24) out.sort((p, q) => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0));
+    else
+      for (let i = 1; i < out.length; i++) {
+        const v = out[i];
+        const k = this.order.get(v) ?? 0;
+        let j = i - 1;
+        while (j >= 0 && (this.order.get(out[j]) ?? 0) > k) {
+          out[j + 1] = out[j];
+          j--;
+        }
+        out[j + 1] = v;
+      }
     for (const s of this.dynamic) if (solidOverlaps(s, b)) out.push(s); // dynamic solids follow, in list order
     return out;
   }
@@ -211,11 +224,18 @@ export class PhysicsWorld {
     return this.terrain.height(x, z);
   }
 
+  private groundProbe: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+
   /** Highest walkable surface at x/z at or below `fromY` (terrain or box top). */
   groundHeight(x: number, z: number, fromY = Infinity): { y: number; solid: Solid | null } {
     let best = this.terrain.height(x, z);
     let solid: Solid | null = null;
-    const probe: Box3 = { min: { x: x - 0.01, y: -1e6, z: z - 0.01 }, max: { x: x + 0.01, y: fromY, z: z + 0.01 } };
+    const probe = this.groundProbe; // reused: querySolids reads it synchronously and keeps no reference
+    probe.min.x = x - 0.01;
+    probe.min.z = z - 0.01;
+    probe.max.x = x + 0.01;
+    probe.max.y = fromY;
+    probe.max.z = z + 0.01;
     for (const s of this.querySolids(probe)) {
       if (s.box.max.y <= fromY + EPS && s.box.max.y > best) {
         best = s.box.max.y;
@@ -286,13 +306,25 @@ export class PhysicsWorld {
           out.push(i);
         }
       }
-    if (out.length > 1) out.sort((p, q) => p - q);
+    for (let i = 1; i < out.length; i++) {
+      // insertion sort (allocation-free; candidate lists are short and nearly sorted)
+      const v = out[i];
+      let j = i - 1;
+      while (j >= 0 && out[j] > v) {
+        out[j + 1] = out[j];
+        j--;
+      }
+      out[j + 1] = v;
+    }
     return out;
   }
 
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
   waterAt(x: number, z: number): { surfaceY: number; depth: number; river: River } | null {
     for (const r of this.level.rivers) {
+      // broad phase: outside the river's bounds padded by its widest half-width no segment can be within reach
+      const bb = riverBounds(r);
+      if (x < bb.minX || x > bb.maxX || z < bb.minZ || z > bb.maxZ) continue;
       const s = riverSample(r, x, z);
       if (s && s.dist <= s.halfWidth) {
         const depth = s.surfaceY - this.terrain.height(x, z);
@@ -649,8 +681,32 @@ export class PhysicsWorld {
 }
 
 /** Nearest point on a river centreline: distance, interpolated half-width and surface height. */
+const riverBoxes = new WeakMap<River, { minX: number; maxX: number; minZ: number; maxZ: number; n: number }>();
+/** XZ bounds of a river's centre line padded by its widest half-width (recomputed if its point count changes). */
+function riverBounds(r: River): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  let b = riverBoxes.get(r);
+  if (!b || b.n !== r.points.length) {
+    let hw = 0;
+    for (const w of r.widths) hw = Math.max(hw, w / 2);
+    b = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, n: r.points.length };
+    for (const p of r.points) {
+      b.minX = Math.min(b.minX, p.x - hw - 1e-3);
+      b.maxX = Math.max(b.maxX, p.x + hw + 1e-3);
+      b.minZ = Math.min(b.minZ, p.y - hw - 1e-3);
+      b.maxZ = Math.max(b.maxZ, p.y + hw + 1e-3);
+    }
+    riverBoxes.set(r, b);
+  }
+  return b;
+}
+
 export function riverSample(r: River, x: number, z: number): { dist: number; halfWidth: number; surfaceY: number; along: number } | null {
-  let best: { dist: number; halfWidth: number; surfaceY: number; along: number } | null = null;
+  // nearest segment tracked in scalars: one result object per call (was one per closer segment found)
+  let found = false;
+  let bDist = 0;
+  let bHalf = 0;
+  let bSurf = 0;
+  let bAlong = 0;
   let acc = 0;
   for (let i = 0; i < r.points.length - 1; i++) {
     const a = r.points[i];
@@ -662,14 +718,14 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
     const px = a.x + ex * t;
     const pz = a.y + ez * t;
     const dist = Math.hypot(x - px, z - pz);
-    if (!best || dist < best.dist)
-      best = {
-        dist,
-        halfWidth: (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2,
-        surfaceY: r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t,
-        along: acc + Math.sqrt(l2) * t,
-      };
+    if (!found || dist < bDist) {
+      found = true;
+      bDist = dist;
+      bHalf = (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2;
+      bSurf = r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t;
+      bAlong = acc + Math.sqrt(l2) * t;
+    }
     acc += Math.sqrt(l2);
   }
-  return best;
+  return found ? { dist: bDist, halfWidth: bHalf, surfaceY: bSurf, along: bAlong } : null;
 }
