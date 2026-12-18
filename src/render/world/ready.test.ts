@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import { makeTestLevel } from '../../core/testLevel';
+import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { InkWorldRenderer } from './index';
 import * as nature from './nature';
@@ -16,6 +17,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('publishes static world-space cover on init and drops it on level change',()=>{
+  const level=makeTestLevel(), scene=new T.Scene(), gl={shadowMap:{}} as T.WebGLRenderer;
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
+  level.zones=[];level.forts=[];level.rivers=[];level.paths=[];
+  level.solids=[
+    {id:1,material:'roof',tag:'gatehouse-roof',box:box3(-2,6,-14,2,7,-5)},
+    {id:2,material:'roof',tag:'village-roof',box:box3(6,4,1,14,4.38,8)},
+    {id:3,material:'wood',tag:'porch',box:box3(6,0,7.2,14,.25,9)},
+  ];
+  level.decor=[{id:4,kind:'house',tag:'bandit-tent',scale:1,yaw:Math.PI/4,seed:1,pos:{x:-10,y:0,z:7}}];
+  world.init(level,scene,gl);
+  const boxes=world.weatherCover();
+  expect(world.weatherCover()).toBe(boxes);
+  const covered=(x:number,y:number,z:number)=>boxes.some(({min,max})=>
+    x>=min.x&&x<=max.x&&z>=min.z&&z<=max.z&&min.y>=y);
+  expect(covered(0,2,-13)).toBe(true);
+  expect(covered(10,2,7.8)).toBe(true);
+  expect(covered(10,2,8.8)).toBe(false);
+  expect(covered(-10,1.75,7)).toBe(true);
+  expect(covered(-10,2.75,7)).toBe(false);
+  level.solids=[];level.decor=[];
+  world.init(level,scene,gl);
+  expect(world.weatherCover()).toEqual([]);
+  expect(boxes.length).toBeGreaterThan(0);
 });
 
 it('releases the original ink-pressure owner even when only stems use its clones',()=>{
