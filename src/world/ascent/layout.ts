@@ -196,8 +196,8 @@ export const ASCENT: AscentLayout = {
         [41, 36, 86],
       ],
     },
-    { id: 'ravine', name: 'the slot ravine', width: 3, points: [[41, 36, 86], [41, 40, 100]] },
-    { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, torii: 0, points: [[41, 40, 100], [41, 46, 117]] },
+    { id: 'ravine', name: 'the slot ravine', width: 3, points: [[41, 36, 86], [41, 36, 95.5]] },
+    { id: 'shrine-stairs', name: 'the shrine stairs (out of the cut)', width: 3, stairs: true, torii: 0, points: [[41, 36, 95.5], [41, 46, 117]] },
     { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: [[41, 46, 117], [46, 46, 133], [46, 46, 149]] },
     {
       id: 'great-stair',

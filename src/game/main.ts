@@ -70,8 +70,8 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer);
-sim.events.on('gate', ({ fortId, closed }) => world.setGateClosed?.(fortId, closed));
+world.init(level, stage.scene, stage.renderer, sim.events);
+sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 const vfx = components.createVfx();
@@ -193,10 +193,10 @@ const loop = new Loop({
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
-    if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
-    if (!runEnded) touch.update(hv);
-    if (pv) hv.player = pv;
+    if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
+    if (!runEnded) touch.update(hv, views);
+    if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (hv.run.shareUrl) {
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;

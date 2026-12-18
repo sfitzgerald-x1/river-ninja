@@ -1,5 +1,3 @@
-// POC: World Construction — picks the level: `?level=ascent` loads the ascent (ascent.ts), anything else the river
-// valley (valley.ts).
-const level = new URLSearchParams(location.search).get('level');
-if (level === 'ascent') void import('./ascent');
-else void import('./valley');
+// POC: World Construction — the river valley, or THE ASCENT with `?level=ascent` (both in valley.ts; `&map=1` opens
+// the ascent's route map, key M toggles it).
+void import('./valley');

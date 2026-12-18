@@ -199,7 +199,8 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
  *  - 'behind' additionally requires the attacker to be SNEAKING, read from its published stealth state
  *    (`stealthOf(attacker).sneaking`, i.e. the motor state at the end of the previous step — not raw input).
  *    Pressing sneak and attack on the same step therefore swipes; the player must already be in the sneak state.
- *    An airborne attacker is never sneaking, so in the air only 'above' qualifies.
+ *    An airborne attacker is never sneaking, so in the air only 'above' qualifies. A PHASED attacker (the Phase
+ *    ability's invisibility, `stealthOf(attacker).phased`) needs no sneak for 'behind'.
  * Target awareness is NOT checked here (see canBeAssassinatedBy below).
  *
  * Enemies implement the contract method as:
@@ -208,7 +209,8 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
  */
 export function assassinationOpening(attacker: Actor, target: Actor): AssassinationKind | null {
   const kind = assassinationGeometry(attacker, target);
-  if (kind === 'behind' && !stealthOf(attacker).sneaking) return null;
+  // a PHASED attacker is silent and unseen whatever its gait: the sneak requirement is waived (grounded only)
+  if (kind === 'behind' && !stealthOf(attacker).sneaking && !stealthOf(attacker).phased) return null;
   return kind;
 }
 
