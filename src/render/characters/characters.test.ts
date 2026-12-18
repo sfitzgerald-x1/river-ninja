@@ -2349,6 +2349,141 @@ describe('3D character renderer', () => {
     kit.dispose();
     renderer.dispose();
   });
+  it.each(['idle', 'climb', 'wallRun', 'fall', 'heavyAttack', 'slide', 'dodge'] as const)(
+    'inherits the last displayed %s pose on the fatal tick',
+    (anim) => {
+      const r = new Rig(library, 'player');
+      const v = hero();
+      v.anim = anim;
+      v.yaw = 0.74;
+      if (anim === 'dodge' || anim === 'slide') v.height = 0.83;
+      v.grounded = anim !== 'fall' && anim !== 'wallRun' && anim !== 'climb';
+      v.pos.y = v.grounded ? 0 : 2;
+      if (anim === 'wallRun' || anim === 'climb') {
+        v.wallNormal = { x: 0, y: 0, z: -1 };
+        v.climbDir = { x: 0.6, y: 0.8 };
+      }
+      let calls = 0;
+      const sample = { normal: new T.Vector3(-Math.tan(Math.PI / 9), 1, 0).normalize(), y: 0 };
+      r.groundSampler = () => {
+        calls++;
+        return sample;
+      };
+      for (let i = 0; i < 16; i++) {
+        v.animTime = i / 60;
+        v.animProgress = i / 32;
+        r.pose(v, FIXED_DT);
+      }
+      const points = () =>
+        [r.parts.hood, r.parts.handR, r.parts.handL, r.parts.footR, r.parts.footL, r.parts.hips].map((o) =>
+          new T.Vector3().setFromMatrixPosition(o.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw),
+        );
+      const prev = points();
+      const yaw = r.yaw;
+      v.wallNormal = null;
+      v.climbDir = null;
+      v.anim = 'dead';
+      v.animProgress = 0;
+      v.animTime = FIXED_DT;
+      r.pose(v, FIXED_DT);
+      expect(r.yaw).toBeCloseTo(yaw, 6);
+      points().forEach((p, i) => expect(p.distanceTo(prev[i]), `joint ${i}`).toBeLessThan(0.0001));
+      for (let i = 2; i < 16; i++) {
+        v.animTime = i / 60;
+        v.pos.z += 0.2;
+        r.pose(v, FIXED_DT);
+      }
+      expect(calls).toBe(1);
+      r.dispose();
+    },
+  );
+  it.each([0, 20])('crumples along the fatal impulse, then holds ground contact on a %i° slope', (degrees) => {
+    const g = model('player');
+    const r = new Rig(library, 'player', undefined, g);
+    const grade = Math.tan((degrees * Math.PI) / 180);
+    const normal = new T.Vector3(-grade, 1, 0).normalize();
+    const up = T.Object3D.DEFAULT_UP;
+    r.groundSampler = (x) => ({ y: 2 + grade * x, normal });
+    const p = new T.Vector3();
+    const indices = [...new Set(r.body.geometry.index!.array)];
+    for (const sign of [-1, 1]) {
+      const v = hero();
+      v.yaw = Math.PI / 2;
+      v.pos.y = 2;
+      r.pose(v, 0);
+      v.anim = 'dead';
+      // A wall cancelled the root impulse before the first render. Use
+      // the lethal direction even if velocity is reversed at that point.
+      Object.assign(v, { deathDir: { x: sign, y: 0, z: 0 } });
+      v.vel.x = -4 * sign;
+      const rest = new T.Vector3();
+      for (let i = 0; i <= 26; i++) {
+        v.animTime = i === 26 ? 4 : i / 15;
+        r.pose(v, 1 / 15);
+        v.vel.x = 0;
+        const local = normal.clone().applyAxisAngle(up, -r.yaw);
+        let floor = Infinity,
+          peak = -Infinity;
+        for (const index of indices) {
+          const h = r.body.getVertexPosition(index, p).dot(local);
+          floor = Math.min(floor, h);
+          peak = Math.max(peak, h);
+        }
+        // The incoming pose has no ground correction yet. Complete its
+        // handoff over 135ms, then enforce the settled skin clearance.
+        if (v.animTime >= 0.135) expect(floor).toBeCloseTo(0.005, 4);
+        samples(r, g, (point, j) => {
+          if (j !== 'sash' && j !== 'sword') floor = Math.min(floor, point.dot(normal));
+        });
+        if (v.animTime >= 0.135) expect(floor).toBeGreaterThan(0.003);
+        const head = p.setFromMatrixPosition(r.parts.hood.matrixWorld).applyAxisAngle(up, r.yaw);
+        if (i === 3) expect(sign * head.x).toBeGreaterThan(0.18);
+        if (i === 24) {
+          expect(sign * head.x).toBeGreaterThan(1);
+          expect(head.dot(normal)).toBeLessThan(0.22);
+          expect(peak).toBeLessThan(0.45);
+          rest.copy(head);
+        }
+        if (i > 24) expect(head.distanceTo(rest)).toBeLessThan(1e-6);
+      }
+    }
+    r.dispose();
+    g.dispose();
+  });
+
+  it('retains the player and trailing silk after the enemy corpse timeout', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = hero();
+    const normal = new T.Vector3(-Math.tan(Math.PI / 9), 1, 0).normalize();
+    renderer.setGroundSampler(() => ({ y: 0, normal }));
+    v.yaw = Math.PI / 2;
+    v.anim = 'dead';
+    v.presence = 0;
+    v.vel.x = 4;
+    const tail = new T.Vector3();
+    for (let i = 0; i <= 32; i++) {
+      v.animTime = i === 32 ? 4 : i / 20;
+      renderer.sync([v, { ...v, id: 2, kind: 'ninja', presence: 1 }], 0.05, v.animTime);
+      v.vel.x = 0;
+      const silk = scene.children.find((o) => o instanceof T.Mesh && o.material.uniforms?.unfurl) as T.Mesh;
+      expect(silk.visible).toBe(true);
+      const position = silk.geometry.attributes.position;
+      const point = new T.Vector3();
+      let min = Infinity;
+      for (let j = 0; j < position.count; j++)
+        min = Math.min(min, point.fromBufferAttribute(position, j).add(silk.position).dot(normal));
+      expect(min).toBeGreaterThan(0.027);
+      if (i === 22) tail.copy(point);
+      if (i === 30) expect(point.distanceTo(tail)).toBeGreaterThan(0.04);
+    }
+    expect(scene.getObjectByName('player')!.visible).toBe(true);
+    expect(scene.getObjectByName('ninja')!.visible).toBe(false);
+    renderer.dispose();
+  });
+
   it.each(['first frame', 'from full presence'])(
     'holds Phase without a portal (%s), then fades back in 200 ms',
     async (entry) => {
