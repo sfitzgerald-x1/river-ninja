@@ -5,7 +5,7 @@ import { CROUCH_HEIGHT, FIXED_DT } from '../../core/contract';
 import { yawOf } from '../../core/math';
 import type { MotorMode } from '../shared/player';
 import { MOVE } from '../shared/tuning';
-import { rig, type InputSpec } from './testkit';
+import { jumpOnto, rig, type InputSpec } from './testkit';
 
 const EAST = -Math.PI / 2; // camera yaw whose forward is −X
 const WEST_TO_EAST = Math.PI / 2; // forward +X
@@ -116,12 +116,12 @@ describe('climbing + ledges', () => {
     const r = rig({ x: 15, y: 0, z: 76 });
     let climbed = false;
     let sawClimbDir = false;
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 11.9, () => {
+    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 11.9, (i) => {
       if (r.p.motor.mode === 'climb') {
         climbed = true;
         if (r.p.view().climbDir?.y === 1) sawClimbDir = true;
       }
-      return { down: ['forward'] };
+      return jumpOnto()(i); // jump onto the cliff (climbs attach only from the air)
     }, 600);
     expect(n).toBeGreaterThan(0);
     expect(climbed).toBe(true);
@@ -134,7 +134,7 @@ describe('climbing + ledges', () => {
 
   it('4-way climbing: A / D move sideways as seen facing the wall, S climbs down', () => {
     const r = rig({ x: 15, y: 0, z: 78 });
-    expect(r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120)).toBeGreaterThan(0);
+    expect(r.until(() => r.p.motor.mode === 'climb', jumpOnto(), 120)).toBeGreaterThan(0);
     r.run(30, { move: { x: 0, y: 1 } });
     const p0 = { ...r.p.pos };
     r.run(30, { move: { x: 1, y: 0 } }); // D: facing +Z, "right" is −X
@@ -167,7 +167,7 @@ describe('climbing + ledges', () => {
 
   it('climb leap ends in a ledge hang under the 6 m ledge; W mantles onto it', () => {
     const r = rig({ x: 0, y: 0, z: 78 });
-    expect(r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120)).toBeGreaterThan(0);
+    expect(r.until(() => r.p.motor.mode === 'climb', jumpOnto(), 120)).toBeGreaterThan(0);
     r.until(() => r.p.pos.y > 3.3, { move: { x: 0, y: 1 } }, 200);
     r.run(2);
     r.step({ down: ['jump'], pressed: ['jump'] }); // leap (default up)

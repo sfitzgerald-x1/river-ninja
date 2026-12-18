@@ -150,6 +150,8 @@ export class Player implements PlayerActor {
       else m.step(ctx, ctx.input, FREE);
       return;
     }
+    // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
+    m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
     this.regen(dt);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE)
@@ -169,7 +171,7 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
+    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
       if (this.health.invuln <= 0) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
@@ -187,26 +189,29 @@ export class Player implements PlayerActor {
     // 4. stealth outputs
     const dd = this.directive;
     this.hidden = m.sneaking && ctx.physics.inZone(b, 'grass') && !dd.anim;
-    this.noise = Math.max(this.moveNoise(res.landImpact), dd.noise ?? 0);
+    // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
+    const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
+    this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
   }
 
-  /** Last safe ground, else the last checkpoint, else the level spawn — each re-validated where it actually lands. */
+  /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
   private returnToSafeGround(ctx: SimContext): void {
     const m = this.body;
-    const cands = [{ ...m.lastSafe }, { ...this.respawnPoint }, { ...ctx.level.spawns.player }];
-    for (const c of cands) {
-      m.reset(c, ctx.physics);
-      if (m.isSafeSpot(m.pos)) return;
-    }
+    m.checkpoint = this.respawnPoint;
+    m.reset(m.safeReturn(ctx.physics) ?? ctx.level.spawns.player, ctx.physics);
   }
 
   private moveNoise(landImpact: number): number {
     const m = this.body;
     let n = 0;
     const sp = m.speedXZ();
-    if (m.mode === 'ground' && m.grounded && !m.sneaking && sp >= 0.5) {
-      n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+    if (m.skimming) n = STEALTH.noiseSprint;
+    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
+      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
+      else n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+      if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
+    else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }
@@ -231,6 +236,7 @@ export class Player implements PlayerActor {
       if (this.checkpointId !== cp.id) {
         this.checkpointId = cp.id;
         this.respawnPoint = { ...cp.pos };
+        this.body.checkpoint = { ...cp.pos };
         ctx.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
       }
     }
