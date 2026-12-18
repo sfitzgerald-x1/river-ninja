@@ -21,26 +21,38 @@ const composite = `
     vec4 fibre = texture2D(paper,gl_FragCoord.xy/512.);
     float grain = (fibre.r-.5)*fibre.a;
     float z = distanceAt(st);
-    float fade = exp(-.00076*z*z);
+    float fade = exp(-.00032*z*z);
     vec4 fibres = texture2D(paper,gl_FragCoord.xy/vec2(3340.,1620.));
-    float pressure=clamp(.92+(fibres.r-.5)*fibres.a*36.+grain*16.,.03,1.4);
-    vec2 radius = pixel * (1.+fade*.68) * (.56+.49*pressure);
+    float pressure=clamp(1.16+(fibres.r-.5)*fibres.a*51.+grain*15.,.02,1.58);
+    vec2 radius = pixel * (1.+fade*1.93) * (.31+.62*pressure);
     vec2 x=vec2(radius.x,0.), y=vec2(0.,radius.y);
     float l=distanceAt(st-x), r=distanceAt(st+x), b=distanceAt(st-y), t=distanceAt(st+y);
     vec2 width = z*radius*span;
     float edge = max(crease(l,r,z,width.x),crease(b,t,z,width.y));
-    float gap = max(max(l,r),max(t,b))-z;
-    float stroke = max(smoothstep(.19,.86,edge)*.61,smoothstep(.013,.08,gap/z));
+    // Reciprocal depth is affine across a projected plane. Subtract the
+    // opposing slope so grazing views of flat water don't turn into speckle.
+    float gap=max(2.-z/l-z/r,2.-z/b-z/t);
+    float stroke = max(smoothstep(.24,.91,edge)*.70,smoothstep(.012,.079,gap));
+    // Pull the nib onto the lighter side too, but keep its depth on the near
+    // silhouette. Otherwise a dark roof against the sky has no visible margin.
+    float front=min(min(l,r),min(t,b));
+    float rim=smoothstep(.09,.38,(z-front)/z)*exp(-.00053*front*front);
     vec3 base = texture2D(pigment,st).rgb;
     vec3 bleed = (texture2D(pigment,st-x).rgb+texture2D(pigment,st+x).rgb+
       texture2D(pigment,st-y).rgb+texture2D(pigment,st+y).rgb)*.25;
-    vec3 color = mix(base,bleed,clamp(.08+grain*2.,.02,.18));
-    color = mix(color,vec3(.006,.008,.013),stroke*fade*min(.83,pressure*.59));
+    float wet=clamp(.14+grain*3.+.067*pressure,.04,.32);
+    vec3 color=mix(base,bleed,wet);
+    color=mix(color,min(bleed,base),stroke*wet);
+    float line=max(stroke*fade,rim*.72)*min(.99,pressure*.94);
+    color=mix(color,vec3(.001,.002,.003),line);
+    float haze=smoothstep(29.,165.,z)*(1.-smoothstep(.84,1.,z/planes.y));
+    color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));
     vec2 corner = st-.5;
     color *= 1.-.21*dot(corner,corner);
     gl_FragColor = vec4(color,1.);
     #include <colorspace_fragment>
-    gl_FragColor.rgb += grain*.62;
+    gl_FragColor.rgb *= 1.-.56*line;
+    gl_FragColor.rgb += grain*.95;
   }`;
 
 export class InkPost implements PostProcessor {

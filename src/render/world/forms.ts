@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 
-const ink = '#23232b', timber = '#58483f', tile = '#414e5e', ivory = '#f4eadd';
+const ink = '#23232b', timber = '#333137', tile = '#414e5e', ivory = '#f4eadd';
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -125,10 +125,10 @@ export class Forms {
       for (const side of [-1, 1]) {
         for (let i = -w / 2; i < w / 2; i += r.range(.42, 1.24)) {
           const size = Math.min(h, r.range(.85, 3.7));
-          vein(r.pick(['#485667', '#687889', '#98a4ae']), i, h - size * .51, side, .37, size, .22, r.range(-.16, .16));
+          vein(r.pick(['#141e25', '#283949', '#7590a0']), i, h - size * .51, side, .37, size, .22, r.range(-.16, .16));
           if (h > 4 && r.chance(.6)) {
             const length = r.range(1.4, 4.1), angle = r.range(.08, .59);
-            vein('#48596c', i, h - length, side, .59, length * 1.71, .24, angle);
+            vein('#182328', i, h - length, side, .59, length * 1.71, .24, angle);
             vein('#c5cbd0', i + .11, h - length, side, .19, length * 1.58, .12, angle);
           }
         }
@@ -150,7 +150,7 @@ export class Forms {
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : 0, body = h - cap;
-      this.box(s.material === 'bamboo' ? '#606651' : '#846b53', 0, body / 2, 0, w, body, d);
+      this.box(s.material === 'bamboo' ? '#545756' : '#77746e', 0, body / 2, 0, w, body, d);
       if (s.tag === 'gate') {
         this.landing(body, w, cap, d);
         this.box(ink, 0, .19, 0, w, .38, d + .14);
@@ -163,7 +163,7 @@ export class Forms {
         if (w > d) this.yaw = Math.PI / 2;
         const len = Math.max(w, d), wide = Math.min(w, d);
         const planks = Math.ceil(len / .32), spacing = len / planks;
-        for (let i = 0; i < planks; i++) this.box(r.pick(['#a78b71', '#917962', '#b0977a']), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
+        for (let i = 0; i < planks; i++) this.box(r.pick(['#c1bbad', '#a69e97', '#d4d0c7']), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
         for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len);
       } else {
         for (const side of [-1, 1]) for (const end of [-1, 1]) {
@@ -190,13 +190,13 @@ export class Forms {
       case 'rock': this.add(stone, '#73808a', 0, .22, 0, 1.72, 1.09, 1.35, .24); break;
       case 'torii':
         for (const side of [-1, 1]) {
-          this.box('#703d30', side * 2, 2.38, 0, .32, 4.76, .36, side * .045);
+          this.box('#aa3021', side * 2, 2.38, 0, .32, 4.76, .36, side * .045);
           this.box(ink, side * 2.09, .4, 0, .44, .8, .42);
           this.box(ink, side * 3, 5.08, 0, 1.38, .22, .69, .19 * side);
         }
         this.box(ink, 0, 4.97, 0, 5.1, .24, .69);
-        this.box('#773b29', 0, 4.72, 0, 6, .29, .41);
-        this.box('#823f30', 0, 3.74, 0, 5.63, .24, .26);
+        this.box('#b73424', 0, 4.72, 0, 6, .29, .41);
+        this.box('#a32c1b', 0, 3.74, 0, 5.63, .24, .26);
         this.box(ink, 0, 4.20, 0, .68, 1.16, .46); break;
       case 'stoneLantern': case 'lantern': {
         const stoneLamp = d.kind === 'stoneLantern';

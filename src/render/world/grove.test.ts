@@ -2,6 +2,7 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import { makeTestLevel } from '../../core/testLevel';
 import { Grove } from './grove';
+import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
 
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {
@@ -14,6 +15,19 @@ it('uses volumetric vegetation at both distances; far trees reduce mesh cost', (
       g.dispose();
     }
   }
+});
+
+it('keeps the wood gutter opaque and tapers each foliage dab to transparent edges', () => {
+  const stamp = fanBrush();
+  const rgba = stamp.image.data!;
+  const alpha = (u: number, v: number) => rgba[(Math.floor(v * 512) * 512 + Math.floor(u * 512)) * 4 + 3];
+  expect(alpha(.04, .04)).toBe(255);
+  expect(alpha(.594, .5)).toBe(255);
+  for (const uv of [.194, .994]) {
+    expect(alpha(uv, .01)).toBe(0);
+    expect(alpha(uv, .99)).toBe(0);
+  }
+  stamp.dispose();
 });
 
 it('reuses mesh instances when crossing LOD thresholds', () => {

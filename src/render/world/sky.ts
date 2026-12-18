@@ -17,7 +17,7 @@ export function skydome(b: Backdrop) {
       uniform vec3 sun,accent,paper;
       void main(){
         vec3 d=normalize(ray); float dist=length(d-sun);
-        vec3 col=mix(paper,vec3(.32,.51,.68),smoothstep(-.09,.88,d.y));
+        vec3 col=mix(paper,vec3(.59,.65,.71),smoothstep(-.09,.88,d.y));
         col+=vec3(.18,.105,.04)*exp(-dist*4.5);
         col=mix(col,accent+vec3(.13,.064,.02),1.-smoothstep(.041,.044,dist));
         gl_FragColor=vec4(col,1.);
@@ -56,11 +56,11 @@ export function mountains(level: Level) {
     }
     g.setAttribute('color', new T.BufferAttribute(colors, 3));
     g.computeVertexNormals();
-    const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, flatShading: true, fog: false });
+    const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
     material.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-        float haze = 1.0-exp(-length(vViewPosition)*.0022);
-        outgoingLight=mix(outgoingLight,vec3(.73,.80,.84),haze);
+        float haze = 1.0-exp(-length(vViewPosition)*.00355);
+        outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
         #include <opaque_fragment>`);
     };
     bands.push(new T.Mesh(g, material));

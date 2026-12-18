@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { FlyCamera } from '../../core/camera';
+import { FlyCamera, ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
 import type { DecorKind } from '../../core/contract';
 import { Rng, dirFromYawPitch } from '../../core/math';
@@ -8,6 +8,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
+import { swatch } from './swatch';
 
 const stage = createStage(), level = makeTestLevel(), rng = new Rng(916), terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
@@ -94,6 +95,7 @@ stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
   'Q vista · G / V walk grove from either end · R reset · F fort',
+  'Z close-up · 1/2 chase in grove / on path · hold B to animate',
   'T collision boxes · E ink post · X hide guide',
 ]);
 const edges = new T.Group();
@@ -105,9 +107,34 @@ for (const { box: { min, max } } of level.solids) {
 }
 edges.visible = false; stage.scene.add(edges);
 const keys = new Set<string>();
-let ink = true, walking = false;
+let ink = true, walking = false, preview = false;
+let sample: Awaited<ReturnType<typeof swatch>> | undefined;
+let loading = false;
+const poses = [
+  { x: -.8, y: .35, z: 48, yaw: -.68 },
+  { x: -28, y: terrain.height(-28, 9), z: 9, yaw: .43 },
+  { x: 0, y: terrain.height(0, 36.3), z: 36.3, yaw: .33 },
+];
+let pose = poses[0];
+async function showSample(view: number) {
+  pose = poses[view];
+  if (view) {
+    const chase = new ThirdPersonCamera();
+    chase.yaw = view === 1 ? -.03 : -.19;
+    chase.follow(pose, 0, null);
+    const { x, y, z } = chase.position;
+    frame(x, y, z, chase.yaw, chase.pitch, chase.fov);
+  } else frame(-3.79, 1.56, 46.46, 1.075, -.084, 35);
+  preview = true; overlay.classList.add('hidden');
+  if (sample || loading) return;
+  loading = true;
+  try {
+    sample = await swatch();
+    stage.scene.add(sample.rig);
+  } finally { loading = false; }
+}
 function frame(x: number, y: number, z: number, yaw: number, pitch: number, fov: number) {
-  walking = false;
+  walking = preview = false;
   cam.position = { x, y, z }; cam.yaw = yaw; cam.pitch = pitch; cam.fov = fov;
 }
 function reset() { frame(-10.7, 3.32, 40.9, 1.012, .016, 61); overlay.classList.remove('hidden'); }
@@ -116,6 +143,9 @@ window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   switch (e.code) {
+    case 'KeyZ': void showSample(0); break;
+    case 'Digit1': void showSample(1); break;
+    case 'Digit2': void showSample(2); break;
     case 'KeyT': edges.visible = !edges.visible; break;
     case 'KeyE': case 'KeyO': ink = !ink; break;
     case 'KeyQ': case 'KeyP': frame(-27, 14, 43, 1.395, -.098, 65); overlay.classList.add('hidden'); break;
@@ -140,6 +170,14 @@ stage.renderer.setAnimationLoop(t => {
   if (vertical) walking = false;
   cam.fly({ x: axis('KeyD', 'KeyA'), y: axis('KeyW', 'KeyS') }, vertical, walking ? dt * .36 : dt, keys.has('ShiftLeft'));
   if (walking) cam.position.y = terrain.height(cam.position.x, cam.position.z) + 1.62;
+  if (sample) {
+    sample.rig.visible = preview;
+    if (preview) {
+      sample.rig.position.copy(pose);
+      sample.rig.rotation.y = pose.yaw;
+      if (keys.has('KeyB')) sample.advance(dt * .5);
+    }
+  }
   stage.applyCamera(cam);
   world.update(stage.camera, t / 1000, dt);
   if (ink) post.render(stage.renderer, stage.scene, stage.camera, t / 1000);

@@ -3,6 +3,7 @@ import type { Level } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
 import { createInkMaterial } from '../ink/material';
 import { plantGeometry, type Plant } from './trees';
+import { fanBrush } from './foliage';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 100)}:${Math.round(z * 100)}`;
 
@@ -76,7 +77,11 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const material = createInkMaterial({ color: '#ffffff', vertexColors: true, side: T.DoubleSide, flatShading: true, scale: .53, strength: 1.19 });
+    const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
+    const stamp = fanBrush();
+    material.map = stamp;
+    material.alphaTest = .15;
+    material.addEventListener('dispose', () => stamp.dispose());
     material.shadowSide = T.DoubleSide;
     for (const stand of this.stands.values()) this.meshes.push(...stand.build(material));
   }

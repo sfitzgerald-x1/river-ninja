@@ -4,7 +4,7 @@ import { Rng } from '../../core/math';
 export type Plant = 'pine' | 'blossom' | 'bamboo' | 'grass' | 'reeds' | 'bush';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
-const bark = '#493a34';
+const bark = '#202328';
 
 /** Paper strokes with real volume. Each template is built twice (near and distant),
  * with the same random stream for the branch skeleton so LOD keeps its silhouette. */
@@ -12,10 +12,12 @@ class Strokes {
   private xyz: number[] = [];
   private colors: number[] = [];
   private index: number[] = [];
+  private uv: number[] = [];
   private color = new T.Color();
   constructor(readonly near: boolean, readonly detail: Rng) {}
 
-  private point(p: T.Vector3, weight: number) {
+  private point(p: T.Vector3, weight: number, u = .04, v = .04) {
+    this.uv.push(u, v);
     this.xyz.push(p.x, p.y, p.z);
     this.colors.push(this.color.r * weight, this.color.g * weight, this.color.b * weight);
   }
@@ -35,6 +37,21 @@ class Strokes {
       const i = base + j * 2, k = base + (j + 1) % sides * 2;
       this.index.push(i, k, i + 1, k, k + 1, i + 1);
       if (j > 0 && j < sides - 1) this.index.push(base + 1, i + 1, k + 1);
+    }
+  }
+
+  // Curved fans tilted around a central volume. Each side presents a different
+  // arrangement of loaded brush tips, even looking up through a crown.
+  fan(p: T.Vector3, size: number, color: string, angle: number, elevation: number) {
+    const u = radial(angle, size * 1.48, 0);
+    const v = radial(angle + 1.57, size * Math.cos(elevation), size * Math.sin(elevation));
+    this.color.set(color);
+    const i = this.xyz.length / 3;
+    this.point(p.clone().add(new V(0, size * .17, 0)), .71, .594, .5);
+    for (let j = 0; j < 4; j++) {
+      const x = j === 0 || j === 3 ? -1 : 1, y = j < 2 ? -1 : 1;
+      this.point(p.clone().addScaledVector(u, x).addScaledVector(v, y), 1.46 + y * .61, .594 + x * .4, .5 + y * .49);
+      this.index.push(i, i + (j + 1) % 4 + 1, i + j + 1);
     }
   }
 
@@ -66,27 +83,24 @@ class Strokes {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
     g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.index);
+    g.computeVertexNormals();
     return g;
   }
 }
 
 function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
-  const greens = ['#334846', '#425e53', '#516960', '#34514c'];
-  const pinks = ['#bc7169', '#e6987d', '#efb79e'];
+  const greens = ['#32393c', '#566365', '#616c72', '#414747'];
+  const pinks = ['#824140', '#c97168', '#bd9d93'];
   const crown = (p: T.Vector3, size: number) => {
     const tone = () => fine.pick(blossom ? pinks : greens);
-    g.pad(p, size, size * .49, size * .82, tone(), g.near ? 11 : 6);
-    if (!g.near) return;
-    for (let j = 0; j < 11; j++) {
-      const a = j * 2.4, s = size * fine.range(.21, .49);
-      const leaf = p.clone().add(radial(a, size * fine.range(.38, .84), size * fine.range(-.12, .28)));
-      g.pad(leaf, s, s * .68, s * .92, tone(), 6);
-      for (let k = 0; k < 3; k++) {
-        const theta = a + fine.range(-1, 1);
-        g.blade(leaf, leaf.clone().add(radial(theta, s * fine.range(.95, 1.65), s * fine.range(-.43, .65))), theta, s * .17, tone());
-      }
+    g.pad(p, size * .27, size * .15, size * .24, tone(), 7);
+    for (let j = 0; j < (g.near ? 13 : 4); j++) {
+      const a = j * 2.4, offset = j < 4 ? .1 : fine.range(.36, .92);
+      const leaf = p.clone().add(radial(a, size * offset, size * fine.range(-.11, .21)));
+      g.fan(leaf, size * (j < 4 ? .93 : fine.range(.44, .76)), tone(), a, j === 0 ? .03 : fine.range(.43, 1.22));
     }
   };
   let last = new V(0, -.48, 0);
@@ -120,7 +134,7 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
 function cane(g: Strokes, r: Rng) {
   for (let i = 0; i < 4; i++) {
     const base = radial(i * 2.4, .45, -.23), step = radial(i * 2.4, r.range(.02, .14), r.range(.57, .91));
-    g.stem(base.clone().sub(step), base.clone().addScaledVector(step, 8), .086, .042, '#56664c');
+    g.stem(base.clone().sub(step), base.clone().addScaledVector(step, 8), .086, .042, '#4b5350');
     for (let j = 1; j <= 8; j++) {
       const node = base.clone().addScaledVector(step, j);
       if (g.near) g.stem(node, node.clone().add(new V(0, .048, 0)), .094, .078, '#22292a');
@@ -130,7 +144,7 @@ function cane(g: Strokes, r: Rng) {
       for (let k = 0; k < (g.near ? 9 : 3); k++) {
         const from = node.clone().lerp(tip, g.detail.range(.2, 1));
         const b = a + g.detail.range(-1.2, 1.2);
-        g.blade(from, from.clone().add(radial(b, g.detail.range(.2, .68), g.detail.range(-.46, .2))), b, .052, '#344233');
+        g.blade(from, from.clone().add(radial(b, g.detail.range(.2, .68), g.detail.range(-.46, .2))), b, .052, '#22292c');
       }
     }
   }
@@ -140,7 +154,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom') pine(g, r, kind === 'blossom', variant === 3);
   else if (kind === 'bamboo') {
-    if (variant === 3) g.stem(new V(0,-.1,0), new V(0,5.95,0), .24, .15, '#56664c');
+    if (variant === 3) g.stem(new V(0,-.1,0), new V(0,5.95,0), .24, .15, '#4b5350');
     cane(g, r);
   }
   else if (kind === 'bush') {
@@ -148,7 +162,8 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       const size = r.range(.25,.49), a = i * 2.4;
       const center = radial(a, r.range(.09,.55), r.range(.19,.55));
       g.stem(new V(), center, .035,.018, bark, 3);
-      g.pad(center, size, size * .83, size, r.pick(['#43574d', '#3b4742', '#64745c']), near ? 9 : 5);
+      g.pad(center, size * .54, size * .54, size * .54, '#262c32', 5);
+      g.fan(center, size * 1.39, r.pick(['#404949', '#383e43', '#646d6d']), a, 1.04);
     }
   }
   else for (let i = 0; i < (near ? 29 : 9); i++) {
@@ -158,7 +173,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       tip.y += .61;
       g.stem(foot, tip, .018, .009, '#544d39', 3);
       g.stem(tip, tip.clone().add(radial(a, .044, .23)), .04, .021, '#5e4938', 4);
-    } else g.blade(foot, tip, a, r.range(.016, .048), r.pick(['#4c5341', '#353932', '#767656']));
+    } else g.blade(foot, tip, a, r.range(.016, .048), r.pick(['#323638', '#282a2f', '#68645b']));
   }
   return g.finish();
 }

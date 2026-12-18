@@ -5,9 +5,9 @@ import type { Backdrop, River, TerrainData } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { brush, pigment, sheet, wash } from '../ink/brush';
 
-/** Three registered channels: pooled ink, split-bristle scuffs and broken ripple lines. */
+/** Two registered channels: pooled ink and split-bristle scuffs. */
 export function inkField(seed: number) {
-  const r = new Rng(seed), pool = pigment(seed), c = sheet(512, 512), water = sheet(512, 512);
+  const r = new Rng(seed), pool = pigment(seed), c = sheet(512, 512);
   c.fillStyle = '#808080'; c.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 98; i++) {
     const x = r.range(0, 512), y = r.range(0, 512), size = r.range(16, 128);
@@ -25,16 +25,10 @@ export function inkField(seed: number) {
       c.restore();
     }
   }
-  water.fillStyle = '#808080'; water.fillRect(0, 0, 512, 512);
-  for (let j = 0; j < 415; j++) {
-    const x = r.range(5, 502), y = r.range(0, 512), end = Math.min(512, x + r.range(9, 81));
-    brush(water, r, r.chance(.3) ? '#0b0b0b' : '#fff', x, y, end, y + 1, r.range(.65, 4), 0, r.range(-2, 2), r.range(.23, .98));
-  }
-  const image = c.getImageData(0, 0, 512, 512), lines = water.getImageData(0, 0, 512, 512).data;
+  const image = c.getImageData(0, 0, 512, 512);
   for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
     const i = (x + y * 512) * 4;
     image.data[i] = 128 + 77 * pool(x, y);
-    image.data[i + 2] = lines[i];
   }
   c.putImageData(image, 0, 0);
   const tex = new T.CanvasTexture(c.canvas);
@@ -116,11 +110,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           col*=contact*contact*.63+.37;
         #endif
         vec3 shadow=shadowTint();
-        float level=clamp(.62+light*.73-(1.-shadow.g)*.85,0.,1.);
+        float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
         #else
-          vec3 paperInk=loadInk(p*.39,col,col*vec3(.36,.43,.56),level,1.-facing);
+          float grey=dot(col,vec3(.27,.63,.10));
+          if(col.r < col.g*3. || col.r < .18) col=mix(vec3(grey)*vec3(.94,.98,1.),col,.21);
+          vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
+          float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
+          paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
@@ -138,7 +136,7 @@ export function ground(data: TerrainData, material: T.Material) {
   const { cols, rows, heights, cellSize, paint } = data;
   const g = new T.PlaneGeometry(1, 1, cols - 1, rows - 1), a = g.attributes.position;
   const colors = new Float32Array(a.count * 3);
-  const tones = ['#c6b79e', '#a8b695', '#8a9aa6', '#f7ecdd', '#d7c4ab'].map(c => new T.Color(c));
+  const tones = ['#e3dacf', '#ede9dc', '#adb7bf', '#f7f5ee', '#d9cfbd'].map(c => new T.Color(c));
   for (let i = 0; i < a.count; i++) {
     const col = i % cols, row = Math.floor(i / cols);
     a.setXYZ(i, data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
@@ -180,19 +178,20 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
       void main(){
         float s=river.y-time*flow;
         float turbulence=texture2D(field,vec2(river.x*.9,river.y*.085-time*.025)).r-.5;
-        float x=river.x+.029*turbulence;
-        float stria=texture2D(field,vec2(x*1.7,s*.039)).g-.5;
-        float wave=texture2D(field,vec2(x*.63,s*.122)).b-.5;
-        float channel=texture2D(field,vec2(s*.064,x*1.3)).b-.5;
-        float bank=smoothstep(.54,.95,abs(x));
-        vec3 col=mix(vec3(.18,.37,.58),vec3(.73,.86,.91),.35+turbulence+bank*.56);
-        col+=wave*.68+stria*.21+channel*.94;
-        float current=abs(x+.009*sin(s*1.7)+.063*turbulence);
-        float line=sin(current*59.+channel*4.+turbulence*1.84);
-        float loading=smoothstep(-.12,.23,turbulence+.61*wave+.53*stria);
-        col+=smoothstep(.45,.63,current)*smoothstep(.5,.99,line)*.34*loading;
-        col*=1.-.79*smoothstep(.53,.72,current)*smoothstep(.14,.98,-line)*loading;
-        col*=1.-.68*smoothstep(.91,.96,abs(x));
+        float x=river.x, bank=smoothstep(.46,.99,abs(x));
+        float pool=texture2D(field,vec2(x*.42,s*.018)).r-.5;
+        vec3 col=mix(vec3(.46,.59,.71),vec3(.95,.95,.89),.61+.47*pool+.22*bank);
+        // Three unequal currents on each side, separated by unpainted water.
+        float crossFlow=x+.044*sin(s*.29+x*6.)+.027*sin(s*.59+x*3.)+.013*pool;
+        float strand=abs(crossFlow);
+        float dist=min(abs(strand-.77),min(abs(strand-.53),abs(strand-.18)));
+        float burden=smoothstep(-.43,.47,sin(.71*s+11.*x)+.5*sin(s*1.09)+pool);
+        float tip=.002+.008*burden;
+        float aa=max(.001,fwidth(crossFlow)*.55);
+        float ink=(1.-smoothstep(tip*.2,tip+aa,dist))*burden;
+        ink+=.49*(1.-smoothstep(0.,.003+aa,abs(dist-.021)))*burden;
+        ink+=.54*(1.-smoothstep(0.,.009+aa,abs(abs(x)-.966+.018*turbulence)));
+        col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.91));
         gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>

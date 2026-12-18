@@ -25,9 +25,9 @@ export class InkWorldRenderer implements WorldRenderer {
       shadows.enabled = enabled; shadows.type = type;
     };
     scene.background = new T.Color(b.paper);
-    scene.fog = new T.FogExp2('#e1e4e3', b.fog * .93);
+    scene.fog = new T.FogExp2('#f3f1eb', b.fog * 1.02);
     shadows.enabled = true; shadows.type = T.PCFShadowMap;
-    const sun = this.sun = new T.DirectionalLight('#fff0d3', 2.1);
+    const sun = this.sun = new T.DirectionalLight('#fff6ea', 2.1);
     this.sunOffset.copy(b.sunDir).normalize().multiplyScalar(100);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
