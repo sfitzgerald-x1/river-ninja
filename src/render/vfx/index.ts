@@ -9,8 +9,14 @@ import { SpeedLines, rush } from './rush';
 
 // Slash commitment belongs to the blade, not the other classes that share its slash pose.
 const commitFrac = 0.25; // Fallback until enemy views supply telegraphCommitted.
-function bladeWindup(a: CharacterView | undefined) {
-  return a?.kind === 'ninja' && (a.ninjaClass ?? 'blade') === 'blade' && a.anim === 'windup' && a.telegraph === 'slash';
+function isBlade(a: CharacterView) {
+  return a.kind === 'ninja' && (a.ninjaClass ?? 'blade') === 'blade';
+}
+function bladeWindup(a: CharacterView) {
+  return isBlade(a) && a.anim === 'windup' && a.telegraph === 'slash';
+}
+function committed(a: CharacterView) {
+  return a.telegraphCommitted ?? a.animProgress >= commitFrac;
 }
 
 const tau = 2 * Math.PI;
@@ -23,7 +29,7 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 type Type = 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
-  sawBladeSlash = false;
+  slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
@@ -126,7 +132,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.sawBladeSlash = false;
+    s.slash = undefined;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -179,6 +185,12 @@ export class InkVfx implements VfxSystem {
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
       this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
+    } else {
+      // Both events can precede the first render. The previous frame's actor view
+      // can't say whether this hit broke the attack; resolve it on the next view.
+      for (const s of this.strokes) {
+        if (s.life && s.id === e.targetId && s.slash === 'pending') s.slash = 'hit';
+      }
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
@@ -481,6 +493,7 @@ export class InkVfx implements VfxSystem {
       bus.on('enemyTelegraph', e => {
         this.cancel('tell', e.enemyId);
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
+        if (e.kind === 'slash') s.slash = 'pending';
         s.color = e.kind === 'sweep' || e.kind === 'slam' || e.kind === 'thrust' ? gold : pink;
         s.power = Number(e.kind !== 'slash' && s.color === pink);
       }),
@@ -805,7 +818,7 @@ export class InkVfx implements VfxSystem {
       }
       case 'tell': {
         const kind = tell?.ninjaClass;
-        if (tell && bladeWindup(tell) && (tell.telegraphCommitted ?? tell.animProgress >= commitFrac)) {
+        if (tell && bladeWindup(tell) && committed(tell)) {
           // Snap a split sumi circle around the glint. One compact mark, no detached particles.
           if (!s.count) { s.count = 1; s.arc = t; }
           const snap = (1 - unit((t - s.arc) / 0.16)) ** 2;
@@ -910,13 +923,18 @@ export class InkVfx implements VfxSystem {
       // a frame before the actual strike, or advance the seal during hit-stop.
       const liveBlade = s.type === 'tell' && actor && bladeWindup(actor);
       if (liveBlade) {
-        s.sawBladeSlash = true;
+        s.slash = 'observed';
         s.age = unit(actor.animProgress) * s.life;
-      } else if (s.sawBladeSlash) {
-        // A projectile can clear the slash one tick before the cached windup pose.
-        // Only animation-only tells should fall back to that pose.
-        s.life = 0; continue;
-      } else s.age += timed ? simDt : dt;
+      } else {
+        // A projectile can clear the slash before the cached windup pose updates.
+        // A live slash above always wins, including immunity and committed attacks.
+        const interrupted = s.slash === 'hit' && actor && isBlade(actor) && !actor.telegraph && !committed(actor);
+        if (s.slash === 'observed' || interrupted) {
+          s.life = 0; continue;
+        }
+        if (s.slash) s.slash = undefined; // allow legacy animation-only tells on subsequent frames
+        s.age += timed ? simDt : dt;
+      }
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
       if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {

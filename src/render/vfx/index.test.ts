@@ -628,6 +628,31 @@ describe('InkVfx', () => {
     for (let i = 0; i < stamps.count; i++) expect([Stamp.Star, Stamp.Seal]).not.toContain(args.getY(i));
   });
 
+  it.each([1, 2])('clears a slash hit before its first render at %i sim step(s) per frame', steps => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(), impact = 63 / 60;
+    vfx.update(0, [{ ...actor, anim: 'idle' }], (63 - steps) / 60);
+    // Slash starts on tick 63 or 62. No view reaches the renderer before tick 63's
+    // projectile clears the action, leaving only the cached windup pose.
+    bus.emit('enemyTelegraph', { enemyId: actor.id, pos, kind: 'slash', duration: 0.42 });
+    bus.emit('hit', { attackerId: 1, targetId: actor.id, pos, damage: 1, kind: 'shuriken', dir: up, killed: false, heavy: false });
+    const args = stamps.geometry.getAttribute('params');
+    for (const dt of [steps / 60, 0]) {
+      vfx.update(dt, [actor], impact);
+      for (let i = 0; i < stamps.count; i++) expect([Stamp.Star, Stamp.Seal]).not.toContain(args.getY(i));
+    }
+  });
+
+  it.each([false, true])('keeps a protected slash hit before its first render (committed: %s) and an unrelated legacy tell', locked => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(), other = windup(); other.id = 3;
+    actor.telegraph = 'slash'; actor.animProgress = locked ? 0.35 : 0.04; actor.telegraphCommitted = locked;
+    for (const foe of [actor, other]) bus.emit('enemyTelegraph', { enemyId: foe.id, pos, kind: 'slash', duration: 0.42 });
+    bus.emit('hit', { attackerId: 1, targetId: actor.id, pos, damage: 1, kind: 'shuriken', dir: up, killed: false, heavy: false });
+    vfx.update(0.61, [actor, other], 0.1);
+    expect(stamps.count).toBe(locked ? 6 : 4); // two glints, plus the seal only after commitment
+  });
+
   it('keeps legacy animation-only warnings when reusing a blade tell slot', () => {
     const { bus, vfx, stamps } = harness();
     const actor = windup(); actor.telegraph = 'slash';
