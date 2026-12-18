@@ -20,6 +20,9 @@ import { describeError } from './window';
 
 /** Hooks a scripted run installs: it drives the player before each fixed step and the camera before each follow. */
 export interface Driver {
+  /** Before each fixed step's INPUT SAMPLE (the game samples input before Sim.step): scripted key events sent here are
+   *  read by that same step — never left latched for a step after the measurement closed. */
+  beforeInput?(dt: number): void;
   beforeStep?(sim: Sim, dt: number): void;
   beforeFollow?(cam: ThirdPersonCamera, feet: Vec3, dt: number): FollowOptions | undefined;
   afterFrame?(frameMs: number): void;
@@ -112,6 +115,11 @@ export function instrument(probe: Probe): Captured {
       step(dt) {
         const t0 = now();
         if (frameStart < 0) frameStart = t0;
+        try {
+          cap.driver?.beforeInput?.(dt);
+        } catch (e) {
+          cap.driverError(e); // (as for every driver hook: never escapes the game loop)
+        }
         hooks.step(dt);
         probe.add('step', now() - t0);
         probe.add('steps', 1);

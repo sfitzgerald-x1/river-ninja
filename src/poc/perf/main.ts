@@ -14,7 +14,7 @@ import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
-import { describeError, guardRun, measureWindow } from '../../perf/window';
+import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
 import { KeyScript } from '../../perf/keyscript';
@@ -168,7 +168,6 @@ void (async () => {
   // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
   const sections = railSections(rail);
-  cap.invulnerable = true;
   const player = cap.player!;
   // start at the route point nearest the spawn (a debug start puts the player mid-route)
   let s = 0;
@@ -227,6 +226,17 @@ void (async () => {
   sim.events.on('abilityUsed', () => run.active && fight.abilitiesUsed++);
   sim.events.on('fireZone', () => run.active && fight.fireZones++);
   sim.events.on('bossEngaged', () => run.active && fight.bossEngaged++);
+  // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them, BEFORE the step's
+  // input sample (so each is read by that same step, inside the window); their clock starts once the player has been
+  // out of the spawn-in for a full step (the game ignores input before that)
+  let keyT = 0;
+  let readySteps = 0;
+  driver.beforeInput = (dt) => {
+    if (stopped || run.finished) return;
+    keyT += dt;
+    readySteps = (player as { spawning?: boolean }).spawning ? 0 : readySteps + 1;
+    script.step(keyT, readySteps >= 2);
+  };
   driver.beforeStep = (sm, dt) => {
     if (stopped || run.finished) return;
     simT += dt;
@@ -240,9 +250,6 @@ void (async () => {
     }
     // the attack workload: HP refilled every step (hits land and hazards bite, but the run never ends in a death)
     if (cap.invulnerable) cap.refill();
-    // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them; their clock
-    // starts on the first step the player is out of the spawn-in (the game ignores input before that)
-    script.step(simT, !(player as { spawning?: boolean }).spawning);
     if (hold > 0) {
       // stand at the spawn (or, engaged, 6 m from the arena's boss, following it) and look around
       if (arenaBoss) {
@@ -323,7 +330,8 @@ void (async () => {
   // run arrives, a driver hook fails (which rejects the run; the outer catch then publishes the error) or the deadline
   // passes
   try {
-    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb), deadlineS * 1000);
+    // invulnerable (the attack workload) only while the window is open: restored on every exit
+    rekeys = await invulnerableDuring(cap, () => measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb), deadlineS * 1000));
   } catch (e) {
     // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
     throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
