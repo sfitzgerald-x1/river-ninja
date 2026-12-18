@@ -6,6 +6,7 @@ import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ, yawOf } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
+import { throwShuriken } from '../shared/enemy';
 import { assassinationOpening } from '../shared/perception';
 import { ARCHER, NINJA } from '../shared/tuning';
 import { hazardAt } from '../enemies';
@@ -219,6 +220,47 @@ describe('perception discipline', () => {
     expect(a.view().anim).toBe('standUp');
     w.run(0.2);
     expect(a.view().anim).not.toBe('standUp');
+  });
+});
+
+describe('seated senses and distractions (enemies v3 rules)', () => {
+  it('seated: senses × 0.6 and a 40° half-angle — a player standing 11 m ahead is not seen by a seated archer, is by a standing one', () => {
+    const run = (rest: boolean) => {
+      const w = arena([archerSpawn(750, at(0, 0, 11), PI, rest ? { rest: 'sit' } : {})], at(0, 0, 0));
+      w.run(3);
+      return w.archers[0].awareness();
+    };
+    expect(run(true)).toBe('unaware');
+    expect(run(false)).toBe('alert');
+  });
+
+  const shurikenAt = (w: Arena, from: Vec3, to: Vec3) => {
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    const l = Math.hypot(d.x, d.y, d.z);
+    throwShuriken(w.ctx(), w.kit.shuriken, { ownerId: w.player.id, faction: 'player', pos: from, vel: { x: (d.x / l) * 38, y: (d.y / l) * 38, z: (d.z / l) * 38 }, damage: 8, hitKind: 'shuriken', gravity: 0 });
+  };
+
+  it('a player shuriken striking a solid nearby: a ground archer investigates; an archer on an elevated post only turns to look', () => {
+    // ground: archer facing away (+z), a wall 6 m to its side; the player far behind, unseen
+    const wall = solid(box3(5, 0, 18, 6, 3, 24));
+    const g = arena([archerSpawn(751, at(0, 0, 20), 0)], at(0, 0, -20), { level: flatLevel([wall]) });
+    g.run(0.3);
+    shurikenAt(g, at(0, 1.2, 15), at(5, 1.2, 21));
+    g.run(4);
+    const ga = g.archers[0];
+    expect(g.events('awareness', (p) => p.enemyId === 751 && p.level === 'suspicious' && p.reason === 'noise').length).toBe(1);
+    expect(distXZ(ga.pos, at(0, 0, 20))).toBeGreaterThan(1);
+    // elevated: the same on a 4 m rock
+    const rock = solid(box3(-2, 0, 18, 2, 4, 22), 'rock');
+    const e = arena([archerSpawn(752, at(0, 4, 20), 0)], at(0, 0, -20), { level: flatLevel([wall, rock]) });
+    e.run(0.3);
+    const start = { ...e.archers[0].pos };
+    shurikenAt(e, at(0, 5.2, 15), at(5, 2.2, 21));
+    e.run(4);
+    const ea = e.archers[0];
+    expect(e.events('awareness', (p) => p.enemyId === 752 && p.level === 'suspicious' && p.reason === 'noise').length).toBe(1);
+    expect(distXZ(ea.pos, start)).toBeLessThan(0.3);
+    expect(Math.abs(ea.yaw)).toBeGreaterThan(0.5); // it turned toward the sound
   });
 });
 

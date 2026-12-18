@@ -28,10 +28,10 @@ import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared
 import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { ARCHER, MOVE, NINJA } from '../shared/tuning';
+import { ARCHER, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { flightClear, pathHitsBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
@@ -46,6 +46,15 @@ export const ARCHER_AI = {
   respawnJump: 6, // the player moving this far in one step = a respawn / teleport: target lost
   standUp: 0.7, // s from 'sit' to standing (rest: 'sit')
   sitEyeHeight: 1.0,
+  sitSenseMul: 0.6, // seated: vision range and hearing radius × this (enemies v3 rule)…
+  sitHalfAngleDeg: 40, // …and a narrower cone
+  investigateArrive: 1.5, // m: a ground archer walks this close to a noise / sighting it investigates
+  elevatedAbove: 1.0, // m above the terrain under it: an elevated post (distractions: it only turns to look)
+  // --- lookout: the routes its post covers (EnemySpawn.watch proposal; world GUARDED_VINES) ---
+  watchRange: 32, // m: unaware sight range toward a watched route (a climber on it)…
+  watchRadius: 4, // …for a player within this horizontal distance of a watch point
+  watchDwellPost: 3, // s looking along its post yaw…
+  watchDwell: 2.5, // …then this long toward each watch point, in turn
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
   abortCooldown: 0.6, // s before the next draw after an aborted one
@@ -174,7 +183,15 @@ export class ArcherActor implements EnemyActor {
   private alertReason: AlertReason = 'sight';
   private prevPlayerPos: Vec3 | null = null;
   private respawned = false;
-  private unlisten: (() => void) | null = null;
+  private unlisten: (() => void)[] | null = null;
+  /** Player projectiles in flight (distraction: their impacts on solids). */
+  private readonly playerShots = new Set<number>();
+  private distraction: Vec3 | null = null;
+  /** Investigations from an elevated post only look (never leave the post). */
+  private lookOnly = false;
+  /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
+  private watch: Vec3[] = [];
+  private watchT = 0;
   private playerId: number | null = null;
   private role: ArcherRole = 'guard';
 
@@ -239,6 +256,14 @@ export class ArcherActor implements EnemyActor {
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
+    const w = (spawn as EnemySpawn & { watch?: Vec3[] }).watch;
+    if (w?.length) this.setWatch(w);
+  }
+
+  /** The routes this post covers (a climbing route's foot / centre). Proposed contract field: EnemySpawn.watch. */
+  setWatch(points: readonly Vec3[]): void {
+    this.watch = points.map((p) => ({ ...p }));
+    this.watchT = 0;
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -309,12 +334,17 @@ export class ArcherActor implements EnemyActor {
     this.lastKnownVel = vel ? { x: vel.x, y: 0, z: vel.z } : { x: 0, y: 0, z: 0 };
     this.lastKnownTime = time;
   }
+  /** Standing on something ≥ elevatedAbove over the terrain (a roof, a wall walk, a rock shelf): an elevated post. */
+  private elevated(ctx: SimContext): boolean {
+    return this.supportY - ctx.physics.terrainHeight(this.pos.x, this.pos.z) >= ARCHER_AI.elevatedAbove;
+  }
   private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     this.stim = { ...at };
     this.suspTime = 0;
     this.arrived = false;
     if (this.aware === 'suspicious') return;
     this.suspPause = ARCHER_AI.suspiciousPause;
+    this.lookOnly = this.elevated(ctx);
     this.wantYaw = yawToward(this.pos, at);
     this.returning = false;
     this.setAwareness(ctx, 'suspicious', reason);
@@ -396,7 +426,7 @@ export class ArcherActor implements EnemyActor {
     this.assassinated = silent;
     this.shoutIn = null;
     this.react = 'none';
-    this.unlisten?.();
+    for (const u of this.unlisten ?? []) u();
     this.unlisten = null;
     void ctx;
   }
@@ -409,7 +439,18 @@ export class ArcherActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
       this.supportY = this.pos.y;
     }
-    if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    if (!this.dead && !this.unlisten) {
+      this.unlisten = [
+        ctx.events.on('playerRespawn', () => (this.respawned = true)),
+        ctx.events.on('throw', (e) => {
+          if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
+        }),
+        ctx.events.on('projectileImpact', (e) => {
+          if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
+          if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
+        }),
+      ];
+    }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
@@ -430,6 +471,11 @@ export class ArcherActor implements EnemyActor {
     this.standT = Math.max(0, this.standT - dt);
     if (this.shot === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
+    if (this.distraction) {
+      // a player's shuriken striking a solid nearby: unaware / suspicious guards react to the sound
+      if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.distraction, 'noise');
+      this.distraction = null;
+    }
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
@@ -484,19 +530,29 @@ export class ArcherActor implements EnemyActor {
       else this.abortShot('lost');
     }
     const alertish = this.aware === 'alert' || this.aware === 'searching';
-    const s: Sighting = canSee(ctx, this, p, {
-      range: alertish ? ARCHER.visionRangeAlert : NINJA.visionRange,
-      halfAngleDeg: NINJA.visionHalfAngleDeg,
+    const mul = this.sitting ? ARCHER_AI.sitSenseMul : 1;
+    const vision = {
+      range: (alertish ? ARCHER.visionRangeAlert : NINJA.visionRange) * mul,
+      halfAngleDeg: this.sitting ? ARCHER_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg,
       upDeg: NINJA.visionUpDeg,
       downDeg: ARCHER.visionDownDeg,
       eyeHeight: this.sitting ? ARCHER_AI.sitEyeHeight : NINJA.eyeHeight,
-    });
-    this.heard = canHear(this.pos, p);
+    };
+    let s: Sighting = canSee(ctx, this, p, vision);
+    // lookout: a player ON a route this post covers is seen from further (the archer watches that route)
+    if (!s.seen && !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= ARCHER_AI.watchRadius)) {
+      const far = canSee(ctx, this, p, { ...vision, range: ARCHER_AI.watchRange });
+      if (far.seen) s = far;
+    }
+    this.heard = this.sitting ? hearsWithin(this.pos, p, mul) : canHear(this.pos, p);
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
+      // a climber's steady vertical motion is perceived and led too (a jumper's ballistic arc is not)
+      const an = p.view().anim;
+      if (an === 'climb' || an === 'wallRunUp') this.lastKnownVel.y = p.vel.y;
       const b = p.bounds();
       this.chestOffset = (b.max.y - b.min.y) * 0.6;
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
@@ -586,6 +642,13 @@ export class ArcherActor implements EnemyActor {
     if (!this.route) {
       this.role = this.sitting ? 'sit' : 'guard';
       this.wantYaw = this.postYaw;
+      if (!this.sitting && this.watch.length) {
+        // lookout scan: its post yaw, then each covered route in turn
+        const cycle = ARCHER_AI.watchDwellPost + ARCHER_AI.watchDwell * this.watch.length;
+        this.watchT = (this.watchT + ctx.dt) % cycle;
+        const k = Math.floor((this.watchT - ARCHER_AI.watchDwellPost) / ARCHER_AI.watchDwell);
+        if (this.watchT >= ARCHER_AI.watchDwellPost && k < this.watch.length) this.wantYaw = yawToward(this.pos, this.watch[k]);
+      }
       return;
     }
     this.role = 'patrol';
@@ -620,9 +683,14 @@ export class ArcherActor implements EnemyActor {
     if (this.suspPause > 0) {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
+    } else if (!this.arrived && this.lookOnly) {
+      this.arrived = true; // an elevated post: turn to look, never leave it
+      this.lookBase = yawToward(this.pos, stim);
+      this.lookT = 0;
+      this.lookSide = 1;
     } else if (!this.arrived) {
-      // an archer looks from range: it walks toward the stimulus until it is within preferMin of it
-      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed * this.variance.speed, Math.max(0.6, ARCHER.preferMin * 0.5));
+      // on the ground it investigates like a blade: walks up to the stimulus
+      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed * this.variance.speed, ARCHER_AI.investigateArrive);
       if (r !== 'moving') {
         this.arrived = true;
         this.startLook();
@@ -886,7 +954,8 @@ export class ArcherActor implements EnemyActor {
       vz *= ARCHER_AI.leadSpeedCap / sp;
     }
     const k = horizon * (1 + jitter);
-    return { x: chest.x + vx * k, y: chest.y, z: chest.z + vz * k };
+    const vy = clamp(vel.y, -ARCHER_AI.leadSpeedCap, ARCHER_AI.leadSpeedCap);
+    return { x: chest.x + vx * k, y: chest.y + vy * k, z: chest.z + vz * k };
   }
 
   /** Track (before the lock): bow + aim toward the perceived chest led over the time still to come. */
@@ -1265,6 +1334,14 @@ function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): 
     [R / 2, R / 2],
   ]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
   return y;
+}
+
+/** canHear with the noise radius scaled (a seated guard hears less). */
+function hearsWithin(listener: Vec3, source: Actor, mul: number): boolean {
+  const r = stealthOf(source).noiseRadius * mul;
+  if (r <= 0) return false;
+  const b = source.bounds();
+  return Math.hypot((b.min.x + b.max.x) / 2 - listener.x, (b.min.y + b.max.y) / 2 - listener.y - 1, (b.min.z + b.max.z) / 2 - listener.z) <= r;
 }
 
 /** Horizontal distance from point `p` to the segment a→b. */
