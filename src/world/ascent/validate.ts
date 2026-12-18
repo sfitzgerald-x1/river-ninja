@@ -468,13 +468,19 @@ export function legProblems(level: Level): { problems: string[]; table: Record<s
   const table: Record<string, Record<string, number>> = {};
   const TREES = new Set(['pine', 'maple', 'blossom', 'bamboo']);
   let bad = 0;
+  // (the slope forest is planted by the terrain coder's leg rule — the legs end at each boss arena's north edge — so it
+  // is checked by that rule)
+  const legEnds = ASCENT.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legByZ = (z: number) => LEGS[Math.min(LEGS.length - 1, legEnds.filter((e) => z > e).length)];
   for (const d of level.decor) {
     if (!TREES.has(d.kind)) continue;
-    const leg = legAt(d.pos.x, d.pos.z);
+    const leg = d.tag?.startsWith('slope') ? legByZ(d.pos.z) : legAt(d.pos.x, d.pos.z);
     if (!leg) continue;
     const key = `${d.kind}${d.tag ? `/${d.tag}` : ''}`;
     (table[leg.id] ??= {})[key] = (table[leg.id][key] ?? 0) + 1;
-    if (!leg.trees.some((t) => t.kind === d.kind && (t.tag ?? undefined) === (d.tag ?? undefined)) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
+    // (the slide band's slope forest, tag 'slope…', is the terrain coder's: its kind must still be the leg's)
+    const slope = d.tag?.startsWith('slope');
+    if (!leg.trees.some((t) => t.kind === d.kind && (slope || (t.tag ?? undefined) === (d.tag ?? undefined))) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
   }
   if (bad > 8) out.push(`… ${bad - 8} more trees out of season`);
   for (const sd of level.solids) {

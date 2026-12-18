@@ -625,8 +625,18 @@ function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = 
   };
   // bamboo is SOFT: drawn (decor) and hiding (thicket zones), never a solid
   for (const s of level.solids) if (s.material === 'bamboo') report(`solid ${s.id}: material bamboo — bamboo is decor only (it never blocks a body, a shot or a line of sight)`);
+  // the slide band's slope forest (decor tagged 'slope…', the terrain coder's): no trunks — instead it stands only on
+  // unwalkable ground (≥ 40°) and never inside a thicket zone
+  const thicketZones = level.zones.filter((z) => z.kind === 'thicket');
+  let slopeBad = 0;
   for (const d of level.decor) {
-    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo') continue;
+    if (!d.tag?.startsWith('slope')) continue;
+    const deg = phys.terrain.slopeDeg(d.pos.x, d.pos.z);
+    const inThicket = thicketZones.some((z) => d.pos.x >= z.box.min.x && d.pos.x <= z.box.max.x && d.pos.z >= z.box.min.z && d.pos.z <= z.box.max.z);
+    if ((deg < 40 || inThicket) && slopeBad++ < 6) report(`slope decor ${d.id} (${d.kind}) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): ${inThicket ? 'inside a thicket zone' : `on ${deg.toFixed(0)}° ground (the slope forest stands on ≥ 40°)`}`);
+  }
+  for (const d of level.decor) {
+    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo' || d.tag?.startsWith('slope')) continue;
     const scale = d.scale ?? 1;
     if (treeHeight(d.kind, scale) < TREE.saplingH) continue;
     const near: Solid[] = [];
@@ -712,7 +722,7 @@ function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = 
 function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const zones = level.zones.filter((z) => z.kind === 'thicket');
-  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, r: trunkHalfWidth('bamboo', d.scale ?? 1) }));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo' && !d.tag?.startsWith('slope')).map((d) => ({ x: d.pos.x, z: d.pos.z, r: trunkHalfWidth('bamboo', d.scale ?? 1) }));
   const area = (x0: number, z0: number, x1: number, z1: number) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
   const legs = level.spawns.enemies.filter((e) => e.patrol && e.patrol.length > 1).map((e) => ({ id: e.id, line: [...e.patrol!, e.patrol![0]].map((p) => [p.x, p.z] as [number, number]) }));
   const valley = level.name === VALLEY_NAME;
@@ -756,7 +766,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
       }
   }
   const inZone = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
-  for (const g of bambooGroves(level.decor)) {
+  for (const g of bambooGroves(level.decor.filter((d) => !d.tag?.startsWith('slope')))) {
     if (!isThicketGrove(g)) continue;
     const at = `bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
     const covered = g.canes.filter((c) => inZone(c.x, c.z)).length;
@@ -787,7 +797,7 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
  */
 export function bambooDensityProblems(level: Level): string[] {
   const out: string[] = [];
-  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, id: d.id }));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo' && !d.tag?.startsWith('slope')).map((d) => ({ x: d.pos.x, z: d.pos.z, id: d.id }));
   if (!canes.length) return out;
   const B = BAMBOO;
   // clumps: single-link at clumpLink

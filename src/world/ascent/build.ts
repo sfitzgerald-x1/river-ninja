@@ -19,7 +19,7 @@ import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, type Asce
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
-import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, plantSlopeForest, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
 export const ASCENT_NAME = 'The Ascent';
@@ -1012,6 +1012,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the worn earth paths are edged with small stones (decor, no collider) on both sides
   pathEdgeRocks(b, new Rng(seed * 131 + 17));
   foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
+  // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
+  plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
   // --- the landform pass places its rocks now: every structure and trunk is in place
   const hookSolids: number[] = [];
   if (hook?.placeRocks && ctx) {
