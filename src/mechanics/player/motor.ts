@@ -30,7 +30,7 @@ import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYa
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
-import { COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
+import { ABILITY, COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
@@ -77,6 +77,9 @@ export const LOCAL = {
   pathSample: 0.1,
   /** Physics resting epsilon: a body rests this far above its support (core/physics EPS). */
   restEps: 0.001,
+  /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
+   *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
+  snapMaxDist: 4.5,
   /** m: a hazard return settles no higher than this above the shore / last safe ground it searches around (M-RETURN). */
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
@@ -738,7 +741,8 @@ export class Motor implements MotorView {
     if (d.dodgeNow && !input.pressed.dodge) input = { ...input, pressed: { ...input.pressed, dodge: true } };
     // an attack drives the body this step: its forced velocity starts no slide / vault / wall run / skim
     this.driven = !!d.setVelXZ || (!!d.anim && d.moveScale <= 0);
-    if (this.driven && d.allowParkour && this.mode === 'ground') d = { ...d, allowParkour: false };
+    // (v4.1: airborne too — no wall run / speed mantle entered from a forced drive, whatever the frame started as)
+    if (this.driven && d.allowParkour) d = { ...d, allowParkour: false };
     this.ctx = ctx;
     this.d = d;
     const dt = ctx.dt;
@@ -786,9 +790,15 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    if (d.snapTo) {
-      const to = { x: d.snapTo.x, y: d.snapTo.y + 0.02, z: d.snapTo.z };
-      if (!ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
+    const phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics) : null;
+    if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
+    const snapAsk = phase ?? (d.phaseStep ? null : d.snapTo ?? null);
+    if (snapAsk) {
+      const to = phase ? { ...phase } : { x: snapAsk.x, y: snapAsk.y + 0.02, z: snapAsk.z };
+      // (v4.1) the assassination snap is BOUNDED: never more than LOCAL.snapMaxRise above the feet (it never grants
+      // height), never more than LOCAL.snapMaxDist away on the ground plane; and (as before) the body must fit
+      const bounded = !!phase || (to.y - this.pos.y <= COMBAT.assassinLevelTolerance + 0.02 + 1e-9 && Math.hypot(to.x - this.pos.x, to.z - this.pos.z) <= LOCAL.snapMaxDist + 1e-9);
+      if (!bounded || !ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
       else {
         this.snapResult = 'applied';
         if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
@@ -808,6 +818,15 @@ export class Motor implements MotorView {
         this.pos.z = to.z;
         // a relocation is not a landing: standing is counted afresh (no wall-budget / double-jump refresh from it)
         this.standTicks = 0;
+        if (phase) {
+          // (grounded only where the end rests on its support; a phase across a drop ends in the air at its height)
+          const g = ctx.physics.groundHeight(to.x, to.z, to.y + 0.01);
+          if (to.y - g.y > 0.06) {
+            this.grounded = false;
+            this.canCoyote = false;
+            if (this.mode === 'ground' || this.mode === 'slide') this.setMode('air');
+          }
+        }
         if (travel >= 1) {
           // a TELEPORT (the PHASE step): carry on along the travel direction at no more than run speed
           const sp = Math.min(this.speedXZ(), MOVE.runSpeed);
@@ -3484,6 +3503,69 @@ export class Motor implements MotorView {
     return s && this.settles(s, ph) ? s : null;
   }
 
+  /**
+   * The PHASE step's end pose (v4.1, PlayerDirective.phaseStep, ABILITY.phase), or null when it is shortened below
+   * minDistance. Travel is HORIZONTAL along `dir`, at most `distance`, the whole body swept in pathSample steps: the first
+   * solid or kill-volume face ends it at the last free point. It never grants height: grounded, the path follows
+   * WALKABLE ground (a rise steeper than the walk limit or a step above stepHeight ends it like a wall; ground falling
+   * away by more than snapDown is crossed at the current height); airborne, the feet keep their height. Living bodies
+   * are passed through, but the end is never inside one (shortened to contact − 0.1 m); the end needs standable,
+   * hazard-free ground within safeDrop below it (else shortened to the last point that has it).
+   */
+  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics']): Vec3 | null {
+    const A = ABILITY.phase;
+    const l = Math.hypot(dir.x, dir.z);
+    if (!(l > 1e-6)) return null;
+    const ux = dir.x / l, uz = dir.z / l;
+    const h = this.height;
+    const ground = this.grounded && (this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge');
+    const step = LOCAL.pathSample;
+    const slopeRise = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180) * step + 0.01;
+    const path: { p: Vec3; s: number }[] = [];
+    let prev = { ...this.pos };
+    for (let s = step; s <= A.distance + 1e-9; s += step) {
+      const q = { x: this.pos.x + ux * s, y: prev.y, z: this.pos.z + uz * s };
+      if (ground) {
+        const g = ph.groundHeight(q.x, q.z, prev.y + MOVE.stepHeight + 0.01);
+        const rise = g.y - prev.y;
+        const walkable = g.solid ? true : ph.terrain.normal(q.x, q.z).y >= STEEP_NY;
+        if (rise > (g.solid ? MOVE.stepHeight : slopeRise) + 1e-9 || (rise > 0.01 && !walkable)) break; // a rise it could not walk
+        if (rise >= -MOVE.snapDown) q.y = Math.max(g.y, prev.y - MOVE.snapDown) + LOCAL.restEps; // follow the ground down / up
+        // (ground falling away further: crossed at the current height)
+        if (q.y > prev.y + 1e-9 && !walkable) break;
+      }
+      const b = this.bounds(h, q);
+      if (!ph.isFree(b) || ph.inZone(b, 'killVolume')) break; // the first solid / kill-volume face ends it
+      path.push({ p: q, s });
+      prev = q;
+    }
+    // the end: back along the path to the last point that is not inside a living body (contact − 0.1 m) and has
+    // standable, hazard-free ground within safeDrop below it
+    for (let i = path.length - 1; i >= 0; i--) {
+      const { p, s } = path[i];
+      if (s < A.minDistance - 1e-9) return null;
+      if (this.occupied(p, h)) {
+        // shortened to contact − 0.1 m: skip back a further 0.1 m past the body
+        i -= Math.ceil(0.1 / step);
+        if (i < 0) return null;
+        while (i >= 0 && this.occupied(path[i].p, h)) i--;
+        if (i < 0 || path[i].s < A.minDistance - 1e-9) return null;
+        i++;
+        continue;
+      }
+      const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
+      if (p.y - g.y > A.safeDrop + 1e-9) continue;
+      const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
+      if (!this.standable(land)) continue;
+      const lb = this.bounds(STAND_HEIGHT, land);
+      if (this.inHazard(lb) || this.inHazard(this.bounds(h, p))) continue;
+      const w = ph.waterAt(land.x, land.z);
+      if (w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY) continue; // never ends in deep water
+      return { ...p };
+    }
+    return null;
+  }
+
   /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
   settles(p: Vec3, ph: SimContext['physics']): boolean {
     const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
@@ -3965,6 +4047,18 @@ export class Motor implements MotorView {
       if (this.mode === 'swim' && l > MOVE.swimSpeed) {
         x *= MOVE.swimSpeed / l;
         z *= MOVE.swimSpeed / l;
+      }
+      // (v4.1: a SPRINT-ATTACK drive is capped at sprint speed on unsupported travel — off a ledge it never outruns a
+      //  sprint; other combat impulses are not capped)
+      const unsupported = () => {
+        const dt = this.ctx.dt;
+        const g = this.ctx.physics.groundHeight(this.pos.x + x * dt, this.pos.z + z * dt, this.pos.y + 0.05).y;
+        // (stairs / slopes down at a walkable grade are supported travel: not capped; a drop steeper than that is a ledge)
+        return this.pos.y - g > MOVE.snapDown + Math.hypot(x, z) * dt * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+      };
+      if (d.anim?.anim === 'sprintAttack' && l > MOVE.sprintSpeed && unsupported()) {
+        x *= MOVE.sprintSpeed / l;
+        z *= MOVE.sprintSpeed / l;
       }
       this.vel.x = x;
       this.vel.z = z;

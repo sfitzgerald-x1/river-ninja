@@ -314,11 +314,11 @@ describe('5: berserk refuses every hit', () => {
 
 // ================================================================================================= 6. phase
 describe('6: phase', () => {
-  it('(a) the directional step: a snapTo 6 m away with invulnerable — horizontal speed then ≤ run speed along the travel; the wall budget and air resources untouched', () => {
+  it('(a) the directional step (phaseStep +x) with invulnerable — horizontal speed then ≤ run speed along the travel; the wall budget and air resources untouched', () => {
     let at = -1;
     const c = scripted((m, i) => {
       if (at < 0 && !m.grounded && m.vel.y < 0.5 && i > 30) at = i;
-      return i === at ? { ...FREE, snapTo: { x: m.pos.x + 6, y: m.pos.y, z: m.pos.z }, invulnerable: true } : at >= 0 && i < at + 12 ? { ...FREE, invulnerable: true } : FREE;
+      return i === at ? ({ ...FREE, phaseStep: { x: 1, z: 0 }, invulnerable: true } as MotorDirective) : at >= 0 && i < at + 12 ? { ...FREE, invulnerable: true } : FREE;
     });
     const r = rig({ x: -10, y: 0, z: 0 }, { settle: 0, yaw: 0, combat: c, level: flatLevel([]) });
     r.run(25, { down: ['forward', 'sprint'] });
