@@ -9,6 +9,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { createNinja } from '../enemies';
+import { createHollowRonin } from '../ronin';
 import { createPlayer } from '../player';
 import { deliverHit, EVADED, makeHit } from '../shared/damage';
 import type { MotorView, PlayerOptions } from '../shared/player';
@@ -315,5 +316,97 @@ describe('A5: Berserk\'s 30 s cooldown starts when the effect ENDS (a 35 s cycle
       }
     }
     expect(hurtSteps).toBeGreaterThan(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------- A6
+describe('A6: Berserk never skips its cooldown; a bodyless target never shadows a valid alternate', () => {
+  useDepth(ALL_ON);
+  const X = 'ability1' as Action;
+  const used = (w: Arena) => ev(w, 'abilityUsed').filter((e) => e.id === 'berserk').length;
+  /** Press X at offset `off`, then every step: the step the effect ends, its cooldown there, the first re-accepted step. */
+  const cycle = (off: number, dt: number) => {
+    const w = arena();
+    w.step(emptyInput(), off, dt);
+    w.step(w.input([], [X]), 1, dt);
+    expect(used(w)).toBe(1);
+    let activeSteps = 1;
+    let endStep = -1;
+    let cdAtEnd = NaN;
+    let reStep = -1;
+    const limit = Math.ceil((ABILITY.berserk.duration + ABILITY.berserk.cooldown + 1) / dt);
+    for (let k = 1; k <= limit && reStep < 0; k++) {
+      w.step(w.input([], [X]), 1, dt);
+      const v = views(w)[0];
+      if (endStep < 0) {
+        if (v.active) activeSteps++;
+        else {
+          endStep = k;
+          cdAtEnd = v.cooldown;
+        }
+      } else if (used(w) > 1) reStep = k;
+    }
+    return { activeSteps, endStep, cdAtEnd, reStep };
+  };
+  it('every start offset 0–59 (and the reviewer\'s 300–305) at 60 Hz: active exactly 5 s, 30.000 s shown on the expiry frame, refused until exactly 1,800 ticks after it, accepted on the next', () => {
+    for (const off of [...Array.from({ length: 60 }, (_, k) => k), 300, 301, 302, 303, 304, 305]) {
+      const r = cycle(off, FIXED_DT);
+      expect(r.activeSteps, `offset ${off}`).toBe(Math.round(ABILITY.berserk.duration / FIXED_DT));
+      expect(r.cdAtEnd, `offset ${off}`).toBeCloseTo(ABILITY.berserk.cooldown, 6);
+      expect(r.reStep - r.endStep, `offset ${off}`).toBe(Math.round(ABILITY.berserk.cooldown / FIXED_DT));
+    }
+  });
+  /** The real Hollow Ronin 7 m ahead (frozen), optionally an alert blade 2.6 m right and 10 m ahead. */
+  const roninScene = (alt: boolean) => {
+    const w = arena(alt ? [dummy(51, AT(-17.4, 10), { hp: 999 })] : []);
+    const ronin = createHollowRonin({ id: 951, kind: 'shogun', boss: 'hollowRonin', pos: AT(-20, 7), yaw: Math.PI, groupId: 99 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    ronin.update = () => {};
+    Object.assign(ronin, { state: 'idle', presence: 1 });
+    w.sim.add(ronin);
+    return { w, ronin };
+  };
+  it('Fire: the bodyless (evading) real Ronin does not shadow the blade beside him — the mark moves to the blade on the press frame, the blade takes the direct hit', () => {
+    const { w, ronin } = roninScene(true);
+    (w.kit.combat as unknown as { ammo: number }).ammo = 0;
+    w.step(view(w, 0));
+    expect(throwTarget(w)?.z).toBeCloseTo(chestOf(ronin).z, 3);
+    Object.assign(ronin, { state: 'evade', presence: 0 });
+    w.step(view(w, 0));
+    expect(throwTarget(w)?.z).toBeCloseTo(10, 3);
+    w.step(view(w, 0, [], [R]));
+    w.step(view(w, 0), 80);
+    const fire = w.events('hit').filter((e) => e.kind === 'fire').map((e) => e.targetId);
+    expect(fire[0]).toBe(51);
+    expect(fire).not.toContain(951);
+  });
+  it('the shuriken likewise goes to the blade, not the bodyless Ronin', () => {
+    const { w, ronin } = roninScene(true);
+    w.step(view(w, 0));
+    Object.assign(ronin, { state: 'evade', presence: 0 });
+    w.step(view(w, 0), 2);
+    w.step(view(w, 0, [], ['throw']));
+    w.step(view(w, 0), 60);
+    const hits = w.events('hit').filter((e) => e.kind === 'shuriken').map((e) => e.targetId);
+    expect(hits).toEqual([51]);
+  });
+  it('with NO alternate the bolt flies where the Ronin was (straight along the aim) and spends its charge as today', () => {
+    const { w, ronin } = roninScene(false);
+    (w.kit.combat as unknown as { ammo: number }).ammo = 0;
+    w.step(view(w, 0));
+    Object.assign(ronin, { state: 'evade', presence: 0 });
+    w.step(view(w, 0, [], [R]));
+    w.step(view(w, 0), 30);
+    const b = w.events('throw').find((e) => e.kind === 'fireBolt')!;
+    expect(Math.abs(b.vel.x)).toBeLessThan(0.05);
+    expect(b.vel.z).toBeGreaterThan(0);
+  });
+  it('hit-stopped steps (dt × 0.25 — sim time is what counts): the same cycle in sim time', () => {
+    const dt = FIXED_DT * 0.25;
+    for (const off of [0, 7, 23, 41, 59]) {
+      const r = cycle(off, dt);
+      expect(r.activeSteps * dt, `offset ${off}`).toBeCloseTo(ABILITY.berserk.duration, 6);
+      expect(r.cdAtEnd, `offset ${off}`).toBeCloseTo(ABILITY.berserk.cooldown, 6);
+      expect((r.reStep - r.endStep) * dt, `offset ${off}`).toBeCloseTo(ABILITY.berserk.cooldown, 6);
+    }
   });
 });

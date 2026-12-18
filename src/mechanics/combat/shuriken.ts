@@ -18,6 +18,7 @@ import { closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
+import { bodyless } from './drop';
 
 /** Knockback (m/s) a shuriken gives the body it hits — a nudge, not a launch. */
 const SHURIKEN_KNOCKBACK = 2.5;
@@ -241,7 +242,7 @@ export class Shuriken implements Cuttable {
     let bestT = limit;
     let target: Actor | null = null;
     for (const a of ctx.actors) {
-      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id)) continue;
+      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || (this.burst && bodyless(a))) continue;
       const body = a.bounds();
       const h = segmentBox(this.pos, d, inflateBox(body, this.radius));
       if (!h || h.t >= bestT) continue;

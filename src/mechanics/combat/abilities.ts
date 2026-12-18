@@ -55,8 +55,11 @@ export class AbilityState {
   tick(dt: number): void {
     // BERSERK: the cooldown starts when the effect ENDS (lead's ruling: a 35 s cycle — 5 s on, 30 s recharging)
     if (this.berserkLeft > 0) {
-      this.berserkLeft = Math.max(0, this.berserkLeft - dt);
-      if (this.berserkLeft <= EPS) this.endBerserk();
+      const left = this.berserkLeft;
+      if (left <= dt + EPS) {
+        this.endBerserk(); // still active here: endBerserk starts the cooldown
+        this.berserkCd = Math.max(0, this.berserkCd - Math.max(0, dt - left));
+      } else this.berserkLeft = left - dt;
     } else this.berserkCd = Math.max(0, this.berserkCd - dt);
     this.fireCd = Math.max(0, this.fireCd - dt);
     if (this.fireCharges < ABILITY.fire.charges) {

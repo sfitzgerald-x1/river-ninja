@@ -752,7 +752,9 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!this.lockUnseen) this.lockOccludedT = ltl && !ctx.physics.lineOfSight(motor.center(), chestOf(ltl)) ? this.lockOccludedT + dt : 0;
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
-    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input);
+    // (A6: a target without a body — a Ronin's evade, a phantom mid-teleport — is never ranked: it cannot shadow a
+    // valid alternate)
+    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, (a) => !bodyless(a));
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
     // PHASE (still) ends on ANY attack (swipe, release, throw, fire, drop, sprint / slide attack, assassination): that
@@ -1464,7 +1466,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const vel = { x: dir.x * sp, y: dir.y * sp, z: dir.z * sp };
     const bodies: { a: Actor; box: Box3; v: Vec3 }[] = [];
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || (bolt && bodyless(a))) continue;
       bodies.push({ a, box: inflateBox(a.bounds(), radius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
     }
     let p = { ...o };
@@ -1512,7 +1514,7 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private throwLock(ctx: SimContext): Actor | null {
     const lt = this.lockLive(ctx);
-    return lt && !this.lockUnseen && this.lockOccludedT <= LOCK_THROW_YIELD + EPS ? lt : null;
+    return lt && !this.lockUnseen && !bodyless(lt) && this.lockOccludedT <= LOCK_THROW_YIELD + EPS ? lt : null;
   }
 
   private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean, rhythm: SwipeRhythm = 'normal'): void {
@@ -2431,8 +2433,8 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
-    if (lt && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
-    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view) : null;
+    if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
+    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view, (a) => !bodyless(a)) : null;
   }
 
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */
@@ -2461,7 +2463,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const F = ABILITY.fire;
     const chest = motor.center();
     const t0 = c.target;
-    const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && (t0.view().presence ?? 1) >= PHANTOM.hittablePresence && ctx.physics.lineOfSight(chest, chestOf(t0));
+    const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
     const dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
     const spec = {
       ownerId: self.id,
@@ -2507,7 +2509,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     for (const t of targetsInSphere(ctx, at, F.burstRadius, hostileTo(self.faction))) {
       // a body the bolt has PASSED (it dodged / evaded the bolt) takes nothing from its later splash
-      if (t === contact || passed.has(t.id) || !clearPath(ctx, at, t.bounds())) continue;
+      if (t === contact || passed.has(t.id) || bodyless(t) || !clearPath(ctx, at, t.bounds())) continue;
       deliverHit(ctx, t, hitOf(t, false));
     }
     return 'ok';

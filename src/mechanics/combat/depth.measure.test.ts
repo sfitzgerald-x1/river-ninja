@@ -220,8 +220,10 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
       for (const r of rs) if (!r.won) deaths[fightOf(r)] = (deaths[fightOf(r)] ?? 0) + 1;
       lines.push(`ROW ${name.padEnd(40)} ${won.length}/${n} · clear ${won.length ? med(won.map((r) => r.clear)).toFixed(2) : '—'} s · pips lost ${med(rs.map((r) => r.pipsLost))} (wins ${won.length ? med(won.map((r) => r.pipsLost)) : '—'}) · Berserks / run ${(berserks / n).toFixed(2)} · died in fight ${JSON.stringify(deaths)}`);
     };
-    run('SPAM + all three · 3 fights', withAbilityMash(spamBot), 3, 30);
-    run('SPAM + all three · 5 fights', withAbilityMash(spamBot), 5, 30);
+    if (!env.SKIP_SPAM) {
+      run('SPAM + all three · 3 fights', withAbilityMash(spamBot), 3, 30);
+      run('SPAM + all three · 5 fights', withAbilityMash(spamBot), 5, 30);
+    }
     run('DECENT + all three · 3 fights', withAbilities(decentBot(hintFor())), 3, 15);
     run('SKILLED + all three · 3 fights', withAbilities(skilledBot(hintFor())), 3, 15);
     run('SKILLED (no abilities) · 3 fights', skilledBot(hintFor()), 3, 15, []);

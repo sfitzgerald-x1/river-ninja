@@ -981,7 +981,7 @@ export interface FightOpts {
   /** The squad's ring centre this far NORTH (+Z) of the player (an approach from range); default 0 = around him. */
   approach?: number;
   /** The SEED drives the fight (the gauntlet must not alias): each enemy's start point within a 0.75 m disc around its
-   *  ring slot, the bot's reaction delay (0–3 frames for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
+   *  ring slot, the bot's reaction delay (0–1 frame for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
   vary?: boolean;
 }
 
@@ -1025,7 +1025,7 @@ export function fight(o: FightOpts): FightResult {
   const rng = new Rng(o.seed ?? 1);
   // (vary: an independent stream, so the bot's own random draws are not shifted by the variation)
   const vrng = new Rng((o.seed ?? 1) * 7919 + 17);
-  const reactFrames = o.vary ? Math.floor(vrng.next() * 4) : 0;
+  const reactFrames = o.vary ? Math.floor(vrng.next() * 2) : 0; // (0–1 frame: the skilled bot's dodges are frame-tight)
   const nextGap = () => (o.vary ? 6 + 4 * vrng.next() : (o.waveGap ?? 0));
   const queued: InputState[] = [];
   const sim = new Sim(level);
