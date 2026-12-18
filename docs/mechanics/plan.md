@@ -383,6 +383,13 @@ v2: climbing pursuers on climbable faces.
   a valid sighting at telegraph start and at release.
 - Ninjas act only on what they perceive: pursuit and aiming use positions from `canSee` / `canHear` / `notice`, never
   the live position of an unperceived player (`trackGrace` only delays the lose-sight timer).
+- A surviving hit alerts at once but teaches only where the blow came from: a melee attacker within 4 m and in line
+  of sight gives its position; a projectile or unseen attacker gives a point 8 m back along the hit's knockback line
+  from the contact point (clamped by a raycast, never beyond a wall). The group shout passes on that same point.
+- A player respawn counts as target loss: offensive actions are interrupted and tokens released. No token is granted
+  without a living target.
+- Ninja bodies are solid on every step, lunges included: the lunge's travel is clipped at body contact (squad-mates
+  and the player); the slash wedge reaches from there.
 - Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
   0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
   id while alert.
