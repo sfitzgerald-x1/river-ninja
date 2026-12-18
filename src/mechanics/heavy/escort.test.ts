@@ -1,0 +1,241 @@
+// H-ESCORT: heavies fighting beside a boss (the Dragon Empress's two guards). A STUB boss actor in the squad is enough
+// here (the Empress coder re-measures with the real one): it is a living, engaged `kind 'shogun'` BossActor in the
+// heavies' group. Hold band without a token, alternation with a token rest, fire discipline, no stall — and a heavy with
+// no boss in its squad behaves EXACTLY as before (determinism hash of a gate fight, recorded before the change).
+import { describe, expect, it } from 'vitest';
+import type { Actor, CharacterView, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { distXZ } from '../../core/math';
+import { bodyBox } from '../../core/physics';
+import { squadFor } from '../enemies';
+import { NO_HIT } from '../shared/damage';
+import { fireField } from '../shared/fire';
+import { HEAVY } from '../shared/tuning';
+import { gateFightHash } from './gatehash';
+import { alertOn, at, flatLevel, setup, spawn, type World } from './testkit';
+
+const E = HEAVY.escort;
+const steps = (s: number) => Math.round(s / FIXED_DT);
+
+/** A stand-in boss: engaged, alive, in group 1, standing still (it holds one melee token, as the Empress does). */
+class StubBoss implements Actor {
+  readonly kind = 'shogun' as const;
+  readonly faction = 'enemy' as const;
+  readonly groupId = 1;
+  vel: Vec3 = { x: 0, y: 0, z: 0 };
+  yaw = 0;
+  engaged = true;
+  constructor(readonly id: number, public pos: Vec3) {}
+  bounds() {
+    return bodyBox({ pos: this.pos, radius: 0.45, height: 2 });
+  }
+  alive() {
+    return true;
+  }
+  update() {}
+  receiveHit() {
+    return NO_HIT;
+  }
+  hp() {
+    return 100;
+  }
+  maxHp() {
+    return 100;
+  }
+  awareness() {
+    return 'alert' as const;
+  }
+  canBeAssassinatedBy() {
+    return false;
+  }
+  notice() {}
+  bossInfo() {
+    return { name: 'Stub Empress', fortId: -1, engaged: this.engaged, phase: 1, boss: 'dragonEmpress' as const };
+  }
+  view(): CharacterView {
+    return { id: this.id, kind: 'shogun', pos: { ...this.pos }, vel: { ...this.vel }, yaw: this.yaw, anim: 'idle', animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: true, wallNormal: null, climbDir: null, height: 2, hp: 100, maxHp: 100, invulnerable: false, hitFlash: 0, awareness: 'alert', hidden: false, aim: null, targetId: null };
+  }
+}
+
+/** Two heavies + a stub boss (holding one token) around a player at the origin; everyone alerted. */
+function escortWorld(opts: { holdToken?: boolean; boss?: boolean } = {}) {
+  const w = setup([spawn(301, at(-3, 0, 7), Math.PI), spawn(302, at(3, 0, 7), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+  const boss = new StubBoss(900, at(0, 0, 9));
+  if (opts.boss !== false) w.sim.add(boss);
+  w.run(0.05);
+  for (const h of w.heavies) alertOn(w, h as never);
+  const sq = squadFor(w.sim.physics, 1);
+  if (opts.boss !== false && opts.holdToken !== false) {
+    sq.join(boss as never);
+    sq.requestMelee(boss.id); // the Empress holds one of the two tokens while engaged
+  }
+  return { w, boss, sq };
+}
+const windups = (w: World) => w.heavies.filter((h) => h.alive() && h.view().anim === 'windup');
+
+describe('H-ESCORT: heavies beside a boss', () => {
+  it(`without a token a guard HOLDS ${E.holdMin}–${E.holdMax} m and never comes closer than ${E.crowdMin} m (20 s)`, () => {
+    // one guard; both melee tokens held by stub members (the boss + a second stand-in); a player who is not knocked about
+    const w = setup([spawn(302, at(3, 0, 7), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 9));
+    const other = new StubBoss(901, at(-14, 0, 14));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    for (const b of [boss, other]) {
+      sq.join(b as never);
+      sq.requestMelee(b.id);
+    }
+    const h = w.heavies[0];
+    let closest = Infinity;
+    let inBand = 0;
+    let n = 0;
+    w.run(20, undefined, () => {
+      const d = distXZ(h.pos, w.player.pos);
+      closest = Math.min(closest, d);
+      if (w.sim.time > 4) {
+        n++;
+        if (d >= E.holdMin - 0.6 && d <= E.holdMax + 0.6) inBand++;
+      }
+    });
+    console.log(`[escort] no-token guard: closest ${closest.toFixed(2)} m, in the band ${((inBand / n) * 100).toFixed(0)} % after 4 s, tells ${w.events('enemyTelegraph').length}`);
+    expect(closest).toBeGreaterThanOrEqual(E.crowdMin);
+    expect(inBand / n).toBeGreaterThan(0.95);
+    expect(w.events('enemyTelegraph').length).toBe(0);
+  });
+
+  it(`alternation: never two guards winding up at once; ≥ ${E.tokenRest} s between a guard's recovery and its next request; both get turns`, () => {
+    const { w } = escortWorld();
+    const requests = new Map<number, number[]>();
+    const recovers = new Map<number, number[]>();
+    const prev = new Map<number, string>();
+    let worst = 0;
+    w.run(40, undefined, () => {
+      worst = Math.max(worst, windups(w).length);
+      for (const h of w.heavies) {
+        const a = h.view().anim;
+        const was = prev.get(h.id) ?? '';
+        if (a === 'windup' && was !== 'windup') (requests.get(h.id) ?? requests.set(h.id, []).get(h.id)!).push(w.sim.time);
+        if (was === 'recover' && a !== 'recover') (recovers.get(h.id) ?? recovers.set(h.id, []).get(h.id)!).push(w.sim.time);
+        prev.set(h.id, a);
+      }
+    });
+    let minRest = Infinity;
+    for (const [id, recs] of recovers) {
+      for (const r of recs) {
+        const next = (requests.get(id) ?? []).find((t) => t > r);
+        if (next !== undefined) minRest = Math.min(minRest, next - r);
+      }
+    }
+    console.log(`[escort] alternation: wind-ups ${[...requests].map(([id, t]) => `${id}:${t.length}`).join(' ')}, worst simultaneous ${worst}, shortest rest ${minRest.toFixed(2)} s`);
+    expect(worst).toBeLessThanOrEqual(1);
+    expect(minRest).toBeGreaterThanOrEqual(E.tokenRest - FIXED_DT - 1e-9);
+    for (const h of w.heavies) expect((requests.get(h.id) ?? []).length).toBeGreaterThan(0);
+  });
+
+  it('fire lit under a guard: it leaves within 1.5 s and never re-enters', () => {
+    const { w } = escortWorld();
+    w.run(3);
+    const h = w.heavies[0];
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: { ...h.pos }, radius: 2.2, duration: 30, hitKind: 'enemyFire' });
+    let leftAt = -1;
+    let reentered = 0;
+    const t0 = w.sim.time;
+    w.run(8, undefined, () => {
+      const burning = fire.burns(w.ctx(), h.pos, 'player');
+      if (leftAt < 0 && !burning) leftAt = w.sim.time - t0;
+      else if (leftAt >= 0 && burning) reentered++;
+    });
+    console.log(`[escort] fire under a guard: out after ${leftAt.toFixed(2)} s, re-entries ${reentered} frames`);
+    expect(leftAt).toBeGreaterThanOrEqual(0);
+    expect(leftAt).toBeLessThanOrEqual(1.5);
+    expect(reentered).toBe(0);
+  });
+
+  it(`a player standing in fire with a guard 1 m away: the guard backs to ≥ ${E.fireClear} m and starts no strike; 10 s in fire never struck, struck again within 2.5 s of leaving`, () => {
+    const { w, sq } = escortWorld({ holdToken: false });
+    const fire = fireField(w.sim.physics);
+    const id = fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 0), radius: 2.2, duration: 60, hitKind: 'enemyFire' });
+    // the burn ticks would kill the stub: make it fire-proof (the test is about the guards' blades)
+    const real = w.player.receiveHit.bind(w.player);
+    (w.player as unknown as { receiveHit: (h: { kind: string }, c: SimContext) => unknown }).receiveHit = (h, c) => (h.kind === 'enemyFire' ? NO_HIT : real(h as never, c));
+    const h = w.heavies[0];
+    Object.assign(h.pos, { x: 1, y: 0, z: 0 });
+    const t0 = w.sim.time;
+    let tellsInFire = 0;
+    let closest = Infinity;
+    w.run(10, undefined, () => {
+      tellsInFire += w.events('enemyTelegraph').filter((e) => e.time === w.sim.time - FIXED_DT || e.time === w.sim.time).length > 0 && windups(w).some((x) => x.view().animProgress < 0.05) ? 1 : 0;
+      if (w.sim.time - t0 > 1.0) closest = Math.min(closest, ...w.heavies.map((x) => distXZ(x.pos, w.player.pos)));
+    });
+    const strikesInFire = w.events('hit', (p) => p.targetId === w.player.id && (p.kind as string) === 'enemySlash').length;
+    const telesInFire = w.events('enemyTelegraph').filter((e) => e.time > t0 + 0.05).length;
+    console.log(`[escort] player in fire 10 s: strikes ${strikesInFire}, tells ${telesInFire}, closest guard after 1 s ${closest.toFixed(2)} m`);
+    expect(strikesInFire).toBe(0);
+    expect(telesInFire).toBe(0);
+    expect(closest).toBeGreaterThanOrEqual(E.fireClear);
+    void tellsInFire;
+    // he steps out of the fire: struck again within 2.5 s
+    if (id !== null) fire.quench(w.ctx(), id);
+    const t1 = w.sim.time;
+    w.run(4);
+    const after = w.events('enemyTelegraph').filter((e) => e.time >= t1);
+    const firstStrike = w.events('hit', (p) => p.targetId === w.player.id && (p.kind as string) === 'enemySlash').find((e) => e.time >= t1);
+    console.log(`[escort] after leaving the fire: first tell ${after.length ? (after[0].time - t1).toFixed(2) : '–'} s, first strike ${firstStrike ? (firstStrike.time - t1).toFixed(2) : '–'} s`);
+    expect(firstStrike).toBeDefined();
+    expect(firstStrike!.time - t1).toBeLessThanOrEqual(2.5);
+    void sq;
+  });
+
+  it('no stall: a guard always holds a legal point; cornered guards do not jitter (worst stall reported)', () => {
+    // the player backs the fight into a corner of the level: guards must find hold points without oscillating
+    const { w } = escortWorld();
+    let jitter = 0;
+    let worstStill = 0;
+    const still = new Map<number, number>();
+    const lastV = new Map<number, number>();
+    w.run(20, (t) => {
+      const i = emptyInput();
+      if (t < 8) i.down.back = true; // retreat towards the level's edge
+      return i;
+    }, () => {
+      for (const h of w.heavies) {
+        const v = Math.hypot(h.vel.x, h.vel.z);
+        const lv = lastV.get(h.id) ?? 0;
+        if (v > 0.5 && lv > 0.5) {
+          // direction reversal frame to frame = jitter
+          const prevDir = (h as unknown as { _pd?: number })._pd;
+          const dir = Math.atan2(h.vel.x, h.vel.z);
+          if (prevDir !== undefined && Math.abs(((dir - prevDir + Math.PI * 3) % (Math.PI * 2)) - Math.PI) > 2.6) jitter++;
+          (h as unknown as { _pd?: number })._pd = dir;
+        }
+        lastV.set(h.id, v);
+        const d = distXZ(h.pos, w.player.pos);
+        const ok = d >= E.crowdMin - 0.05;
+        still.set(h.id, ok ? 0 : (still.get(h.id) ?? 0) + 1);
+        worstStill = Math.max(worstStill, still.get(h.id)!);
+      }
+    });
+    console.log(`[escort] no stall: direction reversals ${jitter}, worst run of frames inside crowdMin ${worstStill}`);
+    expect(jitter).toBeLessThanOrEqual(6);
+  });
+
+  it('without a boss in the squad a heavy behaves EXACTLY as before (gate-fight hashes recorded before the change)', () => {
+    expect(gateFightHash(false)).toBe('9d6beede');
+    expect(gateFightHash(true)).toBe('a05db663');
+  }, 120_000);
+
+  it('a disengaged boss does not make an escort', () => {
+    const { w, boss } = escortWorld();
+    boss.engaged = false;
+    w.run(1);
+    for (const h of w.heavies) expect((h as unknown as { escortBoss: unknown }).escortBoss).toBeNull();
+    void steps;
+  });
+});
