@@ -482,7 +482,7 @@ pocOverlay('Combat & Weapons', [
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or climb the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
-  'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations)',
+  'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
   'F1: hit volumes + body boxes · G: reset · page ?at=arena / behind / crates / ledge: start near the dummies / an assassination',
 ]);
@@ -523,8 +523,9 @@ const loop = new Loop({
     cam.look(look.x, look.y);
     cam.zoom(input.takeWheel());
     // inspection clock: paused → freeze at the current pose (no interpolation drift) with zero presentation delta;
-    // slow motion scales every presentation delta (characters, VFX, trails, damage numbers). Screen shake and the HUD's
-    // hit feedback stay real-time.
+    // slow motion scales every presentation delta (characters, VFX, trails, damage numbers). The HUD's hit feedback stays
+    // real-time. Screen shake: in INK mode it is InkVfx's (decayed by the VFX delta, so it follows the inspection clock
+    // with the rest of the VFX); in GREYBOX mode it is the POC's own trauma, decayed in real time.
     const a = paused ? 1 : alpha;
     const views: CharacterView[] = W.sim.actors.map((actor) => {
       const v = actor.view();

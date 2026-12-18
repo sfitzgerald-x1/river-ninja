@@ -251,7 +251,9 @@ export class PlayerCombat implements PlayerCombatModule {
     // (an action started in the cancellable tail of a dodge roll keeps running while the motor still reports 'dodge':
     // the real motor ends the roll when it sees the action's anim; the StubPlayer just lets the roll run out)
     const keeps = (k: CombatAction) => k.kind === 'plunge' || k.kind === 'assassinate' || canAttackIn(motor.mode) || (motor.mode === 'dodge' && k.inRoll);
-    if (this.action && (motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
+    // an air swipe that reaches the water ends there (no late hit, no pogo off the surface)
+    const splashed = this.action?.kind === 'swipe' && this.action.air && motor.mode === 'swim';
+    if (this.action && (splashed || motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
     }
@@ -329,6 +331,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * from a wall (climb / hang / wall slide / wall run) only a plunge ('above') — E lets go and plunges.
    */
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
+    if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
     if (canStartAttack(motor)) return findAssassinationTarget(ctx, self);
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = findAssassinationTarget(ctx, self);
@@ -460,7 +463,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     if (a?.kind !== 'swipe' || !a.driving) return null;
     const lungeEnd = a.spec.startup + a.spec.active;
-    if (!motor.grounded) {
+    // never forced off the ground, and never in the water (whatever the motor reports as grounded there)
+    if (!motor.grounded || motor.mode === 'swim') {
       a.driving = false;
       return null;
     }
@@ -499,7 +503,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (t === a.target) a.struck = true;
       }
       this.cutShurikens(ctx, self, w.center, (p) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -COMBAT.shurikenRadius), max: addScaled3(p, { x: 1, y: 1, z: 1 }, COMBAT.shurikenRadius) }, w));
-      if (a.air && landed && !a.pogo) {
+      if (a.air && landed && !a.pogo && motor.mode !== 'swim') {
         a.pogo = true;
         return true;
       }
@@ -631,9 +635,12 @@ export class PlayerCombat implements PlayerCombatModule {
         };
         if (a.first) d.snapYaw = a.yaw;
         if (active) {
-          const f = forwardFromYaw(a.yaw);
-          const v = spinFor(a.charge).speed;
-          d.setVelXZ = { x: f.x * v, z: f.z * v };
+          if (motor.mode !== 'swim') {
+            // the spin's drive; not requested in the water (the spin itself works there as on the ground)
+            const f = forwardFromYaw(a.yaw);
+            const v = spinFor(a.charge).speed;
+            d.setVelXZ = { x: f.x * v, z: f.z * v };
+          }
           d.noise = STEALTH.noiseAttack;
         }
         return d;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { forwardFromYaw, type Vec3 } from '../../core/math';
@@ -1279,5 +1280,85 @@ describe('swim rule', () => {
     expect(ds.filter((d) => d.anim?.anim === 'swipe').length).toBeGreaterThan(0);
     expect(ds.every((d) => d.setVelY === undefined)).toBe(true);
     expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+});
+
+describe('swim hardening (v2.1)', () => {
+  /** Drive combat directly with a fake MotorView (main's motors never report 'swim'); the StubPlayer is `self`. */
+  const rig = (mode: MotorView['mode'], grounded: boolean, at = AT(-20, -10), dummies: Parameters<typeof arena>[2] = []) => {
+    const w = arena(at, 0, dummies);
+    w.settle();
+    const pos = { ...w.p.pos };
+    const motor = {
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode,
+      modeTime: 1,
+      grounded,
+      wallNormal: null,
+      height: 1.7,
+      sneaking: false,
+      sprinting: false,
+      dodgeInvulnerable: false,
+      center: () => ({ x: pos.x, y: pos.y + 1.02, z: pos.z }),
+    } as { -readonly [K in keyof MotorView]: MotorView[K] };
+    const ds: MotorDirective[] = [];
+    const step = (pressed: Action[] = [], down: Action[] = [], released: Action[] = []) => {
+      const i = w.input(down, pressed, released);
+      ds.push(w.kit.combat.update(w.sim.context(i, FIXED_DT), w.p, motor));
+    };
+    return { w, motor, ds, step };
+  };
+
+  it('a swim motor that reports grounded gets no forced swipe drive', () => {
+    const { w, ds, step } = rig('swim', true);
+    step(['attack']);
+    for (let n = 0; n < 20; n++) step();
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+
+  it('an air swipe that reaches the water ends there: no late hit, no pogo (control: in the air it hits and pogoes)', () => {
+    for (const splash of [false, true]) {
+      const { w, motor, ds, step } = rig('air', false, AT(-20, 0), [dummy(50, AT(-20, 1.5))]);
+      step(['attack']);
+      expect(w.events('swipe')[0]).toMatchObject({ air: true });
+      if (splash) motor.mode = 'swim';
+      for (let n = 0; n < 20; n++) step();
+      expect(w.events('hit')).toHaveLength(splash ? 0 : 1);
+      expect(ds.some((d) => d.setVelY !== undefined)).toBe(!splash);
+      if (splash) expect(w.kit.combat.phase()).toBe('idle');
+    }
+  });
+
+  it('the charge spin works in the water but requests no drive there', () => {
+    const { w, ds, step } = rig('swim', false);
+    step(['attack'], ['attack']);
+    for (let n = 0; n < 60; n++) step([], ['attack']);
+    step([], [], ['attack']);
+    const k = ds.length;
+    for (let n = 0; n < 40; n++) step();
+    expect(w.events('chargeRelease')).toHaveLength(1);
+    expect(ds.slice(k - 1).some((d) => d.anim?.anim === 'chargeSpin')).toBe(true);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+
+  it('no plunge from the water: an unaware target 3.8 m below shows no prompt, E does nothing; a swipe still works', () => {
+    for (const mode of ['air', 'swim'] as const) {
+      const { w, motor, step } = rig(mode, false, AT(-20, 0), [dummy(50, AT(-20, 1.0), { awareness: 'unaware', hp: 30 })]);
+      // feet 3.8 m above the target's feet, 1 m out: an 'above' opening by geometry
+      w.p.pos.y = motor.pos.y = 3.8;
+      step();
+      expect(w.kit.combat.hud().prompt, mode).toBe(mode === 'air' ? 'Assassinate' : null);
+      if (mode === 'air') continue;
+      step(['interact']);
+      expect(w.kit.combat.phase()).toBe('idle');
+      expect(w.events('assassinate')).toHaveLength(0);
+      for (let n = 0; n < 5; n++) step();
+      step(['attack']);
+      expect(w.events('swipe')).toHaveLength(1);
+      expect(w.events('swipe')[0].air).toBe(false);
+    }
   });
 });
