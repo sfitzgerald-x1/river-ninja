@@ -188,10 +188,29 @@ describe('the ascent (buildAscent)', () => {
     expect(validateAscent(level)).toEqual(before);
   });
 
-  it('THE HARD LINE (reach closure, MOTOR_REACH): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
+  it('THE HARD LINE (reach closure, MOTOR_REACH.air): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
     const { problems, table } = ascentClosure(level);
-    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, hard-line margin ${r.hardMargin.toFixed(1)} m, ${r.reached} surfaces`).join('; ')}`);
+    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, ${r.reached} surfaces; the line's top ${r.line ? `${r.line.solid} ${r.line.top.toFixed(2)} over ${r.line.surface} by ${r.line.rise.toFixed(2)} at ${r.line.dist.toFixed(1)} m (slack ${r.line.slack.toFixed(2)})` : 'no landing'}; the far side ${r.slack ? `${r.slack.from} → ${r.slack.to}: ${r.slack.h.toFixed(2)} m across, ${r.slack.rise.toFixed(2)} m of rise` : '—'}`).join(' | ')}`);
     expect(problems).toEqual([]);
+  });
+
+  it('THE HARD LINE\'s solids (the measured lip reach): A3\'s gate cut back to the old seal (top 54.88, no lintel) is caught — the standing wall pair 4.2 m over the floor lands on it', T, () => {
+    const l: Level = structuredClone(level);
+    const A = arenasOf(l).find((a) => a.stop === 'A3')!;
+    const f = l.forts.find((ff) => ff.id === A.fortId)!;
+    const seal = f.seal![0];
+    const span = (s: { box: { min: { x: number; z: number }; max: { x: number; z: number } } }) => s.box.min.x >= seal.min.x - 1.01 && s.box.max.x <= seal.max.x + 1.01 && s.box.min.z >= seal.min.z - 0.01 && s.box.max.z <= seal.max.z + 0.01;
+    const parts = l.solids.filter((s) => (s.tag === 'seal-lintel' || s.tag === 'seal-post') && span(s));
+    l.solids = l.solids.filter((s) => !parts.includes(s));
+    // (the old seal: one door over the whole span, posts included, top 54.88)
+    seal.min.x = Math.min(seal.min.x, ...parts.map((s) => s.box.min.x));
+    seal.max.x = Math.max(seal.max.x, ...parts.map((s) => s.box.max.x));
+    seal.max.y = 54.88;
+    const { problems } = ascentClosure(l);
+    console.log(`mutation (the old A3 seal): ${problems.filter((p) => p.startsWith('arena A3')).join(' | ')}`);
+    // the closure crosses from the wall pair's top onto the door, and the line rule flags the door's top
+    expect(problems.some((p) => /arena A3: the reach closure crosses the HARD line .*\(\d+\.\d, 50\.2, [\d.]+\) temple-wall \d+ → \([\d.]+, 54\.9, [\d.]+\) door/.test(p))).toBe(true);
+    expect(problems.some((p) => /arena A3: the hard line's door .*within the motor's lip reach/.test(p))).toBe(true);
   });
 
   it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', T, () => {

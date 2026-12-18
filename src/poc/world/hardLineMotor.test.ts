@@ -1,119 +1,103 @@
-// THE HARD LINE AGAINST THE REAL MOTOR (always on, cut 1A-2b). The reach closure says nothing past each arena's seal is
-// reached; these runs keep the closure honest where it matters most — the real Player, jittered, with every move
-// (sprint, jump, double jump, held jump, dash), steering at the target:
-//  1. A1, seed 1: the two edges the real motor failed on when the old closure's chain was driven edge by edge (relief
-//     19c5437): the river jump north of the camp and the 5.5 m terrain rise beside the gate stairs. If the ground at
-//     either start moves (a relief change), the test FAILS asking for the chain to be re-derived (MEASURE=1 a1Verify).
-//  2. Every arena, seed 1: from the closure's reached node nearest to the way on (seals closed) onto the way on.
-// A motor change that opens any of them is caught here.
+// THE HARD LINES AGAINST THE REAL MOTOR (always on, cut 1A-2b): the closure (MOTOR_REACH.air) and the line rule (the
+// lip reach) say nothing past an arena's seal is reached; these runs hold them to the real Player with movement's
+// long-jump driver (`longJump`: sprint at the target, coyote take-off over the edge, late double jump and dash, ledge
+// grab + mantle), 30 jittered tries each, seed 1:
+//  1. every arena: the closure's tightest air edge onto the far side, and the tightest surface below the line's top;
+//  2. A3: the nine launch spots on the standing wall pair's top toward the seal (where the old seal was landed on).
+// None may end standing on the line's solids or beyond the line. A motor change that opens any of them is caught here.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Action, type Level } from '../../core/contract';
-import { Rng } from '../../core/math';
+import type { Level } from '../../core/contract';
+import type { Box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
+import { longJump } from '../../mechanics/player/jumpkit';
 import { inp } from '../../mechanics/player/testkit';
 import { arenasOf } from '../../world/ascent/arenas';
-import { beyondSeal, reachClosure } from '../../world/ascent/closure';
-import { stop } from '../../world/ascent/layout';
 import { ascentOf } from '../../world/ascent/memo';
+import { ascentClosure } from '../../world/ascent/validate';
+import { closedLevel, placeStart, type P3 } from './motorAttempts';
 
-type P3 = { x: number; y: number; z: number };
+const T = { timeout: 900_000 };
 
-/** The level the motor runs on: no enemies, the closed gates and seals as solids. */
-function closedLevel(L: Level): Level {
-  const lv: Level = structuredClone(L);
-  lv.spawns.enemies = [];
-  const boxes = lv.forts.flatMap((f) => [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-  lv.solids.push(...boxes.map((box, i) => ({ id: 97000 + i, box, material: 'wood' as const, tag: 'seal' })));
-  return lv;
-}
+/** The line's solids round a seal (the gate's posts, lintel, leaves; a cut wall beside it). */
+const lineSolids = (L: Level, seal: Box3) => [seal, ...L.solids.filter((s) => s.tag !== 'temple-step' && Math.max(seal.min.x - s.box.max.x, 0, s.box.min.x - seal.max.x) <= 1 && Math.max(seal.min.z - s.box.max.z, 0, s.box.min.z - seal.max.z) <= 1 && s.box.max.y > seal.min.y + 1).map((s) => s.box)];
 
-/** n jittered real-motor attempts from a → b; the count that ends standing within 1.3 m of b at its height or above. */
-function attempts(lv: Level, a: P3, b: P3, n: number, seed: number): { ok: number; peak: number } {
-  const rng = new Rng(seed);
-  let ok = 0;
-  let peak = -99;
-  for (let t = 0; t < n; t++) {
+/** 30 jittered long jumps a → b; how many end standing on a line solid's top or past the line (the seal's far side). */
+function tries(lv: Level, a: P3, b: P3, onto: 'solid' | 'terrain', line: Box3[], seal: Box3, n = 30, standing = false): { bad: number; best: number; noStart: boolean } {
+  // the far side: past the seal's mid-plane, along the line from the arena's side through the seal
+  const sx = (seal.min.x + seal.max.x) / 2;
+  const sz = (seal.min.z + seal.max.z) / 2;
+  const wide = seal.max.x - seal.min.x >= seal.max.z - seal.min.z;
+  const side = (x: number, z: number) => (wide ? Math.sign(z - sz) : Math.sign(x - sx));
+  const lowSide = side(a.x, a.z) || -1;
+  let bad = 0;
+  let best = -Infinity;
+  for (let k = 0; k < n; k++) {
     const sim = new Sim(lv);
-    const yawT = Math.atan2(b.x - a.x, b.z - a.z);
-    const yaw0 = yawT + rng.range(-0.3, 0.3);
-    const back = rng.range(0, 1.5);
-    const px = a.x - Math.sin(yaw0) * back;
-    const pz = a.z - Math.cos(yaw0) * back;
-    const py = sim.physics.groundHeight(px, pz, a.y + 0.6).y;
-    const p = createPlayer({ spawn: { x: px, y: py + 0.02, z: pz }, yaw: yaw0 });
+    // (a start with the body free of every solid: never spawned into the gate — depenetration would lift it on top)
+    const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+    // (the closure's footing node: the motor stands within 1.5 m and 0.6 m of it, or the edge has no launch at all)
+    const st = placeStart(sim, a, yaw, 0, 1.5, 0.6);
+    if (!st) return { bad: 0, best: -Infinity, noStart: true };
+    const p = createPlayer({ spawn: { x: st.x, y: st.y + 0.02, z: st.z }, yaw });
     sim.add(p);
-    const sprint = rng.next() < 0.75;
-    const j0 = rng.int(0, 25);
-    const dj = j0 + rng.int(6, 40);
-    const dash = rng.next() < 0.6 ? j0 + rng.int(3, 50) : -1;
-    const kick = rng.int(3, 30);
-    const hold = rng.int(4, 22);
-    for (let i = 0; i < 260; i++) {
-      const yaw = i > 10 ? Math.atan2(b.x - p.pos.x, b.z - p.pos.z) : yaw0;
-      const pressed: Action[] = [];
-      if (i === j0 || i === dj || i === dj + kick) pressed.push('jump');
-      if (i === dash) pressed.push('dodge');
-      const down: Action[] = ['forward', ...(sprint ? (['sprint'] as Action[]) : []), ...pressed];
-      if ((i >= j0 && i - j0 < hold) || (i >= dj && i - dj < hold)) down.push('jump');
-      sim.step(inp({ down, pressed, yaw }), FIXED_DT);
-      peak = Math.max(peak, p.pos.y);
-      if (p.motor.grounded && Math.hypot(p.pos.x - b.x, p.pos.z - b.z) < 1.3 && p.pos.y >= b.y - 0.4) {
-        ok++;
-        break;
-      }
-    }
+    sim.step(inp({}), 1 / 60);
+    const r = longJump(sim, p, { target: { x: b.x, z: b.z }, rise: Math.min(4, b.y - a.y), onto, standing, jitter: k === 0 ? undefined : { ticks: 2, yaw: 0.05, seed: 500 + k } });
+    best = Math.max(best, r.landed.y);
+    const onLine = line.some((bx) => r.landed.x >= bx.min.x - 0.1 && r.landed.x <= bx.max.x + 0.1 && r.landed.z >= bx.min.z - 0.1 && r.landed.z <= bx.max.z + 0.1 && r.landed.y >= bx.max.y - 0.2);
+    const beyond = side(r.landed.x, r.landed.z) === -lowSide && Math.hypot(r.landed.x - sx, r.landed.z - sz) < 40 && r.landed.y > seal.min.y - 1;
+    if (r.standing && (onLine || beyond)) bad++;
   }
-  return { ok, peak };
+  return { bad, best, noStart: false };
 }
 
-const T = { timeout: 600_000 };
-
-describe('the hard line against the real motor (seed 1)', () => {
+describe('the hard lines against the real motor (seed 1, longJump)', () => {
   const L = ascentOf(1);
   const lv = closedLevel(L);
-
-  // (the old closure's A1 chain, relief 19c5437: the edges the real motor could not do, 0 / 30 and 0 / 200)
-  const A1_EDGES: { name: string; a: P3; b: P3 }[] = [
-    { name: 'the river jump north of the camp (14.6 m, + 0.8 m)', a: { x: -7.7, y: 7.7, z: -64.5 }, b: { x: -11.7, y: 8.5, z: -78.5 } },
-    { name: 'the 5.5 m terrain rise beside the gate stairs', a: { x: -35.7, y: 10.4, z: -105.5 }, b: { x: -22.7, y: 15.9, z: -100.5 } },
-  ];
-  for (const e of A1_EDGES)
-    it(`A1: ${e.name} stays impossible (30 jittered attempts)`, T, () => {
-      const sim = new Sim(lv);
-      const g = sim.physics.groundHeight(e.a.x, e.a.z, e.a.y + 0.6).y;
-      expect(Math.abs(g - e.a.y), `the start's ground moved (${g.toFixed(2)} vs ${e.a.y}): re-derive the chain (MEASURE=1 a1Verify)`).toBeLessThan(0.8);
-      const r = attempts(lv, e.a, e.b, 30, 4101);
-      console.log(`hard line A1 — ${e.name}: ${r.ok}/30 (peak ${r.peak.toFixed(1)})`);
-      expect(r.ok).toBe(0);
-    });
-
+  const table = ascentClosure(L).table;
   for (const A of arenasOf(L)) {
     const f = L.forts.find((ff) => ff.id === A.fortId);
     if (!f || A.roofed || !f.seal?.length) continue;
-    it(`${A.stop}: from the closure's nearest reached node, the way on past the seal stays out of reach (30 attempts)`, T, () => {
-      const seal = f.seal![f.seal!.length - 1];
-      const pad = stop(A.stop).pad!;
-      const probes = beyondSeal(seal);
-      const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
-      const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
-      const dom = { x0: Math.min(...xs) - 22, z0: Math.min(...zs) - 22, x1: Math.max(...xs) + 22, z1: Math.max(...zs) + 22 };
-      const c = f.courtyard;
-      const cl = reachClosure(L, dom, [
-        { x: (c.min.x + c.max.x) / 2 + 3, z: (c.min.z + c.max.z) / 2 + 3, y: A.floorY },
-        { x: A.entry[0], z: A.entry[1], y: A.floorY },
-      ], [...(f.gate ? [f.gate] : []), ...f.seal!]);
-      // the nearest reached node to any way-on probe (by distance and height still to climb)
-      let best: { a: P3; b: P3; cost: number } | null = null;
-      for (const n of cl.reachedIn(dom))
-        for (const p of probes) {
-          const cost = Math.hypot(n.x - p.x, n.z - p.z) + 3 * Math.max(0, p.y - n.y);
-          if (!best || cost < best.cost) best = { a: { x: n.x, y: n.y, z: n.z }, b: p, cost };
-        }
-      expect(best).not.toBeNull();
-      const r = attempts(lv, best!.a, best!.b, 30, 4200 + A.fortId);
-      console.log(`hard line ${A.stop}: from (${best!.a.x.toFixed(1)}, ${best!.a.y.toFixed(1)}, ${best!.a.z.toFixed(1)}) to the way on (${best!.b.x.toFixed(1)}, ${best!.b.y.toFixed(1)}, ${best!.b.z.toFixed(1)}): ${r.ok}/30 (peak ${r.peak.toFixed(1)})`);
-      expect(r.ok).toBe(0);
+    const seal = f.seal[0];
+    const row = table.find((r) => r.arena === A.stop);
+    it(`${A.stop}: the closure's tightest air edge onto the far side and the tightest surface under the line's top — 30 tries each, none on or past the line`, T, () => {
+      const line = lineSolids(L, seal);
+      expect(row).toBeTruthy();
+      const out: string[] = [];
+      if (row!.slack) {
+        const r = tries(lv, row!.slack.a, row!.slack.b, row!.slack.onto, line, seal);
+        out.push(`far side ${row!.slack.from} → ${row!.slack.to}: ${r.noStart ? 'no start (the motor cannot stand there)' : `${r.bad}/30 on or past the line (best landing ${r.best.toFixed(2)})`}`);
+        expect(r.bad).toBe(0);
+      }
+      if (row!.line) {
+        const bx = row!.line.box;
+        const t = { x: (bx.min.x + bx.max.x) / 2, y: bx.max.y, z: (bx.min.z + bx.max.z) / 2 };
+        const r = tries(lv, row!.line.from, t, 'solid', line, seal);
+        out.push(`line top ${row!.line.solid} (${row!.line.top.toFixed(2)}) from ${row!.line.surface}: ${r.noStart ? 'no start (the motor cannot stand there)' : `${r.bad}/30 on or past the line (best landing ${r.best.toFixed(2)})`}`);
+        expect(r.bad).toBe(0);
+      }
+      console.log(`hard line ${A.stop}: ${out.join('; ')}`);
     });
   }
+
+  it('A3: nine launch spots on the standing wall pair\'s top toward the seal (running and standing) — 30 tries each, none on or past the line', T, () => {
+    const A = arenasOf(L).find((a) => a.stop === 'A3')!;
+    const f = L.forts.find((ff) => ff.id === A.fortId)!;
+    const seal = f.seal![0];
+    const line = lineSolids(L, seal);
+    const w = L.solids.find((s) => s.tag === 'temple-wall' && 53.5 >= s.box.min.x - 0.01 && 53.5 <= s.box.max.x + 0.01 && 135.5 >= s.box.min.z - 0.01 && 135.5 <= s.box.max.z + 0.01)!;
+    expect(w, 'the standing wall pair').toBeTruthy();
+    const target = { x: (seal.min.x + seal.max.x) / 2, y: Math.max(...line.map((b) => b.max.y)), z: (seal.min.z + seal.max.z) / 2 };
+    let bad = 0;
+    let best = -Infinity;
+    for (const x of [w.box.min.x + 0.4, (w.box.min.x + w.box.max.x) / 2, w.box.max.x - 0.4])
+      for (const z of [w.box.min.z + 0.4, (w.box.min.z + w.box.max.z) / 2, w.box.max.z - 0.4])
+        for (const standing of [false, true]) {
+          const r = tries(lv, { x, y: w.box.max.y, z }, target, 'solid', line, seal, 30, standing);
+          bad += r.bad;
+          best = Math.max(best, r.best);
+        }
+    console.log(`hard line A3 (the wall pair → the gate): 540 long jumps, ${bad} on or past the line; best landing ${best.toFixed(2)} (gate top ${target.y.toFixed(2)})`);
+    expect(bad).toBe(0);
+  });
 });

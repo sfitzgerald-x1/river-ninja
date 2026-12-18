@@ -75,3 +75,30 @@ export function airReach(runUp: number, rise: number, onto: 'solid' | 'terrain',
   } else j = A.rise.findIndex((h) => h >= rise - 1e-9);
   return row[j];
 }
+
+// LIP REACH (mirrored from shared `MOTOR_REACH.lip` / `lipReach` / `LINE_TOP_MARGIN`, rn/mechanics-lead dc04efb; movement's
+// measurement rn/movement 63b97ee): the highest solid top the real Player lands on, m above the LAUNCH surface, by
+// horizontal distance from the launch edge to the face. Within ≈ 15 m it is the vertical budget (6.7 m); farther the
+// air reach takes over.
+export const LIP = {
+  dist: [0, 2, 5, 10, 15, 20, 25],
+  rise: [6.39, 6.7, 6.7, 5.89, 5.81, 3.93, -0.65],
+} as const;
+
+/** Margin a hard line's top keeps over the measured lip reach (m): 6.7 + 0.8 = the 7.5 m vertical budget. */
+export const LINE_TOP_MARGIN = 0.8;
+
+/**
+ * The highest solid top (m above the LAUNCH surface) a player can land on at horizontal distance `dist` from his launch
+ * edge: an UPPER bound (the value at the grid point at or below `dist`, never less than any farther point's). −Infinity
+ * beyond the air reach. A hard line's top must exceed launch + lipReach(dist) + LINE_TOP_MARGIN for every standable
+ * surface on its low side.
+ */
+export function lipReach(dist: number): number {
+  if (dist > AIR_REACH_MAX + 2) return -Infinity;
+  let i = 0;
+  for (let k = 0; k < LIP.dist.length; k++) if (LIP.dist[k] <= Math.max(0, dist) + 1e-9) i = k;
+  let top = -Infinity;
+  for (let k = i; k < LIP.rise.length; k++) top = Math.max(top, LIP.rise[k]);
+  return top;
+}

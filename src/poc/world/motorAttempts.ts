@@ -18,23 +18,24 @@ export function closedLevel(L: Level): Level {
 }
 
 /**
- * A start standing on the stood surface at `a` (its height ± 0.3 m), `back` m behind it along `yaw`, with the body free
+ * A start standing on the stood surface at `a` (its height ± `dy` m), `back` m behind it along `yaw`, with the body free
  * of every solid (never spawned into one — depenetration would lift it onto the solid's top): the nearest such spot within
- * 0.6 m on a 0.1 m grid, or null.
+ * `reach` m on a 0.1 m grid, or null.
  */
-export function placeStart(sim: Sim, a: P3, yaw: number, back: number): P3 | null {
+export function placeStart(sim: Sim, a: P3, yaw: number, back: number, reach = 0.6, dy = 0.3): P3 | null {
   const cx = a.x - Math.sin(yaw) * back;
   const cz = a.z - Math.cos(yaw) * back;
   let best: P3 | null = null;
   let bestD = Infinity;
-  for (let i = -6; i <= 6; i++)
-    for (let j = -6; j <= 6; j++) {
+  const n = Math.ceil(reach / 0.1);
+  for (let i = -n; i <= n; i++)
+    for (let j = -n; j <= n; j++) {
       const x = cx + i * 0.1;
       const z = cz + j * 0.1;
       const d = Math.hypot(x - cx, z - cz);
-      if (d > 0.6 || d >= bestD) continue;
-      const y = sim.physics.groundHeight(x, z, a.y + 0.6).y;
-      if (Math.abs(y - a.y) > 0.3) continue;
+      if (d > reach || d >= bestD) continue;
+      const y = sim.physics.groundHeight(x, z, a.y + dy + 0.3).y;
+      if (Math.abs(y - a.y) > dy) continue;
       if (!sim.physics.isFree(box3(x - 0.37, y + 0.04, z - 0.37, x + 0.37, y + 1.72, z + 0.37))) continue;
       best = { x, y, z };
       bestD = d;
