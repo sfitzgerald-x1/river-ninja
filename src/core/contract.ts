@@ -313,9 +313,10 @@ export interface Backdrop {
   seed: number;
 }
 
-/** A waterfall: water leaves the upper reach at `lip` (world point on the lip's centre, water-surface height) and lands at
- *  `foot` (world point at the plunge pool's surface). `dir` = unit XZ flow direction; `halfWidth` = half the sheet's
- *  width (m) across `dir`; `drop` = lip.y − foot.y (m, > 0). */
+/** A waterfall. `lip` = world point at the centre of the lip, at the upper water surface; `foot` = world point at the
+ *  plunge pool's water surface. `dir` = unit XZ direction of the incoming flow; `halfWidth` = half the sheet's width (m),
+ *  measured perpendicular to `dir`. `drop` (m) is redundant and kept for compatibility: it must equal `lip.y - foot.y`
+ *  and be > 0. */
 export interface Fall {
   lip: Vec3;
   foot: Vec3;
@@ -331,9 +332,11 @@ export interface Level {
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
-  /** Optional waterfalls joining river reaches (where water drops from one pool to the next). Visual + validator data:
-   *  the water surface never spans a fall (each reach ends at its lip); renderers draw a vertical falling-water ribbon from
-   *  `lip` down to `foot` plus foam / mist, and validators can check reaches against them. Absent = none. */
+  /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
+   *  a fall: an upper reach's last point is pulled back short of the lip (so its rounded cap stays behind it) and the lower
+   *  reach starts somewhere in the plunge pool, not necessarily at `foot`. `falls` supplies the ribbon + validator data the
+   *  reaches alone do not: renderers draw a near-vertical falling-water ribbon from `lip` to `foot` (foot may sit
+   *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
   falls?: Fall[];
   decor: Decor[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
