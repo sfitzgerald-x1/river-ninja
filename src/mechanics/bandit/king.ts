@@ -44,9 +44,11 @@ export const KING_AI = {
   // --- K2 (review of 0282290) ---
   waveGap: 4, // s between two owed waves (a double crossing in one hit)
   waveRetry: 0.5, // s between entry searches while no vault entry is valid
-  waveWalkInAfter: 3, // s without a valid vault entry → the henchman walks in through a ground-level entrance
+  runInFloorBand: 1.5, // m: an entrance box whose bottom is within this of his floor is a RUN-IN (ground level), else a VAULT (wall top)
+  runInOutside: 1.2, // m outside the courtyard edge where a run-in reinforcement appears
   perchDy: 1.2, // m the target's feet above his: PERCHED — no ground attacks; he throws (and leaps onto the perch)
   perchThrowCooldown: 2.5, // s between cleavers while the target stays perched (else cleaverThrow.cooldown)
+  belowThrowMin: 1.2, // m: at a target below his floor (down the bank) he throws from as close as this (over the lip)
   perchBand: [5, 14] as readonly number[], // m (horizontal) he throws from at a perched target; he repositions into it
   leapDownMin: 1.5, // m: from above (on a perch himself) he leaps down at a target this close or further
   // perception
@@ -61,6 +63,7 @@ export const KING_AI = {
   // movement
   stopDistance: 2.3, // m (centre to centre) he walks in to
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
+  outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
   decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
   decideMax: 0.75,
   // flurry
@@ -71,7 +74,8 @@ export const KING_AI = {
   flurryHeight: 2.4, // m the wedge reaches above his feet
   // charge
   chargeSubstep: 0.2,
-  chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops there, stunned)
+  chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops at the lip and teeters: ledgeTeeter; only a SOLID gives the full stun)
+  ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s at × stunDamageMul; the teeter: × 1)
   chargeKnockback: 14, // m/s down-range
   chargeLift: 0.3,
   chargeMinLaneClear: 3, // m: he only charges down a lane that is clear at least this far
@@ -93,6 +97,14 @@ export const KING_AI = {
   knockbackTakenMul: 0.05,
   // phased player lost
   lostFlurryWithin: 1.5, // s after losing him: one flurry at the last known position
+  // K8a.4 CHIP FROM COVER: a damaging hit is fresh evidence (he seeks its source for hitSeek s — not "perceiving" him);
+  // hits from a player he cannot perceive or reach: from the chipArm-th within chipWindow s he cuts thrown projectiles
+  // out of the air until he perceives a reachable player; unreachableReset s of that pressure → he resets (the
+  // Ronin's / Shogun's numbers)
+  hitSeek: 3.0,
+  chipArm: 2,
+  chipWindow: 6,
+  unreachableReset: 20,
   lostTurnRate: 0.8, // rad/s while holding the centre
   // henchmen
   henchPostRadius: 3.2,
@@ -171,10 +183,9 @@ export class BanditKing implements BossActor {
   private aware: Awareness = 'unaware';
   private phase: 1 | 2 | 3 = 1;
   private enraged = false;
-  /** Owed henchman waves (sizes), in order; the next may come at nextWaveAt; entries searched since waveSince. */
+  /** Owed henchman waves (sizes), in order; the next may come at nextWaveAt. */
   private waveQueue: number[] = [];
   private nextWaveAt = -Infinity;
-  private waveSince = -Infinity;
   /** Cleavers in flight (invalidated on disengage / defeat). */
   private cleavers: ProjectileLike[] = [];
   /** Throws at a perched target; after each one a LEAP onto the perch is owed (taken as soon as he can land there). */
@@ -197,6 +208,13 @@ export class BanditKing implements BossActor {
 
   // perception
   private perceived = false;
+  /** K8a.4: seeking a hit's source until; recent unanswerable hits; projectiles cut; pressure start. */
+  private seekUntil = -Infinity;
+  private chipTimes: number[] = [];
+  deflectArmed = false;
+  /** K8a.5: a chip-timeout reset is LATCHED through the return to camp (the same unreachable player cannot re-engage). */
+  resetLatched = false;
+  private pressureSince: number | null = null;
   private lastKnown: Vec3 | null = null;
   private lastKnownTime = -Infinity;
   private lostAt: number | null = null;
@@ -221,7 +239,9 @@ export class BanditKing implements BossActor {
   // henchmen
   private readonly withHenchmen: boolean;
   private henchmen: BanditActor[] = [];
-  private henchPosts: Vec3[] = [];
+  /** The camp's henchman posts as the player first sees them (adopted level bandits' posts — sitting or not — or the
+   *  ring he made): a reset puts his first three back on them, refills sit where the post sits. */
+  private henchPosts: { pos: Vec3; yaw: number; rest: boolean }[] = [];
   private henchSetUp = false;
   private refillPending = false;
   private returnT = 0;
@@ -302,6 +322,11 @@ export class BanditKing implements BossActor {
     if (!this.alive()) return NO_HIT;
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
+    // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
+    // out of the air (shared delivery emits `deflect`)
+    if (fromPlayer && hit.kind === 'shuriken' && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
+    if (fromPlayer && this.resetLatched) this.resetLatched = false;
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
@@ -324,11 +349,12 @@ export class BanditKing implements BossActor {
     // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
     // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
     const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
-    const openMul = this.state === 'stun' ? K.stunDamageMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
+    const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
     this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
     this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
     if (fromPlayer) this.know(p!.pos, ctx.time);
+    if (fromPlayer && r.damage > 0 && !this.isPhased(p!)) this.freshEvidence(ctx, p!);
     this.engage(ctx);
     if (r.killed) {
       this.die(ctx);
@@ -378,7 +404,6 @@ export class BanditKing implements BossActor {
     this.abortAttack();
     this.phaseEvents = [];
     this.waveQueue = [];
-    this.waveSince = -Infinity;
     this.nextWaveAt = -Infinity;
     this.cutCleavers();
     this.setState('dead', 0);
@@ -393,7 +418,7 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
-    if (!this.alive()) return;
+    if (!this.alive() || this.resetLatched) return; // latched after a chip timeout: no re-engagement (K8a.5)
     if (this.aware !== 'alert') {
       this.aware = 'alert';
       ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'alert', reason: 'boss' });
@@ -417,7 +442,6 @@ export class BanditKing implements BossActor {
     this.enraged = false;
     this.phaseEvents = []; // no bossPhase after bossDisengaged
     this.waveQueue = [];
-    this.waveSince = -Infinity; // a new fight's wave waits its own walk-in time
     this.nextWaveAt = -Infinity;
     this.cutCleavers(); // nothing of the abandoned fight may land (B2)
     this.throwReadyAt = 0;
@@ -425,6 +449,8 @@ export class BanditKing implements BossActor {
     this.perchLeapOwed = false;
     this.lastKnown = null;
     this.lostAt = null;
+    this.clearChip();
+    this.seekUntil = -Infinity;
     this.targetId = null;
     this.history = [];
     this.aware = 'unaware';
@@ -432,10 +458,39 @@ export class BanditKing implements BossActor {
     // henchmen: the first `start` living ones stand down at the camp posts; extras leave; missing ones are refilled
     const living = this.henchmen.filter((h) => h.alive());
     living.forEach((h, k) => (k < K.henchmen.start ? h.standDown(ctx) : h.despawn()));
+    // the stayers take the camp's posts back (a vaulted / run-in survivor too), sitting where the post sits
+    const free = [...this.henchPosts];
+    for (const h of living.slice(0, K.henchmen.start)) {
+      if (!free.length) break;
+      free.sort((a, b) => distXZ(a.pos, h.pos) - distXZ(b.pos, h.pos));
+      const post = free.shift()!;
+      h.assignPost(post.pos, post.yaw, post.rest);
+    }
     this.henchmen = this.henchmen.filter((h) => h.alive());
     this.refillPending = true;
     this.returnT = 0;
     this.setState('return', 0);
+  }
+
+  /** His henchmen's stand-down filter: a player outside his arena while his chip-timeout reset is latched (K8a.6). */
+  private readonly latchFilter = (q: Vec3): boolean => this.resetLatched && !boxContains(this.courtyard, q);
+  /**
+   * The latch ends once the camp is restored (he stands at his post, dormant; every henchman unaware, none owed) and the
+   * player is back on ground he can reach inside his arena — or at once when the player backs out beyond the leash, or
+   * when the player inside his arena has his henchmen fighting (a grunt saw him walk in).
+   */
+  private updateLatch(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive()) return;
+    const beyond = !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash;
+    const inside = boxContains(this.courtyard, p.pos) && this.reachable(p.pos);
+    const hench = this.henchmen.filter((h) => h.alive());
+    const restored = this.state === 'dormant' && distXZ(this.pos, this.post) <= 0.6 && !this.refillPending && hench.every((h) => h.awareness() === 'unaware');
+    const fighting = hench.some((h) => h.awareness() === 'alert');
+    if (beyond || (inside && (restored || fighting))) this.resetLatched = false;
+    // standing down: his henchmen do not pursue — nor take thrown hits from — that player outside the arena on their
+    // way home. The filter reads the LIVE latch, so every exit (restored, leash, fighting, a blade) ends it at once
+    for (const h of hench) h.ignorePlayer = this.latchFilter;
   }
 
   /** Cleavers still in flight vanish (the kit's projectile `cut()`: removed the way it expires — no impact event). */
@@ -491,8 +546,17 @@ export class BanditKing implements BossActor {
         this.disengage(ctx);
       } else if (!this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
         this.disengage(ctx);
+      } else if (this.deflectArmed) {
+        // the chip rule: a perceived, reachable player ends it; unreachableReset of it → he resets the encounter
+        if (this.perceived && this.reachable(p.pos)) this.clearChip();
+        else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) {
+          this.disengage(ctx);
+          this.resetLatched = true;
+          for (const h of this.henchmen) if (h.alive()) h.ignorePlayer = this.latchFilter;
+        }
       }
     }
+    if (this.resetLatched) this.updateLatch(ctx);
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
     if (this.engaged && this.waveQueue.length > 0 && ctx.time >= this.nextWaveAt) this.spawnWave(ctx);
@@ -562,6 +626,33 @@ export class BanditKing implements BossActor {
     return p.pos.y - this.post.y <= KING_AI.arenaFloorBand;
   }
 
+  /**
+   * A damaging hit from a (non-Phased) player is FRESH EVIDENCE: no longer lost — he seeks the hit's source for hitSeek
+   * s (new chops still need current perception). A hit he could not answer (unperceived or unreachable) counts toward
+   * the chip rule: from the chipArm-th within chipWindow s he deflects thrown projectiles.
+   */
+  private freshEvidence(ctx: SimContext, p: Actor): void {
+    this.lostAt = null;
+    this.lostFlurryDone = false;
+    this.seekUntil = ctx.time + KING_AI.hitSeek;
+    if (this.state === 'hold') this.setState('approach', 0);
+    if (this.perceived && this.reachable(p.pos)) return;
+    this.chipTimes = this.chipTimes.filter((t) => ctx.time - t <= KING_AI.chipWindow);
+    this.chipTimes.push(ctx.time);
+    if (this.chipTimes.length >= KING_AI.chipArm && !this.deflectArmed) {
+      this.deflectArmed = true;
+      this.pressureSince = ctx.time;
+    }
+  }
+  /** On his floor and inside (or just outside) his arena: somewhere he can walk to and strike. */
+  private reachable(at: Vec3): boolean {
+    return Math.abs(at.y - this.pos.y) <= KING_AI.perchDy && this.outsideBy(at) <= KING_AI.outOfReach;
+  }
+  private clearChip(): void {
+    this.chipTimes = [];
+    this.deflectArmed = false;
+    this.pressureSince = null;
+  }
   private isPhased(p: Actor): boolean {
     const st = stealthOf(p);
     return !!st.phased || !!st.untargetable;
@@ -598,8 +689,10 @@ export class BanditKing implements BossActor {
         this.lostAt = null;
         if (this.state === 'hold') this.setState('approach', 0);
       }
-      this.squad?.share(p.pos, ctx.time, 3);
-    } else if (engaged && this.isPhased(p) && this.lostAt === null) {
+      if (engaged && !this.resetLatched) this.squad?.share(p.pos, ctx.time, 3);
+    } else if (engaged && this.lostAt === null && (this.isPhased(p) || (ctx.time - this.lastKnownTime > KING_AI.trackGrace && ctx.time > this.seekUntil))) {
+      // a Phased player — or any player he has not perceived for trackGrace — is LOST: one flurry at the last known
+      // position, then he holds the centre (K8a.3 B2: never a new leap on stale information)
       this.lostAt = ctx.time;
       this.lostFlurryDone = false;
     }
@@ -614,7 +707,7 @@ export class BanditKing implements BossActor {
   /** Where he strikes: the perceived player, else (within trackGrace / while lost) the last known position. */
   private aimPoint(ctx: SimContext): Vec3 | null {
     if (this.perceived && ctx.player) return ctx.player.pos;
-    if (this.lastKnown && (ctx.time - this.lastKnownTime <= KING_AI.trackGrace || this.lostAt !== null)) return this.lastKnown;
+    if (this.lastKnown && (ctx.time - this.lastKnownTime <= KING_AI.trackGrace || ctx.time <= this.seekUntil || this.lostAt !== null)) return this.lastKnown;
     return this.lastKnown;
   }
 
@@ -662,6 +755,14 @@ export class BanditKing implements BossActor {
   }
 
   /** A goal pulled inside the courtyard (his footprint inset). */
+  /** How far (m, horizontal) `p` stands outside his courtyard (0 inside). */
+  private outsideBy(p: Vec3): number {
+    const c = this.courtyard;
+    const dx = Math.max(c.min.x - p.x, 0, p.x - c.max.x);
+    const dz = Math.max(c.min.z - p.z, 0, p.z - c.max.z);
+    return Math.hypot(dx, dz);
+  }
+  /** A goal pulled inside the courtyard (his footprint inset). */
   private clampInside(p: Vec3): Vec3 {
     const c = this.courtyard;
     const m = KING_R + KING_AI.insetMargin;
@@ -708,11 +809,20 @@ export class BanditKing implements BossActor {
       this.repositionForThrow(ctx, at, d);
       return;
     }
+    // a target that stepped out through an OPEN side (beyond the courtyard by outOfReach, still inside his leash): out
+    // of his reach like a perch — the cleaver at the perch cadence, never a standoff at the line (K8)
+    if (this.outsideBy(at) > KING_AI.outOfReach) {
+      if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
+      this.repositionForThrow(ctx, at, d);
+      return;
+    }
     this.perchSpot = null;
-    // he stands above the target (on a perch himself): he leaps down at it
+    // he stands above the target (on a perch himself, or the target went down a bank he will not take): he leaps down
+    // at it if he can land there; else — out of reach below — the cleaver, as at a perched target (K8: never a standoff)
     if (-dy > K.walkMaxDrop) {
-      if (this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
-      if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance);
+      if (this.perceived && this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
+      if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
+      this.repositionForThrow(ctx, at, d);
       return;
     }
     if (this.decideIn <= 0 && this.grounded && Math.abs(dy) < 2.5) {
@@ -734,19 +844,34 @@ export class BanditKing implements BossActor {
   private perchAttack(ctx: SimContext, at: Vec3, d: number): boolean {
     if (ctx.time < this.throwReadyAt) return false;
     const lane = ctx.physics.lineOfSight(this.releaseOrigin(this.pos, at), this.targetChest(ctx, at));
-    if (this.perchLeapOwed && d <= KING_AI.leapRangeMax + 1.2 && this.leapLanding(ctx, at, true)) return this.startAttack(ctx, 'chop', at);
-    if (!lane || d < KING_AI.perchBand[0] - 1 || d > KING_AI.perchBand[1] + 2) return false;
+    // a NEW chop only at a player he perceives NOW (never onto a perch he last saw him on)
+    if (this.perceived && this.perchLeapOwed && d <= KING_AI.leapRangeMax + 1.2 && this.leapLanding(ctx, at, true)) return this.startAttack(ctx, 'chop', at);
+    const [lo, hi] = this.throwBand(at);
+    if (!lane || d < lo - 1e-6 || d > hi + 2) return false;
     return this.startAttack(ctx, 'throw', at);
+  }
+  /**
+   * The horizontal band he throws from at an out-of-reach target: perchBand — but at a target BELOW his floor (down the
+   * bank) from close: only near the lip does the cleaver clear it (K8a.2 B3).
+   */
+  private throwBand(at: Vec3): [number, number] {
+    const below = at.y < this.pos.y - KING_AI.perchDy;
+    return [below ? KING_AI.belowThrowMin : KING_AI.perchBand[0] - 1, KING_AI.perchBand[1]];
   }
   /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). */
   private repositionForThrow(ctx: SimContext, at: Vec3, d: number): void {
     this.wantYaw = yawToward(this.pos, at);
     const chest = this.targetChest(ctx, at);
-    const good = (p: Vec3) => ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
+    const [lo, hi] = this.throwBand(at);
+    // a spot is good only if — AFTER the courtyard clamp — it is inside the throw band and has a clear cleaver lane
+    const good = (p: Vec3) => {
+      const dd = distXZ(p, at);
+      return dd >= lo && dd <= hi && ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
+    };
     if (this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
       // a leap is owed: get within leaping reach of a landing on the perch (from a spot that also has a cleaver lane
       // when one exists); if no such spot can be found he keeps throwing from where he is
-      if (this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
+      if (this.perceived && this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
       if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
         this.perchSpot = this.findSpot(ctx, at, [6, 8, 9.5], (q) => !!this.leapLanding(ctx, at, true, q));
         this.perchSpotUntil = ctx.time + 1;
@@ -756,12 +881,12 @@ export class BanditKing implements BossActor {
         return;
       }
     }
-    if (d >= KING_AI.perchBand[0] && d <= KING_AI.perchBand[1] && good(this.pos)) {
+    if (good(this.pos)) {
       this.perchSpot = null;
       return; // in place: wait for the throw
     }
     if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
-      this.perchSpot = this.findSpot(ctx, at, [7, 9, 11, 5.5], good);
+      this.perchSpot = this.findSpot(ctx, at, lo < 4 ? [2, 3, 4.5, 6, 8] : [7, 9, 11, 5.5], good);
       this.perchSpotUntil = ctx.time + 1;
     }
     if (this.perchSpot) this.walkTo(ctx, this.perchSpot, 0.5);
@@ -795,7 +920,8 @@ export class BanditKing implements BossActor {
     if (d <= KING_AI.flurryStart) return 'flurry';
     const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
     if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
-    if (d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
+    // the leap only at a player he PERCEIVES now (never at a stale last-known spot: its ring could not reach him)
+    if (this.perceived && d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
     // the throw from cleaverThrow.minRange — or from closer when he has been unable to get at the player for a while
     const throwFrom = this.idleT >= K.unreachableThrow.after ? K.unreachableThrow.minRange : K.cleaverThrow.minRange;
     if (d >= throwFrom && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
@@ -962,7 +1088,25 @@ export class BanditKing implements BossActor {
       if (!ctx.physics.isFree(bodyBox({ pos: { x: nx, y: foot + (g.y > at.y ? 0 : MOVE.stepHeight), z: nz }, radius: KING_R, height: KING_H - MOVE.stepHeight - 0.05 })))
         return { dist, why: 'wall', y: at.y };
       if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
-      if (!this.footprintInside(nx, nz)) return { dist, why: 'line', y: at.y };
+      // and half his footprint ahead (a bank's lip: never his centre onto its slope)
+      const ah = ctx.physics.groundHeight(nx + f.x * KING_R * 0.6, nz + f.z * KING_R * 0.6, at.y + MOVE.stepHeight + 0.05);
+      if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: 'edge', y: at.y };
+      if (!this.footprintInside(nx, nz)) {
+        // the courtyard's edge: where it is a bank / ledge (the ground just past the CROSSED face drops away) it is an
+        // EDGE (he teeters at the lip), else a plain line on open ground. Probed outward across each face his footprint
+        // crosses — never along an oblique heading, which can sample the floor still inside (K8a.2 S1)
+        const c = this.courtyard;
+        const probes: [number, number][] = [];
+        if (nx + KING_R > c.max.x + 1e-6) probes.push([c.max.x + 0.4, nz]);
+        if (nx - KING_R < c.min.x - 1e-6) probes.push([c.min.x - 0.4, nz]);
+        if (nz + KING_R > c.max.z + 1e-6) probes.push([nx, c.max.z + 0.4]);
+        if (nz - KING_R < c.min.z - 1e-6) probes.push([nx, c.min.z - 0.4]);
+        const ledge = probes.some(([px, pz]) => {
+          const lip = ctx.physics.groundHeight(px, pz, at.y + MOVE.stepHeight + 0.05);
+          return !Number.isFinite(lip.y) || at.y - lip.y > maxDrop + 0.02 || hazardFor(ctx.physics, { x: px, y: lip.y, z: pz }, 0.2, 1);
+        });
+        return { dist, why: ledge ? 'edge' : 'line', y: at.y };
+      }
       at = { x: nx, y: g.y >= at.y - maxDrop ? g.y : gy, z: nz };
       dist += s;
     }
@@ -997,17 +1141,30 @@ export class BanditKing implements BossActor {
       };
       deliverHit(ctx, t, hit);
     }
-    if (lim.why === 'wall' || lim.why === 'edge') {
-      // WALL STUN: the intended punish
+    if (lim.why === 'wall') {
+      // WALL STUN (a SOLID only): the intended punish
       this.vel = { x: 0, y: 0, z: 0 };
       this.echoes.release(this.squad);
       this.chainCharge = false;
+      this.stunMul = K.stunDamageMul;
       this.setState('stun', K.charge.wallStun);
       ctx.events.emit('shake', { trauma: 0.5 });
       ctx.events.emit('wallContact', { id: this.id, pos: { ...this.pos }, normal: { x: -f.x, y: 0, z: -f.z } });
       return;
     }
-    if (this.chargeLeft <= 1e-6 || lim.why === 'line') {
+    // the run's end, its line out of the arena, or a LEDGE / hazard ahead (a plain stop at the edge: he never goes over,
+    // and a ledge is no wall — no stun, his normal recovery)
+    if (lim.why === 'edge' && this.chargeLeft > 1e-6) {
+      // a LEDGE (the river bank) or a hazard's edge: he stops at the lip and TEETERS — a shorter opening than a wall's
+      // stun, at plain damage (only a solid wall gives the full stun × stunDamageMul)
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.echoes.release(this.squad);
+      this.chainCharge = false;
+      this.stunMul = 1;
+      this.setState('stun', KING_AI.ledgeTeeter);
+      return;
+    }
+    if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge') {
       this.vel = { x: 0, y: 0, z: 0 };
       if (this.enraged && !this.chargeSecond && this.lostAt === null) {
         // enraged: a second charge right away (it re-admits through the squad)
@@ -1104,15 +1261,16 @@ export class BanditKing implements BossActor {
   private leapLanding(ctx: SimContext, at: Vec3, targetLevel = false, from: Vec3 = this.pos): Vec3 | null {
     const d = distXZ(from, at);
     if (targetLevel) {
-      // onto the target's own surface (a perch, or down from one): a validated footprint at most 1.2 m from it
-      if (d > KING_AI.leapRangeMax + 1.2) return null;
+      // onto the target's own surface (a perch, or down from one): a validated footprint at most 1.2 m from it — never
+      // a landing the courtyard clamp pulled away from him (a target outside his arena: no ring that cannot reach)
+      if (d > KING_AI.leapRangeMax + 1.2 || this.outsideBy(at) > KING_R + 1.2) return null;
       for (const r of [0, 0.6, 1.2])
         for (let k = 0; k < (r === 0 ? 1 : 8); k++) {
           const a = (k / 8) * Math.PI * 2;
           const c = this.clampInside({ x: at.x + Math.sin(a) * r, y: at.y, z: at.z + Math.cos(a) * r });
           const spot = standable(ctx.physics, c.x, c.z, at.y, KING_R, KING_H);
           if (!spot || !this.footprintInside(spot.x, spot.z) || Math.abs(spot.y - at.y) > MOVE.stepHeight) continue;
-          if (distXZ(from, spot) > KING_AI.leapRangeMax) continue;
+          if (distXZ(spot, at) > 1.25 || distXZ(from, spot) > KING_AI.leapRangeMax) continue;
           if (this.arcClear(ctx, from, spot)) return spot;
         }
       return null;
@@ -1196,10 +1354,13 @@ export class BanditKing implements BossActor {
   private ringShow: { center: Vec3; until: number } | null = null;
   /** The current leap is a HOP (down from a perch on the way home): no ring, no strike. */
   private hop = false;
+  /** Damage × in the current stun: a wall's (K.stunDamageMul) or a ledge teeter's (1). */
+  private stunMul: number = K.stunDamageMul;
 
   // ---------------------------------------------------------------- CLEAVER THROW
   private releaseCleaver(ctx: SimContext, at: Vec3 | null): void {
-    const perched = !!at && at.y - this.pos.y > KING_AI.perchDy;
+    // out of his reach above (a perch) or below (down a bank): the faster cleaver cadence
+    const perched = !!at && (Math.abs(at.y - this.pos.y) > KING_AI.perchDy || this.outsideBy(at) > KING_AI.outOfReach);
     this.throwReadyAt = ctx.time + (perched ? KING_AI.perchThrowCooldown : K.cleaverThrow.cooldown);
     if (perched) {
       this.perchThrows++;
@@ -1237,25 +1398,36 @@ export class BanditKing implements BossActor {
   private setUpHenchmen(ctx: SimContext): void {
     this.henchSetUp = true;
     if (!this.withHenchmen) return;
-    // bandits the level already placed in his squad inside his arena are his henchmen
+    // bandits the level already placed in his squad inside his arena are his henchmen (ADOPTION: the level seats them)
     for (const a of ctx.actors) if (isBandit(a) && a.alive() && a.groupId === this.groupId && boxContains(this.courtyard, a.pos)) this.henchmen.push(a);
-    this.henchPosts = this.henchmen.map((h) => h.postOf());
+    // bandits of his group OUTSIDE the arena are no henchmen: they move to a squad of their own (never pulled into his
+    // fight by its alerts, never touched by his resets) — a level-authoring slip, said once
+    const strays = ctx.actors.filter((a): a is BanditActor => isBandit(a) && a.alive() && a.groupId === this.groupId && !this.henchmen.includes(a));
+    if (strays.length) {
+      const gid = strayGroupOf(this.groupId);
+      for (const b of strays) b.regroup(gid);
+      if (!warnedStrays.has(this.id)) {
+        warnedStrays.add(this.id);
+        console.warn(`[bandit king ${this.id}] ${strays.length} bandit(s) of his group ${this.groupId} stand outside his arena: moved to their own squad ${gid} (only bandits inside Fort.courtyard are his henchmen)`);
+      }
+    }
+    this.henchPosts = this.henchmen.map((h) => ({ pos: h.postOf(), yaw: h.postYawOf(), rest: h.restsAtPost() }));
     // the rest stand round him
     const need = K.henchmen.start - this.henchmen.length;
     for (let k = 0, made = 0; k < 12 && made < need; k++) {
-      const a = this.yaw + Math.PI + (k % 2 ? 1 : -1) * (0.9 + Math.floor(k / 2) * 0.5) + (k === 0 ? 0 : 0);
+      const a = this.yaw + Math.PI + (k % 2 ? 1 : -1) * (0.9 + Math.floor(k / 2) * 0.5);
       const r = KING_AI.henchPostRadius;
       const c = this.clampInside({ x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r });
       const spot = standable(ctx.physics, c.x, c.z, this.pos.y, 0.35, 1.7);
-      if (!spot || this.henchPosts.some((q) => distXZ(q, spot) < 1.2) || distXZ(spot, this.pos) < KING_R + 0.6) continue;
-      this.henchPosts.push(spot);
+      if (!spot || this.henchPosts.some((q) => distXZ(q.pos, spot) < 1.2) || distXZ(spot, this.pos) < KING_R + 0.6) continue;
+      this.henchPosts.push({ pos: spot, yaw: this.yaw, rest: false });
       this.addHenchman(ctx, spot, this.yaw);
       made++;
     }
   }
 
-  private addHenchman(ctx: SimContext, at: Vec3, yaw: number): BanditActor {
-    const b = createBanditActor({ id: ctx.nextId(), kind: 'ninja', class: 'bandit', pos: { ...at }, yaw, groupId: this.groupId }, this.level, this.deps);
+  private addHenchman(ctx: SimContext, at: Vec3, yaw: number, rest = false): BanditActor {
+    const b = createBanditActor({ id: ctx.nextId(), kind: 'ninja', class: 'bandit', pos: { ...at }, yaw, groupId: this.groupId, ...(rest ? { rest: 'sit' as const } : {}) }, this.level, this.deps);
     this.henchmen.push(b);
     addActor(ctx, b);
     return b;
@@ -1266,16 +1438,15 @@ export class BanditKing implements BossActor {
   }
 
   /**
-   * The next owed wave (KING_AI.waveSizes, in order; a second one owed by a double crossing comes waveGap s after the
-   * first): up to its size vault in at VALID entries (never more than maxAlive alive). No valid vault entry → retry every
-   * waveRetry s; after waveWalkInAfter s the rest walk in through a ground-level entrance (or keep waiting for one).
+   * The next owed wave (K.henchmen.waveSizes, in order; a second one owed by a double crossing comes waveGap s after
+   * the first): up to its size arrive at VALID entries — a vault over a wall top, or a run-in from just outside a
+   * ground-level entrance (never more than maxAlive alive). No valid entry → retry every waveRetry s.
    */
   private spawnWave(ctx: SimContext): void {
     if (!this.withHenchmen) {
       this.waveQueue = [];
       return;
     }
-    if (this.waveSince === -Infinity) this.waveSince = ctx.time;
     const want = Math.min(this.waveQueue[0], K.henchmen.maxAlive - this.aliveHenchmen().length);
     if (want <= 0) {
       this.finishWave(ctx);
@@ -1285,45 +1456,21 @@ export class BanditKing implements BossActor {
     let made = 0;
     for (const e of this.entryPoints(ctx, p, want)) {
       const b = this.addHenchman(ctx, e.from, yawToward(e.to, p.pos));
-      b.vaultIn(ctx, e.from, e.to, KING_AI.vaultTime, p.pos);
+      if (e.kind === 'vault') b.vaultIn(ctx, e.from, e.to, KING_AI.vaultTime, p.pos);
+      else b.notice(ctx, p.pos, 'boss'); // a RUN-IN: appears just outside the courtyard edge and runs in, alerted
       made++;
-    }
-    if (made < want && ctx.time - this.waveSince >= KING_AI.waveWalkInAfter) {
-      for (const q of this.walkInPoints(ctx, p, want - made)) {
-        const b = this.addHenchman(ctx, q, yawToward(q, p.pos));
-        b.notice(ctx, p.pos, 'boss');
-        made++;
-      }
     }
     if (made >= want) this.finishWave(ctx);
     else {
+      // no valid entry for the rest right now (occupied, blocked, a closed gate): retry shortly
       this.waveQueue[0] -= made;
       this.nextWaveAt = ctx.time + KING_AI.waveRetry;
     }
   }
   private finishWave(ctx: SimContext): void {
     this.waveQueue.shift();
-    this.waveSince = -Infinity;
     // a wave still owed (a double crossing) comes waveGap s after this one
     this.nextWaveAt = this.waveQueue.length ? ctx.time + KING_AI.waveGap : -Infinity;
-  }
-
-  /** Ground-level entrances (the gate) a henchman can walk in by: a free standable spot just inside each. */
-  private walkInPoints(ctx: SimContext, p: Actor, n: number): Vec3[] {
-    const c = this.courtyard;
-    const fort = this.level.forts.find((f) => f.id === this.fortId);
-    const out: Vec3[] = [];
-    for (const e of fort?.entrances ?? []) {
-      if (out.length >= n) break;
-      if (e.min.y > this.post.y + 0.5) continue;
-      // a CLOSED gate is no way in
-      if (!ctx.physics.isFree({ min: { x: e.min.x + 0.05, y: e.min.y + 0.05, z: e.min.z + 0.05 }, max: { x: e.max.x - 0.05, y: e.max.y - 0.05, z: e.max.z - 0.05 } })) continue;
-      const q = { x: clamp((e.min.x + e.max.x) / 2, c.min.x + 0.9, c.max.x - 0.9), z: clamp((e.min.z + e.max.z) / 2, c.min.z + 0.9, c.max.z - 0.9) };
-      const spot = standable(ctx.physics, q.x, q.z, this.post.y, 0.35, 1.7);
-      if (!spot || ctx.actors.some((a) => a.alive() && distXZ(a.pos, spot) < 1.2) || distXZ(spot, p.pos) < 1.5) continue;
-      out.push(spot);
-    }
-    return out;
   }
 
   /** The vault a henchman flies (BanditActor.vaultIn's arc): every frame's body must be clear of solids. */
@@ -1332,24 +1479,52 @@ export class BanditKing implements BossActor {
   }
 
   /**
-   * Where henchmen vault in: from the level's marked entrances (Fort.entrances) — else the arena edge — the points
-   * farthest from the player, preferring those out of his camera view; each a standable landing ENTRY_INSET inside the
-   * courtyard edge, with a hop that starts VAULT_HEIGHT above it.
+   * Where reinforcements come in, from the level's marked entrances (Fort.entrances) — else the arena edge (vaults):
+   *  - a WALL-TOP box (its bottom more than runInFloorBand above his floor): a VAULT — a standable landing entryInset
+   *    inside the courtyard edge, the hop starting vaultHeight above it, its whole arc swept clear;
+   *  - a GROUND-LEVEL box: a RUN-IN — a standable spot runInOutside beyond the nearest courtyard edge, free of bodies; a
+   *    CLOSED gate (its box not free) is no way in.
+   * The entries farthest from the player win, those out of his camera view first.
    */
-  private entryPoints(ctx: SimContext, p: Actor, n: number): { from: Vec3; to: Vec3 }[] {
+  private entryPoints(ctx: SimContext, p: Actor, n: number): { kind: 'vault' | 'run'; from: Vec3; to: Vec3 }[] {
     const c = this.courtyard;
     const fort = this.level.forts.find((f) => f.id === this.fortId);
+    const floor = this.post.y;
     const inset = KING_AI.entryInset + 0.35;
-    const cands: Vec3[] = [];
-    const onEdge = (x: number, z: number): Vec3 => ({ x: clamp(x, c.min.x + inset, c.max.x - inset), y: this.post.y, z: clamp(z, c.min.z + inset, c.max.z - inset) });
-    if (fort && fort.entrances.length) {
-      for (const e of fort.entrances) {
-        // sample the entrance's footprint, pulled inside the courtyard edge
-        for (const fx of [0.2, 0.5, 0.8])
-          for (const fz of [0.2, 0.5, 0.8]) cands.push(onEdge(e.min.x + (e.max.x - e.min.x) * fx, e.min.z + (e.max.z - e.min.z) * fz));
+    const vaults: Vec3[] = [];
+    const runs: Vec3[] = [];
+    const onEdge = (x: number, z: number): Vec3 => ({ x: clamp(x, c.min.x + inset, c.max.x - inset), y: floor, z: clamp(z, c.min.z + inset, c.max.z - inset) });
+    for (const e of fort?.entrances ?? []) {
+      if (e.min.y > floor + KING_AI.runInFloorBand) {
+        // a wall top: sample its footprint, pulled inside the courtyard edge
+        for (const fx of [0.2, 0.5, 0.8]) for (const fz of [0.2, 0.5, 0.8]) vaults.push(onEdge(e.min.x + (e.max.x - e.min.x) * fx, e.min.z + (e.max.z - e.min.z) * fz));
+        continue;
+      }
+      // ground level: a closed gate (a solid in the opening) is no way in
+      const shrink = { min: { x: e.min.x + 0.05, y: e.min.y + 0.05, z: e.min.z + 0.05 }, max: { x: e.max.x - 0.05, y: e.max.y - 0.05, z: e.max.z - 0.05 } };
+      if (!ctx.physics.isFree(shrink)) continue;
+      // just outside the nearest courtyard edge, across the opening
+      const cx = (e.min.x + e.max.x) / 2;
+      const cz = (e.min.z + e.max.z) / 2;
+      const sides = [
+        { d: Math.abs(cx - c.min.x), nx: -1, nz: 0 },
+        { d: Math.abs(c.max.x - cx), nx: 1, nz: 0 },
+        { d: Math.abs(cz - c.min.z), nx: 0, nz: -1 },
+        { d: Math.abs(c.max.z - cz), nx: 0, nz: 1 },
+      ].sort((a, b) => a.d - b.d);
+      const sd = sides[0];
+      const along = sd.nx !== 0 ? [e.min.z, e.max.z] : [e.min.x, e.max.x];
+      for (const f of [0.25, 0.5, 0.75]) {
+        const t = along[0] + (along[1] - along[0]) * f;
+        const out = KING_AI.runInOutside;
+        const x = sd.nx !== 0 ? (sd.nx < 0 ? c.min.x - out : c.max.x + out) : clamp(t, c.min.x + 0.5, c.max.x - 0.5);
+        const z = sd.nz !== 0 ? (sd.nz < 0 ? c.min.z - out : c.max.z + out) : clamp(t, c.min.z + 0.5, c.max.z - 0.5);
+        runs.push({ x, y: floor, z });
       }
     }
-    if (!cands.length) {
+    // the perimeter fallback ONLY for a fort with no authored entrances at all: when every authored entrance is blocked
+    // (a closed gate) the wave stays queued until one opens (K8a.2 S2)
+    if (!(fort?.entrances?.length)) {
       for (let t = 0; t < 1; t += 1 / 24) {
         const w = c.max.x - c.min.x;
         const d = c.max.z - c.min.z;
@@ -1360,25 +1535,31 @@ export class BanditKing implements BossActor {
         else if ((s -= w) < d) q = onEdge(c.max.x, c.min.z + s);
         else if ((s -= d) < w) q = onEdge(c.max.x - s, c.max.z);
         else q = onEdge(c.min.x, c.max.z - (s - w));
-        cands.push(q);
+        vaults.push(q);
       }
     }
-    const scored: { to: Vec3; score: number }[] = [];
-    for (const q of cands) {
-      const spot = standable(ctx.physics, q.x, q.z, this.post.y, 0.35, 1.7);
+    const scored: { kind: 'vault' | 'run'; to: Vec3; score: number }[] = [];
+    const score = (spot: Vec3) => distXZ(spot, p.pos) + (!inPlayerView(ctx, p, { x: spot.x, y: spot.y + 1, z: spot.z }, 50) ? 100 : 0);
+    for (const q of vaults) {
+      const spot = standable(ctx.physics, q.x, q.z, floor, 0.35, 1.7);
       if (!spot) continue;
       // nobody — the player included — on the landing spot, and the whole vault arc clear (B3)
       if (ctx.actors.some((a) => a.alive() && distXZ(a.pos, spot) < (a === p ? 1.6 : 1.2))) continue;
       if (!this.vaultClear(ctx, { x: spot.x, y: spot.y + KING_AI.vaultHeight, z: spot.z }, spot)) continue;
-      const hidden = !inPlayerView(ctx, p, { x: spot.x, y: spot.y + 1, z: spot.z }, 50);
-      scored.push({ to: spot, score: distXZ(spot, p.pos) + (hidden ? 100 : 0) });
+      scored.push({ kind: 'vault', to: spot, score: score(spot) });
+    }
+    for (const q of runs) {
+      const spot = standable(ctx.physics, q.x, q.z, floor, 0.35, 1.7);
+      if (!spot || Math.abs(spot.y - floor) > 0.6 || hazardFor(ctx.physics, spot, 0.35, 1.7)) continue;
+      if (ctx.actors.some((a) => a.alive() && distXZ(a.pos, spot) < (a === p ? 2.5 : 1.2))) continue;
+      scored.push({ kind: 'run', to: spot, score: score(spot) });
     }
     scored.sort((a, b) => b.score - a.score);
-    const out: { from: Vec3; to: Vec3 }[] = [];
+    const out: { kind: 'vault' | 'run'; from: Vec3; to: Vec3 }[] = [];
     for (const s of scored) {
       if (out.length >= n) break;
       if (out.some((o) => distXZ(o.to, s.to) < 2.5)) continue;
-      out.push({ from: { x: s.to.x, y: s.to.y + KING_AI.vaultHeight, z: s.to.z }, to: s.to });
+      out.push({ kind: s.kind, from: s.kind === 'vault' ? { x: s.to.x, y: s.to.y + KING_AI.vaultHeight, z: s.to.z } : { ...s.to }, to: s.to });
     }
     return out;
   }
@@ -1411,10 +1592,11 @@ export class BanditKing implements BossActor {
     }
     for (const post of this.henchPosts) {
       if (this.aliveHenchmen().length >= K.henchmen.start) break;
-      if (living.some((h) => distXZ(h.postOf(), post) < 0.6)) continue;
-      if (ctx.actors.some((a) => a.alive() && distXZ(a.pos, post) < 1.0)) continue;
-      const spot = standable(ctx.physics, post.x, post.z, post.y, 0.35, 1.7);
-      if (spot) this.addHenchman(ctx, spot, this.spawn.yaw).ignoreBodies(ctx);
+      if (living.some((h) => distXZ(h.postOf(), post.pos) < 0.6)) continue;
+      if (ctx.actors.some((a) => a.alive() && distXZ(a.pos, post.pos) < 1.0)) continue;
+      const spot = standable(ctx.physics, post.pos.x, post.pos.z, post.pos.y, 0.35, 1.7);
+      // a refill takes the post as the player first saw it: its facing, and sitting where it sat
+      if (spot) this.addHenchman(ctx, spot, post.yaw, post.rest).ignoreBodies(ctx);
     }
     if (this.aliveHenchmen().length >= K.henchmen.start) this.refillPending = false;
   }
@@ -1618,6 +1800,11 @@ export class BanditKing implements BossActor {
 }
 
 export const isKing = (a: Actor): a is BanditKing => a instanceof BanditKing;
+
+/** The squad a King's out-of-arena group members are moved to (never a level's own group id: those are ≥ 0). */
+export const strayGroupOf = (groupId: number): number => -1_000_000 - groupId;
+/** Kings that already warned about strays (once each). */
+const warnedStrays = new Set<number>();
 
 /** The King for a spawn: actor id = spawn.id, arena = fortOf(level, spawn).courtyard. */
 export function makeBanditKing(spawn: EnemySpawn, level: Level, deps: EnemyDeps, opts: KingOptions = {}): BanditKing {

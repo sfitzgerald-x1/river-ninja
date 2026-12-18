@@ -77,7 +77,10 @@ export class InkVfx implements VfxSystem {
   private veiled = -1;
   private rushing = false;
   private bossFoot = new T.Vector3();
-  private fireBolts = new Map<number, boolean>();
+  /** Fire bolts by projectile id and thrower: the player's Ink Fire, the Empress's dragon, or any other enemy's comet. */
+  private fireBolts = new Map<number, 'player' | 'empress' | 'enemy'>();
+  /** The Empress's live cast: its envelope so far (never shrinks within a cast) and the latched arch side. */
+  private cast = { peak: 0, side: 0 };
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
@@ -139,7 +142,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = -1; this.exposedAt = undefined;
-    this.fireBolts.clear(); this.portals.clear(); this.rushing = this.feintOpen = false;
+    this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -464,10 +467,10 @@ export class InkVfx implements VfxSystem {
     }
   }
   // Throws and impacts may share a render tick, and producers reuse snapshot
-  // arrays. Store only the faction bit by projectile id, not a borrowed view.
-  private rememberFire(id: number, friendly: boolean) {
+  // arrays. Store only the thrower class by projectile id, not a borrowed view.
+  private rememberFire(id: number, kind: 'player' | 'empress' | 'enemy') {
     if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
-    this.fireBolts.set(id, friendly);
+    this.fireBolts.set(id, kind);
   }
   attach(bus: EventBus<GameEvents>) {
     for (const unsub of this.off) unsub();
@@ -596,7 +599,8 @@ export class InkVfx implements VfxSystem {
       bus.on('throw', e => {
         if (e.kind === 'fireBolt') {
           const player = this.player ? this.player.id === e.ownerId : e.ownerId !== this.bossActor && this.actor(e.ownerId)?.kind !== 'shogun';
-          this.rememberFire(e.projectileId, player);
+          // Classify by the actual thrower: the Shogun throws enemy fire bolts too.
+          this.rememberFire(e.projectileId, player ? 'player' : this.actor(e.ownerId)?.boss === 'dragonEmpress' ? 'empress' : 'enemy');
           if (player) this.scatter(e.pos, this.v.copy(e.vel).normalize(), 15, 2.3, 0.09, ember, Stamp.Brush, true);
           return;
         }
@@ -607,11 +611,11 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
-        const playerFire = this.fireBolts.get(e.projectileId);
-        if (playerFire !== undefined) {
+        const fire = this.fireBolts.get(e.projectileId);
+        if (fire !== undefined) {
           this.fireBolts.delete(e.projectileId);
           // Player Fire has a 3.5 m push radius, never a persistent floor hazard.
-          if (playerFire) this.stroke('burst', e.pos, 0.42).radius = 3.5;
+          if (fire === 'player') this.stroke('burst', e.pos, 0.42).radius = 3.5;
           this.scatter(e.pos, e.normal, 23, 3.7, 0.12, ember, Stamp.Brush, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true);
           return;
@@ -1230,7 +1234,8 @@ export class InkVfx implements VfxSystem {
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
   }
-  private bossPaint(time: number) {
+  private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
+  private bossPaint(time: number, simDt: number) {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
     const a = this.actor(this.bossActor);
@@ -1248,7 +1253,24 @@ export class InkVfx implements VfxSystem {
       this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
       fx.exposed(a.pos, a.height, 1 - this.exposureProgress);
     }
-    if (a.telegraph === 'fire') fx.levitate(a.pos, a.height, unit(a.animProgress));
+    if (a.telegraph === 'fire') {
+      if ((a.boss ?? this.boss) === 'dragonEmpress') {
+        // Read the envelope from her live state, not from events: her line and ring
+        // releases also emit 'fire' telegraphs, and a chained phase-2 cast charges
+        // again with none. Rise (0.4 of the 1.6 s cast) reports animProgress with
+        // charge 0; charge, including a chained follow-up with no rise, reports
+        // charge 0..1. Other casters fall back to animProgress. Never shrink
+        // within a cast: animProgress restarts at the rise → charge switch.
+        const cast = this.cast;
+        const envelope = a.charge > 0 ? 0.25 + 0.75 * unit(a.charge)
+          : a.anim === 'levitate' ? 0.25 * unit(a.animProgress) : unit(a.animProgress);
+        cast.peak = Math.max(cast.peak, envelope);
+        // She levitates: the actor pos rises 2.5 m. Shimmer on the ground beneath it.
+        const ground = this.sample?.(a.pos.x, a.pos.z, a.pos.y)?.y;
+        cast.side = fx.dragonCast(a.pos, a.yaw, a.height, unit(cast.peak), ground, cast.side);
+      }
+      else fx.levitate(a.pos, a.height, unit(a.animProgress));
+    } else this.resetCast(); // the fire tell ended: release, cast pose, stagger or death
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {
       fx.cleavers(a.pos, a.yaw, a.height, unit(a.animProgress));
     }
@@ -1293,13 +1315,16 @@ export class InkVfx implements VfxSystem {
       this.stroke('stepIn', player.pos, 0.27, player.id).dir.setScalar(0);
     }
     this.veiled = player?.phased ? player.id : -1;
-    this.bossPaint(time);
+    this.bossPaint(time, simDt);
     this.encounters!.hazards(simDt, fireZones, this.sample);
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
       if (shot.kind === 'fireBolt') {
-        this.rememberFire(shot.id, shot.owner === 'player');
-        this.encounters!.fireball(shot.pos, shot.vel);
+        // A bolt seen only in a snapshot has no known thrower: it keeps the comet.
+        let fire = this.fireBolts.get(shot.id);
+        if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
+        if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
+        else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (let i = 0; i < this.strokes.length; i++) {

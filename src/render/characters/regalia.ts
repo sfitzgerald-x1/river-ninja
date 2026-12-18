@@ -1,4 +1,5 @@
 import type { Brush, Ring } from './model';
+import { mantle } from './brute';
 
 // Keep the same batched socket palette as the hooded cast. The boundary
 // between two fabrics gets a broken outline; embroidery has none.
@@ -10,8 +11,6 @@ const ink = 0,
   steel = 5;
 const bronze = 11,
   ash = 12,
-  fur = 13,
-  hot = 14,
   flame = 15,
   garnet = 16,
   bone = 25,
@@ -19,34 +18,6 @@ const bronze = 11,
   spirit = 27;
 const { sin, cos, PI } = Math;
 const sides = [-1, 1];
-
-// Sow uneven, overlapping tufts around the collar rather than a smooth torus.
-function pelt(b: Brush, king: boolean) {
-  b.joint = 'chest';
-  const count = king ? 38 : 16;
-  const k = king ? 1 : 0.71;
-  b.oval(fur, king ? 0 : 0.102, 0.368, -0.052, 0.41 * k, 0.156 * k, 0.289 * k);
-  for (let i = 0; i < count; i++) {
-    const angle = ((i + 0.137 * sin(31 * i)) * 2 * PI) / count;
-    const l = (0.86 + 0.16 * sin(i * 9.12) + 0.15 * cos(i * 4.7)) * k;
-    const x = 0.34 * cos(angle) * k + (king ? 0 : 0.106),
-      z = 0.248 * sin(angle) * k;
-    const y = 0.42 + 0.039 * cos(3 * angle) - 0.055 * sin(angle) + 0.024 * sin(13 * i);
-    b.loft(
-      i % 4 === 0 ? ash : fur,
-      [
-        [x * 0.62, y + 0.041, z * 0.67, 0.016],
-        [x * 0.92, y + 0.019, z, 0.086 * k, 0.077 * k],
-        [x * 1.13, y - 0.073 * l, z * 1.25, 0.067 * k, 0.041 * k],
-        [x * 1.28 + 0.022 * cos(i), y - 0.19 * l, z * 1.39 - 0.045, 0.032 * k, 0.023 * k],
-        [x * (1.23 + 0.29 * l), y - (z > 0 ? 0.29 : 0.37) * l, z * 1.56 - 0.093, 0.001],
-      ],
-      7,
-      0.004,
-      [-sin(angle), 0, cos(angle)],
-    );
-  }
-}
 
 export function cleaver(b: Brush) {
   b.loft(
@@ -102,8 +73,8 @@ export function cleaver(b: Brush) {
   }
 }
 
-export function bandit(b: Brush, king: boolean) {
-  const k = king ? 1 : 0.74;
+export function bandit(b: Brush) {
+  const k = 0.74;
   b.joint = 'hips';
   for (let i = 0; i < 13; i++) {
     const a = (i * 2 * PI) / 13;
@@ -141,46 +112,13 @@ export function bandit(b: Brush, king: boolean) {
     for (let i = 0; i < 4; i++)
       b.oval(bronze, s * (0.187 + 0.012 * i) * k, 0.016 + i * 0.068, 0.222 * k, 0.019, 0.018, 0.014, 0, 6);
   }
-  pelt(b, king);
-  if (king)
-    for (let i = -3; i <= 3; i++) {
-      const x = i * 0.057,
-        y = 0.196 + 0.012 * i * i;
-      b.oval(bronze, x, y, 0.313, 0.038, 0.037, 0.029, 0.004, 8);
-      b.loft(
-        paper,
-        [
-          [x, y, 0.321, 0.021],
-          [x * 0.9, y - 0.044, 0.332, 0.019],
-          [x * 0.82, y - 0.103 + (i % 2) * 0.017, 0.327, 0.001],
-        ],
-        6,
-        0.003,
-      );
-    }
+  mantle(b);
   b.joint = 'hood';
   b.oval(ink, 0, 0.031, 0, 0.403, 0.407, 0.41);
   b.oval(black, 0, 0.009, 0.244, 0.356, 0.323, 0.213);
-  b.plate(king ? bronze : ash, 0, 0.133, 0, 0.425, 0.131, 0.453, 0.97);
+  b.plate(ash, 0, 0.133, 0, 0.425, 0.131, 0.453, 0.97);
   // A tied, dry-brushed mane; the henchmen have a short ragged headwrap.
   b.oval(ink, 0, 0.332, -0.108, 0.236, 0.155, 0.246);
-  if (king) {
-    b.plate(bronze, 0, 0.396, -0.154, 0.142, 0.128, 0.119, 0.83);
-    for (let i = -3; i <= 3; i++) {
-      const x = i * 0.077;
-      b.loft(
-        ink,
-        [
-          [0, 0.469, -0.162, 0.06],
-          [x * 0.52, 0.59, -0.25, 0.112],
-          [x, 0.62 - 0.018 * i * i, -0.49, 0.104],
-          [x * 1.22, 0.52 - 0.022 * i * i, -0.76, 0.084],
-          [x * 1.34, 0.213 - 0.032 * i * i, -0.919, 0.001],
-        ],
-        7,
-      );
-    }
-  }
   for (const s of sides) {
     b.loft(
       bronze,
@@ -193,7 +131,7 @@ export function bandit(b: Brush, king: boolean) {
       8,
     );
     b.loft(
-      king ? hot : paper,
+      paper,
       [
         [s * 0.035, 0.043, 0.463, 0.001],
         [s * 0.128, 0.056, 0.453, 0.036, 0.017],
@@ -204,17 +142,6 @@ export function bandit(b: Brush, king: boolean) {
       0,
       [0, 1, 0],
     );
-    if (king)
-      b.loft(
-        paper,
-        [
-          [s * 0.186, -0.204, 0.417, 0.054],
-          [s * 0.207, -0.126, 0.474, 0.039],
-          [s * 0.23, -0.032, 0.503, 0.001],
-        ],
-        7,
-        0.004,
-      );
     b.loft(
       ash,
       [
@@ -250,10 +177,6 @@ export function bandit(b: Brush, king: boolean) {
   }
   b.joint = 'sword';
   cleaver(b);
-  if (king) {
-    b.joint = 'offhand';
-    cleaver(b);
-  }
 }
 
 // The two robes share the same construction, but a different cut: long,

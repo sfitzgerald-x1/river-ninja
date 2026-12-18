@@ -12,6 +12,7 @@ import {
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
+import { KingStep } from './kingStep';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
@@ -142,6 +143,7 @@ export class Rig {
   private secondary?: T.AnimationAction;
   private bow?: Bow;
   private heavy?: Heavy;
+  readonly king?: KingStep;
   private contacts = new Contacts();
   groundSampler?: GroundSampler;
   private ground?: GroundFit;
@@ -268,6 +270,7 @@ export class Rig {
       this.upper = new UpperBlend(this.nodes.spine_01);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'banditKing') this.king = new KingStep();
     if (variant === 'heavy') {
       this.scale = 1.099;
       this.heavy = new Heavy(this.nodes);
@@ -314,7 +317,12 @@ export class Rig {
       socket(`shin${side}`, `calf_${s}`);
       this.parts[`foot${side}`] = this.nodes['ball_' + s];
       this.parts[`hand${side}`] = this.nodes['hand_' + s];
-      if (variant === 'banditKing') this.nodes['upperarm_' + s].scale.set(1.15, 1, 1.15);
+      if (this.king) {
+        this.nodes['upperarm_' + s].scale.setScalar(1.16);
+        this.parts.hood.scale.setScalar(0.49);
+        this.nodes['thigh_' + s].scale.setScalar(1.095);
+        this.parts[`boot${side}`].rotation.x = -0.535;
+      }
       if (b) this.parts[`upper${side}`].scale.set(0.86, 1, 0.86);
     }
     if (b) {
@@ -357,13 +365,11 @@ export class Rig {
       (a === 'portal' || a === 'windup' || a === 'attack' || a === 'thrust' || a === 'recover')
     )
       return 'Idle_Loop';
-    if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
-      return this.variant === 'banditKing' ? (a === 'rush' ? 'Sprint_Loop' : 'Crouch_Idle_Loop') : 'Sword_Dash';
+    if (this.king && a !== 'dead') return 'Idle_Loop';
+    if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush')) return 'Sword_Dash';
     if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
     if (a === 'shadowStep') return 'Sword_Aerial_B';
     if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
-    if (this.variant === 'banditKing' && (a === 'windup' || a === 'attack') && v.telegraph !== 'slam')
-      return (this.strike = 'Sword_Heavy_A');
     if (a === 'slideAttack' && v.animProgress >= 0.72) return 'Idle_Loop';
     if (a === 'sit') return 'GroundSit_Idle_Loop';
     if (a === 'standUp') return 'GroundSit_Exit';
@@ -866,7 +872,7 @@ export class Rig {
         a === 'shadowStep') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
-      !(a === 'windup' && v.telegraph === 'throw');
+      !(a === 'windup' && v.telegraph === 'throw' && !this.king);
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
     if (dive) {
@@ -906,7 +912,7 @@ export class Rig {
       this.heavy.pose(v, this, this.contacts, this.fade);
       return;
     }
-    if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
     if (v.boss === 'hollowRonin' && this.drawn && a !== 'dead') {
       this.ghostTime += dt;
       const load =
@@ -949,6 +955,7 @@ export class Rig {
         }
       }
     }
+    if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -1053,6 +1060,7 @@ export class Rig {
         .makeRotationY(0.104 * Math.sin(this.ghostTime * 2.2))
         .setPosition(this.point.setFromMatrixPosition(this.parts.chest.matrixWorld));
     }
+    if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     if (this.fall?.active) {

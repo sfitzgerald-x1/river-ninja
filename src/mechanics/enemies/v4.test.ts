@@ -807,3 +807,223 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------- v4.3 review fixes
+describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealth veto', () => {
+  const pushX = (w: ReturnType<typeof setup>, n: NinjaActor, kb: Vec3) => {
+    const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+    h.knockback = { ...kb };
+    return deliverHit(w.ctx(), n, h);
+  };
+  it('B-a: a natural slash tell on a 3 m deck, the player then across the gap: the lunge never drops more than TACTICS.pushMaxDrop', () => {
+    const decks = [solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(1.9, 0, -5, 10, 3, 8))];
+    const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), flatLevel(decks));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let struck = false;
+    let minY = Infinity;
+    for (let i = 0; i < 100; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      const a = n.debug().action;
+      // during the tell he steps across the gap onto the other deck (same height), in the blade's view
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { x: 2.3, y: 3.001, z: 0 };
+      }
+      if (a === 'strike') struck = true;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y); // (a later pursuit drop link is legal)
+    }
+    if (LOG) console.log(`[v4.3 B-a] strike ${struck}, lowest feet in strike / recover ${minY.toFixed(3)} m`);
+    expect(moved && struck).toBe(true);
+    expect(n.debug().lastKnown?.x).toBeCloseTo(2.3, 1); // the lunge aimed across the gap
+    expect(minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop);
+  });
+  it('B-a (inward lip): a blade grounded on a 3 m deck LIP (x 0.26 / 0.29 / 0.31, the deck ends at 0) keeps its full lunge inward and hits', () => {
+    for (const x of [0.26, 0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), -PI / 2)], at(-2.02, 3, 0), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      expect(n['grounded'], `x ${x}`).toBe(true); // held up by the engine's full-footprint rule
+      n.notice(w.ctx(), w.player.pos, 'group');
+      let moved = false;
+      let planned = -1;
+      let minY = Infinity;
+      const hits0 = w.events('hit').length;
+      for (let i = 0; i < 120; i++) {
+        w.step(emptyInput());
+        const a = n.debug().action;
+        if (a === 'windup' && !moved) {
+          moved = true;
+          w.player.pos = { x: -2.55, y: 3.001, z: 0 }; // he steps back during the tell (still in view)
+        }
+        if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+        if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+      }
+      const hits = w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length;
+      if (LOG) console.log(`[v4.3 lip] x ${x}: planned lunge ${planned.toFixed(3)} m, hits ${hits}, lowest feet ${minY.toFixed(3)}`);
+      expect(planned, `x ${x}`).toBeGreaterThan(0.8);
+      expect(hits, `x ${x}`).toBeGreaterThan(0);
+      expect(minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
+  // a natural tell, the player stepping to `to` during it; returns the planned lunge, hits on him and the lowest feet
+  const tellAndStep = (w: ReturnType<typeof setup>, n: NinjaActor, to: Vec3, shared = false) => {
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let planned = -1;
+    let minY = Infinity;
+    const hits0 = w.events('hit').length;
+    for (let i = 0; i < 120; i++) {
+      w.step(emptyInput());
+      const a = n.debug().action;
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { ...to };
+        if (shared) n.notice(w.ctx(), { ...to }, 'group'); // (a squad-mate's sighting: he left the blade's cone)
+      }
+      if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+    }
+    return { moved, planned, minY, hits: w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length, x: n.pos.x };
+  };
+  it('B-a (parallel to the lip): a blade on the lip (x 0.29 / 0.31) lunging ALONG the edge keeps its full reach and hits', () => {
+    for (const x of [0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), 0)], at(x, 3, 2.02), flatLevel([solid(box3(-10, 0, -5, 0, 3, 8))]));
+      w.run(0.05);
+      const r = tellAndStep(w, w.ninjas[0], { x, y: 3.001, z: 2.55 });
+      if (LOG) console.log(`[v4.3 parallel] x ${x}: planned ${r.planned.toFixed(3)} m, hits ${r.hits}, lowest ${r.minY.toFixed(3)}`);
+      expect(r.moved && r.planned > 0.8, `x ${x}`).toBe(true);
+      expect(r.hits, `x ${x}`).toBeGreaterThan(0);
+      expect(r.minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
+  it('B-a (narrow beam): a blade on a 0.2 m beam off its centre, the player stepping to the opposite deck — it stays on the beam', () => {
+    const level = flatLevel([solid(box3(-0.1, 0, -5, 0.1, 3, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    const w = setup([spawn(900, at(0.15, 3, 0), 0)], at(0.15, 3, 2.0), level);
+    w.run(0.05);
+    expect(w.ninjas[0]['grounded']).toBe(true); // standing on the beam by the engine's overlap rule
+    const r = tellAndStep(w, w.ninjas[0], { x: 1.9, y: 3.001, z: 2.4 });
+    if (LOG) console.log(`[v4.3 beam] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned >= 0).toBe(true);
+    expect(r.minY).toBeGreaterThan(2.9);
+  });
+  it('B-a (step down): a lunge carries down 1.4 m and 1.5 m (reach), and stops at the edge of a 1.51 m drop', () => {
+    for (const d of [1.4, 1.5, 1.51]) {
+      const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 5)), solid(box3(0, 0, -5, 10, 3 - d, 5))]);
+      const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), level);
+      w.run(0.05);
+      const n = w.ninjas[0];
+      const r = tellAndStep(w, n, { x: 2.3, y: 3 - d + 0.001, z: 0 });
+      if (LOG) console.log(`[v4.3 down ${d}] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}, x ${r.x.toFixed(3)}`);
+      if (d <= TACTICS.pushMaxDrop) expect(r.minY, `${d}`).toBeLessThan(3 - d + 0.1); // reached the lower floor
+      else expect(r.minY, `${d}`).toBeGreaterThan(2.9); // stopped at the edge
+    }
+  });
+  it('B-a (part 5): every strike / recovery frame is tested, not only the first airborne one — a legal first drop onto a narrow tread never carries on into a 3 m fall', () => {
+    const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(0.04, 0, -5, 0.17, 2.1, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    // (the tell is drawn with him still on the first deck's lip — a player on the other deck draws a pursuit instead)
+    const w = setup([spawn(900, at(0.2, 3, 0), PI / 2)], at(0.3, 3, 0.75), level);
+    w.run(0.05);
+    const r = tellAndStep(w, w.ninjas[0], { x: 2.3, y: 3.001, z: 0 }, true);
+    if (LOG) console.log(`[v4.3 tread] planned ${r.planned.toFixed(3)} m, lowest feet ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned > 0.5).toBe(true); // a real lunge toward the tread and the gap
+    expect(r.minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop - 1e-6);
+  });
+  it('B-a (part 5): support removed under a striking blade — it falls at once (the rejected step is resolved again; no stale grounded flag)', () => {
+    const w = setup([spawn(900, at(0, 3, 0), 0)], at(0, 3, 1.8), flatLevel());
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-5, 0, -5, 5, 3, 5), 'wood'), tag: 'lift' }]);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let removedAt = -1;
+    let y03 = NaN;
+    for (let i = 0; i < 240; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      if (removedAt < 0 && n.debug().action === 'strike') {
+        removedAt = i;
+        w.sim.physics.setDynamicSolids([]);
+      }
+      if (removedAt >= 0 && i === removedAt + 18) y03 = n.pos.y;
+    }
+    if (LOG) console.log(`[v4.3 hover] feet 0.3 s after the platform vanished: ${y03.toFixed(3)} m`);
+    expect(removedAt).toBeGreaterThanOrEqual(0);
+    expect(y03).toBeLessThan(2.5); // falling, not hovering until the recovery ends
+  });
+  it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    pushX(w, n, { x: -9, y: 0, z: 0 }); // primes any cache with the distant water
+    w.run(0.6, emptyInput(), () => (w.player.health.invuln = 5));
+    const x = n.pos.x;
+    w.sim.physics.level.zones = [zone('killVolume', box3(x + 0.49, -0.2, -3, x + 3, 2, 3))];
+    n['flinchImmunity'] = 0;
+    pushX(w, n, { x: 9, y: 0, z: 0 });
+    let inZone = false;
+    w.run(0.6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
+    });
+    expect(n.alive()).toBe(true);
+    expect(inZone).toBe(false);
+  });
+  it('S-a: overlapping water zones do not pin a blade — a push travels toward the union\'s exit', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(-4, -1, -3, 0.12, 0.5, 3)), zone('deepWater', box3(-0.12, -1, -3, 4, 0.5, 3))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    const z0 = n.pos.z;
+    pushX(w, n, { x: 0, y: 0, z: 9 });
+    let maxZ = z0;
+    w.run(2.3, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      maxZ = Math.max(maxZ, n.pos.z);
+    });
+    if (LOG) console.log(`[v4.3 S-a] pushed ${(maxZ - z0).toFixed(3)} m through overlapping water`);
+    expect(maxZ - z0).toBeGreaterThan(1.5);
+  });
+  it('S-b: one HIDDEN frame while cover already blocks the view is no stealth loss (no replay); a hidden veto in the open still replays', () => {
+    const run = (wall: boolean, hiddenFrames: number, dist: number) => {
+      const w = setup([spawn(900, at(0, 0, dist), PI)], at(0, 0, 0), flatLevel());
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), w.player.pos, 'group');
+      w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+      if (wall) w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, dist / 2 - 0.1, 3, 3, dist / 2 + 0.1), 'wood'), tag: 'gate' }]);
+      const st = w.player.stealth.bind(w.player);
+      let k = 0;
+      w.player.stealth = () => (k < hiddenFrames ? { ...st(), hidden: true } : st());
+      let reacted = false;
+      w.run(1, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+        k++;
+      });
+      const latched = n['lostToStealth'] as boolean;
+      w.player.stealth = st;
+      w.sim.physics.setDynamicSolids([]);
+      w.run(1.5, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+      });
+      return { reacted, latched };
+    };
+    // cover + one hidden frame inside the reveal range: cover blocked the view, not his stealth → no loss, no replay
+    expect(run(true, 1, 1.8)).toEqual({ reacted: false, latched: false });
+    // hidden beyond the reveal range in the open: the profile itself vetoed the sighting → a stealth loss is recorded
+    const w = setup([spawn(900, at(0, 0, 8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true });
+    w.run(0.4, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(distXZ(n.pos, w.player.pos)).toBeGreaterThan(2.5); // still outside the reveal range
+    expect(n['lostToStealth']).toBe(true);
+  });
+});
