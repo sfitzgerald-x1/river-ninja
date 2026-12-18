@@ -55,6 +55,9 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
+  /** (v4.1) the last pose during a still Phase that overlapped no living body; steps left for separation to clear. */
+  private lastClear: Vec3 | null = null;
+  private unwedgeT = 0;
   private warnedUnsafeSpawn = false;
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
@@ -281,8 +284,12 @@ export class Player implements PlayerActor {
     // 2. combat decides (not consulted while hurt: the directive is FREE)
     const d = (this.directive = m.mode === 'hurt' ? FREE : this.combat.update(ctx, this, m));
     this.berserk = !!d.berserk;
+    const wasPhased = this.phased;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish;
+    // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player
+    // returns to the last pose he stood in while phased that overlapped no living body
+    if (wasPhased && !this.phased && this.lastClear && this.wedged(ctx)) this.unwedgeT = 3;
     // 3. motor
     const res = m.step(ctx, ctx.input, d);
     if (res.dodgeStarted) {
@@ -325,6 +332,11 @@ export class Player implements PlayerActor {
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
+    }
+    if (this.phased && !this.wedged(ctx)) this.lastClear = { ...m.pos };
+    if (this.unwedgeT > 0) {
+      if (!this.wedged(ctx)) this.unwedgeT = 0;
+      else if (--this.unwedgeT === 0 && this.lastClear) m.reset(this.lastClear, ctx.physics, m.yaw);
     }
     // 4. stealth outputs
     const dd = this.directive;
@@ -390,6 +402,18 @@ export class Player implements PlayerActor {
         m.reset(pos, ctx.physics, m.yaw);
         return;
       }
+  }
+
+  /** The body overlaps another living body (horizontal circles, vertical extents). */
+  private wedged(ctx: SimContext): boolean {
+    const R = BODY_SIZE.player.radius;
+    const me = this.body.bounds();
+    return ctx.actors.some((a) => {
+      if (a === this || !a.alive()) return false;
+      const b = a.bounds();
+      if (b.max.y <= me.min.y || b.min.y >= me.max.y) return false;
+      return Math.hypot(a.pos.x - this.body.pos.x, a.pos.z - this.body.pos.z) < R + this.radiusOf(a) - 0.02;
+    });
   }
 
   private radiusOf(a: { bounds(): { min: Vec3; max: Vec3 } }): number {

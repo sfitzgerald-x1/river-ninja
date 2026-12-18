@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
-import { FREE, type PlayerCombatModule } from '../shared/player';
+import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
 import { LOCAL } from './motor';
@@ -85,11 +85,11 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   let vanish = g.vanish ?? null;
   let flick: 'before' | 'during' | 'after' = 'before';
   let landedHigh = false;
-  let phaseReq: { x: number; y: number; z: number } | null = null;
+  let phaseReq: { x: number; z: number } | null = null;
   const combat: PlayerCombatModule | undefined = g.phase
     ? {
         update: () => {
-          const d = phaseReq ? { ...FREE, snapTo: phaseReq, invulnerable: true } : FREE;
+          const d = phaseReq ? ({ ...FREE, phaseStep: phaseReq, invulnerable: true } as MotorDirective) : FREE;
           phaseReq = null;
           return d;
         },
@@ -113,7 +113,7 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   let djDone = false;
   for (let i = 0; i < 420; i++) {
     for (const t of turns) if (t.at === i) yaw = t.yaw;
-    if (i === phaseAt) phaseReq = { x: r.p.pos.x + Math.sin(phaseYaw) * 6, y: r.p.pos.y, z: r.p.pos.z + Math.cos(phaseYaw) * 6 };
+    if (i === phaseAt) phaseReq = { x: Math.sin(phaseYaw), z: Math.cos(phaseYaw) }; // (v4.1: the motor's phaseStep, every direction)
     if (vanish) {
       if (r.p.motor.mode === 'mantle') vanish = null;
       r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
