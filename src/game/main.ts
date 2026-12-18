@@ -198,8 +198,12 @@ const loop = new Loop({
     }
     prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    // still loading (character models, the streamed forest, the GPU warm-up): render and pose the scene, but no
+    // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
+    // run clock). Without this an enemy could act — even kill — during a slow load.
+    if (awaitingStart) return;
     let si = i;
-    if (spawnT > 0 || awaitingStart || run.falling) {
+    if (spawnT > 0 || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
@@ -284,7 +288,12 @@ if (debugStart || DEBUG_UI) mountDebugMenu();
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 const worldReady = (world as { ready?: Promise<void> }).ready;
 const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.camera, sim.time) : stage.renderer.render(stage.scene, stage.camera));
-void Promise.all([charsReady, worldReady].map((p) => (p ?? Promise.resolve()).catch(() => undefined)))
+// every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
+// own 15 s abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded.
+const LOAD_CAP_MS = 15000;
+const bounded = (p: Promise<void> | undefined): Promise<void> =>
+  p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
+void Promise.all([bounded(charsReady), bounded(worldReady)])
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
   .then(() => warmUp(stage.renderer, stage.scene, stage.camera, warmDraw, (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []))
