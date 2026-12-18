@@ -1248,7 +1248,10 @@ export class InkVfx implements VfxSystem {
       this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
       fx.exposed(a.pos, a.height, 1 - this.exposureProgress);
     }
-    if (a.telegraph === 'fire') fx.levitate(a.pos, a.height, unit(a.animProgress));
+    if (a.telegraph === 'fire') {
+      if ((a.boss ?? this.boss) === 'dragonEmpress') fx.dragonCast(a.pos, a.yaw, a.height, unit(a.animProgress));
+      else fx.levitate(a.pos, a.height, unit(a.animProgress));
+    }
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {
       fx.cleavers(a.pos, a.yaw, a.height, unit(a.animProgress));
     }
@@ -1299,7 +1302,9 @@ export class InkVfx implements VfxSystem {
       if (shot.stuck) continue;
       if (shot.kind === 'fireBolt') {
         this.rememberFire(shot.id, shot.owner === 'player');
-        this.encounters!.fireball(shot.pos, shot.vel);
+        // The player's Ink Fire keeps its comet; enemy fire is the Empress's dragon.
+        if (shot.owner === 'player') this.encounters!.fireball(shot.pos, shot.vel);
+        else this.encounters!.dragonBolt(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (let i = 0; i < this.strokes.length; i++) {

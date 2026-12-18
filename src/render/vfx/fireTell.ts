@@ -3,6 +3,7 @@ import type { GameEvents, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
 
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
+const orange = new T.Color('#ff6721'), z = new T.Vector3(0, 0, 1);
 const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
@@ -29,6 +30,7 @@ export class FireTell {
   private p = new T.Vector3(); private along = new T.Vector3();
   private across = new T.Vector3(); private normal = new T.Vector3();
   private scale = new T.Vector3(); private m = new T.Matrix4();
+  private right = new T.Vector3(); private q = new T.Quaternion(); private roll = new T.Quaternion();
 
   start(e: GroundTell, sample?: GroundSampler) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
@@ -103,6 +105,7 @@ export class FireTell {
     const t = 1 - this.remaining / this.duration;
     if (this.diameter) this.contract(this.remaining / this.duration);
     const pressure = 0.68 + t * 0.32, flash = Math.max(0, t * 5 - 4);
+    this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     for (let i = 0; i < this.edges; i++) {
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next];
       const axis = this.along.subVectors(b, a), len = axis.length();
@@ -122,11 +125,23 @@ export class FireTell {
         this.p.y += 0.009;
         this.edge(stamps, len, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
       }
-      // Upright embers trace the entire boundary even at a grazing angle.
-      const h = 0.14 + lit * (0.15 + 0.12 * Math.sin(13 * i - t * 19) + 0.23 * flash);
+      // Dragon-scale flames: overlapping tongues, alternately tall and short like a
+      // mane, all swept the same way along the boundary. They stand on the exact
+      // edge and face the camera, so they trace it even at a grazing angle.
+      const scale = i % 2 ? 0.62 : 1;
+      const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * scale;
+      this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
       this.p.y += h * 0.36;
-      this.m.compose(this.p, camera.quaternion, this.scale.set(0.19, h, 1));
-      stamps.add(this.m, lit > 0.4 ? heat : red, 0.76 + lit * 0.24, Stamp.Rise);
+      this.m.compose(this.p, this.q, this.scale.set(0.27 * scale + 0.05, h, 1));
+      stamps.add(this.m, red, 0.8 + lit * 0.2, Stamp.Rise);
+      if (lit > 0.2) {
+        this.p.y -= h * 0.08;
+        this.m.compose(this.p, this.q, this.scale.set(0.17 * scale + 0.03, h * 0.7, 1));
+        stamps.add(this.m, orange, lit, Stamp.Rise);
+        this.p.y -= h * 0.08;
+        this.m.compose(this.p, this.q, this.scale.set(0.08 * scale + 0.02, h * 0.42, 1));
+        stamps.add(this.m, heat, lit, Stamp.Rise);
+      }
     }
   }
 
