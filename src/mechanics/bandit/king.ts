@@ -97,6 +97,14 @@ export const KING_AI = {
   knockbackTakenMul: 0.05,
   // phased player lost
   lostFlurryWithin: 1.5, // s after losing him: one flurry at the last known position
+  // K8a.4 CHIP FROM COVER: a damaging hit is fresh evidence (he seeks its source for hitSeek s — not "perceiving" him);
+  // hits from a player he cannot perceive or reach: from the chipArm-th within chipWindow s he cuts thrown projectiles
+  // out of the air until he perceives a reachable player; unreachableReset s of that pressure → he resets (the
+  // Ronin's / Shogun's numbers)
+  hitSeek: 3.0,
+  chipArm: 2,
+  chipWindow: 6,
+  unreachableReset: 20,
   lostTurnRate: 0.8, // rad/s while holding the centre
   // henchmen
   henchPostRadius: 3.2,
@@ -200,6 +208,11 @@ export class BanditKing implements BossActor {
 
   // perception
   private perceived = false;
+  /** K8a.4: seeking a hit's source until; recent unanswerable hits; projectiles cut; pressure start. */
+  private seekUntil = -Infinity;
+  private chipTimes: number[] = [];
+  deflectArmed = false;
+  private pressureSince: number | null = null;
   private lastKnown: Vec3 | null = null;
   private lastKnownTime = -Infinity;
   private lostAt: number | null = null;
@@ -307,6 +320,8 @@ export class BanditKing implements BossActor {
     if (!this.alive()) return NO_HIT;
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
+    // CHIP FROM COVER (K8a.4): once armed, thrown projectiles are cut out of the air (shared delivery emits `deflect`)
+    if (fromPlayer && this.engaged && this.deflectArmed && hit.kind === 'shuriken') return { applied: false, damage: 0, killed: false };
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
@@ -334,6 +349,7 @@ export class BanditKing implements BossActor {
     this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
     this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
     if (fromPlayer) this.know(p!.pos, ctx.time);
+    if (fromPlayer && r.damage > 0 && !this.isPhased(p!)) this.freshEvidence(ctx, p!);
     this.engage(ctx);
     if (r.killed) {
       this.die(ctx);
@@ -428,6 +444,8 @@ export class BanditKing implements BossActor {
     this.perchLeapOwed = false;
     this.lastKnown = null;
     this.lostAt = null;
+    this.clearChip();
+    this.seekUntil = -Infinity;
     this.targetId = null;
     this.history = [];
     this.aware = 'unaware';
@@ -502,6 +520,10 @@ export class BanditKing implements BossActor {
         this.disengage(ctx);
       } else if (!this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
         this.disengage(ctx);
+      } else if (this.deflectArmed) {
+        // the chip rule: a perceived, reachable player ends it; unreachableReset of it → he resets the encounter
+        if (this.perceived && this.reachable(p.pos)) this.clearChip();
+        else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) this.disengage(ctx);
       }
     }
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
@@ -573,6 +595,33 @@ export class BanditKing implements BossActor {
     return p.pos.y - this.post.y <= KING_AI.arenaFloorBand;
   }
 
+  /**
+   * A damaging hit from a (non-Phased) player is FRESH EVIDENCE: no longer lost — he seeks the hit's source for hitSeek
+   * s (new chops still need current perception). A hit he could not answer (unperceived or unreachable) counts toward
+   * the chip rule: from the chipArm-th within chipWindow s he deflects thrown projectiles.
+   */
+  private freshEvidence(ctx: SimContext, p: Actor): void {
+    this.lostAt = null;
+    this.lostFlurryDone = false;
+    this.seekUntil = ctx.time + KING_AI.hitSeek;
+    if (this.state === 'hold') this.setState('approach', 0);
+    if (this.perceived && this.reachable(p.pos)) return;
+    this.chipTimes = this.chipTimes.filter((t) => ctx.time - t <= KING_AI.chipWindow);
+    this.chipTimes.push(ctx.time);
+    if (this.chipTimes.length >= KING_AI.chipArm && !this.deflectArmed) {
+      this.deflectArmed = true;
+      this.pressureSince = ctx.time;
+    }
+  }
+  /** On his floor and inside (or just outside) his arena: somewhere he can walk to and strike. */
+  private reachable(at: Vec3): boolean {
+    return Math.abs(at.y - this.pos.y) <= KING_AI.perchDy && this.outsideBy(at) <= KING_AI.outOfReach;
+  }
+  private clearChip(): void {
+    this.chipTimes = [];
+    this.deflectArmed = false;
+    this.pressureSince = null;
+  }
   private isPhased(p: Actor): boolean {
     const st = stealthOf(p);
     return !!st.phased || !!st.untargetable;
@@ -610,7 +659,7 @@ export class BanditKing implements BossActor {
         if (this.state === 'hold') this.setState('approach', 0);
       }
       this.squad?.share(p.pos, ctx.time, 3);
-    } else if (engaged && this.lostAt === null && (this.isPhased(p) || ctx.time - this.lastKnownTime > KING_AI.trackGrace)) {
+    } else if (engaged && this.lostAt === null && (this.isPhased(p) || (ctx.time - this.lastKnownTime > KING_AI.trackGrace && ctx.time > this.seekUntil))) {
       // a Phased player — or any player he has not perceived for trackGrace — is LOST: one flurry at the last known
       // position, then he holds the centre (K8a.3 B2: never a new leap on stale information)
       this.lostAt = ctx.time;
@@ -627,7 +676,7 @@ export class BanditKing implements BossActor {
   /** Where he strikes: the perceived player, else (within trackGrace / while lost) the last known position. */
   private aimPoint(ctx: SimContext): Vec3 | null {
     if (this.perceived && ctx.player) return ctx.player.pos;
-    if (this.lastKnown && (ctx.time - this.lastKnownTime <= KING_AI.trackGrace || this.lostAt !== null)) return this.lastKnown;
+    if (this.lastKnown && (ctx.time - this.lastKnownTime <= KING_AI.trackGrace || ctx.time <= this.seekUntil || this.lostAt !== null)) return this.lastKnown;
     return this.lastKnown;
   }
 
