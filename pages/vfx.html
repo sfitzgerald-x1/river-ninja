@@ -28,6 +28,9 @@
     </style>
   </head>
   <body>
-    <script type="module" src="../src/poc/vfx/main.ts"></script>
+    <script type="module">
+      if (new URLSearchParams(location.search).has('card')) import('../src/poc/vfx/card.ts');
+      else import('../src/poc/vfx/main.ts');
+    </script>
   </body>
 </html>
