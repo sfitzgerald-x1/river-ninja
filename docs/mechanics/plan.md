@@ -795,3 +795,201 @@ always counts. Every attack INCLUDING the shove goes through the squad's slash s
 `canSlash` first, then the token). The thrust travels exactly its 5 m and is then rooted; it never leaves supported
 ground. The cleave tracks at `cleaveTurnRate` 0.5 rad/s so a sidestep at run speed beats it. A visible drop attack
 (`dropStart`) makes an uncommitted heavy step out of the landing ring; one committed to a strike takes the hit.
+
+## 11. THE RUN — four bosses up the valley (supersedes §10.1's route)
+
+User: "The game now has a goal: You defeat the following bosses in a run without dying. We record the leaderboard of
+times for a run, and number of kills. … The whole experience is fighting your way up this valley to the hill top to
+fight the shogun. … add an ability that you gain as you beat each mini boss … so that when you face the shogun you
+are almost equals." And: "I am not tied to anything that was part of the first design of the valley … I liked the
+river, a pond with an island and a large tree would be cool."
+
+### 11.1 Run rules
+
+- ONE life. The run starts at the ink-swipe spawn; the timer starts on the first input after it and stops when the
+  Shogun dies. Death (0 HP) ends the run: a death screen ("reached boss N"), unranked, restart from the spawn with
+  everything reset (abilities too). A completed run shows its time and kills on the end screen with a Share-on-X
+  action (the game owns it); there is no stored ranking.
+- No checkpoints in a run. Hazards (deep water, kill plane) still cost one pip and return the player to safe ground.
+- After each of the three mini-bosses a SHRINE BELL appears at that arena's `Fort.shrine`: interacting (E) grants that boss's
+  ability and restores HP and shurikens to full. That is the only heal besides the existing out-of-combat regen.
+- Bosses are fought in order; each arena's torii gate seals while its boss is engaged and opens on its defeat (the
+  fort-gate mechanism). The path beyond an arena is sealed until that boss is dead. Bosses reset if the player leaves
+  alive (leash) — but the sealed gate makes that rare.
+- PRACTICE mode (pause menu): shrine bells are checkpoints, death respawns at the last one; never ranked.
+- Targets for a full run: a skilled player 9–12 min; pure travel at a sprint ≈ 1 min; no single boss over 3 min.
+
+### 11.2 The ascent (layout; structures owns `src/world/ascent/layout.ts`, terrain builds the relief to it)
+
+South → north, rising ≈ 70 m over ≈ 550 m. Coordinates are guidance (± 20 m), elevations ± 2 m. The river springs
+below the hilltop, cascades past the ronin's shrine, fills the pond, falls to the lower valley and leaves south.
+
+| # | Place | Centre (x, z) | Ground y | What |
+|---|---|---|---|---|
+| 0 | Bamboo grove — spawn | (60, −250) | 2 | ink-swipe spawn in a clearing; a winding concealed footpath |
+| 1 | Sakura camp | (40, −195) | 3 | great sakura, campfire, 3–4 bandits sitting; the stealth tutorial (grass, perch, plunge) |
+| A1 | THE BANDIT KING — the toll camp | (0, −140) | 6 | palisaded camp at the river bridge, 30 × 30 m: tents, crate stacks and a watch platform (drop-in perches), cook fires |
+| 2 | Gate stairs + shrine alley | (−40, −95) | 6 → 18 | torii-gated stone stairs up the west bank; a 10 m shrine alley (walls 3 m apart: wall kicks); archers on terraces |
+| P | Mirror pond | (−30, −40) | 20 | 60 × 44 m still water on a shelf, an island (r 9 m) with the GREAT TREE, an arched bridge and stepping stones; waterfall out to the south |
+| A2 | THE DRAGON EMPRESS — the lantern court | (−20, 15) | 24 | vermilion pavilion court on the pond's north shore, 34 × 30 m: stone lanterns and pillars to kick off and drop from, a shallow reflecting channel across it (fire does not burn on water) |
+| 3 | The thousand gates | (30, 70) | 24 → 40 | a torii avenue climbing through cedar and bamboo; a slot ravine (wall kicks, drop-ins); phantoms begin |
+| A3 | THE HOLLOW RONIN — the sunken shrine | (60, 125) | 46 | a ruined shrine and graveyard in mist beside the cascade, 32 × 32 m: grave stones, broken walls, a collapsed hall |
+| 4 | The great stair + temple gate | (30, 190) | 46 → 62 | a long lantern-lined stair to the sanmon gate held by TWO heavy samurai + archers; the stealth way: a vine up the temple cliff, covered by an archer |
+| A4 | THE SHOGUN — the hilltop temple | (0, 245) | 72 | walled court 40 × 30 m and the great hall (36 × 24 m interior, pillars, braziers, roof beams), a pagoda behind |
+
+Everything outside the paths is foliage and landform (cedar, pine, maple, bamboo, ferns; outcrops, terraces, gullies).
+Close quarters, wall-kick walls, drop-in perches, vines and thickets follow the earlier rules. Path length ≈ 650 m.
+
+### 11.3 Abilities (combat; one per mini-boss — the USER's design)
+
+User: "bandit king -> berserk (x), you gain an ink spray effect around you that shows you are enraged, you are
+invincible for 5 seconds with a 30 second cool down · Dragon empress -> fire attacks (r), you get a secondary ranged
+attack that has AoE and push back. Three charges, slower refill than shuriken. · Shadow Ronin -> warp (f), you can
+warp in the direction you push, you get up to 2 warps with a small cool down (10 seconds)" · then: "actually lets
+call warp -> phase. pressing phase while not moving, makes you invisible and undetectable for up to 5 seconds until
+you attack again. This uses your phase charge fully, while phasing in a direction to teleport only uses half a charge."
+Keys: X berserk, R fire, F phase (attack is left click; sprint is Shift held; E throws). Numbers: shared `ABILITY`.
+
+| Ability (from) | Key | What | Limits |
+|---|---|---|---|
+| BERSERK (Bandit King) | X | 5 s INVINCIBLE: no damage, hitstun, knockback, stagger or burn ticks — hits on him deflect; he keeps full control (attacks, dodges, parkour as normal). No damage boost. Hazards still return him to safe ground, free. | 30 s cooldown from the moment it ends |
+| FIRE (Dragon Empress) | R | a fireball (projectile 'fireBolt', 24 m/s, auto-aimed and led exactly like a shuriken) that BURSTS on the first solid, body or the ground: every hostile within 3.5 m takes 18 (+ poise 25) and is pushed 10 m/s away from the burst. Never hurts the player; leaves no burning ground. | 3 charges, one back every 7 s; 0.5 s between casts |
+| PHASE (Hollow Ronin) | F | ONE charge spent in halves. WITH the stick pushed: an instant 6 m ink-swipe teleport that way — over gaps, through enemy lines, from ground or air, 0.2 s of i-frames, speed kept; never through solids or closed gates, never into a body, hazard or beyond a survivable drop; costs HALF a charge. STANDING STILL: invisible and undetectable for up to 5 s — never seen, silent, untargetable, passes through bodies — until he attacks; costs the WHOLE charge (needs a full one). | the charge is full again 10 s after the last use |
+
+PHASE, the still form — rules:
+- ENDS on any attack (swipe, charge release, throw, fire, drop, sprint / slide attack, assassination), on taking
+  damage (area attacks and burning ground can still hit him) and on a hazard; moving, jumping, parkour, dodging and
+  Berserk do not end it. The 10 s recharge starts when it ends.
+- The attack that ends it strikes "from the shadows": × 1.5 damage and it staggers light enemies.
+- Enemies LOSE him: nothing perceives him; alert enemies search his last known position; strikes already committed
+  still swing where he was. LIGHT enemies (blade, archer, phantom, bandit) can be assassinated from behind / above
+  while he is phased, whatever their awareness; majors never.
+- BOSSES are not trivialised: a phased player is LOST, not GONE — the boss stays engaged (no reset, gate shut, no
+  poise / HP regen), strikes his last known position once with an area attack (King: flurry; Empress: fire ring;
+  Ronin: a step-strike there; Shogun: a sweep), then holds the arena centre, turning, until he reappears. The
+  Hollow Ronin's POISED evade works against the shadow strike too.
+
+"Almost equals" with the Shogun: he rushes (the player's sprint attack and warp answer it), casts fire (the player's
+fire trades with it; water and phase steps avoid it) and steps (berserk covers a mistake; phase matches his mobility).
+Bosses keep their own kits (§11.4); the Hollow Ronin's POISED evade also evades a fireball's burst only if he is the
+direct target, and berserk does not stop bosses attacking.
+
+### 11.4 The bosses (each its own module; numbers go to shared tables after the first measured build)
+
+Common rules: every strike telegraphed ≥ 0.5 s (≥ 0.35 s for follow-ups in a chain) and avoidable by the intended
+answer with a ≥ 8-frame window; damage 1–2 pips; adds and boss share squad slash spacing (never two hits within
+0.25 s); `telegraphCommitted` set while a light hit will not interrupt; a mashing bot must lose every boss; targets
+are for the bots — a "decent" bot (0.25 s reactions, 20 % missed tells) and a "skilled" one.
+
+1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, damage taken × 0.8, poise 90). Rash: short tells
+   for his size, long reach, punishable recklessness. CHARGE — a 0.7 s snort-and-scrape tell, then a 14 m bull rush
+   (2 pips); into a wall, crate stack or palisade he is STUNNED 1.6 s (the intended punish; a sidestep or roll through
+   works). CLEAVER FLURRY — three swings (0.5 s tell, then 0.35 s apart, 1 pip each), ends in a 0.9 s recovery.
+   LEAPING CHOP — jumps to the player's position (0.8 s, landing ring), 2 pips in 3 m. CLEAVER THROW at range (1 pip,
+   cuttable). Henchmen: 3 BANDITS at the start; 2 more vault the palisade at 66 % and at 33 % (never more than 4
+   alive). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
+   ≥ 60 %.
+   BANDIT (new ninja class): a cleaver brawler — 30 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
+   1 pip), poor discipline (up to 3 may wind up at once, but spaced), flinches on every hit, no shurikens, no ring.
+2. **THE DRAGON EMPRESS** (human size; 360 HP, poise 70). Mobility and area denial. She dashes 9 m between points and
+   hops onto lanterns and pillars. FIRE: she LEVITATES 2.5 m and charges 1.2 s (the tell), then casts one of — a FAN
+   (five bolts in 60°), a LINE (a wall of fire across the court), a RING (closing on the player's position) — each
+   leaving burning ground for 4 s (1 pip per second in it; at most 35 % of the court burning; never on water). While
+   levitating she is out of sword reach: answer with shurikens (3 hits break the cast and drop her, stunned 1.5 s), a
+   drop attack from a lantern or wall kick, or — later — Shadow Step. After every cast she lands for 1.2 s. In melee:
+   a fast two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (never more: the two-heavies rule). Targets: skilled
+   80–110 s; decent wins ≥ 50 %.
+3. **THE HOLLOW RONIN** (human size; 300 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
+   any sword hit that would land makes him teleport away untouched (a free evade, 0.3 s) — shurikens too. EXPOSED:
+   for 0.9 s after any teleport of his own (attack or evade) and during his recoveries he cannot evade and takes
+   × 1.25 — the view says so (`exposed`). Attacks: STEP-STRIKE — vanishes, a portal opens behind / beside the player
+   (0.5 s tell), a single cut (2 pips); IAI DASH — a 0.6 s sheathed tell, then a 10 m line (2 pips); FEINT — three
+   portals, one real (0.6 s). Three PHANTOMS back him; the squad's phantom lock includes him (one teleport sequence at
+   a time, his own strikes have priority). He never appears in fire. Answers: dodge his strike, hit him in the 0.9 s;
+   throw a shuriken to force an evade and Rush to where he reappears; burn the ground to herd him. Targets: skilled
+   90–120 s; decent wins ≥ 45 %.
+4. **THE SHOGUN** (redesigned: a master, not a brute — radius 0.45 m, height 2.0 m; 520 HP, poise 120, no adds). He
+   has what the player has. Phase 1 (100–66 %): sword mastery — a three-cut chain with a delayed third, a counter
+   (two light hits inside 0.8 s and he sidesteps and ripostes, 0.35 s tell), and RUSH (0.6 s tell, 10 m, 2 pips).
+   Phase 2 (66–33 %): adds INK FIRE — a levitated cast (1.0 s) leaving fire; shurikens or a drop attack break it.
+   Phase 3 (below 33 %): adds SHADOW STEP — step-strikes and a teleport out of every third combo; EXPOSED for 0.7 s
+   after each step. Poise breaks stagger him 1.8 s in every phase. The hall's pillars, beams and braziers give wall
+   kicks, drop attacks and fire-free footing. Targets: skilled 120–180 s losing ≤ 2 pips; decent wins 30–40 %.
+
+### 11.5 Staffing (after the in-flight landings; load rule: one full check at a time, ≤ 2 reviews)
+
+| Work | Owner |
+|---|---|
+| Abilities (Rush, Ink Fire, Shadow Step), ability state on the HUD | combat coder |
+| Motor support: Shadow Step relocation, levitation while charging, rush lane — plus wall kicks (in flight) | movement coder |
+| Bandit class + the Bandit King (`src/mechanics/bandit/**`) | a NEW Opus coder |
+| The Dragon Empress (`src/mechanics/empress/**`) | the archer coder, after archer v1.2 |
+| The Hollow Ronin (`src/mechanics/ronin/**`, reusing the phantom's appear search), then the Shogun redesign (`src/mechanics/boss/**`) | the boss coder |
+| Roof pursuit, squads with bosses, boss-add coordination hooks | enemies coder |
+| `buildAscent`: layout table, arenas, paths, gates, foliage, spawns, route map | world structures coder |
+| The ascent's relief, river, cascade, pond and island; landforms off the paths | world terrain coder |
+| Shared: boss / ability tuning tables, the fire-field registry, `AbilityId` seams, arena gating | mechanics lead |
+
+### 11.6 Charging: a slow step while holding the pose
+
+User: "once charged for an attack you should just step slower while holding the pose".
+- From the first frame of the charge wind-up until release — at any charge level, fully charged included — the body
+  moves ONLY by the stick, at `COMBAT.chargeMoveSpeed` 1.4 m/s (40 % of walk speed) in any direction, reaching and
+  leaving that speed at `chargeStepAccel` (a step, not a drift). No sprint, slide, parkour or pull toward a target;
+  a run or dodge carried into the charge is braked (`chargeBrake`) to the step speed within ≈ 0.15 s.
+- The charge never releases by itself and never freezes the player: hold as long as you like, stepping.
+- Facing follows the lock target when locked, otherwise the camera yaw (the spin is aimed where you look).
+- A dodge cancels the charge (dodge-based combat). A jump does not: the charge survives a jump, as it always has.
+- Renderers: `anim: 'chargeWindup'` with `charge` 0..1 (1 = held, full) and the real body velocity — the legs can
+  plant each slow step. No new contract field.
+
+### 11.7 Sprint attack and slide attack (base moves, from the start)
+
+User: "you should be able to attack when sprinting which performs a rush attack and pushes the enemy back after the
+hit - if you slide and attack, it should cut their legs and knock over light enemies for a moment and stagger larger
+enemies."
+- SPRINT ATTACK (`COMBAT.sprintAttack`; `canSprintAttack`): attack after ≥ 0.25 s of grounded sprint at ≥ 10 m/s → a
+  lunging slash (0.1 s start-up, 0.1 s active, reach 2.6 m, 100°) that deals 12 and PUSHES the target back at 9 m/s
+  along the player's heading (≈ 1.8 m on a blade; armoured bodies barely move). Committed: one front-loaded 2.8 m
+  step carrying the sprint, then planted through a 0.42 s recovery (+ the whiff costs on a miss); it ends the sprint,
+  never chains into the combo and is never "timed" — so it cannot be spammed (re-sprinting takes ≥ 0.25 s + the run-up).
+- It is NOT the Rush ability. RUSH (V only, from the Bandit King) is the upgrade: from a standstill too, a 7 m dash
+  THROUGH light enemies ending behind them, 18 damage, armour-piercing poise 30 (a heavy hit on blades), 4 s cooldown.
+- SLIDE ATTACK (`COMBAT.slideAttack`; `canSlideAttack`): attack ≥ 0.1 s into a real slide (sprint entry) still moving
+  ≥ 7 m/s → a low 200° cut (reach 2.4 m, only bodies standing within a step of the player's ground): 8 damage,
+  poise 25. One per slide; it ends the slide: the momentum carries through the cut, then a planted 0.45 s rise.
+- Reactions (`KNOCKDOWN`, HitKind 'legSweep'): LIGHT enemies (blade, archer, phantom, bandit) are knocked down 0.7 s
+  and take 0.4 s to get up — they cannot act, their attacks and tokens are released, a follow-up combo fits; then
+  3 s of knockdown immunity (another leg cut only flinches) and hits on a downed enemy never extend the down time.
+  A HEAVY samurai not in a wind-up buckles to a knee for 0.6 s (same 3 s immunity); inside a wind-up it only takes
+  the poise damage (its strikes are committed). BOSSES take the poise damage only — a stagger when poise breaks.
+- Fairness gates (combat bench): a "slide-cut loop" bot and a "sprint-attack loop" bot (no dodging) must not beat a
+  4-squad safely — each loses ≥ 3 pips or wins < 60 %; the skilled bot may use both as openers.
+
+### 11.8 Footwork: fewer, decisive steps
+
+User: "the leg movement when charged is a bit too fast … The extra steps during combat are also a bit too much. It
+feels like the player is crabwalking."
+- Charge step 1.0 m/s (`COMBAT.chargeMoveSpeed`).
+- One displacement per attack: a swipe already in reach of its target (within `stepSkipGap` of strike distance) does
+  not step at all; otherwise one lunge of at most `swipeLungeMax[i]`; `swipeStepFree[i]` with no target. Nothing pulls
+  the body toward a target outside that step.
+- Lock-on no longer strafes: `faceYaw` only during an attack / charge / throw action and `lockFaceHold` after it;
+  otherwise the body faces where it moves. The camera frames the target; each attack snaps to it on frame one.
+
+### 11.9 Throws and assassinations (controls)
+
+User: "Maybe e is shuriken, and assassinate is just attack when in the conditions for an assassination" · "shurikens
+should auto lock on the nearest eligible enemy when within range" · "assassination should not work on major enemies".
+- E (also R, right click) throws. Assassinate = attack (F / left click) while the prompt shows; nothing needs a
+  keyboard `interact`.
+- AUTO-TARGET (`pickThrowTarget`, `throwAim`): lock-on target first; else the best eligible hostile — alive, visible
+  from the chest, within 20 m and within 65° of the camera heading; nearest wins, with enemies near the screen centre
+  counted as closer; the pick is sticky. The throw leads a moving target (≤ 9 m/s of its speed). Nobody eligible →
+  straight along the aim. `CombatHud.throwTarget` / `HudView.throwTarget` mark who would be hit. Stealth rules
+  unchanged (× 2 on an unaware target; a throw reveals you in a thicket). Ammo, regen and cooldown are unchanged, so
+  a throw-only bot still cannot clear a squad.
+- MAJOR enemies — every boss and the heavy samurai — are never assassinated (`isMajorEnemy`): no prompt, no
+  behind-kill, no plunge. An unaware major takes an AMBUSH instead (`AMBUSH`): the first hit from behind or above
+  deals × 2; a heavy is poise-broken by it, a boss takes × 2 poise damage. Light enemies (blade, archer, phantom,
+  bandit) are assassinated as before.

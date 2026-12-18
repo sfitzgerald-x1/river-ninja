@@ -90,7 +90,92 @@ describe('look and sword share the right thumb', () => {
   });
 });
 
+describe('boss abilities and restart', () => {
+  it('keeps Ink Fire held across movement and other ability taps until its own release', () => {
+    const { g, attack } = setup();
+    g.start(1, 70, 320, 'stick');
+    g.start(2, 270, 330, 'ability2');
+    g.drag(1, 70, 230, 10);
+    g.drag(2, 130, 250, 15);
+    for (const action of ['ability1', 'ability3'] as const) {
+      g.start(3, 270, 300, action);
+      expect(g.down[action]).toBe(true);
+      g.end(3, 270, 300, false);
+      expect(g.down[action]).toBe(false);
+    }
+    expect(g.down).toMatchObject({ sprint: true, ability2: true });
+    g.end(2, 130, 250, false);
+    expect(g.down).toMatchObject({ sprint: true, ability2: false });
+    expect(attack).not.toContain(true);
+  });
+
+  it('releases an ability that becomes locked without swallowing the next press', () => {
+    const { g } = setup();
+    g.start(0, 260, 450, 'ability2');
+    g.cancelButton('ability2');
+    expect(g.down.ability2).toBe(false);
+    g.start(1, 260, 450, 'ability2');
+    expect(g.down.ability2).toBe(true);
+    g.reset();
+    expect(g.down.ability2).toBe(false);
+  });
+
+  it('restarts only on a fresh tap, never on a stale lift, drag, cancel or charge', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(0, 240, 240, 'look');
+    g.reset();
+    g.end(0, 240, 240, false);
+    g.start(1, 100, 280, 'restart');
+    vi.advanceTimersByTime(500);
+    g.end(1, 100, 280, true);
+    g.start(2, 300, 240, 'restart');
+    g.end(2, 260, 240, false);
+    expect(input.addLook).not.toHaveBeenCalled();
+    expect(attack).not.toContain(true);
+    g.start(3, 90, 280, 'restart');
+    g.end(3, 90, 280, false);
+    expect(attack.slice(-2)).toEqual([true, false]);
+  });
+});
+
 describe('independent touch identifiers', () => {
+  it('cancels missing owners without a slash and preserves a live finger on another target', () => {
+    vi.useFakeTimers();
+    const { g, attack } = setup();
+    g.start(0, 70, 320, 'stick');
+    g.drag(0, 70, 240, 10);
+    g.start(2, 280, 180, 'look');
+    g.start(3, 320, 400, 'jump');
+    g.start(4, 250, 400, 'throw');
+    const live = [{ identifier: 3 }];
+    expect(g.reconcile(live)).toBe(true);
+    expect(g.stick.id).toBeNull();
+    expect(g.move).toEqual({ x: 0, y: 0 });
+    expect(g.down).toMatchObject({ sprint: false, jump: true, throw: false });
+    vi.advanceTimersByTime(300);
+    expect(attack).not.toContain(true);
+    expect(g.reconcile(live)).toBe(false);
+  });
+
+  it('frees a reused identifier before assigning its fresh contact', () => {
+    vi.useFakeTimers();
+    const { g } = setup();
+    g.start(0, 240, 200, 'look');
+    vi.advanceTimersByTime(250);
+    expect(g.down.attack).toBe(true);
+    const fresh = [{ identifier: 0 }];
+    expect(g.reconcile(fresh, fresh)).toBe(true);
+    g.start(0, 100, 250, 'stick');
+    g.drag(0, 160, 250, 300);
+    expect(g.down.attack).toBe(false);
+    expect(g.move.x).toBe(1);
+    expect(g.reconcile(fresh, fresh)).toBe(true);
+    g.start(0, 80, 200, 'stick');
+    expect(g.stick).toMatchObject({ id: 0, x: 80, y: 200 });
+    expect(g.move).toEqual({ x: 0, y: 0 });
+  });
+
   it('keeps roles across halves and ignores competing fingers', () => {
     const { g, input } = setup();
     g.start(7, 90, 200, 'stick');

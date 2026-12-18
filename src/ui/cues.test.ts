@@ -4,7 +4,7 @@ import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 import { CueQueue } from './cues';
 import { Danger } from './danger';
-import { drawCues } from './controls';
+import { drawCues, pauseSheet } from './controls';
 
 const id = 41, pos = v3();
 function setup() {
@@ -72,6 +72,70 @@ it('ignores denied storage, learns wall and air actions, and distinguishes proje
   expect(save).toHaveBeenCalledTimes(3);
 });
 
+it('teaches E for auto-aimed shuriken and Click for assassinations in cues and the sheet', () => {
+  const { view, tick, q } = setup(); view.mouseLocked = true; view.affordances = ['throw']; tick(25);
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
+  text.length = 0; pauseSheet(c, 1280, 720, false);
+  expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
+  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
+  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
+  expect(text.filter(s => s === 'E')).toHaveLength(1);
+  for (const [key, name] of [['X', 'Berserk'], ['R', 'Fire'], ['F', 'Phase']]) {
+    expect(text.filter(s => s === key)).toHaveLength(1);
+    expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
+  }
+  expect(text[text.indexOf('Hold to sprint across water') - 1]).toBe('Shift');
+  expect(text[text.indexOf('Hold beside a wall to wall-run') - 1]).toBe('Shift');
+  expect(text.join(' ')).not.toMatch(/Click \/ F|F \/ Click|Shadow Step|Ink Fire/);
+  text.length = 0; view.prompt = 'Ring shrine bell'; tick(); drawCues(c, 1280, 720, q, view);
+  expect(text.slice(0, 2)).toEqual(['Click', 'Strike the bell']);
+});
+
+it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 'wallRun', 'waterRun'] as const)('maps %s consistently before and after pointer lock', cue => {
+  const { view, tick, q } = setup(); view.affordances = [cue];
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  for (const locked of [false, true]) {
+    view.mouseLocked = locked; tick(20); text.length = 0; drawCues(c, 1280, 720, q, view);
+    if (cue === 'wallRun' || cue === 'waterRun') expect(text.slice(0, 2)).toEqual(['Shift', expect.stringContaining('Hold')]);
+    else expect(text[0]).toBe('Left click');
+  }
+});
+
+it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Fire'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
+  const { q, view, tick } = setup(); view.affordances = []; view.lockOn = pos;
+  const skill = { id, unlocked: false, cooldown: 7, cooldownMax: 10, charges: 0 };
+  view.abilities = [skill]; expect(tick(20)).toBeUndefined();
+  skill.unlocked = true; expect(tick(20)).toBeUndefined();
+  skill.charges = id === 'phase' ? 0.5 : 1;
+  expect(tick(20)).toBe(id);
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  drawCues(c, 1280, 720, q, view); expect(text).toEqual([key, title]);
+});
+
+it('still teaches shuriken after three Fire casts and accepts both shuriken event forms', () => {
+  let saved = '{}';
+  vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, s: string) => { saved = s; } });
+  const { bus, view, tick } = setup(); view.affordances = []; tick();
+  const shot = { ownerId: id, pos, vel: pos, projectileId: 9 };
+  for (let i = 0; i < 3; i++) {
+    bus.emit('abilityUsed', { ownerId: id, pos, dir: pos, id: 'fire' });
+    bus.emit('throw', { ...shot, kind: 'fireBolt' });
+  }
+  view.affordances = ['throw']; expect(tick(20)).toBe('throw');
+  bus.emit('throw', shot); bus.emit('throw', { ...shot, kind: 'shuriken' });
+  expect(JSON.parse(saved)).toEqual({ fire: 3, throw: 2 });
+});
+
 it('resets saved mastery only on the pause sheet and detaches its shortcut on resume', () => {
   let stored = '{"jump":3}';
   const target = new EventTarget(); vi.stubGlobal('window', target);
@@ -95,7 +159,7 @@ it('recognises a completed plunge after the prompt vanishes, and charge release 
   expect(JSON.parse(written.at(-1)!)).toEqual({ plunge: 1, charge: 1 });
 });
 
-it.each([0, 3])('keeps the E prompt after lesson timeout with %i saved assassinations', uses => {
+it.each([0, 3])('keeps the attack prompt after lesson timeout with %i saved assassinations', uses => {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ assassinate: uses }) });
   const { q, view, tick } = setup();
   const fillText = vi.fn();
@@ -106,7 +170,7 @@ it.each([0, 3])('keeps the E prompt after lesson timeout with %i saved assassina
   view.prompt = 'Assassinate';
   for (const frames of [1, 35, 325]) {
     tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
-    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['E', 'Assassinate']);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
   }
   expect(q.current).toBeUndefined();
   view.prompt = null; expect(tick(60)).toBe('move');

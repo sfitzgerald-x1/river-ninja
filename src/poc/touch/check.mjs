@@ -57,6 +57,36 @@ try {
   await send('touchEnd');
   await expectText('#held', '—');
 
+  // Simulate the browser losing an end before it reaches the controls.
+  const dropEnd = async () => {
+    await page.evaluate(() => window.addEventListener('touchend', e => e.stopImmediatePropagation(),
+      { capture: true, once: true }));
+    await send('touchEnd');
+  };
+  await send('touchStart', { ...left, y: left.y + 60 });
+  await send('touchMove', left);
+  await expectText('#held', 'sprint');
+  await dropEnd();
+  await send('touchStart', right);
+  await send('touchEnd');
+  await expectText('#last', 'attack');
+  await expectText('#held', '—');
+  assert.equal(await read('#move'), '0.00, 0.00');
+  assert.equal(await page.locator('.stick.live').count(), 0);
+
+  // Recycle the lost charge's ID for a new stick before any other event arrives.
+  await send('touchStart', right);
+  await expectText('#held', 'attack');
+  await dropEnd();
+  const reused = { ...left, id: right.id };
+  await send('touchStart', reused);
+  await expectText('#held', '—');
+  await send('touchMove', { ...reused, x: reused.x + 60 });
+  await expectText('#move', '1.00, 0.00');
+  assert.equal(await read('#held'), 'sprint');
+  await send('touchEnd');
+  await expectText('#held', '—');
+
   // Pinch out from near the centre; check the scale during and after, not just on reload.
   await page.evaluate(() => {
     window.touchLog = [];
@@ -102,7 +132,7 @@ try {
   assert.equal(await read('#held'), 'sprint');
   await shot('rotated');
   await send('touchEnd');
-  await page.goto(url + '?target', { waitUntil: 'networkidle' });
+  await page.goto(url + '?target&abilities', { waitUntil: 'networkidle' });
   assert.equal(await button('interact').isVisible(), false);
   await button('sneak').tap();
   await expectText('#held', 'sneak');
@@ -111,6 +141,65 @@ try {
   await button('interact').tap();
   await expectText('#last', 'interact');
   await button('interact').waitFor({ state: 'hidden' });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(url + '?abilities', { waitUntil: 'networkidle' });
+  await button('ability1').tap();
+  await expectText('#last', 'ability1');
+  await button('ability3').tap();
+  await expectText('#last', 'ability3');
+  const fire = await button('ability2').boundingBox();
+  await send('touchStart', { id: 1, x: fire.x + fire.width / 2, y: fire.y + fire.height / 2 });
+  await expectText('#held', 'ability2');
+  await page.locator('.ability.charging').waitFor();
+  await shot('abilities');
+  await send('touchEnd');
+  await expectText('#held', '—');
+  await page.locator('[data-action="ability2"][aria-disabled="true"]').waitFor();
+
+  // Exercise deterministic HUD transitions and the game's actual Input edges without a second sim.
+  await page.route('**/touch-harness', r => r.fulfill({ contentType: 'text/html', body:
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><canvas style="position:fixed;inset:0;width:100%;height:100%"></canvas>' }));
+  await page.goto(new URL('/touch-harness', url).href);
+  await page.evaluate(async () => {
+    const { createTouchControls } = await import('/src/ui/touch/index.ts');
+    const { Input } = await import('/src/core/input.ts');
+    const canvas = document.querySelector('canvas');
+    const input = new Input(canvas);
+    const touch = createTouchControls(input, canvas);
+    window.sample = () => input.sample();
+    window.hud = (state, count, cooldown) => touch.update({
+      run: { state }, paused: false, dead: state === 'dead', prompt: 'Interact', lockOn: null,
+      abilities: ['rush', 'inkFire', 'shadowStep'].map((id, i) => ({ id, unlocked: i < count, cooldown, cooldownMax: 8 })),
+    });
+  });
+  for (let n = 0; n <= 3; n++) {
+    await page.evaluate(n => window.hud('running', n, 4), n);
+    assert.equal(await page.locator('.ability:visible').count(), n);
+  }
+  assert.equal(await button('ability1').locator('.progress').getAttribute('stroke-dashoffset'), '50');
+  const rush = await button('ability1').boundingBox();
+  await page.touchscreen.tap(rush.x + 24, rush.y + 24);
+  const blocked = await page.evaluate(() => window.sample());
+  assert.ok(!blocked.pressed.ability1 && !blocked.pressed.attack);
+  for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    const boxes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().toJSON()));
+    assert.equal(boxes.length, 9);
+    for (const b of boxes) {
+      assert.ok(b.width >= 48 && b.height >= 48 && b.left >= 0 && b.right <= width && b.top >= 0 && b.bottom <= height);
+      for (const a of boxes) if (a !== b) assert.ok(a.right <= b.left || a.left >= b.right || a.top >= b.bottom || a.bottom <= b.top);
+    }
+  }
+  for (const state of ['dead', 'won']) {
+    await page.evaluate(s => window.hud(s, 3, 0), state);
+    assert.equal(await page.locator('.rn-touch').isHidden(), true);
+    await page.touchscreen.tap(state === 'dead' ? 100 : 700, 220);
+    assert.equal(await page.evaluate(() => window.sample().pressed.attack), true);
+    await page.evaluate(() => window.hud('running', 0, 0));
+    assert.equal(await page.locator('.ability:visible').count(), 0);
+    assert.equal(await page.evaluate(() => window.sample().released.attack), true);
+  }
   await page.close();
   const desktop = await browser.newPage();
   desktop.on('pageerror', onError);
@@ -119,13 +208,23 @@ try {
   // Hybrid device: a fine primary pointer does not preclude a first real touch.
   await desktop.locator('#game').evaluate(canvas => {
     const first = new Touch({ identifier: 0, target: canvas, clientX: 90, clientY: 320 });
-    canvas.dispatchEvent(new TouchEvent('touchstart', { changedTouches: [first], bubbles: true, cancelable: true }));
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: [first], changedTouches: [first], bubbles: true, cancelable: true }));
   });
   await desktop.locator('.stick.live').waitFor();
   await desktop.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal(await desktop.locator('.stick.live').count(), 0);
+  // A move alone must also repaint if the stick owner disappeared from the live list.
+  await desktop.locator('#game').evaluate(canvas => {
+    const contact = (identifier, clientX) => new Touch({ identifier, target: canvas, clientX, clientY: 320 });
+    const start = [contact(1, 100), contact(2, 900)];
+    canvas.dispatchEvent(new TouchEvent('touchstart', { touches: start, changedTouches: start }));
+    if (!document.querySelector('.stick.live')) throw new Error('Stick failed to start');
+    const moved = [contact(2, 940)];
+    canvas.dispatchEvent(new TouchEvent('touchmove', { touches: moved, changedTouches: moved }));
+  });
+  assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, zoom guards, rotation reset + reacquisition, context, desktop.');
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, context, abilities, cooldowns, restart, desktop.');
 } finally {
   await browser.close();
   await server.close();

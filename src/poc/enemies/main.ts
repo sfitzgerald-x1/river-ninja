@@ -1,9 +1,11 @@
 // POC page: Enemy Ninjas & Stealth (3D) on the REAL game stack: the real player (createPlayer) with the real combat kit
 // (createCombatKit: swipes, spin, lock-on, shurikens, sneak / plunge assassinations), ink characters (InkCharacterRenderer),
 // ink VFX (InkVfx) and the ink HUD (InkHud) over the greybox test range; the level's ninja groups + a 4-ninja squad near the
-// spawn + a pair at the cliff foot (climbing pursuers). F1 debug layer (cones, noise ring, labels, slots, tokens).
-// URL options (screenshots): ?spot=0..7 start at a teleport spot · ?alert=<groupId> alert a group at load ·
-// ?view=high raise the camera · ?view=cliff side camera on the cliff face · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox characters.
+// spawn + a pair at the cliff foot + a squad by the fort wall. ?level=valley: the real river valley (seed 1) with a squad
+// in the village. F1 debug layer (cones, noise ring, labels, slots, tokens, PURSUIT routes with their link kinds).
+// URL options (screenshots): ?level=valley · ?spot=0..n start at a teleport spot · ?alert=<groupId> alert a group at load ·
+// ?view=high raise the camera · ?view=cliff side camera on the cliff face · ?view=eave side camera on the village house
+// eave (valley) · ?view=wall camera on the fort wall-walk · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -22,29 +24,44 @@ import type { Vec3 } from '../../core/math';
 import { forwardFromYaw, lerp } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
+import { buildRiverValley } from '../../world';
 import { createStage } from '../../core/three';
-import { createNinja, isNinja, NinjaActor, squadsOf } from '../../mechanics/enemies';
+import { createNinja, isNinja, NinjaActor, prepareNav, squadsOf } from '../../mechanics/enemies';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { parseSpot, renderableViews } from './views';
 
 const params = new URLSearchParams(location.search);
 const stage = createStage();
-const level = makeTestLevel();
+const valley = params.get('level') === 'valley';
+const level = valley ? buildRiverValley(1) : makeTestLevel();
 // extra 4-ninja squad near the spawn (group 10): two guards with their backs to the start, a patroller, a sentry
-const extra: EnemySpawn[] = [
+const extra: EnemySpawn[] = valley ? [] : [
   { id: 960, kind: 'ninja', pos: { x: -12, y: 0, z: 12 }, yaw: 0, groupId: 10 },
   { id: 961, kind: 'ninja', pos: { x: -15.5, y: 0, z: 13 }, yaw: 0.5, groupId: 10 },
   { id: 962, kind: 'ninja', pos: { x: -18, y: 0, z: 17 }, yaw: Math.PI / 2, groupId: 10, patrol: [{ x: -18, y: 0, z: 17 }, { x: -10, y: 0, z: 17 }] },
   { id: 963, kind: 'ninja', pos: { x: -13, y: 0, z: 19 }, yaw: -Math.PI / 2, groupId: 10 },
 ];
-// a pair at the foot of the 12 m cliff (group 11): climb up after a player on the plateau
-extra.push(
-  { id: 970, kind: 'ninja', pos: { x: 10, y: 0, z: 73 }, yaw: 0, groupId: 11 },
-  { id: 971, kind: 'ninja', pos: { x: 15, y: 0, z: 72 }, yaw: 0, groupId: 11 },
-);
+if (!valley) {
+  // a pair at the foot of the 12 m cliff (group 11): climb up after a player on the plateau
+  extra.push(
+    { id: 970, kind: 'ninja', pos: { x: 10, y: 0, z: 73 }, yaw: 0, groupId: 11 },
+    { id: 971, kind: 'ninja', pos: { x: 15, y: 0, z: 72 }, yaw: 0, groupId: 11 },
+  );
+  // a squad outside the fort's south wall (group 12): chases a player onto the wall-walk (?spot=6&alert=12)
+  for (const [i, x] of [6, 9, 13, 16].entries()) extra.push({ id: 980 + i, kind: 'ninja', pos: { x, y: 0, z: 140 }, yaw: 0, groupId: 12 });
+} else {
+  // a squad in the village street (group 60), east of house 1000 (roof x −75.6…−65.2, z −246.6…−239.4, top 4.5 m)
+  for (const [i, [x, z]] of [[-59, -247], [-58, -243], [-59, -239], [-61, -251]].entries()) extra.push({ id: 990 + i, kind: 'ninja', pos: { x, y: 0, z }, yaw: -Math.PI / 2, groupId: 60 });
+}
 level.spawns.enemies.push(...extra);
 
-const SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
+const VALLEY_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
+  { name: 'Village street (squad ahead: ?alert=60)', pos: { x: -54, y: 1, z: -243 }, yaw: -Math.PI / 2 },
+  { name: 'Village house roof (they follow you up: hop, eave grab, mantle)', pos: { x: -69, y: 4.5, z: -243 }, yaw: Math.PI / 2 },
+  { name: 'Heron Gate wall-walk (8 m, climbable)', pos: { x: 108, y: 28, z: 88.75 }, yaw: Math.PI },
+  { name: 'Heron SW tower roof (one vine strand up its south face: they climb it; ?alert=12)', pos: { x: 98, y: 32.4, z: 88 }, yaw: Math.PI },
+];
+const RANGE_SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Start (squad of 4 ahead)', pos: { x: 0, y: 0, z: 0 }, yaw: -0.6 },
   { name: 'Behind the squad (sneak up: C + W)', pos: { x: -12, y: 0, z: 6 }, yaw: 0 },
   { name: 'Meadow patrol pair', pos: { x: 17, y: 0, z: 21 }, yaw: -0.45 },
@@ -53,9 +70,12 @@ const SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Plateau edge above the cliff pair (they climb: ?alert=11)', pos: { x: 12, y: 12, z: 85 }, yaw: Math.PI },
   { name: 'Fort wall top (perch)', pos: { x: 12, y: 8, z: 150.75 }, yaw: Math.PI },
   { name: 'Right behind a gate guard (sneak: C, then E)', pos: { x: -2, y: 0, z: 146.3 }, yaw: Math.PI },
+  { name: 'Crate stack top (3 m + 2 m: they hop, grab and follow)', pos: { x: 10.55, y: 5, z: 28.55 }, yaw: Math.PI },
 ];
+const SPOTS = valley ? VALLEY_SPOTS : RANGE_SPOTS;
 
 const sim = new Sim(level);
+prepareNav(sim.physics); // the pursuit nav graph is built at load, not in the first chase (S50)
 const kit = createCombatKit(); // one per Sim: player combat + the shuriken factory share the live-shuriken registry
 const startSpot = SPOTS[parseSpot(params.get('spot'), SPOTS.length)];
 const player = createPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat: kit.combat });
@@ -71,6 +91,8 @@ if (params.get('view') === 'high') {
 // ?view=cliff: a fixed side camera off the 12 m cliff (face at z 80, x −30…30), looking along it at the cliff pair —
 // shows a ninja ON the face (screenshots); the player rig keeps following for input
 const viewCliff = params.get('view') === 'cliff';
+const viewEave = params.get('view') === 'eave';
+const viewWall = params.get('view') === 'wall';
 const input = new Input(stage.canvas);
 input.camera = cam;
 cam.snap(player.pos, startSpot.yaw);
@@ -210,6 +232,40 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
           ctx.setLineDash([]);
         }
       }
+      // pursuers (climb tokens): blue line to the player; their planned routes with the link kinds
+      for (const id of sq.climbers) {
+        const n = ninjas.find((x) => x.id === id);
+        if (!n || !n.alive()) continue;
+        const route = n.debug().pursuit ?? [];
+        let from = { ...n.pos };
+        for (const l of route) {
+          const a = stage.project({ x: from.x, y: from.y + 0.15, z: from.z });
+          const b = stage.project({ x: l.start.x, y: l.start.y + 0.15, z: l.start.z });
+          const c = stage.project({ x: l.end.x, y: l.end.y + 0.15, z: l.end.z });
+          ctx.strokeStyle = 'rgba(30,70,200,0.85)';
+          ctx.lineWidth = 2;
+          if (a.visible && b.visible) {
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          if (b.visible && c.visible) {
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(b.x, b.y);
+            ctx.lineTo(c.x, c.y);
+            ctx.stroke();
+            ctx.font = 'bold 12px monospace';
+            ctx.fillStyle = 'rgba(30,70,200,0.95)';
+            ctx.textAlign = 'center';
+            ctx.fillText(l.kind, (b.x + c.x) / 2, (b.y + c.y) / 2 - 6);
+          }
+          from = l.end;
+        }
+      }
       // token holders: line to the player
       const pc = stage.project({ x: player.pos.x, y: player.pos.y + 1, z: player.pos.z });
       for (const id of [...sq.melee, ...sq.throwers]) {
@@ -300,18 +356,22 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
   ctx.fillText(`${st.hidden ? 'HIDDEN in grass' : st.sneaking ? 'Sneaking' : 'Visible'} · noise ${st.noiseRadius} m · ${inkMode ? 'ink' : 'greybox'} characters (B)`, 20, y0 + 20);
   ctx.fillText(`${ghost ? 'GHOST (enemies ignore you) · ' : ''}Spot: ${SPOTS[spot].name}`, 20, y0 + 40);
   const alive = ninjas.filter((n) => n.alive());
-  ctx.fillText(`Ninjas ${alive.length}/${ninjas.length} · alert ${alive.filter((n) => n.awareness() === 'alert').length} · climbing ${alive.filter((n) => n.view().anim === 'climb').length} · debug on (F1)`, 20, y0 + 60);
+  const climbing = alive.filter((n) => n.manoeuvring()).length;
+  ctx.fillText(`Ninjas ${alive.length}/${ninjas.length} · alert ${alive.filter((n) => n.awareness() === 'alert').length} · pursuing ${alive.filter((n) => n.debug().role === 'climb').length} (in a manoeuvre ${climbing}) · F1`, 20, y0 + 60);
 }
 
 pocOverlay('Enemy Ninjas & Stealth', [
   'Real player + real combat on the greybox range. Click the view to capture the mouse (look around); Esc releases it.',
-  'W A S D move · Space jump (wall-run, climb, vault: run at walls) · Shift dodge (tap) / sprint (hold) · X sprint',
-  'C or Ctrl sneak — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
+  'W A S D move · Space jump — climbs start by JUMPING onto a wall / tree / crate; jump at a ledge to grab it · Shift dodge (tap) · sprint: hold Shift or X (only while held)',
+  'Sneak: hold Ctrl or toggle C — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
   'Left click or F: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · R or right click: shuriken',
   'E: assassinate when prompted (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
-  'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → right behind a guard · B ink / greybox characters',
-  'F1 debug: vision cones tinted by the detection meter, your noise ring, awareness / role labels, ring slots, token lines (red = melee, orange = thrower), last-known (red X) and noise (yellow X) markers',
-  'Ninjas: patrol → ? suspicious (meter ≥ 35 %, noise, or a squad-mate’s body) → ! alert (shouts after 0.5 s: kill the spotter first) → searching → back to post · they climb climbable faces after you, one at a time',
+  valley
+    ? 'G ghost (enemies ignore you) · T teleport: village street → house roof → Heron Gate wall-walk → vine tower roof · B ink / greybox characters · ?level=valley (drop it for the test range)'
+    : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=valley: the river valley',
+  'F1 debug: vision cones tinted by the detection meter, your noise ring, awareness / role labels, ring slots, token lines (red = melee, orange = thrower, blue = pursuer), last-known (red X) and noise (yellow X) markers, pursuit routes (link kinds: hop / ledge / climb / kickUp / drop)',
+  'Ninjas: patrol → ? suspicious (meter ≥ 35 %, noise, or a squad-mate’s body) → ! alert (shouts after 0.5 s: kill the spotter first) → searching → back to post',
+  'Pursuit: up to two per squad follow you onto roofs, wall tops and crates (hop, eave grab + pull-up, climb, wall kicks up a 2.5–4 m alley) by different routes while the rest throw from below; any hit — or a dodge roll through its hands — knocks a climber off; on arrival they need a moment to get their footing',
 ]);
 
 // ------------------------------------------------------------------ loop
@@ -351,6 +411,14 @@ const loop = new Loop({
     if (viewCliff) {
       stage.camera.position.set(26, 7, 70);
       stage.camera.lookAt(12, 6, 79.5);
+    } else if (viewEave && valley) {
+      // off the east end of house 1000, looking along its south eave
+      stage.camera.position.set(-58, 7.5, -253);
+      stage.camera.lookAt(-70, 3.5, -245);
+    } else if (viewWall) {
+      const w = valley ? { x: 108, z: 88.75, y: 28 } : { x: 12, z: 150.75, y: 8 };
+      stage.camera.position.set(w.x + 9, w.y + 4, w.z - 12);
+      stage.camera.lookAt(w.x, w.y - 2, w.z);
     }
     // shake only the rendered THREE camera: the rig (and so Input.sample's camera fields) never sees it
     const s = trauma * trauma * 0.35;

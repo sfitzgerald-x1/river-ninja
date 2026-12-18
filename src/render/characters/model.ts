@@ -1,6 +1,9 @@
 import * as T from 'three';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
+import { bandit, empress, ronin } from './regalia';
+
+export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
 // The costume is an indexed mesh. The named sockets are children of UAL
 // bones, sampled together for two batched draws (wash and broken outline).
@@ -25,18 +28,19 @@ export const joints = [
   'topString',
   'bottomString',
   'arrow',
+  'offhand',
 ] as const;
 export type Joint = (typeof joints)[number];
 const [ink, red, gold, black, ivory, silver, bladeGold, ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 type Point = [number, number, number];
-type Ring = [number, number, number, number, number?];
+export type Ring = [number, number, number, number, number?];
 
 const tau = Math.PI * 2;
 const { cos, sin } = Math;
 
 /** Loft elliptical sections along a centreline. The guide fixes the direction
  * of the broad axis, e.g. the flat of the crescent or the width of a sleeve. */
-class Brush {
+export class Brush {
   joint: Joint = 'hips';
   private pos: number[] = [];
   private uv: number[] = [];
@@ -112,28 +116,29 @@ class Brush {
   }
 }
 
-function mask(b: Brush, boss: boolean, enemy: boolean) {
+function mask(b: Brush, boss: boolean, enemy: boolean, helmet = false) {
   const h = boss ? 0.3 : 0,
     w = boss ? 0.44 : 0.314,
     z = boss ? 0.21 : 0.145,
     d = boss ? 0.36 : 0.249;
   b.oval(enemy ? ember : black, 0, h, z, w, boss ? 0.365 : 0.304, d, 0, 28);
-  // A single calligraphic cut that follows the mask around both temples.
+  // The stroke lives entirely in the head's horizontal plane. Keep its
+  // centre flat across the nose, wrapping only in depth at the temples.
   const slit: Ring[] = [];
+  const eye = boss ? 0.254 : helmet ? 0.012 : 0.078;
   for (let i = -12; i <= 12; i++) {
-    const u = i / 12,
-      angle = u * 0.792;
-    const y = -0.009 + 0.036 * u * u + u * (boss ? 0.066 : 0.087);
-    const k = Math.sqrt(1 - (y / (boss ? 0.365 : 0.304)) ** 2);
+    const u = i / 12;
     slit.push([
-      w * sin(angle) * k,
-      h + y,
-      z + (d + 0.007) * cos(angle) * k,
-      (boss ? 0.045 : 0.036) * Math.pow(1 - Math.abs(u), 0.74) + 0.0001,
-      0.009,
+      w * 0.744 * u,
+      eye,
+      z + d * (1.006 - 0.285 * u * u),
+      (boss ? 0.03 : 0.019) * (1 - u ** 4) + 0.0002,
+      0.006,
     ]);
   }
-  b.loft(ivory, slit, 6, 0, [0, 1, 0]);
+  // Negative outline width marks a cut (no hull); its magnitude gives
+  // the quadratic depth coefficient for width compensation in paint.ts.
+  b.loft(ivory, slit, 6, -(d * 0.285) / (w * 0.744) ** 2, [0, 1, 0]);
 }
 
 function hood(b: Brush, c: number) {
@@ -174,10 +179,11 @@ function hood(b: Brush, c: number) {
   b.loft(
     c,
     [
-      [-0.326, 0.068, 0.215, 0.001],
-      [-0.195, 0.098, 0.336, 0.037, 0.028],
+      [-0.303, 0.181, 0.215, 0.001],
+      [-0.195, 0.174, 0.32, 0.035, 0.028],
       [0, 0.164, 0.344, 0.044, 0.035],
-      [0.266, 0.229, 0.216, 0.001],
+      [0.195, 0.174, 0.32, 0.035, 0.028],
+      [0.303, 0.181, 0.215, 0.001],
     ],
     9,
     0.003,
@@ -187,20 +193,19 @@ function hood(b: Brush, c: number) {
 }
 
 function lamella(b: Brush, x: number, y: number, z: number, w: number, h: number, d: number) {
-  b.plate(gold, x, y, z, w, h, d, 0.83);
-  b.plate(black, x, y + h * 0.38, z, w * 0.97, 0.023, d * 0.97, 1, 0);
+  b.plate(ink, x, y, z, w, h, d, 0.83);
+  b.plate(gold, x, y, z, w * 1.01, h * 0.19, d * 1.01, 0.98, 0);
   for (let i = 0; i < 10; i++) {
     const a = ((i + 0.5) * tau) / 10;
-    b.oval(ink, x + 0.94 * w * cos(a), y + h * 0.46, z + 0.94 * d * sin(a), 0.03, 0.052, 0.03, 0, 5);
+    b.oval(gold, x + 0.94 * w * cos(a), y + h * 0.46, z + 0.94 * d * sin(a), 0.013, 0.016, 0.013, 0, 5);
   }
 }
 function kabuto(b: Brush) {
   b.joint = 'hood';
   mask(b, true, false);
   b.oval(black, 0, 0.394, 0, 0.559, 0.49, 0.48);
-  for (let i = 0; i < 3; i++)
-    b.plate(gold, 0, 0.385 + i * 0.125, -0.045, 0.75 - i * 0.076, 0.153, 0.58 - i * 0.052, 0.84);
-  b.oval(gold, 0, 0.633, 0, 0.515, 0.292, 0.458, 0.012, 20);
+  for (let i = 0; i < 3; i++) lamella(b, 0, 0.364 + i * 0.125, -0.085, 0.665 - i * 0.058, 0.153, 0.56 - i * 0.043);
+  b.oval(ink, 0, 0.633, 0, 0.515, 0.292, 0.458, 0.012, 20);
   for (let j = 0; j < 16; j++) {
     const a = (j * tau) / 16,
       rib: Ring[] = [];
@@ -208,7 +213,7 @@ function kabuto(b: Brush) {
       const t = i * 0.25;
       rib.push([cos(a) * 0.52 * cos(t), 0.635 + 0.295 * sin(t), sin(a) * 0.463 * cos(t), 0.015]);
     }
-    b.loft(black, rib, 5, 0, [-sin(a), 0, cos(a)]);
+    b.loft(j % 2 === 0 ? gold : black, rib, 5, 0, [-sin(a), 0, cos(a)]);
   }
   b.oval(gold, 0, 0.435, 0.38, 0.53, 0.093, 0.315);
   for (const s of [-1, 1]) {
@@ -226,12 +231,12 @@ function kabuto(b: Brush) {
     );
     const horn: Ring[] = curve.getPoints(32).map(({ x, y, z }, i) => {
       const width = 0.001 + 0.075 * (1 - i / 32) + 0.112 * sin(Math.PI * (i / 32) ** 1.5);
-      return [x, y, z, width * 0.59, width];
+      return [x * 0.83, y * 0.87 + 0.076, z, width * 0.42, width * 0.75];
     });
     b.loft(gold, horn, 12, 0.011, [0, 0, 1]);
   }
-  b.plate(gold, 0, 0.435, 0.67, 0.125, 0.229, 0.103, 1);
-  b.oval(ink, 0, 0.558, 0.769, 0.056, 0.069, 0.025, 0);
+  b.oval(ink, 0, 0.558, 0.683, 0.155, 0.155, 0.061);
+  b.oval(gold, 0, 0.558, 0.741, 0.102, 0.102, 0.021, 0);
 }
 
 function armor(b: Brush) {
@@ -240,8 +245,14 @@ function armor(b: Brush) {
   b.joint = 'chest';
   b.oval(ink, 0, 0.34, 0, 0.609, 0.64, 0.41);
   for (let i = 0; i < 3; i++) lamella(b, 0, -0.22 + i * 0.142, 0.004, 0.591, 0.163, 0.425);
-  for (let i = 0; i < 4; i++)
-    b.plate(gold, 0, 0.078 + i * 0.149, 0, 0.567 + i * 0.022, 0.174, 0.412 + i * 0.016, 1.025);
+  for (let i = 0; i < 4; i++) b.plate(ink, 0, 0.078 + i * 0.149, 0, 0.567 + i * 0.022, 0.174, 0.412 + i * 0.016, 1.025);
+  // Gilt three-leaf mon repeats at the nape, readable from either side.
+  for (const z of [-0.457, 0.457]) {
+    b.oval(gold, 0, 0.419, z, 0.168, 0.168, 0.029);
+    b.oval(black, 0, 0.419, z * 1.05, 0.143, 0.143, 0.023, 0);
+    for (let j = 0; j < 3; j++)
+      b.oval(gold, 0.074 * cos((j * tau) / 3), 0.419 + 0.074 * sin((j * tau) / 3), z * 1.093, 0.051, 0.051, 0.014, 0);
+  }
   for (const s of [-1, 1]) {
     for (let i = 0; i < 3; i++)
       lamella(b, s * (0.56 - 0.037 * i), 0.518 + 0.137 * i, 0, 0.278 - i * 0.015, 0.166, 0.414 - i * 0.031);
@@ -293,15 +304,15 @@ function archer(b: Brush) {
   b.loft(
     gold,
     [
-      [0, 0.18, 0, 0.768, 0.72],
-      [0, 0.22, 0, 0.75, 0.71],
+      [0, 0.261, 0, 0.768, 0.72],
+      [0, 0.301, 0, 0.75, 0.71],
       [0, 0.45, 0, 0.28],
       [0, 0.525, 0, 0.063],
       [0, 0.52, 0, 0.001],
     ],
     32,
   );
-  b.plate(black, 0, 0.16, 0, 0.77, 0.047, 0.72, 1);
+  b.plate(black, 0, 0.241, 0, 0.77, 0.047, 0.72, 1);
   b.plate(red, 0, 0.426, 0, 0.34, 0.046, 0.34, 0.68);
   const bowSilk = 9;
   b.joint = 'bow';
@@ -383,7 +394,7 @@ function sentry(b: Brush) {
     }
   }
   b.joint = 'hood';
-  mask(b, false, false);
+  mask(b, false, false, true);
   // Flared shikoro neck lames, black peak and a low, ribbed iron bowl.
   for (let i = 0; i < 3; i++) course(0, -0.29 + i * 0.126, -0.11, 0.542 - i * 0.047, 0.143, 0.39 - i * 0.021);
   b.loft(
@@ -412,7 +423,7 @@ function sentry(b: Brush) {
     );
   }
   b.plate(gold, 0, 0.426, -0.04, 0.118, 0.05, 0.099, 0.74, 0.002);
-  b.plate(black, 0, 0.09, 0.085, 0.49, 0.069, 0.468, 0.84, 0.009);
+  b.plate(black, 0, 0.115, 0.085, 0.49, 0.053, 0.468, 0.84, 0.009);
   b.plate(blue, 0, 0.134, 0.04, 0.447, 0.051, 0.421, 0.91, 0.004);
   b.oval(black, 0, 0.24, 0.404, 0.17, 0.165, 0.04);
   peaks(0.18, 0.452, 1.04);
@@ -470,13 +481,27 @@ function sentry(b: Brush) {
   }
 }
 
-export function model(kind: CharacterKind, variant: NinjaClass = 'blade') {
+export function model(kind: CharacterKind, variant: Costume = 'blade') {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
     scarf = kind === 'player' ? red : ink;
   if (variant === 'heavy') {
     sentry(b);
+    return b.geometry();
+  }
+  if (variant === 'banditKing' || variant === 'bandit') {
+    bandit(b, variant === 'banditKing');
+    return b.geometry();
+  }
+  if (variant === 'dragonEmpress' || variant === 'hollowRonin') {
+    if (variant === 'dragonEmpress') empress(b);
+    else {
+      ronin(b);
+      sword(b, false);
+    }
+    b.joint = 'neck';
+    b.oval(variant === 'dragonEmpress' ? red : 17, 0, 0, -0.033, 0.287, 0.151, 0.313);
     return b.geometry();
   }
   if (boss) armor(b);
@@ -581,12 +606,12 @@ export function model(kind: CharacterKind, variant: NinjaClass = 'blade') {
       b.joint = `boot${side}`;
       b.oval(ink, 0, 0.061, 0.009, 0.09, 0.146, 0.072);
       for (let i = 0; i < 3; i++)
-        b.oval(gold, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
+        b.oval(i === 1 ? gold : ink, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
     }
     b.joint = `arm${side}`;
     if (boss)
       for (let i = 0; i < 3; i++)
-        b.plate(gold, 0, 0.039 + i * 0.065, 0, 0.082 - i * 0.007, 0.059, 0.083 - i * 0.007, 0.96);
+        b.plate(i === 0 ? gold : ink, 0, 0.039 + i * 0.065, 0, 0.082 - i * 0.007, 0.059, 0.083 - i * 0.007, 0.96);
     else
       for (let i = 0; i < 3; i++)
         b.plate(shadow, 0, 0.117 + i * 0.045, 0, 0.063 - i * 0.006, 0.037, 0.064 - i * 0.005, 0.97, 0.002);
@@ -624,7 +649,7 @@ export function model(kind: CharacterKind, variant: NinjaClass = 'blade') {
     b.joint = `shin${side}`;
     if (boss)
       for (let i = 0; i < 4; i++)
-        b.plate(gold, 0, 0.065 + i * 0.068, 0, 0.092 - i * 0.005, 0.062, 0.108 - i * 0.005, 0.94);
+        b.plate(i === 3 ? gold : ink, 0, 0.065 + i * 0.068, 0, 0.092 - i * 0.005, 0.062, 0.108 - i * 0.005, 0.94);
   }
   if (variant === 'archer') archer(b);
   else sword(b, boss);

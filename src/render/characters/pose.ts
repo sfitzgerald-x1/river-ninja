@@ -1,12 +1,14 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterKind, type CharacterView, type AnimState } from '../../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
-import { joints, type Joint } from './model';
+import { joints, type Costume, type Joint } from './model';
+import { Disciplines } from './disciplines';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
+import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
@@ -122,6 +124,8 @@ export class Rig {
   private fade = 0;
   private clock = 0;
   private boss: boolean;
+  private master: boolean;
+  private disciplines?: Disciplines;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
@@ -200,14 +204,26 @@ export class Rig {
   constructor(
     private lib: Library,
     kind: CharacterKind,
-    variant?: CharacterView['ninjaClass'],
+    private variant?: Costume,
   ) {
     const { body, scene } = lib.instance();
     this.scene = scene;
     this.body = body;
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
-    this.scale = this.boss ? 1.325 : 0.901;
+    this.master = this.boss && (!variant || variant === 'shogun');
+    const legacy = this.master && !variant;
+    this.scale = legacy
+      ? 1.325
+      : this.master
+        ? 0.975
+        : variant === 'banditKing'
+          ? 1.268
+          : variant === 'dragonEmpress'
+            ? 0.871
+            : variant === 'hollowRonin'
+              ? 0.934
+              : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
     if (variant === 'heavy') {
       this.scale = 1.099;
@@ -231,14 +247,21 @@ export class Rig {
       this.parts[name] = o;
       return o;
     };
-    const b = this.boss;
-    socket('hood', 'Head', b ? 0.396 : 0.437, b ? -0.022 : 0.097, 0.015).rotation.x = -0.155;
+    const b = this.master;
+    socket(
+      'hood',
+      'Head',
+      b ? 0.396 : variant === 'hollowRonin' ? 0.385 : 0.437,
+      b ? -0.022 : 0.097,
+      0.015,
+    ).rotation.x = -0.155;
     socket('neck', 'neck_01', b ? 0.42 : 0.635, 0.036);
     socket('hips', 'pelvis', b ? 0.425 : 1, b ? 0.001 : 0.019).rotation.x = -0.2;
     socket('chest', 'spine_01', b ? 0.445 : 1, 0, 0.004);
-    if (b) this.parts.chest.scale.set(0.575, 0.507, 0.529);
+    if (b) this.parts.chest.scale.set(0.479, 0.507, 0.435);
     socket('sash', 'pelvis').rotation.x = -0.26;
     socket('sword', 'hand_r', b ? 0.52 : 0.716, 0.094, 0.01);
+    socket('offhand', 'hand_l', 0.716, 0.094, 0.01);
     for (const side of ['R', 'L'] as const) {
       const s = side.toLowerCase();
       socket(`upper${side}`, `upperarm_${s}`, b ? 1.12 : 1);
@@ -248,30 +271,31 @@ export class Rig {
       socket(`shin${side}`, `calf_${s}`);
       this.parts[`foot${side}`] = this.nodes['ball_' + s];
       this.parts[`hand${side}`] = this.nodes['hand_' + s];
-      if (b) {
-        this.nodes['upperarm_' + s].scale.set(1.1, 0.96, 1.09);
-        this.nodes['thigh_' + s].scale.set(1.16, 0.871, 1.17);
-      }
+      if (variant === 'banditKing') this.nodes['upperarm_' + s].scale.set(1.15, 1, 1.15);
+      if (b) this.parts[`upper${side}`].scale.set(0.86, 1, 0.86);
     }
     if (b) {
-      this.nodes.spine_01.scale.set(1.14, 1, 1.17);
+      this.parts.hood.scale.setScalar(0.338);
+      this.parts.neck.scale.setScalar(legacy ? 0.42 : 0.313);
+      this.parts.hips.scale.setScalar(0.342);
       // Reserve space for the plate or limb beyond each pivot. The horns
       // have the longest lever, so keep the kabuto close to the centre.
-      const radius = BODY_SIZE.shogun.radius;
-      const reserve = (joint: T.Object3D, margin: number) => this.reach.push({ joint, limit: radius - margin });
+      const radius = legacy ? BODY_SIZE.shogun.radius : 0.45;
+      const reserve = (joint: T.Object3D, margin: number) =>
+        this.reach.push({ joint, limit: Math.max(0.059, radius - margin * (legacy ? 1.85 : 1)) });
       for (const bone of body.skeleton.bones) {
-        if (bone.name.startsWith('upperarm_')) reserve(bone, 0.37);
-        else if (bone.name.startsWith('lowerarm_')) reserve(bone, 0.275);
-        else if (bone.name.startsWith('hand_')) reserve(bone, 0.14);
-        else reserve(bone, 0.1);
+        if (bone.name.startsWith('upperarm_')) reserve(bone, 0.168);
+        else if (bone.name.startsWith('lowerarm_')) reserve(bone, 0.134);
+        else if (bone.name.startsWith('hand_')) reserve(bone, 0.094);
+        else reserve(bone, 0.064);
       }
       for (const joint of joints) {
         if (joint === 'sword' || !this.parts[joint]) continue;
-        if (joint === 'hood') reserve(this.parts.hood, 0.74);
-        else if (joint === 'neck') reserve(this.parts.neck, 0.53);
-        else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.37);
-        else if (joint.startsWith('arm')) reserve(this.parts[joint], 0.275);
-        else reserve(this.parts[joint], 0.17);
+        if (joint === 'hood' || joint === 'chest') reserve(this.parts[joint], 0.36);
+        else if (joint === 'neck' || joint === 'hips') reserve(this.parts[joint], 0.28);
+        else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.168);
+        else if (joint.startsWith('arm')) reserve(this.parts[joint], 0.134);
+        else reserve(this.parts[joint], 0.115);
       }
     }
     for (const key of ['bow', 'topString', 'bottomString', 'arrow'] as const) this.parts[key] = new T.Object3D();
@@ -279,8 +303,16 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
+    if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
+      return this.variant === 'banditKing' ? (a === 'rush' ? 'Sprint_Loop' : 'Crouch_Idle_Loop') : 'Sword_Dash';
+    if (a === 'levitate' || a === 'cast') return 'Idle_Loop';
+    if (a === 'shadowStep') return 'Sword_Aerial_B';
+    if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
+    if (this.variant === 'banditKing' && (a === 'windup' || a === 'attack') && v.telegraph !== 'slam')
+      return (this.strike = 'Sword_Heavy_A');
     if (a === 'sit') return 'GroundSit_Idle_Loop';
     if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
@@ -342,6 +374,12 @@ export class Rig {
       (a === 'throw' && !layer);
     if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
+    else if (a === 'shadowStep') seconds = (0.07 + 0.38 * p) * clip.duration;
+    else if (a === 'rush' && name === 'Sword_Dash') {
+      const plant = v.plantAt ?? 0;
+      const travel = Math.max(0, p - plant) / Math.max(0.001, 1 - plant);
+      seconds = (0.121 * (plant > 0 ? smoothstep(0, plant, p) : 1) + 0.143 * travel) * clip.duration;
+    } else if (a === 'windup' && v.telegraph === 'rush') seconds = 0.121 * smoothstep(0, 0.65, p) * clip.duration;
     // The first tenth of NinjaJump_Land unfolds the knees from a tuck.
     // Use it during the dive; leave the compression and rise for impact.
     else if (a === 'dropAttack') seconds = 0.096 * smoothstep(0.55, 1, p) * clip.duration;
@@ -359,9 +397,16 @@ export class Rig {
       if (a === 'swipe' || a === 'airSwipe') t = swipeTime(p, v.comboIndex, a === 'airSwipe');
       if (a === 'windup' || striking || a === 'recover') t = enemyTime(name, a, p);
       if (a === 'dodge') t = this.motion?.dodgePhase(p) ?? t * 0.74;
-      if (a === 'chargeSpin') t = 0.35 + p * 0.65;
+      if (a === 'chargeSpin') {
+        const draw = 0.17 + 0.21 * clamp(v.charge, 0, 1);
+        t = 0.35 + p * 0.65 + (draw - 0.35) * (1 - smoothstep(0, 0.18, p));
+      }
       seconds = t * clip.duration;
-    } else if (a === 'chargeWindup') seconds = clip.duration * (0.17 + 0.21 * v.charge);
+    } else if (a === 'chargeWindup') {
+      // Freeze at the exact draw frame that begins the spin. The lower body
+      // is driven separately by displacement; no looping run under the draw.
+      seconds = clip.duration * (0.17 + 0.21 * clamp(v.charge, 0, 1));
+    }
     if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
@@ -631,7 +676,7 @@ export class Rig {
     const grip = this.point.setFromMatrixPosition(sword.matrixWorld);
     const tip = this.diff
       .set(0, 0.122, 1.059)
-      .multiplyScalar(this.boss ? 1.85 : 1)
+      .multiplyScalar(this.master ? 1.85 : 1)
       .applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
@@ -691,7 +736,14 @@ export class Rig {
     this.animate(v, dt, right);
     this.drawn =
       v.ninjaClass !== 'archer' &&
-      (armed.has(a) || this.boss || !!this.heavy || a === 'sit' || a === 'standUp') &&
+      (armed.has(a) ||
+        this.boss ||
+        !!this.heavy ||
+        this.variant === 'bandit' ||
+        a === 'sit' ||
+        a === 'standUp' ||
+        a === 'rush' ||
+        a === 'shadowStep') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw');
@@ -703,11 +755,12 @@ export class Rig {
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
+    if (v.grounded) this.scene.position.y -= this.contacts.sink;
     if (a === 'sit' || a === 'standUp')
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
-    if (this.boss) {
-      this.scene.scale.x *= 0.79;
-      this.scene.scale.z *= 0.82;
+    if (this.master) {
+      this.scene.scale.x *= this.variant ? 0.9 : 0.79;
+      this.scene.scale.z *= this.variant ? 0.92 : 0.82;
     }
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
@@ -729,6 +782,10 @@ export class Rig {
         this.scene.updateMatrixWorld(true);
       }
     }
+    // Crouched throws and silent kills can start under a low ceiling.
+    // Solve the legs before applying non-uniform vertical compression.
+    const lowPlayer = v.kind === 'player' && v.height < 1.35;
+    if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
     if (v.height < 1.35) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
@@ -744,7 +801,7 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     this.contacts.fit(v, this.nodes, this.fade);
-    if (!this.boss)
+    if (!this.boss && !lowPlayer)
       this.contacts.plant(
         v,
         this.nodes,
@@ -757,7 +814,7 @@ export class Rig {
             a === 'skid' ||
             a === 'walk' ||
             a === 'idle' ||
-            (a === 'throw' && v.kind === 'player' && this.motion!.intensity > 0)),
+            (a === 'throw' && v.kind === 'player')),
         this.fade,
         dt,
       );
@@ -777,11 +834,30 @@ export class Rig {
     else if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
     else if (this.drawn) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
+    if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
+      // Cock the wrist so the blade clears the trailing leg in silhouette.
+      // Unwind into the authored arc before the first active cut.
+      const wind = smoothstep(0.48, 1, v.charge) * (a === 'chargeWindup' ? 1 : 1 - smoothstep(0, 0.21, v.animProgress));
+      const sword = this.parts.sword.matrixWorld;
+      const wrist = this.point.setFromMatrixPosition(this.parts.handR.matrixWorld);
+      const pivot = this.toLocal.makeRotationY(0.81 * wind);
+      pivot.setPosition(this.diff.copy(wrist).applyMatrix4(pivot).negate().add(wrist));
+      sword.premultiply(pivot);
+    }
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       (this.bow ??= new Bow()).pose(v, this.parts);
     }
-    if (this.boss && this.drawn) this.fitReach();
+    if (
+      (this.boss && this.variant) ||
+      this.variant === 'bandit' ||
+      a === 'rush' ||
+      a === 'levitate' ||
+      a === 'cast' ||
+      a === 'shadowStep'
+    )
+      (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
+    if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
   }
   dispose() {
     this.mixer.stopAllAction();
