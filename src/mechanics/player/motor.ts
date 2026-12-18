@@ -23,7 +23,7 @@
 //     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
 //     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
 //     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
-import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
+import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
@@ -31,11 +31,13 @@ import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
-import { ABILITY, COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
+import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
-/** Pick 2: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch edge). */
-const FIRE_STANDOFF = 0.1;
+/** Pick 2 / v4.9: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch
+ *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
+ *  (To mirror as shared ABILITY.phase.fireClearance.) */
+const PHASE_FIRE_CLEARANCE = 0.3;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -456,9 +458,6 @@ export class Motor implements MotorView {
   moveIntent: { x: number; z: number } = { x: 0, z: 0 };
   /** MotorView.snapResult: what became of this step's snapTo — 'applied' / 'blocked'; undefined when none was asked. */
   snapResult: 'applied' | 'blocked' | undefined = undefined;
-  /** v4.8: the fire standoff the last phaseEnd validated with; and, on a Phase commit tick, the validated end pose. */
-  private phaseFireGrow = 0;
-  private phaseGuard: { to: Vec3; grow: number } | null = null;
   /** The facing the release grace holds this step (world yaw), else null. */
   private kbFaceYaw: number | null = null;
   /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
@@ -796,7 +795,6 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    this.phaseGuard = null;
     let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
@@ -810,7 +808,6 @@ export class Motor implements MotorView {
       if (!bounded || !ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
       else {
         this.snapResult = 'applied';
-        if (phase) this.phaseGuard = { to: { ...to }, grow: this.phaseFireGrow };
         if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
         else if (ATTACHED.includes(this.mode)) {
           // ends climb / hang / wall run into 'air' (no re-grab for ledgeRegrabDelay); the velocity is KEPT
@@ -968,17 +965,6 @@ export class Motor implements MotorView {
       this.wading = false;
     }
     this.waterEntrySplash();
-    // v4.8: on a Phase commit tick, the rest of the tick's movement may not erode the validated fire clearance — if the
-    // collision-resolved pose now breaks it, the movement stops at the validated end (the published pose keeps it)
-    if (this.phaseGuard) {
-      const G = this.phaseGuard;
-      this.phaseGuard = null;
-      if (this.fireBurns(ctx, this.pos, G.grow - 1e-6)) {
-        this.pos.x = G.to.x;
-        this.pos.y = G.to.y;
-        this.pos.z = G.to.z;
-      }
-    }
     // (the height-budget base: the ground, or the current height while climbing a climbable face)
     // (standing = the shared standable predicate held ≥ 2 steps: a toe on a sliver never rebases it)
     if ((this.grounded && (this.mode === 'ground' || this.mode === 'slide') && this.standTicks >= 2) || this.mode === 'climb') this.kickBaseY = this.pos.y;
@@ -3111,15 +3097,21 @@ export class Motor implements MotorView {
    */
   /** Pick 2 / v4.8: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player? (exact
    *  for circles: the centre, the four corners and the footprint point nearest each hostile patch, via burns()) */
-  private fireBurns(ctx: SimContext, q: Vec3, grow: number): boolean {
-    const fire = fireField(ctx.physics);
-    const views = fire.views();
-    if (!views.length) return false;
+  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
+    // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
+    // started in)
+    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
+  }
+  /** v4.9: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? (the field's own rule: within its
+   *  radius, inside its height band, not in water — exact for the circle: the footprint point nearest its centre) */
+  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
+    if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
     const r = BODY_R + grow;
-    const pts: Vec3[] = [q, { x: q.x - r, y: q.y, z: q.z - r }, { x: q.x + r, y: q.y, z: q.z - r }, { x: q.x - r, y: q.y, z: q.z + r }, { x: q.x + r, y: q.y, z: q.z + r }];
-    for (const v of views)
-      if (v.faction !== 'player') pts.push({ x: Math.min(q.x + r, Math.max(q.x - r, v.pos.x)), y: q.y, z: Math.min(q.z + r, Math.max(q.z - r, v.pos.z)) });
-    return pts.some((pt) => fire.burns(ctx, pt, 'player'));
+    const x = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
+    const z = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
+    if (Math.hypot(x - v.pos.x, z - v.pos.z) > v.radius) return false;
+    const w = ctx.physics.waterAt(x, z);
+    return !(w && w.depth > FIRE.waterDepth);
   }
   /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
   private footLandY(ph: SimContext['physics'], p: Vec3): number {
@@ -3563,7 +3555,7 @@ export class Motor implements MotorView {
    * away by more than snapDown is crossed at the current height); airborne, the feet keep their height. Living bodies
    * are passed through, but the end is never inside one (shortened to contact − 0.1 m); the end needs standable,
    * hazard-free ground within safeDrop below it (else shortened to the last point that has it). Pick 2: the end is
-   * never on BURNING ground lit by the other side (shared fireField): the body's footprint grown by FIRE_STANDOFF
+   * never on BURNING ground lit by the other side (shared fireField): the body's footprint grown by PHASE_FIRE_CLEARANCE
    * touches no hostile patch — a step ACROSS fire onto clear ground is fine (the far end is tried first), a step into
    * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
    */
@@ -3663,12 +3655,16 @@ export class Motor implements MotorView {
       }
       return false;
     };
-    // pick 2 / v4.8: hostile fire at the end — the footprint (grown by the standoff) at the ACTUAL candidate feet, at
-    // the footprint-supported landing below them, and at the ground under the centre. KNOWN BOUNDARY: the fire state
-    // is as of this actor's turn in the step (a patch a LATER actor lights on this very tick is not seen).
-    const burning = (q: Vec3, grow: number): boolean => (ctx ? this.fireBurns(ctx, q, grow) : false);
-    const fireGrow = burning(this.pos, 0) ? 0 : FIRE_STANDOFF;
-    this.phaseFireGrow = fireGrow;
+    // pick 2 / v4.8 / v4.9: hostile fire at the END — the footprint grown by PHASE_FIRE_CLEARANCE (≥ 0 when he started
+    // in fire) at the ground under the centre, at the feet as placed, and at the footprint's landing below them; an
+    // AIRBORNE end is validated at that end and the landing column directly below it — where his own air speed carries
+    // him AFTER the step is his own jump (ballistic), not the step's. The resolved step is never rewound (v4.9: contact
+    // state, events and resources come from the published pose). KNOWN BOUNDARY: the fire state is as of this actor's
+    // turn in the step (a patch a LATER actor lights on this very tick is not seen).
+    // (v4.9: the patches he STARTED in only need the end clear of them (≥ 0); every other one keeps the full clearance)
+    const startIn = new Set<number>();
+    if (ctx) for (const v of fireField(ph).views()) if (this.patchBurns(ctx, v, this.pos, 0)) startIn.add(v.id);
+    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn) : false);
     /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
     const endOk = (p: Vec3) => {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
@@ -3677,7 +3673,7 @@ export class Motor implements MotorView {
       if (!this.standable(land)) return false;
       if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
       // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
-      if (burning(land, fireGrow) || burning(p, fireGrow) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z }, fireGrow)) return false;
+      if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
       const w = ph.waterAt(land.x, land.z);
       return !(w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY); // never ends in deep water
     };

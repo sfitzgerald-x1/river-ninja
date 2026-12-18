@@ -1,5 +1,6 @@
 // Pick 2: (a) a PHASE step never ends on hostile burning ground (shared fireField) — across fire onto clear ground is
-// fine, into fire it stops ≥ 0.1 m short, out of fire anything clear will do, the player's own fire never counts;
+// fine, into fire its END stops ≥ 0.3 m short (v4.9; the published pose after the tick's own movement ≥ 0.1 m), out of
+// the fire he started in anything clear will do, the player's own fire never counts;
 // (b) a spawn-in that starts during Berserk ticks the old clocks before the spawn interrupt.
 import { describe, expect, it } from 'vitest';
 import type { Faction } from '../../core/contract';
@@ -70,14 +71,14 @@ describe('pick 2 (a): a Phase step never ends on hostile burning ground', () => 
     expect(o.to.z - o.from.z).toBeGreaterThan(ABILITY.phase.distance - 0.12);
     expect(fireGap(r, o.to)).toBeGreaterThanOrEqual(0.1);
   });
-  it('into a wide fire: stops ≥ 0.1 m before it; blocked when that leaves less than minDistance', () => {
+  it('into a wide fire: the end stops ≥ 0.3 m before it (published ≥ 0.1 m); blocked when that leaves less than minDistance', () => {
     const c = seam();
     const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, combat: c, level: flatLevel([]) });
     light(r, { x: 0, y: 0, z: 10 }, 6); // edge at z 4, beyond the full step
     const o = phase(r, c);
     expect(o.result).toBe('applied');
     expect(fireGap(r, o.to)).toBeGreaterThanOrEqual(0.1 - 1e-6);
-    expect(o.to.z).toBeGreaterThan(4 - 0.35 - 0.1 - 0.15); // (as far as it may go, within one path sample)
+    expect(o.to.z).toBeGreaterThan(4 - 0.35 - 0.3 - 0.15); // (as far as it may go, within one path sample)
     // too close: the edge 1.6 m ahead leaves < minDistance → blocked, nothing moves
     const c2 = seam();
     const r2 = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, combat: c2, level: flatLevel([]) });

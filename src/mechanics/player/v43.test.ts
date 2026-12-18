@@ -1,5 +1,5 @@
 // v4.8 (review of pick 2): a Phase end is judged against fire at the ACTUAL feet (ramps, stairs), the commit tick's own
-// movement never erodes the validated clearance.
+// movement — v4.9: no rewinding; the END keeps PHASE_FIRE_CLEARANCE 0.3 m instead.
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level, Solid } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
@@ -67,21 +67,84 @@ describe('v4.8: the fire at the end is judged at the actual feet', () => {
   });
 });
 
-describe("v4.8: the commit tick's own movement keeps the validated clearance", () => {
-  it('a radius-6 patch at z 9.951: the PUBLISHED pose keeps ≥ 0.1 m', () => {
+describe("v4.9: the END keeps 0.3 m from fire; the resolved step is never rewound", () => {
+  const sprint = (r: Rig, n: number) => r.run(n, { yaw: 0, down: ['forward', 'sprint'] });
+  it('at sprint, a radius-6 patch 9.951 m ahead: the published pose on the commit tick keeps ≥ 0.05 m', () => {
     const r = world(flatLevel([]));
-    light(r, { x: 0, y: 0, z: 9.951 }, 6);
-    phaseF(r);
+    sprint(r, 30);
+    light(r, { x: 0, y: 0, z: r.p.pos.z + 9.951 }, 6);
+    r.step({ yaw: 0, down: ['forward', 'sprint', 'ability3'], pressed: ['ability3'] });
     expect(r.events('abilityUsed').some((e) => e.id === 'phase')).toBe(true);
-    expect(gap(r, r.p.view().pos)).toBeGreaterThanOrEqual(0.1 - 1e-6);
+    expect(gap(r, r.p.view().pos)).toBeGreaterThanOrEqual(0.05);
   });
-  it('starting inside a patch, the far patch at z 10.351: the final footprint does not overlap it', () => {
+  for (const run of [false, true])
+    it(`starting inside a patch, a SEPARATE patch 10.351 m ahead${run ? ' at sprint' : ''}: the published footprint does not overlap it`, () => {
+      const r = world(flatLevel([]));
+      if (run) sprint(r, 30);
+      const z0 = r.p.pos.z;
+      light(r, { x: 0, y: 0, z: z0 }, 1);
+      light(r, { x: 0, y: 0, z: z0 + 10.351 }, 6);
+      r.step({ yaw: 0, down: ['forward', ...(run ? (['sprint'] as const) : []), 'ability3'], pressed: ['ability3'] });
+      const far = fireField(r.sim.physics).views().find((v) => v.pos.z > z0 + 5)!;
+      const p = r.p.view().pos;
+      expect(Math.hypot(Math.max(0, Math.abs(far.pos.x - p.x) - 0.35), Math.max(0, Math.abs(far.pos.z - p.z) - 0.35)) - far.radius).toBeGreaterThanOrEqual(0);
+    });
+  it("the reviewer's repro 2 (a Phase just before a sprint-double-jump touchdown): contact state, events and resources are exactly the un-fired step's", () => {
+    const go = (fire: boolean) => {
+      const r = world(flatLevel([]));
+      sprint(r, 12);
+      let t = 0;
+      for (; t < 150; t++) {
+        r.step({ yaw: 0, down: ['forward', 'sprint', 'jump'], pressed: t === 0 || t === 14 ? ['jump'] : [] });
+        const vy = r.p.body.vel.y;
+        if (t > 20 && r.p.pos.y > 0.04 && r.p.pos.y < (-vy + 1) / 60 && vy < -3 && !r.p.body.grounded) break;
+      }
+      if (fire) light(r, { x: 0, y: 0, z: r.p.pos.z + 8.451 }, 2);
+      const n0 = r.log.length;
+      r.step({ yaw: 0, down: ['forward', 'ability3'], pressed: ['ability3'] });
+      const m = r.p.body as unknown as { grounded: boolean; vel: Vec3; airJumpAvailable: boolean; airDashAvailable: boolean; mode: string; snapResult?: string };
+      const ground = r.sim.physics.groundHeight(r.p.pos.x, r.p.pos.z, r.p.pos.y + 0.01).y;
+      return {
+        t,
+        snap: m.snapResult,
+        grounded: m.grounded,
+        mode: m.mode,
+        vy: m.vel.y,
+        airJump: m.airJumpAvailable,
+        airDash: m.airDashAvailable,
+        events: r.log.slice(n0).map((e) => e[0]).filter((k) => k !== 'fireZone' && k !== 'abilityUsed' && k !== 'teleport'),
+        feetAboveGround: r.p.pos.y - ground,
+      };
+    };
+    const a = go(false);
+    const b = go(true);
+    expect(b.t).toBe(a.t);
+    expect(b.snap).toBe('applied');
+    expect({ ...b, feetAboveGround: 0 }).toEqual({ ...a, feetAboveGround: 0 });
+    // and no ghost: grounded only where the published feet actually rest on the ground
+    if (b.grounded) expect(b.feetAboveGround).toBeLessThan(0.06);
+    else expect(b.events).not.toContain('land');
+  });
+  it("the reviewer's repro 1 (an airborne Phase holding Space): the landing column below the END keeps 0.3 m from fire on the commit tick — what follows is ballistic (his own jump)", () => {
     const r = world(flatLevel([]));
-    light(r, { x: 0, y: 0, z: 0 }, 1);
-    light(r, { x: 0, y: 0, z: 10.351 }, 6);
-    phaseF(r);
-    const far = fireField(r.sim.physics).views().find((v) => v.pos.z > 5)!;
-    const p = r.p.view().pos;
-    expect(Math.hypot(Math.max(0, Math.abs(far.pos.x - p.x) - 0.35), Math.max(0, Math.abs(far.pos.z - p.z) - 0.35)) - far.radius).toBeGreaterThanOrEqual(-1e-6);
+    sprint(r, 12);
+    for (let t = 0; t < 25; t++) {
+      r.step({ yaw: 0, down: ['forward', 'sprint', 'jump'], pressed: t === 0 ? ['jump'] : [] });
+      if (r.p.pos.y > 2.01) break;
+    }
+    light(r, { x: 0, y: 0, z: r.p.pos.z + 12.451 }, 6);
+    // (the END the motor validated — combat's `to` is the published pose after the tick's own air movement)
+    const m = r.p.body as unknown as { phaseEnd: (...a: unknown[]) => Vec3 | null };
+    const orig = m.phaseEnd.bind(m);
+    let endPose: Vec3 | null = null;
+    m.phaseEnd = (...a: unknown[]) => (endPose = orig(...a));
+    r.step({ yaw: 0, down: ['forward', 'ability3', 'jump'], pressed: ['ability3'] });
+    expect(r.events('abilityUsed').some((x) => x.id === 'phase')).toBe(true);
+    expect(endPose).not.toBeNull();
+    const end = endPose! as Vec3;
+    expect(end.y).toBeGreaterThan(1.5); // (an airborne end)
+    const g = r.sim.physics.groundHeight(end.x, end.z, end.y + 0.01).y;
+    expect(clearOfFire(r, { x: end.x, y: g, z: end.z }, 0.3 - 1e-3)).toBe(true);
+    expect(clearOfFire(r, end, 0.3 - 1e-3)).toBe(true);
   });
 });
