@@ -264,7 +264,11 @@ export class ArcherActor implements EnemyActor {
   /** The projectile id of this archer's arrow in flight (its landing ends when it resolves). */
   private arrowId: number | null = null;
   /** The arrow itself (liveness: the jab waits on it, not on the estimate). */
-  private arrowProj: { alive(): boolean } | null = null;
+  private arrowProj: { alive(): boolean; cut?(): void } | null = null;
+  /** EMP-RETIRE: removed from the sim by the game (a resume re-spawns a fort's group): nothing of it runs again. */
+  private retired = false;
+  /** The latest step's context (the stand-down handlers act through it). */
+  private lastCtx: SimContext | null = null;
   private arrowTo = -Infinity;
   /** Consecutive draws aborted for sight (flickering concealment): two → stop redrawing from this spot. */
   private sightAborts = 0;
@@ -584,7 +588,7 @@ export class ArcherActor implements EnemyActor {
   private boundsBox: Box3 | null = null;
   private readonly boundsKey = { x: 0, y: 0, z: 0 };
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired;
   }
   hp(): number {
     return this.health.hp;
@@ -757,7 +761,7 @@ export class ArcherActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (this.dead) return NO_HIT;
+    if (this.dead || this.retired) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     this.abortShot('hit'); // any hit breaks a draw / a jab
@@ -827,6 +831,8 @@ export class ArcherActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
+    this.lastCtx = ctx;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -836,7 +842,12 @@ export class ArcherActor implements EnemyActor {
     }
     if (!this.dead && !this.unlisten) {
       this.unlisten = [
-        ctx.events.on('playerRespawn', () => (this.respawned = true)),
+        // the run resumes (a shrine, a reload): stand down — aggro dropped, its arrow cut, back to its post and scan
+        ctx.events.on('playerRespawn', () => {
+          this.respawned = true;
+          this.standDownForResume(this.lastCtx ?? ctx);
+        }),
+        ctx.events.on('playerDied', () => this.standDownForResume(this.lastCtx ?? ctx)),
         ctx.events.on('throw', (e) => {
           if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
         }),
@@ -1825,6 +1836,49 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
+  /**
+   * EMP-RETIRE (contract Actor.retire?): called by the game just before it REMOVES this archer (a fort's group re-spawned
+   * on a resume): every subscription dropped, its arrow in flight cut, every claim released (melee token, its slash and
+   * arrow reservations incl. the end-of-interval placeholder, the shot book, its squad slots). Safe twice; a dead archer
+   * only drops what is left (nothing).
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    for (const u of this.unlisten ?? []) u();
+    this.unlisten = null;
+    if (this.dead) return;
+    this.cutArrow();
+    this.releaseSquad();
+    if (this.endMember) this.squad?.cancelSlash(this.endMember.id);
+    this.shoutIn = null;
+    void ctx;
+  }
+  /** (tests) has it been retired? */
+  isRetired(): boolean {
+    return this.retired;
+  }
+  private cutArrow(): void {
+    if (this.arrowProj?.alive()) this.arrowProj.cut?.();
+    this.arrowProj = null;
+  }
+  /**
+   * His death / the run resuming: aggro dropped (unaware, the detection meter from zero), its arrow in flight cut (harmless),
+   * every claim released, back to its post and scan. Its own damage stays (a wounded archer stays wounded).
+   */
+  private standDownForResume(ctx: SimContext): void {
+    if (this.dead || this.retired) return;
+    this.cutArrow();
+    this.shoutIn = null;
+    this.distraction = null;
+    this.prevPlayerPos = null;
+    if (this.aware !== 'unaware') this.becomeUnaware(ctx);
+    else {
+      this.releaseSquad();
+      this.meter = 0;
+      this.stim = null;
+    }
+  }
   private releaseSquad(): void {
     this.abortShot('lost');
     this.unland(); // death / reset: every reservation of this archer is cancelled
