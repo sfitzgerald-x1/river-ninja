@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent, GLADE, REVEAL_CLEARING, SPAWN_GROVE } from './build';
 import { ascentOf } from './memo';
-import { reachClosure } from './closure';
+import { AIR_REACH_MAX, reachClosure } from './closure';
 import { SPAWN_GATE } from './layout';
 import { structureProblems } from './validate';
 
@@ -27,6 +27,21 @@ function bankDist(level: ReturnType<typeof buildAscent>, x: number, z: number): 
     }
   }
   return best;
+}
+/** West of the flowing river where it crosses z (the far bank from the road). */
+function farBank(level: ReturnType<typeof buildAscent>, x: number, z: number): boolean {
+  let best: number | null = null;
+  for (const r of level.rivers) {
+    if (!(r.flow > 0)) continue;
+    for (let i = 1; i < r.points.length; i++) {
+      const a = r.points[i - 1];
+      const c = r.points[i];
+      if ((a.y - z) * (c.y - z) > 0 || a.y === c.y) continue;
+      const rx = a.x + ((c.x - a.x) * (z - a.y)) / (c.y - a.y);
+      if (best === null || Math.abs(rx - x) < Math.abs(best - x)) best = rx;
+    }
+  }
+  return best !== null && x < best;
 }
 /** The top of the valley sides' walkable toe over the road (m). */
 const TOE_TOP = 5;
@@ -107,8 +122,10 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       // (the river runs inside the valley now: its water and the metre of bank beside it are not floor — a thicket is
       // never over water)
       if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => phys.waterAt(n.x + dx, n.z + dz))) continue;
-      // (the reveal's river-bank clearing is open by design — the last 20 m, within 6 m of the bank)
+      // (the reveal's river-bank clearing is open by design — the last 20 m, within 6 m of the bank — and so is the far
+      // bank before the reveal, the open valley widening into A1)
       if (n.z >= REVEAL_CLEARING.z0 && bankDist(level, n.x, n.z) < REVEAL_CLEARING.bank) continue;
+      if (n.z >= REVEAL_CLEARING.z0 - 10 && farBank(level, n.x, n.z)) continue;
       // (the toe is not floor: the floor is the valley bottom, ≤ 30° and within 1.5 m of the road's height)
       if (phys.terrain.slopeDeg(n.x, n.z) > 30 || n.y - r.y > 1.5) continue;
       floor++;
@@ -164,7 +181,8 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
 
 describe('cut 1A-2b: the gate holds by the reach rule (the review\'s stand points)', () => {
   // the real motor stood at these points on the west toe by the gate (the review of 328434d): the closure must reach
-  // them, and the gatehouse / wing tops must stay ≥ 8.2 m over everything reachable within 18 m of them
+  // them, and the gatehouse / wing tops must stay ≥ 8.2 m over everything reachable within AIR_REACH_MAX + 2 m of them
+  // (the motor's measured air reach), and the closure reaches no top of the gate
   const STANDS: Record<number, [number, number, number][]> = { 1: [[42.6, 12.7, -414.5]], 2: [[44.6, 12.9, -419.9]], 3: [[46.8, 13.4, -423.6]] };
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: the closure reaches the motor's stand points, and the gate's tops keep the 8.2 m margin`, { timeout: 120_000 }, () => {
@@ -183,9 +201,12 @@ describe('cut 1A-2b: the gate holds by the reach rule (the review\'s stand point
       // (the open tops: posts, roofs, wing palisades — the doors, the grate and the gatehouse's body lie under the roofs)
       const tops = level.solids.filter((s) => s.group === 1300 && s.box.min.z < -433 && s.box.max.z > -435 && !['gate-door', 'grate', 'gatehouse'].includes(s.tag ?? ''));
       const topY = Math.min(...tops.map((s) => s.box.max.y));
-      const within = reached.filter((n) => n.z > -433 && !(n.solid && n.solid.group === 1300) && tops.some((s) => Math.hypot(Math.max(s.box.min.x - n.x, 0, n.x - s.box.max.x), Math.max(s.box.min.z - n.z, 0, n.z - s.box.max.z)) <= 18));
+      const R = AIR_REACH_MAX + 2;
+      const within = reached.filter((n) => n.z > -433 && !(n.solid && n.solid.group === 1300) && tops.some((s) => Math.hypot(Math.max(s.box.min.x - n.x, 0, n.x - s.box.max.x), Math.max(s.box.min.z - n.z, 0, n.z - s.box.max.z)) <= R));
       const hi = Math.max(...within.map((n) => n.y));
-      console.log(`gate (seed ${seed}): tops ${topY.toFixed(2)}, the highest reachable within 18 m ${hi.toFixed(2)} → margin ${(topY - hi).toFixed(2)} m`);
+      const onGate = reached.filter((n) => n.solid && n.solid.group === 1300);
+      console.log(`gate (seed ${seed}): tops ${topY.toFixed(2)}, the highest reachable within ${R.toFixed(1)} m ${hi.toFixed(2)} → margin ${(topY - hi).toFixed(2)} m; gate tops reached ${onGate.length}`);
+      expect(onGate.map((n) => `${n.solid!.tag} (${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})`)).toEqual([]);
       expect(topY - hi).toBeGreaterThanOrEqual(8.2);
     });
 });

@@ -1,6 +1,6 @@
 // THE REACH CLOSURE (stage 1.1b, plan §11.2a): every surface the real motor can stand on, from an arena's floor and its
 // approach, relaying through every surface reached. A surface is reached from a stood one when it is ≤ REACH.up higher
-// and ≤ REACH.across away (sprint + double jump + air dash: MOTOR_REACH's 18 m) along an arc that clears everything in
+// and within the motor's measured air reach (MOTOR_REACH.air: run-up, rise, solid / terrain) along an arc that clears everything in
 // between (no obstacle top on the straight x/z line above the stood surface + REACH.up). Deep-water HAZARD cells are
 // no way on (the player is returned); calm water is swum / run on. Checks (ascent/validate.ts): nothing beyond the HARD
 // line (the way on past the seal) is ever reached with the seals closed, and every reached top on or near the arena pad
@@ -9,26 +9,29 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Level, Solid } from '../../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { AIR_REACH_MAX, airReach } from '../airReach';
 import { ASCENT } from './layout';
 
-/** MOTOR_REACH (src/mechanics/shared/motorReach.ts, mirrored), calibrated on the real motor (cut 1A-2b: the A1 chains
- *  driven edge by edge):
- *  - landing ON a surface (terrain or a top): ≤ landOn 3.5 m up (the double jump), across ≤ 17 m on the level (the
- *    sprint + double jump + dash, comfortable) less 2 m per metre up;
- *  - higher only onto a SOLID's edge: a ledge grab ≤ 5.98 m up from ≤ grabAcross 8 m, or a run-up / kick ladder ≤ 6.61 m
- *    from ≤ 4 m (beside the face) — terrain is never grabbed: a steep bank is walked (cell by cell) or not at all;
- *  - the across-distance depends on the RUN-UP behind the launch (walkable straight ground along the launch direction):
- *    ≤ 9 m with under 4 m, 17 m with ≥ 8 m (acrossFor), over hazards the same as over ground;
- *  - thin stems (faces < 1.2 m) are only landed on. */
-export const REACH = { up: 6.61, across: 17, acrossShort: 9, runFull: 8, runShort: 4, perRise: 2, landOn: 3.5, grab: 5.98, grabAcross: 8, wallAcross: 4, stem: 1.2 } as const;
+/** The motor's reach (cut 1A-2b, the movement coder's measured air table — src/world/airReach.ts mirrors shared
+ *  MOTOR_REACH.air):
+ *  - an AIR edge (a jump onto a surface ≤ 4 m up, or any drop): ≤ airReach(runUp, rise, onto, 'max') × 1.05, where
+ *    runUp is the straight walkable ground behind the launch along the launch direction and onto = 'solid' for a
+ *    solid's top (ledge grab counts), 'terrain' otherwise; onto terrain more than 4 m up: never;
+ *  - higher onto a SOLID's edge (the vertical budget): ≤ grab 5.98 m up within the rise-4 air reach, or a run-up / kick
+ *    ladder ≤ 6.61 m up from ≤ 4 m (beside the face); nothing higher (≥ 7.5 m is never topped);
+ *  - no hazard cap (air does not care what is below); thin stems (faces < 1.2 m) are only landed on (≤ 4 m up). */
+export const REACH = { up: 6.61, airRise: 4, grab: 5.98, wallAcross: 4, stem: 1.2, slack: 1.05, runMin: 0.5 } as const;
 
-/** Interim (until MOTOR_REACH.air): the level across-distance for a run-up of `run` m — 9 m under 4 m, 17 m from 8 m,
- *  linear between; the same over water / hazards as over ground (air does not care what is below). */
-export function acrossFor(run: number): number {
-  if (run >= REACH.runFull) return REACH.across;
-  if (run <= REACH.runShort) return REACH.acrossShort;
-  return REACH.acrossShort + ((run - REACH.runShort) / (REACH.runFull - REACH.runShort)) * (REACH.across - REACH.acrossShort);
+/** The closure's across-distance for an air edge (m): MOTOR_REACH.air 'max' × 1.05. `run` ≥ 0.5 m counts as the full
+ *  run-up (the table's rows from 2 m on differ by ≤ 0.1 m; the 14 m row is the largest). */
+export function airAcross(run: number, rise: number, onto: 'solid' | 'terrain'): number {
+  const ru = run >= REACH.runMin ? 14 : 0;
+  return airReach(ru, Math.min(rise, REACH.airRise), onto, 'max') * REACH.slack;
 }
+
+/** The search radius (m): the longest air edge the domain's drops allow (to 12 m down). */
+const SEARCH = airAcross(14, -12, 'solid');
+export { AIR_REACH_MAX };
 const C = 1; // cell size (m)
 
 export interface Rect {
@@ -52,6 +55,30 @@ export interface Closure {
   chain(i: number): string[];
   /** Reached nodes within a rect (x/z). */
   reachedIn(r: Rect): CNode[];
+  /** Nodes (reached or not) within r m of (x, z), by index. */
+  near(x: number, z: number, r: number): number[];
+  /** The nodes a WALK reaches from the nodes nearest `from` (steps ≤ 1.5 m apart, ≤ 0.45 m up or 1.2 m down): the far
+   *  side of a line (the way on), by index. */
+  walkFrom(from: { x: number; z: number; y: number }[]): number[];
+  /** The run-up (m, to 2) behind node i toward (dx, dz). */
+  runUpAt(i: number, dx: number, dz: number): number;
+  /** The arc from node i to node j clears every obstacle (the closure's own test). */
+  arcClear(i: number, j: number): boolean;
+}
+
+/** The air edge's slack for a launch from S toward a landing T (m; ≤ 0 = within the motor's reach): horizontal
+ *  (distance minus the air reach for S's run-up, the rise and T's surface) and rise (the rise minus what the kit gains
+ *  onto T: 4 m onto terrain, 6.61 m onto a solid). A crossing needs both ≤ 0. */
+export function edgeSlack(cl: Closure, si: number, ti: number): { h: number; rise: number } {
+  const S = cl.nodes[si];
+  const T = cl.nodes[ti];
+  const d = Math.hypot(T.x - S.x, T.z - S.z);
+  const rise = T.y - S.y;
+  const onto = T.solid ? 'solid' : 'terrain';
+  const budget = T.solid ? REACH.up : REACH.airRise;
+  const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
+  const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid'), REACH.wallAcross) : airAcross(run, rise, onto);
+  return { h: d - across, rise: rise - budget };
 }
 
 /**
@@ -130,7 +157,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       queue.push(i);
     }
   }
-  const R = Math.ceil(REACH.across / C);
+  const R = Math.ceil(SEARCH / C);
   /**
    * The arc from u to v clears every obstacle on the straight x/z line between them (samples every 0.25 m): the terrain
    * and every solid there except u's and v's own, their tops ≤ u.y + REACH.up (a landing higher than u lowers that
@@ -155,7 +182,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     return true;
   };
   /** Run-up behind node u along the launch direction (dx, dz) (unit): straight walkable ground (or u's own top) at
-   *  u's height, up to REACH.runFull; cached per node × 16 directions. */
+   *  u's height, measured to 2 m (only none vs some matters to the 'max' table); cached per node × 16 directions. */
   const runCache = new Map<number, number>();
   const runUp = (ui: number, dx: number, dz: number): number => {
     const b = (Math.round((Math.atan2(dx, dz) / (Math.PI * 2)) * 16) + 16) % 16;
@@ -168,7 +195,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     const u = nodes[ui];
     let run = 0;
     let py = u.y;
-    for (let t = 0.5; t <= REACH.runFull + 1e-6; t += 0.5) {
+    for (let t = 0.5; t <= 2 + 1e-6; t += 0.5) {
       const x = u.x - ux * t;
       const z = u.z - uz * t;
       let y: number;
@@ -209,18 +236,21 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
           const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
           if (!climb) {
             if (dy > REACH.up) continue;
+            if (h > SEARCH) continue;
             const stem = !!v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem;
-            if (dy <= REACH.landOn) {
-              // landed on: across the run-up's reach less 2 m per metre up
-              const less = REACH.perRise * Math.max(0, dy);
-              if (h > REACH.across - less) continue;
-              if (h > REACH.acrossShort - less && h > acrossFor(runUp(ui, (v.x - u.x) / h, (v.z - u.z) / h)) - less) continue;
+            if (dy <= REACH.airRise) {
+              // an air edge: the measured reach for this run-up, rise and landing
+              const onto = v.solid ? 'solid' : 'terrain';
+              if (h > airAcross(14, dy, onto)) continue; // (the best case first: cheap)
+              if (h > airAcross(0, dy, onto) && h > airAcross(runUp(ui, (v.x - u.x) / (h || 1), (v.z - u.z) / (h || 1)), dy, onto)) continue;
             } else {
-              // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab, or a run-up / kicks beside it
+              // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
+              // run-up / kick ladder beside it
               if (!v.solid || stem) continue;
-              if (!(dy <= REACH.grab && h <= REACH.grabAcross) && !(h <= REACH.wallAcross)) continue;
+              const grab = dy <= REACH.grab && h <= airAcross(runUp(ui, (v.x - u.x) / (h || 1), (v.z - u.z) / (h || 1)), REACH.airRise, 'solid');
+              if (!grab && !(h <= REACH.wallAcross)) continue;
             }
-            if (!clear(u, v, Math.max(REACH.landOn, dy) + 1)) continue;
+            if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
           }
           reached[vi] = 1;
           parent[vi] = ui;
@@ -243,6 +273,54 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     },
     reachedIn(r: Rect) {
       return nodes.filter((n, i) => reached[i] && n.x >= r.x0 && n.x <= r.x1 && n.z >= r.z0 && n.z <= r.z1);
+    },
+    near(x: number, z: number, r: number) {
+      const out: number[] = [];
+      const c0 = Math.floor((x - r - dom.x0) / C);
+      const c1 = Math.floor((x + r - dom.x0) / C);
+      const r0 = Math.floor((z - r - dom.z0) / C);
+      const r1 = Math.floor((z + r - dom.z0) / C);
+      for (let rr = Math.max(0, r0); rr <= Math.min(nz - 1, r1); rr++)
+        for (let cc = Math.max(0, c0); cc <= Math.min(nx - 1, c1); cc++)
+          for (const j of cell[rr * nx + cc]) if (Math.hypot(nodes[j].x - x, nodes[j].z - z) <= r) out.push(j);
+      return out;
+    },
+    walkFrom(from: { x: number; z: number; y: number }[]) {
+      const seen = new Uint8Array(nodes.length);
+      const q: number[] = [];
+      for (const f of from) {
+        const k = idx(f.x, f.z);
+        if (k < 0 || !cell[k].length) continue;
+        const i = cell[k].reduce((b, j) => (Math.abs(nodes[j].y - f.y) < Math.abs(nodes[b].y - f.y) ? j : b));
+        if (!seen[i] && Math.abs(nodes[i].y - f.y) < 1.5) (seen[i] = 1), q.push(i);
+      }
+      while (q.length) {
+        const u = nodes[q.pop()!];
+        const cu = Math.floor((u.x - dom.x0) / C);
+        const ru = Math.floor((u.z - dom.z0) / C);
+        for (let dr = -1; dr <= 1; dr++)
+          for (let dc = -1; dc <= 1; dc++) {
+            const rr = ru + dr;
+            const cc = cu + dc;
+            if (rr < 0 || rr >= nz || cc < 0 || cc >= nx) continue;
+            for (const j of cell[rr * nx + cc]) {
+              if (seen[j]) continue;
+              const dy = nodes[j].y - u.y;
+              if (dy > 0.45 || dy < -1.2) continue;
+              seen[j] = 1;
+              q.push(j);
+            }
+          }
+      }
+      const out: number[] = [];
+      for (let i = 0; i < nodes.length; i++) if (seen[i]) out.push(i);
+      return out;
+    },
+    runUpAt(i: number, dx: number, dz: number) {
+      return runUp(i, dx, dz);
+    },
+    arcClear(i: number, j: number) {
+      return clear(nodes[i], nodes[j], Math.max(3.5, nodes[j].y - nodes[i].y) + 1);
     },
   };
 }

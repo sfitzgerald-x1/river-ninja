@@ -15,7 +15,8 @@ import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
@@ -80,6 +81,12 @@ const SEAL_SPOTS: { x: number; z: number }[] = [];
 export const RELIEF_OF = new WeakMap<Level, ReliefInfo>();
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** The hard line's tall gates (cut 1A-2b): the lintel top ≥ `over` over every standable surface on the arena's side within
+ *  `radius` (AIR_REACH_MAX + 2 m), the arena's decks counted at floor + `deck` (ruling P), its walkable ground to floor +
+ *  `ground`. Parts: posts `post` m at the span's ends and a lintel beam `lintel` m tall, both over the leaves' whole
+ *  footprint (no top of the leaves left uncovered). */
+export const SEAL_RULE = { over: 7.5, radius: 30, deck: 4.5, ground: 6, post: 1, lintel: 1 } as const;
+const SEAL_GROUP = 1400;
 const yawTo = (dx: number, dz: number) => r3(Math.atan2(dx, dz));
 const path = (id: string): AscentPath => ASCENT.paths.find((p) => p.id === id)!;
 /** (dx, dz) from (x, z) to the nearest point of segment a–b (x/z of layout points). */
@@ -882,6 +889,29 @@ function wetAt(b: LevelBuilder, x: number, z: number, margin = 0.4): boolean {
   return false;
 }
 
+/** The flowing river's centre x where it crosses z (the reach spanning z nearest to x0), or null. */
+function riverCentreX(b: LevelBuilder, z: number, x0: number): number | null {
+  let best: number | null = null;
+  for (const rv of b.rivers) {
+    if (!(rv.flow > 0)) continue;
+    for (let k = 1; k < rv.points.length; k++) {
+      const a = rv.points[k - 1];
+      const c = rv.points[k];
+      if ((a.y - z) * (c.y - z) > 0 || a.y === c.y) continue;
+      const x = a.x + ((c.x - a.x) * (z - a.y)) / (c.y - a.y);
+      if (best === null || Math.abs(x - x0) < Math.abs(best - x0)) best = x;
+    }
+  }
+  return best;
+}
+
+/** The far (west) bank before the reveal: the open valley that widens into A1 (no bamboo — the fort stays in view). */
+function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
+  if (z < REVEAL_CLEARING.z0 - 10) return false;
+  const rx = riverCentreX(b, z, x);
+  return rx !== null && x < rx;
+}
+
 /** In the reveal's river-bank clearing: the last 20 m of the road, within REVEAL_CLEARING.bank m (+ r) of the bank. */
 function inRevealClearing(b: LevelBuilder, x: number, z: number, r = 0): boolean {
   if (z < REVEAL_CLEARING.z0 - r) return false;
@@ -1024,6 +1054,34 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
     out.push(r);
   }
+  // a second pass for the canes no band piece covers (the far bank, a shelf beside the river gorge): one zone round each
+  // 6 m cell with ≥ 3 of them, following its ground (≤ 3 m of relief), off the road, the water, the clearings and solids
+  const covered = (c: { x: number; z: number }) => out.some((r) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1);
+  const cells = new Map<string, { x: number; z: number }[]>();
+  for (const c of canes) {
+    if (covered(c)) continue;
+    const k = `${Math.floor(c.x / 6)},${Math.floor(c.z / 6)}`;
+    cells.set(k, [...(cells.get(k) ?? []), c]);
+  }
+  for (const [, cs] of [...cells].sort((p, q) => (p[0] < q[0] ? -1 : 1))) {
+    if (cs.length < 3) continue;
+    let r = rectXZ(r3(Math.min(...cs.map((c) => c.x)) - 0.5), r3(Math.min(...cs.map((c) => c.z)) - 0.5), r3(Math.max(...cs.map((c) => c.x)) + 0.5), r3(Math.max(...cs.map((c) => c.z)) + 0.5));
+    if (r.x1 - r.x0 < 1 || r.z1 - r.z0 < 1) continue;
+    if (out.some((o) => o.x0 < r.x1 && o.x1 > r.x0 && o.z0 < r.z1 && o.z1 > r.z0)) continue;
+    const tr = b.terrainRange(r);
+    if (tr.max - tr.min > 3) continue;
+    let bad = false;
+    for (let x = r.x0; x <= r.x1 + 1e-6 && !bad; x += 0.5)
+      for (let z = r.z0; z <= r.z1 + 1e-6 && !bad; z += 0.5) {
+        const rv = riverAt(b, x, z);
+        if (rv.d < rv.half + 0.05 || roadDistXZ(x, z) < half || clear.some((c) => Math.hypot(x - c.x, z - c.z) < c.r)) bad = true;
+      }
+    if (bad || b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue;
+    const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+    if (cs.length * BAMBOO.zoneArea < area) continue;
+    b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
+    out.push(r);
+  }
   return out;
 }
 
@@ -1123,7 +1181,11 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   shrineAlley(b, info);
   pondCrossing(b);
   // --- the arenas (Fort records, bosses), the path's torii (clear of the arenas'), the great trees, the camp
-  // each seal fills its cut to the rim (its top is the rim, not a landing below it: plan §11.2a)
+  // each seal is a TALL GATE across its cut (cut 1A-2b, the hard-line rule): two posts, a heavy lintel beam on them and
+  // the door leaves between (the leaves are `Fort.seal`). Its top — the lintel's — fills the cut to the rim and stands
+  // ≥ SEAL_RULE.over (7.5 m: the motor's vertical budget) over every standable surface on the arena's side within
+  // AIR_REACH_MAX + 2 m: the lower shelf's terrain, and the arena's decks (ruling P: ≤ floor + 4.5 m). The door's top lies
+  // under the lintel (no landing); the lintel is the line's only top.
   const seals: Record<string, Box3 | null> = {};
   for (const q of sealList) {
     const bx = q.box;
@@ -1135,7 +1197,31 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
         const z = wide ? (bx.min.z + bx.max.z) / 2 + off : bx.min.z + (bx.max.z - bx.min.z) * t;
         rim = Math.max(rim, b.th(x, z));
       }
-    seals[q.arena] = box3(bx.min.x, bx.min.y, bx.min.z, bx.max.x, r3(rim), bx.max.z);
+    const arena = stopOf(q.arena);
+    const g = info.shelfIndex((arena.pad!.x0 + arena.pad!.x1) / 2, (arena.pad!.z0 + arena.pad!.z1) / 2);
+    const cx = (bx.min.x + bx.max.x) / 2;
+    const cz = (bx.min.z + bx.max.z) / 2;
+    let low = arena.y + SEAL_RULE.deck;
+    for (let dx = -SEAL_RULE.radius; dx <= SEAL_RULE.radius; dx += 1)
+      for (let dz = -SEAL_RULE.radius; dz <= SEAL_RULE.radius; dz += 1) {
+        if (Math.hypot(dx, dz) > SEAL_RULE.radius) continue;
+        // (walkable ground only: a bank face steeper than the walk limit is slid off, not stood on)
+        // (capped at the floor + SEAL_RULE.ground: higher ground on the arena's side is a hillside the arena's own
+        // containment keeps out of reach — the validator's closure judges the gate either way)
+        if (info.shelfIndex(cx + dx, cz + dz) <= g && b.hf.slopeDeg(cx + dx, cz + dz) <= MAX_WALK_SLOPE_DEG) low = Math.max(low, Math.min(b.th(cx + dx, cz + dz), arena.y + SEAL_RULE.ground));
+      }
+    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 10) / 10);
+    // the parts: posts 1 m at the span's ends, a 1 m lintel over all, the leaves between the posts — all over the seal's
+    // whole footprint (the leaves' top is covered everywhere)
+    const L = SEAL_RULE.lintel;
+    const P = SEAL_RULE.post;
+    const [a0, a1] = wide ? [bx.min.x, bx.max.x] : [bx.min.z, bx.max.z];
+    const [c0, c1] = wide ? [bx.min.z, bx.max.z] : [bx.min.x, bx.max.x];
+    const box = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number) => (wide ? box3(r3(u0), r3(y0), r3(v0), r3(u1), r3(y1), r3(v1)) : box3(r3(v0), r3(y0), r3(u0), r3(v1), r3(y1), r3(u1)));
+    const grp = SEAL_GROUP + sealList.indexOf(q);
+    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, bx.min.y - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
+    b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
+    seals[q.arena] = wide ? box3(r3(a0 + P), bx.min.y, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, bx.min.y, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
   const forts = buildArenas(b, seals);
   mark('stairs+arenas');
@@ -1202,7 +1288,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
-    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0) && !inRevealClearing(b, x, z, R),
+    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0) && !inRevealClearing(b, x, z, R) && !farBankBeforeReveal(b, x, z),
     60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
