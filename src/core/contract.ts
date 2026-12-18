@@ -412,6 +412,10 @@ export interface CharacterView {
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
+  /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
+   *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
+  berserk?: boolean;
+  phased?: boolean;
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
