@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -11,8 +11,8 @@ import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
-import { riverSampleInto } from '../../core/physics';
-import { CoverReach } from './cover';
+import { PhysicsWorld, riverSampleInto } from '../../core/physics';
+import { BurstMask, CoverReach } from './cover';
 
 const scuffStride = 1.1;
 
@@ -57,10 +57,15 @@ const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
-type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+/** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
+ * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
+const burstChecksPerFrame = 10 * 2 * 96;
+type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
+  /** A pooled resource index (an Ink Fire burst's line-of-sight mask). */
+  slot = 0;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -107,6 +112,18 @@ export class InkVfx implements VfxSystem {
   /** Bandit King leaps in the air: their landing-ring radius by owner, consumed by that landing. */
   private leaps = new Map<number, number>();
   private slamCover = new CoverReach();
+  /** The player's Ink Fire bursts: each pooled burst keeps its own line-of-sight mask (casts are 0.5 s apart, but a
+   * long shot and a short one can land together). */
+  private burstCovers = Array.from({ length: 4 }, () => new BurstMask());
+  private groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
+  private burstSlot = 0;
+  /** Body checks left this frame for every burst fill together (about 0.8 ms on A1). */
+  private burstBudget = 0;
+  /** Live physics for line of sight (the game's), or one built once from the level; none on bare study pages. */
+  private physics?: PhysicsWorld;
+  private ownPhysics?: PhysicsWorld;
+  private losFrom = { x: 0, y: 0, z: 0 }; private losTo = { x: 0, y: 0, z: 0 }; private burstAt = { x: 0, y: 0, z: 0 };
+  private raging = false;
   private scuff = 0; private scuffSide = 1;
   private enraged = -1;
   /** Owner tag for particles spawned next (a boss's debris, cleared when that fight ends). */
@@ -167,8 +184,10 @@ export class InkVfx implements VfxSystem {
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
+  /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
+  setPhysics(physics: PhysicsWorld) { this.physics = physics; }
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
-    this.level = level;
+    this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
@@ -272,13 +291,21 @@ export class InkVfx implements VfxSystem {
     f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false; f.owner = this.tagOwner;
     return f;
   }
-  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead, depthGuard = false) {
+  /** `open`: the spray stays on the open side of the surface `dir` is the normal of (it never flies into, or
+   * straddles, the wall or floor it came off). */
+  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead, depthGuard = false, open = false) {
     const rand = this.rand;
     for (let i = 0; i < count; i++) {
       const f = this.particle(pos, tile, color, size * (0.19 + rand.next() ** 2), rand.range(0.21, 0.56));
       f.depthGuard = depthGuard;
       f.vel.set(rand.range(-1, 1), rand.range(-0.42, 1.1), rand.range(-1, 1)).addScaledVector(dir, rand.range(0.2, 1.8));
       f.vel.multiplyScalar(speed * rand.range(0.26, 1));
+      if (open) {
+        const k = f.vel.x * dir.x + f.vel.y * dir.y + f.vel.z * dir.z;
+        if (k < 0) f.vel.addScaledVector(dir as T.Vector3, -2 * k);
+        // Start a full half-extent off the surface (stretched tiles reach further).
+        f.pos.addScaledVector(dir as T.Vector3, f.size * (tile === Stamp.Mist ? 1.4 : 3.6));
+      }
       f.stretch = tile === Stamp.Mist ? 1.4 : tile === Stamp.Spark ? 9 : rand.range(1.15, 3.52);
       f.gravity = tile === Stamp.Mist ? 0.2 : 9;
     }
@@ -575,6 +602,101 @@ export class InkVfx implements VfxSystem {
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
   }
+  /**
+   * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, cell by cell (sector × radial step).
+   * Combat hits a body whose box touches its 3.5 m sphere when any of four points on that body has a clear line
+   * from the origin (targetsInSphere → clearPath). Here a standard body (0.6 m wide, 1.7 m tall, standing on the
+   * highest support up to 1.5 m above the origin) is judged by that same rule at every radial step out to 3.5 m on
+   * every sector edge ray and centre ray; a cell is set only when all three of its rays hit at both its ends. No
+   * early stop, so a gap (nothing near, a terrace further out) stays a gap. Once per burst, no allocation.
+   */
+  private burstReach(mask: BurstMask, at: Vec3) {
+    if (!(this.physics ?? this.levelPhysics())) { mask.open(at); return; }
+    mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
+  }
+  /**
+   * Judge every live burst's mask outward within the frame's shared budget, ROUND-ROBIN by radial step: each turn
+   * gives one step (all rays) to the burst furthest behind its expanding front, so three bursts landing together
+   * all show their inner rings at once and keep up together, and a catch-up frame never spikes.
+   */
+  private burstFillAll(simDt: number) {
+    const physics = this.physics ?? this.levelPhysics();
+    if (!physics) return;
+    for (;;) {
+      let pick: Stroke | undefined, lag = -Infinity;
+      for (const s of this.strokes) {
+        if (s.type !== 'burst' || !s.life) continue;
+        const mask = this.burstCovers[s.slot];
+        if (mask.next > mask.steps) continue;
+        const t = unit((s.age + simDt) / s.life), want = Math.ceil(s.radius * (1 - (1 - t) ** 4) / mask.dr) + 2;
+        const behind = want - mask.next;
+        if (behind >= 0 && behind > lag) { lag = behind; pick = s; }
+      }
+      if (!pick) return;
+      const mask = this.burstCovers[pick.slot], cost = 2 * mask.sectors;
+      if (this.burstBudget < cost) return;
+      this.burstBudget -= cost;
+      this.burstStep(physics, mask);
+    }
+  }
+  /** Judge radial sample `mask.next` on every ray of `mask`. */
+  private burstStep(physics: PhysicsWorld, mask: BurstMask) {
+    const at = this.burstAt; at.x = mask.cx; at.y = mask.cy; at.z = mask.cz;
+    this.losFrom.x = at.x; this.losFrom.y = at.y; this.losFrom.z = at.z;
+    const n2 = 2 * mask.sectors, half = mask.width / 2, j = mask.next, r = j * mask.dr;
+    if (j === 0) {
+      if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
+    } else {
+      for (let q = 0; q < n2; q++) {
+        const a = q * half;
+        if (this.bodyHit(physics, at, at.x + Math.cos(a) * r, at.z - Math.sin(a) * r)) mask.rays[q] |= 1 << j;
+      }
+    }
+    mask.next = j + 1;
+    mask.settle();
+  }
+  /**
+   * Is the spot (x, z) one the burst can hurt, for the ring drawn there? Every standable layer in that column
+   * whose body would touch the 3.5 m sphere is judged (a deck over a floor is two layers; a layer counts only if a
+   * 1.7 m body fits under the one above it), and the spot is lit only if ALL of them are hittable: the ring is one
+   * plane and cannot show which layer it means, so it never claims a layer combat would miss.
+   */
+  private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
+    let fromY = at.y + 3.5, ceiling = Infinity, any = false;
+    for (let layer = 0; layer < 4; layer++) {
+      const support = physics.groundHeight(x, z, fromY, this.groundOut), g = support.y, solid = support.solid;
+      const below = g + 1.7 < at.y - 3.5; // this layer and everything under it is out of the sphere's reach
+      if (below) return any;
+      if (ceiling - g >= 1.7) {
+        const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
+        if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5) {
+          any = true;
+          if (!this.layerHit(physics, at, x, z, g)) return false;
+        }
+      }
+      if (!solid) return any; // the terrain: nothing below it
+      ceiling = solid.box.min.y; fromY = ceiling - 1e-3;
+    }
+    // Four supports deep and still not at the ground or out of reach: an unexamined layer could be one combat
+    // misses, so fail CLOSED (dark) rather than claim it.
+    return false;
+  }
+  /** combat's clearPath for a standard body standing at (x, g, z): any of its four points in clear sight. */
+  private layerHit(physics: PhysicsWorld, at: Vec3, x: number, z: number, g: number) {
+    const to = this.losTo;
+    for (let j = 0; j < 4; j++) {
+      to.x = j === 3 ? clamp(at.x, x - 0.25, x + 0.25) : x;
+      to.z = j === 3 ? clamp(at.z, z - 0.25, z + 0.25) : z;
+      to.y = j === 0 ? g + 0.85 : j === 1 ? g + 1.55 : j === 2 ? g + 0.35 : clamp(at.y, g + 0.15, g + 1.55);
+      if (physics.lineOfSight(this.losFrom, to)) return true;
+    }
+    return false;
+  }
+  private levelPhysics() {
+    const level = this.level as Level | undefined;
+    if (!level?.terrain || !level.solids) return undefined;
+    return (this.ownPhysics ??= new PhysicsWorld(level));
+  }
   /** The Shogun (the run's final master): his cuts, rush, fire and shadow step are black lacquer and gold leaf. */
   private master(id: number) {
     return (this.actor(id)?.boss ?? (id === this.bossActor ? this.boss : undefined)) === 'shogun';
@@ -629,8 +751,8 @@ export class InkVfx implements VfxSystem {
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
-        const bell = this.stroke('wave', e.pos, 0.92);
-        this.ground(bell, 0.07); bell.radius = 3.45; bell.power = 1; bell.color = dye;
+        const bell = this.stroke('unlock', e.pos, 1.2);
+        this.ground(bell, 0.07); bell.color = dye;
         this.scatter(e.pos, up, 54, 3.4, 0.14, dye, Stamp.Brush, true);
         this.scatter(e.pos, up, 34, 2.7, 0.057, ink, Stamp.Bead, true);
       }),
@@ -640,6 +762,15 @@ export class InkVfx implements VfxSystem {
           this.scatter(e.pos, up, 34, 3.8, 0.15, red, Stamp.Brush, true);
           this.scatter(e.pos, up, 46, 4.2, 0.09, ink, Stamp.Bead, true);
         } else if (e.id === 'phase') this.stepper = e.ownerId;
+        else if (e.id === 'fire') {
+          // The release: a short flick of ink and his red off the casting hand as the bolt leaves it.
+          // Fire's abilityUsed comes at the release from his chest; Characters holds the casting palm on the firing
+          // line at chest + 0.40 × dir, so the flick starts from that palm.
+          this.p.copy(e.pos).addScaledVector(e.dir as T.Vector3, 0.4);
+          const cast = this.stroke('cast', this.p, 0.22, e.ownerId); cast.dir.copy(e.dir).normalize();
+          this.scatter(this.p, e.dir, 12, 2.6, 0.08, red, Stamp.Brush, true);
+          this.scatter(this.p, e.dir, 8, 1.6, 0.05, ink, Stamp.Bead, true);
+        }
       }),
       bus.on('playerSpawn', e => {
         this.cancel('spawn', -1);
@@ -772,9 +903,13 @@ export class InkVfx implements VfxSystem {
         if (fire !== undefined) {
           this.fireBolts.delete(e.projectileId);
           // Player Fire has a 3.5 m push radius, never a persistent floor hazard.
-          if (fire === 'player') this.stroke('burst', e.pos, 0.42).radius = 3.5;
-          this.scatter(e.pos, e.normal, 23, 3.7, 0.12, ember, Stamp.Brush, true);
-          this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true);
+          if (fire === 'player') {
+            const burst = this.stroke('burst', e.pos, 0.42); burst.radius = 3.5;
+            burst.slot = this.burstSlot; this.burstSlot = (this.burstSlot + 1) % this.burstCovers.length;
+            this.burstReach(this.burstCovers[burst.slot], e.pos);
+          }
+          this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : ember, Stamp.Brush, true, true);
+          this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true, true);
           return;
         }
         if (this.endTrail(e.projectileId)) {
@@ -1167,7 +1302,14 @@ export class InkVfx implements VfxSystem {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': this.encounters!.burst(s.pos, s.radius, t); break;
+      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot]); break;
+      case 'rageEnd': {
+        const who = this.actor(s.id);
+        if (who) this.encounters!.berserkEnd(who.pos, who.height, t);
+        break;
+      }
+      case 'unlock': this.encounters!.unlock(s.pos, s.normal, s.dir, t, s.color); break;
+      case 'cast': this.encounters!.castFlick(s.pos, s.dir, t); break;
       case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, s.dir, t, s.type === 'stepIn'); break;
       case 'dive': this.dive(s, t); break;
       case 'impact': {
@@ -1499,7 +1641,7 @@ export class InkVfx implements VfxSystem {
       const ronin = (a.boss ?? this.boss) === 'hollowRonin', master = (a.boss ?? this.boss) === 'shogun';
       // The time left, when the mechanics publish it: the countdown drains from that, over the longest stretch the
       // window has been seen to have (a recovery can extend it). Unknown for the Ronin: a steady ring, never a guess.
-      const left = (a as CharacterView & { exposedLeft?: number }).exposedLeft;
+      const left = a.exposedLeft;
       if (left !== undefined && Number.isFinite(left)) {
         if (opening || left > this.exposedSpan) this.exposedSpan = Math.max(left, 1e-3);
         this.exposureProgress = 1 - unit(left / this.exposedSpan);
@@ -1538,6 +1680,7 @@ export class InkVfx implements VfxSystem {
     }
   }
   update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]) {
+    this.burstBudget = burstChecksPerFrame;
     // The results screen keeps passing the last frozen snapshots: nothing in flight is drawn again.
     if (this.ended) projectiles = undefined;
     this.views = views; this.projectiles = projectiles;
@@ -1576,6 +1719,9 @@ export class InkVfx implements VfxSystem {
     }
     const player = this.player;
     if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height);
+    // Berserk's end reads: the aura bursts once and is gone (not on death: the death beat owns that moment).
+    if (this.raging && player && !player.berserk && player.hp > 0) this.stroke('rageEnd', player.pos, 0.35, player.id);
+    this.raging = !!player?.berserk;
     if (player?.phased) this.encounters!.veil(player.pos, player.height);
     else if (player && player.id === this.veiled) {
       // Trust the live transition: attacks, expiry and interruptions all break the veil.
@@ -1595,14 +1741,16 @@ export class InkVfx implements VfxSystem {
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
         else if (fire === 'master') this.encounters!.masterBolt(shot.pos, shot.vel);
+        else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
