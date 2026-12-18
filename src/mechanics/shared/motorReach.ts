@@ -188,10 +188,39 @@ export const MOTOR_REACH = {
     ],
     runUpToFullSprint: 2.94,
   },
+  // LIP REACH (movement `lipReach`, rn/movement 63b97ee; MEASURE-only there): the highest solid top the player lands
+  // STANDING on, in metres ABOVE HIS LAUNCH SURFACE, by the horizontal distance from the launch edge to the face —
+  // full kit incl. coyote take-off, late double jump, late dash, Space kicks on contact and the ledge grab; a plain
+  // face, no vine or climbable. Within ≈ 15 m it is the vertical budget (launch + 6.7 m: the long jump adds airtime,
+  // not height); beyond, the air reach limits it; at 25 m he arrives BELOW his launch height. A player who reaches the
+  // FOOT of a face tops foot + 6.7 m at most (distance 0). Measured from launches 4 m below to 6 m above the foot.
+  lip: {
+    dist: [0, 2, 5, 10, 15, 20, 25],
+    rise: [6.39, 6.7, 6.7, 5.89, 5.81, 3.93, -0.65],
+  },
 } as const;
 
 /** The largest measured air reach at any run-up and rise in the table (m): the radius a containment rule must search. */
 export const AIR_REACH_MAX = 27.78;
+
+/** Margin a hard line's top keeps over the measured lip reach (m): 6.7 + 0.8 = the 7.5 m vertical budget. */
+export const LINE_TOP_MARGIN = 0.8;
+
+/**
+ * The highest solid top (m above the LAUNCH surface) a player can land on at horizontal distance `dist` from his
+ * launch edge: an UPPER bound for containment (the value at the grid point at or below `dist`, never less than any
+ * farther point's). −Infinity beyond the air reach. A hard line's top must exceed launch + lipReach(dist) +
+ * LINE_TOP_MARGIN for every standable surface on its low side.
+ */
+export function lipReach(dist: number): number {
+  const L = MOTOR_REACH.lip;
+  if (dist > AIR_REACH_MAX + 2) return -Infinity;
+  let i = 0;
+  for (let k = 0; k < L.dist.length; k++) if (L.dist[k] <= Math.max(0, dist) + 1e-9) i = k;
+  let top = -Infinity;
+  for (let k = i; k < L.rise.length; k++) top = Math.max(top, L.rise[k]);
+  return top;
+}
 
 /**
  * A safe lookup between grid points (reach grows with run-up and shrinks with rise): mode 'max' (an upper bound, for

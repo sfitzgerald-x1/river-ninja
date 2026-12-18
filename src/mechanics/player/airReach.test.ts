@@ -1,7 +1,7 @@
 // AIR_REACH_MEASURED cannot drift from the motor silently: six representative cells are re-verified always (their best
 // tries, ± 5 %); the whole grid with the comfortable values behind MEASURE=1 (one worker: ≈ 1 min).
 import { describe, expect, it } from 'vitest';
-import { measureAir, verifiedMax, type AirScript, type Onto } from './airReach';
+import { LIP_DIST, LIP_LAUNCH, measureAir, measureLips, verifiedMax, type AirScript, type Onto } from './airReach';
 import { AIR_REACH_MEASURED as T, airReach } from './airReachTable';
 
 const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
@@ -43,5 +43,10 @@ describe('AIR_REACH_MEASURED matches the motor', () => {
         }
     near(got.runUpToFullSprint, T.air.runUpToFullSprint, 'run-up to full sprint');
     console.info(`AIR_REACH measured:\n${JSON.stringify({ ...got, solid: { max: got.solid.max, comfortable: got.solid.comfortable }, terrain: { max: got.terrain.max, comfortable: got.terrain.comfortable } })}`);
+  }, 3_600_000);
+  it.skipIf(!MEASURE)('MEASURE: the highest lip landed on by distance and launch height (the hard lines)', () => {
+    const t = measureLips();
+    const rows = LIP_LAUNCH.map((L, i) => `  launch ${L >= 0 ? '+' : ''}${L} m: ${t[i].map((c, j) => `${LIP_DIST[j]} m → ${c.H}`).join(' · ')}`);
+    console.info(`LIPS (highest top above the foot landed on, by launch height and distance):\n${rows.join('\n')}\n${JSON.stringify(t)}`);
   }, 3_600_000);
 });
