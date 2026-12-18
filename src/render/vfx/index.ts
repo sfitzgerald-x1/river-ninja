@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
@@ -199,6 +199,9 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
+  /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
+  setWeatherCover(cover: readonly Box3[]) { this.weatherCover = cover; this.snow?.roof?.setCover(cover); }
+  private weatherCover: readonly Box3[] = [];
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
     this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
@@ -227,7 +230,7 @@ export class InkVfx implements VfxSystem {
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
-    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene;
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');

@@ -140,11 +140,27 @@ export class RoofMask {
     this.data.fill(-1e9); this.texture.needsUpdate = true;
   }
   /** Rebuild if the camera has moved on or the mask is stale; `false` when nothing changed. */
+  /** The world renderer's drawn overhead cover (roofs and eaves reaching past their collision slabs): static boxes,
+   *  covered like solids, their `min.y` the underside. */
+  private cover: readonly Box3[] = [];
+  setCover(cover: readonly Box3[]) { this.cover = cover; this.at = -Infinity; }
   update(world: SolidQuery | undefined, x: number, y: number, z: number, time: number) {
     const fresh = Math.abs(x - this.cx) < 2 && Math.abs(z - this.cz) < 2 && Math.abs(y - this.cy) < 2 && time - this.at < 1.5 && time >= this.at;
     if (fresh) return false;
     this.build(world, x, y, z); this.at = time;
     return true;
+  }
+  /** Mark every column whose centre lies over `b`'s footprint as covered from `b.min.y` down. */
+  private over(b: Box3, y: number) {
+    const { N, CELL, REACH } = RoofMask, ox = this.grid.x, oz = this.grid.y;
+    const bottom = b.min.y;
+    if (bottom > y + REACH || b.max.y < y - 8) return;
+    const i0 = Math.max(0, Math.ceil((b.min.x - ox) / CELL - 0.5)), i1 = Math.min(N - 1, Math.floor((b.max.x - ox) / CELL - 0.5));
+    const j0 = Math.max(0, Math.ceil((b.min.z - oz) / CELL - 0.5)), j1 = Math.min(N - 1, Math.floor((b.max.z - oz) / CELL - 0.5));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const k = j * N + i;
+      if (bottom > this.data[k]) this.data[k] = bottom;
+    }
   }
   build(world: SolidQuery | undefined, x: number, y: number, z: number) {
     const { N, CELL, REACH } = RoofMask, half = N * CELL / 2;
@@ -156,18 +172,11 @@ export class RoofMask {
       const b = this.probe;
       b.min.x = ox; b.min.z = oz; b.max.x = ox + N * CELL; b.max.z = oz + N * CELL;
       b.min.y = y - 8; b.max.y = y + REACH;
-      for (const s of world.querySolids(b)) {
-        const bottom = s.box.min.y;
-        if (bottom > y + REACH) continue;
-        // Every column whose centre lies over the solid's footprint.
-        const i0 = Math.max(0, Math.ceil((s.box.min.x - ox) / CELL - 0.5)), i1 = Math.min(N - 1, Math.floor((s.box.max.x - ox) / CELL - 0.5));
-        const j0 = Math.max(0, Math.ceil((s.box.min.z - oz) / CELL - 0.5)), j1 = Math.min(N - 1, Math.floor((s.box.max.z - oz) / CELL - 0.5));
-        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-          const k = j * N + i;
-          if (bottom > this.data[k]) this.data[k] = bottom;
-        }
-      }
+      for (const s of world.querySolids(b)) this.over(s.box, y);
     }
+    // The drawn roofs: a column is covered if either a solid or a drawn roof lies over it.
+    const x0 = ox, x1 = ox + N * CELL, z0 = oz, z1 = oz + N * CELL;
+    for (const c of this.cover) if (c.max.x >= x0 && c.min.x <= x1 && c.max.z >= z0 && c.min.z <= z1) this.over(c, y);
     this.texture.needsUpdate = true;
   }
   /** The shader's own test, on the CPU: 0 in the open, 1 under a roof, blended across an eave. */

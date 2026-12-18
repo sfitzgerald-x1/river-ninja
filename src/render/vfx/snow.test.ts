@@ -106,3 +106,27 @@ describe('snow under a roof', () => {
     snow.dispose(); bare.dispose();
   });
 });
+
+describe('snow under the drawn roofs (World Art’s weather cover)', () => {
+  it('real A4 hall: the south eave past the collision slab is covered, the open court is not', async () => {
+    const { buildAscent } = await import('../../world/ascent/build');
+    const { PhysicsWorld } = await import('../../core/physics');
+    const physics = new PhysicsWorld(buildAscent(1));
+    // The hall's collision roof is x −19..19, z 245..271, underside 80.6; the drawn roof reaches 2.3 m further
+    // (architecture.ts hall eave): the box World Art publishes through WorldRenderer.weatherCover.
+    const eave: Box3 = { min: { x: -21.3, y: 80.6, z: 242.7 }, max: { x: 21.3, y: 86, z: 273.3 } };
+    const snow = new Snow(scene), mask = snow.roof!;
+    camera.position.set(0, 76, 240); camera.updateMatrixWorld();
+    snow.update(1, 0, camera, scene.fog, physics);
+    // Sol's repro: just outside the south doors, under the eave. The collision roof alone leaves it open.
+    expect(mask.covered(0, 74.5, 243.5)).toBe(0);
+    mask.setCover([eave]); snow.update(1, 1 / 60, camera, scene.fog, physics);
+    expect(mask.covered(0, 74.5, 243.5)).toBe(1);
+    for (const x of [-10, -4, 4, 10]) expect(mask.covered(x, 76, 243.2), `eave x ${x}`).toBe(1); // (the mask spans 24 m round the camera)
+    // Inside the hall still covered; the open court in front, and the air above the roof, are not.
+    expect(mask.covered(0, 75, 250)).toBe(1);
+    for (const z of [238, 240, 241.9]) expect(mask.covered(0, 74.5, z), `court z ${z}`).toBe(0);
+    expect(mask.covered(0, 87, 250)).toBe(0);
+    snow.dispose();
+  }, 60000);
+});
