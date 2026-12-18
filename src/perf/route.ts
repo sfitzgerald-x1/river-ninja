@@ -136,3 +136,26 @@ export function stepAlong(s: number, ds: number, length: number, entry?: number)
   if (entry !== undefined && next >= entry) return { s: Math.min(entry, length), arriving: true };
   return { s: next, arriving: false };
 }
+
+/**
+ * The until-section arrival, in two halves: the SIM step that clamps onto the entry calls `arrive()` (and the driver
+ * then holds the player there with zero velocity), and each RENDERED frame passes the interpolated feet to `observe()`;
+ * the run counts as reached on the first frame whose drawn player stands at the entry (within `tol` m, x/z) — never on
+ * a frame that still shows the approach.
+ */
+export class EntryArrival {
+  pending = false;
+  reached = false;
+  constructor(
+    readonly at: { x: number; z: number },
+    readonly tol = 0.05,
+  ) {}
+  arrive(): void {
+    this.pending = true;
+  }
+  /** A rendered frame: true once the drawn feet are at the entry (sticky). */
+  observe(feet: { x: number; z: number }): boolean {
+    if (this.pending && !this.reached && Math.hypot(feet.x - this.at.x, feet.z - this.at.z) <= this.tol) this.reached = true;
+    return this.reached;
+  }
+}

@@ -11,7 +11,7 @@ import { instrument, type Driver } from '../../perf/instrument';
 import { PerfOverlay } from '../../perf/overlay';
 import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
-import { Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
+import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
@@ -122,6 +122,8 @@ function gpuName(): string {
 }
 
 void (async () => {
+  // bad timing inputs fail the page before any game setup (no level build, no spawn)
+  if (paramErrors.length) throw new Error(`perf: bad run inputs: ${paramErrors.join('; ')}`);
   const nav = performance.timeOrigin;
   void nav;
   const route = await routeFor(levelName);
@@ -159,7 +161,6 @@ void (async () => {
   perf.load.interactiveMs = cap.spawnAt;
   probe.note('spawn (interactive)');
   if (!scripted) return;
-  if (paramErrors.length) throw new Error(`perf: bad run inputs: ${paramErrors.join('; ')}`);
 
   // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
@@ -206,9 +207,18 @@ void (async () => {
   const allocStart = probe.allocMB;
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
+  const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
   driver.beforeStep = (sm, dt) => {
     if (run.finished) return;
     simT += dt;
+    if (arrival?.pending) {
+      // arrived: hold the player ON the entry, still, until a rendered frame shows it (beforeFollow below)
+      const e = rail.sample(s);
+      player.pos.x = e.x;
+      player.pos.z = e.z;
+      player.vel.x = player.vel.y = player.vel.z = 0;
+      return;
+    }
     if (hold > 0) {
       // stand at the spawn and look around; the encounter comes to the player
       player.pos.x = startPos.x;
@@ -231,7 +241,7 @@ void (async () => {
     }
     const p = rail.sample(s);
     y = sm.physics.groundHeight(p.x, p.z, y + 2.5).y;
-    const moving = s < rail.length;
+    const moving = s < rail.length && !arriving; // (arriving: stand still on the entry, no forward velocity)
     player.pos.x = p.x;
     player.pos.y = y;
     player.pos.z = p.z;
@@ -242,16 +252,20 @@ void (async () => {
     const body = (player as unknown as { body?: { yaw?: number } }).body;
     if (body && typeof body.yaw === 'number') body.yaw = p.yaw;
     if (arriving) {
-      // the player now stands at the section's entry (pose applied above)
-      target!.reached = true;
-      target!.frame = probe.frame;
-      probe.note(`reached the entry of ${target!.section} (${target!.entryAt.toFixed(0)} m)`);
-      run.finished = true;
+      // the player stands on the section's entry with zero velocity (pose applied above); reached is decided on the
+      // first RENDERED frame that draws the player there (the renderer interpolates from the pre-step position)
+      arrival!.arrive();
       return;
     }
     if (s >= rail.length && held >= tail) run.finished = true; // tail=0: stop on arrival, not at the start
   };
-  driver.beforeFollow = (cam) => {
+  driver.beforeFollow = (cam, feet) => {
+    if (arrival?.pending && !run.finished && arrival.observe(feet)) {
+      target!.reached = true;
+      target!.frame = probe.frame;
+      probe.note(`reached the entry of ${target!.section} (${target!.entryAt.toFixed(0)} m): drawn there`);
+      run.finished = true;
+    }
     if (hold > 0) {
       // full turns round the spawn at the arena: every side of the fight comes into view
       cam.yaw = (player as { yaw: number }).yaw + simT * 0.6;

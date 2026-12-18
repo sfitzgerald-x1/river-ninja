@@ -151,8 +151,8 @@ describe('measurement window through the driver hooks', () => {
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
   });
 
-  it('a NaN or non-positive deadline is refused before the window opens, counter restored', async () => {
-    for (const d of [NaN, 0, -1]) {
+  it('a NaN, infinite or non-positive deadline is refused before the window opens, counter restored', async () => {
+    for (const d of [NaN, 0, -1, Infinity, 1e308 * 1000]) {
       const run = guardRun(cap, () => undefined);
       await expect(measureWindow(run, cap.countRekeys(), tick, d)).rejects.toThrow(RangeError);
       expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);

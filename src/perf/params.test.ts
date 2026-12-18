@@ -25,4 +25,13 @@ describe('perf run timing inputs', () => {
     expect(runDeadline(read('deadline=7').params, 1e9)).toBe(7);
     expect(runDeadline(p, 1e12)).toBe(1800);
   });
+  it('a huge but finite explicit or hold deadline is capped in seconds before any conversion (no Infinity ms)', () => {
+    for (const q of ['run=1&speed=0&deadline=1e308', 'run=1&hold=1e308', 'run=1&deadline=99999']) {
+      const r = read(q);
+      expect(r.errors, q).toEqual([]);
+      const d = runDeadline(r.params, 400);
+      expect(d, q).toBe(1800);
+      expect(Number.isFinite(d * 1000), q).toBe(true);
+    }
+  });
 });

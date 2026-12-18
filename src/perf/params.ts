@@ -42,9 +42,14 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
   return { params, errors };
 }
 
-/** The deadline (s) for a run: the explicit one, else the expected run time + 60 s (capped at 30 min). Always finite. */
+/** The longest a scripted run's window may stay open (s). */
+export const MAX_DEADLINE_S = 1800;
+
+/**
+ * The deadline (s) for a run: the explicit one, else the hold + 60 s, else the expected run time + 60 s — every one
+ * capped at MAX_DEADLINE_S here, in seconds, BEFORE any conversion (a finite 1e308 s would overflow to Infinity ms).
+ */
 export function runDeadline(p: RunParams, metresToGo: number): number {
-  if (p.deadline !== null) return p.deadline;
-  if (p.hold > 0) return p.hold + 60;
-  return Math.min(1800, Math.max(0, metresToGo) / Math.max(0.5, p.speed) + p.tail + 60);
+  const s = p.deadline !== null ? p.deadline : p.hold > 0 ? p.hold + 60 : Math.max(0, metresToGo) / Math.max(0.5, p.speed) + p.tail + 60;
+  return Math.min(MAX_DEADLINE_S, s);
 }

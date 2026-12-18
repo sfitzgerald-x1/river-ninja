@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong } from './route';
+import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong } from './route';
 import { percentile, summarize } from './stats';
 
 describe('frame stats', () => {
@@ -93,5 +93,36 @@ describe('scripted step to an until-section entry', () => {
     const rail = new Rail([{ x: 0, z: 0, note: 'A' }, { x: 0, z: 10, note: 'A' }, { x: 0, z: 20, note: 'B' }]);
     expect(resolveSection(railSections(rail), 'B', 10)).toHaveProperty('error');
     expect(resolveSection(railSections(rail), 'B', 9)).toHaveProperty('section');
+  });
+});
+
+describe('until arrival is decided on a rendered frame', () => {
+  // the game draws prev + (cur − prev) × alpha (src/game/main.ts render); the driver clamps the step onto the entry
+  const rail = new Rail([{ x: 0, z: 0 }, { x: 0, z: 100 }]);
+  const lerp = (a: { x: number; z: number }, b: { x: number; z: number }, t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+  it('a large crossing step: the frame still drawing the approach does not count; the next frame, at the entry, does', () => {
+    const entry = 25;
+    const arrival = new EntryArrival(rail.point(entry));
+    let prev = rail.point(5);
+    // one sim step of 60 m: clamped onto the entry, the player stands there with zero velocity
+    const st = stepAlong(5, 60, rail.length, entry);
+    expect(st).toEqual({ s: 25, arriving: true });
+    arrival.arrive();
+    let cur = rail.point(st.s);
+    for (const alpha of [0, 0.3, 0.99]) expect(arrival.observe(lerp(prev, cur, alpha)), `alpha ${alpha}`).toBe(false); // still the approach
+    // the next sim step holds the player on the entry (velocity 0): prev = cur = the entry
+    prev = cur;
+    cur = rail.point(entry);
+    expect(arrival.observe(lerp(prev, cur, 0.4))).toBe(true);
+    expect(arrival.observe({ x: 0, z: 0 })).toBe(true); // sticky
+  });
+  it('a player still moving on past the entry is never "at" it (why the arrival step zeroes velocity)', () => {
+    const arrival = new EntryArrival(rail.point(25));
+    arrival.arrive();
+    expect(arrival.observe(lerp(rail.point(25), rail.point(25.15), 0.5))).toBe(false);
+  });
+  it('nothing counts before the sim arrives', () => {
+    const arrival = new EntryArrival(rail.point(25));
+    expect(arrival.observe(rail.point(25))).toBe(false);
   });
 });

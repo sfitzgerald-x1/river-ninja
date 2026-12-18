@@ -46,10 +46,10 @@ export function guardRun(cap: Pick<Captured, 'onDriverError'>, onError: (e: unkn
  * Resolves with cleanup()'s result once `state.finished`; rejects with `state.failed` when a driver hook failed, or
  * with a deadline error after `deadlineMs` (a run that can never finish, e.g. speed 0) — cleanup runs first either way.
  */
-export async function measureWindow<T>(state: RunState, cleanup: () => T, next: (cb: () => void) => void, deadlineMs = Infinity, now: () => number = () => performance.now()): Promise<T> {
-  // a NaN or non-positive deadline would never fire (or fire at once): refuse it before the window opens
+export async function measureWindow<T>(state: RunState, cleanup: () => T, next: (cb: () => void) => void, deadlineMs = 30 * 60_000, now: () => number = () => performance.now()): Promise<T> {
+  // a NaN, infinite or non-positive deadline would never fire (or fire at once): refuse it before the window opens
   // (cleanup still runs: the caller installed what it removes when it built the argument)
-  if (Number.isNaN(deadlineMs) || !(deadlineMs > 0)) {
+  if (!Number.isFinite(deadlineMs) || !(deadlineMs > 0)) {
     cleanup();
     throw new RangeError(`measureWindow: deadline must be > 0 ms (got ${deadlineMs})`);
   }
