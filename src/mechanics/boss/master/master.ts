@@ -397,6 +397,9 @@ export class ShogunMaster implements BossActor {
     return this.health.max;
   }
   awareness() {
+    // (the blind master) a lost player is not a gone one: he SEARCHES the whole time (still engaged — regeneration stays
+    // paused, the shared anyEngaged rule)
+    if (this.engaged && this.lost) return 'searching' as const;
     return this.engaged || this.state === 'waiting' ? ('alert' as const) : ('unaware' as const);
   }
   canBeAssassinatedBy(_attacker: Actor): boolean {

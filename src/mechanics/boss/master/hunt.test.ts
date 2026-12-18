@@ -190,6 +190,8 @@ describe('the blind master: Phase invisibility is pressure, not a free rest', ()
       const out: string[] = [];
       for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
         w.step(distXZ(w.player.pos, far) > 0.3 ? walkTo(w, far) : still(w));
+        expect(w.master.awareness()).toBe('searching'); // the whole time he has lost him (never 'unaware')
+        expect(w.master.bossInfo().engaged).toBe(true);
         const m = w.master as unknown as { huntAims: V[] | null; huntWalk: { to: V } | null };
         out.push(`${w.master.debug().state} ${w.master.pos.x.toFixed(3)} ${w.master.pos.z.toFixed(3)} ${JSON.stringify(m.huntAims)} ${JSON.stringify(m.huntWalk?.to ?? null)}`);
       }
