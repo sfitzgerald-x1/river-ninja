@@ -890,3 +890,113 @@ describe('E-SLEEP.3 (review) 2a: with activation ON, a distant rejected duplicat
     }
   });
 });
+
+describe('E-SLEEP.4 (review): the last member replaced, a pending duplicate and the ambush, the group read from the CURRENT actor list', () => {
+  const quiet = <T>(fn: () => T): T => {
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const prev = env.NODE_ENV;
+    env.NODE_ENV = 'production';
+    const err = console.error;
+    console.error = () => undefined;
+    try {
+      return fn();
+    } finally {
+      env.NODE_ENV = prev;
+      console.error = err;
+    }
+  };
+  const sp4 = (x: number, z: number, id = 1961, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), 0, { groupId: 96, ...extra });
+  it('1: a SOLO blade raw-replaced by a same-id blade hit before its first update: the replacement and a later reinforcement share the REGISTERED squad', () => {
+    const w = setup([sp4(0, 4)], at(0, 0, -70), wideFlat());
+    w.run(0.1);
+    const old = w.ninjas[0];
+    const n = createNinja(sp4(0, 4), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+    w.sim.actors.splice(w.sim.actors.indexOf(old), 1, n);
+    expect(deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 0 })).applied).toBe(true);
+    w.step(emptyInput());
+    const m = createNinja(sp4(4, 6, 1962), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+    w.sim.add(m);
+    w.step(emptyInput());
+    const registered = squadFor(w.sim.physics, 96);
+    expect(n['squad']).toBe(registered);
+    expect(m['squad']).toBe(registered);
+    expect(n.awareness()).toBe('alert');
+    expect(m.canSleep()).toBe(false); // (it shares its alerted mate's squad)
+  });
+  it('2: a PENDING same-id lurker crossing the trigger before its first update is in no ambush roster: no rise, no event of its own, the cue where the real lurkers are', () => {
+    quiet(() => {
+      const ambush = { at: at(0, 0, 0), radius: 6 };
+      const w = setup([sp4(0, 45, 1971), sp4(3, 4, 1972, { ambush })], at(0, 0, -40), wideFlat());
+      w.run(0.1);
+      const d = createNinja(sp4(-30, 4, 1971, { ambush }), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+      w.sim.add(d);
+      const before = w.log.length;
+      w.player.pos = at(0, 0, 0);
+      w.step(emptyInput());
+      const after = w.log.slice(before);
+      expect(d.alive()).toBe(false);
+      expect(d.ambushPhase()).toBe('hidden');
+      const cue = after.filter((e) => e.type === 'ambush');
+      expect(cue.length).toBe(1);
+      expect((cue[0].p as { pos: Vec3 }).pos).toEqual(at(3, 0, 4)); // the centroid of the REAL lurker only
+      expect(after.filter((e) => e.type === 'awareness' && (e.p as { enemyId: number }).enemyId === 1971).length).toBe(0);
+    });
+  });
+  it('3: a runtime boss swapped in by REPLACING THE ACTOR ARRAY keeps a dormant blade awake (the step\'s context read afresh); in-place too', () => {
+    for (const style of ['new array', 'in place'] as const) {
+      const w = setupActivated([sp4(0, 0, 1981, { groupId: 98 })], at(0, 0, 150), wideFlat());
+      const placeholder = { id: 1982, alive: () => false, update: () => undefined, faction: 'enemy', pos: at(0, 0, 0) } as unknown as Actor;
+      w.sim.add(placeholder);
+      w.run(1);
+      const n = w.ninjas[0];
+      expect(n.canSleep()).toBe(true);
+      const boss = createShogun({ id: 1983, kind: 'shogun', pos: at(5, 0, 0), yaw: 0, groupId: 98 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken }) as unknown as Actor;
+      if (style === 'new array') w.sim.actors = w.sim.actors.map((a) => (a === placeholder ? boss : a));
+      else w.sim.actors.splice(w.sim.actors.indexOf(placeholder), 1, boss);
+      // (core's activation loop as it will call it: with the step's context)
+      const ctx = w.sim.context(emptyInput(), FIXED_DT);
+      expect(n.canSleep(ctx), style).toBe(false);
+    }
+  });
+  it('3: with the step\'s context passed, ONE group scan per step for a squad of 4 blades + 4 archers in 60 actors (4 without it)', () => {
+    const w = setupActivated(Array.from({ length: 4 }, (_, i) => sp4(i * 3, 0, 1990 + i, { groupId: 99 })), at(0, 0, 100), wideFlat());
+    for (let i = 0; i < 4; i++) w.sim.add(createArcher({ id: 1995 + i, kind: 'ninja', class: 'archer', pos: at(i * 3, 0, 6), yaw: 0, groupId: 99 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken }));
+    for (let i = 0; i < 51; i++) w.sim.add({ id: 2100 + i, alive: () => false, update: () => undefined, faction: 'enemy', groupId: 99, pos: at(0, 0, 0) } as unknown as Actor);
+    w.run(0.25);
+    expect(w.sim.actors.length).toBe(60);
+    const sq = squadFor(w.sim.physics, 99);
+    // (counted over the evaluations of each step as core makes them — every blade asked once — not the Sim's own
+    // calls, which do not pass a context on this tree yet)
+    const scans = (withCtx: boolean) => {
+      let reads = 0;
+      for (let i = 0; i < 60; i++) {
+        w.step(emptyInput());
+        const ctx = w.sim.context(emptyInput(), FIXED_DT);
+        const r0 = sq.othersReads;
+        for (const n of w.ninjas) n.canSleep(withCtx ? ctx : undefined);
+        reads += sq.othersReads - r0;
+      }
+      return reads / 60;
+    };
+    const without = scans(false);
+    const withCtx = scans(true);
+    if (LOG) console.log(`[sleep 4] group scans per step: ${without} without the context, ${withCtx} with it`);
+    expect(withCtx).toBeLessThanOrEqual(1);
+    expect(without).toBeGreaterThanOrEqual(4);
+  });
+  it('orphaned shuriken: one thrown by a blade that DIED before the player is cut at the squad\'s stand-down', () => {
+    const w = setup([sp4(0, 10, 2001, { groupId: 97 }), sp4(4, 10, 2002, { groupId: 97 })], at(0, 0, -20), wideFlat());
+    w.run(0.1);
+    const [thrower] = w.ninjas;
+    let cut = 0;
+    const fake = { alive: () => cut === 0, cut: () => cut++, isStuck: () => false };
+    (thrower['thrown'] as unknown[]).push(fake);
+    deliverHit(w.ctx(), thrower, makeHit(w.player, thrower, { kind: 'assassination', damage: 999, knockback: 0 }));
+    expect(thrower.alive()).toBe(false);
+    w.step(emptyInput());
+    expect(cut).toBe(0);
+    w.sim.events.emit('playerDied', { pos: { ...w.player.pos } });
+    w.step(emptyInput());
+    expect(cut).toBe(1);
+  });
+});

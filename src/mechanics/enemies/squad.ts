@@ -81,10 +81,20 @@ export class Squad {
    * mixed-squad read is cached per step); the squad also hears `awareness` events, so a non-blade member's change is
    * seen even while every blade sleeps.
    */
-  observe(ctx: { actors: readonly unknown[] }): void {
-    this.actorsRef = ctx.actors;
+  /**
+   * The CONTEXT of the latest step seen (E-SLEEP.4): its `actors` is read afresh at every evaluation — never a kept
+   * array, so a sim whose actor array is REPLACED (the game's resume) is read as it is now whenever a member passes the
+   * step's context (canSleep(ctx) / update).
+   */
+  observe(ctx: { readonly actors: readonly unknown[] }): void {
+    this.ctxRef = ctx;
   }
-  private actorsRef: readonly unknown[] | null = null;
+  private ctxRef: { readonly actors: readonly unknown[] } | null = null;
+  private get actorsRef(): readonly unknown[] | null {
+    return this.ctxRef ? this.ctxRef.actors : null;
+  }
+  /** Projectiles still in flight from members that DIED (their own listeners are gone): cut at the next stand-down. */
+  readonly orphans: { alive(): boolean; cut?: () => void; isStuck?: () => boolean }[] = [];
   /** The step the mixed-squad read is cached for (NaN: none). */
   private readAt = NaN;
   private othersRest = true;
@@ -130,6 +140,8 @@ export class Squad {
    * survivors can lie in wait again). Tokens are released by each member as it stands down.
    */
   standDown(): void {
+    for (const p of this.orphans) if (p.alive() && !p.isStuck?.()) p.cut?.();
+    this.orphans.length = 0;
     this.center = null;
     this.centerTime = -Infinity;
     this.centerRank = -1;

@@ -10,6 +10,9 @@ import { FEEL, KNOCKDOWN, NINJA } from '../shared/tuning';
 import { AT, makeArena } from '../combat/testing';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
+import { createShogun } from '../boss';
+import { stubShuriken } from '../shared/testing/stubs';
+import type { EnemySpawn } from '../../core/contract';
 import { createNinja, NinjaActor } from './index';
 import { FINISH } from './ninja';
 import { squadFor } from './squad';
@@ -23,7 +26,7 @@ const FINISHER = 'finisher' as HitKind;
 const view = (n: NinjaActor) => n.view() as ReturnType<NinjaActor['view']> & { finishable?: boolean; wounded?: boolean };
 
 /** Track a blade's finishable window: its length, how much of it the blade stayed within `reach` m of the player. */
-function window(step: () => void, n: NinjaActor, player: { pos: { x: number; y: number; z: number } }, maxSteps = 300, reach = 2.2) {
+function window(step: () => void, n: NinjaActor, player: { pos: { x: number; y: number; z: number } }, maxSteps = 300, reach = 2.2, atClose?: () => void) {
   let open = 0;
   let inReach = 0;
   let started = false;
@@ -52,11 +55,33 @@ function window(step: () => void, n: NinjaActor, player: { pos: { x: number; y: 
       endedTick = i;
       // false on the very tick the state ended
       expect(['stagger', 'down', 'getUp', 'launched']).not.toContain(n.debug().action);
+      atClose?.();
       break;
     }
   }
-  return { seconds: open * FIXED_DT, inReach: inReach * FIXED_DT, endedTick, lastAction, maxDy, moved, distOpen, distClose };
+  return { ticks: open, seconds: open * FIXED_DT, inReach: inReach * FIXED_DT, endedTick, lastAction, maxDy, moved, distOpen, distClose };
 }
+
+/** E-FINISH.1: a finisher pressed on the tick the window CLOSED is an ordinary light hit with its stated damage. */
+function lateFinisher(ctx: () => Parameters<typeof deliverHit>[0], n: NinjaActor, player: Parameters<typeof makeHit>[0], out: { r?: ReturnType<typeof deliverHit>; hp0?: number; hp1?: number }) {
+  return () => {
+    const back0 = TACTICS.backstep;
+    (TACTICS as { backstep: boolean }).backstep = false; // (no dodge: the stated damage must land)
+    try {
+      out.hp0 = n.hp();
+      out.r = deliverHit(ctx(), n, makeHit(player, n, { kind: FINISHER, damage: 10, knockback: 0 }));
+      out.hp1 = n.hp();
+    } finally {
+      (TACTICS as { backstep: boolean }).backstep = back0;
+    }
+  };
+}
+const expectLight = (o: { r?: ReturnType<typeof deliverHit>; hp0?: number; hp1?: number }, n: NinjaActor) => {
+  expect(o.r, 'a finisher was delivered on the closing tick').toBeDefined();
+  expect(o.r!.killed).toBe(false);
+  expect(n.alive()).toBe(true);
+  expect(o.hp0! - o.hp1!).toBe(10);
+};
 
 describe('E-FINISH: finishable windows with the REAL kit', () => {
   const real = (o: PlayerOptions) => createPlayer(o);
@@ -78,8 +103,10 @@ describe('E-FINISH: finishable windows with the REAL kit', () => {
       while (n.debug().action !== 'stagger' && k++ < 60) w.step(emptyInput());
       expect(n.debug().action).toBe('stagger');
       expect(view(n).finishable).toBe(true);
-      const r = window(() => w.step(emptyInput()), n, w.p);
-      if (LOG) console.log(`[finish] heavy stroke → stagger: finishable ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m ${r.inReach.toFixed(3)} s; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m from where it was hit`);
+      const late: Parameters<typeof expectLight>[0] = {};
+      const r = window(() => w.step(emptyInput()), n, w.p, 300, 2.2, lateFinisher(() => w.sim.context(emptyInput(), FIXED_DT), n, w.p, late));
+      expectLight(late, n);
+      if (LOG) console.log(`[finish] heavy stroke → stagger: finishable ${r.ticks + 1} ticks ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m ${r.inReach.toFixed(3)} s; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m from where it was hit`);
       expect(r.seconds + FIXED_DT).toBeCloseTo(NINJA.staggerTime, 1);
     } finally {
       (TACTICS as { backstep: boolean }).backstep = back0;
@@ -99,8 +126,10 @@ describe('E-FINISH: finishable windows with the REAL kit', () => {
     let k = 0;
     while (n.debug().action !== 'down' && k++ < 30) w.step(scriptedInput(['forward', 'sneak']));
     expect(n.debug().action).toBe('down');
-    const r = window(() => w.step(emptyInput()), n, w.player);
-    if (LOG) console.log(`[finish] slide → knockdown: finishable ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m ${r.inReach.toFixed(3)} s; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m from where it was hit`);
+    const late: Parameters<typeof expectLight>[0] = {};
+    const r = window(() => w.step(emptyInput()), n, w.player, 300, 2.2, lateFinisher(() => w.ctx(), n, w.player, late));
+    expectLight(late, n);
+    if (LOG) console.log(`[finish] slide → knockdown: finishable ${r.ticks + 1} ticks ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m ${r.inReach.toFixed(3)} s; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m from where it was hit`);
     expect(r.seconds + FIXED_DT).toBeCloseTo(KNOCKDOWN.down + KNOCKDOWN.getUp, 1);
     expect(r.seconds).toBeGreaterThanOrEqual(0.8); // (the lead's floor for a knocked-down blade)
     expect(r.inReach).toBeGreaterThanOrEqual(0.8); // reachable from where the sweep was thrown, the whole time
@@ -127,8 +156,10 @@ describe('E-FINISH: finishable windows with the REAL kit', () => {
       k = 0;
       while (n.debug().action !== 'launched' && k++ < 60) step();
       expect(n.debug().action).toBe('launched');
-      const r = window(() => step(), n, w.p);
-      if (LOG) console.log(`[finish] launcher → launched + landing get-up: finishable ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m (horizontally) ${r.inReach.toFixed(3)} s, highest ${r.maxDy.toFixed(2)} m above his feet; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m`);
+      const late: Parameters<typeof expectLight>[0] = {};
+      const r = window(() => step(), n, w.p, 300, 2.2, lateFinisher(() => w.sim.context(emptyInput(), FIXED_DT), n, w.p, late));
+      expectLight(late, n);
+      if (LOG) console.log(`[finish] launcher → launched + landing get-up: finishable ${r.ticks + 1} ticks ${(r.seconds + FIXED_DT).toFixed(3)} s, within 2.2 m (horizontally) ${r.inReach.toFixed(3)} s, highest ${r.maxDy.toFixed(2)} m above his feet; from the player ${r.distOpen.toFixed(2)} → ${r.distClose.toFixed(2)} m; moved ${r.moved.toFixed(2)} m`);
       expect(r.seconds).toBeGreaterThan(0.5);
     } finally {
       (TACTICS as { backstep: boolean }).backstep = back0;
@@ -207,5 +238,118 @@ describe('E-FINISH: the finisher hit and the flags', () => {
     deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
     expect(view(n).finishable).toBe(false);
     expect(view(n).wounded).toBe(false);
+  });
+});
+
+describe('E-FINISH.1 (review): only the LIVING PLAYER finishes, only a finishable (or tier-3 wounded) blade; any other finisher is an ordinary light hit', () => {
+  const T3 = (h: ReturnType<typeof makeHit>) => ({ ...h, finisherTier3: true }) as ReturnType<typeof makeHit>;
+  const matrix = ['standing', 'windup', 'dodge (back-step)', 'hidden lurker', 'rising lurker', 'escort standing', 'non-player attacker (downed)', 'no attacker (downed)'] as const;
+  for (const mode of matrix) {
+    it(`invalid: ${mode} → an ordinary light hit with the stated damage, no kill`, () => {
+      const ambush = mode.includes('lurker') ? { at: at(0, 0, 0), radius: 7 } : undefined;
+      const w = setup([spawn(9911, at(0, 0, 2), PI, { ambush }), spawn(9912, at(5, 0, 4), PI, { ambush })], at(0, 0, -25), flatLevel());
+      w.run(0.06);
+      const [n, m] = w.ninjas;
+      if (mode === 'escort standing') {
+        w.sim.add(createShogun({ id: 9913, kind: 'shogun', pos: at(8, 0, 2), yaw: 0, groupId: n.groupId } as EnemySpawn, w.sim.level, { shuriken: stubShuriken }));
+        w.step(emptyInput());
+      }
+      if (mode === 'rising lurker') {
+        w.player.pos = at(0, 0, -2);
+        w.step(emptyInput());
+        expect(n.ambushPhase()).toBe('rise');
+      }
+      if (mode === 'standing' || mode === 'windup' || mode === 'dodge (back-step)' || mode === 'escort standing') n.notice(w.ctx(), w.player.pos, 'group');
+      if (mode === 'windup') {
+        w.player.pos = at(0, 0, 0);
+        for (let i = 0; i < 240 && n.debug().action !== 'windup'; i++) {
+          w.player.health.invuln = 5;
+          w.step(emptyInput());
+        }
+        expect(n.debug().action).toBe('windup');
+      }
+      if (mode === 'dodge (back-step)') {
+        n['action'] = 'backstep';
+        n['actionT'] = 0;
+      }
+      if (mode.includes('downed')) deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 0, knockback: 0 }));
+      const hp0 = n.hp();
+      const hit = makeHit(mode === 'non-player attacker (downed)' ? m : w.player, n, { kind: FINISHER, damage: 7, knockback: 0 });
+      if (mode === 'no attacker (downed)') delete (hit as Partial<typeof hit>).attackerId;
+      const back0 = TACTICS.backstep;
+      (TACTICS as { backstep: boolean }).backstep = false;
+      let r: ReturnType<typeof deliverHit>;
+      try {
+        r = n.receiveHit(hit, w.ctx());
+      } finally {
+        (TACTICS as { backstep: boolean }).backstep = back0;
+      }
+      if (LOG) console.log(`[finish.1] ${mode}: ${JSON.stringify(r)} hp ${hp0} → ${n.hp()}`);
+      expect(r.killed).toBe(false);
+      expect(n.alive()).toBe(true);
+      // the stated damage, as an ordinary light hit (a lurker's / riser's hit springs it as any hit would)
+      expect(hp0 - n.hp()).toBe(7);
+    });
+  }
+  it('valid: a downed blade struck by the living player dies, with ONE kill credited to the player', () => {
+    const w = setup([spawn(9921, at(0, 0, 2), PI), spawn(9922, at(5, 0, 4), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 0, knockback: 0 }));
+    const hit = makeHit(w.player, n, { kind: FINISHER, damage: 1, knockback: 0 });
+    const r = deliverHit(w.ctx(), n, hit);
+    const again = deliverHit(w.ctx(), n, hit);
+    expect(r.killed).toBe(true);
+    expect(again.killed).toBe(false);
+    expect(w.events('hit', (p) => p.killed === true && p.targetId === n.id).map((e) => e.p.attackerId)).toEqual([w.player.id]);
+  });
+  it('the streak\'s tier-3 marker: kills a WOUNDED standing blade, not a full-health one, not a lurker', () => {
+    const w = setup([spawn(9931, at(0, 0, 2), PI), spawn(9932, at(-3, 0, 2), PI), spawn(9933, at(8, 0, 8), PI, { groupId: 9, ambush: { at: at(8, 0, 6), radius: 3 } })], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const [wounded, full, lurker] = w.ninjas;
+    for (const n of [wounded, full]) n.notice(w.ctx(), w.player.pos, 'group');
+    wounded['health'].hp = Math.floor(wounded['health'].max * FINISH.woundedFrac);
+    lurker['health'].hp = Math.floor(lurker['health'].max * FINISH.woundedFrac);
+    expect(wounded.finishable()).toBe(false);
+    const fin = (n: NinjaActor) => n.receiveHit(T3(makeHit(w.player, n, { kind: FINISHER, damage: 5, knockback: 0 })), w.ctx());
+    expect(fin(wounded).killed).toBe(true);
+    const back0 = TACTICS.backstep;
+    (TACTICS as { backstep: boolean }).backstep = false;
+    try {
+      const hp0 = full.hp();
+      expect(fin(full).killed).toBe(false);
+      expect(hp0 - full.hp()).toBe(5);
+      const hp1 = lurker.hp();
+      expect(fin(lurker).killed).toBe(false);
+      expect(lurker.alive()).toBe(true);
+      expect(hp1 - lurker.hp()).toBe(5);
+    } finally {
+      (TACTICS as { backstep: boolean }).backstep = back0;
+    }
+  });
+  it('a blade finished in the AIR holds the finished pose where it was struck (no fall, no drift) from the hit tick, then drops', () => {
+    const w = setup([spawn(9941, at(0, 0, 2), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 }), launch: 6 } as ReturnType<typeof makeHit>);
+    w.run(0.25);
+    expect(n.debug().action).toBe('launched');
+    const p = { ...n.pos };
+    expect(p.y).toBeGreaterThan(0.2);
+    const r = deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: FINISHER, damage: 1, knockback: 6 }));
+    expect(r.killed).toBe(true);
+    expect(n.view().anim as string).toBe('finished'); // on the hit tick
+    let frames = 0;
+    for (let i = 0; i < 90; i++) {
+      w.step(emptyInput());
+      if ((n.view().anim as string) !== 'finished') break;
+      frames++;
+      expect(n.pos.y).toBe(p.y);
+      expect(Math.hypot(n.pos.x - p.x, n.pos.z - p.z)).toBe(0);
+    }
+    if (LOG) console.log(`[finish.1] airborne hold: ${frames} frames at y ${p.y.toFixed(3)} m`);
+    expect(frames).toBeGreaterThanOrEqual(Math.round(FINISH.finishedTime / FIXED_DT) - 2);
+    w.run(1.5);
+    expect(n.pos.y).toBeLessThan(0.05); // then it drops and lies as any corpse
   });
 });

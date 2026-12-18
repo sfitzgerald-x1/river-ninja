@@ -773,7 +773,12 @@ export class NinjaActor implements EnemyActor {
     if (this.dead) return NO_HIT;
     this.settleSlept(ctx);
     // E-FINISH: a FINISHER is lethal whatever its health — no evade, no knockback, no launch; the blade dies on this
-    // hit (the same death path, events and kill credit) and holds the 'finished' pose facing its executioner first
+    // hit (the same death path, events and kill credit) and holds the 'finished' pose facing its executioner first.
+    // E-FINISH.1 — ONLY from the LIVING PLAYER, and only while this blade is finishable ON THIS TICK by its own
+    // published flag, or with the streak's tier-3 marker on a wounded blade that is not lying in wait, rising or dead.
+    // Any other finisher lands as an ORDINARY light hit with its own stated damage, through the normal path below.
+    // (the contract has no 'light' HitKind: the ordinary light hit is a non-heavy 'swipe')
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
     if ((hit.kind as string) === FINISHER_KIND) {
       const wasLurking = this.lurking;
       const r = this.health.damage(Math.max(hit.damage, this.health.hp));
@@ -783,6 +788,8 @@ export class NinjaActor implements EnemyActor {
       this.squad?.release(this.id); // its tokens and ring slot, on this very tick
       this.finished = true;
       if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.updateAnim(0); // the 'finished' pose from this very tick
       if (wasLurking) this.springGroup(ctx, this);
       return { applied: true, damage: r.damage, killed: true };
     }
@@ -920,6 +927,9 @@ export class NinjaActor implements EnemyActor {
     this.dead = true;
     this.diedAt = time;
     this.stopListening();
+    // its shurikens still in flight are cut at the squad's next stand-down (it no longer hears the player's death)
+    for (const p of this.thrown) if (p.alive()) this.squad?.orphans.push(p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean });
+    this.thrown.length = 0;
     this.assassinated = silent;
     this.shoutIn = null;
     this.deadTime = 0;
@@ -1019,7 +1029,8 @@ export class NinjaActor implements EnemyActor {
 
     if (this.dead) {
       this.deadTime += dt;
-      this.integrate(ctx);
+      // E-FINISH.1: a finished corpse HOLDS its pose where it was struck (airborne too: no drift, no fall), then drops
+      if (!this.finished || this.deadTime >= FINISH.finishedTime) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -1309,6 +1320,7 @@ export class NinjaActor implements EnemyActor {
     if (this.firesNear.size > 0) return false;
     if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
     if (this.lurking && this.found) return false;
+    if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
     return this.squad.atRest(ctx?.time);
   }
   private neverSleeps = false;
@@ -1357,12 +1369,15 @@ export class NinjaActor implements EnemyActor {
       return false;
     }
     this.admission = 'admitted';
-    const sq = squadFor(ctx.physics, this.groupId);
+    let sq = squadFor(ctx.physics, this.groupId);
     const holder = sq.members.get(this.id);
     // the PREDECESSOR holding this id in the squad: a blade removed from the sim without retire() (or superseded by
     // this earlier one) is retired now, while it still owns its claims, listeners and shurikens; a CORPSE stays a body
     // the squad can discover (Squad.join keeps it); another class's stale entry is dropped by join
-    if (holder && holder !== this && holder instanceof NinjaActor && !holder.retired && !holder.dead) holder.retire(ctx);
+    if (holder && holder !== this && holder instanceof NinjaActor && !holder.retired && !holder.dead) {
+      holder.retire(ctx);
+      sq = squadFor(ctx.physics, this.groupId); // (E-SLEEP.4: the last member gone, the registry may hold a NEW squad)
+    }
     this.squad = sq;
     sq.join(this);
     sq.observe(ctx);
@@ -2822,7 +2837,7 @@ export class NinjaActor implements EnemyActor {
     sq.ambushAt = ctx.time;
     // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
     // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
-    const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired);
+    const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired && (a.dead || idOwner(ctx, a.id) === a));
     warnMixedAmbush(ctx, this.groupId);
     const c = { x: 0, y: 0, z: 0 };
     for (const m of roster) {
@@ -3731,6 +3746,13 @@ export class NinjaActor implements EnemyActor {
   finishable(): boolean {
     if (this.dead || this.inAmbush()) return false;
     return this.action === 'stagger' || this.action === 'down' || this.action === 'getUp' || this.action === 'launched';
+  }
+  /** E-FINISH.1: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId === undefined || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
   }
   /** E-FINISH: at or below FINISH.woundedFrac of its health (finishable at streak tier 3, staggered or not). */
   wounded(): boolean {
