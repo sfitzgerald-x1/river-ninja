@@ -349,13 +349,20 @@ function quantize(bounds: number[], v: number): number {
 }
 
 /** Inside the playable interior (away from the sheer rim of the world): 1, fading to 0 toward the rim. */
+/** The level bounds the current build uses (set by shapeTerrain from ctx.bounds): `interior` fades toward its edges. */
+let RIM: Box3 = box3(-294, -40, -294, 294, 220, 294);
+/** Fades (m inside the bounds) toward the west / east edges, the north edge and the south edge. */
+const RIM_FADE = { x: [62, 42], north: [56, 38], south: [44, 28] } as const;
 function interior(x: number, z: number): number {
-  return (1 - smoothstep(232, 252, Math.abs(x))) * (1 - smoothstep(238, 256, z)) * (1 - smoothstep(250, 266, -z));
+  const B = RIM;
+  const dx = Math.min(x - B.min.x, B.max.x - x);
+  return smoothstep(RIM_FADE.x[1], RIM_FADE.x[0], dx) * smoothstep(RIM_FADE.north[1], RIM_FADE.north[0], B.max.z - z) * smoothstep(RIM_FADE.south[1], RIM_FADE.south[0], z - B.min.z);
 }
 
 // ---------------------------------------------------------------------------------------------- shapeTerrain
 function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptions = {}): void {
   const t0 = performance.now();
+  RIM = ctx.bounds;
   const rng = ctx.rng;
   const seed = rng.int(1, 1 << 28);
   const n = tc.cols * tc.rows;
