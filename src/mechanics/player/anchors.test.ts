@@ -125,9 +125,10 @@ describe('P-ANCHORS: resetHazardReturnAnchors', () => {
     r.p.resetHazardReturnAnchors();
     const m = r.p.body as unknown as M;
     const a = { shore: { ...m.shore }, safe: { ...m.lastSafe }, cp: { ...r.p.respawnPoint }, pos: { ...r.p.pos }, vel: { ...r.p.vel }, hp: r.p.hp() };
+    const events = r.log.length;
     r.p.resetHazardReturnAnchors();
     expect({ shore: m.shore, safe: m.lastSafe, cp: r.p.respawnPoint, pos: r.p.pos, vel: r.p.vel, hp: r.p.hp() }).toEqual(a);
-    expect(r.log.length).toBe(r.log.length); // (no event is emitted by the call itself)
+    expect(r.log.length).toBe(events); // (no event is emitted by the call itself)
   });
   it('a later PLAIN checkpoint still takes over normally', () => {
     const r = rig({ x: 0, y: 0, z: 40 }, { settle: 0, level: road('killVolume', { extraCps: [{ id: 2, pos: { x: 0, y: 0, z: 50 } }] }) } as never);
@@ -186,5 +187,43 @@ describe('P-ANCHORS: resetHazardReturnAnchors', () => {
     r.run(3, {});
     expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toEqual([1, 1]);
     expect(r.p.respawnPoint).toEqual({ x: 0, y: 0, z: 2 });
+  });
+
+  it('called while DEAD: ignored — the corpse never becomes an anchor; the auto-respawn comes back at the checkpoint', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, level: road('killVolume') } as never);
+    r.run(20, {});
+    r.until(() => r.p.pos.z >= 30, { yaw: 0, down: ['forward'] }, 600);
+    const h = (r.p as unknown as { health: { hp: number } }).health;
+    h.hp = 1;
+    r.p.receiveHit({ attackerId: 77, kind: 'enemySlash', damage: 5, knockback: { x: 0, y: 0, z: 0 }, pos: { x: 0, y: 1, z: 29 } } as never, r.sim.context(inp({}), 1 / 60));
+    expect(r.p.alive()).toBe(false);
+    r.p.resetHazardReturnAnchors();
+    expect(r.p.respawnPoint).toEqual({ x: 0, y: 0, z: 2 });
+    r.until(() => r.p.alive(), {}, 200);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z - 2)).toBeLessThan(0.5);
+  });
+  it('called EVERY tick while standing at a plain checkpoint: its id is emitted once, not every tick', () => {
+    const r = rig({ x: 0, y: 0, z: 1 }, { settle: 0, level: road('killVolume') } as never);
+    for (let i = 0; i < 600; i++) {
+      r.step({});
+      r.p.resetHazardReturnAnchors();
+    }
+    expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toEqual([1]);
+  });
+  it('after a resume, the resume pose itself turning hazardous → the level spawn, never the old checkpoint', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, combat: createCombatKit().combat, level: road('killVolume') } as never);
+    r.sim.physics.level.spawns.player = { x: 0, y: 0, z: 40 };
+    r.run(20, {});
+    expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toEqual([1]);
+    r.p.respawn({ x: 0, y: 0, z: 70 }, r.sim.context(inp({}), 1 / 60));
+    r.until(() => r.p.pos.z >= 75, { yaw: 0, down: ['forward'] }, 300);
+    // a kill volume over the whole resume area, the resume pose included
+    r.sim.physics.level.zones.push({ id: 704, kind: 'killVolume', box: box3(-40, -2, 64, 40, 3, 82.6) } as Zone);
+    const n0 = r.p.hazardReturns;
+    r.until(() => r.p.hazardReturns > n0, {}, 60);
+    expect(r.p.hazardReturns).toBeGreaterThan(n0);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z - 40)).toBeLessThan(3.5);
+    expect(r.p.pos.z).toBeGreaterThan(10);
+    expect(r.p.alive()).toBe(true);
   });
 });
