@@ -41,7 +41,7 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit';
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -266,6 +266,8 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
+  shrine?: Vec3;
 }
 
 export interface Checkpoint {
@@ -365,7 +367,12 @@ export type AnimState =
   | 'hurt'
   | 'stagger'
   | 'dead'
-  | 'assassinated';
+  | 'assassinated'
+  // four-boss run: boss + player abilities
+  | 'rush' // a charging dash-strike (Bandit King, Shogun, player Rush)
+  | 'levitate' // hovering while charging a fire attack (Dragon Empress, Shogun, player Ink Fire charge)
+  | 'cast' // releasing a fire attack
+  | 'shadowStep'; // a short ink teleport-strike (Hollow Ronin, Shogun, player Shadow Step)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -397,6 +404,8 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
+  attackPhase?: 'startup' | 'active' | 'recovery';
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
@@ -570,8 +579,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard';
-// Coming with the shared FEEL entries (mechanics lead), as one PR: 'rush' | 'fire' | 'enemyRush' | 'enemyFire'.
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
