@@ -142,6 +142,27 @@ describe('PhysicsWorld 3D', () => {
     expect(w.isFree(bodyBox({ ...s, pos: { ...s.pos, y: s.pos.y + 0.001 } }))).toBe(true);
   });
 
+  it('steps up a 0.3 m block for narrow and wide bodies without falling back (solid support uses the full radius)', () => {
+    for (const radius of [0.35, 0.85]) {
+      const w = new PhysicsWorld(flat());
+      w.setDynamicSolids([{ id: 1, box: box3(2, 0, -3, 6, 0.3, 3), material: 'stone' }]);
+      const b: Body = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius, height: radius > 0.5 ? 2.9 : 1.7 };
+      let grounded = true;
+      let airborne = 0;
+      let onTopAt = -1;
+      for (let i = 0; i < 90; i++) {
+        b.vel.x = 2.6;
+        b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+        grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+        if (!grounded) airborne++;
+        if (onTopAt < 0 && grounded && b.pos.y > 0.29) onTopAt = i;
+      }
+      expect(onTopAt).toBeGreaterThanOrEqual(0);
+      expect(onTopAt).toBeLessThanOrEqual(40);
+      expect(airborne).toBeLessThanOrEqual(1);
+    }
+  });
+
   it('test level: slide tunnel has a 1.1 m gap', () => {
     const w = new PhysicsWorld(makeTestLevel());
     expect(w.isFree(box3(18.6, 12.01, 89.6, 19.4, 13.06, 90.4))).toBe(true);
