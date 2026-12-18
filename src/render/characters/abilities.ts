@@ -27,7 +27,8 @@ export class PlayerAbilities {
   private gripR = new T.Matrix4();
   private delta = new T.Matrix4();
   private muzzle = new T.Vector3();
-  private launchLean = new T.Quaternion();
+  private fireChest = new T.Quaternion();
+  private chestTime = -Infinity;
   private aim = new T.Vector3();
   private now = 0;
   private releaseAt = -Infinity;
@@ -217,7 +218,24 @@ export class PlayerAbilities {
     this.dir.crossVectors(shoulder, target);
     if (this.dir.lengthSq() < 1e-10) return;
     this.dir.normalize().applyQuaternion(spine.parent!.getWorldQuaternion(this.turn).invert());
-    this.launchLean.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle));
+    spine.quaternion.premultiply(this.q.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle)));
+    spine.updateMatrixWorld(true);
+  }
+  // Follow the moving motor pose in rig space. A constant local lean can
+  // still snap when the parent changes from double-jump curl to fall. Use
+  // sim seconds so repeated renders of a tick don't spend the budget twice.
+  private recoverChest(spine: T.Object3D, armsDone: boolean) {
+    const elapsed = Math.max(0, this.now - this.chestTime);
+    const limit = 2 * Math.PI * elapsed;
+    spine.getWorldQuaternion(this.q);
+    if (armsDone && this.fireChest.angleTo(this.q) <= limit) {
+      this.chestTime = -Infinity;
+      return;
+    }
+    this.fireChest.rotateTowards(this.q, limit);
+    this.chestTime = this.now;
+    spine.quaternion.copy(spine.parent!.getWorldQuaternion(this.turn).invert()).multiply(this.fireChest);
+    spine.updateMatrixWorld(true);
   }
   private fire(v: CharacterView, rig: Rig, ik: Contacts) {
     const { handR, handL } = rig.parts;
@@ -228,11 +246,19 @@ export class PlayerAbilities {
     // Counter-rotate above the hips during a lateral cast: the right
     // shoulder has to come around without steering the planted foot.
     const side = this.dir.copy(this.aim).applyAxisAngle(up, -rig.yaw).x * thrust;
-    this.rotate(
-      this.bones.spine_01,
-      weight * (0.32 - 0.78 * running - 0.42 * Math.abs(side)),
-      weight * (-0.45 + 0.95 * thrust + 0.92 * side),
-    );
+    const launching = this.casting || this.release === 0;
+    const recovering = !launching && Number.isFinite(this.chestTime);
+    const spine = this.bones.spine_01;
+    if (recovering) {
+      this.recoverChest(spine, weight === 0);
+      if (!weight) return;
+    } else {
+      this.rotate(
+        spine,
+        weight * (0.32 - 0.78 * running - 0.42 * Math.abs(side)),
+        weight * (-0.45 + 0.95 * thrust + 0.92 * side),
+      );
+    }
     if (this.casting) {
       this.goal.set(0, v.height * 0.6, 0).addScaledVector(this.dir.copy(this.aim).applyAxisAngle(up, -rig.yaw), 0.4);
     } else {
@@ -248,16 +274,14 @@ export class PlayerAbilities {
       );
     }
     this.goal.lerp(this.pivot.set(-0.44, v.height * 0.72, 0.45), 1 - thrust);
-    // Solve for the muzzle, not the extra reach of the follow-through.
-    // Fade that launch rotation with the arms even if the feet plant first.
-    if (this.casting || this.release === 0) {
-      this.launchLean.identity();
-      if (!v.grounded) this.leanIntoFire(handR, rig.scene.scale.x, thrust);
-    }
-    if (this.launchLean.w !== 1) {
-      const spine = this.bones.spine_01;
-      spine.quaternion.premultiply(this.q.identity().slerp(this.launchLean, weight));
-      spine.updateMatrixWorld(true);
+    // Keep the launch exact. Seed the follow on every airborne windup
+    // frame too, in case the entire release tick falls between renders.
+    if (launching) {
+      if (!v.grounded) {
+        this.leanIntoFire(handR, rig.scene.scale.x, weight * thrust);
+        spine.getWorldQuaternion(this.fireChest);
+        this.chestTime = this.now;
+      } else this.chestTime = -Infinity;
     }
     // The palm is 8.5 cm along the hand bone, not at its wrist pivot.
     this.dir.subVectors(this.goal, this.pivot.setFromMatrixPosition(handR.parent!.parent!.matrixWorld)).normalize();
@@ -297,8 +321,11 @@ export class PlayerAbilities {
       this.release = Math.max(0, this.now - this.releaseAt);
       this.casting = this.fired = false;
     }
-    const fire = this.casting || this.release < 0.205;
-    if (!fire) this.launchLean.identity();
+    // Let the chest meet the gait before removing the layer, rather than
+    // cutting it off on the last arm frame. Interrupts still take priority.
+    const fire =
+      this.casting || this.release < 0.205 || (Number.isFinite(this.release) && Number.isFinite(this.chestTime));
+    if (!fire) this.chestTime = -Infinity;
     const blink = this.launching || (this.landing < 0.21 && free);
     if (!free) this.landing = Infinity;
     const rage = this.stance > 0 && moving && !rig.motion?.rolling && v.height > 1.35;

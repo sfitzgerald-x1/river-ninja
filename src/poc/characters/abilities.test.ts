@@ -326,42 +326,59 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
   }
 });
 
-it.each([false, true])('carries the turning Fire recovery through touchdown (fallback: %s)', (fallback) => {
-  const { sim, player, actor } = range();
-  const chest = new Quaternion();
-  const hood = new Vector3();
-  let muzzle: Vector3 | undefined;
-  sim.events.on('abilityUsed', (e) => {
-    if (e.id === 'fire') muzzle = new Vector3().copy(e.pos).addScaledVector(e.dir, 0.4);
-  });
-  for (let tick = 0; tick <= 60; tick++) {
-    const previous = player.view().pos;
-    const jump: Action[] = tick === 29 || tick === 39 ? ['jump'] : [];
-    sim.step(
-      scriptedInput(['forward', 'sprint', ...jump], tick === 47 ? ['ability2'] : jump, [], tick >= 47 ? 1 : 0),
-      FIXED_DT,
-    );
-    const v = player.view();
-    v.pos = previous; // 60 Hz interpolation at alpha = 0
-    if (fallback) v.motorAnim = v.motorAnimTime = v.motorAnimProgress = undefined;
-    renderer.sync([v], FIXED_DT, sim.time);
-    const { root, rig } = actor();
-    if (tick === 55) {
-      const palm = new Vector3(0, 0.085, 0)
-        .applyMatrix4(rig.parts.handR.matrixWorld)
-        .applyQuaternion(root.quaternion)
-        .add(root.position);
-      expect(palm.distanceTo(muzzle!)).toBeLessThan(0.002);
+it.each([false, true])('limits airborne Fire recovery through fall and touchdown (fallback: %s)', (fallback) => {
+  for (const [hz, yaw, cast] of [
+    [60, 1, 47],
+    [30, -1, 47],
+    [60, -1, 37],
+  ]) {
+    const { sim, player, actor } = range();
+    const release = cast + 8;
+    const transition = cast === 37 ? 48 : 60;
+    const chest = new Quaternion();
+    const hood = new Vector3();
+    let muzzle: Vector3 | undefined;
+    sim.events.on('abilityUsed', (e) => {
+      if (e.id === 'fire') muzzle = new Vector3().copy(e.pos).addScaledVector(e.dir, 0.4);
+    });
+    for (let tick = 0; tick <= release + 20; tick++) {
+      const previous = player.view().pos;
+      const jump: Action[] = tick === 29 || tick === 39 ? ['jump'] : [];
+      sim.step(
+        scriptedInput(['forward', 'sprint', ...jump], tick === cast ? ['ability2'] : jump, [], tick >= cast ? yaw : 0),
+        FIXED_DT,
+      );
+      // Even ticks only at 30 Hz: the release itself is never rendered.
+      if (hz === 30 && tick % 2) continue;
+      const v = player.view();
+      v.pos = previous; // game interpolation at alpha = 0
+      if (fallback) v.motorAnim = v.motorAnimTime = v.motorAnimProgress = undefined;
+      renderer.sync([v], 1 / hz, sim.time);
+      const { root, rig } = actor();
+      if (tick === release) {
+        const palm = new Vector3(0, 0.085, 0)
+          .applyMatrix4(rig.parts.handR.matrixWorld)
+          .applyQuaternion(root.quaternion)
+          .add(root.position);
+        expect(palm.distanceTo(muzzle!)).toBeLessThan(0.002);
+      }
+      const next = rig.parts.chest.getWorldQuaternion(new Quaternion());
+      const pos = new Vector3().setFromMatrixPosition(rig.parts.hood.matrixWorld);
+      const step = (chest.angleTo(next) * 180) / Math.PI;
+      const context = `${hz} Hz, yaw ${yaw}, cast ${cast}, tick ${tick}`;
+      if (tick === transition) {
+        expect(v.anim).toBe(cast === 37 ? 'fall' : 'sprint');
+        expect(hood.distanceTo(pos), context).toBeLessThan(0.1);
+      }
+      if (tick > release && tick <= release + 12) expect(step, context).toBeLessThan(360 / hz + 0.01);
+      // Include the handoff back to the unfiltered run, not just the cut.
+      if (tick > release) {
+        expect(step, context).toBeLessThan((14 * 60) / hz);
+        expect(hood.distanceTo(pos), context).toBeLessThan((0.11 * 60) / hz);
+      }
+      chest.copy(next);
+      hood.copy(pos);
     }
-    const next = rig.parts.chest.getWorldQuaternion(new Quaternion());
-    const pos = new Vector3().setFromMatrixPosition(rig.parts.hood.matrixWorld);
-    if (tick >= 56) {
-      expect(v.grounded).toBe(tick === 60);
-      expect((chest.angleTo(next) * 180) / Math.PI).toBeLessThan(14);
-      expect(hood.distanceTo(pos)).toBeLessThan(0.1);
-    }
-    chest.copy(next);
-    hood.copy(pos);
   }
 });
 
