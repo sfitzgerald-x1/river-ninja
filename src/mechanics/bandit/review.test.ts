@@ -205,12 +205,12 @@ describe('S4: stuck detection', () => {
       for (const b of w.bandits()) worst = Math.max(worst, b.maxStall);
     }
     console.log(`[bandit] S4 worst stall over 20 seeds: ${worst.toFixed(2)} s`);
-    expect(worst).toBeLessThan(2);
+    expect(worst).toBeLessThanOrEqual(0.3);
   }, 120000);
 });
 
 describe('balance ruling: flinch immunity, committed swings, spread', () => {
-  it(`after a flinch, light hits for ${BANDIT_AI.flinchImmunity} s damage but do not flinch it or stop its wind-up; heavy hits and pushes still do`, () => {
+  it(`after a flinch, light hits for ${BANDIT.flinchImmunity} s damage but do not flinch it or stop its wind-up; heavy hits and pushes still do`, () => {
     const w = setup([spawn(301, at(0, 0, 1.7), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.run(0.05);
     const b = w.bandits()[0];
@@ -229,23 +229,23 @@ describe('balance ruling: flinch immunity, committed swings, spread', () => {
     w.run(NINJA.hurtTime + 0.05);
     hit(w, b, 'swipe', 1, true); // heavy
     expect(b.debug().action).toBe('stagger');
-    w.run(BANDIT_AI.flinchImmunity + 1);
+    w.run(BANDIT.flinchImmunity + 1);
     hit(w, b, 'swipe', 1);
     expect(b.debug().action).toBe('hurt');
   });
 
-  it(`past ${BANDIT_AI.commitFrac * 100} % of its tell a light hit trades (the swing lands); telegraphCommitted from that point`, () => {
+  it(`past ${BANDIT.commitFrac * 100} % of its tell a light hit trades (the swing lands); telegraphCommitted from that point`, () => {
     const w = setup([spawn(301, at(0, 0, 1.7), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.run(0.05);
     const b = w.bandits()[0];
     b.debugStartSwing(w.ctx());
-    w.run(S.telegraph * BANDIT_AI.commitFrac - 2 * DT);
+    w.run(S.telegraph * BANDIT.commitFrac - 2 * DT);
     expect(b.view().telegraphCommitted).toBeUndefined();
     w.run(3 * DT);
     expect(b.view().telegraphCommitted).toBe(true);
     hit(w, b, 'swipe', 1);
     expect(b.debug().action).toBe('windup');
-    w.run(S.telegraph * (1 - BANDIT_AI.commitFrac) + S.active);
+    w.run(S.telegraph * (1 - BANDIT.commitFrac) + S.active);
     expect(hitsBy(w, b)).toHaveLength(1);
     // before the commit point a light hit still stops it
     const w2 = setup([spawn(301, at(0, 0, 1.7), Math.PI)], at(0, 0, 0), flatLevel(), 0);
@@ -261,7 +261,7 @@ describe('balance ruling: flinch immunity, committed swings, spread', () => {
     for (const sw of swipesBy(w2, b2)) expect(sw.time - tHit).toBeGreaterThanOrEqual(NINJA.hurtTime + S.telegraph - DT);
   });
 
-  it(`spread: while one bandit swings, a squad-mate within ${BANDIT_AI.spreadDeg}° of it round the player does not swing — it flanks; one ≥ ${BANDIT_AI.spreadDeg}° away may`, () => {
+  it(`spread: while one bandit swings, a squad-mate within ${BANDIT.spreadDeg}° of it round the player does not swing — it flanks; one ≥ ${BANDIT.spreadDeg}° away may`, () => {
     for (const [deg, may] of [
       [30, false],
       [125, true],
@@ -281,7 +281,7 @@ describe('balance ruling: flinch immunity, committed swings, spread', () => {
         if (b.debug().action === 'windup') minAngle = Math.min(minAngle, (d * 180) / Math.PI);
       });
       expect(started, `mate at ${deg}°`).toBe(may);
-      if (started) expect(minAngle).toBeGreaterThanOrEqual(BANDIT_AI.spreadDeg - 1);
+      if (started) expect(minAngle).toBeGreaterThanOrEqual(BANDIT.spreadDeg - 1);
     }
   });
 });

@@ -40,12 +40,12 @@ function countWhile(w: World, pred: () => boolean, input?: () => ReturnType<type
 }
 
 describe('bandit grunt: identity', () => {
-  it("is a 'ninja' of class 'bandit' with BANDIT_AI.hp (proposed for BANDIT.hp), leaves a corpse that expires after NINJA.corpseTime", () => {
+  it("is a 'ninja' of class 'bandit' with BANDIT.hp (proposed for BANDIT.hp), leaves a corpse that expires after NINJA.corpseTime", () => {
     const { w, b } = duel(5);
     const v = b.view();
     expect(v.kind).toBe('ninja');
     expect(v.ninjaClass).toBe('bandit');
-    expect(b.maxHp()).toBe(BANDIT_AI.hp);
+    expect(b.maxHp()).toBe(BANDIT.hp);
     expect(hasCorpse(b)).toBe(true);
     hitBandit(w, b, 'swipe', 100);
     expect(b.alive()).toBe(false);
@@ -57,7 +57,7 @@ describe('bandit grunt: identity', () => {
 });
 
 describe('bandit grunt: the swing', () => {
-  it(`telegraph 'slash' of ${S.telegraph} s, view.telegraph only in the wind-up, telegraphCommitted from ${BANDIT_AI.commitFrac * 100} % of it; a standing player loses ${S.damage} pip; recovery ${S.recover} s`, () => {
+  it(`telegraph 'slash' of ${S.telegraph} s, view.telegraph only in the wind-up, telegraphCommitted from ${BANDIT.commitFrac * 100} % of it; a standing player loses ${S.damage} pip; recovery ${S.recover} s`, () => {
     const { w, b } = duel(1.8);
     expect(b.debugStartSwing(w.ctx())).toBe(true);
     const tele = w.events('enemyTelegraph', (p) => p.enemyId === b.id).at(-1)!;
@@ -153,7 +153,7 @@ describe('bandit grunt: reactions', () => {
     // a light hit inside the flinch immunity damages but does not flinch it; after it, it flinches again
     hitBandit(w, b, 'swipe', 5);
     expect(b.debug().action).not.toBe('hurt');
-    w.run(BANDIT_AI.flinchImmunity);
+    w.run(BANDIT.flinchImmunity);
     hitBandit(w, b, 'swipe', 5);
     expect(b.debug().action).toBe('hurt');
   });
@@ -397,6 +397,6 @@ describe('bandit grunt: footing, chase, determinism, cost', () => {
 
   it('BANDIT_AI: waiting bandits hold just outside the player reach (G2: one swipe must not catch the pack); the swing starts inside its range', () => {
     expect(BANDIT_AI.swingStart).toBeLessThanOrEqual(S.range);
-    expect(BANDIT_AI.holdDistance).toBeGreaterThan(COMBAT.swipes[0].radius + 2 * 0.35);
+    expect(BANDIT.holdDistance).toBeGreaterThan(COMBAT.swipes[0].radius + 2 * 0.35);
   });
 });

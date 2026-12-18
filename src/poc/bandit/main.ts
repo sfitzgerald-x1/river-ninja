@@ -18,7 +18,7 @@ import { createStage } from '../../core/three';
 import { createShogun } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja, squadsOf } from '../../mechanics/enemies';
-import { BANDIT_AI, CAMP, campfireBandits, campLevel, createBandit, isBandit, kingSpawn, type BanditActor } from '../../mechanics/bandit';
+import { CAMP, campfireBandits, campLevel, createBandit, isBandit, kingSpawn, type BanditActor } from '../../mechanics/bandit';
 import { isKing, makeBanditKing, withBanditKing, type BanditKing } from '../../mechanics/bandit/king';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
@@ -74,6 +74,7 @@ let debug = true;
 let greybox = false;
 let slowMo = false;
 let frozen = false;
+let paused = false; // Tab: the HUD's pause card (frozen alone = a screenshot freeze, no card)
 const prevPos = new Map<number, Vec3>();
 const log: { text: string; t: number }[] = [];
 let slowT = 0;
@@ -185,7 +186,7 @@ window.addEventListener('keydown', (e) => {
 
 pocOverlay(`${BOSS_NAMES.banditKing} & bandits`, [
   'Real player + combat kit, ink characters / VFX / HUD in the toll camp (greybox world). Click the view to capture the mouse; Esc releases it.',
-  `BANDITS: ${BANDIT_AI.hp} HP cleaver brawlers — a wide swing (${BANDIT.swing.telegraph} s tell, ${BANDIT.swing.arcDeg}°, 1 heart); a hit makes them flinch (then they shrug off light hits for ${BANDIT_AI.flinchImmunity} s), a swing past ${BANDIT_AI.commitFrac * 100} % of its tell trades; they sit at camp fires (dull senses, slow to stand) and fall over to a slide attack.`,
+  `BANDITS: ${BANDIT.hp} HP cleaver brawlers — a wide swing (${BANDIT.swing.telegraph} s tell, ${BANDIT.swing.arcDeg}°, 1 heart); a hit makes them flinch (then they shrug off light hits for ${BANDIT.flinchImmunity} s), a swing past ${BANDIT.commitFrac * 100} % of its tell trades; they sit at camp fires (dull senses, slow to stand) and fall over to a slide attack.`,
   `THE BANDIT KING: ${BANDIT_KING.hp} HP, poise ${BANDIT_KING.poise}, never assassinated. CHARGE (${BANDIT_KING.charge.telegraph} s snort): sidestep or roll through — bait him into a wall or crate stack and he is STUNNED ${BANDIT_KING.charge.wallStun} s. FLURRY: three swings, roll out after the first. LEAP: leave the landing ring. CLEAVER THROW: dodge or cut it. Henchmen join at 66 % and 33 %; below 33 % he charges twice.`,
   'W A S D move · Space jump · Shift: tap = dodge roll, hold = sprint · C / Ctrl: sneak · Left click: attack (hold, release = charge spin; assassinate when prompted) · E: shuriken · Q: lock-on',
   'POC keys: T next scene · 1 / 2 / 3 pick a scene · Z reset · V (debug) King attacks now · B greybox ⇄ ink characters · G slow motion · Tab pause · F1 debug overlay',
@@ -310,7 +311,7 @@ const loop = new Loop({
   step(dt) {
     const i: InputState = input.sample(dt);
     if (i.pressed.debug) debug = !debug;
-    if (i.pressed.pause) frozen = !frozen;
+    if (i.pressed.pause) frozen = paused = !paused;
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;
@@ -320,7 +321,7 @@ const loop = new Loop({
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale * (slowMo ? 0.2 : 1));
     gates.step();
-    if (FORCE && !forced && sim.time > 0.4) {
+    if (FORCE && !forced && sim.time > 0.05) {
       const k = sim.actors.find(isKing) as BanditKing | undefined;
       if (k) forced = k.debugStartAttack(FORCE, sim.context(i, FIXED_DT));
     }
@@ -357,7 +358,7 @@ const loop = new Loop({
     fx.visible = debug;
     if (debug) drawFx();
     world.update();
-    hud.update(frameDt, buildHudView(sim.actors, player, frozen));
+    hud.update(frameDt, buildHudView(sim.actors, player, paused));
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();
     vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);

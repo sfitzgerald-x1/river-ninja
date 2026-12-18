@@ -7,7 +7,7 @@
 //   then a melee token, and at most BANDIT.maxWindups bandit wind-ups per squad at once.
 //   lost sight → searching → unaware (walks back to its post, sits down again if it rests).
 // Reactions: it FLINCHES on a hit (the wind-up is interrupted, the slot and the token go back) — but after a flinch it is
-// immune to light hits for BANDIT_AI.flinchImmunity (they still damage), and past BANDIT_AI.commitFrac of its tell a light
+// immune to light hits for BANDIT.flinchImmunity (they still damage), and past BANDIT.commitFrac of its tell a light
 // hit no longer stops the swing (it trades; view().telegraphCommitted); a heavy hit or a push always staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
 // the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
 // It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
@@ -15,7 +15,7 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, L
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -53,7 +53,6 @@ export const BANDIT_AI = {
   swingDy: 1.0, // m: max |Δy| of the feet for a swing
   swingConeDeg: 70, // the player within this of its facing
   engageDistance: 1.5, // m it walks in to while it has (or may take) a token
-  holdDistance: 4.6, // m it waits at while the tokens are taken: just outside the player's reach (G2: one swipe must not catch the pack)
   windupShuffle: 1.6, // m/s it keeps walking in during the wind-up (stops at shuffleStop)
   shuffleStop: 1.3,
   windupTurnRate: 5, // rad/s tracking during the wind-up; locked while active
@@ -64,12 +63,8 @@ export const BANDIT_AI = {
   hitRevealRange: 4,
   respawnJump: 6,
   pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
-  // --- G2 balance (review of 27c20c5: "aimed mash is nearly free"); proposed for BANDIT ---
-  flinchImmunity: 0.9, // s after a flinch ends: light hits damage it but neither flinch it nor stop its wind-up
-  commitFrac: 0.6, // past this fraction of its tell a LIGHT hit no longer aborts the swing (it trades)
-  pushFlinch: 8, // m/s: a hit pushing at least this hard (sprint slash, fire burst) always flinches, like a heavy hit
-  spreadDeg: 100, // a second bandit swings only from ≥ this far round the player from a bandit already swinging
-  hp: 50, // (BANDIT.hp 30) a mashed bandit must live through its own wind-up: 3 swipes (≈ 0.35 s) killed it before any tell landed
+  // --- G2 balance (review of 27c20c5: "aimed mash is nearly free"): hp, flinchImmunity, commitFrac, pushFlinch,
+  // spreadDeg and holdDistance are in shared BANDIT now ---
   retaliate: true, // a flinch that ends with the player in reach: its next swing may start at once (no cooldown / re-arm wait)
   // --- S4: stuck detection while chasing ---
   stuckTime: 1.5, // s without closing 0.5 m on the player (not attacking) → try another approach side
@@ -83,6 +78,8 @@ export const BANDIT_AI = {
   bodyFoundRange: 2,
   patrolPause: 1.5,
   footstep: 0.3,
+  rejectMemory: 0.5, // s a refused move direction stays a blocking contact for the steerer
+  edgeFlipAfter: 1.0, // s following an edge on one side without moving → the other side (once), then give up
 } as const;
 
 /** Its swing as the shared table defines it (attackPhase durations). */
@@ -103,9 +100,14 @@ export interface BanditDebug {
   lastKnown: Vec3 | null;
   /** The swing's wedge while winding up / striking (POC draw). */
   wedge: Wedge | null;
+  /** Holding at range after failed approaches (S4). */
+  holding: boolean;
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Source ranks of a known player position (as the blades' KNOW): at an equal observation time a higher rank wins. */
+export const BANDIT_KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 
 /** Bandit swings in progress (wind-up or strike) per squad: BANDIT.maxWindups and the spread rule read it. */
 const windups = new WeakMap<Squad, Set<number>>();
@@ -120,7 +122,7 @@ export class BanditActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(BANDIT_AI.hp);
+  readonly health = new Health(BANDIT.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -150,6 +152,7 @@ export class BanditActor implements EnemyActor {
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
   private lastKnownTime = -Infinity;
+  private lastKnownRank = -1;
   private stim: Vec3 | null = null;
   private suspPause = 0;
   private suspTime = 0;
@@ -205,6 +208,11 @@ export class BanditActor implements EnemyActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   private stepT = 0;
+  /** Motor rejections fed back to the steerer as blocking contacts (B2). */
+  private rejects: { nx: number; nz: number; until: number }[] = [];
+  private walls: WallContact[] = [];
+  /** Edge-follow state (B2): the goal it is for, the committed side, time without progress, side flips. */
+  private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
 
   constructor(
     spawn: EnemySpawn,
@@ -272,6 +280,7 @@ export class BanditActor implements EnemyActor {
       post: { ...this.post },
       lastKnown: this.lastKnown ? { ...this.lastKnown } : null,
       wedge: swinging ? this.wedge() : null,
+      holding: this.now < this.holdUntil && !!this.holdAnchor,
     };
   }
 
@@ -282,10 +291,13 @@ export class BanditActor implements EnemyActor {
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
-  private know(at: Vec3, time: number): void {
-    if (time < this.lastKnownTime) return;
+  /** Learn a player position observed at `time` by a source of `rank` (BANDIT_KNOW): older observations are ignored,
+   *  and at an equal time a lower-ranked source (a relay) never overwrites a higher one (direct sight). */
+  private know(at: Vec3, time: number, rank: number = BANDIT_KNOW.sight): void {
+    if (time < this.lastKnownTime || (time === this.lastKnownTime && rank < this.lastKnownRank)) return;
     this.lastKnown = { ...at };
     this.lastKnownTime = time;
+    this.lastKnownRank = rank;
   }
   private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     this.stim = { ...at };
@@ -297,8 +309,8 @@ export class BanditActor implements EnemyActor {
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'suspicious', reason);
   }
-  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time): void {
-    if (at) this.know(at, time);
+  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time, rank: number = reason === 'group' ? BANDIT_KNOW.relayed : reason === 'hit' ? BANDIT_KNOW.hit : BANDIT_KNOW.sight): void {
+    if (at) this.know(at, time, rank);
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
@@ -358,7 +370,7 @@ export class BanditActor implements EnemyActor {
       observedAt = sq.centerTime;
     }
     if (observedAt === -Infinity && this.lastKnown) this.becomeAlert(ctx, 'group', null);
-    else this.becomeAlert(ctx, 'group', at, observedAt === -Infinity ? ctx.time : observedAt);
+    else this.becomeAlert(ctx, 'group', at, observedAt === -Infinity ? ctx.time : observedAt, BANDIT_KNOW.relayed);
   }
 
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
@@ -389,7 +401,7 @@ export class BanditActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
     // a heavy hit or a hard push (sprint slash, fire burst, finisher, spin, drop) always interrupts: a stagger / flinch
-    const push = Math.hypot(hit.knockback.x, hit.knockback.z) >= BANDIT_AI.pushFlinch;
+    const push = Math.hypot(hit.knockback.x, hit.knockback.z) >= BANDIT.pushFlinch;
     const strong = hit.heavy || push || hit.kind === 'drop';
     if (!strong) {
       // light: no flinch while flinching, inside the flinch immunity, or once the swing is committed — damage only
@@ -440,6 +452,7 @@ export class BanditActor implements EnemyActor {
     this.shoutIn = null;
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
+    this.lastKnownRank = -1;
     this.becomeUnaware(ctx);
     this.ignoreBodies(ctx);
     this.health.reset();
@@ -575,7 +588,7 @@ export class BanditActor implements EnemyActor {
         else this.discoverBodies(ctx);
         break;
       case 'alert':
-        if (!s.seen && this.heard) this.know(p.pos, ctx.time);
+        if (!s.seen && this.heard) this.know(p.pos, ctx.time, BANDIT_KNOW.heard);
         if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover')) this.becomeSearching(ctx);
         break;
       case 'searching':
@@ -637,11 +650,106 @@ export class BanditActor implements EnemyActor {
       this.wantYaw = Math.atan2(dx, dz);
       return 'moving';
     }
+    // B2: the steerer's own probes accept drops its motor refuses (STEER.maxDrop 6 m vs BANDIT_AI.maxDrop). When THE
+    // motor rule refuses the straight line to the goal, it follows the edge itself: the first direction (by angle from the
+    // goal) on a committed side that the motor rule accepts; no way on that side for edgeFlipAfter s → the other side once,
+    // then it gives up ('blocked': the caller re-paths / skips the waypoint). Every refusal is also fed to the steerer
+    // as a blocking contact facing it.
+    const dx = goal.x - this.pos.x;
+    const dz = goal.z - this.pos.z;
+    const gd = Math.hypot(dx, dz);
+    if (gd <= arrive) {
+      this.edge = null;
+      return this.steerTo(ctx, goal, speed, arrive);
+    }
+    const g = { x: dx / gd, y: 0, z: dz / gd };
+    if (!this.grounded || this.pathOk(ctx, g)) {
+      if (this.edge) this.steer.resetEpisode(); // round the edge: a fresh steering episode (its old give-up is stale)
+      this.edge = null;
+      const r = this.steerTo(ctx, goal, speed, arrive);
+      const l = Math.hypot(this.wish.x, this.wish.z);
+      if (r !== 'moving' || l < 1e-6 || !this.grounded) return r;
+      const dir = { x: this.wish.x / l, y: 0, z: this.wish.z / l };
+      if (this.pathOk(ctx, dir)) return r;
+      this.reject(ctx, dir); // the steerer's detour leads off an edge: fall through to the edge-follow
+    } else this.reject(ctx, g);
+    if (!this.edge || distXZ(this.edge.goal, goal) > 1) this.edge = { goal: { ...goal }, side: this.pickSide(ctx, g), stuck: 0, flips: 0 };
+    const e = this.edge;
+    const base = Math.atan2(g.x, g.z);
+    let dir: Vec3 | null = null;
+    for (let a = 20; a <= 170; a += 10) {
+      const y = base + e.side * deg(a);
+      const d = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+      if (this.pathOk(ctx, d) && this.bodyFreeAhead(ctx, d)) {
+        dir = d;
+        break;
+      }
+    }
+    if (!dir || Math.hypot(this.vel.x, this.vel.z) < 0.3) e.stuck += ctx.dt;
+    else e.stuck = 0;
+    if (e.stuck >= BANDIT_AI.edgeFlipAfter) {
+      e.stuck = 0;
+      if (e.flips++ >= 1) {
+        this.wish = { x: 0, z: 0 };
+        return 'blocked';
+      }
+      e.side = -e.side as 1 | -1;
+    }
+    if (!dir) {
+      this.wish = { x: 0, z: 0 };
+      this.jumpWish = false;
+      return 'moving';
+    }
+    const v = speed * this.variance.speed;
+    this.wish = { x: dir.x * v, z: dir.z * v };
+    this.jumpWish = false;
+    this.wantYaw = Math.atan2(dir.x, dir.z);
+    return 'moving';
+  }
+
+  /** The plain steerer (walls, jumps, hazards), with the motor's refusals as extra blocking contacts. */
+  private steerTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    this.steer.observeWalls(this.contacts());
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
+  }
+
+  /** The side (±1) whose first motor-acceptable direction is nearer the goal direction (ties: the steerer's side). */
+  private pickSide(ctx: SimContext, g: Vec3): 1 | -1 {
+    const base = Math.atan2(g.x, g.z);
+    for (let a = 20; a <= 170; a += 10)
+      for (const s of [1, -1] as const) {
+        const y = base + s * deg(a);
+        const d = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+        if (this.pathOk(ctx, d) && this.bodyFreeAhead(ctx, d)) return s;
+      }
+    return 1;
+  }
+  /** Room for the body half a metre along `dir` (solids). */
+  private bodyFreeAhead(ctx: SimContext, d: Vec3): boolean {
+    const x = this.pos.x + d.x * 0.5;
+    const z = this.pos.z + d.z * 0.5;
+    return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: R * 0.9, height: H - MOVE.stepHeight - 0.05 }));
+  }
+
+  /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). */
+  private pathOk(ctx: SimContext, dir: Vec3): boolean {
+    for (const d of [0.03, 0.1, 0.3, 0.5, 0.75]) if (!this.supported(ctx, this.pos, this.pos.x + dir.x * d, this.pos.z + dir.z * d)) return false;
+    return true;
+  }
+  /** A refused move becomes a blocking contact (facing it) for the steerer, for BANDIT_AI.rejectMemory s. */
+  private reject(ctx: SimContext, dir: Vec3): void {
+    this.rejects = this.rejects.filter((r) => r.until > ctx.time && r.nx * -dir.x + r.nz * -dir.z < 0.95);
+    this.rejects.push({ nx: -dir.x, nz: -dir.z, until: ctx.time + BANDIT_AI.rejectMemory });
+  }
+  /** The last move's wall contacts plus the live motor rejections. */
+  private contacts(): WallContact[] {
+    const out = [...this.walls];
+    for (const r of this.rejects) if (r.until > this.now) out.push({ normal: { x: r.nx, y: 0, z: r.nz }, solid: null });
+    return out;
   }
   private idle(ctx: SimContext): void {
     if (this.seated) {
@@ -770,7 +878,7 @@ export class BanditActor implements EnemyActor {
     }
     const sq = this.squad!;
     const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
-    const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT_AI.holdDistance;
+    const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT.holdDistance;
     // S4: stuck → detours, then a hold at range
     if (ctx.time < this.holdUntil && this.holdAnchor && distXZ(this.holdAnchor, tp) < BANDIT_AI.holdMoved) {
       if (dxz < BANDIT_AI.holdRange - 0.5) this.moveTo(ctx, { x: this.pos.x + (this.pos.x - tp.x), y: this.pos.y, z: this.pos.z + (this.pos.z - tp.z) }, BANDIT.walkSpeed, 0.2);
@@ -817,7 +925,7 @@ export class BanditActor implements EnemyActor {
     const mates = this.swingingMates(ctx);
     if (!mates.length) return null;
     const mine = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
-    const need = deg(BANDIT_AI.spreadDeg);
+    const need = deg(BANDIT.spreadDeg);
     const clear = (b: number) => mates.every((m) => Math.abs(angleDiff(b, Math.atan2(m.pos.x - tp.x, m.pos.z - tp.z))) >= need - 1e-6);
     if (clear(mine)) return null;
     const base = Math.atan2(mates[0].pos.x - tp.x, mates[0].pos.z - tp.z);
@@ -957,7 +1065,7 @@ export class BanditActor implements EnemyActor {
       case 'hurt':
         if (done) {
           this.endAction();
-          this.flinchImmune = BANDIT_AI.flinchImmunity;
+          this.flinchImmune = BANDIT.flinchImmunity;
           if (BANDIT_AI.retaliate) {
             this.cooldown = 0;
             this.rearmAt = -Infinity;
@@ -1049,9 +1157,9 @@ export class BanditActor implements EnemyActor {
     this.standUpUntil = time + BANDIT.sitStandUp;
   }
 
-  /** Past BANDIT_AI.commitFrac of its tell (or striking): a light hit no longer stops the swing. */
+  /** Past BANDIT.commitFrac of its tell (or striking): a light hit no longer stops the swing. */
   committedSwing(): boolean {
-    return (this.action === 'windup' && this.actionT >= BANDIT_AI.commitFrac * SWING.telegraph - 1e-9) || this.action === 'active';
+    return (this.action === 'windup' && this.actionT >= BANDIT.commitFrac * SWING.telegraph - 1e-9) || this.action === 'active';
   }
 
   // ---------------------------------------------------------------- body
@@ -1095,6 +1203,8 @@ export class BanditActor implements EnemyActor {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
+        const l = Math.hypot(this.vel.x, this.vel.z);
+        if (!this.pushing && this.grounded) this.reject(ctx, { x: this.vel.x / l, y: 0, z: this.vel.z / l });
         this.vel.x = 0;
         this.vel.z = 0;
         this.pushing = false;
@@ -1111,22 +1221,24 @@ export class BanditActor implements EnemyActor {
     const before = { ...this.pos };
     const velBefore = { ...this.vel };
     let c = ctx.physics.moveAndCollide(body, dt, opts);
-    // B1: validate where collision LEFT the body (a wall can clip one axis and slide it into a hazard): unsafe → back,
-    // and retry with the vertical component only. A body already in such a place is never trapped (safeMove).
+    // B1: validate where collision LEFT the body — and what it would land on there (a wall can clip one axis and slide it
+    // over a hazard): unsafe → back, keep only the vertical component (gravity is never cancelled: an airborne body
+    // falls). A body already in such a place is never trapped (safeMove).
     if (!this.dead && !this.safeMove(ctx, before)) {
+      const hx = this.pos.x - before.x;
+      const hz = this.pos.z - before.z;
+      const hl = Math.hypot(hx, hz);
+      if (hl > 1e-6 && this.grounded && !this.pushing) this.reject(ctx, { x: hx / hl, y: 0, z: hz / hl });
       this.setPos(before);
       this.vel.x = 0;
       this.vel.z = 0;
       this.vel.y = velBefore.y;
       this.pushing = false;
       c = ctx.physics.moveAndCollide(body, dt, opts);
-      if (!this.safeMove(ctx, before)) {
-        this.setPos(before);
-        this.vel.y = 0;
-      }
     }
     this.grounded = c.grounded;
-    this.steer.observeWalls(c.walls);
+    this.walls = c.walls;
+    this.steer.observeWalls(this.contacts());
     if (this.dead) return;
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (this.grounded && sp > 1) {
@@ -1153,12 +1265,16 @@ export class BanditActor implements EnemyActor {
     this.pos.z = p.z;
   }
 
-  /** Is the RESOLVED pose `p` safe coming from `from`: no hazard overlap, and its support at most maxDrop below the support it left? */
+  /**
+   * Is the RESOLVED pose `p` safe coming from `from`: no hazard overlap now, its LANDING (the support under it: where this
+   * step leaves it to come down) not in a hazard either, and that support at most maxDrop below the support it left?
+   */
   private safePose(ctx: SimContext, from: Vec3, p: Vec3): boolean {
     if (hazardFor(ctx.physics, p, R, H)) return false;
     const gFrom = ctx.physics.groundHeight(from.x, from.z, from.y + MOVE.stepHeight + 0.05).y;
     const gNew = ctx.physics.groundHeight(p.x, p.z, Math.max(p.y, from.y) + MOVE.stepHeight + 0.05).y;
-    return gFrom - gNew <= BANDIT_AI.maxDrop + 1e-6;
+    if (p.y - gNew > 0.05 && hazardFor(ctx.physics, { x: p.x, y: gNew, z: p.z }, R, H)) return false;
+    return gFrom - gNew <= BANDIT_AI.maxDrop + 0.02;
   }
   /** The move from `before` to the current pose is acceptable (or `before` itself was already unsafe: never trapped). */
   private safeMove(ctx: SimContext, before: Vec3): boolean {
