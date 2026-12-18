@@ -94,7 +94,7 @@ export const MASTER_AI = {
   vision: { range: 30, halfAngleDeg: 85, upDeg: 60, downDeg: 60, eyeHeight: MH - 0.15 },
   feel: 3.0, // m: he feels a player this close even out of sight
   chainRange: 3.0 + REACH_DELTA, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step) (+ the reach delta)
-  circleRange: [3.5 + REACH_DELTA, 6.0 + REACH_DELTA] as readonly number[], // B (i) STALK: a band 3.5–6 m from him (+ the reach delta), was 2.4–3.4
+  circleRange: [2.4 + REACH_DELTA, 6.0 + REACH_DELTA] as readonly number[], // B (i) STALK: from main's inner circling distance to 6 m (+ the reach delta) — he still spends time inside the counter's trigger distance
   circleSpeed: 4.2, // B (i) the stalk's pace (was 3.2)
   cutStep: 0.6, // m he steps with each cut (unscaled: tip invariance)
   cutStepTime: 0.12,
@@ -108,7 +108,7 @@ export const MASTER_AI = {
   decelOmega: 26, // …≈ 0.18 s to a stop
   weightShift: 0.15, // s 'planted' after stopping from a run
   plant: [0.12, 0.2] as readonly number[], // s feet still before a committed tell ends
-  circleBreath: 1.25, // m the stalking radius drifts round the band's middle (B (i): the whole 3.5–6 m band; was 0.6)
+  circleBreath: 1.8, // m the stalking radius drifts round the band's middle (B (i): the whole band; was 0.6)
   circleSpeedMin: 0.6, // × circleSpeed (to 1.0)
   dirChange: [1.5, 3] as readonly number[], // s between changes of circling direction // (B (i): direction flips every 1.5–3 s)
   hesitate: [0.2, 0.5] as readonly number[], // s still, on some of those changes…
@@ -137,7 +137,7 @@ export const MASTER_AI = {
   behindRange: 3,
   behindFor: 0.4, // …for this long is answered (counter sidestep, or a spinning first cut)
   spinTurnRate: 12, // rad/s: the spinning first cut's tell (same tell length)
-  whiffRange: 3.5, // m: a player heavy / sprint attack started this close, in front, that misses him → the counter
+  whiffRange: 3.5 + REACH_DELTA, // (+ the reach delta: a stand-off) m: a player heavy / sprint attack started this close, in front, that misses him → the counter
   approachArc: 0.35, // lateral offset of an approach, × distance (≤ 2.5 m): approaches curve
   preStepChance: 0.15, // a side-step to change the line before a chain
   preStepTime: 0.28,

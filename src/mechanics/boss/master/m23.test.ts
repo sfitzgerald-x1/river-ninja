@@ -101,7 +101,8 @@ describe('M2.3: a rejected grounded step-up', () => {
 
 describe('M2.3: the whiff counter is armed first', () => {
   it("SHOULD: a player 2.95 m in front starts a heavy attack ('heavyAttack' stand-in) and misses → the counter, not a chain", () => {
-    const w = setup(at(0, 0, 6 - 2.95), masterSpawn(at(0, 0, 6)), templeHall());
+    // (SHOGUN-PRESENCE: re-based by his reach delta — the counter's trigger distance is a stand-off)
+    const w = setup(at(0, 0, 6 - (2.95 + MASTER_AI.chainRange - 3.0)), masterSpawn(at(0, 0, 6)), templeHall());
     w.run(0.05);
     engage(w);
     w.run(0.6);
