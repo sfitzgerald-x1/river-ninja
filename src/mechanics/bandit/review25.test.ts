@@ -8,7 +8,7 @@ import { ACTIVATION } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
-import { CAMP, campLevel, kingSpawn } from './arena';
+import { CAMP, campfireBandits, campLevel, kingSpawn } from './arena';
 import { BANDIT_AI, createBanditActor, type BanditActor } from './bandit';
 import { deliverHit, makeHit } from '../shared/damage';
 import { SLEEP_BODY_CLEARANCE } from '../shared/rest';
@@ -25,9 +25,9 @@ const plain = () => ({ ...campLevel(), bounds: box3(-200, -30, -200, 200, 60, 20
 function roadSpawns(): EnemySpawn[] {
   return [
     spawn(801, at(-40, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
-    spawn(802, at(-37, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
+    spawn(802, at(-38.5, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
     spawn(811, at(45, 0, 50), Math.PI, { groupId: 82 }),
-    spawn(812, at(48, 0, 50), Math.PI, { groupId: 82 }),
+    spawn(812, at(47, 0, 50), Math.PI, { groupId: 82 }),
     spawn(821, at(-45, 0, 25), 0, { groupId: 83, ambush: { at: at(-40, 0, 20), radius: 2.5 } }),
     spawn(822, at(-35, 0, 25), 0, { groupId: 83, ambush: { at: at(-40, 0, 20), radius: 2.5 } }),
     spawn(831, at(40, 0, 70), 0, { groupId: 84, patrol: [at(40, 0, 70), at(40, 0, 80)] }),
@@ -58,9 +58,16 @@ describe('K-SLEEP: equivalence — the option changes nothing a player can notic
     it(`20 s with the player standing ${label}: every road bandit ends in the same state (positions to 1e-9) with the option off and on — and the sleepers really slept`, () => {
       const a = scene(false, at(0, 0, z));
       const b = scene(true, at(0, 0, z));
-      a.run(10);
-      b.run(10);
+      a.run(2);
+      b.run(2);
+      const count = () => new Map(road(b).map((x) => [x.id, (x as unknown as { updateCount: number }).updateCount]));
+      const c0 = count();
+      a.run(8);
+      b.run(8);
+      const c1 = count();
       const sleepers = road(b).filter((x) => [801, 802, 811, 812, 821, 822].includes(x.id));
+      // they REALLY slept: in the thin tier at most one update in ACTIVATION.thinEvery steps, in the dormant tier none
+      for (const x of sleepers) expect(c1.get(x.id)! - c0.get(x.id)!, `${x.id} updates in 8 s`).toBeLessThanOrEqual(Math.ceil((8 * 60) / ACTIVATION.thinEvery) + 1);
       for (const x of sleepers) {
         expect(x.canSleep(b.ctx())).toBe(true);
         expect(distXZ(x.pos, b.player.pos)).toBeGreaterThan(ACTIVATION.full);
@@ -209,5 +216,67 @@ describe('K-SLEEP.1: a sleeper\'s world', () => {
       return [a.hp(), a.view().hitFlash.toFixed(6)];
     });
     expect(rows[1]).toEqual(rows[0]);
+  });
+});
+
+// K-SLEEP.2 — two bodies at rest do not move each other (shared rest.ts @ 3204041: bodyNearby ignores a neighbour that is
+// itself at rest): camps sleep; whatever stirs wakes exactly what it can touch.
+describe('K-SLEEP.2: a camp at rest sleeps; what stirs wakes what it can touch', () => {
+  const field = () => ({ ...flatLevel([]), bounds: box3(-250, -30, -250, 250, 60, 250), terrain: terrainFromFn(-250, -250, 1, 501, 501, () => 0) });
+  const opts = (activation: boolean) => ({ activation, autoRespawn: false, check: false });
+  /** The real camp ring (campfireBandits: four sitters round the fire) moved onto open ground, outside any fort. */
+  const ring = () => campfireBandits(91, 600).map((s) => ({ ...s, pos: { x: s.pos.x - CAMP.fire.x + 60, y: 0, z: s.pos.z - CAMP.fire.z } }));
+  const patrol = spawn(611, at(54, 0, -3.2), 0, { groupId: 92, patrol: [at(54, 0, -3.2), at(66, 0, -3.2)] }); // past the ring's south side
+  const ringOf = (w: W) => w.bandits().filter((b) => b.groupId === 91);
+
+  it('sitters 1.5 m apart (the King-camp spacing, here outside a fort) and two lurkers 2 m apart all sleep with the player 150 m away', () => {
+    const pair = [spawn(701, at(60, 0, 0), 0, { groupId: 93, rest: 'sit' }), spawn(702, at(61.5, 0, 0), 0, { groupId: 93, rest: 'sit' })];
+    const lurkers = [spawn(711, at(-60, 0, 10), 0, { groupId: 94, ambush: { at: at(-60, 0, 0), radius: 2.5 } }), spawn(712, at(-60, 0, 12), 0, { groupId: 94, ambush: { at: at(-60, 0, 0), radius: 2.5 } })];
+    const w = setupReal([...pair, ...lurkers, ...ring().map((s) => ({ ...s, pos: { ...s.pos, z: s.pos.z + 40 } }))], at(0, 0, -150), field(), 0, opts(true));
+    w.run(1);
+    for (const b of w.bandits()) expect(b.canSleep(w.ctx()), `${b.id}`).toBe(true);
+  });
+
+  it('the real camp ring asleep 150 m from the player; a patrol of another group walks past it: exactly the sitters it comes within the clearance of wake, and every position matches full rate for 600 ticks', () => {
+    const run = (activation: boolean) => {
+      const w = setupReal([...ring(), patrol], at(60, 0, -150), field(), 0, opts(activation));
+      const trace: string[] = [];
+      const woke = new Set<number>();
+      const touched = new Set<number>();
+      let asleep0 = 0;
+      for (let k = 0; k < 600; k++) {
+        w.step();
+        if (k === 30) asleep0 = ringOf(w).filter((b) => b.canSleep(w.ctx())).length;
+        const p = w.bandits().find((b) => b.id === 611)!;
+        for (const b of ringOf(w)) {
+          const near = distXZ(b.pos, p.pos) <= SLEEP_BODY_CLEARANCE;
+          if (k > 30 && !b.canSleep(w.ctx())) woke.add(b.id);
+          if (near) {
+            touched.add(b.id);
+            expect(b.canSleep(w.ctx())).toBe(false);
+          }
+        }
+        trace.push(w.bandits().map((b) => `${b.id} ${b.pos.x.toFixed(9)},${b.pos.z.toFixed(9)}`).join(' '));
+      }
+      return { trace, woke: [...woke].sort(), touched: [...touched].sort(), asleep0 };
+    };
+    const off = run(false);
+    const on = run(true);
+    expect(on.asleep0).toBe(4);
+    expect(on.trace).toEqual(off.trace);
+    console.log(`[k-sleep.2] patrol past the ring: woke ${on.woke.join(', ')}; came within ${SLEEP_BODY_CLEARANCE} m of ${on.touched.join(', ')} (of 600–603)`);
+    expect(on.woke).toEqual(on.touched);
+    expect(on.woke.length).toBeGreaterThan(0);
+    expect(on.woke.length).toBeLessThan(4);
+  });
+
+  it('one sitter struck by a late shuriken: its neighbours stop sleeping on the next step', () => {
+    const w = setupReal(ring(), at(60, 0, -150), field(), 0, opts(true));
+    w.run(1);
+    const [hit, ...rest] = ringOf(w);
+    for (const b of ringOf(w)) expect(b.canSleep(w.ctx())).toBe(true);
+    deliverHit(w.ctx(), hit, makeHit(w.player, hit, { kind: 'shuriken', damage: 5, knockback: 0 }));
+    w.step();
+    for (const b of rest) expect(b.canSleep(w.ctx()), `${b.id}`).toBe(false);
   });
 });
