@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Level } from '../core/contract';
+import type { DecorKind, Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { deepWaterBoxes } from './water';
@@ -405,6 +405,61 @@ describe('validateLevel', () => {
     }, /patrol leg 0 .* \d+° grade/);
   });
 
+  it('route markers hang anywhere inside the bounds: a flag line 5 m up passes; one outside the level bounds fails', () => {
+    const lv = buildRiverValley(1);
+    const p = lv.spawns.player;
+    const mk = (id: number, x: number, y: number, z: number) => ({ id, kind: 'routeMarker' as DecorKind, pos: { x, y, z }, yaw: 0, scale: 4, seed: 1, tag: 'flags' });
+    const ok = structuredClone(lv);
+    ok.decor.push(mk(99401, p.x + 4, p.y + 5, p.z));
+    expect(validateLevel(ok).filter((m) => /decor 99401/.test(m))).toEqual([]);
+    const high = structuredClone(lv);
+    high.decor.push(mk(99402, p.x + 4, lv.bounds.max.y + 10, p.z));
+    expect(validateLevel(high).some((m) => /decor 99402 \(routeMarker\).*height outside level\.bounds/.test(m))).toBe(true);
+    const off = structuredClone(lv);
+    off.decor.push(mk(99403, lv.bounds.max.x + 10, p.y + 5, p.z));
+    expect(validateLevel(off).some((m) => /decor 99403 \(routeMarker\): outside level\.bounds/.test(m))).toBe(true);
+  }, 120000);
+
+  it('slivers: a 0.1 m strip with an open top beside a wall is reported; a flush vine is not', () => {
+    const lv = buildRiverValley(1);
+    const p = lv.spawns.player;
+    const l = structuredClone(lv);
+    l.solids.push({ id: 99301, box: box3(p.x + 6, p.y - 0.5, p.z, p.x + 6.1, p.y + 1, p.z + 3), material: 'wood', tag: 'fence' });
+    expect(validateLevel(l).some((m) => /solid 99301 \(fence\): a 0\.100 m sliver/.test(m))).toBe(true);
+    const v = structuredClone(lv);
+    v.solids.push({ id: 99302, box: box3(p.x + 6, p.y - 0.5, p.z, p.x + 6.1, p.y + 1, p.z + 3), material: 'vine', tag: 'vine', climbable: true });
+    expect(validateLevel(v).some((m) => /solid 99302.*sliver/.test(m))).toBe(false);
+  }, 120000);
+
+  it('seals and gates: no body starts inside a Fort.seal (valley: a seal over the player start, one over an enemy) or a foreign Fort.gate', () => {
+    const lv = buildRiverValley(1);
+    const sealOver = (l: Level, p: { x: number; y: number; z: number }) => {
+      const f = l.forts[0];
+      f.seal = [box3(p.x - 1, p.y - 0.5, p.z - 1, p.x + 1, p.y + 3, p.z + 1)];
+    };
+    {
+      const l = structuredClone(lv);
+      sealOver(l, l.spawns.player);
+      expect(validateLevel(l).some((m) => /player start: inside fort 1's seal 0/.test(m))).toBe(true);
+    }
+    {
+      const l = structuredClone(lv);
+      const e = l.spawns.enemies.find((q) => q.kind === 'ninja')!;
+      sealOver(l, e.pos);
+      expect(validateLevel(l).some((m) => new RegExp(`ninja ${e.id}: inside fort 1's seal 0`).test(m))).toBe(true);
+    }
+    {
+      // a gate closing on the player start is reported; on the fort's own shogun it is not
+      const l = structuredClone(lv);
+      const p = l.spawns.player;
+      l.forts[0].gate = box3(p.x - 1, p.y, p.z - 1, p.x + 1, p.y + 3, p.z + 1);
+      expect(validateLevel(l).some((m) => /player start: inside fort 1's gate/.test(m))).toBe(true);
+      const boss = l.spawns.enemies.find((q) => q.id === l.forts[0].bossSpawnId)!;
+      l.forts[0].gate = box3(boss.pos.x - 1, boss.pos.y, boss.pos.z - 1, boss.pos.x + 1, boss.pos.y + 3, boss.pos.z + 1);
+      expect(validateLevel(l).some((m) => /inside fort 1's gate/.test(m))).toBe(false);
+    }
+  }, 120000);
+
   it('S5: spawns need the centre ground ± 0.05, 1.9 m clearance (isFree) and ≤ 0.8 m of water', () => {
     expectProblem((l) => (l.spawns.player.y += 0.06), /player start .* not resting on the ground under its centre/);
     expectProblem((l) => {
@@ -492,4 +547,16 @@ describe('validateLevel', () => {
     const findings = validateLevel(makeTestLevel());
     expect(Array.isArray(findings)).toBe(true);
   });
+});
+
+describe('return poses (the valley)', () => {
+  it('the spawn and every checkpoint are valid return poses; a checkpoint in a kill volume is caught', () => {
+    const v = buildRiverValley(1);
+    const poses = (l: Level) => validateLevel(l).filter((p) => /return pose|hazard zone/.test(p) && /player start|checkpoint|section/.test(p));
+    expect(poses(v)).toEqual([]);
+    const m = structuredClone(v);
+    const cp = m.checkpoints[2].pos;
+    m.zones.push({ id: 99402, kind: 'killVolume', box: box3(cp.x + 0.5, cp.y - 1, cp.z - 1, cp.x + 1.5, cp.y + 2, cp.z + 1) });
+    expect(poses(m).join('\n')).toMatch(/checkpoint .*not a return pose — a hazard zone within 0\.5 m/);
+  }, 120_000);
 });
