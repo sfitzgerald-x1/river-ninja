@@ -176,7 +176,7 @@ export const PLAYER = {
   hitstun: 0.25, // s without control after a hit
   hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)
-  hazardDamage: 1, // deepWater / killVolume: lose this many pips and return to the last safe ground (dead only at 0 HP)
+  hazardDamage: 1, // killVolume / the kill plane: lose this many pips and return to the last safe ground (dead only at 0 HP). WATER NEVER HURTS (user rule): a 'deepWater' zone returns him with NO pip lost (see shared/player.ts)
   hitFlashTime: 0.18,
   regenDelay: 8, // s without damage before regen starts
   regenInterval: 4, // s per pip
