@@ -19,30 +19,12 @@ export function solidOverlaps(s: Solid, b: Box3): boolean {
 }
 
 /**
- * Math.hypot(a, b) without its allocation (V8 boxes the arguments of every hypot call: a hot-path garbage source). The
- * same algorithm as V8's builtin (scale by the larger magnitude, Kahan-compensated sum, sqrt × max), so results are
- * bit-identical to Math.hypot in Chrome / node — which keeps nearest-segment ties and every contact normal unchanged.
+ * Planar length. Delegates to the engine's own Math.hypot so every engine computes exactly what main did (a hand-rolled
+ * copy of V8's algorithm matched Chrome / node bit for bit but rounded differently from JavaScriptCore's builtin and
+ * flipped a river-edge water test there — PR #128 review). Kept as a named helper for the call sites.
  */
 export function hypot2(a: number, b: number): number {
-  const x = Math.abs(a);
-  const y = Math.abs(b);
-  if (x === Infinity || y === Infinity) return Infinity;
-  if (x !== x || y !== y) return NaN;
-  const max = Math.max(x, y);
-  if (max === 0) return 0;
-  let sum = 0;
-  let comp = 0;
-  let n = x / max;
-  let summand = n * n - comp;
-  let pre = sum + summand;
-  comp = pre - sum - summand;
-  sum = pre;
-  n = y / max;
-  summand = n * n - comp;
-  pre = sum + summand;
-  comp = pre - sum - summand;
-  sum = pre;
-  return Math.sqrt(sum) * max;
+  return Math.hypot(a, b);
 }
 
 /** Horizontal unit normal pointing from a cylinder solid's axis toward (x, z). */
@@ -979,10 +961,10 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
   return riverSampleInto(r, x, z, out);
 }
 
-/** riverSample into `out` (returned), or null: allocation-free. */
+/** riverSample into `out` (returned), or null: no per-segment result objects. */
 export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
   // nearest segment tracked in scalars (one result object per call at most; was one per closer segment), distances by
-  // hypot2 (= Math.hypot bit for bit, without its allocation) so equidistant segments tie-break exactly as before
+  // the engine's Math.hypot, exactly as main, so equidistant segments tie-break as before on every engine
   let found = false;
   let bDist = 0;
   let bHalf = 0;
@@ -998,22 +980,7 @@ export function riverSampleInto<T extends { dist: number; halfWidth: number; sur
     const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
     const px = a.x + ex * t;
     const pz = a.y + ez * t;
-    // = hypot2(x − px, z − pz), inlined: a call returning a double boxes it in V8 when not inlined (per segment)
-    const ax = Math.abs(x - px);
-    const az = Math.abs(z - pz);
-    let dist: number;
-    if (ax === Infinity || az === Infinity) dist = Infinity;
-    else if (ax !== ax || az !== az) dist = NaN;
-    else {
-      const max = Math.max(ax, az);
-      if (max === 0) dist = 0;
-      else {
-        // V8's Kahan-compensated sum of two terms: the first step's compensation is always 0
-        const n1 = ax / max;
-        const n2 = az / max;
-        dist = Math.sqrt(n1 * n1 + n2 * n2) * max;
-      }
-    }
+    const dist = Math.hypot(x - px, z - pz); // the engine builtin, exactly as main (see hypot2)
     if (!found || dist < bDist) {
       found = true;
       bDist = dist;
