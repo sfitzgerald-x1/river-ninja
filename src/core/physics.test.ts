@@ -92,4 +92,26 @@ describe('PhysicsWorld 3D', () => {
     expect(w.waterAt(0, 50)).not.toBeNull();
     expect(w.waterAt(0, 0)).toBeNull();
   });
+
+  it('walks uphill on terrain without sinking, and lifts a body spawned under the terrain', () => {
+    const level = makeTestLevel();
+    const w = new PhysicsWorld(level);
+    const b = body(10, 1, 14);
+    let grounded = false;
+    let minAbove = Infinity;
+    for (let i = 0; i < 400; i++) {
+      b.vel.x = 8; // toward the hill at x 35
+      b.vel.y -= 32 / 60;
+      const c = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded });
+      grounded = c.grounded;
+      if (i > 10) minAbove = Math.min(minAbove, b.pos.y - w.terrainHeight(b.pos.x, b.pos.z));
+    }
+    expect(minAbove).toBeGreaterThan(-0.05);
+    const s = body(6, 0, 34); // terrain here is ~0.19 m above y=0
+    for (let i = 0; i < 30; i++) {
+      s.vel.y -= 32 / 60;
+      w.moveAndCollide(s, 1 / 60);
+    }
+    expect(s.pos.y).toBeGreaterThan(w.terrainHeight(6, 34) - 0.02);
+  });
 });
