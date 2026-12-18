@@ -205,6 +205,7 @@ describe('the ascent relief', () => {
     const zoneKinds = { low: new Map<string, number>(), pond: new Map<string, number>(), upper: new Map<string, number>() };
     let dense = 0;
     let near = 0;
+    const sparse: string[] = [];
     for (let x = -140; x <= 140; x += 4)
       for (let z = -290; z <= 295; z += 4) {
         const b = bm(x, z);
@@ -223,6 +224,7 @@ describe('the ascent relief', () => {
         if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow' && !inSight) {
           near++;
           if (b.density >= 0.4) dense++;
+          else if (sparse.length < 12) sparse.push(`(${x}, ${z}) ${b.kind} ${b.density.toFixed(2)}`);
         }
       }
     const top = (m: Map<string, number>) => [...m.entries()].filter(([k]) => k !== 'none' && k !== 'rock').sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -231,7 +233,7 @@ describe('the ascent relief', () => {
     expect(top(zoneKinds.low)).toBe('bamboo');
     expect(top(zoneKinds.pond)).toBe('maple');
     expect(top(zoneKinds.upper)).toBe('cedar');
-    expect(dense / near).toBeGreaterThan(0.6);
+    expect(dense / near, `sparse: ${sparse.join(' | ')}`).toBeGreaterThan(0.6);
   });
 
   it('deterministic: two builds of a seed are identical', () => {

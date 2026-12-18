@@ -1429,7 +1429,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       const sz = c.z + (q === 1 ? d : q === 3 ? -d : 0);
       const sr = b.terrainRange(rectXZ(sx - sw / 2, sz - sw / 2, sx + sw / 2, sz + sw / 2));
       const sb = box3(sx - sw / 2, sr.min - 0.5, sz - sw / 2, sx + sw / 2, sr.max + rng.range(1.5, 1.9), sz + sw / 2);
-      if (info.pathD[vi(sx, sz)] > 3.5 && free(sb, 0.6) && top - sb.max.y <= 3.4) step = sb;
+      if (info.pathD[vi(sx, sz)] > 3.5 && free(sb, 0.85) && top - sb.max.y <= 3.4) step = sb;
     }
     if (!step) continue;
     b.solid(box, 'rock', { tag: 'rock', climbable: true });
@@ -1649,7 +1649,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
         const tY = Math.max(sr.max + 0.6, foot.y + 1.5 * (s2 + 1));
         const bx4 = box3(sx - w / 2, sr.min - 0.5, sz - w / 2, sx + w / 2, Math.min(tY, top.y + 0.8), sz + w / 2);
         void stepTop;
-        if (bx4.max.y < sr.max + 0.4 || nearWater(sx, sz, 0.6) || !free(bx4, 0.15) || info.pathD[vi(sx, sz)] < 4) ok = false;
+        if (bx4.max.y < sr.max + 0.4 || nearWater(sx, sz, 0.6) || !free(bx4, 0.85) || info.pathD[vi(sx, sz)] < 4) ok = false;
         else steps.push(bx4);
       }
       if (!ok) continue;
@@ -1668,7 +1668,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       const w = rng.range(1.2, 2.2);
       const rr = b.terrainRange(rectXZ(x - w / 2, z - w / 2, x + w / 2, z + w / 2));
       const bx5 = box3(x - w / 2, rr.min - 0.4, z - w / 2, x + w / 2, rr.max + rng.range(0.8, 1.6), z + w / 2);
-      if (nearWater(x, z, 0.8) || rr.max - rr.min > 1.2 || !free(bx5, 0.5) || info.pathD[vi(x, z)] < 4) continue;
+      if (nearWater(x, z, 0.8) || rr.max - rr.min > 1.2 || !free(bx5, 0.85) || info.pathD[vi(x, z)] < 4) continue;
       b.solid(bx5, 'rock', { tag: 'rock' });
       keep.push({ x0: bx5.min.x, z0: bx5.min.z, x1: bx5.max.x, z1: bx5.max.z });
       pieces.push(bx5);
@@ -1737,7 +1737,9 @@ export type BiomeKind = 'bamboo' | 'cedar' | 'pine' | 'maple' | 'meadow' | 'rock
 export interface Biome {
   kind: BiomeKind;
   density: number;
-  /** Within a chain's reach (CONTAIN.reachH + 2 m) of a containment line: plant nothing climbable (no tree ≥ the climb height). */
+  /** Plant nothing climbable here (no tree ≥ the climb height): within a chain's reach (CONTAIN.reachH + 2 m) of a
+   *  containment line, within 8 m of an arena pad, and on sheer rock beside a path (kind 'rock' there = shrubs, ferns,
+   *  hanging grass on a cut's faces and lips). */
   noClimbable: boolean;
 }
 
@@ -1753,8 +1755,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map(() => layout.river.width), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
   const pond = layout.pond;
   const gates = layout.paths.find((p) => p.id === 'thousand-gates');
-  const top = layout.stops.find((s) => s.kind === 'temple') ?? layout.stops[layout.stops.length - 1];
-  const sightFrom = [layout.stops.find((s) => s.kind === 'spawn'), layout.stops.find((s) => s.kind === 'pond')].filter((s): s is AscentStop => !!s);
+  const sightLines = sightTargets(layout);
   const g = info.grid;
   const idx = (x: number, z: number) => Math.round((z - g.originZ) / g.cellSize) * g.cols + Math.round((x - g.originX) / g.cellSize);
   return (x: number, z: number): Biome => {
@@ -1768,21 +1769,21 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const rv = river.sample(x, z);
     if (rv && rv.dist < rv.halfWidth + 1.5) return { kind: 'none', density: 0, noClimbable: true };
     const slope = hf.slopeDeg(x, z);
-    if (slope > 52) return { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < CONTAIN.reachH + 2 };
+    // sheer rock: bare far from the paths; beside a path (a cut's faces and lips) shrubs, ferns and hanging grass —
+    // dense, never climbable (noClimbable: true)
+    if (slope > 52) return info.pathD[i] < 8 ? { kind: 'rock', density: 0.6, noClimbable: true } : { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < CONTAIN.reachH + 2 };
     const y = hf.height(x, z);
     const moist = rv ? 1 - smoothstep(rv.halfWidth + 2, rv.halfWidth + 24, rv.dist) : 0;
     const shelfY = info.shelf(x, z);
     const above = y - shelfY;
     // sight lines to the hilltop: thin the trees under each line where it passes < 18 m over the ground
+    // (the same lines the sight test measures: from the grove's north edge and the pond's south shore — the grove
+    // itself, behind the eye point, stays thick)
     let sight = 1;
-    for (const s of sightFrom) {
-      const ax = s.centre[0];
-      const az = s.centre[1];
-      const bx = top.centre[0];
-      const bz = top.centre[1];
-      const sn = segNear(ax, az, bx, bz, x, z);
-      if (sn.d < 14) {
-        const lineY = s.y + 1.7 + (top.y + 8 - s.y - 1.7) * sn.t;
+    for (const s of sightLines) {
+      const sn = segNear(s.from[0], s.from[2], s.to[0], s.to[2], x, z);
+      if (sn.d < 14 && sn.t > 0) {
+        const lineY = s.from[1] + (s.to[1] - s.from[1]) * sn.t;
         if (lineY - y < 18) sight = Math.min(sight, smoothstep(4, 14, sn.d));
       }
     }
