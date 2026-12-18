@@ -163,7 +163,15 @@ export class Grove {
         const radius = kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
-      let rigid = (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
+      let rigid = (kind === 'pine' || kind === 'cedar' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
+      if(kind==='cedar' && !rigid) {
+        const radius=.28*scale;
+        rigid=new Stem({id:seed,tag:'trunk',material:'wood',shape:'cylinder',box:{
+          min:{x:p.x-radius,y:p.y-.6,z:p.z-radius},
+          max:{x:p.x+radius,y:p.y+5.59*scale,z:p.z+radius},
+        }});
+        this.stems.push(rigid);
+      }
       if (kind === 'bamboo' && !rigid) {
         // Decor-only on the ascent. Give each authored cane one render stem
         // using World's dimensions. Never add anything to the physics level.
@@ -194,7 +202,10 @@ export class Grove {
         matrix.setPosition(p.x-4.1*dx,p.y,p.z-4.1*dz);
         if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
       }
-      if (rigid) this.crowns.push({ kind, stem: rigid, matrix });
+      if (rigid) {
+        if(kind==='cedar') rigid.bark=3;
+        this.crowns.push({ kind, stem: rigid, matrix });
+      }
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom') {
         const radius = .344 * scale;
         // The test range also has non-colliding trees. Their render-only stems
@@ -202,6 +213,7 @@ export class Grove {
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
           min: { x:p.x-radius, y:p.y-.6, z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
         } });
+        stem.bark=kind==='maple'?1:kind==='blossom'?2:0;
         if (!rigid) { stem.active = false; this.stems.push(stem); }
         this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
       }
@@ -216,7 +228,7 @@ export class Grove {
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        const plantKind = kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
+        const plantKind = kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
           d.tag === 'fern' ? 'fern' : 'grass';
         plant(plantKind, pos, scale, yaw, seed);
       }
