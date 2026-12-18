@@ -40,6 +40,29 @@ it('keeps sharpened tips at the authored height and the ends clear of both low a
   }
 });
 
+it('supports the full crest between stakes, including both vault runs, within 5 cm of collision',()=>{
+  const material=new T.MeshBasicMaterial(),ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  let vaults=0,rays=0,worst=0;
+  for(const s of walls) {
+    const {min,max}=s.box,dx=max.x-min.x,dz=max.z-min.z;
+    const n=Math.max(1,Math.round(Math.max(dx,dz)/.46));
+    if(gates.some(g=>Math.abs(g.min.y-max.y)<.001 && g.max.x>min.x && g.min.x<max.x && g.max.z>min.z && g.min.z<max.z)) vaults++;
+    const f=new Forms();f.solid(s);const mesh=f.mesh(material);
+    // Every joint, both shoulders and the centre line. Also check the
+    // stake centres, intermediate flanks and ends of the walkable top.
+    for(let j=0;j<=4*n;j++) for(const across of [.02,.5,.98]) {
+      const along=T.MathUtils.clamp(j/(4*n),.0001,.9999);
+      ray.ray.origin.set(min.x+dx*(dx>dz?along:across),max.y+1,min.z+dz*(dx>dz?across:along));
+      const hit=ray.intersectObject(mesh)[0];
+      worst=Math.max(worst,hit?Math.abs(hit.point.y-max.y):Infinity);rays++;
+    }
+    mesh.geometry.dispose();
+  }
+  material.dispose();
+  expect(vaults).toBeGreaterThanOrEqual(2);
+  expect(worst,`${rays} crest rays over ${walls.length} walls (${vaults} vaults)`).toBeLessThan(.05);
+});
+
 it('fills every authored entrance when closed, including taller containment doors above the vaults',()=>{
   const material=new T.MeshBasicMaterial();
   for(const {min,max} of gates) for(const rise of [0,3.7]) {

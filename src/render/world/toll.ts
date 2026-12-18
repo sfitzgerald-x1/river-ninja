@@ -78,7 +78,14 @@ export function tollBanks(site:Crossing,level:Level,field:Heightfield,paths:Walk
 
 const ink='#23232b', cedar='#823e28', wood='#83604a', bark='#4e3832';
 const red='#c22e19', wine='#721c18', straw='#dda650', cloth='#f4eadd';
-const shaft=new T.CylinderGeometry(.5,.5,1,12), spike=new T.CylinderGeometry(.035,.5,1,6);
+const shaft=new T.CylinderGeometry(.5,.5,1,12);
+// A hewn chisel point instead of a cone: the triangular faces stand
+// proud of the crest rail, so the cuts read even on a nearly flush top.
+const spike=new T.BufferGeometry();
+spike.setAttribute('position',new T.Float32BufferAttribute([
+  -.5,-.5,.5, .5,-.5,.5, 0,.5,.5, -.5,-.5,-.5, .5,-.5,-.5, 0,.5,-.5,
+],3));
+spike.setIndex([0,1,2, 5,4,3, 0,2,5, 0,5,3, 2,1,4, 2,4,5, 0,3,4, 0,4,1]);
 export const boards=['#c09669','#a7704e','#ad8261','#d3ab79'];
 
 /** A torn fork, a crooked selvage and a circular three-cut crest. Work
@@ -200,11 +207,15 @@ export abstract class TollKit extends Architecture {
     } else if(s.group===101 && s.tag==='palisade') {
       if(d>w) this.yaw=Math.PI/2;
       const span=Math.max(w,d), depth=Math.min(w,d), count=Math.max(1,Math.round(span/.46)), pitch=span/count;
-      this.box('#302528',0,h*.392,0,span,h*.784,.86*depth);
+      // Back every joint right out to the shoulders, including the short
+      // vault runs. Only the last four centimetres break the skyline.
+      const crest=h-.04, band=Math.min(.43,h*.15);
+      this.box('#302528',0,crest/2,0,span,crest,.86*depth);
+      this.box(bark,0,crest-band/2,0,span,band,depth);
       for(let i=0;i<count;i++) {
-        const x=(i+.5)*pitch-span/2, tip=Math.min(h*.19,r.range(.27,.78));
+        const x=(i+.5)*pitch-span/2, tip=band*r.range(.66,1);
         this.add(shaft,r.pick([wood,cedar,bark,'#684633']),x,(h-tip)/2,0,pitch,h-tip,depth);
-        this.add(spike,r.pick(['#be8756','#94542d','#d29b60']),x,h-tip/2,0,pitch,tip,depth);
+        this.add(spike,r.pick(['#be8756','#94542d','#d29b60']),x,h-tip/2,0,pitch,tip,depth+.018);
         if(i%4===1) for(const f of [.36,.72]) for(const k of [-1,0,1])
           this.box(k===0?ink:straw,x,h*f+k*.071,0,.16,.06,depth+.094);
       }
