@@ -85,12 +85,14 @@ export class Heavy {
       t = smoothstep(k === 'slam' ? 0.39 : 0.19, 0.97, p);
     } else if (a === 'stagger' || a === 'hurt') {
       to = broken;
-      t = smoothstep(0, 0.14, p) * (1 - smoothstep(0.73, 1, p));
+      t = smoothstep(0, 0.14, p) * (1 - smoothstep(a === 'stagger' ? 0.43 : 0.73, 1, p));
     } else if (a === 'alerted') {
       to = ready;
       t = smoothstep(0, 0.4, p) * (1 - smoothstep(0.54, 1, p));
     }
     for (let i = 0; i < this.frame.length; i++) this.frame[i] = from[i] + (to[i] - from[i]) * t;
+    // Absorb the leg cut on bent knees without losing the two-handed grip.
+    if (a === 'stagger') this.frame[8] += 0.19 * t;
     // Carry the hands forward past the brow, not through the face.
     if (k === 'slam' && (active || a === 'windup')) this.frame[2] += 0.204 * Math.sin(t * Math.PI);
     if (k === 'sweep' && cutting) this.frame[2] += 0.148 * Math.sin(t * Math.PI);
