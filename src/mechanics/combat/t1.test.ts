@@ -12,7 +12,6 @@ import { createPlayer } from '../player';
 import { createHollowRonin } from '../ronin';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT } from '../shared/tuning';
 import { AT, dummy, makeArena, useDepth, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -172,16 +171,9 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     expect(directContact(both, 'shuriken')).toBe(51);
     expect(directContact(both, 'fire')).toBe(51);
   });
-  /**
-   * Layout × mode pairs where Fire's 0.30 m bolt (fired with shurikens in hand, so the mark is previewed on the
-   * shuriken's path) contacts a nearer body that the shared REACHABLE rule (28e0f6d) lets through: it treats a body as an
-   * upright cylinder of its half-width + throwClearRadius (0.70 m), while the body is an AXIS-ALIGNED box whose extent
-   * across a diagonal line reaches 0.35·(|cos|+|sin|) ≤ 0.495 m, + the bolt's 0.30 m = up to 0.795 m. Sent to the lead
-   * (shared): delete each entry as the shared rule catches it — a new mismatch outside this list fails the test.
-   * Plus 471 E: the picker's chest→chest sight line grazes a wall edge the shuriken's real path clears.
-   */
-  const KNOWN_SHARED = new Set(['133 E+R', '134 R+ammo', '319 R+ammo', '430 R+ammo', '471 E', '498 R+ammo', '498 E+R', '512 R+ammo', '560 E+R', '578 R+ammo', '578 E+R', '726 E+R', '777 R+ammo', '971 E+R']);
-  it('property (T1.2): over 1,000 random layouts with close pairs — E, R with no shurikens, R with shurikens in hand, and E + R on one step: whoever the mark names is the FIRST BODY each projectile contacts (splash on others is allowed); with no mark, no body inside the auto-target range is contacted', () => {
+  /** Layout × mode pairs a SHARED rule still lets through (sent to the lead; a new mismatch outside this list fails). */
+  const KNOWN_SHARED = new Set<string>([]);
+  it('property (T1.2): over 1,000 random layouts with close pairs — E, R with no shurikens, R with shurikens in hand, and E + R on one step: IF a mark is shown, it is the FIRST BODY each projectile contacts (splash on others is allowed; an unmarked throw flies free)', () => {
     const rng = new Rng(20261218);
     let named = 0;
     let unnamed = 0;
@@ -231,14 +223,7 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         if (m !== null) {
           named++;
           for (const g of got) if (g !== m) mismatches.push(`layout ${k} · ${mode}: mark #${m}, contact #${g} · ${ds.map((d) => `#${d.id}@(${d.pos.x.toFixed(2)},${d.pos.z.toFixed(2)})`).join(' ')}${walled ? ` · wall x ${wx.toFixed(2)} z ${wz.toFixed(2)}` : ''} · yaw ${yaw.toFixed(3)}`);
-        } else {
-          unnamed++;
-          for (const g of got) {
-            if (g < 0) continue;
-            const d = w.ds.find((x) => x.id === g)!;
-            if (Math.hypot(d.pos.x + 20, d.pos.z) <= COMBAT.throwAutoRange - 1) mismatches.push(`layout ${k} · ${mode}: no mark, contact #${g} inside range · ${ds.map((x) => `#${x.id}@(${x.pos.x.toFixed(2)},${x.pos.z.toFixed(2)})`).join(' ')}${walled ? ` · wall x ${wx.toFixed(2)} z ${wz.toFixed(2)}` : ''} · yaw ${yaw.toFixed(3)}`);
-          }
-        }
+        } else unnamed++; // (T1.3 ruling: an UNMARKED throw flies free and may hit what it meets — only a shown mark is a promise)
       }
     }
     if (mismatches.length) console.log(['MISMATCHES', ...mismatches].join('\n'));

@@ -136,3 +136,9 @@
   box-shadow: 0 0 0 2px #fff9e8, 1px 2px 0 3px currentColor;
   opacity: .85;
 }
+
+/* A throw would land (the HUD marks the foe): a red pip on the shuriken and Fire buttons. */
+.rn-touch button.targeted::after {
+  content: ''; position: absolute; top: 14%; right: 16%; width: 9px; height: 9px; border-radius: 50%;
+  background: #d11a14; box-shadow: 0 0 0 2px #1a1714; pointer-events: none;
+}
