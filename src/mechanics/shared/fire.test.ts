@@ -205,6 +205,43 @@ describe('auto-target for throws (targeting.ts)', () => {
     expect(d.z).toBeGreaterThan(0.9);
   });
 
+  it('AIM is strictly angle-first, the range has no float edge, and NEAREST only counts enemies the camera frames', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const a = new TrainingDummy({ id: 50, pos: AT(-15, 19) });
+    const b = new TrainingDummy({ id: 51, pos: AT(-15, 5) });
+    for (const x of [p, a, b]) w.sim.add(x);
+    w.run(0.3);
+    const origin = p.motor.center();
+    a.pos.y = b.pos.y = p.pos.y;
+    // b is 0.05° off the ray at 5 m, a exactly on it at 19 m: the angle decides, not the distance
+    b.pos.x = -15 + 5 * Math.tan((0.05 * Math.PI) / 180);
+    const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
+    expect(Math.abs(p.motor.center().x - a.pos.x)).toBeLessThan(1e-9);
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // a target at exactly the range, a few degrees off: in (no floating-point edge)
+    b.pos = AT(40, 5, p.pos.y);
+    const deg3 = (3 * Math.PI) / 180;
+    const chestUp = a.bounds().min.y + (a.bounds().max.y - a.bounds().min.y) * 0.6 - origin.y;
+    const flat = Math.sqrt(COMBAT.throwAutoRange ** 2 - chestUp ** 2);
+    a.pos = { x: origin.x + flat * Math.sin(deg3), y: p.pos.y, z: origin.z + flat * Math.cos(deg3) };
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // an over-the-shoulder camera: the nearer enemy is 54° off the camera's centre (the HUD could not mark it), the
+    // farther one is framed — NEAREST takes the framed one
+    p.pos.x = -20;
+    p.pos.z = 0;
+    const o2 = p.motor.center();
+    a.pos = AT(-12.81, 3.51, p.pos.y);
+    b.pos = AT(-24.09, 8.02, p.pos.y);
+    const shoulder = { cameraPos: { x: -20.45, y: o2.y + 0.4, z: -2 }, aimDir: { x: 0, y: 0, z: 1 } };
+    expect(pickThrowTarget(w.ctx(), p, o2, shoulder)?.id).toBe(51);
+    // steep pitch: an enemy ahead of the player but far above the frame is not NEAREST-eligible
+    const down = { cameraPos: { x: -20, y: o2.y + 6, z: -1 }, aimDir: { x: 0, y: -0.94, z: 0.342 } }; // looking 70° down
+    b.pos = AT(40, 5, p.pos.y);
+    a.pos = AT(-20, 14, p.pos.y);
+    expect(pickThrowTarget(w.ctx(), p, o2, down)).toBeNull();
+  });
+
   it('an enemy behind a wall is skipped, in both tiers', () => {
     const w = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });
@@ -219,7 +256,7 @@ describe('auto-target for throws (targeting.ts)', () => {
     const west = { cameraPos: origin, aimDir: { x: -1, y: 0, z: 0 } };
     expect(w.sim.physics.lineOfSight(origin, { x: -47, y: origin.y, z: 74 })).toBe(false);
     expect(pickThrowTarget(w.ctx(), p, origin, west)).toBeNull(); // aimed straight at him through the wall; `open` is 90° off: outside the screen cone
-    const north = { cameraPos: origin, aimDir: { x: -0.5, y: 0, z: 0.866 } }; // both on screen: the hidden one is nearer
+    const north = { cameraPos: origin, aimDir: { x: -0.7, y: 0, z: 0.714 } }; // 44° west of north: both on screen (the hidden one 46° off, nearer; the open one 44° off)
     expect(pickThrowTarget(w.ctx(), p, origin, north)?.id).toBe(51);
   });
 
