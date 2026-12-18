@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import type { SimContext } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { FIXED_DT } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { makeTestLevel } from '../../core/testLevel';
+import { fireField } from './fire';
+import { fireLeavesPath } from './firepath';
+
+function world() {
+  const sim = new Sim(makeTestLevel());
+  const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
+  const fire = fireField(sim.physics);
+  const ground = (x: number, z: number): Vec3 => ({ x, y: sim.physics.groundHeight(x, z, 50).y, z });
+  return { sim, ctx, fire, ground };
+}
+
+describe('fire path (shared/firepath.ts)', () => {
+  // an open, flat patch of the test range (the same spot the fire tests use)
+  const rect = { x0: -22, z0: -2, x1: -8, z1: 12 };
+
+  it("open ground with no fire: a route exists; a candidate over the player's own feet leaves none", () => {
+    const w = world();
+    const from = w.ground(-18, 5);
+    const to = w.ground(-12, 5);
+    expect(fireLeavesPath(w.ctx(), from, to, { rect })).toBe(true);
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: { ...from }, radius: 1.5 } })).toBe(false);
+  });
+
+  it('a candidate beside the straight line is walked round; one that would cover the goal is refused', () => {
+    const w = world();
+    const from = w.ground(-18, 5);
+    const to = w.ground(-12, 5);
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: w.ground(-15, 5), radius: 1.2 } })).toBe(true);
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: { ...to }, radius: 1.2 } })).toBe(false);
+  });
+
+  it("fire burning the player's feet may be walked out of; a hostile patch he is NOT standing in blocks from the first edge", () => {
+    const w = world();
+    const from = w.ground(-18, 5);
+    const to = w.ground(-12, 5);
+    w.fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: { ...from }, radius: 1.5, duration: 6, hitKind: 'enemyFire' });
+    expect(fireLeavesPath(w.ctx(), from, to, { rect })).toBe(true); // out of his own patch, then on
+    // a wall of fire across the whole rect between him and the goal: no unburnt crossing is left
+    for (let z = -2; z <= 12; z += 1.5) w.fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: w.ground(-15, z), radius: 1.2, duration: 6, hitKind: 'enemyFire' });
+    expect(fireLeavesPath(w.ctx(), from, to, { rect })).toBe(false);
+  });
+});
