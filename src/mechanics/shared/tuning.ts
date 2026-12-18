@@ -757,7 +757,7 @@ export const BANDIT_KING = {
   radius: 0.8,
   height: 2.6,
   bodyWeight: 8,
-  hp: 420,
+  hp: 380, // 420 → 380 with the contact changes below (K8b, 20 seeds, ascent camp: spam 0, panic 0, decent 16, skilled 19 at ≈ 95–103 s, deck camper never clean)
   damageTakenMul: 1.0, // in his openings (recoveries, release, wall stun, stagger); measured: at 0.8 a skilled fight ran 100–130 s
   guardedTakenMul: 0.5, // outside his openings: mashing into his guard pays half
   armourBreakPoise: 25, // poise only drops in his openings or from hits with at least this much poise damage: a masher never breaks him
@@ -769,8 +769,8 @@ export const BANDIT_KING = {
   staggerTime: 1.6,
   walkSpeed: 3.4,
   turnRate: 3.2,
-  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
-  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, contactMargin: 0.1, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 }, // contact = his BODY swept along his travel + contactMargin (hits at ≈ 1.15 m centre to centre); `halfWidth` is no longer read (remove once nothing references it)
+  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 1.9, arcDeg: 140, damage: 1, recover: 0.9 }, // range 3.0 → 1.9: the blade's real reach on the Characters model; paid for by a planted step-in (≤ 1.2 m per swing), not by shorter tells
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
   henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
