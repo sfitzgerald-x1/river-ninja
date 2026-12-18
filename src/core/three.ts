@@ -53,8 +53,9 @@ export function createStage(parent: HTMLElement = document.body): Stage {
       fn(stage.width, stage.height, stage.dpr);
     },
     applyCamera(rig) {
-      camera.position.set(rig.position.x, rig.position.y, rig.position.z);
-      camera.lookAt(rig.target.x, rig.target.y, rig.target.z);
+      const sh = rig.shake ?? { x: 0, y: 0, z: 0 };
+      camera.position.set(rig.position.x + sh.x, rig.position.y + sh.y, rig.position.z + sh.z);
+      camera.lookAt(rig.target.x + sh.x, rig.target.y + sh.y, rig.target.z + sh.z);
       if (camera.fov !== rig.fov) {
         camera.fov = rig.fov;
         camera.updateProjectionMatrix();
