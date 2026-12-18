@@ -254,7 +254,7 @@ export class Grove {
     // in a snow level. One owner per stamp; the whole grove retires together.
     const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
-      winter && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind) ? 'blossom' : 'green';
+      winter && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind) ? kind : 'green';
     const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     let green:T.Texture|undefined;
     this.activeStands = Array.from(this.stands.values());
@@ -263,6 +263,9 @@ export class Grove {
       const key = surface(stand.kind);
       if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
+        // The red channel is not a species marker: autumn leaves are red too.
+        if(key==='blossom') material.defines={...material.defines,INK_PETALS:1};
+        if(key==='maple') material.defines={...material.defines,INK_AUTUMN:1};
         if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
         if(key==='bamboo'||key==='needles') frost(material,level.backdrop);
         if(key!=='blossom' && green) material.map=green;
