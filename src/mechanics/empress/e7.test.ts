@@ -42,30 +42,7 @@ function releaseStep(): number {
 }
 
 describe('E7 1: a tie at the release goes to the player', () => {
-  it('the 4th shuriken resolving on the release step or before: a break, 0 bolts one step later; on the step after: the fan flies, no break', () => {
-    const R = releaseStep();
-    const rows: string[] = [];
-    for (const k of [R - 2, R - 1, R, R + 1]) {
-      const w = start('fan');
-      for (let i = 1; i <= k + 1; i++) {
-        if (i === R - 30 || i === R - 25 || i === R - 20 || i === k) shuriken(w); // three during the charge, the 4th to land on step k
-        w.step();
-        heal(w);
-      }
-      rows.push(`4th on step ${k - R >= 0 ? '+' : ''}${k - R}: breaks ${w.empress.stats.breaks}, bolts alive ${liveBolts(w)}, act ${act(w)}`);
-      if (k <= R) {
-        expect(w.empress.stats.breaks).toBe(1);
-        expect(liveBolts(w)).toBe(0);
-        expect(act(w)).toBe('drop');
-      } else {
-        expect(w.empress.stats.breaks).toBe(0);
-        expect(liveBolts(w)).toBe(5);
-        expect(act(w)).not.toBe('drop');
-      }
-    }
-    console.log(`E7 1 (release on step ${R}): ${rows.join(' · ')}`);
-  });
-
+  // (E8: the tie rule is now the STAGED release — see e8.test.ts)
   it('the player killed before her update on the release step: no throw after playerDied, 0 live bolts on the next step', () => {
     const R = releaseStep();
     const w = start('fan');
