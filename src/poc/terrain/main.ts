@@ -22,7 +22,9 @@ import { InkWorldRenderer } from '../../render/world';
 import { buildRiverValley, validateLevel, valleySites } from '../../world';
 import { LANDFORM_INFO, LANDFORM_TABLE, siteField, SLOPE_BANDS, terrainMetrics, valleyLandforms, type LandformFeature } from '../../world/landforms';
 import { terrainMax as terrainMaxAt, walkerSpot } from '../world/placement';
-import { ASCENT } from '../../world/ascent/layout';
+import { ascent1ADraft } from '../../world/relief.draft';
+// DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
+const ASCENT = ascent1ADraft();
 import { buildAscentPreview, bypassAnalysis, layoutSites, sealBoxes, type AscentPreview, type BiomeKind } from '../../world/relief';
 
 const params = new URLSearchParams(location.search);

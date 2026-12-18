@@ -3,7 +3,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { siteRectDistance } from './sites';
-import { ASCENT } from './ascent/layout';
+import { ascent1ADraft } from './relief.draft';
+// DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
+const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
@@ -49,8 +51,11 @@ describe('the ascent relief', () => {
       for (const s of sights) expect(s.min, `${s.name} at (${s.at.map((v) => v.toFixed(1))})`).toBeGreaterThan(0.5);
       // water: the river's surface never rises downstream; the pond is still, ≥ 1.2 m deep in its middle ring, its rim
       // shallow (≤ 0.4 m over the first 2 m), the island dry to ≥ 6.5 m from its centre, the north landing dry
-      const r = lv.rivers[0];
-      for (let i = 1; i < r.surfaceY.length; i++) expect(r.surfaceY[i]).toBeLessThanOrEqual(r.surfaceY[i - 1] + 1e-9);
+      // (the level's river is split at every fall: each reach falls or stays level, and each starts below the last's end)
+      const reaches = lv.rivers.filter((q) => q.flow > 0);
+      for (const q of reaches) for (let i = 1; i < q.surfaceY.length; i++) expect(q.surfaceY[i]).toBeLessThanOrEqual(q.surfaceY[i - 1] + 1e-9);
+      for (let k = 1; k < reaches.length; k++) expect(reaches[k].surfaceY[0]).toBeLessThan(reaches[k - 1].surfaceY[reaches[k - 1].surfaceY.length - 1]);
+      const r = p.water.river;
       const pond = ASCENT.pond;
       const pr = lv.rivers.find((q) => q.flow === 0)!;
       expect(pr.surfaceY.every((y) => y === pond.surfaceY)).toBe(true);
@@ -89,7 +94,9 @@ describe('the ascent relief', () => {
       }
       OPENERS.set(seed, p.info.openers.map((o) => `${o.name} [face ${Math.max(o.face.x1 - o.face.x0, o.face.z1 - o.face.z0).toFixed(1)} × ${(o.face.top - o.face.ground).toFixed(1)} m at (${((o.face.x0 + o.face.x1) / 2).toFixed(0)}, ${((o.face.z0 + o.face.z1) / 2).toFixed(0)}), ledge (${o.ledge.x.toFixed(0)}, ${o.ledge.z.toFixed(0)}) +${o.aboveSquad.toFixed(1)} m]`).join(' · ') + ` · falls ${p.info.fallWork.map((f) => `(${f.x.toFixed(0)}, ${f.z.toFixed(0)}) ${f.drop.toFixed(1)} m: ${f.pieces} rocks${f.climb ? ', climb' : ''}`).join(' · ')}`);
       // (≥ 1 on the always-on seeds; on some RN_BENCH seeds every squad sits in a cut or by a seal: reported, not failed)
-      if (seed <= 3) expect(p.info.openers.length, 'openers').toBeGreaterThanOrEqual(1);
+      // (cut 1A: the squads' opener faces in the tight valley are gone — no rock solid on its floor; the first lesson
+      // moves to the gate stairs' approach. Openers outside the valley still stand where they fit.)
+      for (const o of p.info.openers) expect(p.info.tight?.onFloor((o.face.x0 + o.face.x1) / 2, (o.face.z0 + o.face.z1) / 2) ?? false, `opener ${o.name} in the valley`).toBe(false);
       // cut 1: the A1 RIVER SIDE — stones ≤ 4.4 m apart over wading water (≤ 0.6 m), no hazard within 3 m, a rock step
       // ≤ 2.2 m over the last stone, the bank ledge 2.5–3 m over the camp floor
       {

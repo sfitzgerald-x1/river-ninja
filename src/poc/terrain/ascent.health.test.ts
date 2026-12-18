@@ -8,7 +8,9 @@ import { emptyInput } from '../../core/input';
 import { yawOf } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { ASCENT } from '../../world/ascent/layout';
+import { ascent1ADraft } from '../../world/relief.draft';
+// DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
+const ASCENT = ascent1ADraft();
 import { escapeAnalysis, LANDFORM_INFO, type FlowPoint } from '../../world/landforms';
 import { buildAscentPreview, riverSide } from '../../world/relief';
 import { driveFlow } from './flowDriver';
