@@ -13,7 +13,7 @@ const EAST = -Math.PI / 2; // camera yaw whose forward is −X
 const WEST_TO_EAST = Math.PI / 2; // forward +X
 
 describe('walls', () => {
-  it('KICK BUDGET (plan §10.4): kicking up the 3 m shaft (x −44…−41, 10 m) never tops it — at most maxKicks, feet ≤ base + kickCeiling + a double jump', () => {
+  it('KICK BUDGET (plan §10.4): kicking up the 3 m shaft (x −44…−41, 10 m) never tops it — at most maxKicks, feet ≤ base + liftCap + a double jump', () => {
     const r = rig({ x: -42.5, y: 0, z: 74 });
     let dir = 1; // +1: heading for the +X wall (inner face x = −41)
     let maxY = 0;
@@ -36,7 +36,7 @@ describe('walls', () => {
     expect(kicksOf(r)).toBeGreaterThanOrEqual(3);
     expect(kicksOf(r)).toBeLessThanOrEqual(LOCAL.maxKicks);
     expect(r.p.pos.y, `max feet ${maxY.toFixed(2)}`).toBeLessThan(1); // back on the shaft floor, never on top
-    expect(maxY).toBeLessThan(LOCAL.kickCeiling + 1.7); // the ceiling plus one double jump's rise
+    expect(maxY).toBeLessThan(LOCAL.liftCap + 1.7); // the ceiling plus one double jump's rise
   });
 
   it('wall run along the long wall (x 32…34, z 70…100) covers ≥ 8 m without touching the ground', () => {

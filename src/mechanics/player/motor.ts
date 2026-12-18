@@ -118,9 +118,15 @@ export const LOCAL = {
   kickAway: 7,
   kickUp: 10.65, // vy for a kickApex rise
   kickApex: 1.7,
-  /** HEIGHT BUDGET: kicks never lift the feet above the airtime's base (the ground, a climb or a hang) + this (m);
-   *  with the double jump on top a 9 m edge stays out of reach, a 6.5 m roof edge is reached from a 2.5–4 m alley. */
-  kickCeiling: 4.5,
+  /**
+   * HEIGHT BUDGET (aggregate, per airtime; review of v3.1): no WALL MOVE — run up, kick, along-run lift — raises the
+   * feet above the airtime's base (the ground, a climb or a climbable hang) + liftCap, and no plain (non-climbable)
+   * edge above base + liftCap + body + hand reach (= edgeCap) can be grabbed / mantled / vaulted in that airtime,
+   * however the body got up there (double jump, dash, …). Derived from the legitimate best cases: a ground jump (apex
+   * ≈ 2.2 m) + the post-jump run up (2.5 m) ≈ 4.5 m of feet → a 6.65 m edge (single wall ≤ 7.0 m); a 2.5–4 m alley's
+   * kicks to 4.35 m of feet hang from a 6.5 m roof. 9 m and the 12–14 m towers stay out of reach without a vine.
+   */
+  liftCap: 4.5,
   /** Share of the along-wall speed a kick keeps, and how far (°) the stick may bias it along the wall. */
   kickKeepAlong: 0.85,
   kickBiasDeg: 25,
@@ -425,6 +431,9 @@ export class Motor implements MotorView {
   private stemR = 0;
   /** The pending press is being held for a wall just ahead (lives for kickBuffer). */
   private kickHold = false;
+  /** This airtime began with an ORDINARY ground jump and nothing since (no double jump, kick, dash, wall contact):
+   *  only then is the post-jump run up available (review of v3.1). */
+  private runUpEligible = false;
   /** Feet height the kick height budget is measured from (the ground, a climb or a hang of this airtime). */
   private kickBaseY = 0;
   /** Cling time left (wallSlide mode + 'wallCling' anim). */
@@ -825,7 +834,8 @@ export class Motor implements MotorView {
       this.wading = false;
     }
     this.waterEntrySplash();
-    if (this.grounded && (this.mode === 'ground' || this.mode === 'slide')) this.kickBaseY = this.pos.y; // (kick budget base)
+    // (the height-budget base: the ground, or the current height while climbing a climbable face)
+    if ((this.grounded && (this.mode === 'ground' || this.mode === 'slide')) || this.mode === 'climb') this.kickBaseY = this.pos.y;
     // GLOBAL horizontal speed cap (review of flow A): nothing in parkour may exceed max(sprint + 1.5, slideMaxSpeed);
     // the air dash keeps its own fixed speed
     {
@@ -1649,6 +1659,8 @@ export class Motor implements MotorView {
       if (t >= this.runUpT - EPS) return this.endRunUp(k);
       const f = t / this.runUpT;
       this.vel.y = this.runUpV0 * (1 - f * f);
+      // (the aggregate lift cap: a run up never carries the feet above base + liftCap)
+      if (this.pos.y + this.vel.y * this.ctx.dt > this.kickBaseY + LOCAL.liftCap) this.vel.y = Math.max(0, (this.kickBaseY + LOCAL.liftCap - this.pos.y) / this.ctx.dt);
       this.vel.x = -n.x * LOCAL.wallPress;
       this.vel.z = -n.z * LOCAL.wallPress;
     } else {
@@ -1657,6 +1669,7 @@ export class Motor implements MotorView {
         return this.airMove(k);
       }
       this.vel.y = applyGravity(this.vel.y, dt, false, MOVE.wallRunGravityMul);
+      if (this.vel.y > 0 && this.pos.y + this.vel.y * dt > this.kickBaseY + LOCAL.liftCap) this.vel.y = Math.max(0, (this.kickBaseY + LOCAL.liftCap - this.pos.y) / dt); // (lift cap)
       this.vel.x = this.runDir.x * this.runSpeed - n.x * LOCAL.wallPress;
       this.vel.z = this.runDir.z * this.runSpeed - n.z * LOCAL.wallPress;
       this.yaw = yawOf(this.runDir);
@@ -2054,6 +2067,7 @@ export class Motor implements MotorView {
     this.kicks = 0; // (… and new kicks: every wall is fresh again)
     this.kickLog = [];
     this.kickBaseY = this.pos.y;
+    this.runUpEligible = false;
     this.usedWall = null;
     this.usedRan = false;
     this.usedJumped = false;
@@ -2186,7 +2200,7 @@ export class Motor implements MotorView {
       const stickable = this.stickable(w.solid, n) && faceH >= MOVE.wallMinHeight;
       if (plain && headOn && stickable && !this.recentlyKicked(w.solid, n)) {
         const window = this.vel.y > 0 || (this.sinceApex >= 0 && this.sinceApex <= LOCAL.jumpRunUpApexWindow + EPS);
-        if (this.jumpAir && !this.jumpRunUpUsed && window && this.canRunOn(w.solid, n)) return this.startJumpRunUp(n, w.solid, vin);
+        if (this.runUpEligible && this.jumpAir && !this.jumpRunUpUsed && window && this.canRunOn(w.solid, n)) return this.startJumpRunUp(n, w.solid, vin);
       }
       // STICK (wall kicks, plan §10.4): any other airborne contact with a wide wall (plain, or climbable off its normal)
       // at ≥ kickMinSpeed — less right after a kick — sticks: glancing → the along-run, steeper → a CLING
@@ -2226,6 +2240,7 @@ export class Motor implements MotorView {
     const tan = { x: vin.x + n.x * into, y: 0, z: vin.z + n.z * into };
     const angle = Math.atan2(into, lenXZ(tan)) / DEG;
     this.markWall(solid, n, 'run');
+    this.runUpEligible = false;
     this.runFromGround = !this.jumpAir; // from the ground, a slide, or a walk off an edge — anything but a jumped airtime
     this.runAir = true;
     this.jumpAir = false;
@@ -2277,6 +2292,7 @@ export class Motor implements MotorView {
   /** CLING: stuck to the wall, sliding down ≤ clingSlide for clingTime, then an ordinary wall slide (mode wallSlide). */
   private startCling(n: Vec3, solid: Solid): void {
     this.enterWallSlide(n, solid);
+    this.runUpEligible = false;
     this.lockT = 0;
     this.clingT = LOCAL.clingTime;
     this.stickT = MOVE.wallStick;
@@ -2312,8 +2328,8 @@ export class Motor implements MotorView {
    * Kicks never restore the double jump or the air dash; at most maxKicks per airtime.
    */
   private kick(n: Vec3, solid: Solid | null, k: Ctl): void {
-    // first kick off this wall: up to kickApex of rise, never above kickBaseY + kickCeiling; the same wall: none
-    const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.kickCeiling - this.pos.y);
+    // first kick off this wall: up to kickApex of rise, never above kickBaseY + liftCap; the same wall: none
+    const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
     const tx = -n.z;
     const tz = n.x;
@@ -2328,6 +2344,7 @@ export class Motor implements MotorView {
     if (solid) this.kickLog.push(faceOf(solid, n));
     this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
     this.sinceWallKick = 0;
+    this.runUpEligible = false;
     // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
     // (until the next wall or the ground); it withholds air control only — it never adds speed
     this.lockT = LOCAL.kickFlight;
@@ -2834,7 +2851,11 @@ export class Motor implements MotorView {
       max: { x: Math.max(b.max.x, b.max.x + fwd.x * 0.45), y: top + reachUp, z: Math.max(b.max.z, b.max.z + fwd.z * 0.45) },
     };
     // (thin round stems — bamboo canes — are never grab targets: their tops are not ledges)
-    const cands = ph.querySolids(probe).filter((o) => !this.thinStem(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS);
+    // … and (the aggregate height budget) no plain edge above this airtime's edge cap — climbing is the way up there
+    const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
+    const cands = ph
+      .querySolids(probe)
+      .filter((o) => !this.thinStem(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS && (o.climbable || this.mode === 'climb' || o.box.max.y <= edgeCap));
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -3002,6 +3023,7 @@ export class Motor implements MotorView {
 
   private jump(speed: number, kind: JumpKind, cut: boolean): void {
     this.vel.y = speed;
+    this.runUpEligible = kind === 'ground';
     this.jumpPending = false;
     this.canCoyote = false;
     this.jumpCutArmed = cut;
@@ -3140,6 +3162,7 @@ export class Motor implements MotorView {
     this.dashDir = raw ? unitXZ(raw) : k.wishMag > 0.1 ? unitXZ(k.wish) : wallN ? { x: wallN.x, y: 0, z: wallN.z } : forwardFromYaw(this.yaw);
     this.yaw = yawOf(this.dashDir);
     this.airDashAvailable = false;
+    this.runUpEligible = false;
     this.dodgeCd = MOVE.dodgeCooldown;
     this.dodgeSerial++;
     this.d = FREE;
