@@ -2403,10 +2403,12 @@ export class EmpressActor implements BossActor {
         const d = Math.hypot(feet.x - e.centre.x, feet.z - e.centre.z);
         // E7: the closing flame reaches him only unobstructed — a sight line at chest height from its centre (cover shelters)
         const clear = () => ctx.physics.lineOfSight({ x: e.centre.x, y: e.centre.y + 1.0, z: e.centre.z }, { x: feet.x, y: feet.y + 1.0, z: feet.z });
-        // E13: the flame where he stands is live only inside the footprint it PUBLISHED at its release (the contract's rule:
-        // between rays i and i + 1, r ≤ min of the two samples) AND with a live sight line (cover closed since shelters;
+        // E13 / E14: the flame reaches him only inside the footprint it PUBLISHED at its release (the contract's rule: between
+        // rays i and i + 1, the smaller of the two samples) — HIS distance as well as the flame's centre line, so the band's
+        // thickness never carries it past the published edge — AND with a live sight line (cover closed since shelters;
         // cover opened since never widens a live tell)
-        if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= this.reachAt(e, feet) + 1e-6 && clear()) {
+        const lim = this.reachAt(e, feet) + 1e-6;
+        if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= lim && d <= lim && clear()) {
           e.hitIds.add(a.id);
           deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
           if (this.silenced) return;

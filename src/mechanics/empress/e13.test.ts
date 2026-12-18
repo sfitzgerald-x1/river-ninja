@@ -170,3 +170,91 @@ describe('E13 b: a ring never hits outside the reach it published', () => {
     expect(inside.length).toBe(1);
   });
 });
+
+describe("E14: the ring's band never reaches past the published reach (the player's own distance is capped too)", () => {
+  function release(centre: Vec3, solids: Solid[]) {
+    const level = empressCourt({ heavies: false });
+    level.solids.push(...solids);
+    const w = court({ level, playerAt: centre });
+    w.empress.force = 'ring';
+    w.step();
+    w.empress.pos = { x: centre.x, y: 0.001, z: centre.z + 7 };
+    w.engage();
+    const all = () => w.events('groundTell', (p) => p.ownerId === w.empress.id && p.kind === 'fireRing');
+    until(w, () => all().length > 0, 500, () => go(w, centre));
+    return { w, g: all()[0].p as { a: Vec3; reach: number[] } };
+  }
+
+  it("the reviewer's opened panel: the player at 1.6 m is hit once; at 2.75 m (inside the band, beyond the reach) and 5 m never", () => {
+    const rows: string[] = [];
+    for (const dist of [1.6, 2.75, 5]) {
+      const w = court({ level: empressCourt({ heavies: false }), playerAt: P });
+      w.empress.force = 'ring';
+      w.step();
+      w.engage();
+      w.sim.physics.setDynamicSolids([box(994, 2.3, 0, -4, 2.4, 3, 2)]);
+      const all = () => w.events('groundTell', (q) => q.ownerId === w.empress.id && q.kind === 'fireRing');
+      until(w, () => all().length > 0, 500, () => go(w, P));
+      const g = all()[0].p as { a: Vec3; reach: number[] };
+      const n = w.log.length;
+      w.sim.physics.setDynamicSolids([]);
+      for (let i = 0; i < 89; i++) {
+        go(w, { x: g.a.x + dist, y: 0, z: g.a.z });
+        w.step();
+        heal(w);
+      }
+      const hits = w.log.slice(n).filter((x) => x.type === 'hit' && x.p.targetId === w.player.id && x.p.kind === 'enemyFire');
+      rows.push(`${dist} m: ${hits.length} hit${hits.length === 1 ? '' : 's'} (published +X reach ${g.reach[0].toFixed(3)} m)`);
+      expect(hits.length).toBe(dist === 1.6 ? 1 : 0);
+    }
+    console.log(`E14 panel: ${rows.join('; ')}`);
+  });
+
+  it('400 positions round the entrance pillars and the south wall: hit by the BAND (the flame up to 0.75 of the band inside him) iff inside the published footprint and in sight — 0 violations', () => {
+    const pillars = [box(991, -3.25, 0, -12.3, -2.15, 3, -11.15), box(992, 2.15, 0, -12.3, 3.25, 3, -11.15)];
+    const band = EMPRESS.ring.thickness / 2 + 0.3;
+    const out: string[] = [];
+    let total = 0;
+    let bad = 0;
+    for (const centre of [{ x: 0, y: 0, z: -12.5 }, { x: 5, y: 0, z: -14.6 }]) {
+      const { w, g } = release(centre, pillars);
+      const a = g.a;
+      const src = e(w);
+      const reach = g.reach;
+      const take = (th: number, d: number, r: number) => {
+        go(w, { x: a.x + Math.cos(th) * d, y: a.y, z: a.z + Math.sin(th) * d });
+        heal(w);
+        src.lastContact = -Infinity;
+        for (const k of Object.keys(src)) if (/last.*(contact|deliver)|next.*hit/i.test(k) && typeof src[k] === 'number') src[k] = -Infinity;
+        const fx = { kind: 'ring', centre: a, start: w.sim.time - EMPRESS.ring.closeTime * (1 - r / EMPRESS.ring.outer), hitIds: new Set<number>(), done: false, reach };
+        src.effects = [fx];
+        src.updateEffects(w.ctx());
+        return fx.hitIds.has(w.player.id);
+      };
+      let n = 0;
+      let exactBad = 0;
+      let bandBad = 0;
+      for (let k = 1; n < 200; k++) {
+        const f = ((k * 0.61803398875) % 1) * 96;
+        const th = (f / 96) * 2 * Math.PI;
+        const i = Math.floor(f);
+        const lim = Math.min(reach[i], reach[(i + 1) % 96]);
+        const d = lim + (((k * 0.754877666) % 1) - 0.5) * 1.8;
+        if (d < 0.25 || d >= 7.99) continue;
+        const p = { x: a.x + Math.cos(th) * d, y: a.y, z: a.z + Math.sin(th) * d };
+        if (!w.sim.physics.isFree(box3(p.x - 0.06, p.y + 0.02, p.z - 0.06, p.x + 0.06, p.y + 1.2, p.z + 0.06))) continue;
+        const los = w.sim.physics.lineOfSight({ ...a, y: a.y + 1 }, { ...p, y: p.y + 1 });
+        const want = d <= lim && los;
+        n++;
+        if (take(th, d, d) !== want) exactBad++;
+        if (take(th, d, d - Math.min(d / 2, band * 0.75)) !== want) bandBad++;
+      }
+      total += n;
+      bad += exactBad + bandBad;
+      out.push(`centre (${centre.x}, ${centre.z}): ${n} positions, centre-line disagreements ${exactBad}, band disagreements ${bandBad}`);
+    }
+    console.log(`E14 footprint: ${out.join('; ')}`);
+    expect(total).toBe(400);
+    expect(bad).toBe(0);
+  });
+});
