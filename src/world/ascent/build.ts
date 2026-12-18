@@ -361,14 +361,15 @@ function riverCrossings(b: LevelBuilder): void {
     // next, a little off the line; the same on every seed (the run)
     const sr = new Rng(7331);
     let zc = za;
+    const stones: { x: number; z: number; rr: number; y: number }[] = [];
     while (zc < zb - 0.3) {
       const rr = r3(sr.range(0.45, 0.8));
       const z = Math.min(zc + rr, zb - rr * 0.5);
       const x = r3(xAtZ(z) + sr.range(-0.15, 0.15));
-      const y = r3(top + sr.range(-0.1, 0.1));
-      b.grounded(rectXZ(r3(x - rr), r3(z - rr), r3(x + rr), r3(z + rr)), y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+      stones.push({ x, z, rr, y: r3(top + sr.range(-0.1, 0.1)) });
       zc = z + rr - sr.range(0.03, 0.08); // (neighbours overlap a few cm: no gap a foot — or the river bed — shows in)
     }
+    for (const t of stones) b.grounded(rectXZ(r3(t.x - t.rr), r3(t.z - t.rr), r3(t.x + t.rr), r3(t.z + t.rr)), t.y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
   {
@@ -965,6 +966,38 @@ function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
 }
 
 /** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+/** THE OPENING'S STEPPING STONES MEET THEIR BANKS (on the finished ground: later relief passes raise the banks): a stone
+ *  a body would stand on the bank from (the highest ground under its footprint at or over the stone's top) is dropped — the row ends before it; then where
+ *  a bank stands more than 0.25 m over the end stone beside it, that stone rises to 0.2 m under the bank and the one
+ *  before it to half way (every step a walk, ≤ 0.34 m), and a raised stone just TOUCHES its neighbour (no overlap: a
+ *  body on the lower one never catches the higher rim; no gap: no wedge). */
+function fitStonesToBanks(level: Level, group: number): void {
+  const H = level.terrain;
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  void H;
+  const row = level.solids.filter((s) => s.tag === 'stepping-stone' && s.group === group);
+  if (row.length < 3) return;
+  const along = (s: Level['solids'][number]) => (s.box.min.z + s.box.max.z) / 2;
+  row.sort((a, b) => along(a) - along(b));
+  const c = (s: Level['solids'][number]) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: along(s), r: (s.box.max.z - s.box.min.z) / 2 });
+  // (the ground a body standing at its centre would meet: the highest terrain under the body's footprint)
+  const buried = (s: Level['solids'][number]) => Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => hf.height(c(s).x + dx, c(s).z + dz))) >= s.box.max.y - 0.02;
+  const drop = new Set<Level['solids'][number]>();
+  while (row.length > 2 && buried(row[row.length - 1])) drop.add(row.pop()!);
+  while (row.length > 2 && buried(row[0])) drop.add(row.shift()!);
+  for (const [e, n, dir] of [[row[row.length - 1], row[row.length - 2], 1], [row[0], row[1], -1]] as const) {
+    const ce = c(e);
+    const bank = hf.height(ce.x, ce.z + dir * (ce.r + 0.3));
+    if (bank - e.box.max.y <= 0.25) continue;
+    const ey = Math.round((bank - 0.2) * 1000) / 1000;
+    const cn = c(n);
+    const nz = Math.round((cn.z + dir * (cn.r + ce.r)) * 1000) / 1000;
+    e.box = box3(e.box.min.x, e.box.min.y, nz - ce.r, e.box.max.x, ey, nz + ce.r);
+    if (ey - n.box.max.y > 0.2) n.box = box3(n.box.min.x, n.box.min.y, n.box.min.z, n.box.max.x, Math.round(((n.box.max.y + ey) / 2) * 1000) / 1000, n.box.max.z);
+  }
+  if (drop.size) level.solids = level.solids.filter((s) => !drop.has(s));
+}
+
 /** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it): every rock solid — not a stepping stone, a
  *  seal, a parkour face, nor a fall's own rock work within 14 m of its foot — whose footprint, or the metre round it,
  *  meets water it stands up out of is dropped from the finished level. */
@@ -1561,6 +1594,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // until it is on main)
   level.falls = water.falls;
   dropWetRocks(level);
+  fitStonesToBanks(level, 1320);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
