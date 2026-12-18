@@ -212,6 +212,21 @@ describe('combat variety', () => {
         expect(live).toHaveLength(0); expect(stamps.count).toBeGreaterThan(0);
       }
     });
+    it('projects with the camera turned just before the update, not last frame’s view', () => {
+      const shot = (refresh: boolean) => {
+        const { vfx, bus, stamps, camera } = harness(); const a = windup(); a.pos = v3(0, 0, -6);
+        vfx.update(0, [a], 0);
+        // As stage.applyCamera does: a new quaternion, no matrix refresh.
+        camera.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4);
+        if (refresh) camera.updateMatrixWorld();
+        bus.emit('hit', { ...ordinary, pos: v3(-3, 1, -5), dir: v3(1, 0.4, -0.6) }); vfx.update(0.05, [a], 0.05);
+        const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+        return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return params.getY(i) === Stamp.Brush ? m.elements.slice(0, 3) : []; }).flat();
+      };
+      const fresh = shot(true), stale = shot(false);
+      expect(stale.length).toBe(fresh.length);
+      stale.forEach((v, i) => expect(v).toBeCloseTo(fresh[i], 6));
+    });
     it('projects a blow aimed into the screen off-centre at its impact point', () => {
       const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = v3(0, 0.5, -6);
       vfx.update(0, [a], 0);
@@ -1133,8 +1148,11 @@ describe('InkVfx', () => {
     const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
     bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
     vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
-    // The light hit's own ink mark also holds through hit-stop, after the seal.
-    expect(held.equals(snap)).toBe(true); expect(tiles().slice(0, 4)).toEqual(locked);
+    // The light hit's own ink mark (Mist bloom, Brush strokes) also holds through hit-stop.
+    // Everything else is exactly the locked seal and its glints.
+    expect(held.equals(snap)).toBe(true);
+    expect(tiles().filter(t => t !== Stamp.Mist && t !== Stamp.Brush)).toEqual(locked);
+    expect(tiles().filter(t => t === Stamp.Brush).length).toBeGreaterThan(0);
     a.animProgress = 1;
     vfx.update(0.3, [a], 0.5); stamps.getMatrixAt(0, held);
     const diameter = (m: T.Matrix4) => new T.Vector3().setFromMatrixColumn(m, 0).length();

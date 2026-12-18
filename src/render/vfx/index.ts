@@ -1362,6 +1362,9 @@ export class InkVfx implements VfxSystem {
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    // The game may have just moved or turned the camera (applyCamera sets only position and
+    // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
+    this.camera.updateMatrixWorld();
     this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
     this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
     const projection = this.camera.projectionMatrix.elements;
