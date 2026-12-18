@@ -112,7 +112,7 @@ describe('the ascent relief', () => {
         expect(rs.ledge.top - a1.y).toBeLessThanOrEqual(3);
         expect(rs.step.top - rs.stones[rs.stones.length - 1].top).toBeLessThanOrEqual(2.2);
         expect(rs.ledge.top - rs.step.top).toBeLessThanOrEqual(2.2);
-        expect(lv.solids.some((so) => so.tag === 'grab' && Math.abs(so.box.max.y - rs.ledge.top) < 0.01 && so.box.min.x <= rs.ledge.x0 + 0.01), 'the ledge').toBe(true);
+        // (the grab ledge over the camp is the structures coder's, set into the bank — no stand-in in the preview)
       }
       // cut 1: the island's wading shelf (0.5 m deep from r to r + 3, then a clean step ≥ 0.5 m within 1 m), and the
       // stepping stones' line over wading water (≤ 0.6 m deep within 3 m of it): never a swim / wade hand-over

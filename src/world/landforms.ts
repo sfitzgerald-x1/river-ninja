@@ -2072,3 +2072,97 @@ export function escapeAnalysis(level: Level, sites: readonly Site[], opts: { dro
   };
   return { standable, reachable, pockets, drops, dropFails, floors: floorPoints.length, floorFails, pathOut, floorPoints, isReachable: (x, z) => !!reach[idx(x, z)] };
 }
+
+// ---------------------------------------------------------------------------------------------- natural rock is not a box
+/** Tags of the declared parkour faces: the only rock boxes allowed (flat faces the motor runs / kicks / grabs), each set
+ *  INTO a slope (≥ ROCK_FACE_BURIED of its footprint's rim inside the terrain). */
+export const PARKOUR_FACE_TAGS = new Set(['runnable', 'grab']);
+export const ROCK_FACE_BURIED = 0.5;
+
+/**
+ * THE CAPTAIN'S RULE FOR NATURAL ROCK: a rock solid that is not a declared parkour face is ROUND — a near-square box
+ * becomes the vertical cylinder inscribed in it (`shape: 'cylinder'`, flat top, same height); an elongated one becomes
+ * a row of overlapping round pieces (diameter its short side, tops equal: walkable as one) along its long axis. Boxes
+ * ≤ 0.5 m across, parkour faces (`runnable` / `grab`), seals and non-rock solids are left alone. Returns the counts.
+ */
+export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number } {
+  let cylinders = 0;
+  let split = 0;
+  let pieces = 0;
+  const list = [...b.solids];
+  for (const s of list) {
+    if (s.material !== 'rock' || s.shape === 'cylinder' || PARKOUR_FACE_TAGS.has(s.tag ?? '') || s.tag === 'seal') continue;
+    const w = s.box.max.x - s.box.min.x;
+    const d = s.box.max.z - s.box.min.z;
+    if (Math.max(w, d) <= 0.5) continue;
+    if (Math.max(w, d) / Math.min(w, d) <= 1.5) {
+      s.shape = 'cylinder';
+      cylinders++;
+      continue;
+    }
+    const along = w > d ? 'x' : 'z';
+    const long = Math.max(w, d);
+    const short = Math.min(w, d);
+    const n = Math.ceil(long / short);
+    const step = (long - short) / (n - 1);
+    const lo = along === 'x' ? s.box.min.x : s.box.min.z;
+    const sq = (k: number) => {
+      const a0 = lo + step * k;
+      return along === 'x'
+        ? box3(a0, s.box.min.y, s.box.min.z, a0 + short, s.box.max.y, s.box.max.z)
+        : box3(s.box.min.x, s.box.min.y, a0, s.box.max.x, s.box.max.y, a0 + short);
+    };
+    for (let k = 1; k < n; k++) b.solid(sq(k), 'rock', { tag: s.tag, climbable: s.climbable, shape: 'cylinder' });
+    const first = sq(0);
+    s.box = first;
+    s.shape = 'cylinder';
+    split++;
+    pieces += n;
+  }
+  return { cylinders, split, pieces };
+}
+
+/** The share of a box's footprint rim (0.3 m outside it, every 0.5 m) where the terrain stands at or above its mid-height. */
+export function buriedShare(hf: Heightfield, box: Box3, others: readonly Solid[] = []): number {
+  const mid = (box.min.y + box.max.y) / 2;
+  let n = 0;
+  let inside = 0;
+  const x0 = box.min.x - 0.3;
+  const x1 = box.max.x + 0.3;
+  const z0 = box.min.z - 0.3;
+  const z1 = box.max.z + 0.3;
+  // (a rim sample inside the next rock of a run of faces counts as buried: one long face built of several boxes)
+  const inRock = (x: number, z: number) => others.some((o) => o.box !== box && o.material === 'rock' && x >= o.box.min.x && x <= o.box.max.x && z >= o.box.min.z && z <= o.box.max.z && mid >= o.box.min.y && mid <= o.box.max.y);
+  const sample = (x: number, z: number) => {
+    n++;
+    if (hf.height(x, z) >= mid || inRock(x, z)) inside++;
+  };
+  for (let x = x0; x <= x1 + 1e-6; x += 0.5) {
+    sample(x, z0);
+    sample(x, z1);
+  }
+  for (let z = z0 + 0.5; z < z1 - 1e-6; z += 0.5) {
+    sample(x0, z);
+    sample(x1, z);
+  }
+  return n ? inside / n : 0;
+}
+
+/** Validator of the rule: no rock box > 0.5 m across unless a declared parkour face, and every parkour-face box
+ *  ≥ ROCK_FACE_BURIED buried. */
+export function validateRocks(level: Level): string[] {
+  const hf = new Heightfield(level.terrain);
+  const out: string[] = [];
+  for (const s of level.solids) {
+    if (s.material !== 'rock' || s.shape === 'cylinder' || s.tag === 'seal') continue;
+    const w = s.box.max.x - s.box.min.x;
+    const d = s.box.max.z - s.box.min.z;
+    const at = `(${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`;
+    if (PARKOUR_FACE_TAGS.has(s.tag ?? '')) {
+      const near = level.solids.filter((o) => o.box.max.x > s.box.min.x - 1 && o.box.min.x < s.box.max.x + 1 && o.box.max.z > s.box.min.z - 1 && o.box.min.z < s.box.max.z + 1);
+      const share = buriedShare(hf, s.box, near);
+      if (share < ROCK_FACE_BURIED) out.push(`rock ${s.id} (${s.tag}) at ${at}: a parkour face standing free (${(share * 100).toFixed(0)} % of its rim in the slope, ≥ ${ROCK_FACE_BURIED * 100} %)`);
+    } else if (Math.max(w, d) > 0.5) out.push(`rock ${s.id} (${s.tag ?? 'untagged'}) at ${at}: a ${w.toFixed(1)} × ${d.toFixed(1)} m box — natural rock is round (shape 'cylinder') or relief`);
+  }
+  return out;
+}
