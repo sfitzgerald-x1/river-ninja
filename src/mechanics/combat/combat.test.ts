@@ -480,7 +480,12 @@ describe('shuriken', () => {
     w.step(emptyInput(), 40);
     const d = w.directives;
     const animEnd = stepAt(COMBAT.throwAnimTime);
-    expect(d[0].anim).toMatchObject({ anim: 'throw', progress: 0, aim: null });
+    // aim is present for the whole throw (from the wind-up), not only after the release
+    expect(d[0].anim).toMatchObject({ anim: 'throw', progress: 0 });
+    const a0 = d[0].anim!.aim!;
+    expect(Math.hypot(a0.x, a0.y, a0.z)).toBeCloseTo(1, 5);
+    expect(d.slice(0, stepAt(COMBAT.throwAnimTime)).every((x) => x.anim?.anim === 'throw' && x.anim.aim !== null)).toBe(true);
+    expect(w.p.view().aim).toBeNull(); // and cleared once the throw anim is over
     expect(d[rel].anim!.aim).not.toBeNull();
     expect(d[rel].anim!.progress).toBeCloseTo((rel * FIXED_DT) / COMBAT.throwAnimTime, 5);
     expect(d[animEnd - 1].anim?.anim).toBe('throw');

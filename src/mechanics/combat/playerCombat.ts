@@ -659,10 +659,14 @@ export class PlayerCombat implements PlayerCombatModule {
     }
   }
 
-  /** Upper-body throw anim: progress over COMBAT.throwAnimTime from the press; `aim` once released. */
+  /**
+   * Throw anim: progress over COMBAT.throwAnimTime from the press. `aim` is set for the WHOLE throw (CharacterView: the
+   * throw direction while anim === 'throw'): the aim captured at the press, then the actual release direction — so the
+   * renderer turns the body to the target from the wind-up instead of snapping at the release frame.
+   */
   private throwOverride(): AnimOverride {
     const t = this.throwing!;
-    return { anim: 'throw', time: t.t, progress: clamp(t.t / COMBAT.throwAnimTime, 0, 1), aim: t.released ? t.dir : null };
+    return { anim: 'throw', time: t.t, progress: clamp(t.t / COMBAT.throwAnimTime, 0, 1), aim: { ...t.dir } };
   }
 
   // ------------------------------------------------------------------------------------------ test / debug views

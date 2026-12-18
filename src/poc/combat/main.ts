@@ -1,11 +1,14 @@
 // POC page: Combat & Weapons (3D). A playable third-person arena on the test range meadow:
 // shadow-swipe combo, charge spin, shurikens, lock-on, sneak / plunge assassinations, enemy shurikens to dodge or cut.
-// Player = StubPlayer (until the movement module lands) + the real combat kit. Greybox world + characters; the POC draws
-// its own sword trails, hit volumes (F1) and a text HUD on the 2D overlay.
+// Player = StubPlayer (until the movement module lands) + the real combat kit, on the greybox world.
+// INK mode (default): the game's renderers — InkCharacterRenderer (rigged ink characters driven by CharacterView),
+// InkVfx (swipe trails, charge ring, sparks from GameEvents) and InkHud (from buildHudView).
+// GREYBOX mode (B): capsule characters + the POC's own sword-trail sectors, text HUD and shuriken markers.
+// Both modes: F1 hit volumes / body boxes, floating damage numbers, the event log.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterRenderer, CharacterView, GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
@@ -20,17 +23,41 @@ import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
 import { StubPlayer, TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { NINJA } from '../../mechanics/shared/tuning';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkVfx } from '../../render/vfx';
+import { InkHud } from '../../ui';
 
 const stage = createStage();
 const level: Level = makeTestLevel();
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
-const chars = new GreyboxCharacters();
-chars.init(stage.scene);
+const greyChars = new GreyboxCharacters();
+greyChars.init(stage.scene);
+const inkChars = new InkCharacterRenderer();
+inkChars.init(stage.scene);
+const hud = new InkHud();
+let vfx: InkVfx | null = null;
+/** INK mode: the game's character / VFX / HUD renderers; GREYBOX mode (B): capsules + the POC's own HUD. */
+let inkMode = true;
+let paused = false;
+/** V: sticky sneak (POC convenience: sneak without holding C / Ctrl). */
+let stickySneak = false;
+/** Digits 1–4: inspection slow motion (1×, ½×, ¼×, ⅒×) to check animations and VFX frame by frame. */
+let slowmo = 1;
+const SLOWMO: Record<string, number> = { Digit1: 1, Digit2: 0.5, Digit3: 0.25, Digit4: 0.1 };
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 input.camera = cam;
 
-const SPAWN = { x: -16, y: 0, z: -7 };
+/**
+ * Spawn presets for quick testing / headless screenshots: `?at=arena` starts 3 m from a dummy, `?at=behind` starts sneak-distance behind the unaware dummy
+ * (hold C for the prompt), `?at=steps` on top of the rock steps above the plunge dummy. Default: the arena entrance.
+ */
+const PRESETS: Record<string, { x: number; y: number; z: number }> = {
+  arena: { x: -16, y: 0, z: 0.6 },
+  behind: { x: -27, y: 0, z: -4.6 },
+  steps: { x: 0.4, y: 2.95, z: 20.8 },
+};
+const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
 /** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
 const SENTRY_ID = 70;
 
@@ -76,8 +103,37 @@ function build(): World {
   return { sim, kit, player, dummies };
 }
 
+function makeVfx(): InkVfx {
+  const v = new InkVfx();
+  v.attach(W.sim.events);
+  v.init(stage.scene, stage.camera);
+  v.setGroundSampler((x, z, nearY) => {
+    const g = W.sim.physics.groundHeight(x, z, nearY + 0.5);
+    return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : W.sim.physics.terrain.normal(x, z) };
+  });
+  return v;
+}
+
+/** B: switch between the ink renderers and the greybox + POC overlay. */
+function setInkMode(on: boolean): void {
+  inkMode = on;
+  const t = W.sim.time;
+  if (on) {
+    greyChars.sync([]);
+    greyChars.syncProjectiles([]);
+    vfx = makeVfx();
+  } else {
+    inkChars.sync([], 0, t);
+    inkChars.syncProjectiles([], 0, t);
+    vfx?.dispose();
+    vfx = null;
+  }
+}
+
 function reset(): void {
   W = build();
+  vfx?.attach(W.sim.events);
+  hud.attach(W.sim.events);
   prevPos.clear();
   floaters.length = 0;
   eventLog.length = 0;
@@ -109,10 +165,10 @@ function onEvent<K extends keyof GameEvents>(type: K, e: GameEvents[K]): void {
       floaters.push({ pos: { ...(e as GameEvents['deflect']).pos }, text: 'cut', color: P.wash, t: 0 });
       break;
     case 'swipe':
-      addSwipeTrail(e as GameEvents['swipe']);
+      if (!inkMode) addSwipeTrail(e as GameEvents['swipe']); // INK mode: InkVfx draws the trail
       break;
     case 'chargeRelease':
-      addSpinTrail(e as GameEvents['chargeRelease']);
+      if (!inkMode) addSpinTrail(e as GameEvents['chargeRelease']);
       break;
   }
   if (type === 'footstep' || type === 'shake' || type === 'timeScale' || type === 'land') return;
@@ -260,7 +316,30 @@ function pips(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, ma
 
 function drawOverlay(dt: number): void {
   const ctx = stage.beginOverlay();
-  const hud = buildHudView(W.sim.actors, W.player);
+  const hv = buildHudView(W.sim.actors, W.player, paused);
+  if (inkMode) {
+    vfx?.drawScreen(ctx, stage.width, stage.height, W.sim.time, stage.project);
+    hud.update(dt, hv);
+    hud.draw(ctx, stage.width, stage.height, W.sim.time, stage.project);
+  } else drawGreyHud(ctx, hv);
+  drawCommon(ctx, dt);
+}
+
+/** INK mode keeps a one-line status (combo / phase / toggles) above the event log. */
+function drawStatus(ctx: CanvasRenderingContext2D): void {
+  const c = W.kit.combat;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.sneaking ? ' · SNEAK' : ''}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
+  const w = ctx.measureText(text).width;
+  const x = (stage.width - w) / 2;
+  ctx.fillStyle = 'rgba(242,238,228,0.78)';
+  ctx.fillRect(x - 8, 8, w + 16, 20);
+  ctx.fillStyle = P.ink;
+  ctx.fillText(text, x, 22);
+}
+
+function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof buildHudView>): void {
   const c = W.kit.combat;
   const x = 16;
   let y = stage.height - 130;
@@ -317,6 +396,9 @@ function drawOverlay(dt: number): void {
       ctx.stroke();
     }
   }
+}
+
+function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
   // floating damage numbers
   ctx.textAlign = 'center';
   for (let i = floaters.length - 1; i >= 0; i--) {
@@ -334,8 +416,8 @@ function drawOverlay(dt: number): void {
     ctx.fillText(f.text, s.x, s.y);
     ctx.globalAlpha = 1;
   }
-  // live shurikens: an ink dot + a short streak (the greybox star is tiny at camera distance)
-  for (const p of W.sim.projectiles) {
+  // live shurikens (greybox only): an ink dot + a short streak (the greybox star is tiny at camera distance)
+  for (const p of inkMode ? [] : W.sim.projectiles) {
     const v = p.view();
     const s = stage.project(v.pos);
     if (!s.visible) continue;
@@ -370,6 +452,7 @@ function drawOverlay(dt: number): void {
     ctx.fillStyle = P.ink;
     ctx.fillText(a.id === SENTRY_ID ? 'sentry' : a.awareness(), s.x, s.y - 8);
   }
+  drawStatus(ctx);
   // event log
   ctx.font = '11px monospace';
   ctx.textAlign = 'left';
@@ -392,28 +475,40 @@ pocOverlay('Combat & Weapons', [
   'Q or middle click: lock on / off (strafe around the target)',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west), or climb the rock steps (north-east) and drop on the one below',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
-  'F1: hit volumes + body boxes · G: reset',
+  'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations)',
+  'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
+  'F1: hit volumes + body boxes · G: reset · page ?at=arena / ?at=behind / ?at=steps: start near the dummies / an assassination',
 ]);
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG') reset();
   if (e.code === 'KeyT') sentryOn = !sentryOn;
+  if (e.code === 'KeyB') setInkMode(!inkMode);
+  if (e.code === 'KeyV') stickySneak = !stickySneak;
+  if (SLOWMO[e.code] !== undefined) slowmo = SLOWMO[e.code];
 });
 
 reset();
+setInkMode(true);
 
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    if (stickySneak && !i.down.sneak) {
+      i.down.sneak = true;
+      i.held.sneak = Math.max(i.held.sneak, dt);
+    }
     if (i.pressed.debug) debug = !debug;
+    if (i.pressed.pause) paused = !paused;
+    if (paused) return;
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;
       scale = slowScale;
     }
     for (const a of W.sim.actors) prevPos.set(a.id, { ...a.pos });
-    sentryStep(FIXED_DT * scale);
-    W.sim.step(i, FIXED_DT * scale);
+    sentryStep(FIXED_DT * scale * slowmo);
+    W.sim.step(i, FIXED_DT * scale * slowmo);
   },
   render(alpha, frameDt) {
     const look = input.takeLook(frameDt);
@@ -426,16 +521,25 @@ const loop = new Loop({
       return v;
     });
     const pv = views.find((v) => v.id === W.player.id)!;
+    const t = W.sim.time;
+    const dt = paused ? 0 : frameDt;
     trauma = Math.max(0, trauma - frameDt * 1.6);
     const k = trauma * trauma * 0.35;
     cam.follow(pv.pos, frameDt, W.sim.physics);
     stage.applyCamera(cam);
     // shake only the rendered THREE camera: the gameplay rig (which Input samples for aim) stays steady
-    stage.camera.position.x += (Math.random() * 2 - 1) * k;
-    stage.camera.position.y += (Math.random() * 2 - 1) * k;
-    stage.camera.position.z += (Math.random() * 2 - 1) * k;
-    chars.sync(views);
-    chars.syncProjectiles(W.sim.projectiles.map((p) => p.view()));
+    const shake = vfx ? vfx.shakeOffset() : { x: (Math.random() * 2 - 1) * k, y: (Math.random() * 2 - 1) * k, z: (Math.random() * 2 - 1) * k };
+    stage.camera.position.x += shake.x;
+    stage.camera.position.y += shake.y;
+    stage.camera.position.z += shake.z;
+    const chars: CharacterRenderer = inkMode ? inkChars : greyChars;
+    chars.sync(views, dt, t);
+    chars.syncProjectiles(
+      W.sim.projectiles.map((p) => p.view()),
+      dt,
+      t,
+    );
+    vfx?.update(dt, views, t);
     updateTrails(frameDt);
     updateDebug();
     stage.renderer.render(stage.scene, stage.camera);
