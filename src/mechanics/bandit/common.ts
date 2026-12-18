@@ -1,0 +1,127 @@
+// Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
+// footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
+import type { Actor, AnimState, HitInfo, SimContext, ZoneKind } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import type { Squad } from '../enemies';
+import { steepDescentBottom } from '../enemies/steer';
+import type { ShurikenSpec } from '../shared/enemy';
+import { MOVE } from '../shared/tuning';
+
+// ------------------------------------------------------------------ contract seams (until the contract has them)
+/**
+ * The slide attack's leg cut (plan §11.7). HitKind 'legSweep' is not in the contract yet: the ONE place that detects it.
+ */
+export const isLegSweep = (hit: HitInfo): boolean => (hit.kind as string) === 'legSweep';
+
+/** Anim states the contract does not have yet (plan §11.7): the ONE place that names them. Renderers fall back. */
+export const ANIM_KNOCKDOWN = 'knockdown' as AnimState;
+export const ANIM_GET_UP = 'getUp' as AnimState;
+
+/**
+ * The cleaver: contract ProjectileView.kind has 'cleaver', but shared ShurikenSpec.kind is still
+ * Extract<…, 'shuriken' | 'arrow'> (requested diff in the report). The combat kit's projectile passes the kind
+ * through to its view untouched, so the cast is the only seam.
+ */
+export const CLEAVER_KIND = 'cleaver' as unknown as NonNullable<ShurikenSpec['kind']>;
+
+// ------------------------------------------------------------------ footing
+const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
+
+/** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
+export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
+  const b = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: radius + margin, height: height + 0.5 });
+  for (const k of HAZARDS) if (phys.inZone(b, k)) return true;
+  return false;
+}
+
+/**
+ * THE footing rule of every voluntary move (walk, lunge, charge, separation push): the ground under the proposed
+ * CENTRE is at most `maxDrop` below the current feet, and the body there is not in a hazard.
+ */
+export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number, radius: number, height: number, maxDrop: number): boolean {
+  const g = phys.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
+  if (!Number.isFinite(g.y) || from.y - g.y > maxDrop) return false;
+  // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
+  const l = Math.hypot(x - from.x, z - from.z);
+  if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
+    const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
+    if (from.y - bottom > maxDrop) return false;
+  }
+  return !hazardFor(phys, { x, y: g.y, z }, radius, height);
+}
+
+/** Free standing spot for a body at x/z near height `nearY`: the ground there, or null (solid / hazard / no room). */
+export function standable(phys: PhysicsWorld, x: number, z: number, nearY: number, radius: number, height: number): Vec3 | null {
+  const g = phys.groundHeight(x, z, nearY + 1.5);
+  if (!Number.isFinite(g.y) || Math.abs(g.y - nearY) > 1.6) return null;
+  const feet = { x, y: g.y, z };
+  if (hazardFor(phys, feet, radius, height, 0.1)) return null;
+  if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.02, z }, radius, height: height - 0.05 }))) return null;
+  // support under the corners too (no overhang over a drop)
+  for (const [sx, sz] of [
+    [-radius, -radius],
+    [radius, -radius],
+    [-radius, radius],
+    [radius, radius],
+  ]) {
+    const c = phys.groundHeight(x + sx * 0.8, z + sz * 0.8, g.y + 0.3);
+    if (g.y - c.y > MOVE.stepHeight) return null;
+  }
+  return feet;
+}
+
+// ------------------------------------------------------------------ squad: extra slash reservations
+/**
+ * The squad keeps ONE landing time per member. A multi-strike attack (the King's flurry, a charge's run) reserves its
+ * later strikes through "echo" members: synthetic squad members that are alive while the owner's attack holds them, so
+ * every squad-mate's `canSlash` sees all of the attack's landing times. Echo ids are negative (never an actor id).
+ */
+export class SlashEchoes {
+  private readonly ids: number[];
+  private held = false;
+  constructor(
+    private readonly ownerId: number,
+    count: number,
+  ) {
+    this.ids = Array.from({ length: count }, (_, k) => -(ownerId * 16 + k + 1));
+  }
+  /** May the owner's strikes land at all of `times` (each clear of every OTHER member's reservation)? Call it with no
+   *  attack held (its own echoes released: they are no squad members then, so canSlash ignores them). */
+  canAll(sq: Squad, times: readonly number[]): boolean {
+    for (const t of times) if (!sq.canSlash(this.ownerId, t)) return false;
+    return true;
+  }
+  /** Reserve `times` (first under the owner's id, the rest under echoes). */
+  reserve(sq: Squad, times: readonly number[]): void {
+    this.release(sq);
+    this.held = true;
+    sq.reserveSlash(this.ownerId, times[0]);
+    for (let k = 1; k < times.length && k - 1 < this.ids.length; k++) {
+      const id = this.ids[k - 1];
+      sq.join({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held });
+      sq.reserveSlash(id, times[k]);
+    }
+  }
+  release(sq: Squad | null): void {
+    this.held = false;
+    if (!sq) return;
+    sq.cancelSlash(this.ownerId);
+    for (const id of this.ids) {
+      sq.cancelSlash(id);
+      sq.members.delete(id);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ adding actors mid-simulation
+/**
+ * Add an actor to the running simulation. SimContext has no spawn hook yet (requested: `spawnActor?(a: Actor)`); until
+ * then `ctx.actors` IS the Sim's actor list (core/sim.ts passes it by reference), so pushing appends it — the Sim's
+ * update loop reaches it on this very step, after the caller.
+ */
+export function addActor(ctx: SimContext, a: Actor): void {
+  const hook = (ctx as SimContext & { spawnActor?: (a: Actor) => void }).spawnActor;
+  if (hook) hook(a);
+  else ctx.actors.push(a);
+}

@@ -1,0 +1,1009 @@
+// The BANDIT grunt (ninja class 'bandit'): a loud cleaver brawler — deliberately simpler and sloppier than a blade.
+//
+//   unaware (post / patrol / SITTING at a camp) ─sight meter / noise→ suspicious (turn, walk to it, look) ─meter full→
+//   alert (shout to the squad after NINJA.shoutDelay) → chase at BANDIT.chaseSpeed → SWING:
+//     'windup' (telegraph 'slash', BANDIT.swing.telegraph, shuffling in) → 'attack' (wide wedge, active) → 'recover'
+//   Every swing is admitted by the squad first: a slash slot clear of every squad-mate's landing (TACTICS.slashSpacing),
+//   then a melee token, and at most BANDIT.maxWindups bandit wind-ups per squad at once.
+//   lost sight → searching → unaware (walks back to its post, sits down again if it rests).
+// Reactions: it FLINCHES on every hit (no committed strikes; a flinch interrupts the wind-up, the slot and the token go
+// back); a heavy hit staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
+// the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
+// It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { bodyBox, type Body } from '../../core/physics';
+import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
+import { applySeparation } from '../shared/separation';
+import { yawToward } from '../shared/targeting';
+import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, isLegSweep, supportedAt } from './common';
+
+export const R = BODY_SIZE.ninja.radius;
+export const H = BODY_SIZE.ninja.height;
+const CHEST = 1.15;
+
+/** Bandit behaviour timings / distances not in the shared table. */
+export const BANDIT_AI = {
+  alertFlourish: 0.4, // s 'alerted' (rooted) on going alert
+  suspiciousPause: 0.6,
+  lookSweep: 1.1,
+  lookSweepDeg: 60,
+  visionRangeAlert: 24,
+  visionHalfAngleDeg: 50,
+  visionUpDeg: 30,
+  alertUpDeg: 45,
+  eyeHeight: 1.55,
+  // RESTING (EnemySpawn.rest 'sit'): relaxed senses, a slow stand-up (BANDIT.sitStandUp: the punish window)
+  sitVisionMul: 0.6,
+  sitHalfAngleDeg: 40,
+  sitHearingMul: 0.7,
+  sitStandAfter: 1.0, // s of continued suspicion before a seated bandit stands up to look
+  seatedHeight: 1.15, // m: hit box while seated / in the first half of the stand-up
+  // combat
+  swingStart: 2.0, // m (centre to centre): starts its wind-up this close
+  swingDy: 1.0, // m: max |Δy| of the feet for a swing
+  swingConeDeg: 70, // the player within this of its facing
+  engageDistance: 1.5, // m it walks in to while it has (or may take) a token
+  holdDistance: 3.0, // m it crowds at while the tokens are taken (no ring discipline: inside the player's reach)
+  windupShuffle: 1.6, // m/s it keeps walking in during the wind-up (stops at shuffleStop)
+  shuffleStop: 1.3,
+  windupTurnRate: 5, // rad/s tracking during the wind-up; locked while active
+  turnRate: 9,
+  rearm: 0.6, // s after its strike before it may take a melee token again
+  overhead: 1.6, // m the player's feet above its own beyond which it cannot reach (it waits below)
+  maxDrop: 1.5, // m: it never walks (or is pushed) off a deeper drop
+  hitRevealRange: 4,
+  respawnJump: 6,
+  pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
+  bodySightRange: 12,
+  bodyFoundRange: 2,
+  patrolPause: 1.5,
+  footstep: 0.3,
+} as const;
+
+/** Its swing as the shared table defines it (attackPhase durations). */
+const SWING = BANDIT.swing;
+
+type Action = 'none' | 'windup' | 'active' | 'recover' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'standUp' | 'vault';
+
+export interface BanditDebug {
+  awareness: Awareness;
+  action: Action;
+  actionT: number;
+  meter: number;
+  seated: boolean;
+  cooldown: number;
+  holdsMelee: boolean;
+  knockdownImmunity: number;
+  post: Vec3;
+  lastKnown: Vec3 | null;
+  /** The swing's wedge while winding up / striking (POC draw). */
+  wedge: Wedge | null;
+}
+
+const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Bandit wind-ups in progress per squad (BANDIT.maxWindups). */
+const windups = new WeakMap<Squad, Set<number>>();
+const windupsOf = (sq: Squad): Set<number> => {
+  let s = windups.get(sq);
+  if (!s) windups.set(sq, (s = new Set()));
+  return s;
+};
+
+export class BanditActor implements EnemyActor {
+  readonly id: number;
+  readonly kind = 'ninja' as const;
+  readonly faction = 'enemy' as const;
+  readonly groupId: number;
+  readonly health = new Health(BANDIT.hp);
+  pos: Vec3;
+  vel: Vec3 = { x: 0, y: 0, z: 0 };
+  yaw: number;
+
+  private readonly rng: Rng;
+  private readonly steer: Steering;
+  private readonly variance: { speed: number; cooldown: number };
+  private post: Vec3;
+  private postYaw: number;
+  private readonly rests: boolean;
+  private readonly route: Vec3[] | null;
+  private routeIdx = 0;
+  private routePause = 0;
+
+  private placed = false;
+  private grounded = false;
+  private wantYaw: number;
+  private wish = { x: 0, z: 0 };
+  private jumpWish = false;
+  private pushing = false;
+
+  // perception
+  private aware: Awareness = 'unaware';
+  private meter = 0;
+  private seen = false;
+  private heard = false;
+  private sinceSeen = Infinity;
+  private lastKnown: Vec3 | null = null;
+  private lastKnownTime = -Infinity;
+  private stim: Vec3 | null = null;
+  private suspPause = 0;
+  private suspTime = 0;
+  private seatedSusp = 0;
+  private arrived = false;
+  private searchT = 0;
+  private lookT = 0;
+  private lookBase = 0;
+  private lookSide: 1 | -1 = 1;
+  private flourish = 0;
+  private shoutIn: number | null = null;
+  private alertReason: AlertReason = 'sight';
+  private prevPlayerPos: Vec3 | null = null;
+  private playerId: number | null = null;
+  private seated: boolean;
+  private bodyAt: Vec3 | null = null;
+  private readonly bodiesSeen = new Set<number>();
+
+  // combat
+  private squad: Squad | null = null;
+  private action: Action = 'none';
+  private actionT = 0;
+  private actionLen = 0;
+  private attackYaw = 0;
+  private hitOnce = new HitOnce();
+  private cooldown = 0;
+  private rearmAt = -Infinity;
+  private kdImmune = 0;
+  private now = 0;
+  // vault (a henchman arriving over the palisade): kinematic arc from → to
+  private vaultFrom: Vec3 | null = null;
+  private vaultTo: Vec3 | null = null;
+
+  // death / anim
+  private dead = false;
+  private assassinated = false;
+  private gone = false;
+  private deadTime = 0;
+  private anim: AnimState = 'idle';
+  private animTime = 0;
+  private stepT = 0;
+
+  constructor(
+    spawn: EnemySpawn,
+    private readonly deps: EnemyDeps,
+  ) {
+    this.id = spawn.id;
+    this.groupId = spawn.groupId;
+    this.pos = { ...spawn.pos };
+    this.post = { ...spawn.pos };
+    this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    this.rests = spawn.rest === 'sit';
+    this.seated = this.rests;
+    this.route = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
+    this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
+    this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    this.variance = classVariance(spawn.id);
+    void this.deps; // no shurikens: bandits never throw
+  }
+
+  // ---------------------------------------------------------------- Actor basics
+  bounds(): Box3 {
+    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? BANDIT_AI.seatedHeight : H });
+  }
+  private lowPose(): boolean {
+    if (this.dead) return false;
+    if (this.seated || this.action === 'down') return true;
+    return (this.action === 'standUp' && this.actionT < BANDIT.sitStandUp / 2) || (this.action === 'getUp' && this.actionT < KNOCKDOWN.getUp / 2);
+  }
+  alive(): boolean {
+    return !this.dead;
+  }
+  hp(): number {
+    return this.health.hp;
+  }
+  maxHp(): number {
+    return this.health.max;
+  }
+  awareness(): Awareness {
+    return this.aware;
+  }
+  /** Like every light enemy: unaware (or suspicious) — or the attacker PHASED (it cannot perceive him) — sneaking
+   *  behind it or plunging from above kills it. */
+  canBeAssassinatedBy(attacker: Actor): boolean {
+    return this.alive() && this.action !== 'vault' && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+  }
+  isSeated(): boolean {
+    return this.seated;
+  }
+  /** Removed from the world without a corpse (a henchman sent away on an arena reset). */
+  isGone(): boolean {
+    return this.gone;
+  }
+
+  debug(): BanditDebug {
+    const swinging = this.action === 'windup' || this.action === 'active';
+    return {
+      awareness: this.aware,
+      action: this.action,
+      actionT: this.actionT,
+      meter: this.meter,
+      seated: this.seated,
+      cooldown: this.cooldown,
+      holdsMelee: !!this.squad?.melee.has(this.id),
+      knockdownImmunity: this.kdImmune,
+      post: { ...this.post },
+      lastKnown: this.lastKnown ? { ...this.lastKnown } : null,
+      wedge: swinging ? this.wedge() : null,
+    };
+  }
+
+  // ---------------------------------------------------------------- awareness
+  private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
+    if (this.aware === level) return;
+    this.aware = level;
+    this.steer.resetEpisode();
+    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
+  }
+  private know(at: Vec3, time: number): void {
+    if (time < this.lastKnownTime) return;
+    this.lastKnown = { ...at };
+    this.lastKnownTime = time;
+  }
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    this.stim = { ...at };
+    this.suspTime = 0;
+    this.arrived = false;
+    if (this.aware === 'suspicious') return;
+    this.suspPause = BANDIT_AI.suspiciousPause;
+    this.seatedSusp = 0;
+    this.wantYaw = yawToward(this.pos, at);
+    this.setAwareness(ctx, 'suspicious', reason);
+  }
+  private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, time = ctx.time): void {
+    if (at) this.know(at, time);
+    this.meter = 1;
+    this.sinceSeen = Math.min(this.sinceSeen, 0);
+    if (this.aware === 'alert') return;
+    this.alertReason = reason;
+    const busy = this.action !== 'none';
+    this.flourish = busy ? 0 : BANDIT_AI.alertFlourish;
+    if (at && distXZ(at, this.pos) > 0.3) this.wantYaw = yawToward(this.pos, at);
+    this.setAwareness(ctx, 'alert', reason);
+    if (this.seated) this.standUp();
+    if (reason !== 'group' && reason !== 'boss' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
+  }
+  private becomeSearching(ctx: SimContext): void {
+    this.abortSwing();
+    this.meter = 0.5;
+    this.searchT = 0;
+    this.arrived = false;
+    this.setAwareness(ctx, 'searching', this.alertReason);
+  }
+  private becomeUnaware(ctx: SimContext): void {
+    this.abortSwing();
+    this.meter = 0;
+    this.stim = null;
+    this.bodyAt = null;
+    this.setAwareness(ctx, 'unaware', this.alertReason);
+  }
+
+  notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.dead) return;
+    if (reason === 'group' || reason === 'hit' || reason === 'boss') {
+      this.becomeAlert(ctx, reason, at);
+      return;
+    }
+    if (this.aware === 'alert') return;
+    if (this.aware === 'searching') {
+      this.know(at, ctx.time);
+      this.searchT = 0;
+      this.arrived = false;
+      return;
+    }
+    this.becomeSuspicious(ctx, at, reason);
+  }
+
+  // ---------------------------------------------------------------- hits: flinch on everything
+  receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.dead) return NO_HIT;
+    if (this.action === 'vault') return NO_HIT; // in the air over the palisade: not there yet
+    const silent = hit.kind === 'assassination';
+    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    const p = ctx.player;
+    const fromPlayer = !!p && p.id === hit.attackerId;
+    if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (r.killed) {
+      this.die(silent, silent ? null : hit);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
+    this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+    this.seated = false;
+    // DOWN (knocked down / getting up): damage only — hits never restart or extend it
+    if (this.action === 'down' || this.action === 'getUp') return { applied: true, damage: r.damage, killed: false };
+    // the slide attack's leg cut: knocked down, unless immune (then it only flinches)
+    if (isLegSweep(hit) && this.kdImmune <= 0) {
+      this.abortSwing();
+      this.setAction('down', KNOCKDOWN.down);
+      this.vel.x = hit.knockback.x;
+      this.vel.z = hit.knockback.z;
+      this.pushing = true;
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
+    // every other hit interrupts: heavy → stagger, light → a flinch (restarted by each hit: no committed strikes)
+    this.abortSwing();
+    this.flourish = 0;
+    this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
+    this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
+    this.pushing = true;
+    return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
+  }
+
+  private die(silent: boolean, hit: HitInfo | null): void {
+    this.abortSwing();
+    this.endAction();
+    this.dead = true;
+    this.assassinated = silent;
+    this.seated = false;
+    this.shoutIn = null;
+    if (hit) {
+      this.vel = { x: hit.knockback.x * 0.6, y: 0, z: hit.knockback.z * 0.6 };
+      this.pushing = true;
+    } else this.vel = { x: 0, y: 0, z: 0 };
+  }
+
+  // ---------------------------------------------------------------- arena hooks (the Bandit King's henchmen)
+  /** Vault in over the palisade: a kinematic hop from `from` to the standable `to` over `duration` s, then alert. */
+  vaultIn(ctx: SimContext, from: Vec3, to: Vec3, duration: number, alertAt: Vec3): void {
+    this.pos = { ...from };
+    this.post = { ...to };
+    this.postYaw = yawToward(to, alertAt);
+    this.yaw = this.wantYaw = this.postYaw;
+    this.seated = false;
+    this.vaultFrom = { ...from };
+    this.vaultTo = { ...to };
+    this.placed = true;
+    this.setAction('vault', duration);
+    this.becomeAlert(ctx, 'boss', alertAt);
+    this.flourish = 0;
+    ctx.events.emit('jump', { id: this.id, pos: { ...from }, kind: 'ground' });
+  }
+  /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
+  standDown(ctx: SimContext): void {
+    if (this.dead) return;
+    this.shoutIn = null;
+    this.lastKnown = null;
+    this.lastKnownTime = -Infinity;
+    this.becomeUnaware(ctx);
+    this.health.reset();
+  }
+  /** Leave without a corpse (an extra henchman on an arena reset). */
+  despawn(): void {
+    if (this.dead) return;
+    this.abortSwing();
+    this.endAction();
+    this.dead = true;
+    this.gone = true;
+    this.deadTime = NINJA.corpseTime;
+    this.vel = { x: 0, y: 0, z: 0 };
+  }
+  /** The post it returns to (and the King's reset uses). */
+  postOf(): Vec3 {
+    return { ...this.post };
+  }
+
+  // ---------------------------------------------------------------- update
+  update(ctx: SimContext): void {
+    const dt = ctx.dt;
+    if (!this.placed) {
+      this.placed = true;
+      placeOnGround(ctx.physics, this.pos, R);
+    }
+    this.now = ctx.time;
+    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.gone) this.squad.join(this);
+    this.health.tick(dt);
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    this.wish = { x: 0, z: 0 };
+    this.jumpWish = false;
+    if (this.dead) {
+      this.deadTime += dt;
+      if (!this.gone) this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    this.flourish = Math.max(0, this.flourish - dt);
+    this.kdImmune = Math.max(0, this.kdImmune - dt);
+    if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.action !== 'vault') this.perceive(ctx);
+    if (this.shoutIn !== null) {
+      this.shoutIn -= dt;
+      if (this.shoutIn <= 0) this.shout(ctx);
+    }
+    if (this.action !== 'none') this.runAction(ctx);
+    else if (this.flourish > 0) {
+      if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    } else {
+      switch (this.aware) {
+        case 'unaware':
+          this.idle(ctx);
+          break;
+        case 'suspicious':
+          this.investigate(ctx);
+          break;
+        case 'alert':
+          this.combat(ctx);
+          break;
+        case 'searching':
+          this.search(ctx);
+          break;
+      }
+    }
+    this.integrate(ctx);
+    this.updateAnim(dt);
+  }
+
+  private visionRange(alertish: boolean): number {
+    return (alertish ? BANDIT_AI.visionRangeAlert : BANDIT.visionRange) * (this.seated ? BANDIT_AI.sitVisionMul : 1);
+  }
+
+  /** Hears the player: its noise radius × BANDIT.hearingMul (× sitHearingMul while seated) reaches its head. */
+  private hears(p: Actor): boolean {
+    const r = stealthOf(p).noiseRadius * BANDIT.hearingMul * (this.seated ? BANDIT_AI.sitHearingMul : 1);
+    if (r <= 0) return false;
+    const b = p.bounds();
+    const c = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 };
+    return Math.hypot(c.x - this.pos.x, c.y - this.pos.y - 1, c.z - this.pos.z) <= r;
+  }
+
+  private perceive(ctx: SimContext): void {
+    const dt = ctx.dt;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.seen = false;
+    this.heard = false;
+    this.playerId = p ? p.id : null;
+    if (!p) {
+      this.sinceSeen += dt;
+      if (this.action === 'windup') this.abortSwing(true);
+      if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+      if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
+      return;
+    }
+    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > BANDIT_AI.respawnJump;
+    this.prevPlayerPos = { ...p.pos };
+    if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
+    const alertish = this.aware === 'alert' || this.aware === 'searching';
+    const s: Sighting = canSee(ctx, this, p, {
+      range: this.visionRange(alertish),
+      halfAngleDeg: this.seated ? BANDIT_AI.sitHalfAngleDeg : BANDIT_AI.visionHalfAngleDeg,
+      upDeg: alertish ? BANDIT_AI.alertUpDeg : BANDIT_AI.visionUpDeg,
+      downDeg: NINJA.visionDownDeg,
+      eyeHeight: this.seated ? 1.0 : BANDIT_AI.eyeHeight,
+    });
+    this.heard = this.hears(p);
+    if (s.seen) {
+      this.seen = true;
+      this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
+      this.sinceSeen = 0;
+      this.know(p.pos, ctx.time);
+      if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
+    } else {
+      this.sinceSeen += dt;
+      if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
+    }
+    switch (this.aware) {
+      case 'unaware':
+      case 'suspicious':
+        if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos);
+        else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
+        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        else this.discoverBodies(ctx);
+        break;
+      case 'alert':
+        if (!s.seen && this.heard) this.know(p.pos, ctx.time);
+        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover')) this.becomeSearching(ctx);
+        break;
+      case 'searching':
+        if (s.seen) this.becomeAlert(ctx, 'sight', p.pos);
+        else if (this.heard) {
+          this.know(p.pos, ctx.time);
+          this.searchT = 0;
+          this.arrived = false;
+        }
+        break;
+    }
+  }
+
+  /** A squad-mate's corpse in view (any class with a corpse) → suspicious, walk to it; arriving raises the alarm. */
+  private discoverBodies(ctx: SimContext): void {
+    if (this.bodyAt) return;
+    const eye = { x: this.pos.x, y: this.pos.y + BANDIT_AI.eyeHeight, z: this.pos.z };
+    const f = forwardFromYaw(this.yaw);
+    for (const a of ctx.actors) {
+      if (a === this || a.alive() || !hasCorpse(a) || a.groupId !== this.groupId || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
+      if ((a as { isGone?: () => boolean }).isGone?.()) continue;
+      const c = { x: a.pos.x, y: a.pos.y + 0.3, z: a.pos.z };
+      const dx = c.x - eye.x;
+      const dz = c.z - eye.z;
+      const flat = Math.hypot(dx, dz);
+      if (Math.hypot(dx, c.y - eye.y, dz) > BANDIT_AI.bodySightRange) continue;
+      const half = this.seated ? BANDIT_AI.sitHalfAngleDeg : BANDIT_AI.visionHalfAngleDeg;
+      if (flat > 0.3 && (dx * f.x + dz * f.z) / flat < Math.cos(deg(half))) continue;
+      if (!ctx.physics.lineOfSight(eye, c)) continue;
+      this.bodiesSeen.add(a.id);
+      this.bodyAt = { ...a.pos };
+      this.becomeSuspicious(ctx, a.pos, 'body');
+      return;
+    }
+  }
+
+  private shout(ctx: SimContext): void {
+    this.shoutIn = null;
+    const at = this.lastKnown ?? this.pos;
+    const observedAt = this.lastKnown ? this.lastKnownTime : ctx.time;
+    this.squad?.share(at, observedAt, 0);
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+      if (dist3(a.pos, this.pos) > NINJA.groupAlertRange) continue;
+      if (a instanceof NinjaActor) a.relay(ctx, at, observedAt);
+      else a.notice(ctx, at, 'group');
+    }
+  }
+
+  // ---------------------------------------------------------------- on foot
+  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
+    this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
+    this.jumpWish = this.steer.jump;
+    if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
+    return r;
+  }
+  private idle(ctx: SimContext): void {
+    if (this.seated) {
+      this.wantYaw = this.postYaw;
+      return;
+    }
+    if (this.route) {
+      if (this.routePause > 0) {
+        this.routePause -= ctx.dt;
+        return;
+      }
+      const goal = this.route[this.routeIdx];
+      if (this.moveTo(ctx, goal, BANDIT.walkSpeed, 0.4) !== 'moving') {
+        this.routeIdx = (this.routeIdx + 1) % this.route.length;
+        this.routePause = BANDIT_AI.patrolPause;
+        this.steer.resetEpisode();
+      }
+      return;
+    }
+    if (distXZ(this.pos, this.post) > 0.4) {
+      if (this.moveTo(ctx, this.post, BANDIT.walkSpeed, 0.3) === 'moving') return;
+    }
+    this.wantYaw = this.postYaw;
+    // back at a camp post: sit down again
+    if (this.rests && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2 && Math.hypot(this.vel.x, this.vel.z) < 0.3) this.seated = true;
+  }
+  private lookAround(dt: number): void {
+    this.lookT += dt;
+    if (this.lookT >= BANDIT_AI.lookSweep) {
+      this.lookT = 0;
+      this.lookSide = this.lookSide === 1 ? -1 : 1;
+    }
+    this.wantYaw = this.lookBase + this.lookSide * deg(BANDIT_AI.lookSweepDeg);
+  }
+  private startLook(): void {
+    this.lookT = 0;
+    this.lookBase = this.yaw;
+    this.lookSide = this.rng.chance(0.5) ? 1 : -1;
+  }
+  private investigate(ctx: SimContext): void {
+    const stim = this.bodyAt ?? this.stim ?? this.pos;
+    if (this.seated) {
+      // seated: it turns its head; it stands up only if the suspicion lasts
+      this.wantYaw = yawToward(this.pos, stim);
+      this.seatedSusp += ctx.dt;
+      this.suspTime += ctx.dt;
+      if (this.seatedSusp >= BANDIT_AI.sitStandAfter || this.bodyAt) this.standUp();
+      else if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+      return;
+    }
+    if (this.suspPause > 0) {
+      this.suspPause -= ctx.dt;
+      this.wantYaw = yawToward(this.pos, stim);
+    } else if (!this.arrived) {
+      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed, this.bodyAt ? 1.2 : 0.8);
+      if (r !== 'moving') {
+        this.arrived = true;
+        this.startLook();
+        if (this.bodyAt) {
+          const found = r === 'arrived' && distXZ(this.pos, this.bodyAt) <= BANDIT_AI.bodyFoundRange + 0.5;
+          const at = this.bodyAt;
+          this.bodyAt = null;
+          if (found) this.becomeAlert(ctx, 'body', at);
+        }
+      }
+    } else {
+      this.suspTime += ctx.dt;
+      this.lookAround(ctx.dt);
+      if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+    }
+  }
+  private search(ctx: SimContext): void {
+    this.searchT += ctx.dt;
+    const lk = this.lastKnown ?? this.post;
+    if (!this.arrived) {
+      if (this.moveTo(ctx, lk, NINJA.investigateSpeed, 0.8) !== 'moving') {
+        this.arrived = true;
+        this.startLook();
+      }
+    } else this.lookAround(ctx.dt);
+    if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
+  }
+
+  // ---------------------------------------------------------------- alert: chase and swing
+  /** The perceived player (seen / heard, or within trackGrace of the last sighting at its last observed spot). */
+  private target(ctx: SimContext): { actor: Actor; at: Vec3 } | null {
+    const p = ctx.player;
+    if (!p || !p.alive()) return null;
+    if (this.seen || this.heard) return { actor: p, at: p.pos };
+    if (this.lastKnown && this.sinceSeen <= NINJA.trackGrace) return { actor: p, at: this.lastKnown };
+    return null;
+  }
+
+  private combat(ctx: SimContext): void {
+    const t = this.target(ctx);
+    if (!t) {
+      this.releaseMelee();
+      if (this.lastKnown) this.moveTo(ctx, this.lastKnown, BANDIT.chaseSpeed, 0.8);
+      return;
+    }
+    const tp = t.at;
+    const dxz = distXZ(this.pos, tp);
+    const dy = tp.y - this.pos.y;
+    const want = yawToward(this.pos, tp);
+    const off = Math.abs(angleDiff(this.yaw, want)) * (180 / Math.PI);
+    this.wantYaw = want;
+    if (dy > BANDIT_AI.overhead) {
+      // out of reach above (a roof / crate stack): it waits below, shouting and facing him (no climbing, no throws)
+      this.releaseMelee();
+      if (dxz > 2.5) this.moveTo(ctx, tp, BANDIT.chaseSpeed, 2.5);
+      this.wantYaw = want;
+      return;
+    }
+    if (this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) return;
+    const sq = this.squad!;
+    const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
+    const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT_AI.holdDistance;
+    if (dxz > stop + 0.15) this.moveTo(ctx, tp, dxz > 5 ? BANDIT.chaseSpeed : Math.min(BANDIT.chaseSpeed, 4.5), stop);
+    this.wantYaw = want;
+  }
+
+  /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
+  private startSwing(ctx: SimContext, at: Vec3): boolean {
+    const sq = this.squad!;
+    const landAt = ctx.time + SWING.telegraph;
+    if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
+    const w = windupsOf(sq);
+    for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
+    if (w.size >= BANDIT.maxWindups) return false;
+    if (!sq.canSlash(this.id, landAt)) return false;
+    if (!sq.requestMelee(this.id)) return false;
+    sq.reserveSlash(this.id, landAt);
+    w.add(this.id);
+    this.setAction('windup', SWING.telegraph);
+    this.hitOnce = new HitOnce();
+    this.wantYaw = yawToward(this.pos, at);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: SWING.telegraph });
+    return true;
+  }
+
+  private runAction(ctx: SimContext): void {
+    const dt = ctx.dt;
+    this.actionT += dt;
+    const done = this.actionT >= this.actionLen - 1e-9;
+    switch (this.action) {
+      case 'windup': {
+        const t = this.target(ctx);
+        if (t) {
+          this.wantYaw = yawToward(this.pos, t.at);
+          // a brawler: it keeps shuffling in through the wind-up
+          const d = distXZ(this.pos, t.at);
+          if (d > BANDIT_AI.shuffleStop) {
+            const f = forwardFromYaw(this.yaw);
+            this.wish = { x: f.x * BANDIT_AI.windupShuffle, z: f.z * BANDIT_AI.windupShuffle };
+          }
+        }
+        if (done) {
+          this.windupDone();
+          this.attackYaw = this.yaw;
+          this.setAction('active', SWING.active);
+          this.strike(ctx, true);
+        }
+        break;
+      }
+      case 'active':
+        if (!done) this.strike(ctx, false);
+        else {
+          this.releaseMelee();
+          this.rearmAt = ctx.time + BANDIT_AI.rearm;
+          this.setAction('recover', SWING.recover);
+        }
+        break;
+      case 'recover':
+        if (done) {
+          this.endAction();
+          this.cooldown = SWING.cooldown * this.variance.cooldown;
+        }
+        break;
+      case 'hurt':
+      case 'stagger':
+      case 'standUp':
+        if (done) this.endAction();
+        break;
+      case 'down':
+        if (done) this.setAction('getUp', KNOCKDOWN.getUp);
+        break;
+      case 'getUp':
+        if (done) {
+          this.endAction();
+          this.kdImmune = KNOCKDOWN.immunity;
+        }
+        break;
+      case 'vault': {
+        const f = clamp(this.actionT / this.actionLen, 0, 1);
+        const a = this.vaultFrom!;
+        const b = this.vaultTo!;
+        const arc = 4 * 1.2 * f * (1 - f);
+        this.pos = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
+        this.vel = { x: 0, y: 0, z: 0 };
+        if (done) {
+          this.pos = { ...b };
+          this.vaultFrom = this.vaultTo = null;
+          this.grounded = true;
+          this.endAction();
+          ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });
+        }
+        break;
+      }
+      case 'none':
+        break;
+    }
+  }
+
+  private strike(ctx: SimContext, first: boolean): void {
+    const w = this.wedge();
+    if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 25), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
+      if (!this.hitOnce.first(t.id)) continue;
+      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: SWING.damage, knockback: NINJA.slashKnockback }));
+    }
+  }
+
+  /** The swing's wedge (chest apex, BANDIT.swing range / arc, feet to head). */
+  wedge(): Wedge {
+    const yaw = this.action === 'active' ? this.attackYaw : this.yaw;
+    const c = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+    return { ...facingWedge(c, yaw, SWING.range, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
+  }
+
+  private setAction(a: Action, len: number): void {
+    this.action = a;
+    this.actionT = 0;
+    this.actionLen = len;
+  }
+  private endAction(): void {
+    this.action = 'none';
+    this.actionT = 0;
+    this.actionLen = 0;
+  }
+  private windupDone(): void {
+    if (this.squad) windupsOf(this.squad).delete(this.id);
+  }
+  /** Its swing is cut short (hit, death, lost target): the slot, the token and the wind-up count go back. */
+  private abortSwing(endIt = false): void {
+    if (this.action === 'windup' || this.action === 'active') {
+      this.squad?.cancelSlash(this.id);
+      this.windupDone();
+      this.rearmAt = this.now + BANDIT_AI.rearm;
+      if (endIt) this.endAction();
+    }
+    this.releaseMelee();
+  }
+  private releaseMelee(): void {
+    this.squad?.releaseMelee(this.id);
+  }
+  private standUp(): void {
+    if (!this.seated) return;
+    this.seated = false;
+    this.seatedSusp = 0;
+    this.flourish = 0;
+    this.setAction('standUp', BANDIT.sitStandUp);
+  }
+
+  // ---------------------------------------------------------------- body
+  private integrate(ctx: SimContext): void {
+    const dt = ctx.dt;
+    if (this.action === 'vault') return; // kinematic (runAction)
+    const rooted = this.dead || this.seated || this.flourish > 0 || (this.action !== 'none' && this.action !== 'windup');
+    if (this.pushing) {
+      // knocked back: the push decays by friction (not by the walk's acceleration), so a sprint attack carries it ≈ 2 m
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      const ns = Math.max(0, sp - BANDIT_AI.pushFriction * dt);
+      if (sp > 1e-6) {
+        this.vel.x *= ns / sp;
+        this.vel.z *= ns / sp;
+      }
+      if (ns <= 0.5) this.pushing = false;
+    } else {
+      const wx = rooted ? 0 : this.wish.x;
+      const wz = rooted ? 0 : this.wish.z;
+      const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.4) * dt;
+      const dx = wx - this.vel.x;
+      const dz = wz - this.vel.z;
+      const l = Math.hypot(dx, dz);
+      if (l <= rate) {
+        this.vel.x = wx;
+        this.vel.z = wz;
+      } else {
+        this.vel.x += (dx / l) * rate;
+        this.vel.z += (dz / l) * rate;
+      }
+      if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
+    }
+    if (!this.dead) {
+      const before = { ...this.pos };
+      applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.supported(ctx, before, this.pos.x, this.pos.z) && this.supported(ctx, before, before.x, before.z)) this.pos = before;
+    }
+    // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
+    if (this.vel.x !== 0 || this.vel.z !== 0) {
+      const nx = this.pos.x + this.vel.x * dt;
+      const nz = this.pos.z + this.vel.z * dt;
+      if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+        this.pushing = false;
+      }
+    }
+    if (!this.dead && this.action !== 'active' && this.action !== 'down' && this.action !== 'getUp' && this.action !== 'stagger' && !this.seated) {
+      const rate = this.action === 'windup' ? BANDIT_AI.windupTurnRate : BANDIT_AI.turnRate;
+      const d = angleDiff(this.yaw, this.wantYaw);
+      this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
+    }
+    this.vel.y = applyGravity(this.vel.y, dt);
+    const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    this.steer.observeWalls(c.walls);
+    if (this.dead) return;
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (this.grounded && sp > 1) {
+      this.stepT -= dt;
+      if (this.stepT <= 0) {
+        this.stepT = BANDIT_AI.footstep * (sp > 5 ? 0.8 : 1.2);
+        ctx.events.emit('footstep', { id: this.id, pos: { ...this.pos }, run: sp > 5, surface: c.groundSolid ? c.groundSolid.material : 'terrain' });
+      }
+    }
+    if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
+      this.health.damage(this.health.hp);
+      this.die(false, null);
+    }
+  }
+
+  private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
+    return supportedAt(ctx.physics, from, x, z, R, H, BANDIT_AI.maxDrop);
+  }
+
+  // ---------------------------------------------------------------- view
+  private progress(): number {
+    if (this.action !== 'none') return this.actionLen > 0 ? clamp(this.actionT / this.actionLen, 0, 1) : 0;
+    return this.flourish > 0 ? 1 - this.flourish / BANDIT_AI.alertFlourish : 0;
+  }
+
+  private currentAnim(): AnimState {
+    if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
+    switch (this.action) {
+      case 'windup':
+        return 'windup';
+      case 'active':
+        return 'attack';
+      case 'recover':
+        return 'recover';
+      case 'hurt':
+        return 'hurt';
+      case 'stagger':
+        return 'stagger';
+      case 'down':
+        return ANIM_KNOCKDOWN;
+      case 'getUp':
+        return ANIM_GET_UP;
+      case 'standUp':
+        return 'standUp';
+      case 'vault':
+        return 'vault';
+      case 'none':
+        break;
+    }
+    if (this.seated) return 'sit';
+    if (this.flourish > 0) return 'alerted';
+    if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp > 4.2) return 'run';
+    if (sp > 0.3) return 'walk';
+    if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
+    return 'idle';
+  }
+
+  private updateAnim(dt: number): void {
+    const a = this.currentAnim();
+    if (a !== this.anim) {
+      this.anim = a;
+      this.animTime = 0;
+    } else this.animTime += dt;
+  }
+
+  view(): CharacterView {
+    const phase = this.action === 'windup' ? 'startup' : this.action === 'active' ? 'active' : this.action === 'recover' ? 'recovery' : null;
+    return {
+      id: this.id,
+      kind: 'ninja',
+      ninjaClass: 'bandit',
+      pos: { ...this.pos },
+      vel: { ...this.vel },
+      yaw: this.yaw,
+      anim: this.anim,
+      animTime: this.animTime,
+      animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
+      comboIndex: 0,
+      charge: 0,
+      grounded: this.grounded,
+      wallNormal: null,
+      climbDir: null,
+      height: this.lowPose() ? BANDIT_AI.seatedHeight : H,
+      hp: this.health.hp,
+      maxHp: this.health.max,
+      invulnerable: this.action === 'vault',
+      hitFlash: this.health.flash01,
+      awareness: this.aware,
+      hidden: false,
+      aim: null,
+      targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
+      ...(this.gone ? { presence: 0 } : {}),
+      ...(this.action === 'windup' ? { telegraph: 'slash' as const } : {}),
+      ...(phase ? { attackPhase: phase } : {}),
+    };
+  }
+
+  /** Tests / POC: alert and start a swing at the player now (squad rules still apply; returns whether it started). */
+  debugStartSwing(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || this.dead) return false;
+    this.becomeAlert(ctx, 'hit', p.pos);
+    this.flourish = 0;
+    this.seated = false;
+    if (this.action !== 'none') this.endAction();
+    this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
+    this.cooldown = 0;
+    this.rearmAt = -Infinity;
+    if (!this.startSwing(ctx, p.pos)) return false;
+    this.actionT = -ctx.dt; // called between steps: the next step's tick is the wind-up's first
+    return true;
+  }
+
+  corpseExpired(): boolean {
+    return this.dead && this.deadTime >= NINJA.corpseTime;
+  }
+}
+
+/** EnemyFactory for bandits (wire it as byClass({ …, bandit: createBandit })). Actor id = spawn.id. */
+export const createBanditActor = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): BanditActor => new BanditActor(spawn, deps);
+export const isBandit = (a: Actor): a is BanditActor => a instanceof BanditActor;

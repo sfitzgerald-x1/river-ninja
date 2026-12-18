@@ -1,0 +1,10 @@
+// Bandit module (plan §11.4 boss 1): the bandit grunt (NinjaClass 'bandit') and THE BANDIT KING.
+// Wiring: spawnEnemies(level, { ninja: byClass({ …, bandit: createBandit }), shogun: withBanditKing(createShogun) }, …)
+import type { EnemyFactory } from '../shared/enemy';
+import { createBanditActor } from './bandit';
+
+/** EnemyFactory for `class: 'bandit'` ninja spawns. */
+export const createBandit: EnemyFactory = createBanditActor;
+
+export { BanditActor, BANDIT_AI, isBandit, type BanditDebug } from './bandit';
+export { CAMP, campLevel, campFort, campSolids, campfireBandits, kingSpawn, type CampOptions } from './arena';
