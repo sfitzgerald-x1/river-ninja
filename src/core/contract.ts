@@ -982,6 +982,10 @@ export interface CharacterRenderer {
    *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
    *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
   setGroundSampler?(sample: GroundSampler): void;
+  /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
+   *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
+   *  from views alone when it is never called (POC pages without an event bus). */
+  attach?(events: EventBus<GameEvents>): void;
   dispose(): void;
 }
 
