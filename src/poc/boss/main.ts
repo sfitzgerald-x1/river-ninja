@@ -132,6 +132,14 @@ window.addEventListener('keydown', (e) => {
     case 'KeyQ': // left-hand alternative to F1 (this POC has no lock-on)
       debug = !debug;
       break;
+    case 'Digit4':
+      boss.debugStartAttack('thrust', ctx);
+      say('demo: thrust now');
+      break;
+    case 'Digit5':
+      boss.debugStartAttack('upSlash', ctx);
+      say('demo: anti-air now');
+      break;
     case 'KeyV':
       boss.debugStartAttack('slam', ctx);
       say('demo: slam now');
@@ -149,8 +157,9 @@ pocOverlay('Shogun Boss', [
   'Shift tap: dodge roll (i-frames pass through attacks) · Shift hold or X: sprint',
   'Left click or F: attack (hold ≥ 0.6 s + release = heavy)',
   'C or Ctrl: sneak, then E behind him — or from the wall top / a plunge — before he notices = ambush (30 %)',
-  'T: teleport (wall top → plunge over his head, still unaware: press E while falling → courtyard → outside) · 1 / 2 / 3: force phase · G: ghost · V: make him slam now · Z: reset',
-  'Red outline = telegraph (wind-up), filled = active; dark ring = shockwave. F1 or Q: debug text',
+  'T: teleport (wall top → plunge over his head, still unaware: press E while falling → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset',
+  'Demo attacks now: V slam · 4 thrust (phase 2+ at 5–13 m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)',
+  'Red outline = telegraph (wind-up), filled = active: sweep wedge, slam circle, thrust dash lane, anti-air sphere (drawn at its height); dark ring = shockwave. F1 or Q: debug text',
 ]);
 
 // ---------------------------------------------------------------- telegraph volumes in the scene
@@ -203,6 +212,27 @@ function ring(c: Vec3, r: number, thick: number): void {
   fx.add(new THREE.Mesh(g, ringMat));
 }
 
+/** Ground outline (+ fill) of a capsule lane a→b of half-width r (thrust). */
+function lane(a: Vec3, b: Vec3, r: number, filled: boolean): void {
+  const yaw = Math.atan2(b.x - a.x, b.z - a.z);
+  const y = boss.pos.y;
+  const A = { x: a.x, y, z: a.z };
+  const B = { x: b.x, y, z: b.z };
+  const pts: THREE.Vector3[] = [];
+  const n = 12;
+  for (let i = 0; i <= n; i++) pts.push(pt(B, yaw - Math.PI / 2 + (Math.PI * i) / n, r)); // far cap
+  for (let i = 0; i <= n; i++) pts.push(pt(A, yaw + Math.PI / 2 + (Math.PI * i) / n, r)); // near cap
+  pts.push(pts[0].clone());
+  fx.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), outlineMat));
+  if (!filled) return;
+  const pos: number[] = [];
+  const c = new THREE.Vector3((A.x + B.x) / 2, y + LIFT, (A.z + B.z) / 2);
+  for (let i = 0; i < pts.length - 1; i++) pos.push(c.x, c.y, c.z, pts[i].x, pts[i].y, pts[i].z, pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  fx.add(new THREE.Mesh(g, fillMat));
+}
+
 function drawFx(): void {
   clearFx();
   const d = boss.debugInfo();
@@ -217,6 +247,7 @@ function drawFx(): void {
     sector(a.sphere.center, 0, Math.PI * 2, a.sphere.radius, a.active);
     if (!a.active) sector(a.sphere.center, 0, Math.PI * 2, a.sphere.radius * a.progress, false);
   }
+  if (a?.lane) lane(a.lane.a, a.lane.b, a.lane.radius, a.active);
   for (const r of d.rings) ring(r.center, r.radius, r.thickness);
 }
 
@@ -257,7 +288,8 @@ function drawOverlay(): void {
   ctx.textAlign = 'left';
   ctx.fillText(`HP ${boss.hp().toFixed(1)} / ${boss.maxHp()}`, bx, by + 42);
   ctx.textAlign = 'right';
-  ctx.fillText(`poise ${d.poise.toFixed(0)} / ${d.poiseMax}   state ${d.state}`, bx + bw, by + 42);
+  const stateText = d.state === 'stun' ? 'WALL STUN (× 1.5 damage)' : d.state === 'stagger' ? 'STAGGERED (× 1.5 damage)' : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
+  ctx.fillText(`poise ${d.poise.toFixed(0)} / ${d.poiseMax}   state ${stateText}`, bx + bw, by + 42);
   ctx.globalAlpha = 1;
   // player pips (top left)
   for (let i = 0; i < hud.maxHp; i++) {
