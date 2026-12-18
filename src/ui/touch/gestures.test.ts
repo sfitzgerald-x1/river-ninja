@@ -63,6 +63,21 @@ describe('look and sword share the right thumb', () => {
     expect(input.addLook).not.toHaveBeenCalled();
   });
 
+  it('keeps the joystick vector on directional light presses', () => {
+    const { g, input } = setup();
+    const strikes: number[][] = [];
+    input.setVirtual.mockImplementation((down, move) => {
+      if (down.attack) strikes.push([move.x, move.y]);
+    });
+    g.start(1, 80, 240, 'stick');
+    for (const [x, y] of [[80, 180], [80, 300], [140, 240]]) {
+      g.drag(1, x, y, 10);
+      g.start(2, 250, 240, 'look');
+      g.end(2, 250, 240, false);
+    }
+    expect(strikes).toEqual([[0, 1], [0, -1], [1, expect.closeTo(0)]]);
+  });
+
   it('holds attack at 200 ms and releases it on lift', () => {
     vi.useFakeTimers();
     const { g, attack } = setup();
@@ -86,6 +101,26 @@ describe('look and sword share the right thumb', () => {
     g.start(2, 220, 300, 'look');
     g.end(2, 260, 300, false);
     expect(input.addLook.mock.calls).toEqual([[6, 8], [-6, -8], [40, 0]]);
+    expect(attack).not.toContain(true);
+  });
+});
+
+describe('heavy stroke', () => {
+  it('fires once on contact, never charges, and leaves the stick direction intact', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(1, 60, 400, 'stick');
+    g.drag(1, 60, 320, 10);
+    input.setVirtual.mockClear();
+    g.start(2, 310, 380, 'heavy');
+    g.start(3, 311, 380, 'heavy');
+    g.drag(2, 210, 360, 20);
+    vi.advanceTimersByTime(1500);
+    expect(input.setVirtual).toHaveBeenCalledTimes(1);
+    expect(g.down.heavy).toBe(true);
+    expect(g.move.y).toBe(1);
+    g.end(2, 210, 360, false);
+    expect(g.down.heavy).toBe(false);
     expect(attack).not.toContain(true);
   });
 });

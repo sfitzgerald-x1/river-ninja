@@ -1,5 +1,11 @@
 import * as T from 'three';
-import type { CharacterKind, CharacterView, CharacterRenderer, ProjectileView } from '../../core/contract';
+import type {
+  CharacterKind,
+  CharacterView,
+  CharacterRenderer,
+  GroundSampler,
+  ProjectileView,
+} from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
 import { cleaver } from './regalia';
@@ -33,7 +39,7 @@ class ActorInk {
     brush: T.Texture,
     scene: T.Scene,
   ) {
-    this.rig = new Rig(lib, kind, variant);
+    this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
@@ -166,6 +172,10 @@ function throwingStar() {
 
 export class InkCharacterRenderer implements CharacterRenderer {
   private scene!: T.Scene;
+  private sample?: GroundSampler;
+  setGroundSampler(sample: GroundSampler) {
+    this.sample = sample;
+  }
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
   private shapes = new Map<string, T.BufferGeometry>();
@@ -227,6 +237,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
         this.actors.set(v.id, actor);
       }
+      actor.rig.groundSampler = this.sample;
       actor.update(v, dt, time);
     }
     for (const [id, a] of this.actors)

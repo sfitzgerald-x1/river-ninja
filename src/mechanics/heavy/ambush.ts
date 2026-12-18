@@ -1,16 +1,10 @@
 // AMBUSH on a major enemy (heavy samurai, shoguns, bosses): majors are never assassinated (shared isMajorEnemy); the
 // first player hit of any kind but a shuriken that lands while the major is unaware / dormant, from BEHIND (the
 // attacker within AMBUSH.behindDeg of its back) or from ABOVE (a drop attack), is an ambush (shared AMBUSH tuning).
-// The receiver applies the multipliers; this decides whether a hit qualifies. Also the typed helpers for contract
-// additions that land shortly (HitKind 'legSweep' / 'sprintSlash', AnimState 'knockdown' / 'getUp').
-import type { Actor, AnimState, HitInfo, SimContext } from '../../core/contract';
+// The receiver applies the multipliers; this decides whether a hit qualifies.
+import type { Actor, HitInfo, SimContext } from '../../core/contract';
 import { angleDiff, forwardFromYaw } from '../../core/math';
 import { AMBUSH } from '../shared/tuning';
-
-/** HitKind check that also accepts kinds not yet in the contract ('legSweep', 'sprintSlash'). */
-export const hitIs = (hit: HitInfo, kind: string): boolean => (hit.kind as string) === kind;
-/** AnimState values not yet in the contract ('knockdown', 'getUp'). */
-export const animOf = (name: 'knockdown' | 'getUp'): AnimState => name as unknown as AnimState;
 
 /**
  * Does `hit` on `self` (yaw `yaw`) qualify as an ambush? (The caller checks unaware / dormant and once-per-period.)

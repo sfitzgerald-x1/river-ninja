@@ -156,6 +156,7 @@ const loop = new Loop({
       slowT -= dt;
       scale = slowScale;
     }
+    prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     let si = i;
     if (spawnT > 0 || awaitingStart) {

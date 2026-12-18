@@ -183,3 +183,21 @@ describe('auto-target for throws (targeting.ts)', () => {
     expect(toB.x).toBeGreaterThan(0.3);
   });
 });
+
+import { armourMul, launchOf } from './damage';
+import { HEAVY, STROKES } from './tuning';
+describe('strokes: pierce / launch helpers and the numbers the design leans on', () => {
+  const base = { attackerId: 1, kind: 'swipe', damage: 10, heavy: false, pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } } as never as import('../../core/contract').HitInfo;
+  it('a piercing hit ignores an armour reduction but keeps an exposure bonus', () => {
+    expect(armourMul(base, 0.6)).toBe(0.6);
+    expect(armourMul({ ...base, pierce: true } as never, 0.6)).toBe(1);
+    expect(armourMul({ ...base, pierce: true } as never, 1.5)).toBe(1.5);
+    expect(launchOf(base)).toBe(0);
+    expect(launchOf({ ...base, launch: 9.5 } as never)).toBe(9.5);
+  });
+  it('two heavies, or light-light-launcher, break a fresh heavy samurai; one heavy does not', () => {
+    expect(STROKES.heavy.poise).toBeLessThan(HEAVY.poise);
+    expect(2 * STROKES.heavy.poise).toBeGreaterThanOrEqual(HEAVY.poise);
+    expect(8 + 8 + STROKES.launcher.poise).toBeGreaterThanOrEqual(HEAVY.poise);
+  });
+});
