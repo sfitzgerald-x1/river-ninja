@@ -170,6 +170,19 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
   }
 }
 
+/** Three crossed pairs of brush fans. At 130+ m the whole tree covers only
+ * a few pixels; keep a coloured silhouette without the near branch skeleton. */
+export function horizonCrown(kind: Plant) {
+  const g = new Strokes(false, new Rng(218));
+  const bamboo = kind === 'bamboo', tint = kind === 'blossom' ? '#faa397' : '#424e51';
+  for (let j = 0; j < 3; j++) {
+    const p = radial(j * 2.4, bamboo ? .12 : .44, 3.65 + j * 1.34);
+    const size = bamboo ? 1.46 : 3.06 - j * .44;
+    for (const a of [0, Math.PI / 2]) g.fan(p, size, tint, a + j, bamboo ? 1.47 : .96);
+  }
+  return g.finish();
+}
+
 export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom') pine(g, r, kind === 'blossom', variant === 3);
