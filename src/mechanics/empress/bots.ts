@@ -310,7 +310,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     }
     // 2b. punish her when she is open
     const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
-    if (open && E.alive()) {
+    const guarded = heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger');
+    if (open && E.alive() && !guarded) {
       if (dE > 1.9) return at(E.pos, ['forward', 'sprint']);
       const left = d.act === 'drop' ? EMPRESS.levitate.breakStun - d.actT : d.act === 'stagger' ? EMPRESS.staggerTime - d.actT : 0.6;
       if (holdCharge > 0) {
@@ -332,31 +333,60 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return at(E.pos, []);
     }
     holdCharge = 0;
-    // 2c. a heavy in its recovery / stagger close by: punish it
-    const hOpen = heavies.filter((h) => h.alive() && (h.view().anim === 'recover' || h.view().anim === 'stagger')).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
-    if (hOpen && distXZ(hOpen.pos, p.pos) < 6) {
+    // 2c. HEAVIES FIRST (the heavy bench's way): punish an open heavy — a charge spin into a long recovery, else the
+    // combo — and otherwise hold 2.4–3.0 m from the nearest one, waiting for its strike to answer and punish
+    const liveH = heavies.filter((h) => h.alive());
+    const hOpen = liveH.filter((h) => h.view().anim === 'recover' || h.view().anim === 'stagger').sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (hOpen) {
       if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
+      const hd = hOpen.debug();
+      const left = hd.action === 'stagger' ? HEAVY.staggerTime - hd.actionT : (hd.attack === 'cleave' ? HEAVY.cleave.recover : hd.attack === 'thrust' ? HEAVY.thrust.recover : HEAVY.sweep.recover) - hd.actionT;
+      if (holdCharge > 0) {
+        holdCharge += DT;
+        if (holdCharge >= 0.95 || left < 0.25) {
+          holdCharge = 0;
+          return at(hOpen.pos, [], [], ['attack']);
+        }
+        return at(hOpen.pos, ['attack']);
+      }
+      if (hd.action === 'recover' && hd.poise <= 40 && left >= 1.1) {
+        holdCharge = DT;
+        return at(hOpen.pos, ['attack'], ['attack']);
+      }
       if (n - lastAtk >= 9) {
         lastAtk = n;
         return at(hOpen.pos, [], ['attack']);
       }
       return at(hOpen.pos, []);
     }
-    // 2d. otherwise: close on her to ~5 m (so her landing is in reach), keeping off fire and off the heavies' noses
-    const nearH = heavies.filter((h) => h.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
-    if (nearH && distXZ(nearH.pos, p.pos) < 4) {
-      // step away from the heavy, sideways relative to her so he does not back into the fire or the wall
-      const away = { x: p.pos.x + (p.pos.x - nearH.pos.x) * 3, y: 0, z: p.pos.z + (p.pos.z - nearH.pos.z) * 3 };
-      const ok = !burningAt({ x: p.pos.x + (p.pos.x - nearH.pos.x) * 0.5, y: p.pos.y, z: p.pos.z + (p.pos.z - nearH.pos.z) * 0.5 });
-      if (ok) return at(E.pos, keysToward(E.pos, away));
+    holdCharge = 0;
+    if (liveH.length) {
+      const h = liveH.sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+      const dh = distXZ(p.pos, h.pos);
+      if (dh > 3.0) {
+        const step = { x: p.pos.x + (h.pos.x - p.pos.x) * 0.25, y: p.pos.y, z: p.pos.z + (h.pos.z - p.pos.z) * 0.25 };
+        if (!burningAt(step)) return at(h.pos, ['forward']);
+      }
+      if (dh < 2.4) return at(h.pos, ['back']);
+      return at(h.pos, []);
     }
-    if (dE > 5) {
-      const step = { x: p.pos.x + (E.pos.x - p.pos.x) * 0.3, y: 0, z: p.pos.z + (E.pos.z - p.pos.z) * 0.3 };
-      if (!burningAt(step)) return at(E.pos, ['forward']);
-      const s = safeSpot();
-      return s ? at(E.pos, keysToward(E.pos, s)) : at(E.pos, []);
-    }
-    if (dE < 3.5 && d.act === 'move') return at(E.pos, ['back']);
+    // a spot ~5 m from her, as far from the heavies as it can be (≥ 7 m), not burning, inside the court
+    const live = heavies.filter((h) => h.alive());
+    let best: Vec3 | null = null;
+    let bs = -Infinity;
+    for (const r of [4.5, 6, 8])
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const q = { x: E.pos.x + Math.sin(a) * r, y: 0, z: E.pos.z + Math.cos(a) * r };
+        if (Math.abs(q.x) > 15.5 || Math.abs(q.z) > 13.5 || burningAt(q)) continue;
+        const hd = live.length ? Math.min(...live.map((h) => distXZ(h.pos, q))) : 99;
+        const sc = Math.min(hd, 8) * 2 - distXZ(q, p.pos) * 0.4 - r * 0.3;
+        if (sc > bs) {
+          bs = sc;
+          best = q;
+        }
+      }
+    if (best && distXZ(best, p.pos) > 0.8) return at(E.pos, [...keysToward(E.pos, best), ...(distXZ(best, p.pos) > 4 ? (['sprint'] as Action[]) : [])]);
     return at(E.pos, []);
   };
 
