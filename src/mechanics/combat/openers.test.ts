@@ -242,6 +242,48 @@ describe('OPENERS 2: the link is gated by its timed window, and only an enemy hi
     });
   }
 
+  // openers 4: no false HUD `attack` cue on a forfeited beat; ordinary late-recovery buffering when no window was earned
+  for (const move of ['sprint', 'slide'] as const) {
+    it(`openers 4 — ${move}: after an early click the HUD never shows \`attack\` during the forfeited beat (a clean opener does)`, () => {
+      const probe = run(move, -1, false);
+      const cue = (r: ReturnType<typeof run>) => (r.w.kit.combat.hud() as { affordances?: string[] }).affordances ?? [];
+      void cue;
+      // re-run step by step, reading the cue on each window tick
+      for (const forfeit of [false, true]) {
+        const r = run(move, forfeit ? Math.max(1, probe.hitTick - 1) : -1, false, probe.inWin[0] - 1);
+        const seen: boolean[] = [];
+        for (let f = probe.inWin[0]; f <= probe.inWin.at(-1)!; f++) {
+          r.w.step(r.w.input([]));
+          seen.push(((r.w.kit.combat.hud() as { affordances?: string[] }).affordances ?? []).includes('attack'));
+        }
+        if (forfeit) expect(seen.some((x) => x), `${move} forfeited`).toBe(false);
+        else expect(seen.some((x) => x), `${move} clean`).toBe(true);
+      }
+    });
+  }
+  it('openers 4 — after an early tap and a WHIFF, a click one tick before the sprint attack ends starts light one as it ends (late buffering unchanged)', () => {
+    const w = makeArena(real, { x: O.x, y: 0, z: O.z }, 0, [], flat);
+    w.step(emptyInput(), 6);
+    w.step(w.input(RUN), stepAt(0.6));
+    w.clear();
+    w.step(w.input(RUN, ['attack']));
+    let f = 1;
+    for (; f < 5; f++) w.step(w.input([]));
+    w.step(w.input([], ['attack'])); // the early tap (forfeits nothing to link: it whiffs)
+    // to one tick before it ends
+    let k = 0;
+    while (k++ < 120 && w.kit.combat.phase() === 'swipe') {
+      const a = (w.kit.combat as unknown as { action: { t: number; spec: { startup: number; active: number; recovery: number } } | null }).action;
+      if (a && a.t + 2 * FIXED_DT >= a.spec.startup + a.spec.active + a.spec.recovery - 1e-9) break;
+      w.step(w.input([]));
+    }
+    const n0 = swipes(w).length;
+    w.step(w.input([], ['attack']));
+    w.step(w.input([]), 3);
+    expect(swipes(w).length).toBe(n0 + 1);
+    expect(swipes(w).at(-1)!.comboIndex).toBe(0);
+  });
+
   it('a projectile CUT earns no link: no swipeWindow, the next press is light one, and no whiff cost (sprint and slide into a head-on arrow, no enemies)', () => {
     for (const move of ['sprint', 'slide'] as const) {
       const w = makeArena(real, { x: O.x, y: 0, z: O.z }, 0, [], flat);
