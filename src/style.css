@@ -87,7 +87,7 @@ canvas#overlay {
   white-space: nowrap;
   cursor: pointer;
   opacity: 0;
-  animation: rn-share-in 0.5s ease-out 1s forwards; /* after the end screen's fade */
+  animation: rn-share-in 0.4s ease-out forwards; /* shown 0.6 s after runEnd, with the end screen's score */
   transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 .rn-share svg { width: 1.05em; height: 1.05em; flex: none; fill: currentColor; }

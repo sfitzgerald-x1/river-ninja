@@ -61,8 +61,13 @@ let runEnded = false;
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
 const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
+let runEndedAt = 0;
+// the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable
+const SHARE_REVEAL_S = 0.6;
 sim.events.on('runEnd', () => {
   runEnded = true;
+  runEndedAt = performance.now();
+  input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();
   touch.dispose();
@@ -99,13 +104,16 @@ stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 let slowT = 0;
 let slowScale = 1;
 sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
+  if (run.falling || deathSlowT > 0) return; // the death beat owns time
   slowScale = e.scale;
   slowT = e.duration;
 });
-// the killing blow lands in slow motion so the fall reads (real seconds at 0.4×), then the beat plays at full speed
+// the killing blow lands in slow motion so the fall reads (real seconds at 0.4×), then the beat plays at full speed.
+// Its own timer: combat's hit-stop `timeScale` for the same lethal hit is emitted AFTER playerDied and must not replace it.
+let deathSlowT = 0;
 sim.events.on('playerDied', () => {
-  slowScale = 0.4;
-  slowT = 0.6;
+  deathSlowT = 0.6;
+  slowT = 0;
 });
 // the killing blow's direction, so the body falls away from it (CharacterView.deathDir)
 let deathDir: Vec3 | undefined;
@@ -168,10 +176,13 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause) paused = !paused;
+    if (i.pressed.pause && !run.falling) paused = !paused; // no pause sheet over the fall
     if (paused) return;
     let scale = 1;
-    if (slowT > 0) {
+    if (deathSlowT > 0) {
+      deathSlowT -= dt;
+      scale = 0.4;
+    } else if (slowT > 0) {
       slowT -= dt;
       scale = slowScale;
     }
@@ -223,7 +234,7 @@ const loop = new Loop({
     hud?.update(frameDt, hv);
     if (hv.run.shareUrl) {
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
-      shareLink.hidden = false;
+      if ((performance.now() - runEndedAt) / 1000 >= SHARE_REVEAL_S) shareLink.hidden = false;
     }
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
