@@ -89,6 +89,9 @@ export interface ReliefInfo {
   /** Rock work at the falls that close no arena. */
   fallWork: { x: number; z: number; drop: number; pieces: number; climb: boolean }[];
   grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
+  /** Per vertex: 1 where `roughenCliffs` raised a crag or a buttress (± 1 cell): bare rock — no tree, no cane (a tree on a
+   *  raised crag would be a perch the skyline cap never saw). Set by `ascentWater`. */
+  cliffs?: Uint8Array;
 }
 
 const pl = (v: [number, number, number]) => ({ x: v[0], y: v[1], z: v[2] });
@@ -1314,6 +1317,8 @@ export interface AscentWater {
   depths: number[];
   /** Plunge pools of the falls (centre, drop): the two biggest are proposed as deep-water hazards. */
   plunges: { x: number; z: number; drop: number; hazard: boolean }[];
+  /** What `roughenCliffs` did to the cliff faces (skyline, buttresses, paint). */
+  rough: CliffRoughening;
 }
 
 /** The group id of the cut walls (plain kick walls of the slot ravine and the free cut: tag 'runnable'). */
@@ -1680,8 +1685,212 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
     });
   }
-  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.revealZ - 2 : null, pond: pondRec, depths, plunges };
+  const rough = roughenCliffs(tc, info, [...reaches, pondRec]);
+  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.revealZ - 2 : null, pond: pondRec, depths, plunges, rough };
 }
+
+/** What `roughenCliffs` did: vertices raised for the broken skyline, buttress vertices, cliff vertices painted rock. */
+export interface CliffRoughening {
+  skyline: number;
+  buttress: number;
+  painted: number;
+  maxRaise: number;
+}
+
+/**
+ * THE CLIFF FACES READ AS ROCK, NOT EXTRUDED PANELS (the captain, from the user's frame), within the containment rule —
+ * every change RAISES ground, never lowers it, and nothing standable is added within the motor's reach of a hard line:
+ *  - BROKEN SKYLINE: behind every sheer lip (a ≥ 6 m drop to a 4-neighbour) the top rises by 0–4.5 m of noise (8–14 m
+ *    wavelength) fading out 10 m back — crags and notches along the rim, never below the rule's minimum (it only adds);
+ *  - BUTTRESSES (plan-view relief): at the foot of a sheer face, floor vertices come up to the lip's height in noise
+ *    patches 1–2 cells (2–4 m) deep — ribs that stand out of the face, the recesses between them (so no straight panel
+ *    runs for long); a buttress top joins the upper side and is as unreachable as the lip; a vertex left boxed in by
+ *    buttresses comes up with them (no pit);
+ *  - CLIFF PAINT: every vertex on a ≥ 3 m face is painted `rock` (PAINT.rock = 2: World Art's strata / cracks);
+ *  - LEFT ALONE: paths (± 8 m), pads (+ 6 m; arenas + 24 m), the water (+ 4 m), the cuts, the falls (± 16 m), the
+ *    sight lines and the spawn's view axis (± 12 m); near a containment line (≤ 22 m) the arena's low side gets no
+ *    skyline raise and no buttress at all (the margins and the reach report stay as the rims set them).
+ */
+export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): CliffRoughening {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const cs = tc.cellSize;
+  const L = info.layout;
+  const vx = (i: number) => tc.originX + (i % C) * cs;
+  const vz = (i: number) => tc.originZ + Math.floor(i / C) * cs;
+  const sights = [...sightLines(L)];
+  const va = viewAxis(L);
+  if (va) sights.push([va.from[0], va.from[2], va.to[0], va.to[2]]);
+  const { points, fallAfter } = layoutRiver(L);
+  const falls = [...fallAfter].map((k) => points[k]);
+  const cutRects = info.cuts.map((c) => {
+    const [w0, , , w3] = c.wall;
+    const ln = c.lane;
+    return c.axis === 'z' ? { x0: w0 - 4, z0: ln.z0 - 14, x1: w3 + 4, z1: ln.z1 + 14 } : { x0: ln.x0 - 14, z0: w0 - 4, x1: ln.x1 + 14, z1: w3 + 4 };
+  });
+  const waters = water.map((w) => new RiverIndex(w, 6));
+  const keep = new Uint8Array(C * R);
+  for (let i = 0; i < C * R; i++) {
+    const x = vx(i);
+    const z = vz(i);
+    let k = info.pathD[i] < 8;
+    if (!k)
+      k = L.stops.some((q) => {
+        const m = q.boss ? 24 : 6;
+        return [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])].some((r) => x > r.x0 - m && x < r.x1 + m && z > r.z0 - m && z < r.z1 + m) || Math.hypot(x - q.centre[0], z - q.centre[1]) < m + 4;
+      });
+    if (!k) k = falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16);
+    if (!k) k = cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+    if (!k) k = sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12);
+    if (!k)
+      k = waters.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 4;
+      });
+    if (!k && info.containD[i] <= 22 && info.arenaGroups.includes(info.shelfIndex(x, z))) k = true;
+    if (k) keep[i] = 1;
+  }
+  const nb = (i: number): number[] => {
+    const c = i % C;
+    const r = Math.floor(i / C);
+    const o: number[] = [];
+    if (c > 0) o.push(i - 1);
+    if (c < C - 1) o.push(i + 1);
+    if (r > 0) o.push(i - C);
+    if (r < R - 1) o.push(i + C);
+    return o;
+  };
+  const n2 = (x: number, z: number, sd: number) => clamp((valueNoise(x / 7, z / 7, sd) * 0.65 + valueNoise(x / 3.2, z / 3.2, sd + 1) * 0.35 - 0.3) / 0.55, 0, 1);
+  // a buttress top must be out of reach of everything round it: every vertex within the longest hop (22 m) stands
+  // either ≥ 8.2 m below the top or at / above it (a buttress is part of a true wall, never a relay up a stepped one)
+  const KB = Math.ceil(22 / cs);
+  const wallTop = (i: number, top: number): boolean => {
+    const c0 = i % C;
+    const r0 = Math.floor(i / C);
+    for (let dr = -KB; dr <= KB; dr++)
+      for (let dc = -KB; dc <= KB; dc++) {
+        const rr = r0 + dr;
+        const cc = c0 + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
+        const h = H[rr * C + cc];
+        if (h < top - 0.05 && top - h < 8.2) return false;
+      }
+    return true;
+  };
+  // BUTTRESSES: two passes (depth 1, then 2 cells), each low vertex at the foot of a ≥ 6 m face
+  let buttress = 0;
+  const raisedDir = new Int32Array(C * R).fill(0);
+  for (let i = 0; i < C * R; i++) {
+    if (keep[i] || info.containD[i] <= 22) continue;
+    let best = -1;
+    for (const j of nb(i)) if (H[j] - H[i] >= 6 && (best < 0 || H[j] > H[best])) best = j;
+    if (best < 0) continue;
+    if (n2(vx(i), vz(i), 4711) < 0.45) continue;
+    // (no new access: every other neighbour stands no higher than this foot, so the buttress top is as far above
+    // everything round it as the lip was)
+    if (nb(i).some((j) => j !== best && H[j] > H[i] + 0.05)) continue;
+    if (!wallTop(i, H[best])) continue;
+    raisedDir[i] = best - i;
+  }
+  for (let i = 0; i < C * R; i++)
+    if (raisedDir[i]) {
+      H[i] = H[i + raisedDir[i]];
+      buttress++;
+    }
+  const deep: number[] = [];
+  for (let i = 0; i < C * R; i++) {
+    const d = raisedDir[i];
+    if (!d) continue;
+    const f = i - d; // the vertex in front (away from the face)
+    if (f < 0 || f >= C * R || keep[f] || raisedDir[f] || info.containD[f] <= 22) continue;
+    if (Math.abs((f % C) - (i % C)) > 1) continue;
+    if (H[i] - H[f] < 6 || n2(vx(f), vz(f), 4711) < 0.7) continue;
+    if (nb(f).some((j) => j !== i && H[j] > H[f] + 0.05)) continue;
+    if (!wallTop(f, H[i])) continue;
+    H[f] = H[i];
+    deep.push(f);
+    buttress++;
+  }
+  // no pit: a vertex whose 4-neighbours all stand ≥ 3 m over it comes up to the lowest of them
+  for (let pass = 0; pass < 2; pass++)
+    for (let i = 0; i < C * R; i++) {
+      const ns = nb(i);
+      if (ns.length < 4 || keep[i]) continue;
+      const m = Math.min(...ns.map((j) => H[j]));
+      if (m - H[i] >= 3) H[i] = m;
+    }
+  // BROKEN SKYLINE: distance back from each sheer lip over the plateau behind it (not down the face), ≤ 10 m
+  const dist = new Float32Array(C * R).fill(Infinity);
+  const q: number[] = [];
+  for (let i = 0; i < C * R; i++) {
+    if (keep[i]) continue;
+    if (nb(i).some((j) => H[i] - H[j] >= 6)) {
+      dist[i] = 0;
+      q.push(i);
+    }
+  }
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h];
+    for (const j of nb(i)) {
+      const d = dist[i] + cs;
+      if (d > 10 || d >= dist[j] || keep[j] || H[j] < H[i] - 1.5) continue;
+      dist[j] = d;
+      q.push(j);
+    }
+  }
+  let skyline = 0;
+  let maxRaise = 0;
+  const lift = new Float32Array(C * R);
+  for (let i = 0; i < C * R; i++) {
+    if (!(dist[i] <= 10)) continue;
+    const x = vx(i);
+    const z = vz(i);
+    const crag = clamp((valueNoise(x / 11, z / 11, 977) * 0.7 + valueNoise(x / 4.5, z / 4.5, 978) * 0.3 - 0.25) / 0.6, 0, 1);
+    let r = 4.5 * crag * (1 - dist[i] / 10);
+    if (r <= 0.05) continue;
+    // EVERY UP-GAP THAT WAS A WALL STAYS ONE: ground within the motor's longest hop (22 m) standing ≥ 8.2 m over this
+    // vertex keeps ≥ 8.2 m over it after the raise (a raised plateau must not become a relay up the stepped walls)
+    const c0 = i % C;
+    const r0 = Math.floor(i / C);
+    const K = Math.ceil(22 / cs);
+    for (let dr = -K; dr <= K && r > 0.05; dr++)
+      for (let dc = -K; dc <= K; dc++) {
+        const rr = r0 + dr;
+        const cc = c0 + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
+        const g = H[rr * C + cc] - H[i];
+        if (g >= 8.2) r = Math.min(r, g - 8.2);
+      }
+    if (r > 0.05) lift[i] = r;
+  }
+  const mark = new Uint8Array(C * R);
+  for (let i = 0; i < C * R; i++)
+    if (lift[i] > 0) {
+      H[i] += lift[i];
+      skyline++;
+      maxRaise = Math.max(maxRaise, lift[i]);
+      mark[i] = 1;
+    }
+  for (let i = 0; i < C * R; i++) if (raisedDir[i]) mark[i] = 1;
+  for (const f of deep) mark[f] = 1;
+  const cliffs = info.cliffs ?? new Uint8Array(C * R);
+  for (let i = 0; i < C * R; i++)
+    if (mark[i]) {
+      cliffs[i] = 1;
+      for (const j of nb(i)) cliffs[j] = 1;
+    }
+  info.cliffs = cliffs;
+  // CLIFF PAINT
+  let painted = 0;
+  for (let i = 0; i < C * R; i++)
+    if (nb(i).some((j) => H[i] - H[j] >= 3)) {
+      tc.paint[i] = PAINT_ROCK;
+      painted++;
+    }
+  return { skyline, buttress, painted, maxRaise };
+}
+const PAINT_ROCK = 2;
 
 // ---------------------------------------------------------------------------------------------- relief solids
 /**
@@ -2119,6 +2328,18 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
     if (info.pathD[i] < 1) return { kind: 'none', density: 0, noClimbable: true };
+    // roughened crags and buttresses: bare rock
+    if (info.cliffs?.[i]) return { kind: 'rock', density: 0, noClimbable: true };
+    // the lower valley's walls (the tight valley to A1's shelf + 60 m): nothing climbable on a ledge ≥ 6 m over the floor
+    // — a tree perch there relays up the stepped walls into the high country over the tight valley's rims
+    let lowWall = false;
+    if (info.tight && !info.tight.onFloor(x, z)) {
+      const a1p = layout.stops.find((q) => q.boss && q.pad)?.pad;
+      if (a1p && z < a1p.z1 + 60) {
+        const [fl, fr] = info.floorEdges(z);
+        if ((x < fl || x > fr) && hf.height(x, z) > info.shelf(x, z) + 6) lowWall = true;
+      }
+    }
     // the tight valley (1A): bamboo wall to wall on its floor (decor canes: nothing climbable), the glade aside
     if (info.tight?.onFloor(x, z)) {
       const cp = layout.stops.find((q) => q.kind === 'camp')?.pad;
@@ -2192,7 +2413,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const nearArena = layout.stops.some((q) => q.boss && q.pad && x > q.pad.x0 - 8 && x < q.pad.x1 + 8 && z > q.pad.z0 - 8 && z < q.pad.z1 + 8);
     // the tight valley's walls are hard lines: nothing climbable within 22 m of their lips and their ends
     const nearValley = !!info.tight && z <= info.tight.revealZ + 22 && info.tight.inStretch(x, Math.min(z, info.tight.revealZ));
-    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.dropH + 2 || nearArena || nearValley };
+    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.dropH + 2 || nearArena || nearValley || lowWall };
   };
 }
 
@@ -2345,10 +2566,15 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
         let near = false;
         for (let dx = -1; dx <= 1 && !near; dx++) for (let dz = -1; dz <= 1 && !near; dz++) near = (bamboo.get(key + dx * 1000 + dz) ?? []).some(([qx, qz]) => Math.hypot(qx - px, qz - pz) < 1.6);
         if (near) continue;
+        const yaw = rng.range(0, Math.PI * 2);
+        // (walk-through lanes every 8 m both ways, 2.4 m wide: a grove always has a 1.6 m corridor through it — the
+        // draw above is kept so the rest of the forest is unchanged)
+        const lane = (v: number) => ((v % 8) + 8) % 8 < 2.4;
+        if (lane(px) || lane(pz)) continue;
         const arr = bamboo.get(key) ?? [];
         arr.push([px, pz]);
         bamboo.set(key, arr);
-        b.decorAt('bamboo', px, pz, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(px, pz) });
+        b.decorAt('bamboo', px, pz, { scale, yaw, y: b.th(px, pz) });
       }
       else tree(b, kind, px, pz, scale, rng.range(0, Math.PI * 2));
     }
