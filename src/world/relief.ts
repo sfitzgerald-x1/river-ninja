@@ -1741,6 +1741,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   }
   const rough = roughenCliffs(tc, info, [...reaches, pondRec]);
   benchRoads(tc, info, [...reaches, pondRec]);
+  paintSlopes(tc);
   // THE CARVED VALLEY HAS NO FACE (1A-2): from the gate to 80 m past the reveal, outside the declared features, no
   // 2 m step steeper than 67° — where two carved surfaces meet (a hillside's end and the open valley's side, a bend's
   // rise) the higher vertex comes down to 67°
@@ -4048,7 +4049,21 @@ export function plantUndergrowth(
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
       if (near && !near(x, z)) continue;
-      if (b.hf.slopeDeg(x, z) > 42 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
+      const sl = b.hf.slopeDeg(x, z);
+      if (sl > 68 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
+      // THE SLIDE BAND READS AS HILLSIDE (the captain): on slopes 42–68° scrub, ferns and leaning bamboo canes as decor —
+      // no colliders (a foothold there would undo the band) — thinning with the slope's height over the valley floor
+      if (sl > 42) {
+        if (open(x, z)) continue;
+        const bmS = biome(x, z);
+        if (bmS.kind === 'none' || under[k] >= 1) continue;
+        if (rng.next() > (bmS.kind === 'rock' ? 0.25 : 0.55)) continue;
+        // (slope bamboo is undergrowth decor tagged 'bamboo': no thicket patch can stand on the slide band, so the canes'
+        // density / thicket rules are the floor's; World Art draws a leaning sprig)
+        if (bmS.kind === 'bamboo') add('grass', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), 'bamboo', rng.range(0.8, 1.2));
+        else add('grass', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), rng.chance(0.6) ? 'shrub' : 'fern', rng.range(0.8, 1.3));
+        continue;
+      }
       const o = open(x, z);
       if (o === 'bank') {
         if ((r + c) % 2 === 0) add('reeds', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), undefined, rng.range(0.8, 1.2));
@@ -4338,5 +4353,32 @@ export function benchRoads(tc: TerrainComposer, info: ReliefInfo, water: readonl
       if (e <= 0) H[i] = y;
       else if (H[i] > y) H[i] = Math.min(H[i], y + e * tCut);
       else H[i] = Math.max(H[i], y - e * tFill);
+    }
+}
+
+/**
+ * MATERIAL PER BAND (the captain: "the slide band reads as a hillside — vegetation, rounded rock, soil"), in the terrain's
+ * paint channel (TerrainData.paint, World Art's hint: 0 earth, 1 grass, 2 rock, 3 shore, 4 path): ground ≤ 35° grass; the
+ * toe's steeper ground (35–50°) earth; the slide band (> 50°) rock and earth in noise bands — soil strata and moss
+ * patches between the rock (≈ 40 % earth); the path and the shore keep their paint.
+ */
+export function paintSlopes(tc: TerrainComposer): void {
+  const C = tc.cols;
+  const R = tc.rows;
+  const cs = tc.cellSize;
+  const H = tc.heights;
+  for (let r = 1; r < R - 1; r++)
+    for (let c = 1; c < C - 1; c++) {
+      const i = r * C + c;
+      const p = tc.paint[i];
+      if (p === 3 || p === 4) continue;
+      const gx = (H[i + 1] - H[i - 1]) / (2 * cs);
+      const gz = (H[i + C] - H[i - C]) / (2 * cs);
+      const deg = (Math.atan(Math.hypot(gx, gz)) * 180) / Math.PI;
+      const x = tc.originX + c * cs;
+      const z = tc.originZ + r * cs;
+      if (deg <= 35) tc.paint[i] = 1;
+      else if (deg <= 50) tc.paint[i] = 0;
+      else tc.paint[i] = valueNoise(x / 6 + H[i] / 5, z / 6, 431) > 0.2 ? 0 : 2;
     }
 }
