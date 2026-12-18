@@ -433,3 +433,182 @@ describe('E5 — keyed interval reservations on the Squad (ranged attackers, no 
     expect(wound).toBeGreaterThan(2 - NINJA.slashTelegraph + sp - 0.05);
   });
 });
+
+// ---------------------------------------------------------------------------------------------- v4.1 review fixes
+describe('v4.1 — review fixes (B1, B2, S1–S6)', () => {
+  const diag = { x: Math.SQRT1_2, y: 0, z: Math.SQRT1_2 };
+  const gateCase = (kind: 'killVolume' | 'deepWater') => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, -9), flatLevel([], [zone(kind, box3(-1, -0.2, 0.5, -0.26, 2, 2))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 9;
+    sprintSlash(w, n, diag, 9);
+    // a gate closes across the push before the next tick: collision would slide the body along it into the zone
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(0.4, 0, -1, 0.6, 3, 2), 'wood'), tag: 'gate' }]);
+    let inside = 0;
+    w.run(1.5, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (n.alive() && w.sim.physics.inZone(n.bounds(), kind)) inside++;
+    });
+    return { inside, alive: n.alive() };
+  };
+  it('B1: a diagonal sprint push redirected by a gate closing mid-push never enters a kill volume (resolved pose validated)', () => {
+    const r = gateCase('killVolume');
+    expect(r.alive).toBe(true);
+    expect(r.inside).toBe(0);
+  });
+  it('B1: … nor deep water', () => {
+    const r = gateCase('deepWater');
+    expect(r.inside).toBe(0);
+  });
+  it('B1: … nor off a 3 m edge: the gate-redirected slide would leave the support the push started on', () => {
+    // a diagonal strip of platform (the push's own path is supported), a gate closing across +x: sliding along it in +z
+    // would carry the body off the strip
+    const level = flatLevel([solid(box3(-1, 0, -1, 1, 3, 0.6)), solid(box3(0.5, 0, 0.5, 3, 3, 3))]);
+    const w = setup([spawn(900, at(0, 3, 0), 0)], at(-0.6, 3, -0.6), level);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 9;
+    sprintSlash(w, n, diag, 9);
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(0.4, 0, -1, 0.6, 5, 2), 'wood'), tag: 'gate' }]);
+    let minY = Infinity;
+    w.run(0.6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      minY = Math.min(minY, n.pos.y);
+    });
+    expect(minY).toBeGreaterThan(2.9);
+  });
+  it('B1: a blade on a 1.5 m-wide, 8 m-high wall-walk pushed at 9 and 14 m/s from 8 directions never leaves it', () => {
+    for (const sp of [9, 14])
+      for (let k = 0; k < 8; k++) {
+        // the attacker on the wall-walk within the blade's hit-reveal range (else the blow's origin lies off the wall and
+        // the blade would legitimately pursue down there)
+        const w = setup([spawn(900, at(0, 8, 0), 0)], at(-3, 8, 0), flatLevel([solid(box3(-10, 0, -0.75, 10, 8, 0.75))]));
+        w.run(0.05);
+        const n = w.ninjas[0];
+        n['backstepCd'] = 9;
+        const a = (k * PI) / 4;
+        sprintSlash(w, n, { x: Math.sin(a), y: 0, z: Math.cos(a) }, sp);
+        let minY = Infinity;
+        w.run(1.2, emptyInput(), () => {
+          w.player.health.invuln = 5;
+          minY = Math.min(minY, n.pos.y);
+        });
+        expect(minY, `speed ${sp}, direction ${k}`).toBeGreaterThan(7.9);
+      }
+  });
+  it('B2: target loss, a respawn or a search during the knockdown never cancel it — both timers run, immunity follows', () => {
+    for (const how of ['loss', 'respawn', 'search'] as const)
+      for (const at0 of [0.2, KNOCKDOWN.down + 0.1]) {
+        const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+        w.run(0.05);
+        const n = w.ninjas[0];
+        n.notice(w.ctx(), w.player.pos, 'group');
+        legCut(w, n, 1);
+        let frames = 0;
+        let poked = false;
+        for (let i = 0; i < 200 && n.isDown(); i++) {
+          if (!poked && i >= Math.round(at0 * 60)) {
+            poked = true;
+            if (how === 'loss') w.sim.player = null;
+            else if (how === 'respawn') w.sim.events.emit('playerRespawn', { pos: at(0, 0, 0) });
+            else (n as unknown as { becomeSearching: (c: unknown) => void }).becomeSearching(w.ctx());
+          }
+          w.step();
+          frames++;
+        }
+        expect(Math.abs(frames - Math.round((KNOCKDOWN.down + KNOCKDOWN.getUp) * 60)), `${how} @ ${at0}`).toBeLessThanOrEqual(2);
+        expect(n['downImmunity'] as number).toBeGreaterThan(KNOCKDOWN.immunity - 0.1);
+      }
+  });
+  it('S4a: an AIRBORNE blade takes a leg cut as a light hit (no knockdown in mid-air)', () => {
+    const w = setup([spawn(900, at(0, 0, 2.5), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.pos.y = 0.184;
+    n.vel.y = 3;
+    n['grounded'] = false;
+    legCut(w, n, 1);
+    expect(n.isDown()).toBe(false);
+  });
+  it('S4b: a sprint hit on the LAST committed wind-up frame is not discarded — it composes with the strike lunge', () => {
+    const run = (push: boolean) => {
+      const w = setup([spawn(900, at(0, 0, 2.3), PI)], at(0, 0, 0), flatLevel());
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), w.player.pos, 'group');
+      for (let i = 0; i < 600 && n.debug().action !== 'windup'; i++) {
+        w.player.health.invuln = 5;
+        w.step();
+      }
+      w.run(NINJA.slashTelegraph - 2 / 60, emptyInput(), () => (w.player.health.invuln = 5));
+      expect(n.debug().action).toBe('windup');
+      if (push) sprintSlash(w, n, { x: 0, y: 0, z: 1 }, 9);
+      w.run(0.5, emptyInput(), () => (w.player.health.invuln = 5));
+      return n.pos.z;
+    };
+    const plain = run(false);
+    const pushed = run(true);
+    if (LOG) console.log(`[S4b] blade z after the strike: no push ${plain.toFixed(2)} · pushed ${pushed.toFixed(2)}`);
+    expect(pushed - plain).toBeGreaterThan(1);
+  });
+  it('S5a: an UNPERCEIVED 6.1 m displacement (phased) never triggers target loss; a perceived one still does', () => {
+    const { w, n } = windupAt(TACTICS.commitFrac + 0.1);
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+    w.player.pos.x += 6.1;
+    w.step();
+    expect(n.debug().action).toBe('windup');
+    expect(n.awareness()).toBe('alert');
+    // visible: a teleport between two PERCEIVED samples is still a target loss (the wind-up is cancelled)
+    const v = windupAt(TACTICS.commitFrac + 0.1);
+    expect(v.n.debug().seen).toBe(true);
+    v.w.player.pos.z -= 6.5; // straight back along its line of sight: perceived before and after
+    v.w.step();
+    expect(v.n.debug().action).not.toBe('windup');
+  });
+  it('S5b: a blade that lost a phased player reacts as to a fresh detection before a new slash tell when he reappears', () => {
+    // fresh detection at 1.8 m: first sight → first wind-up
+    const f = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    let firstSeen = -1;
+    let freshWind = -1;
+    f.run(4, emptyInput(), () => {
+      f.player.health.invuln = 5;
+      const n = f.ninjas[0];
+      if (firstSeen < 0 && n.awareness() === 'alert') firstSeen = f.sim.time;
+      if (firstSeen >= 0 && freshWind < 0 && n.debug().action === 'windup') freshWind = f.sim.time - firstSeen;
+    });
+    // reappearance: alert, phased 2 s (lost), then visible again at the same spot
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+    w.run(2, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(n.awareness()).toBe('alert'); // still alert: 2 s < trackGrace + loseSightTime
+    w.player.stealth = st;
+    const t0 = w.sim.time;
+    let reWind = -1;
+    w.run(3, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (reWind < 0 && n.debug().action === 'windup') reWind = w.sim.time - t0;
+    });
+    if (LOG) console.log(`[S5b] fresh alert → first tell ${freshWind.toFixed(2)} s · reappearance → first tell ${reWind.toFixed(2)} s`);
+    expect(reWind).toBeGreaterThanOrEqual(NINJA_AI.alertFlourish - 1e-6);
+    expect(reWind).toBeGreaterThanOrEqual(freshWind - 2 / 60);
+  });
+  it('S6: interval expiry is self-contained — a squad with no blades expires and frees intervals without any tick', () => {
+    const sq = new Squad(84);
+    let alive = true;
+    sq.join({ id: 600, pos: at(0, 0, 0), alive: () => alive });
+    sq.reserveInterval('v1', 600, 1, 1.2, 0.5);
+    sq.reserveInterval('v2', 600, 2, 2.2, 0.5);
+    expect(sq.intervalCount(0.6)).toBe(2);
+    expect(sq.canSlash(901, 1.1, 0.6)).toBe(false);
+    expect(sq.intervalCount(1.2 + TACTICS.slashSpacing + 0.01)).toBe(1);
+    alive = false;
+    expect(sq.canSlash(901, 2.1, 1.6)).toBe(true);
+    expect(sq.intervalCount()).toBe(0);
+  });
+});

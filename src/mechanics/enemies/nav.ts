@@ -214,11 +214,7 @@ function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, 
 
 const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
 
-/**
- * The world's current dynamic solids (PhysicsWorld.setDynamicSolids: closed gates, lifts). PhysicsWorld keeps them in a
- * private list with no getter; read it duck-typed (empty when absent) — a public accessor in core would replace this.
- */
-const dynamicSolids = (phys: PhysicsWorld): readonly Solid[] => (phys as unknown as { dynamic?: Solid[] }).dynamic ?? [];
+
 
 /**
  * The whole kick-up from `from` through the wall contacts `seq`, swept densely along the executed arcs (kickPose)
@@ -249,6 +245,8 @@ export class NavGraph {
   private readonly phys: PhysicsWorld;
   /** Ground links bucketed by cell (PURSUIT.groundCell): a query gathers only the cells near pursuer and target. */
   private readonly groundCells = new Map<number, NavLink[]>();
+  /** Ids of the solids the graph was built against (anything else the live world reports is dynamic / new). */
+  private readonly staticIds = new Set<number>();
   /** Route-query work counters (tests / benches). */
   queries = 0;
   relaxed = 0;
@@ -257,6 +255,7 @@ export class NavGraph {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     // S51: a gate closed at build time must not be baked in — build against the static geometry only
     this.phys = new PhysicsWorld(live.level);
+    for (const s of live.level.solids) this.staticIds.add(s.id);
     for (const s of live.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
     for (const l of this.links) {
       let arr = this.out.get(l.from);
@@ -285,12 +284,12 @@ export class NavGraph {
   /** Is a link blocked RIGHT NOW by a dynamic solid (a closed gate) at its take-off or landing? (S51) */
   private liveBlocked(l: NavLink): boolean {
     if (l.kind === 'walk') return false;
-    // S56: only when the world has dynamic solids (a closed gate, a lift): the link's whole conservative swept volume
-    // (take-off, the column / arc up to the top edge, the landing) must not meet one of them
-    const dyn = dynamicSolids(this.live);
-    if (dyn.length === 0) return false;
+    // S56 / v4.1 S3: the link's whole conservative swept volume (take-off, the column / arc up to the top edge, the
+    // landing) must not meet a solid the graph was NOT built with (a closed gate, a lift, a solid added at runtime) —
+    // through the public querySolids, filtered against the static set captured at build (fails CLOSED)
     const vol = this.sweptVolume(l);
-    return dyn.some((d) => boxesOverlap(d.box, vol));
+    for (const s of this.live.querySolids(vol)) if (!this.staticIds.has(s.id) && boxesOverlap(s.box, vol)) return true;
+    return false;
   }
 
   private readonly volumes = new Map<number, Box3>();
@@ -522,7 +521,9 @@ export class NavGraph {
     const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
     // a landing a living body stands on right now (a squad-mate already up there, the player) costs extra: pick
     // another column rather than wait under it
-    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < PURSUIT.occupiedRadius && Math.abs(o.y - l.end.y) < 1);
+    // (v4.1 S1: only an ACTUAL obstruction — a body overlapping the landing body — not mere proximity; the commit-time
+    // body check still guards the manoeuvre)
+    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < 2 * R && Math.abs(o.y - l.end.y) < H);
     const penalty = (l: NavLink) =>
       (avoid.some((o) => o.id !== l.id && o.kind !== 'walk' && distXZ(o.start, l.start) < PURSUIT.secondLinkRadius) || avoid.some((o) => o.id === l.id) ? PURSUIT.secondLinkPenalty : 0) +
       (landed(l) ? PURSUIT.occupiedPenalty : 0);

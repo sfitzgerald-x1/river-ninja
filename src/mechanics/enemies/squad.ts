@@ -104,15 +104,24 @@ export class Squad {
   private upSnap: { t: number; allowed: Set<number> } = { t: NaN, allowed: new Set() };
   approachAllowed(id: number, time: number, dt: number): boolean {
     if (this.upSnap.t !== time) {
-      this.prune(this.climbers);
+      // everything from the SAME tick boundary (the previous tick): the members' approach reports AND who held a climb
+      // token then (`climbHeldAt`) — never the live token set, which earlier updates of this tick may have changed
+      // (v4.1 S2; the live token check at commit time stays)
+      const last = (t: number | undefined) => t !== undefined && t < time && time - t <= 1.5 * dt + 1e-9;
       const cands: { id: number; d: number }[] = [];
+      let busy = 0;
       for (const m of this.members.values()) {
-        const r = m as SquadMember & { upD?: number; upAt?: number };
-        if (!m.alive() || this.climbers.has(m.id) || r.upAt === undefined || r.upD === undefined) continue;
-        if (r.upAt < time && time - r.upAt <= 1.5 * dt + 1e-9) cands.push({ id: m.id, d: r.upD });
+        const r = m as SquadMember & { upD?: number; upAt?: number; climbHeldAt?: number };
+        if (!m.alive()) continue;
+        if (last(r.climbHeldAt)) {
+          busy++;
+          continue;
+        }
+        if (r.upAt === undefined || r.upD === undefined) continue;
+        if (last(r.upAt)) cands.push({ id: m.id, d: r.upD });
       }
       cands.sort((a, b) => a.d - b.d || a.id - b.id);
-      const free = Math.max(0, PURSUIT.maxInTransit - this.climbers.size);
+      const free = Math.max(0, PURSUIT.maxInTransit - busy);
       this.upSnap = { t: time, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
     }
     return this.upSnap.allowed.has(id);
@@ -453,9 +462,21 @@ export class Squad {
    * member whose alive() is false are dropped lazily by tickIntervals(now) (every ninja calls it each step).
    */
   private readonly intervals = new Map<string, { owner: number; from: number; to: number }>();
-  /** Reserve (or replace) the interval under `key`. */
-  reserveInterval(key: string, ownerId: number, from: number, to: number): void {
+  /** Reserve (or replace) the interval under `key`; `now` (optional) also drops expired / dead-owner entries. */
+  reserveInterval(key: string, ownerId: number, from: number, to: number, now?: number): void {
+    this.pruneIntervals(now);
     this.intervals.set(key, { owner: ownerId, from: Math.min(from, to), to: Math.max(from, to) });
+  }
+  /**
+   * Lazy, self-contained expiry (v4.1 S6): drop the intervals of members whose alive() is false and, given `now`,
+   * those that ended (to + slashSpacing < now). Called by canSlash / reserveInterval / intervalCount — no class has
+   * to tick the squad.
+   */
+  private pruneIntervals(now?: number): void {
+    for (const [k, v] of this.intervals) {
+      const m = this.members.get(v.owner);
+      if ((m && !m.alive()) || (now !== undefined && v.to + TACTICS.slashSpacing < now)) this.intervals.delete(k);
+    }
   }
   releaseInterval(key: string): void {
     this.intervals.delete(key);
@@ -463,15 +484,13 @@ export class Squad {
   releaseIntervalsOf(ownerId: number): void {
     for (const [k, v] of this.intervals) if (v.owner === ownerId) this.intervals.delete(k);
   }
-  /** Drop expired intervals and those of dead members (idempotent within a step). */
+  /** Optional helper: drop expired intervals and those of dead members. */
   tickIntervals(now: number): void {
-    for (const [k, v] of this.intervals) {
-      const m = this.members.get(v.owner);
-      if (v.to + TACTICS.slashSpacing < now || (m && !m.alive())) this.intervals.delete(k);
-    }
+    this.pruneIntervals(now);
   }
-  /** Live interval entries (tests: no leaks). */
-  intervalCount(): number {
+  /** Live interval entries (tests: no leaks); `now` (optional) prunes first. */
+  intervalCount(now?: number): number {
+    this.pruneIntervals(now);
     return this.intervals.size;
   }
 
@@ -479,7 +498,8 @@ export class Squad {
    * May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash, nor of
    * any live interval owned by another attacker.
    */
-  canSlash(id: number, landAt: number): boolean {
+  canSlash(id: number, landAt: number, now?: number): boolean {
+    this.pruneIntervals(now);
     for (const [m, t] of this.slashAt) {
       // a reservation is authoritative until cancelled (cancelSlash: the owner was interrupted or died) or past —
       // whatever the owner's alive() reports meanwhile (a phantom is "absent" during its portal tell)

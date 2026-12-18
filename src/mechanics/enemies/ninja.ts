@@ -82,6 +82,7 @@ type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwR
 /** Hit kinds / anims the contract is adding (plan §11.3): typed through ONE helper each until they are on main. */
 const isHitKind = (hit: HitInfo, kind: 'legSweep' | 'sprintSlash'): boolean => (hit.kind as string) === kind;
 const ANIM = (a: 'knockdown' | 'getUp'): AnimState => a as AnimState;
+const HAZARD_ZONES = ['deepWater', 'killVolume'] as const;
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -176,6 +177,7 @@ export class NinjaActor implements EnemyActor {
   private aware: Awareness = 'unaware';
   /** Respawn detection (S9): the player's position last step, and a 'playerRespawn' seen on the bus. */
   private prevPlayerPos: Vec3 | null = null;
+  private prevPerceivedAt = -Infinity;
   private respawned = false;
   private listening = false;
   private unlisten: (() => void) | null = null;
@@ -236,6 +238,8 @@ export class NinjaActor implements EnemyActor {
   /** This step's distance to its up link's take-off while approaching one (squad ranking, B14). */
   upD = Infinity;
   upAt = -Infinity;
+  /** Last tick this blade held a climb token (the approach snapshot reads the previous tick's value, v4.1 S2). */
+  climbHeldAt = -Infinity;
   // B15: the surface the body last stood on (grounded), and since when; the sim time this alert began
   private groundSurf: number | null = null;
   private surfSince = 0;
@@ -453,7 +457,8 @@ export class NinjaActor implements EnemyActor {
     this.scanT = 0;
     this.glanceT = 0;
     this.alertReason = reason;
-    this.flourish = this.action === 'hurt' || this.action === 'stagger' ? 0 : NINJA_AI.alertFlourish;
+    if (this.action === 'hurt' || this.action === 'stagger') this.flourish = 0;
+    else this.reactToSighting();
     // (a blow from straight above gives no horizontal bearing: keep the current facing)
     if (at && distXZ(at, this.pos) > 0.3) this.wantYaw = yawToward(this.pos, at);
     if (!this.unreachable) this.resetProgress();
@@ -461,6 +466,11 @@ export class NinjaActor implements EnemyActor {
     this.setAwareness(ctx, 'alert', reason);
     if (this.seated) this.standUp();
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
+  }
+
+  /** The detection reaction (anim 'alerted' for NINJA_AI.alertFlourish: no attack meanwhile) — fresh or reacquired. */
+  private reactToSighting(): void {
+    this.flourish = NINJA_AI.alertFlourish;
   }
 
   private becomeSearching(ctx: SimContext): void {
@@ -534,7 +544,8 @@ export class NinjaActor implements EnemyActor {
     }
     // LEG CUT (slide attack, 'legSweep'): a grounded blade outside its leg-cut immunity goes DOWN — whatever it was doing,
     // a committed wind-up included; a climber is knocked off as by any hit
-    if (isHitKind(hit, 'legSweep') && !this.climbing() && this.downImmunity <= 0) {
+    // (an AIRBORNE blade — a jumper — takes it as an ordinary light hit: there are no legs on the ground to cut)
+    if (isHitKind(hit, 'legSweep') && !this.climbing() && this.grounded && this.downImmunity <= 0) {
       this.seated = false;
       this.seatedSusp = 0;
       this.knockDown();
@@ -646,7 +657,8 @@ export class NinjaActor implements EnemyActor {
 
   /** Cancel an attack (wind-up, strike, recovery, throw) but keep hurt / stagger. */
   private interruptOffence(): void {
-    if (this.action !== 'none' && this.action !== 'hurt' && this.action !== 'stagger') this.interruptAction();
+    // a knockdown (down / getUp) is a reaction, not offence: target loss, a respawn or a search never cancels it (v4.1 B2)
+    if (this.action !== 'none' && this.action !== 'hurt' && this.action !== 'stagger' && !this.isDown()) this.interruptAction();
   }
 
   private releaseTokens(): void {
@@ -669,7 +681,6 @@ export class NinjaActor implements EnemyActor {
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
-    this.squad.tickIntervals(ctx.time);
     // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
     // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
     const ears = earsFor(ctx);
@@ -726,6 +737,9 @@ export class NinjaActor implements EnemyActor {
       if (this.shoutIn <= 0) this.shout(ctx);
     }
 
+    // the sprint push is resolved BEFORE this step's action, so a strike starting now queries from the pushed pose
+    // and its lunge composes with the push (v4.1 S4b)
+    this.applyPush(ctx);
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.flourish > 0) {
       this.role = 'none';
@@ -755,9 +769,9 @@ export class NinjaActor implements EnemyActor {
       this.glanceT -= ctx.dt;
       if (this.aware === 'unaware' || this.aware === 'suspicious') this.wantYaw = this.glanceYaw;
     }
-    this.applyPush(ctx);
     this.integrate(ctx);
     this.trackSurface(ctx);
+    if (this.squad?.climbers.has(this.id)) this.climbHeldAt = ctx.time;
     this.updateAnim(dt);
   }
 
@@ -862,16 +876,16 @@ export class NinjaActor implements EnemyActor {
       this.discoverBodies(ctx);
       return;
     }
-    // a respawn / teleport of the same player is a target loss: cancel the attack, release tokens, search the old spot
-    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > NINJA_AI.respawnJump;
-    this.prevPlayerPos = { ...p.pos };
-    if (this.respawned || jumped) {
+    // a respawn of the same player (the playerRespawn event) is a target loss: cancel the attack, release tokens,
+    // search the old spot
+    if (this.respawned) {
       this.respawned = false;
       this.interruptOffence();
       this.releaseTokens();
       if (this.aware === 'alert') this.becomeSearching(ctx);
     }
     this.discoverBodies(ctx);
+    const lostBefore = this.sinceSeen >= NINJA.trackGrace; // he was out of perception (phased, hidden, behind cover)
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const s = canSee(ctx, this, p, {
       range: this.visionRangeNow(alertish),
@@ -883,9 +897,25 @@ export class NinjaActor implements EnemyActor {
     });
     this.sighting = s;
     this.heard = canHear(this.pos, p);
+    // the teleport fallback (no event): only across CONSECUTIVE PERCEIVED samples — an unperceived player's movement
+    // (a phased walk, a hidden shadow step) never reaches this blade (v4.1 S5a)
+    if (s.seen || this.heard) {
+      const jumped = !!this.prevPlayerPos && this.prevPerceivedAt >= ctx.time - dt * 1.5 && dist3(this.prevPlayerPos, p.pos) > NINJA_AI.respawnJump;
+      this.prevPlayerPos = { ...p.pos };
+      this.prevPerceivedAt = ctx.time;
+      if (jumped) {
+        this.interruptOffence();
+        this.releaseTokens();
+        if (this.aware === 'alert') this.becomeSearching(ctx);
+      }
+    }
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
+      // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him (beyond the tracking grace) reacts as to a fresh
+      // detection — the same 'alerted' reaction becomeAlert plays — before any new wind-up; an attack already under
+      // way when he vanished is not affected
+      if (lostBefore && this.aware === 'alert' && this.action === 'none') this.reactToSighting();
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time, KNOW.sight);
       if (this.aware === 'alert') {
@@ -1320,7 +1350,7 @@ export class NinjaActor implements EnemyActor {
       const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
-        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph) && this.surfaceReady(ctx)) this.startWindup(ctx);
+        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx)) this.startWindup(ctx);
       } else {
         this.moveTo(ctx, target, NINJA.chaseSpeed, NINJA.meleeRange * 0.6);
         if (dxz <= NINJA.meleeRange) this.wantYaw = yawToward(this.pos, target);
@@ -1807,7 +1837,7 @@ export class NinjaActor implements EnemyActor {
       // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
       if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       this.wantYaw = yawToward(this.pos, target);
-      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph) && this.surfaceReady(ctx)) {
+      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph, ctx.time) && this.surfaceReady(ctx)) {
         this.startWindup(ctx);
         return;
       }
@@ -1885,8 +1915,7 @@ export class NinjaActor implements EnemyActor {
   /** BACK-STEP: a 0.3 s hop back TACTICS.backstepDist (anim 'dodge', no i-frames), hazard- and body-safe. */
   /** Down (KNOCKDOWN.down, anim 'knockdown') then up (KNOCKDOWN.getUp): attacks, tokens, ring slot and reservation gone. */
   private knockDown(): void {
-    this.interruptAction(); // cancels a wind-up even if committed (and its slash reservation), releases every token
-    this.squad?.leaveRing(this.id);
+    this.interruptAction(); // cancels a wind-up even if committed (and its slash reservation), releases every token + ring
     this.action = 'down';
     this.actionT = 0;
     this.flinchImmunity = 0;
@@ -1921,19 +1950,56 @@ export class NinjaActor implements EnemyActor {
     const k = Math.min(1, pu.t / TACTICS.pushTime);
     const goal = pu.len * (1 - (1 - k) * (1 - k));
     const done = (this.pos.x - pu.from.x) * pu.dir.x + (this.pos.z - pu.from.z) * pu.dir.z;
-    let step = Math.max(0, goal - done);
+    const step = Math.max(0, goal - done);
+    // a kinematic displacement this step, resolved on a temporary body and validated as RESOLVED (v4.1 B1): the
+    // collision-resolved sweep and destination stay out of hazards and within pushMaxDrop of the support it left;
+    // safe components are kept; a refused step ends the push and tells steering (a blocking contact)
+    let moved = false;
     if (step > 0) {
-      const nx = this.pos.x + pu.dir.x * step;
-      const nz = this.pos.z + pu.dir.z * step;
-      const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
-      if (pu.support - g.y > TACTICS.pushMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
+      const r = this.resolvedStep(ctx, pu.dir.x * step, pu.dir.z * step, TACTICS.pushMaxDrop, pu.support);
+      if (r) {
+        this.pos.x = r.x;
+        this.pos.y = r.y;
+        this.pos.z = r.z;
+        moved = true;
+      } else this.refusedDir = { x: pu.dir.x, y: 0, z: pu.dir.z };
     }
-    // a strike's lunge keeps its own motion (the push carries the body only when nothing else drives it)
-    if (!this.forceVel) this.forceVel = { x: (pu.dir.x * step) / ctx.dt, y: 0, z: (pu.dir.z * step) / ctx.dt };
-    if (k >= 1 || (step === 0 && pu.t > ctx.dt)) {
+    if (k >= 1 || (!moved && pu.t > ctx.dt)) {
       this.push = null;
       this.brakeNext = true;
     }
+  }
+
+  /** Direction of a forced displacement refused this step (steering is told: a blocking contact). */
+  private refusedDir: Vec3 | null = null;
+
+  /**
+   * THE guard for forced displacements (push, knockback, hop-back, lunge overshoot): move a TEMPORARY body by (dx, dz)
+   * — collisions resolved — and accept the RESOLVED pose only if the swept volume and the destination are clear of
+   * deep water / kill volumes and the support under it is within `maxDrop` of `support0`. Tries the full step, then
+   * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
+   */
+  private resolvedStep(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): Vec3 | null {
+    return this.resolvedMove(ctx, dx, dz, maxDrop, support0, vy)?.pos ?? null;
+  }
+
+  /** resolvedStep with the accepted displacement (dx, dz — a whole step or one axis of it). */
+  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
+    const phys = ctx.physics;
+    const startBox = this.bounds();
+    const alreadyIn = HAZARD_ZONES.some((k) => phys.inZone(startBox, k));
+    const tryMove = (mx: number, mz: number): { pos: Vec3; dx: number; dz: number } | null => {
+      if (mx === 0 && mz === 0) return null;
+      const tmp: Body = { pos: { ...this.pos }, vel: { x: mx / ctx.dt, y: vy, z: mz / ctx.dt }, radius: R, height: H };
+      phys.moveAndCollide(tmp, ctx.dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      const end = bodyBox({ pos: tmp.pos, radius: R, height: H });
+      const swept = { min: { x: Math.min(startBox.min.x, end.min.x), y: Math.min(startBox.min.y, end.min.y), z: Math.min(startBox.min.z, end.min.z) }, max: { x: Math.max(startBox.max.x, end.max.x), y: Math.max(startBox.max.y, end.max.y), z: Math.max(startBox.max.z, end.max.z) } };
+      if (!alreadyIn && HAZARD_ZONES.some((k) => phys.inZone(swept, k))) return null;
+      // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
+      if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
+      return { pos: tmp.pos, dx: mx, dz: mz };
+    };
+    return tryMove(dx, dz) ?? (dx !== 0 && dz !== 0 ? (tryMove(dx, 0) ?? tryMove(0, dz)) : null);
   }
 
   /** Push travelled so far (tests). */
@@ -2535,7 +2601,7 @@ export class NinjaActor implements EnemyActor {
       this.grounded = false;
       return;
     }
-    const rooted = this.dead || this.seated || this.action === 'standUp' || this.isDown() || this.flourish > 0 || this.action === 'climbJump' || this.action === 'fall' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
+    const rooted = this.dead || this.seated || this.action === 'standUp' || this.isDown() || this.push !== null || this.flourish > 0 || this.action === 'climbJump' || this.action === 'fall' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
     const reacting = this.action === 'hurt' || this.action === 'stagger';
     if (this.forceVel) {
       this.vel.x = this.forceVel.x;
@@ -2634,11 +2700,28 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, close ? NINJA_AI.closeTurnGain : NINJA.turnRate, dt));
     // semi-implicit Euler: gravity into velocity first, then move
     this.vel.y = applyGravity(this.vel.y, dt);
+    // FORCED displacements (a hop-back, a lunge, knockback) are validated as RESOLVED before they are committed (v4.1 B1):
+    // the axis that would carry the body into a hazard / over its drop limit is dropped; the post-gravity vel.y is
+    // kept (an airborne body still falls); a refused direction is reported to steering as a blocking contact
+    if (!this.dead && (this.forceVel !== null || reacting) && (this.vel.x !== 0 || this.vel.z !== 0)) {
+      const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : this.action === 'strike' ? STEER.maxDrop : Infinity;
+      const support0 = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+      const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
+      const sp = Math.hypot(this.vel.x, this.vel.z);
+      if (!r || r.dx === 0 || r.dz === 0) this.refusedDir = { x: this.vel.x / sp, y: 0, z: this.vel.z / sp };
+      this.vel.x = r ? r.dx / dt : 0;
+      this.vel.z = r ? r.dz / dt : 0;
+      if (!r) this.lungeLeft = 0;
+    }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const was = this.grounded;
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    this.steer.observeWalls(c.walls);
+    // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
+    if (this.refusedDir) {
+      this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
+      this.refusedDir = null;
+    } else this.steer.observeWalls(c.walls);
     if (this.dead) return;
     this.surface = c.groundSolid ? c.groundSolid.material : ctx.physics.inZone(this.bounds(), 'grass') ? 'grass' : ctx.physics.waterAt(this.pos.x, this.pos.z) ? 'water' : 'terrain';
     if (this.grounded && !was && c.impact.y < -2) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: -c.impact.y });
