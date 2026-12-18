@@ -151,8 +151,8 @@ export function noteContact(sq: Squad, by: number, time: number): void {
 // ------------------------------------------------------------------ the henchman's vault (one arc for the hop and its check)
 export const VAULT_LIFT = 1.2;
 /** Where a vaulting body is at fraction f of its hop from `a` to `b` (a straight line plus a 1.2 m parabolic lift). */
-export function vaultPoint(a: Vec3, b: Vec3, f: number): Vec3 {
-  const arc = 4 * VAULT_LIFT * f * (1 - f);
+export function vaultPoint(a: Vec3, b: Vec3, f: number, lift: number = VAULT_LIFT): Vec3 {
+  const arc = 4 * lift * f * (1 - f);
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
 }
 
@@ -160,10 +160,10 @@ export function vaultPoint(a: Vec3, b: Vec3, f: number): Vec3 {
  * Is a vault from `from` to `to` (the vaultPoint arc) clear of solids at every frame of `duration`, for a body of
  * radius `r`, height `h`? The King's entry check and a henchman's mid-vault retarget use this same sweep.
  */
-export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, duration: number, dt: number, r: number, h: number): boolean {
+export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, duration: number, dt: number, r: number, h: number, lift: number = VAULT_LIFT): boolean {
   const n = Math.max(1, Math.ceil(duration / dt) + 1);
   for (let k = 0; k <= n; k++) {
-    const q = vaultPoint(from, to, k / n);
+    const q = vaultPoint(from, to, k / n, lift);
     if (!physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: r - 0.01, height: h - 0.04 }))) return false;
   }
   return true;

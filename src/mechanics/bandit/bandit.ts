@@ -25,9 +25,16 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
+/** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
+export const VAULT_ALT_RADIUS = 1.5;
+export const VAULT_ALT_DY = 0.4;
+/** A retarget's glide is never shorter than this (s). */
+export const VAULT_MIN_ARC = 0.2;
+/** The touchdown's occupancy is watched over the vault's last this-many seconds (steps are always validated). */
+export const VAULT_TOUCHDOWN_WATCH = 0.25;
 export const H = BODY_SIZE.ninja.height;
 const CHEST = 1.15;
 
@@ -198,8 +205,18 @@ export class BanditActor implements EnemyActor {
   maxStall = 0;
   private now = 0;
   // vault (a henchman arriving over the palisade): kinematic arc from → to
+  /**
+   * The vault (K4): ONE arc at a time, on its own clock — from `vaultFrom` to `vaultTo` over `vaultLen` s with a
+   * `vaultLift` parabola; `vaultOrig` is the original touchdown (immutable: an alternate lies within 1.5 m / 0.4 m of
+   * it); at most one retarget per vault.
+   */
   private vaultFrom: Vec3 | null = null;
   private vaultTo: Vec3 | null = null;
+  private vaultOrig: Vec3 | null = null;
+  private vaultT = 0;
+  private vaultLen = 0;
+  private vaultLift = 0;
+  private vaultRetargeted = false;
 
   // death / anim
   private dead = false;
@@ -453,6 +470,11 @@ export class BanditActor implements EnemyActor {
     this.seated = false;
     this.vaultFrom = { ...from };
     this.vaultTo = { ...to };
+    this.vaultOrig = { ...to };
+    this.vaultT = 0;
+    this.vaultLen = duration;
+    this.vaultLift = VAULT_LIFT;
+    this.vaultRetargeted = false;
     this.placed = true;
     this.setAction('vault', duration);
     this.becomeAlert(ctx, 'boss', alertAt);
@@ -469,42 +491,75 @@ export class BanditActor implements EnemyActor {
     return false;
   }
   /**
-   * Mid-vault retarget (K3): from the CURRENT pose, the first alternate landing near the old one whose touchdown is
-   * supported (standable, within 0.4 m of the old landing's height), dry (no hazard), free of bodies, and whose remaining
-   * arc — the vaultPoint arc from here over the time left — is swept clear of solids. The vault then continues from
-   * here to there. False when there is none.
+   * THE one mid-vault retarget (K4): a new arc from the CURRENT pose to an alternate touchdown within
+   * VAULT_ALT_RADIUS (horizontal) / VAULT_ALT_DY of the ORIGINAL one — supported, dry, free of bodies now — over the
+   * time left (never under VAULT_MIN_ARC s), as a straight glide (no second lift), swept clear of solids and of every
+   * living body where it is now. False when there is none (or the retarget is spent).
    */
   private retargetVault(ctx: SimContext): boolean {
-    const q = this.vaultTo!;
-    const left = Math.max(this.actionLen - this.actionT, ctx.dt);
-    for (const r of [0.6, 0.9, 1.2, 1.5])
+    if (this.vaultRetargeted) return false;
+    this.vaultRetargeted = true;
+    const o = this.vaultOrig!;
+    const len = Math.max(this.vaultLen - this.vaultT, VAULT_MIN_ARC);
+    const cands: Vec3[] = [];
+    for (const r of [0.6, 0.9, 1.2, VAULT_ALT_RADIUS])
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
-        const spot = standable(ctx.physics, q.x + Math.sin(a) * r, q.z + Math.cos(a) * r, q.y, R, H);
-        if (!spot || Math.abs(spot.y - q.y) > 0.4 || this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, H)) continue;
-        if (!vaultArcClear(ctx.physics, this.pos, spot, left, ctx.dt, R, H) || this.arcMeetsBody(ctx, this.pos, spot, left)) continue;
-        this.vaultFrom = { ...this.pos };
-        this.vaultTo = spot;
-        this.post = { ...spot };
-        this.setAction('vault', left);
-        return true;
+        const spot = standable(ctx.physics, o.x + Math.sin(a) * r, o.z + Math.cos(a) * r, o.y, R, H);
+        if (!spot || distXZ(spot, o) > VAULT_ALT_RADIUS + 1e-6 || Math.abs(spot.y - o.y) > VAULT_ALT_DY) continue;
+        if (this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, H)) continue;
+        if (!vaultArcClear(ctx.physics, this.pos, spot, len, ctx.dt, R, H, 0) || this.arcMeetsBody(ctx, this.pos, spot, len, 0)) continue;
+        cands.push(spot);
       }
+    if (!cands.length) return false;
+    // the alternate farthest from where the bodies about it will be (each one's position VAULT_MIN_ARC s ahead at its
+    // current velocity) — clear of a player running through — the least swerve breaking ties
+    const ahead = ctx.actors
+      .filter((a) => a !== this && a.alive())
+      .map((a) => ({ x: a.pos.x + a.vel.x * VAULT_MIN_ARC * 1.5, z: a.pos.z + a.vel.z * VAULT_MIN_ARC * 1.5 }));
+    const room = (q: Vec3) => Math.min(4, ...ahead.map((a) => Math.hypot(q.x - a.x, q.z - a.z)));
+    cands.sort((p, q) => room(q) - room(p) || distXZ(p, this.pos) - distXZ(q, this.pos));
+    this.vaultFrom = { ...this.pos };
+    this.vaultTo = cands[0];
+    this.post = { ...cands[0] };
+    this.vaultT = 0;
+    this.vaultLen = len;
+    this.vaultLift = 0;
+    this.setAction('vault', len);
+    return true;
+  }
+  /** Would the arc from `a` to `b` over `duration` pass through a living body where it stands now? */
+  private arcMeetsBody(ctx: SimContext, a: Vec3, b: Vec3, duration: number, lift: number): boolean {
+    const n = Math.max(1, Math.ceil(duration / ctx.dt) + 1);
+    for (let k = 1; k <= n; k++) if (this.bodyOverlapAt(ctx, vaultPoint(a, b, k / n, lift))) return true;
     return false;
   }
-  /** Would the vault arc from `a` to `b` over `duration` pass through a living body (the player under it)? */
-  private arcMeetsBody(ctx: SimContext, a: Vec3, b: Vec3, duration: number): boolean {
-    const n = Math.max(1, Math.ceil(duration / ctx.dt) + 1);
-    for (let k = 1; k <= n; k++) {
-      const q = vaultPoint(a, b, k / n);
-      const box = bodyBox({ pos: q, radius: R, height: H });
-      for (const o of ctx.actors) if (o !== this && o.alive() && boxesOverlap(box, o.bounds())) return true;
-    }
+  /** Does a body of ours at `q` overlap a living actor (the player included) where it stands now? */
+  private bodyOverlapAt(ctx: SimContext, q: Vec3): boolean {
+    const box = bodyBox({ pos: q, radius: R, height: H });
+    for (const o of ctx.actors) if (o !== this && o.alive() && boxesOverlap(box, o.bounds())) return true;
     return false;
+  }
+  /** The swept body of one step from `p` to `q`: clear of solids and of living bodies now? */
+  private stepClear(ctx: SimContext, p: Vec3, q: Vec3): boolean {
+    const n = Math.max(1, Math.ceil(dist3(p, q) / 0.1));
+    for (let k = 1; k <= n; k++) {
+      const f = k / n;
+      const x = { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, z: p.z + (q.z - p.z) * f };
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: x.x, y: x.y + 0.02, z: x.z }, radius: R - 0.01, height: H - 0.04 }))) return false;
+      if (this.bodyOverlapAt(ctx, x)) return false;
+    }
+    return true;
+  }
+  /** The vault arc now flown (tests / debug): from, to, duration, lift, and its clock. */
+  vaultArc(): { from: Vec3; to: Vec3; len: number; lift: number; t: number; orig: Vec3; retargeted: boolean } | null {
+    if (this.action !== 'vault' || !this.vaultFrom || !this.vaultTo || !this.vaultOrig) return null;
+    return { from: { ...this.vaultFrom }, to: { ...this.vaultTo }, len: this.vaultLen, lift: this.vaultLift, t: this.vaultT, orig: { ...this.vaultOrig }, retargeted: this.vaultRetargeted };
   }
   /** No safe landing: the vault is called off — it drops back out over the wall (leaves; the King requeues it). */
   private abortVault(): void {
     this.vaultAborted = true;
-    this.vaultFrom = this.vaultTo = null;
+    this.vaultFrom = this.vaultTo = this.vaultOrig = null;
     this.despawn();
   }
   /** Did its vault get called off (the King owes the arrival again)? */
@@ -1192,20 +1247,33 @@ export class BanditActor implements EnemyActor {
         }
         break;
       case 'vault': {
-        // never land INSIDE a body (the player walked onto the landing): retarget from where it is NOW to a landing
-        // whose remaining arc is swept clear and whose touchdown is supported, dry and free — or ABORT the vault
-        if (this.landingTaken(ctx, this.vaultTo!) && !this.retargetVault(ctx)) {
+        // K4: one arc on its own clock; the touchdown taken, or the next step blocked (solids, or a living body WHERE IT
+        // IS NOW) → the one retarget; blocked again / no alternate → the vault is CALLED OFF (no body, no hit)
+        // (the touchdown is judged when it is imminent: a body passing under early in the hop is gone by then)
+        if (this.vaultLen - this.vaultT <= VAULT_TOUCHDOWN_WATCH && this.landingTaken(ctx, this.vaultTo!) && !this.retargetVault(ctx)) {
           this.abortVault();
           break;
         }
-        const f = clamp(this.actionT / this.actionLen, 0, 1);
-        const a = this.vaultFrom!;
-        const b = this.vaultTo!;
-        this.pos = vaultPoint(a, b, f); // the same arc the King's entry check swept
+        let tNext = Math.min(this.vaultT + dt, this.vaultLen);
+        let next = vaultPoint(this.vaultFrom!, this.vaultTo!, tNext / this.vaultLen, this.vaultLift);
+        if (!this.stepClear(ctx, this.pos, next)) {
+          if (!this.retargetVault(ctx)) {
+            this.abortVault();
+            break;
+          }
+          tNext = Math.min(dt, this.vaultLen);
+          next = vaultPoint(this.vaultFrom!, this.vaultTo!, tNext / this.vaultLen, this.vaultLift);
+          if (!this.stepClear(ctx, this.pos, next)) {
+            this.abortVault();
+            break;
+          }
+        }
+        this.vaultT = tNext;
+        this.pos = next; // exactly on the accepted arc (the last tick lands on its end: no snap)
         this.vel = { x: 0, y: 0, z: 0 };
-        if (done) {
-          this.pos = { ...b };
-          this.vaultFrom = this.vaultTo = null;
+        if (this.vaultT >= this.vaultLen - 1e-9) {
+          this.pos = { ...this.vaultTo! };
+          this.vaultFrom = this.vaultTo = this.vaultOrig = null;
           this.grounded = true;
           this.endAction();
           ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 6 });

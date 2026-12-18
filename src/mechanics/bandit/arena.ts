@@ -54,9 +54,10 @@ export function campSolids(): Solid[] {
     S(box3(2, 0, 9, 3.6, 1.2, 10.6), 'wood', 'crate'),
     S(box3(-14.4, 0, 6, -12, 2.0, 8), 'wood', 'crate'), // flush with the west palisade (no nook)
     S(box3(8.5, 0, -2.5, 10.5, 1.8, -0.8), 'wood', 'crate'), // beside lane E (south side)
-    // watch platform: a 3 m climbable stack — a perch — in the MIDDLE of the yard, ≥ 12 m inside the palisade on every
-    // side (the containment rule: nothing within 12 m of the camp wall stands higher than the wall − 8 m, so no jump,
-    // wall run or blow from the deck carries a body out of the camp); south of lane E, east of the gate path
+    // watch platform: a 3 m climbable stack — a perch — in the MIDDLE of the yard, its deck set back ≥ 12 m from the
+    // palisade's inner face on every side (so no jump, wall run or blow launched from the deck reaches the camp wall —
+    // measured by the deck-launch search in review5.test.ts); south of lane E, east of the gate path. (The fixture's
+    // 3.2 m palisade itself stays climbable from the yard: forts are scalable.)
     S(box3(PLATFORM.min.x, 0, PLATFORM.min.z, PLATFORM.max.x, PLATFORM.top, PLATFORM.max.z), 'wood', 'platform', { climbable: true }),
   ];
   return out;
