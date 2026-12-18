@@ -4,6 +4,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { ground } from './ground';
 import { walkStudy } from '../../poc/world-art/walk';
 import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
@@ -53,6 +54,39 @@ it('keeps cedar skirts distinct after kit installation, with one bole per tree a
     active[0].geometry.computeBoundingBox();
     expect(active[0].geometry.boundingBox!.max.y).toBeGreaterThan(9);
   }
+  release(grove);
+});
+
+it('keeps independent paint weights even on steep, subdivided terrain',()=>{
+  const data=terrainFromFn(0,0,1,2,2,(x,z)=>x*(3+z));
+  data.paint=[0,2,1,2];
+  const mesh=ground(data,new T.MeshBasicMaterial(),[]), {paintMix,position}=mesh.geometry.attributes;
+  expect(position.count).toBeGreaterThan(4);
+  for(let i=0;i<position.count;i++) {
+    const x=position.getX(i),z=position.getZ(i);
+    expect(paintMix.getX(i)).toBeCloseTo((1-x)*(1-z),2);
+    expect(paintMix.getY(i)).toBeCloseTo((1-x)*z,2);
+    expect(paintMix.getZ(i)).toBeCloseTo(x,2);
+  }
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
+it('leans slope bamboo downhill without new blockers and keeps the summer tag',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(0,0,1,11,11,x=>x*2);
+  level.solids=[];level.zones=[];
+  const pos={x:4,y:8,z:3};
+  level.decor=[{id:1,kind:'bamboo',tag:'slope',pos,seed:71,scale:1,yaw:0},
+    {id:2,kind:'maple',tag:'slope summer',pos:{x:5,y:10,z:3},seed:42,scale:1,yaw:0}];
+  const grove=new Grove(level);
+  expect(level.solids).toHaveLength(0);
+  expect(grove.stems).toHaveLength(2);
+  const stem=grove.stems[0],start=stem.transform.clone();
+  expect(start.elements[4]).toBeLessThan(-.25);
+  expect(start.elements[12]).toBe(pos.x);
+  expect(grove.meshes.some(m=>m.name.includes('summer'))).toBe(true);
+  grove.update(new T.Vector3(4,10,5));
+  expect(stem.transform.equals(start)).toBe(true);
   release(grove);
 });
 

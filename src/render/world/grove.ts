@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
-import { CaneSpring } from './bamboo';
+import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { crownRange, Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
@@ -159,7 +159,7 @@ export class Grove {
 
   constructor(level: Level, paths = new WalkingPaths(level.paths)) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       if (small(kind)) {
@@ -197,7 +197,10 @@ export class Grove {
         const dx=rake*Math.cos(yaw), dz=-rake*Math.sin(yaw);
         matrix.elements[4]=dx; matrix.elements[6]=dz;
         matrix.setPosition(p.x-4.1*dx,p.y,p.z-4.1*dz);
-        if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
+        if (hillside && !trunks.has(treeKey(p.x,p.z))) {
+          const normal=terrain.normal(p.x,p.z), lean=.056*height;
+          leanCane(rigid,matrix,normal.x*lean,normal.z*lean);
+        } else if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
       }
       if (rigid) {
         if(kind==='cedar') rigid.bark=3;
@@ -226,9 +229,9 @@ export class Grove {
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        const plantKind = kind==='maple' && d.tag==='summer' ? 'summer' : kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
+        const plantKind = kind==='maple' && d.tag?.split(' ').includes('summer') ? 'summer' : kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
           d.tag === 'fern' ? 'fern' : 'grass';
-        plant(plantKind, pos, scale, yaw, seed);
+        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
