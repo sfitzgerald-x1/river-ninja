@@ -61,7 +61,9 @@ characters.init(stage.scene);
 
 // Optional controls preview, not gameplay tuning. Only the dojo synthesizes HUD timers.
 const preview: AbilityView[] | undefined = params.has('abilities') ? ABILITY_ORDER.map(id => ({
-  id, unlocked: true, cooldown: 0, cooldownMax: 5,
+  id, unlocked: true, cooldown: 0, cooldownMax: id === 'berserk' ? 30 : id === 'phase' ? 10 : 6,
+  charges: id === 'fire' ? 3 : id === 'phase' ? 1 : undefined,
+  chargesMax: id === 'fire' ? 3 : id === 'phase' ? 1 : undefined,
 })) : undefined;
 const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
@@ -69,7 +71,8 @@ const help = pocOverlay('Touch controls', [
   'Right: drag to look, tap to slash or hold and release to spin.',
   'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
   'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
-  'Gold seals: Rush, hold and release Ink Fire, Shadow Step. Preview shows input and timers only.',
+  'Gold seals: Berserk protects for 5 s. Tap Fire for a blast (3 charges).',
+  'Phase: push the stick to teleport (½), or stay still for invisibility (1). Preview shows timers only.',
 ]);
 help.querySelector('.hint')!.innerHTML = '<a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
 help.id = 'help';
@@ -86,12 +89,33 @@ const loop = new Loop({
     const state = input.sample(dt);
     sim.step(state, dt);
     if (preview) {
-      const [rush, fire, shadow] = preview;
-      for (const a of preview) a.cooldown = Math.max(0, a.cooldown - dt);
-      if (state.pressed.ability1) rush.cooldown = rush.cooldownMax;
-      if (state.pressed.ability3) shadow.cooldown = shadow.cooldownMax;
-      fire.charging = state.down.ability2 ? Math.min(1, state.held.ability2) : undefined;
-      if (state.released.ability2) fire.cooldown = fire.cooldownMax;
+      const [berserk, fire, phase] = preview;
+      for (const a of preview) {
+        if (a.active) a.active = Math.max(0, a.active - dt);
+        if (a.cooldown <= 0) continue;
+        a.cooldown = Math.max(0, a.cooldown - dt);
+        if (!a.cooldown && a.charges !== undefined && a.chargesMax) {
+          a.charges = Math.min(a.chargesMax, a.charges + 1);
+          if (a.charges < a.chargesMax) a.cooldown = a.cooldownMax;
+        }
+      }
+      if (state.pressed.ability1 && !berserk.cooldown) {
+        berserk.active = 5;
+        berserk.cooldown = berserk.cooldownMax;
+      }
+      if (state.pressed.ability2 && fire.charges) {
+        fire.charges--;
+        fire.cooldown ||= fire.cooldownMax;
+      }
+      if (state.pressed.ability3 && phase.charges) {
+        if (state.move.x || state.move.y) phase.charges -= 0.5;
+        else if (phase.charges === 1) {
+          phase.charges = 0;
+          phase.active = 5;
+        }
+        phase.cooldown ||= phase.cooldownMax;
+      }
+      if (state.pressed.attack || state.pressed.throw || state.pressed.ability2) phase.active = 0;
     }
     const vector = `${state.move.x.toFixed(2)}, ${state.move.y.toFixed(2)}`;
     if (move.textContent !== vector) move.textContent = vector;

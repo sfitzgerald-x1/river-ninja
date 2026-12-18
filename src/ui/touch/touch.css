@@ -109,9 +109,11 @@
 .rn-touch [data-action="ability3"] { bottom: 64%; }
 .rn-touch .ability .mark { fill: #ffe2a0; }
 .rn-touch .ability .progress { stroke: #efc477; }
-.rn-touch .ability[aria-disabled="true"] .mark { opacity: .4; }
-.rn-touch .ability.charging { color: var(--seal); }
-.rn-touch .ability.charging .progress { stroke: #fff9e8; stroke-width: 6; }
+.rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }
+.rn-touch .ability.active { color: var(--seal); }
+.rn-touch .ability.active .progress { stroke: #fff9e8; stroke-width: 6; }
+.rn-touch .ability .pip { fill: var(--ink); stroke: #efc477; stroke-width: 1.5; }
+.rn-touch .ability .pip.filled { fill: #ffe2a0; stroke: var(--ink); }
 .rn-touch .stick {
   position: absolute;
   opacity: 0;

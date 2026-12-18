@@ -1,5 +1,6 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
 import { CombatHints, type TouchHud } from './hints';
+import { ringOffset, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
@@ -13,7 +14,8 @@ export interface TouchControls {
 }
 
 const labels: Record<Button, string> = {
-  ability1: 'Rush', ability2: 'Ink Fire — hold to charge, release to throw', ability3: 'Shadow Step',
+  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Fire — tap for a blast',
+  ability3: 'Phase — move to teleport, stand still to turn invisible',
   jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on',
 };
 
@@ -44,7 +46,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     key.hidden = true;
     key.classList.add('ability');
     const arc = key.querySelector('.progress')!;
-    let shown = false, cooling = false, charging = false, offset = -1;
+    const pips = key.querySelectorAll('.pip');
+    let shown = false, disabled = false, active = false, offset = -1, charges = -1;
     return (views?: AbilityView[]) => {
       let ability: AbilityView | undefined;
       if (views) for (const v of views) if (v.id === ABILITY_ORDER[i]) ability = v;
@@ -58,19 +61,23 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         return;
       }
       if (!shown) { key.hidden = false; shown = true; }
-      const busy = ability.cooldown > 0;
-      if (cooling !== busy) {
-        cooling = busy;
+      const busy = unavailable(ability);
+      if (disabled !== busy) {
+        disabled = busy;
         key.setAttribute('aria-disabled', String(busy));
       }
-      const charge = ability.charging;
-      if (charging !== (charge !== undefined)) {
-        charging = charge !== undefined;
-        key.classList.toggle('charging', charging);
+      const running = (ability.active ?? 0) > 0;
+      if (active !== running) {
+        active = running;
+        key.classList.toggle('active', active);
       }
-      // Gold fills clockwise to ready; while aiming Ink Fire it measures charge instead.
-      const fraction = charge !== undefined ? 1 - charge : busy ? ability.cooldown / (ability.cooldownMax || 1) : 0;
-      const next = Math.round(100 * Math.min(1, Math.max(0, fraction)));
+      const remaining = ability.charges ?? (busy ? 0 : pips.length);
+      if (pips.length && charges !== remaining) {
+        charges = remaining;
+        pips.forEach((pip, j) => pip.classList.toggle('filled', j < charges));
+        key.setAttribute('aria-label', `${labels[action]}, ${charges} remaining`);
+      }
+      const next = ringOffset(ability);
       if (offset !== next) {
         offset = next;
         arc.setAttribute('stroke-dashoffset', offsets[next]);
