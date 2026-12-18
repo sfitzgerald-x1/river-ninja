@@ -27,6 +27,8 @@ const BAND_PER = 12;
 /** Height differences up to this are ramps, not bands. */
 const RAMP_MAX = 5;
 /** Clear ground beside a path centre line beyond its half width (m): the path's own floor. */
+/** The radius the corners of a stair cut's mouth are rounded with (and how far the seal stands into the cut). */
+const FUNNEL_R = 6;
 const PATH_SHOULDER = 2.2; // a cut's floor is ≥ 3 vertices wide: its middle column is standable and the footprint never rides the walls
 /** Blend from a path's floor to the shelf: smooth when they nearly agree, a 30° side when the path is above (a causeway),
  *  a sheer wall when it is below (a cut). */
@@ -760,6 +762,70 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
         shelfY[i] = gr.lo === gr.hi ? gr.lo : Math.max(gr.lo, Math.min(gr.hi, y));
       });
     }
+  // THE CUT'S MOUTH IS A FUNNEL (the lead: "round the corner in plan with a ≥ 6 m radius … no peak at a cut's
+  // corner"): where a climbing leg first rises out of its foot shelf (P), the upper shelf's corners either side of the
+  // cut are rounded away with a quarter circle of radius FUNNEL_R tangent to the face and to the cut's wall — the
+  // mouth is FUNNEL_R wider each side at the face, narrowing to the cut's own width FUNNEL_R up the path. The path's
+  // own cells in that stretch join the foot shelf too, so the step crossing (and the seal at it) moves FUNNEL_R into
+  // the cut, where its walls are whole. Only at the HARD LINES (an arena's exit): elsewhere a stair's mouth is carved
+  // slope anyway.
+  const arenaG0 = layout.stops
+    .filter((s) => s.boss && s.pad)
+    .slice(0, -1)
+    .map((s) => label[vidx((s.pad!.x0 + s.pad!.x1) / 2, (s.pad!.z0 + s.pad!.z1) / 2)]);
+  for (const q of paths) {
+    let P: { x: number; z: number; dx: number; dz: number; lo: number } | null = null;
+    for (let k = 0; k + 1 < q.pts.length && !P; k++) {
+      const a = q.pts[k];
+      const b = q.pts[k + 1];
+      const lo = groupCeil(a.y);
+      if (groupCeil(b.y) <= lo) continue;
+      if (!arenaG0.some((ga) => lo <= ga && groupCeil(b.y) > ga)) continue;
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      if (L < 1e-6) continue;
+      // (the point on the segment where the path's group first steps up)
+      let u = 0;
+      for (; u <= L; u += 0.25) if (groupCeil(a.y + ((b.y - a.y) * u) / L) > lo) break;
+      P = { x: a.x + ((b.x - a.x) * u) / L, z: a.z + ((b.z - a.z) * u) / L, dx: (b.x - a.x) / L, dz: (b.z - a.z) / L, lo };
+    }
+    if (!P) continue;
+    const { x: px, z: pz, dx, dz, lo } = P;
+    const hw = q.p.width / 2 + PATH_SHOULDER;
+    const span = hw + FUNNEL_R + 2;
+    // (a side has a CORNER to round only where the face runs across in front of it: the ground 3–5 m in front of the
+    // mouth, FUNNEL_R out to that side, is the foot shelf — and the mass behind is the upper shelf on the floor, not a
+    // hillside or a higher terrace wrapping round the mouth)
+    const [fl, fr] = floorEdges(pz);
+    const cornerOn = (side: number) => {
+      const ox = -dz * side * (hw + FUNNEL_R);
+      const oz = dx * side * (hw + FUNNEL_R);
+      const front = [3, 5].every((d) => labelAt(px + ox - dx * d, pz + oz - dz * d) <= lo);
+      const bx = px + ox + dx * 3;
+      const bz = pz + oz + dz * 3;
+      // (and no pad or annex beside it: a terrace there is level with the funnel's floor — the A2 lesson)
+      const nearPad = padsAndAnnexes.some((p) => Math.max(p.x0 - bx, 0, bx - p.x1) ** 2 + Math.max(p.z0 - bz, 0, bz - p.z1) ** 2 < (FUNNEL_R + 6) ** 2);
+      return front && !nearPad && bx > fl + 2 && bx < fr - 2;
+    };
+    tc.forEachIn(rectXZ(px - span - FUNNEL_R, pz - span - FUNNEL_R, px + span + FUNNEL_R, pz + span + FUNNEL_R), (i, x, z) => {
+      if (label[i] <= lo) return;
+      // (on the valley floor only: never the hillsides beside it — the corner there is the hillside's own slope)
+      // (a side whose floor edge lies within the funnel's reach + 8 m of the mouth has no corner: the hillside is its
+      // wall there)
+      const side = Math.sign((x - px) * -dz + (z - pz) * dx) || 1;
+      if (!cornerOn(side)) return;
+      const along = (x - px) * dx + (z - pz) * dz;
+      if (along < -1 || along > FUNNEL_R) return;
+      const lat = Math.abs((x - px) * -dz + (z - pz) * dx);
+      const a1 = Math.max(0, along);
+      const extra = FUNNEL_R - Math.sqrt(FUNNEL_R * FUNNEL_R - (FUNNEL_R - a1) * (FUNNEL_R - a1));
+      if (lat > hw + extra) return;
+      if (padsAndAnnexes.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
+      wallZone[i] = 0;
+      label[i] = lo;
+      const gr = groups[lo];
+      shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(shelfY[i], gr.lo, gr.hi);
+    });
+  }
   // smooth the ranged groups within their own label (two passes of a separable 9-tap box, same-label taps only)
   {
     const ranged = groups.map((gr) => gr.lo !== gr.hi);
