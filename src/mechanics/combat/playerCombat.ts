@@ -937,7 +937,8 @@ export class PlayerCombat implements PlayerCombatModule {
           if (!a.air) {
             // a sprint / slide attack or a heavy never chains: the next press is swipe 1; the launcher ENDS the combo as the
             // light finisher would
-            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) ? a.index : null;
+            // (a slide cut that CONNECTED counts as combo step 1 when DEPTH.slideChain: the next press is light two)
+            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) ? a.index : a.move === 'slide' && a.connected && DEPTH.slideChain ? 0 : null;
             this.sinceSwipe = 0;
           }
           this.action = null;

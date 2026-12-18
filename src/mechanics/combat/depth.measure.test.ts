@@ -1,13 +1,14 @@
 // Combat depth benchmark (plan §10.3). Opt-in: MEASURE=1 npx vitest run src/mechanics/combat/depth.measure.test.ts
 // prints the tables; without MEASURE only a small smoke subset runs (the bench works, the bots behave).
 import { describe, expect, it } from 'vitest';
+import type { AbilityId } from '../../core/contract';
 import { createNinja } from '../enemies';
 import { createHeavy } from '../heavy';
 import { createArcher } from '../archer';
-import { HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
+import { COMBAT, HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { berserkMashBot, fireKiterBot, phaseAssassinBot, withAbilities, withAbilityMash, fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 import type { EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -250,6 +251,68 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     console.log(lines.join('\n'));
     expect(true).toBe(true);
   }, 1_800_000);
+  it('ABIL (V3): the abilities with the bench ABILITY SHIM (Player refuses hits while berserk; phased stealth) — fairness', () => {
+    if (env.ONLY && !'ABIL'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const heavy = withPierce(createHeavy, HEAVY_T.damageTaken);
+    const ALL: AbilityId[] = ['berserk', 'fire', 'phase'];
+    const lines = ['── ABIL · 15 layouts (ALL ON) · abilities via the bench shim (the real Player honours them in movement v4)', HEADER];
+    const runs: [string, BotMaker, number, FightOpts['enemy'], AbilityId[]][] = [
+      ['SPAM (no abilities) · 4', spamBot, 4, createNinja, []],
+      ['SPAM + berserk · 4', withAbilityMash(spamBot), 4, createNinja, ['berserk']],
+      ['SPAM + fire · 4', withAbilityMash(spamBot), 4, createNinja, ['fire']],
+      ['SPAM + phase · 4', withAbilityMash(spamBot), 4, createNinja, ['phase']],
+      ['SPAM + all three · 4', withAbilityMash(spamBot), 4, createNinja, ALL],
+      ['BERSERK-MASH · 4', berserkMashBot, 4, createNinja, ['berserk']],
+      ['BERSERK-MASH · 6', berserkMashBot, 6, createNinja, ['berserk']],
+      ['FIRE KITER · 4', fireKiterBot, 4, createNinja, ['fire']],
+      ['PHASE-ASSASSIN · 4', phaseAssassinBot, 4, createNinja, ['phase']],
+      ['SKILLED · 4', skilledBot(hintFor()), 4, createNinja, []],
+      ['SKILLED + berserk · 4', withAbilities(skilledBot(hintFor())), 4, createNinja, ['berserk']],
+      ['SKILLED + fire · 4', withAbilities(skilledBot(hintFor())), 4, createNinja, ['fire']],
+      ['SKILLED + phase · 4', withAbilities(skilledBot(hintFor())), 4, createNinja, ['phase']],
+      ['SKILLED + all · 4', withAbilities(skilledBot(hintFor())), 4, createNinja, ALL],
+      ['SKILLED · 2 heavies', skilledBot(hintFor()), 2, heavy, []],
+      ['SKILLED + all · 2 heavies', withAbilities(skilledBot(hintFor())), 2, heavy, ALL],
+      ['SPAM + all · 2 heavies', withAbilityMash(spamBot), 2, heavy, ALL],
+    ];
+    for (const [name, bot, size, enemy, abilities] of runs) {
+      const rs = runCohort({ ...base, enemy, bot, size, abilities });
+      lines.push(row(name, rs));
+      if (name.startsWith('PHASE-ASSASSIN')) {
+        const all = rs.reduce((a, r) => a + (r.assassinations ?? 0), 0);
+        const uses = rs.reduce((a, r) => a + (r.phaseUses ?? 0), 0);
+        lines.push(`   phase-assassin: ${all} assassinations over ${uses} still phases (${(all / Math.max(1, uses)).toFixed(2)} per charge cycle)`);
+      }
+    }
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 3_600_000);
+  it('OPENERS (V3): sprint / slide openers against the REAL blades (enemies v4.2 knockdown and push), with retune candidates', () => {
+    if (env.ONLY && !'OPENERS'.startsWith(env.ONLY)) return;
+    const SA = COMBAT.sprintAttack as { recovery: number; recoveryHit: number };
+    const keep = { rec: SA.recovery, hit: SA.recoveryHit };
+    const lines = ['── OPENERS · 4-squad · 15 layouts (ALL ON) · real blades', HEADER];
+    for (const [name, rec, hit, chain] of [
+      ['as on main', keep.rec, keep.hit, false],
+      ['sprint recovery 0.32 / hit 0.22', 0.32, 0.22, false],
+      ['slide chains into light two', keep.rec, keep.hit, true],
+      ['both', 0.32, 0.22, true],
+    ] as [string, number, number, boolean][]) {
+      SA.recovery = rec;
+      SA.recoveryHit = hit;
+      Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true, slideChain: chain });
+      lines.push(row(`SKILLED · ${name}`, runCohort({ ...base, enemy: createNinja, bot: skilledBot(hintFor()), size: 4 })));
+      lines.push(row(`  sprint opener · ${name}`, runCohort({ ...base, enemy: createNinja, bot: withOpener('sprint', skilledBot(hintFor())), size: 4 })));
+      lines.push(row(`  slide opener · ${name}`, runCohort({ ...base, enemy: createNinja, bot: withOpener('slide', skilledBot(hintFor())), size: 4 })));
+    }
+    SA.recovery = keep.rec;
+    SA.recoveryHit = keep.hit;
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 3_600_000);
   it('RISK (V1): a neutral heavy started 0 / 0.2 / 0.4 s into an alert blade\'s slash tell, 2.2 m away — who lands first', () => {
     if (env.ONLY && !'RISK'.startsWith(env.ONLY)) return;
     Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });

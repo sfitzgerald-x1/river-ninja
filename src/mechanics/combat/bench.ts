@@ -9,7 +9,7 @@
 // BOTS see only what a player could see: character / projectile VIEWS, the player's own HUD and the event stream
 // (telegraphs, hits, perfect dodges, their own swipes). They never read enemy internals. Each bot is a closure
 // (it may remember what it saw) returning the step's InputState.
-import type { CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
+import type { AbilityId, AbilityView, Actor, CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -71,6 +71,10 @@ export interface BotSense {
   aim(target: Vec3, down?: string[], pressed?: string[], released?: string[]): InputState;
   /** Approximate chest of a character view (feet + 1 m). */
   chest(v: { pos: Vec3 }): Vec3;
+  /** V3: the HUD's ability views (all three, ABILITY_ORDER). */
+  abilities?: AbilityView[];
+  /** The HUD's context prompt ('Assassinate'). */
+  prompt?: string | null;
 }
 export type Bot = (s: BotSense) => InputState;
 export type BotMaker = (rng: Rng) => Bot;
@@ -637,6 +641,127 @@ export const withHeavyPlay =
     };
   };
 
+/**
+ * THE ABILITY SHIM (bench only, until the real Player honours the directive fields — movement's v4): while combat's
+ * Berserk runs, every hit on the player is refused (applied: false — no damage, hitstun or knockback); while the still
+ * Phase runs, the player's stealth reads hidden / untargetable / phased / silent.
+ */
+export function abilityShim(player: Actor, combat: { ab: { berserkLeft: number; stillLeft: number } }): void {
+  const p = player as unknown as { receiveHit: (h: unknown, c: unknown) => unknown; stealth: () => Record<string, unknown> };
+  const hit = p.receiveHit.bind(player);
+  const stealth = p.stealth.bind(player);
+  p.receiveHit = (h, c) => (combat.ab.berserkLeft > 0 ? { applied: false, damage: 0, killed: false } : hit(h, c));
+  p.stealth = () => (combat.ab.stillLeft > 0 ? { ...stealth(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 } : stealth());
+}
+
+const abReady = (s: BotSense, id: AbilityId): AbilityView | null => {
+  const v = s.abilities?.find((a) => a.id === id);
+  if (!v || !v.unlocked) return null;
+  if (id === 'berserk') return v.cooldown <= 1e-6 && !(v.active && v.active > 0) ? v : null;
+  if (id === 'fire') return (v.charges ?? 0) >= 1 ? v : null;
+  return (v.charges ?? 0) >= 0.5 ? v : null;
+};
+const press = (i: InputState, a: string): InputState => {
+  (i.pressed as Record<string, boolean>)[a] = true;
+  (i.down as Record<string, boolean>)[a] = true;
+  return i;
+};
+
+/** ABILITY-MASH: `inner`, and every ability pressed the moment it is ready (Phase standing still when it can). */
+export const withAbilityMash =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let lastFire = -Infinity;
+    return (s) => {
+      const i = bot(s);
+      if (!nearest(s)) return i;
+      if (abReady(s, 'berserk')) press(i, 'ability1');
+      if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        press(i, 'ability2');
+        lastFire = s.t;
+      }
+      if ((abReady(s, 'phase')?.charges ?? 0) >= 1) press(i, 'ability3');
+      return i;
+    };
+  };
+
+/** BERSERK-MASH: press X whenever it is ready, mash (SPAM) in between. */
+export const berserkMashBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const i = spam(s);
+    if (abReady(s, 'berserk') && nearest(s) && s.dist(nearest(s)!) < 5) press(i, 'ability1');
+    return i;
+  };
+};
+
+/** FIRE KITER: backs off, Ink Fire on every charge and shurikens on cooldown; never the sword. */
+export const fireKiterBot: BotMaker = (rng) => {
+  const kite = kiteBot(rng);
+  let lastFire = -Infinity;
+  return (s) => {
+    const i = kite(s);
+    if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+      press(i, 'ability2');
+      lastFire = s.t;
+    }
+    return i;
+  };
+};
+
+/**
+ * PHASE-ASSASSIN LOOP: go invisible (still Phase, whole charge), walk behind the nearest enemy (to 1.2 m behind its
+ * back), left click when the prompt shows; repeat when the charge is back; SPAM while waiting. Never dodges.
+ */
+export const phaseAssassinBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const phased = !!s.me.phased || (s.abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+    if (!phased) {
+      if ((abReady(s, 'phase')?.charges ?? 0) >= 1) return press(emptyInput(), 'ability3');
+      return spam(s);
+    }
+    const back = { x: near.pos.x - Math.sin(near.yaw) * 1.2, y: near.pos.y, z: near.pos.z - Math.cos(near.yaw) * 1.2 };
+    const d = Math.hypot(back.x - s.me.pos.x, back.z - s.me.pos.z);
+    const i = s.aim(s.chest(near), d > 0.4 ? ['forward'] : []);
+    // steer toward the point behind it (the aim looks at the enemy; move in the camera frame toward `back`)
+    const yaw = Math.atan2(back.x - s.me.pos.x, back.z - s.me.pos.z) - i.cameraYaw;
+    if (d > 0.4) i.move = { x: -Math.sin(yaw), y: Math.cos(yaw) };
+    if (s.prompt === 'Assassinate' || d <= 0.6) press(i, 'attack');
+    return i;
+  };
+};
+
+/** SKILLED WITH ABILITIES: `inner`, plus Berserk when ≥ 2 enemies are within 4 m, Ink Fire at an enemy 4 – 14 m away
+ *  (a group if it can), and a Phase step toward a target more than 8 m away. */
+export const withAbilities =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let lastFire = -Infinity;
+    return (s) => {
+      const i = bot(s);
+      const near = nearest(s);
+      if (!near) return i;
+      const close = s.enemies.filter((e) => s.dist(e) < 4).length;
+      if (close >= 2 && abReady(s, 'berserk')) press(i, 'ability1');
+      const d = s.dist(near);
+      if (d >= 4 && d <= 14 && abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        const j = s.aim(s.chest(near), [], ['ability2']);
+        lastFire = s.t;
+        return j;
+      }
+      if (d > 8 && abReady(s, 'phase')) {
+        const j = s.aim(s.chest(near), ['forward'], ['ability3']);
+        return j;
+      }
+      return i;
+    };
+  };
+
 /** BACK-SLASH KITER (V2 fairness): back + attack whenever the back slash is off cooldown and a blade is within 3.5 m,
  *  backing away otherwise; never dodges. */
 export const backKiterBot: BotMaker = () => {
@@ -699,6 +824,8 @@ export interface FightOpts {
   maxTime?: number;
   /** Start the player on a pillar this tall (m) at its spawn point (the "from above" cohort). */
   pillar?: number;
+  /** V3: abilities unlocked for this fight (with the ABILITY SHIM: see abilityShim). */
+  abilities?: readonly AbilityId[];
 }
 
 export interface FightResult {
@@ -722,6 +849,9 @@ export interface FightResult {
   dives: number;
   /** Enemies dead at the end. */
   kills: number;
+  /** V3: the player's assassinations, and still-Phase uses (abilityUsed phase without `to`). */
+  assassinations?: number;
+  phaseUses?: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -738,6 +868,10 @@ export function fight(o: FightOpts): FightResult {
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
   const player = o.player({ spawn: { x: px, y: o.pillar ?? 0, z: cz }, yaw: 0, combat: kit.combat });
+  if (o.abilities?.length) {
+    for (const id of o.abilities) kit.combat.grantAbility?.(id);
+    abilityShim(player, kit.combat as unknown as { ab: { berserkLeft: number; stillLeft: number } });
+  }
   sim.add(player);
   const enemies: EnemyActor[] = [];
   for (let k = 0; k < size; k++) {
@@ -774,6 +908,8 @@ export function fight(o: FightOpts): FightResult {
       me: player.view(),
       hp: player.hud().hp,
       ammo: player.hud().shuriken,
+      abilities: player.hud().abilities ?? [],
+      prompt: player.hud().prompt,
       enemies: enemies.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
       projectiles: sim.projectiles.map((p) => p.view()).filter((v) => v.owner !== player.faction && !v.stuck),
       events,
@@ -821,6 +957,8 @@ export function fight(o: FightOpts): FightResult {
     throws: log.filter((e) => e.type === 'throw' && e.p.ownerId === pid).length,
     dives: log.filter((e) => (e.type as string) === 'dropStart' && e.p.ownerId === pid).length,
     kills: enemies.filter((e) => !e.alive()).length,
+    assassinations: log.filter((e) => e.type === 'assassinate' && e.p.attackerId === pid).length,
+    phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
   };
 }
 
