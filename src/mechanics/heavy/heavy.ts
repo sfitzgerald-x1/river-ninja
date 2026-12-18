@@ -131,7 +131,9 @@ export class HeavyActor implements EnemyActor {
   private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
   private stoodDown = false;
   private fireWaitSince = -1; // a stood-down guard held at a fire's edge since
-  private homeDetour: Vec3 | null = null; // its fire-safe sidestep on the way home // its boss was DEFEATED: weapon lowered, never attacks again this encounter
+  private homeDetour: Vec3 | null = null; // its fire-safe sidestep on the way home
+  private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
+  private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
   private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
   private unlistenBoss: (() => void)[] = [];
   private escortRestUntil = -Infinity;
@@ -344,6 +346,9 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead) return NO_HIT;
+    // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
+    // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
+    if (this.hitFilter && this.hitFilter(hit, ctx)) return NO_HIT;
     // never assassinated: an 'assassination' hit that still arrives counts as a sword finisher (damage and poise)
     if (hit.kind === 'assassination') {
       const f = COMBAT.swipes[2];
@@ -472,19 +477,25 @@ export class HeavyActor implements EnemyActor {
       // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
       // fire's edge for more than 3 s, it tries a fire-safe waypoint 1.5 m to either side before retrying (job 3.3)
       this.escortBoss = null;
-      if (this.fireBlocked) {
-        if (this.fireWaitSince < 0) this.fireWaitSince = ctx.time;
-      } else if (!this.homeDetour) this.fireWaitSince = -1;
-      if (!this.homeDetour && this.fireWaitSince >= 0 && ctx.time - this.fireWaitSince > 3) this.homeDetour = this.fireSidestep(ctx);
-      if (this.homeDetour) {
-        if (distXZ(this.pos, this.homeDetour) <= 0.3 || this.moveTo(ctx, this.homeDetour, 0.25) !== 'moving') {
-          this.homeDetour = null;
-          this.fireWaitSince = -1;
-        }
-      } else if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+      this.walkHomeFireAware(ctx);
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
+    }
+    if (this.homeAfterReset) {
+      // (job 3.6) after a restore it walks home by the SAME fire-aware route as a stood-down guard, until it stands on
+      // its post; it still perceives, and an alert or its boss re-engaging lifts this at once
+      this.perceive(ctx);
+      if (this.aware !== 'unaware' || this.findEscortBoss(ctx) || distXZ(this.pos, this.post) <= 0.4) {
+        this.homeAfterReset = false;
+        this.homeDetour = null;
+        this.fireWaitSince = -1;
+      } else {
+        this.walkHomeFireAware(ctx);
+        this.integrate(ctx);
+        this.updateAnim(dt);
+        return;
+      }
     }
     this.flourish = Math.max(0, this.flourish - dt);
     this.lightHits = this.lightHits.filter((t) => ctx.time - t <= HEAVY.spamWindow + 1e-9);
@@ -768,6 +779,29 @@ export class HeavyActor implements EnemyActor {
    * Its boss DISENGAGED (an encounter reset): full HP and poise, unaware, walking back to its post; a stand-down is
    * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
    */
+  /**
+   * Back to its post without entering fire: held at a fire's edge (the integrate boundary sets `fireBlocked`) for more
+   * than 3 s, one fire-safe sidestep sample 1.5 m to either side, then home again (job 3.3; job 3.6 for the restore).
+   */
+  private walkHomeFireAware(ctx: SimContext): void {
+    if (this.fireBlocked) {
+      if (this.fireWaitSince < 0) this.fireWaitSince = ctx.time;
+    } else if (!this.homeDetour) this.fireWaitSince = -1;
+    if (!this.homeDetour && this.fireWaitSince >= 0 && ctx.time - this.fireWaitSince > 3) this.homeDetour = this.fireSidestep(ctx);
+    if (this.homeDetour) {
+      if (distXZ(this.pos, this.homeDetour) <= 0.3 || this.moveTo(ctx, this.homeDetour, 0.25) !== 'moving') {
+        this.homeDetour = null;
+        this.fireWaitSince = -1;
+      }
+    } else if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+  }
+  /**
+   * (job 3.6) A boss installs a hit filter on its guard: while set, `receiveHit` asks it first and `true` REFUSES the
+   * hit (not applied, one `deflect`, nothing else changes). `null` clears it; a full reset (`resetPost`) clears it too.
+   */
+  setHitFilter(fn: ((hit: HitInfo, ctx: SimContext) => boolean) | null): void {
+    this.hitFilter = fn;
+  }
   /** One sidestep sample each way, 1.5 m across its way home: supported, not burning (either side of it). */
   private fireSidestep(ctx: SimContext): Vec3 | null {
     const dx = this.post.x - this.pos.x;
@@ -791,6 +825,8 @@ export class HeavyActor implements EnemyActor {
     this.stoodDown = false;
     this.homeDetour = null;
     this.fireWaitSince = -1;
+    this.homeAfterReset = distXZ(this.pos, this.post) > 0.4; // (job 3.6) the fire-aware walk home
+    this.hitFilter = null; // (job 3.6) a full reset clears a boss's filter
     this.escortBoss = null;
     this.flourish = 0; // (job 3.2 B3)
     this.lastKnown = null;
