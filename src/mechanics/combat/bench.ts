@@ -807,6 +807,33 @@ export const berserkMashBot: BotMaker = (rng) => {
   };
 };
 
+/**
+ * BERSERK → MASH → PHASE AWAY → FIRE (the abilities reviewer's loop): X when ready and mash while it lasts; when it
+ * ends, a Phase step straight back (half a charge) and Ink Fire at the nearest; mash again in between. Never dodges.
+ */
+export const berserkPhaseFireBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let wasBerserk = false;
+  let fleeAt = -Infinity;
+  let lastFire = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const b = abReady(s, 'berserk');
+    const active = !!s.abilities?.find((v) => v.id === 'berserk')?.active;
+    if (wasBerserk && !active) fleeAt = s.t;
+    wasBerserk = active;
+    if (!active && s.t - fleeAt < 0.05 && (abReady(s, 'phase')?.charges ?? 0) >= 0.5) return s.aim(s.chest(near), ['back'], ['ability3']);
+    if (!active && s.t - fleeAt < 1.2 && abReady(s, 'fire') && s.t - lastFire > 0.55) {
+      lastFire = s.t;
+      return s.aim(s.chest(near), [], ['ability2']);
+    }
+    const i = spam(s);
+    if (b && s.dist(near) < 5) press(i, 'ability1');
+    return i;
+  };
+};
+
 /** FIRE KITER: backs off, Ink Fire on every charge and shurikens on cooldown; never the sword. */
 export const fireKiterBot: BotMaker = (rng) => {
   const kite = kiteBot(rng);

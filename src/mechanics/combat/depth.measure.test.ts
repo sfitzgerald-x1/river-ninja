@@ -8,7 +8,7 @@ import { createArcher } from '../archer';
 import { ABILITY, COMBAT, HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { HEADER, approachOpener, backKiterBot, berserkMashBot, circleMashBot, decentBot, diveLoopBot, fight, fireKiterBot, fixedLookBot, fromAbove, heavyMashBot, hintFor, kiteBot, mixedMashBot, panicBot, phaseAssassinBot, row, runCohort, skilledBot, slideLinkLoopBot, slideLoopBot, spamBot, sprintLoopBot, sprintMashBot, throwThenSword, withAbilities, withAbilityMash, withHeavyPlay, withKnockdown, withOpener, withPierce, withStrokes, type BotMaker, type FightOpts } from './bench';
+import { HEADER, LAYOUTS as LAYOUTS_, berserkPhaseFireBot, approachOpener, backKiterBot, berserkMashBot, circleMashBot, decentBot, diveLoopBot, fight, fireKiterBot, fixedLookBot, fromAbove, heavyMashBot, hintFor, kiteBot, mixedMashBot, panicBot, phaseAssassinBot, row, runCohort, skilledBot, slideLinkLoopBot, slideLoopBot, spamBot, sprintLoopBot, sprintMashBot, throwThenSword, withAbilities, withAbilityMash, withHeavyPlay, withKnockdown, withOpener, withPierce, withStrokes, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 import type { EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -187,6 +187,17 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     console.log(lines.join('\n'));
     expect(true).toBe(true);
   }, 3_600_000);
+  it('A2LOOP: the reviewer\'s Berserk → mash → Phase away → Fire loop, 3 four-blade + 3 six-blade fights (all three abilities)', () => {
+    if (env.ONLY && !'A2LOOP'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS);
+    const lines = ['── A2LOOP · berserkPhaseFireBot · layouts 1–3 (seeds 101–103)'];
+    for (const size of [4, 6]) {
+      const rs = [0, 1, 2].map((k) => fight({ ...base, bot: berserkPhaseFireBot, size, radius: LAYOUTS_[k][0], offset: LAYOUTS_[k][1], seed: 101 + k, abilities: ['berserk', 'fire', 'phase'] }));
+      lines.push(`${size}-squad: ${rs.map((r) => (r.won ? `WON ${r.clear.toFixed(2)} s, ${r.pipsLost} pips` : `lost (${r.pipsLost} pips${r.died ? ', died' : ''})`)).join(' · ')}`);
+    }
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 600_000);
   it('STROKES (V1): heavy-mash / mixed-mash, SKILLED with strokes; two heavy samurai (pierce shim); the heavy\'s risk', () => {
     if (env.ONLY && !'STROKES'.startsWith(env.ONLY)) return;
     Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });

@@ -77,7 +77,7 @@ export class Shuriken implements Cuttable {
     readonly spec: ShurikenSpec,
     /** V3 Ink Fire: a BURSTING projectile — on its first body, solid or the ground, or at the end of its life, it calls
      *  this instead of hitting / sticking (the burst does the damage); then it is gone. */
-    private readonly burst?: (ctx: SimContext, at: Vec3) => void,
+    private readonly burst?: (ctx: SimContext, at: Vec3, contact?: Actor) => 'ok' | 'evaded' | 'refused' | void,
   ) {
     this.id = id;
     this.pos = { ...spec.pos };
@@ -156,13 +156,21 @@ export class Shuriken implements Cuttable {
       const { target, t } = contact;
       const at = { x: this.pos.x + d.x * t, y: this.pos.y + d.y * t, z: this.pos.z + d.z * t };
       if (this.burst) {
-        const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
-        ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true });
+        // the contacted body takes its hit first: dodged → fly on through it; refused → cut (the burst code emits the
+        // deflect), no burst; else the burst hits the others
+        const r = this.burst(ctx, at, target);
+        if (r === 'evaded') {
+          this.passed.add(target.id);
+          continue;
+        }
         this.pos.x = at.x;
         this.pos.y = at.y;
         this.pos.z = at.z;
         this.live = false;
-        this.burst(ctx, at);
+        if (r !== 'refused') {
+          const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+          ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true });
+        }
         return;
       }
       const sneak = this.spec.faction === 'player' && target.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
@@ -174,6 +182,7 @@ export class Shuriken implements Cuttable {
         pos: at,
         lift: 0.2,
         ...(this.spec.poiseDamage !== undefined ? { poiseDamage: this.spec.poiseDamage } : {}),
+        ...((this.spec as { heavy?: boolean }).heavy ? { heavy: true } : {}),
       });
       // knocked back along the flight direction (horizontal), not away from where it was thrown
       const hl = Math.hypot(this.vel.x, this.vel.z);

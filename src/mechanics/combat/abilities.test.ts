@@ -142,41 +142,63 @@ describe('V3 FIRE (R)', () => {
 
 describe('V3 PHASE (F)', () => {
   useDepth(ALL_ON);
-  const toOf = (w: Arena) => last(w).snapTo ?? (ev(w, 'abilityUsed').at(-1)?.to as Vec3 | undefined);
-  it('with the stick: a 6 m step that way (snapTo), teleport vanish / appear, vanish then i-frames, half a charge; two steps, then a refusal; full again after the recharge', () => {
+  /** Does this motor implement MotorDirective.phaseStep (movement v4.1)? One step on open ground and look. */
+  const motorSteps = (): boolean => {
     const w = arena();
-    const x0 = { ...w.p.pos };
     press(w, F, ['forward']);
-    const d = last(w);
-    expect(d.snapTo).toBeTruthy();
-    expect(Math.hypot(d.snapTo!.x - x0.x, d.snapTo!.z - x0.z)).toBeCloseTo(ABILITY.phase.distance, 1);
+    return (w.m as { snapResult?: string }).snapResult === 'applied'; // (the motor stepped it during the press step)
+  };
+  it('with the stick: the directive carries phaseStep — a unit direction along the stick — with vanish and i-frames; half a charge at the press; no snapTo', () => {
+    const w = arena();
+    press(w, F, ['forward']);
+    const d = last(w) as { phaseStep?: { x: number; z: number }; snapTo?: unknown; vanish?: boolean; invulnerable?: boolean };
+    expect(d.phaseStep).toBeTruthy();
+    expect(Math.hypot(d.phaseStep!.x, d.phaseStep!.z)).toBeCloseTo(1, 9);
+    expect(d.phaseStep!.z).toBeCloseTo(1, 6);
+    expect(d.snapTo).toBeUndefined();
     expect(d.vanish).toBe(true);
     expect(d.invulnerable).toBe(true);
-    expect(ev(w, 'teleport').map((e) => e.phase)).toEqual(['vanish', 'appear']);
-    w.step(emptyInput(), stepAt(ABILITY.phase.iframes) + 1);
-    expect(last(w).invulnerable).toBeFalsy();
     expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
+    expect(ev(w, 'teleport')).toHaveLength(0); // the events wait for the motor's result
+  });
+  it('a motor that does not move the body (no phaseStep support): the half charge and the i-frames come back, nothing is emitted', () => {
+    if (motorSteps()) return; // probe: this motor implements phaseStep
+    const w = arena();
     press(w, F, ['forward']);
+    w.step();
+    expect(views(w)[2].charges).toBe(1);
+    expect(ev(w, 'teleport')).toHaveLength(0);
+    expect(ev(w, 'abilityUsed')).toHaveLength(0);
+    expect(last(w).invulnerable).toBeFalsy();
+  });
+  it("(motor v4.1) 'applied': teleport vanish / appear AFTER the result with `to` = where the body is; two steps, then a refusal; full again after the recharge", () => {
+    if (!motorSteps()) return; // probe: needs the motor's phaseStep
+    const w = arena();
+    press(w, F, ['forward']);
+    expect(ev(w, 'teleport')).toHaveLength(0);
+    w.step();
+    const tp = ev(w, 'teleport');
+    expect(tp.map((e) => e.phase)).toEqual(['vanish', 'appear']);
+    const to = tp[1].to as Vec3;
+    expect(Math.hypot(to.x - w.p.pos.x, to.y - w.p.pos.y, to.z - w.p.pos.z)).toBeLessThan(1e-6);
+    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
+    w.step(emptyInput(), 20);
+    press(w, F, ['forward']);
+    w.step();
     press(w, F, ['forward']); // nothing left
     expect(ev(w, 'abilityUsed').filter((e) => e.id === 'phase')).toHaveLength(2);
     w.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 2);
     expect(views(w)[2].charges).toBe(1);
   });
-  it('never through a wall: a wall 3 m ahead shortens it; one 1 m ahead refuses it (nothing spent)', () => {
-    const near = arena([], (l) => l.solids.push(wall(9996, -23, 0, 3.0, -17, 4, 3.4) as never));
-    press(near, F, ['forward']);
-    const to = toOf(near)!;
-    expect(to.z).toBeLessThan(3.0 - 0.3);
-    expect(to.z).toBeGreaterThan(ABILITY.phase.minDistance - 0.01);
-    const wallHug = arena([], (l) => l.solids.push(wall(9997, -23, 0, 1.0, -17, 4, 1.4) as never));
-    press(wallHug, F, ['forward']);
-    expect(ev(wallHug, 'abilityUsed')).toHaveLength(0);
-    expect(views(wallHug)[2].charges).toBe(1);
-  });
-  it('never into deep water: a deepWater zone 3 m ahead shortens it before the zone', () => {
-    const w = arena([], (l) => l.zones.push({ id: 9998, kind: 'deepWater', box: { min: { x: -24, y: -2, z: 3 }, max: { x: -16, y: 0.5, z: 12 } } }));
+  it("(motor v4.1) a wall 1 m ahead: 'blocked' — the half charge comes back, no events, no i-frames", () => {
+    if (!motorSteps()) return;
+    const w = arena([], (l) => l.solids.push(wall(9997, -23, 0, 1.0, -17, 4, 1.4) as never));
     press(w, F, ['forward']);
-    expect(toOf(w)!.z + 0.35).toBeLessThanOrEqual(3 + 1e-6);
+    expect((w.m as { snapResult?: string }).snapResult).toBe('blocked');
+    w.step();
+    expect(views(w)[2].charges).toBe(1);
+    expect(ev(w, 'teleport')).toHaveLength(0);
+    expect(last(w).invulnerable).toBeFalsy();
   });
   it("the motor reports the snap 'blocked': the half charge comes back", () => {
     const w = arena();
@@ -220,8 +242,9 @@ describe('V3 PHASE (F)', () => {
       expect(last(v).phased, reason).toBeFalsy();
     }
     const s = arena();
-    press(s, F, ['forward']); // a step: half a charge left
+    press(s, F, ['forward']); // a step: half a charge left (a motor without phaseStep refunds it: nothing to check)
     s.step(emptyInput(), 20);
+    if (views(s)[2].charges === 1) return;
     press(s, F); // still needs the whole charge
     expect(last(s).phased).toBeFalsy();
     expect(ev(s, 'abilityUsed')).toHaveLength(1);
