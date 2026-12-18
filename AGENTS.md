@@ -57,6 +57,7 @@ npm run check                 # tsc --noEmit && vitest run && vite build — mus
 npx vite --host 127.0.0.1 --port <your port> &     # your assigned port
 SHOT_BASE=http://127.0.0.1:<port>/ node scripts/shot.mjs pages/<name>.html shots/<name>.png --wait 1500 [--keys "KeyD:800,Space:150"]
 ```
+(Note: the captain keeps a persistent dev server for the user on 5173 — never kill port 5173.)
 Look at the screenshot (view_image) and confirm it shows what you claim. `shot.mjs` exits non-zero on
 page errors. Kill your dev server when done. Ports: captain 5173, movement 5174, combat 5175,
 enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181.
