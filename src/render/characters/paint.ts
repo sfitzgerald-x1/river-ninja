@@ -214,7 +214,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #endif
         n=mat3(modelMatrix)*norm;
         #ifdef HULL
-          float glow=(swatch.y==5. || swatch.y==6.)?charge:0.;
+          float glow=(swatch.y==5. || swatch.y==6. || swatch.y==41.)?charge:0.;
           float pressure=1.36-.65*n.y-.45*dot(n,vec3(-.67,.56,.49));
           float tip=smoothstep(0.,.18,min(fract(uv.y),1.-fract(uv.y)));
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
@@ -265,7 +265,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         }
         #ifdef HULL
           vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
-          float glow=(abs(dye.y-5.5)<.6)?charge:0.;
+          float glow=(abs(dye.y-5.5)<.6 || dye.y==41.)?charge:0.;
           if(dye.z<=0. || (glow<.15 && broken.r+.17*broken.a>.421-.066*n.y)) discard;
           finishInk(mix(mix(vec3(.035,.023,.026),vec3(.42,.78,.92),spectral),vec3(1.,.55,.08),glow));
         #else
@@ -376,6 +376,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             }
           }
           if(k>=27. && k<=29.) col=mix(vec3(.225,.65,.896),vec3(.87,.981,1.),grazing*(1.-smoothstep(.18,.56,st.y+.32*fibre)));
+          if(k==40.) col=vec3(.04,.032,.038)+vec3(.119,.115,.123)*(.28+.45*v+fibre*.44+stain*.5);
+          if(k==41.) col=mix(vec3(.77,.431,.091),vec3(1.,.794,.3),.39+.44*v+.29*fibre+stain*.51);
+          if(k==41.||k==2.) col=mix(col,vec3(1.14,.91,.49)+vec3(.28,.24,.32)*fibre,charge);
+          if(k==42.) col=mix(vec3(.817,.701,.549),paper,.24+.64*v+.34*fibre);
           col=mix(col,vec3(.58,.872,1.),.45*veil);
           finishInk(col);
         #endif

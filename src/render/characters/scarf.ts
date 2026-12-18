@@ -19,10 +19,16 @@ export class Scarf {
   private fw = new T.Vector3();
   private right = new T.Vector3();
   private fresh = true;
+  turnLag = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
-  constructor(u: Washes, red: boolean, boss: boolean) {
+  constructor(
+    u: Washes,
+    red: boolean,
+    boss: boolean,
+    private cape = false,
+  ) {
     const g = new T.BufferGeometry();
     const indices: number[] = [],
       uv: number[] = [];
@@ -42,7 +48,7 @@ export class Scarf {
       fog: true,
       side: T.DoubleSide,
       forceSinglePass: true,
-      defines: { SILK: 1 },
+      defines: cape ? { SILK: 1, MANTLE: 1 } : { SILK: 1 },
       vertexShader: `
         #include <fog_pars_vertex>
         varying vec2 st;
@@ -54,7 +60,15 @@ export class Scarf {
           vec3 tangent=mat3(modelViewMatrix)*along;
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
           float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
-          mvPosition.xyz+=normal*uv.y*width*taper;
+          #ifdef MANTLE
+            float spread=smoothstep(0.,.32,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
+            // Use a consistent vertical through camera-aligned folds. Flipping
+            // the normal by its sign alone swaps the two hems in a turn.
+            normal=normalize(mix(vec3(0.,1.,0.),normal*sign(normal.y),.38*smoothstep(.02,.65,abs(normal.y))));
+            mvPosition.xyz+=normal*(uv.y*(.14+.39*spread)-.23*spread)*presence;
+          #else
+            mvPosition.xyz+=normal*uv.y*width*taper;
+          #endif
           gl_Position=projectionMatrix*mvPosition;
           st=uv;
           #include <fog_vertex>
@@ -71,6 +85,19 @@ export class Scarf {
           float v=st.y+.124*sin(st.x*13.+st.y*2.);
           float grain=texture2D(brush,vec2(.41*v,st.x*2.4)).r + .23*texture2D(brush,vec2(st.x*4.,v)).r;
           float wet=texture2D(brush,vec2(.11*v+.055*sin(st.x*10.),st.x*.67)).b;
+          #ifdef MANTLE
+            // A broad gilt stripe passes through the folds; split dry tips
+            // at different lengths, peeling back toward the clasp on blink.
+            float w=st.y+.079*sin(st.x*12.+st.y*2.);
+            float trim=abs(w+.284)+.043*(grain-.37);
+            float end=.834+.095*sin(w*8.)+.096*sin(w*15.)+.041*sin(w*40.)+.14*(wet-.47);
+            if(st.x>.62 && grain+.36*wet+.56*st.x>1.16) discard;
+            if(st.x>end*presence+.05*(.5-grain)||abs(w)+grain*.12>1.02) discard;
+            float shade=.52+.34*sin(9.*w+3.*st.x)+.58*(wet-.61)+.48*(grain-.4);
+            vec3 silk=vec3(.029,.019,.026)+vec3(.126,.123,.135)*shade;
+            if(trim<.145 || abs(trim-.174)<.009) silk=mix(vec3(.81,.447,.07),vec3(1.,.828,.269),shade+.15)+charge*vec3(.24,.21,.25);
+            finishInk(silk);
+          #else
           float edge=abs(st.y)+.31*grain+.123*sin(15.*st.x+3.*v)-.06+.22*st.x*wet;
           float torn=smoothstep(.65,1.,st.x);
           if(edge>1.02 || (torn>.03 && grain+torn*.78+.26*edge>1.135)) discard;
@@ -84,6 +111,7 @@ export class Scarf {
           vec3 silk=mix(ink,vermilion,red);
           silk=mix(silk,vec3(.17,.36,.51)+vec3(.54,.71,.82)*fold,spectral);
           finishInk(silk+.082*step(.87,st.y)+.088*(tooth-.5));
+          #endif
         }`,
     });
     this.mesh = new T.Mesh(g, mat);
@@ -128,11 +156,11 @@ export class Scarf {
     const breeze = v.kind === 'player' && v.grounded && surface === null ? (1 - wind) * (1 - 0.58 * settle) : 0;
     // Keep the whole camera-facing strip, not just its centreline, on the
     // playable side of the contact plane. The spline uses convex weights.
-    const clearPlayer = v.kind === 'shogun' && v.grounded;
+    const clearPlayer = v.kind === 'shogun' && v.grounded && !this.cape;
     const halfWidth = this.mesh.material.uniforms.width.value;
     const n = v.wallNormal;
     const plane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
-    this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+    this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw + this.turnLag);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
@@ -142,8 +170,8 @@ export class Scarf {
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
-        const side = breeze * f * (1.72 + 0.23 * Math.sin(f * 7));
-        const trail = len * f * (1 - 0.34 * breeze);
+        const side = this.cape ? -1.83 * f : breeze * f * (1.72 + 0.23 * Math.sin(f * 7));
+        const trail = len * f * (this.cape ? 0.54 : 1 - 0.34 * breeze);
         pts[i].set(
           neck.x - fw.x * trail + right.x * side,
           surface !== null
@@ -206,6 +234,16 @@ export class Scarf {
                 v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
+        if (this.cape) {
+          const snap = v.anim === 'rush' ? 1 : wind * 0.67;
+          const side = f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
+          const length = len * f * (0.58 + snap * 0.41);
+          this.goal.set(
+            pts[0].x + (dx * length) / d + right.x * side,
+            pts[0].y + (0.13 + f * 0.13) * Math.sin(wave) * Math.min(1, f * 4) + f * (0.24 + 0.23 * snap),
+            pts[0].z + (dz * length) / d + right.z * side,
+          );
+        }
         if (stream) {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.

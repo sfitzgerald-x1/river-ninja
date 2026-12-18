@@ -9,12 +9,6 @@ const rush: Beat[] = [
   ['rush', 0.53],
   ['recover', 0.47],
 ];
-const fire: Beat[] = [
-  ['levitate', 1.25, 'fire'],
-  ['cast', 0.42],
-  ['fall', 0.44],
-  ['recover', 0.58],
-];
 const blink: Beat[] = [
   ['shadowStep', 0.45],
   ['portal', 0.62, 'leap'],
@@ -25,13 +19,6 @@ const cut: Beat[] = [
   ['windup', 0.55, 'slash'],
   ['attack', 0.45],
   ['recover', 0.64],
-];
-const flurry: Beat[] = [
-  ['windup', 0.57, 'slash'],
-  ['attack', 0.39],
-  ['attack', 0.39, undefined, 1],
-  ['attack', 0.51, undefined, 2],
-  ['recover', 0.65],
 ];
 const roles = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun', 'bandit', 'player'] as const;
 const sequences: Beat[][] = [
@@ -67,7 +54,23 @@ const sequences: Beat[][] = [
     ['stagger', 1.5],
   ],
   [...blink, ['windup', 0.6, 'rush'], ['thrust', 0.35], ['recover', 1.1]],
-  [...rush, ...fire, ...blink, ...flurry],
+  [
+    ['walk', 0.66],
+    ...rush,
+    ['levitate', 1, 'fire'],
+    ['cast', 0.42],
+    ['levitate', 0.3],
+    ['recover', 1],
+    ['shadowStep', 0.3],
+    ['shadowStep', 0.45, 'leap'],
+    ['attack', 0.12],
+    ['recover', 0.58],
+    ['windup', 0.5, 'slash'],
+    ['attack', 0.35, 'slash'],
+    ['attack', 0.6, 'slash', 1],
+    ['attack', 0.13, undefined, 2],
+    ['recover', 0.9],
+  ],
   [...cut, ['hurt', 0.38], ['knockdown', 1], ['getUp', 0.85], ['run', 1.35]],
 ];
 
@@ -173,7 +176,11 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
       }
     }
     if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);
-    if (a === 'portal') v.presence = smoothstep(0.02, 0.68, p);
+    if (a === 'portal' || (a === 'shadowStep' && hint === 'leap')) v.presence = smoothstep(0.02, 0.68, p);
+    if (role === 'shogun' && a === 'levitate' && !hint) {
+      v.charge = 0;
+      v.pos.y = height * (1 - p * p);
+    }
     v.exposed = role === 'hollowRonin' && (a === 'attack' || a === 'recover');
     break;
   }

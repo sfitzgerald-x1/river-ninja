@@ -32,7 +32,7 @@ export const joints = [
   'offhand',
 ] as const;
 export type Joint = (typeof joints)[number];
-const [ink, red, gold, black, ivory, silver, bladeGold, ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const [ink, red, gold, black, ivory, silver, , ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 type Point = [number, number, number];
 export type Ring = [number, number, number, number, number?];
 
@@ -49,7 +49,7 @@ export class Brush {
   private idx: number[] = [];
 
   private seams: [number, number][] = [];
-  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0]) {
+  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
     const axis = new T.Vector3(...guide);
     for (let i = 0; i < path.length; i++) {
@@ -65,10 +65,12 @@ export class Brush {
       this.seams.push([first, first + steps]);
       for (let j = 0; j <= steps; j++) {
         const u = j / steps;
+        const x = cos(u * tau),
+          z = sin(u * tau);
         const p = centers[i]
           .clone()
-          .addScaledVector(a, r * cos(u * tau))
-          .addScaledVector(b, depth * sin(u * tau));
+          .addScaledVector(a, r * (squared ? Math.sign(x) * Math.pow(Math.abs(x), 0.39) : x))
+          .addScaledVector(b, depth * (squared ? Math.sign(z) * Math.pow(Math.abs(z), 0.39) : z));
         this.pos.push(p.x, p.y, p.z);
         this.uv.push(u, i / (path.length - 1));
         this.swatch.push(joints.indexOf(this.joint), color, line);
@@ -210,17 +212,44 @@ function hood(b: Brush, c: number) {
 
 function lamella(b: Brush, x: number, y: number, z: number, w: number, h: number, d: number) {
   b.plate(ink, x, y, z, w, h, d, 0.83);
-  b.plate(gold, x, y, z, w * 1.01, h * 0.19, d * 1.01, 0.98, 0);
-  for (let i = 0; i < 10; i++) {
-    const a = ((i + 0.5) * tau) / 10;
-    b.oval(gold, x + 0.94 * w * cos(a), y + h * 0.46, z + 0.94 * d * sin(a), 0.013, 0.016, 0.013, 0, 5);
+  b.plate(41, x, y, z, w * 1.045, h * 0.215, d * 1.045, 0.98, 0);
+}
+// Laminar lacquer: a black face with overlapping gilt lips. The
+// superellipse keeps the forged corners square from an oblique camera.
+function panel(b: Brush, x: number, y: number, w: number, h: number, d: number, rake = 0) {
+  const z = 0;
+  const rim = (t: number, k: number): Ring => [x + t * rake, y + h * t, z, w * k, d * k];
+  b.loft(
+    40,
+    [rim(0, 0.01), rim(0.01, 1), rim(0.55, 0.937), rim(1, 0.834), rim(1.01, 0.01)],
+    16,
+    0.011,
+    [1, 0, 0],
+    true,
+  );
+  for (const t of [0, 0.9]) {
+    const k = t ? 0.87 : 1.016;
+    b.loft(41, [rim(t, k), rim(t + (t ? 0.102 : 0.174), k - 0.022)], 16, 0, [1, 0, 0], true);
   }
+  for (const s of [-1, 1])
+    b.loft(
+      41,
+      [
+        [x + s * w * 0.878, y + 0.027 * h, d * 0.92, 0.029, 0.016],
+        [x + rake * 0.55 + s * w * 0.816, y + 0.55 * h, d * 0.873, 0.026, 0.016],
+        [x + rake + s * w * 0.727, y + h, d * 0.777, 0.021, 0.015],
+      ],
+      6,
+      0,
+    );
 }
 function kabuto(b: Brush) {
   b.joint = 'hood';
   mask(b, true, false);
   b.oval(black, 0, 0.394, 0, 0.559, 0.49, 0.48);
-  for (let i = 0; i < 3; i++) lamella(b, 0, 0.364 + i * 0.125, -0.085, 0.665 - i * 0.058, 0.153, 0.56 - i * 0.043);
+  for (const s of [-1, 1]) panel(b, s * 0.642, -0.053, 0.253, 0.449, 0.433, -s * 0.204);
+  // A black bridge divides the tapered eye cut into two slits.
+  b.oval(black, 0, 0.252, 0.565, 0.091, 0.114, 0.04, 0);
   b.oval(ink, 0, 0.633, 0, 0.515, 0.292, 0.458, 0.012, 20);
   for (let j = 0; j < 16; j++) {
     const a = (j * tau) / 16,
@@ -229,9 +258,9 @@ function kabuto(b: Brush) {
       const t = i * 0.25;
       rib.push([cos(a) * 0.52 * cos(t), 0.635 + 0.295 * sin(t), sin(a) * 0.463 * cos(t), 0.015]);
     }
-    b.loft(j % 2 === 0 ? gold : black, rib, 5, 0, [-sin(a), 0, cos(a)]);
+    b.loft(j % 4 === 0 ? 41 : black, rib, 5, 0, [-sin(a), 0, cos(a)]);
   }
-  b.oval(gold, 0, 0.435, 0.38, 0.53, 0.093, 0.315);
+  b.oval(41, 0, 0.435, 0.38, 0.53, 0.053, 0.315);
   for (const s of [-1, 1]) {
     const curve = new T.CatmullRomCurve3(
       [
@@ -246,43 +275,31 @@ function kabuto(b: Brush) {
       ].map(([x, y, z]) => new T.Vector3(x, y, z)),
     );
     const horn: Ring[] = curve.getPoints(32).map(({ x, y, z }, i) => {
-      const width = 0.001 + 0.075 * (1 - i / 32) + 0.112 * sin(Math.PI * (i / 32) ** 1.5);
-      return [x * 0.83, y * 0.87 + 0.076, z, width * 0.42, width * 0.75];
+      const width = 0.001 + 0.074 * (1 - i / 32) + 0.139 * sin(Math.PI * (i / 32) ** 1.5);
+      return [x * 1.074, y * 1.268 - 0.156, z, width * 0.48, width];
     });
-    b.loft(gold, horn, 12, 0.011, [0, 0, 1]);
+    b.loft(41, horn, 12, 0.008, [0, 0, 1]);
   }
-  b.oval(ink, 0, 0.558, 0.683, 0.155, 0.155, 0.061);
-  b.oval(gold, 0, 0.558, 0.741, 0.102, 0.102, 0.021, 0);
+  b.plate(41, 0, 0.503, 0.615, 0.064, 0.592, 0.055, 1, 0);
+  b.oval(41, 0, 1.047, 0.542, 0.261, 0.252, 0.084, 0.004, 28);
 }
 
 function armor(b: Brush) {
   b.joint = 'hips';
-  for (let i = 0; i < 4; i++) lamella(b, 0, -0.456 + i * 0.15, 0, 0.893 - i * 0.059, 0.2, 0.63 - i * 0.044);
+  for (let i = 0; i < 3; i++) {
+    const y = -1.147 + i * 0.394;
+    panel(b, 0, y, 0.643 - i * 0.065, 0.462, 0.875 - i * 0.091);
+    for (const s of [-1, 1])
+      panel(b, s * (1.027 - 0.144 * i), y - 0.055, 0.457 - 0.038 * i, 0.474, 0.694 - 0.071 * i, -s * 0.16);
+  }
   b.joint = 'chest';
   b.oval(ink, 0, 0.34, 0, 0.609, 0.64, 0.41);
-  for (let i = 0; i < 3; i++) lamella(b, 0, -0.22 + i * 0.142, 0.004, 0.591, 0.163, 0.425);
-  for (let i = 0; i < 4; i++) b.plate(ink, 0, 0.078 + i * 0.149, 0, 0.567 + i * 0.022, 0.174, 0.412 + i * 0.016, 1.025);
-  // Gilt three-leaf mon repeats at the nape, readable from either side.
-  for (const z of [-0.457, 0.457]) {
-    b.oval(gold, 0, 0.419, z, 0.168, 0.168, 0.029);
-    b.oval(black, 0, 0.419, z * 1.05, 0.143, 0.143, 0.023, 0);
-    for (let j = 0; j < 3; j++)
-      b.oval(gold, 0.074 * cos((j * tau) / 3), 0.419 + 0.074 * sin((j * tau) / 3), z * 1.093, 0.051, 0.051, 0.014, 0);
-  }
+  panel(b, 0, -0.315, 0.675, 0.456, 0.585);
+  panel(b, 0, 0.113, 0.682, 0.782, 0.578);
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 3; i++)
-      lamella(b, s * (0.56 - 0.037 * i), 0.518 + 0.137 * i, 0, 0.278 - i * 0.015, 0.166, 0.414 - i * 0.031);
-    b.oval(gold, 0.358 * s, 0.624, 0.409, 0.11, 0.11, 0.061);
-    b.loft(
-      ink,
-      [
-        [s * 0.4, 0.65, 0.445, 0.03],
-        [s * 0.414, 0.464, 0.482, 0.035],
-        [s * 0.418, 0.416, 0.49, 0.061],
-        [s * 0.42, 0.244, 0.483, 0.09],
-      ],
-      7,
-    );
+    panel(b, s * 0.914, 0.282, 0.392, 0.372, 0.54, -s * 0.123);
+    panel(b, s * 0.808, 0.582, 0.364, 0.318, 0.494, -s * 0.149);
+    b.oval(41, 0, 0.72, s * 0.59, 0.221, 0.158, 0.07, 0.004, 24);
   }
   kabuto(b);
 }
@@ -307,11 +324,22 @@ function sword(b: Brush, boss: boolean, spirit = false) {
     const u = i / 9,
       w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
+      y = boss ? 0 : k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
-  b.loft(boss ? bladeGold : silver, flat, 6, 0.008, [0, 1, 0]);
+  if (boss) {
+    for (const r of flat) r[3] *= 1.68;
+    for (const s of [-1, 1])
+      b.loft(
+        black,
+        flat.map(([x, y, z, w], i): Ring => [x + s * 0.031, y + w * 0.05, z, w * (0.36 - 0.031 * i), 0.004]),
+        6,
+        0,
+        [0, 1, 0],
+      );
+  }
+  b.loft(boss ? 42 : silver, flat, 6, 0.008, [0, 1, 0]);
   b.loft(ivory, edge, 5, 0, [0, 1, 0]);
 }
 
@@ -624,14 +652,27 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     }
     if (boss) {
       b.joint = `boot${side}`;
-      b.oval(ink, 0, 0.061, 0.009, 0.09, 0.146, 0.072);
+      // Follow the pitched ankle bone along the ground, not down into it.
+      const shoe: Ring[] = [];
+      for (const [depth, width, height] of [
+        [-0.08, 0.064, 0.032],
+        [-0.05, 0.096, 0.063],
+        [0.105, 0.11, 0.058],
+        [0.202, 0.093, 0.046],
+        [0.245, 0.059, 0.025],
+      ]) {
+        const down = 0.101 - height;
+        shoe.push([0, depth * 0.86 + down * 0.51, down * 0.86 - depth * 0.51, width, height]);
+      }
+      b.loft(ink, shoe, 12, 0.001, [1, 0, 0], true);
+
       for (let i = 0; i < 3; i++)
-        b.oval(i === 1 ? gold : ink, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
+        b.oval(i === 1 ? gold : ink, 0, 0.03 + i * 0.066, -0.049 - i * 0.033, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
     }
     b.joint = `arm${side}`;
+    if (boss) b.oval(black, 0, 0.274, 0, 0.074, 0.093, 0.076, 0.004, 12);
     if (boss)
-      for (let i = 0; i < 3; i++)
-        b.plate(i === 0 ? gold : ink, 0, 0.039 + i * 0.065, 0, 0.082 - i * 0.007, 0.059, 0.083 - i * 0.007, 0.96);
+      for (let i = 0; i < 3; i++) lamella(b, 0, 0.012 + i * 0.073, 0, 0.093 - i * 0.007, 0.083, 0.099 - i * 0.007);
     else
       for (let i = 0; i < 3; i++)
         b.plate(shadow, 0, 0.117 + i * 0.045, 0, 0.063 - i * 0.006, 0.037, 0.064 - i * 0.005, 0.97, 0.002);
