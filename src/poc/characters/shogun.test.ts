@@ -116,13 +116,31 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   r.dispose();
 });
 
+// Compare the final displayed wrists in actor space, excluding rush travel.
+function checkWrists(rig: Rig) {
+  const previous = { handL: new Vector3(), handR: new Vector3() };
+  const point = new Vector3();
+  return (tick: number, firstRecovery: boolean) => {
+    for (const hand of ['handL', 'handR'] as const) {
+      point.setFromMatrixPosition(rig.parts[hand].matrixWorld);
+      if (tick >= 0) {
+        const limit = firstRecovery ? 0.001 : 0.05;
+        expect(point.distanceTo(previous[hand]), `${hand} tick ${tick}`).toBeLessThan(limit);
+      }
+      previous[hand].copy(point);
+    }
+  };
+}
+
 it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (interval) => {
   const w = setup(at(0, 0, -20));
   const rig = new Rig(library, 'shogun', 'shogun');
   const tip = new Vector3(),
     prev = new Vector3();
-  let strikes = 0;
-  for (let tick = -60; tick < 58; tick++) {
+  const wrists = checkWrists(rig);
+  let strikes = 0,
+    recovered = false;
+  for (let tick = -60; tick < 70; tick++) {
     if (tick === 0) {
       // Falling target: feet at 2.19 m on the swipe tick.
       Object.assign(w.player.pos, at(0, 5.72, 5));
@@ -135,6 +153,8 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
     rig.pose(v, interval * FIXED_DT);
     const blade = rig.parts.sword.matrixWorld;
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
+    if (interval === 1) wrists(tick, !recovered && v.anim === 'recover');
+    recovered ||= v.anim === 'recover';
     if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
     const swipe = w.events('swipe')[strikes];
     if (swipe) {
@@ -149,8 +169,10 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
       expect(tip.z).toBeGreaterThan(0.6);
     }
     prev.copy(tip);
+    if (tick > 0 && v.anim === 'idle') break;
   }
   expect(strikes).toBe(1);
+  expect(recovered).toBe(true);
   rig.dispose();
 });
 
@@ -159,6 +181,7 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
   const rig = new Rig(library, 'shogun', 'shogun');
   const tip = new Vector3(),
     prev = new Vector3();
+  const wrists = checkWrists(rig);
   const onLine = (p: Vector3) => {
     expect(Math.abs(p.x)).toBeLessThan(0.1);
     expect(p.z).toBeGreaterThan(1.3);
@@ -166,8 +189,9 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
     expect(p.y).toBeLessThan(1.3);
   };
   let launched = false,
+    recovered = false,
     hits = 0;
-  for (let tick = -60; tick < 90; tick++) {
+  for (let tick = -60; tick < 110; tick++) {
     if (tick === 0) {
       w.player.pos.z = 6 - distance;
       expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
@@ -177,6 +201,8 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
     rig.pose(v, FIXED_DT);
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
     if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    wrists(tick, !recovered && v.anim === 'recover');
+    recovered ||= v.anim === 'recover';
     if (v.anim === 'rush') {
       if (!launched) onLine(prev);
       launched = true;
@@ -189,8 +215,10 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
       hits = dealt.length;
     }
     prev.copy(tip);
+    if (tick > 0 && v.anim === 'idle') break;
   }
   expect(launched).toBe(true);
+  expect(recovered).toBe(true);
   expect(hits).toBe(1);
   rig.dispose();
 });
@@ -220,7 +248,8 @@ it.each(['chain', 'counter', 'antiAir', 'rush', 'step', 'fire'] as const)(
       // Shader expansion is vertical in world space. Probe the torso
       // cylinder and separate the entire sheet from the blade in actor Z.
       const chest = rig.parts.chest.matrixWorld.elements;
-      let front = -Infinity, radius = Infinity;
+      let front = -Infinity,
+        radius = Infinity;
       for (let i = 0; i < spline.count; i++) {
         point.fromBufferAttribute(spline, i).add(cape.mesh.position).sub(v.pos).applyAxisAngle(up, -rig.yaw);
         radius = Math.min(radius, Math.hypot(point.x - chest[12], point.z - chest[14]));

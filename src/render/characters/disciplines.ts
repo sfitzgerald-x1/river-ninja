@@ -395,11 +395,16 @@ export class Disciplines {
       let arc = 0,
         raise = 0,
         reach = 0;
-      let lift = 0;
+      let lift = 0,
+        wristHeight = 0;
       if (this.rising) {
         // Cut up from the low outside guard, meeting the airborne swipe
         // above the kabuto. Carry the point through the short attack tail.
-        lift = a === 'windup' ? smoothstep(0.43, 1, p) : 1;
+        // Lead the edge with the wrist through the full tell, rather than
+        // punching the arm upwards in the last few ticks of blade rotation.
+        const rise = a === 'windup' ? p : 1;
+        wristHeight = 1.07 + 0.631 * rise;
+        lift = smoothstep(0.43, 1, rise);
         const follow = a === 'attack' ? smoothstep(0, 0.12, v.animTime) : 0;
         arc = -1.08 + 1.27 * lift + 0.38 * follow;
         raise = Math.tan(-0.31 + 1.42 * lift + 0.22 * follow);
@@ -466,7 +471,7 @@ export class Disciplines {
         this.point
           .set(
             -0.21 + 0.083 * arc,
-            1.03 + 0.141 * reach + 0.15 * Math.min(raise, 1) + 0.38 * lift,
+            this.rising ? wristHeight : 1.03 + 0.141 * reach + 0.15 * raise,
             0.252 + 0.21 * reach - 0.14 * lift,
           )
           .multiplyScalar(k),

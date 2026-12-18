@@ -387,14 +387,17 @@ export class Guard {
           .add(this.ankle.setFromMatrixPosition(right.matrixWorld)),
       );
     }
-    // On a direct cut from the salute the blade hand is carried by carry().
-    // Let the other hand slide off the pommel instead of jumping to the hip.
-    if (this.switching && this.salute > 0) this.offGrip.copy(this.lastLeft);
-    if (!this.guarding && this.transfer < 1 && this.salute > 0) {
-      this.temp.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
-      contacts.reachJoint(left, this.temp);
+    // The off-hand slides off the pommel on draw and returns from its
+    // counterbalance on recovery. Share the sword hand's transfer clock.
+    if (this.switching) this.offGrip.copy(this.lastLeft);
+    if (
+      !this.guarding &&
+      this.transfer < 1 &&
+      (this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')
+    ) {
+      this.lastLeft.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
+      contacts.reachJoint(left, this.lastLeft);
     }
-    this.lastLeft.setFromMatrixPosition(left.matrixWorld);
     // While drawn, rememberSword owns the previous displayed grip. Don't
     // overwrite it with the incoming clip before carry has consumed it.
     if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
@@ -456,6 +459,16 @@ export class Guard {
   // Sample after reach fitting, not from the mixer or the planned landing.
   // Strip the armour's anisotropic scale before recording ankle orientation.
   remember(v: CharacterView, scene: T.Object3D, nodes: Record<string, T.Object3D>, yaw: number) {
+    if (v.boss === 'shogun') {
+      // fitReach compresses wrists near the cylinder rim. The outgoing
+      // position was already fitted: release that second compression as
+      // the elbow comes back into reach, then store the displayed wrist.
+      const left = nodes.hand_l.matrixWorld;
+      if (v.anim === 'recover' && this.transfer < 1) {
+        this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
+        left.setPosition(this.lastLeft);
+      } else this.lastLeft.setFromMatrixPosition(left);
+    }
     this.recorded = v.grounded && v.anim !== 'dead';
     if (!this.recorded) return;
     this.origin.copy(v.pos);
