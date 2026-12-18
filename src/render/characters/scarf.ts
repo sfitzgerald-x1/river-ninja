@@ -19,6 +19,8 @@ export class Scarf {
   private fw = new T.Vector3();
   private right = new T.Vector3();
   private fresh = true;
+  private spacing = 0;
+  private wallPlane = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -91,7 +93,9 @@ export class Scarf {
   // The boss can bow below head height on impact. Ramp the cloth up from
   // the collar, leaving room for the camera-facing strip before body contact.
   private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
-    const radius = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
+    const dx = p.x - v.pos.x,
+      dz = p.z - v.pos.z;
+    const radius = Math.sqrt(dx * dx + dz * dz);
     const reach = BODY_SIZE.shogun.radius - halfWidth;
     const head = v.pos.y + BODY_SIZE.player.height + halfWidth;
     const collar = Math.min(head - 0.12, this.points[0].y);
@@ -113,8 +117,8 @@ export class Scarf {
             : v.ninjaClass === 'phantom'
               ? 3.37
               : 2.53;
-    const rest = len / (count - 1),
-      speed = Math.hypot(v.vel.x, v.vel.z);
+    this.spacing = len / (count - 1);
+    const speed = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
     const settle = floor
       ? smoothstep(0.44, 1.52, v.animTime)
       : v.anim === 'chargeWindup'
@@ -131,13 +135,13 @@ export class Scarf {
     const clearPlayer = v.kind === 'shogun' && v.grounded;
     const halfWidth = this.mesh.material.uniforms.width.value;
     const n = v.wallNormal;
-    const plane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
+    this.wallPlane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
       dz = -(fw.z * 0.65 + v.vel.z * 0.083),
-      d = Math.hypot(dx, dz) || 1;
+      d = Math.sqrt(dx * dx + dz * dz) || 1;
     const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
     if (reset) {
       for (let i = 0; i < count; i++) {
@@ -221,36 +225,51 @@ export class Scarf {
         p.add(this.delta).lerp(this.goal, (56 + 92 * wind + 380 * stream) * h * h);
         if (surface === null) p.y -= h * h * (8 + f * 30 * (1 - wind));
       }
-      for (let pass = 0; pass < 5; pass++)
-        for (let i = 1; i < count; i++) {
-          const a = pts[i - 1],
-            b = pts[i];
-          this.delta.subVectors(b, a);
-          // Cloth goes slack rather than buckling into a sawtooth when compressed.
-          const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
-          if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
-          b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
-          // Project history too: a contact correction is not a launch impulse.
-          if (surface !== null) {
-            b.y = Math.max(b.y, surface + 0.04);
-            if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
-          } else if (floor) {
-            // Match the strip's taper so its narrow end can lie on the dirt.
-            const edge = halfWidth * (1 - 0.73 * smoothstep(0.6, 1, i / (count - 1)));
-            b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
-            if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
-          } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
-          if (n) {
-            b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
-            if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
-          }
-          if (clearPlayer) {
-            b.y += this.liftTail(b, v, halfWidth);
-            if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
-          }
-        }
+      this.relax(v, surface, floor, clearPlayer);
     }
     this.mesh.position.copy(neck);
+    this.writeSpline();
+  }
+  // Keep the hot constraint loop separate from wind and spline work so V8
+  // can inline the vector operations without boxing their numeric results.
+  private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, clearPlayer: boolean) {
+    const pts = this.points,
+      prev = this.old,
+      n = v.wallNormal;
+    const rest = this.spacing,
+      plane = this.wallPlane,
+      halfWidth = this.mesh.material.uniforms.width.value;
+    for (let pass = 0; pass < 5; pass++)
+      for (let i = 1; i < count; i++) {
+        const a = pts[i - 1],
+          b = pts[i];
+        this.delta.subVectors(b, a);
+        // Cloth goes slack rather than buckling into a sawtooth when compressed.
+        const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
+        if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
+        b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
+        // Project history too: a contact correction is not a launch impulse.
+        if (surface !== null) {
+          b.y = Math.max(b.y, surface + 0.04);
+          if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
+        } else if (floor) {
+          // Match the strip's taper so its narrow end can lie on the dirt.
+          const edge = halfWidth * (1 - 0.73 * smoothstep(0.6, 1, i / (count - 1)));
+          b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
+          if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
+        } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
+        if (n) {
+          b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
+          if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+        }
+        if (clearPlayer) {
+          b.y += this.liftTail(b, v, halfWidth);
+          if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
+        }
+      }
+  }
+  private writeSpline() {
+    const pts = this.points;
     const { position, along } = this.mesh.geometry.attributes;
     // Quadratic spline through the simulated chain; preserve both endpoints.
     for (let i = 0; i < ribbonCount; i++) {
