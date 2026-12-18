@@ -299,6 +299,7 @@ export const COMBAT = {
   throwAutoRange: 20, // m
   throwAutoConeDeg: 65, // half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
+  throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate
   throwLeadSpeedCap: 9, // m/s of the target's velocity that the throw leads (a sprinting target can out-run it)
   aimAssistAngle: 4 * D, // an enemy within this angle of the camera ray is aimed at directly (chest)
   // --- assassination (E, or attack, when the prompt shows) ---
