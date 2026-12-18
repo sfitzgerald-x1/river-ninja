@@ -870,7 +870,7 @@ describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealt
     }
   });
   // a natural tell, the player stepping to `to` during it; returns the planned lunge, hits on him and the lowest feet
-  const tellAndStep = (w: ReturnType<typeof setup>, n: NinjaActor, to: Vec3) => {
+  const tellAndStep = (w: ReturnType<typeof setup>, n: NinjaActor, to: Vec3, shared = false) => {
     n.notice(w.ctx(), w.player.pos, 'group');
     let moved = false;
     let planned = -1;
@@ -882,6 +882,7 @@ describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealt
       if (a === 'windup' && !moved) {
         moved = true;
         w.player.pos = { ...to };
+        if (shared) n.notice(w.ctx(), { ...to }, 'group'); // (a squad-mate's sighting: he left the blade's cone)
       }
       if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
       if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
@@ -920,6 +921,37 @@ describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealt
       if (d <= TACTICS.pushMaxDrop) expect(r.minY, `${d}`).toBeLessThan(3 - d + 0.1); // reached the lower floor
       else expect(r.minY, `${d}`).toBeGreaterThan(2.9); // stopped at the edge
     }
+  });
+  it('B-a (part 5): every strike / recovery frame is tested, not only the first airborne one — a legal first drop onto a narrow tread never carries on into a 3 m fall', () => {
+    const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(0.04, 0, -5, 0.17, 2.1, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    // (the tell is drawn with him still on the first deck's lip — a player on the other deck draws a pursuit instead)
+    const w = setup([spawn(900, at(0.2, 3, 0), PI / 2)], at(0.3, 3, 0.75), level);
+    w.run(0.05);
+    const r = tellAndStep(w, w.ninjas[0], { x: 2.3, y: 3.001, z: 0 }, true);
+    if (LOG) console.log(`[v4.3 tread] planned ${r.planned.toFixed(3)} m, lowest feet ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned > 0.5).toBe(true); // a real lunge toward the tread and the gap
+    expect(r.minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop - 1e-6);
+  });
+  it('B-a (part 5): support removed under a striking blade — it falls at once (the rejected step is resolved again; no stale grounded flag)', () => {
+    const w = setup([spawn(900, at(0, 3, 0), 0)], at(0, 3, 1.8), flatLevel());
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-5, 0, -5, 5, 3, 5), 'wood'), tag: 'lift' }]);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let removedAt = -1;
+    let y03 = NaN;
+    for (let i = 0; i < 240; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      if (removedAt < 0 && n.debug().action === 'strike') {
+        removedAt = i;
+        w.sim.physics.setDynamicSolids([]);
+      }
+      if (removedAt >= 0 && i === removedAt + 18) y03 = n.pos.y;
+    }
+    if (LOG) console.log(`[v4.3 hover] feet 0.3 s after the platform vanished: ${y03.toFixed(3)} m`);
+    expect(removedAt).toBeGreaterThanOrEqual(0);
+    expect(y03).toBeLessThan(2.5); // falling, not hovering until the recovery ends
   });
   it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));

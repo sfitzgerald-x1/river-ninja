@@ -2821,15 +2821,17 @@ export class NinjaActor implements EnemyActor {
     }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const was = this.grounded;
-    // the LUNGE's drop limit (v4.3 ruling): remember the pose; if the engine's own resolution takes the ground away
-    // during the strike (or its recovery drift) and the ground under the whole footprint is more than
-    // TACTICS.pushMaxDrop below the lunge's START support — or there is none, or a hazard lies in that column — the
-    // substep is ROLLED BACK and the travel ends here (the strike still resolves from where the body stands)
-    const lunging = !this.dead && was && (this.action === 'strike' || this.action === 'recover');
+    // the LUNGE's drop limit (v4.3 ruling, part 5): on EVERY strike / recovery frame — grounded before or not — a step
+    // the engine resolves to an UNSUPPORTED pose is tested against the lunge's ORIGINAL take-off support: if the ground
+    // under the whole resolved footprint is more than TACTICS.pushMaxDrop below it (or there is none, or a hazard the
+    // body was not in lies in that column), the HORIZONTAL component is rejected and the step RESOLVED AGAIN without it
+    // — gravity, the resulting Y and the ground contact come from that second resolution (never a stale grounded
+    // flag). A step that stays grounded (continuous stair descent) is never tested.
+    const lunging = !this.dead && (this.action === 'strike' || this.action === 'recover');
     const before = lunging ? { x: this.pos.x, y: this.pos.y, z: this.pos.z, vy: this.vel.y } : null;
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    let c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    if (before && !c.grounded) {
+    if (before && !c.grounded && (Math.abs(this.pos.x - before.x) > 1e-9 || Math.abs(this.pos.z - before.z) > 1e-9)) {
       const g = footprintGround(ctx.physics, this.pos);
       const col: Box3 = { min: { x: this.pos.x - R, y: g, z: this.pos.z - R }, max: { x: this.pos.x + R, y: this.pos.y + H, z: this.pos.z + R } };
       const hazard = Number.isFinite(g) && ctx.physics.zonesAt(col).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, bodyBox({ pos: before, radius: R, height: H })));
@@ -2839,8 +2841,9 @@ export class NinjaActor implements EnemyActor {
         this.pos.z = before.z;
         this.vel.x = 0;
         this.vel.z = 0;
-        this.vel.y = Math.min(0, before.vy);
-        this.grounded = true;
+        this.vel.y = before.vy;
+        c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        this.grounded = c.grounded;
         this.lungeLeft = 0;
         this.noteRefused(this.lungeDir.x, this.lungeDir.z, 0, 0);
       }
