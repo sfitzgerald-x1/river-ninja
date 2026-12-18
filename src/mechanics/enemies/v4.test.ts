@@ -8,7 +8,7 @@ import type { Vec3 } from '../../core/math';
 import { box3, distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { KNOCKDOWN, NINJA } from '../shared/tuning';
-import { NINJA_AI, NinjaActor, squadFor } from './index';
+import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
 
@@ -360,5 +360,76 @@ describe('E3 — PHASE: an untargetable, phased player (stub publishing the prof
     expect(hung).toBe(true);
     expect(kicked).toBe(false);
     expect(landed).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- E5 intervals
+describe('E5 — keyed interval reservations on the Squad (ranged attackers, no fake members)', () => {
+  const sp = TACTICS.slashSpacing;
+  const archer = (id: number) => ({ id, pos: at(0, 0, 0), alive: () => true });
+  it('two intervals from one archer both block a blade\'s slash (within slashSpacing of either); outside them it may', () => {
+    const sq = new Squad(80);
+    sq.join(archer(500));
+    sq.reserveInterval('a1', 500, 2.0, 2.2);
+    sq.reserveInterval('a2', 500, 3.0, 3.1);
+    expect(sq.canSlash(900, 2.1)).toBe(false);
+    expect(sq.canSlash(900, 2.0 - sp + 0.01)).toBe(false);
+    expect(sq.canSlash(900, 3.1 + sp - 0.01)).toBe(false);
+    expect(sq.canSlash(900, 2.6)).toBe(true);
+    expect(sq.canSlash(900, 3.5)).toBe(true);
+    // never its own owner
+    expect(sq.canSlash(500, 2.1)).toBe(true);
+  });
+  it('release, release-by-owner, expiry and the owner\'s death free them; the same key replaces', () => {
+    const sq = new Squad(81);
+    let alive = true;
+    sq.join({ id: 500, pos: at(0, 0, 0), alive: () => alive });
+    sq.reserveInterval('a', 500, 1, 1.1);
+    sq.reserveInterval('a', 500, 5, 5.1); // replaces
+    expect(sq.intervalCount()).toBe(1);
+    expect(sq.canSlash(900, 1.05)).toBe(true);
+    expect(sq.canSlash(900, 5.05)).toBe(false);
+    sq.releaseInterval('a');
+    expect(sq.canSlash(900, 5.05)).toBe(true);
+    sq.reserveInterval('b', 500, 2, 2.1);
+    sq.reserveInterval('c', 500, 3, 3.1);
+    sq.releaseIntervalsOf(500);
+    expect(sq.intervalCount()).toBe(0);
+    sq.reserveInterval('d', 500, 2, 2.1);
+    sq.tickIntervals(2.1 + sp + 0.01); // expired
+    expect(sq.intervalCount()).toBe(0);
+    sq.reserveInterval('e', 500, 9, 9.1);
+    alive = false;
+    sq.tickIntervals(3);
+    expect(sq.intervalCount()).toBe(0);
+  });
+  it('0 leaked entries after 200 reserve / release cycles', () => {
+    const sq = new Squad(82);
+    sq.join(archer(500));
+    for (let i = 0; i < 200; i++) {
+      sq.reserveInterval(`k${i % 7}`, 500, i * 0.1, i * 0.1 + 0.05);
+      sq.reserveInterval(`x${i}`, 500, i * 0.1, i * 0.1 + 0.05);
+      sq.releaseInterval(`x${i}`);
+      if (i % 3 === 0) sq.releaseInterval(`k${i % 7}`);
+    }
+    sq.releaseIntervalsOf(500);
+    expect(sq.intervalCount()).toBe(0);
+  });
+  it('in a sim: a blade does not wind up a slash landing inside a live interval of another attacker', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI, { groupId: 83 })], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    const sq = squadFor(w.sim.physics, 83);
+    sq.join(archer(501));
+    // keep a window covering every landing in the next 2 s reserved by the "archer"
+    sq.reserveInterval('volley', 501, w.sim.time, w.sim.time + 2 + NINJA.slashTelegraph);
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let wound = -1;
+    const t0 = w.sim.time;
+    w.run(3.5, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (wound < 0 && n.debug().action === 'windup') wound = w.sim.time - t0;
+    });
+    expect(wound).toBeGreaterThan(2 - NINJA.slashTelegraph + sp - 0.05);
   });
 });

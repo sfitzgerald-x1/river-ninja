@@ -446,13 +446,49 @@ export class Squad {
   /** Scheduled landing time of each member's slash (wind-up start + NINJA.slashTelegraph). */
   private readonly slashAt = new Map<number, number>();
 
-  /** May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash. */
+  /**
+   * KEYED INTERVAL RESERVATIONS (E5): a ranged attacker reserves future landings without fake members. Each key holds
+   * one interval [from, to] (sim-time seconds) owned by `ownerId`; it blocks other attackers' slashes landing within
+   * TACTICS.slashSpacing of it (from − spacing … to + spacing). Expired entries (to + spacing < now) and those of a
+   * member whose alive() is false are dropped lazily by tickIntervals(now) (every ninja calls it each step).
+   */
+  private readonly intervals = new Map<string, { owner: number; from: number; to: number }>();
+  /** Reserve (or replace) the interval under `key`. */
+  reserveInterval(key: string, ownerId: number, from: number, to: number): void {
+    this.intervals.set(key, { owner: ownerId, from: Math.min(from, to), to: Math.max(from, to) });
+  }
+  releaseInterval(key: string): void {
+    this.intervals.delete(key);
+  }
+  releaseIntervalsOf(ownerId: number): void {
+    for (const [k, v] of this.intervals) if (v.owner === ownerId) this.intervals.delete(k);
+  }
+  /** Drop expired intervals and those of dead members (idempotent within a step). */
+  tickIntervals(now: number): void {
+    for (const [k, v] of this.intervals) {
+      const m = this.members.get(v.owner);
+      if (v.to + TACTICS.slashSpacing < now || (m && !m.alive())) this.intervals.delete(k);
+    }
+  }
+  /** Live interval entries (tests: no leaks). */
+  intervalCount(): number {
+    return this.intervals.size;
+  }
+
+  /**
+   * May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash, nor of
+   * any live interval owned by another attacker.
+   */
   canSlash(id: number, landAt: number): boolean {
     for (const [m, t] of this.slashAt) {
       // a reservation is authoritative until cancelled (cancelSlash: the owner was interrupted or died) or past —
       // whatever the owner's alive() reports meanwhile (a phantom is "absent" during its portal tell)
       if (m === id || !this.members.has(m)) continue;
       if (Math.abs(t - landAt) < TACTICS.slashSpacing) return false;
+    }
+    for (const v of this.intervals.values()) {
+      if (v.owner === id) continue;
+      if (landAt > v.from - TACTICS.slashSpacing && landAt < v.to + TACTICS.slashSpacing) return false;
     }
     return true;
   }

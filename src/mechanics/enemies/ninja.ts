@@ -669,6 +669,7 @@ export class NinjaActor implements EnemyActor {
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
+    this.squad.tickIntervals(ctx.time);
     // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
     // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
     const ears = earsFor(ctx);
