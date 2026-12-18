@@ -3,7 +3,7 @@
 // ankle-deep water channel across it (fire never lights there: your refuge), and her two heavy samurai.
 // Scenes (T cycles): 0 the Empress with her two heavies · 1 the Empress alone.
 // URL options (screenshots): ?scene=0|1 · ?engage=1 engage at load · ?force=fan|line|ring her only pattern ·
-// ?freeze=charge|guard|line|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
+// ?freeze=charge|guard|band|edge|line|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -238,6 +238,10 @@ const loop = new Loop({
     sim.step(i, FIXED_DT * scale);
     const d = empress.debug();
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.6) frozen = true;
+    // a guard holding off in its 5–6.5 m band while she casts (escort footwork)
+    if (freeze === 'band' && (d.act === 'charge' || d.act === 'cast') && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) >= 4.8 && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) <= 6.7 && h.view().anim !== 'windup')) frozen = true;
+    // the player inside burning ground, a guard waiting at its edge
+    if (freeze === 'edge' && fire.burns(sim.context(emptyInput(), FIXED_DT), player.pos, 'player') && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) < 4.5)) frozen = true;
     // levitating with a guard mid-strike (R2 still allows one before her release − 0.6 s)
     if (freeze === 'guard' && (d.act === 'rise' || d.act === 'charge') && heavies.some((h) => h.alive() && sim.actors.includes(h) && (h.view().anim === 'attack' || (h.view().anim === 'windup' && h.view().animProgress > 0.6)))) frozen = true;
     if (freeze === 'line' && empress.effects.some((e) => e.kind === 'line')) frozen = true;

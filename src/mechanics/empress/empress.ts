@@ -86,6 +86,7 @@ export const TUNE = {
   landRecover: EMPRESS.levitate.landRecover as number,
   castCooldown: EMPRESS.castCooldown as number,
   openMul: 1.5, // damage × while staggered / a broken cast
+  fanPatch: EMPRESS.fan.patchRadius as number,
 };
 const TUNE0 = { ...TUNE };
 export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
@@ -909,7 +910,7 @@ export class EmpressActor implements BossActor {
       for (let i = 0; i < EMPRESS.fan.bolts; i++) {
         const y = base + deg(-EMPRESS.fan.spreadDeg / 2 + (EMPRESS.fan.spreadDeg * i) / (EMPRESS.fan.bolts - 1));
         const f = forwardFromYaw(y);
-        out.push({ pos: { x: this.pos.x + f.x * (d + 1.5), y: P.y, z: this.pos.z + f.z * (d + 1.5) }, r: EMPRESS.fan.patchRadius });
+        out.push({ pos: { x: this.pos.x + f.x * (d + 1.5), y: P.y, z: this.pos.z + f.z * (d + 1.5) }, r: TUNE.fanPatch });
       }
       return out;
     }
@@ -1190,7 +1191,7 @@ export class EmpressActor implements BossActor {
 
   private boltLanded(ctx: SimContext, at: Vec3): void {
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
-    this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x: at.x, y: g.y, z: at.z }, radius: EMPRESS.fan.patchRadius, duration: EMPRESS.burn, hitKind: 'enemyFire' });
+    this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x: at.x, y: g.y, z: at.z }, radius: TUNE.fanPatch, duration: EMPRESS.burn, hitKind: 'enemyFire' });
   }
 
   ringRadius(e: RingEffect, now: number): number {
@@ -1344,6 +1345,18 @@ export class EmpressActor implements BossActor {
     if (want && !this.secondHeld) {
       this.secondHeld = true; // alive() must be true while it asks (the squad prunes dead members' tokens)
       this.secondHeld = this.squad.requestMelee(this.secondMember.id);
+      if (!this.secondHeld) {
+        // a guard holding the token WITHOUT a wind-up under way (an escort walking in) gives it up for her fire; a wind-up
+        // already begun keeps it (her release then waits, R2)
+        for (const a of ctx.actors) {
+          if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId || !this.squad.melee.has(a.id)) continue;
+          const v = a.view();
+          if (v.anim === 'windup' || v.anim === 'attack' || !!v.telegraph) continue;
+          this.squad.releaseMelee(a.id);
+        }
+        this.secondHeld = true;
+        this.secondHeld = this.squad.requestMelee(this.secondMember.id);
+      }
     } else if (!want && this.secondHeld) {
       this.squad.releaseMelee(this.secondMember.id);
       this.secondHeld = false;
