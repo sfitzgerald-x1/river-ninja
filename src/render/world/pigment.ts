@@ -104,7 +104,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         tint=color.rgb;
         #ifdef USE_INSTANCING
           local=instanceMatrix*local;
-          tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+          // Only trunks and canes store a random seed in blue. Moving
+          // instance batches (paper charms) need their original pigment.
+          #ifdef USE_COLOR_ALPHA
+            if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+          #endif
         #endif
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA

@@ -211,6 +211,7 @@ export const COMBAT = {
     startup: 0.1,
     active: 0.1,
     recovery: 0.42, // planted; + whiffRecoverExtra and the whiff dodge lock on a miss
+    recoveryHit: 0.28, // planted recovery when the slash CONNECTED (a dodge may cancel from here on); a miss pays the full `recovery` + whiff costs. No dodge before the active frames end, hit or miss.
     travel: 2.8, // m covered from the press to the plant (strike distance kept from a soft / locked target)
     radius: 2.6,
     arcDeg: 100,
@@ -276,7 +277,7 @@ export const COMBAT = {
   lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
   lockLoseSight: 2, // s without line of sight before the lock drops
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
-  // --- shuriken (right mouse / R): thrown from the chest toward the point under the screen centre ---
+  // --- shuriken (E): thrown from the chest toward the lock / auto-target, else the point under the screen centre ---
   shurikenMax: 5,
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.1, // press → release of the shuriken

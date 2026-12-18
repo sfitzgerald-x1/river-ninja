@@ -24,13 +24,13 @@ const characters = new InkCharacterRenderer();
 characters.init(scene);
 pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
   '<b>1–4</b> Choose boss', '<b>Click</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
-  '<b>Click</b> Strike the bell', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',
+  '<b>Q</b> Next boss phase', '<b>Click</b> Strike the bell', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',
   '<b>C / K</b> Victory / defeat', '<b>R</b> Restart after result', '<b>Mouse</b> Orbit · zoom',
   '<a href="vfx.html">Return to combat studies</a>',
 ] : [
   '<a href="?run">Rehearse the four bosses</a>',
   '<b>Click</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
-  '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
+  '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge', '<b>X / R</b> Sprint slash · slide cut',
   '<b>Space twice</b> Click on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>K</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
@@ -253,9 +253,29 @@ function release() {
   }
   held = -1; swingTime = time; player.charge = view.charge = 0; player.animTime = player.animProgress = 0;
 }
+let specialAt = -1, lowCut = false;
+const heading = new T.Vector3(1, 0, -0.46).normalize();
+function footwork(dt: number) {
+  const t = time - specialAt, contact = lowCut ? 0.07 : 0.13;
+  const travel = lowCut ? 0.68 : 2.18;
+  const step = clamp(t / (lowCut ? 0.09 : 0.19), 0, 1) * travel;
+  player.pos.x = -1.8 + step * heading.x; player.pos.z = 0.62 + step * heading.z;
+  player.anim = t >= 0.63 ? 'idle' : lowCut ? 'slideAttack' : 'sprintAttack';
+  player.animProgress = clamp(t / 0.63, 0, 1); player.animTime = t;
+  const dist = travel + 1.51 + (lowCut ? 0 : 1.58 * clamp((t - contact) / 0.26, 0, 1));
+  enemy.pos.x = -1.8 + dist * heading.x; enemy.pos.z = 0.62 + dist * heading.z;
+  enemy.yaw = player.yaw + Math.PI;
+  if (t >= contact && t - dt < contact) {
+    enemy.hitFlash = 1;
+    events.emit('hit', { attackerId: player.id, targetId: enemy.id, damage: 1, kind: lowCut ? 'legSweep' : 'sprintSlash',
+      pos: v3(enemy.pos.x, lowCut ? 0.35 : 0.94, enemy.pos.z), dir: heading, heavy: false, killed: false });
+  }
+  if (lowCut && t >= contact) enemy.anim = t < 0.77 ? 'knockdown' : t < 1.05 ? 'getUp' : 'idle';
+  if (t >= 1.15) specialAt = -1;
+}
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
-  vanish = appear = flight = spawnTime = heavyTime = -1; drawing = false;
+  specialAt = vanish = appear = flight = spawnTime = heavyTime = -1; drawing = false;
   player.presence = undefined; enemy.height = 1.7;
   enemy.presence = enemy.telegraph = guard.telegraph = guard.ninjaClass = enemy.ninjaClass = undefined;
   Object.assign(enemy.pos, home); guard.pos.x = 2.24; guard.pos.z = -2.95;
@@ -294,6 +314,13 @@ function action(code: string) {
     return;
   }
   if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
+  if (code === 'KeyX' || code === 'KeyR') {
+    reset(); specialAt = time; lowCut = code === 'KeyR'; player.yaw = yawOf(heading); footwork(0);
+    events.emit('swipe', { ownerId: player.id, pos: v3(player.pos.x, lowCut ? 0.45 : 0.85, player.pos.z),
+      dir: heading, planeNormal: normal, radius: lowCut ? 2.4 : 2.6, arc: Math.PI * (lowCut ? 200 : 100) / 180, comboIndex: 0, air: false });
+    return;
+  }
+  if (specialAt >= 0) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
     case 'Mouse0':
@@ -390,6 +417,7 @@ function step(dt: number) {
       }
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
+  if (specialAt >= 0) { footwork(dt); return; }
   if (spawnTime >= 0) {
     player.presence = clamp((time - spawnTime) / spawnDuration, 0, 1);
     if (player.presence === 1) spawnTime = -1;

@@ -60,11 +60,20 @@ it('shows 5 s Berserk before starting the 30 s cooldown, excluding pause', () =>
   study.key('KeyX'); expect(player.berserk).toBe(false);
 });
 
+it('rehearses a Ronin feint and cancels both fakes before the reveal', () => {
+  const { bus, study, advance } = powers();
+  const open = vi.fn(), close = vi.fn(); bus.on('teleport', open); bus.on('teleportCancelled', close);
+  study.enter(2); study.key('Mouse0'); advance(50);
+  expect(open.mock.calls.slice(1).map(([e]) => e.portalId)).toEqual([0, 1, 2]);
+  expect(close).not.toHaveBeenCalled(); advance(12);
+  expect(close.mock.calls.map(([e]) => e.portalId)).toEqual([0, 2]);
+});
+
 it('launches three distinct bolts, each impacting once, then refills one at a time', () => {
-  const { bus, hud, study, shots, advance } = powers(), skill = hud.abilities![1];
+  const { bus, hud, study, shots, advance, player } = powers(), skill = hud.abilities![1];
   const impact = vi.fn(); bus.on('projectileImpact', impact);
   for (let i = 0; i < 3; i++) {
-    study.key('KeyR'); advance(12); expect(shots[0]).toMatchObject({ owner: 'player', kind: 'fireBolt' }); advance(21);
+    study.key('KeyR'); advance(12); expect(player.anim).toBe('cast'); expect(shots[0]).toMatchObject({ owner: 'player', kind: 'fireBolt' }); advance(21);
   }
   study.key('KeyR'); advance(31); expect(skill.charges).toBe(0); expect(impact).toHaveBeenCalledTimes(3);
   expect(new Set(impact.mock.calls.map(([e]) => e.projectileId)).size).toBe(3); expect(study.zones).toEqual([]);
