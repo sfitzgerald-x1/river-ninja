@@ -16,6 +16,7 @@ import { InkWorldRenderer } from '../render/world';
 import { InkHud } from '../ui';
 import { Probe, type Channel } from './probe';
 import { countRekeys } from './rekeys';
+import { describeError } from './window';
 
 /** Hooks a scripted run installs: it drives the player before each fixed step and the camera before each follow. */
 export interface Driver {
@@ -77,9 +78,22 @@ const PHYSICS = ['querySolids', 'isFree', 'groundHeight', 'zonesAt', 'inZone', '
 export function instrument(probe: Probe): Captured {
   const cap: Captured = { countRekeys, world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
     driverError(e) {
-      console.error('[perf] driver failed:', e);
+      // never throws: it runs inside the game loop's frame, before the loop schedules its next one
       cap.driver = null;
-      cap.onDriverError?.(e);
+      try {
+        console.error('[perf] driver failed:', describeError(e));
+      } catch {
+        /* a console that cannot print it */
+      }
+      try {
+        cap.onDriverError?.(e);
+      } catch (inner) {
+        try {
+          console.error('[perf] driver-failure reporter threw:', describeError(inner));
+        } catch {
+          /* nothing left to report with */
+        }
+      }
     },
   };
 

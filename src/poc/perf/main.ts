@@ -14,7 +14,7 @@ import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
-import { guardRun, measureWindow } from '../../perf/window';
+import { describeError, guardRun, measureWindow } from '../../perf/window';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -87,7 +87,7 @@ cap.driver = driver;
 // `finally` cleanup (restoring the re-key counter) runs before completion is published by the outer catch; outside a
 // run there is nothing to clean up.
 const run = guardRun(cap, (e, inRun) => {
-  perf.error = `driver hook failed: ${String((e as Error)?.stack ?? e)}`;
+  perf.error = `driver hook failed: ${describeError(e)}`;
   if (!inRun) perf.done = true;
 });
 
@@ -232,7 +232,7 @@ void (async () => {
   perf.csv = () => framesCsv(probe, startFrame, end);
   perf.done = true;
 })().catch((e) => {
-  perf.error = String(e?.stack ?? e);
+  perf.error = describeError(e);
   perf.done = true;
   console.error(e);
 });

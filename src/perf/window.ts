@@ -13,6 +13,20 @@ export interface RunState {
   active: boolean;
 }
 
+/** A printable description of any thrown value, never throwing (`String(Object.create(null))` throws a TypeError). */
+export function describeError(e: unknown): string {
+  try {
+    const stack = (e as { stack?: unknown } | null | undefined)?.stack;
+    return String(stack ?? e);
+  } catch {
+    try {
+      return Object.prototype.toString.call(e);
+    } catch {
+      return '[unprintable thrown value]';
+    }
+  }
+}
+
 /**
  * Route the instrumentation's driver failures into a RunState: every driver hook (beforeStep, beforeFollow,
  * afterFrame) is guarded by `instrument`, which detaches the driver and calls `cap.onDriverError`. `onError(e, inRun)`
@@ -22,7 +36,7 @@ export function guardRun(cap: Pick<Captured, 'onDriverError'>, onError: (e: unkn
   const run: RunState = { finished: false, failedFlag: false, failed: undefined, active: false };
   cap.onDriverError = (e) => {
     run.failed = e;
-    run.failedFlag = true;
+    run.failedFlag = true; // recorded first: the window settles even if the reporter below throws
     onError(e, run.active);
   };
   return run;
