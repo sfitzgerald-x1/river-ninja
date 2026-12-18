@@ -279,6 +279,9 @@ export function sealProblems(level: Level, phys: PhysicsWorld): string[] {
     const dist = (s: Solid) => Math.hypot(Math.max(sb.min.x - s.box.max.x, 0, s.box.min.x - sb.max.x), Math.max(sb.min.z - s.box.max.z, 0, s.box.min.z - sb.max.z));
     for (const s of phys.querySolids(box3(sb.min.x - 12, floor - 5, sb.min.z - 12, sb.max.x + 12, floor + 30, sb.max.z + 12))) {
       if (dist(s) >= 12 || !arenaSide(s)) continue;
+      // the arena's own containment line (perimeter, caps, lintels, the pavilion: ≥ 8 m over its floor) is out of reach
+      const arenaFloor = arenas().find((a) => a.fortId === f.id)?.floorY ?? floor;
+      if (!s.climbable && s.box.max.y >= arenaFloor + 8 - 1e-6) continue;
       if (s.climbable) out.push(`${at}: climbable solid ${s.id} (${s.tag}) ${dist(s).toFixed(1)} m from it on the arena side (none within 12 m)`);
       else if (s.box.max.y > floor + 0.6 + 1e-6 && s.box.max.y < sb.max.y && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) >= 0.6) {
         const cx = (s.box.min.x + s.box.max.x) / 2;

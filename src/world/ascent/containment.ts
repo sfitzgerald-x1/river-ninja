@@ -171,6 +171,13 @@ export function reachFlood(cols: Columns, start: { x: number; z: number; y: numb
         }
       }
       if (lower) atEdge = true;
+      // a body cannot stand in the cell against a wall (its footprint overlaps the face): reach UP over that cell onto
+      // the next one (a wall top, a ledge) — jumps, grabs, run-ups and climbs start a body-width off the face
+      if (!nodes[q].length) {
+        const c2 = c + 2 * dc;
+        const r2 = r + 2 * dr;
+        if (c2 >= 0 && r2 >= 0 && c2 < nx && r2 < nz) for (const n of nodes[r2 * nx + c2]) if (n.y > y + env.step && reachUp(y, n)) mark(r2 * nx + c2, n.y);
+      }
     }
     // leaps from an edge: straight out along the four axes, to a landing ≤ 0.5 m higher (≤ 1.5 m within 3 m)
     if (env.leap > 0 && atEdge)

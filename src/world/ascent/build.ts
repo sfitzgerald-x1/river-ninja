@@ -15,6 +15,7 @@ import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from '
 import { ASCENT, stop, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
+import { trunkClimbable } from '../metrics';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
@@ -247,7 +248,7 @@ const POSTS: Record<number, Post[]> = {
     { x: 40.6, z: 206.8, yaw: Math.PI },
   ],
   8: [
-    { x: 39.5, z: 220.5, yaw: Math.PI },
+    { x: 39.5, z: 219.5, yaw: Math.PI },
     { x: 46, z: 218, yaw: Math.PI },
     { x: 50.8, z: 213, yaw: yawTo(-16.2, 8), onTop: true, watch: [[34.6, 221, 1.2], [38.6, 221, 1.2], [34.6, 221, 5]] },
   ],
@@ -289,7 +290,7 @@ export const ASCENT_CHECKPOINTS: [number, number][] = [
   [39.2, -160],
   [-22, -117.6],
   [-34, -62],
-  [-8.1, 38.6],
+  [-4.9, 46.3],
   [35, 80.95],
   [40, 163],
   [40, 208],
@@ -324,7 +325,10 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE[kind]) return;
     if (nearSolid(b, x, z, 1.6)) return;
     const scale = kind === 'pine' ? rng.range(0.85, 1.5) : kind === 'maple' ? rng.range(0.8, 1.3) : rng.range(0.75, 1.15);
-    tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2));
+    const yaw = rng.range(0, Math.PI * 2);
+    // no climbable tree by a containment line (the biome's noClimbable band) or within 14 m of a seal
+    if (trunkClimbable(kind, Math.round(scale * 1000) / 1000) && (bm.noClimbable || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 14))) return;
+    tree(b, kind, x, z, scale, yaw);
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {

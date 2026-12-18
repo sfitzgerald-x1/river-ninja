@@ -63,7 +63,10 @@ describe('the ascent with the real player', () => {
       const beyond = { x: gx + (dx / L) * 6, z: gz + (dz / L) * 6 };
       const r = driveRoute(sim, player, [{ x: start.x, z: start.z }, { x: gx, z: gz }, { x: beyond.x, z: beyond.z }], { legTimeout: 8 });
       const p = player.motor.pos;
-      return { failure: r.failure, inside: p.x >= c.min.x - 2.5 && p.x <= c.max.x + 2.5 && p.z >= c.min.z - 2.5 && p.z <= c.max.z + 2.5, past: (p.x - gx) * (dx / L) + (p.z - gz) * (dz / L) };
+      // past: how far the body's centre is beyond the door's OUTER face (the door's thin axis; < 0 = still inside)
+      const alongX = door.max.x - door.min.x < door.max.z - door.min.z;
+      const past = alongX ? (dx > 0 ? p.x - door.max.x : door.min.x - p.x) : dz > 0 ? p.z - door.max.z : door.min.z - p.z;
+      return { failure: r.failure, inside: p.x >= c.min.x - 2.5 && p.x <= c.max.x + 2.5 && p.z >= c.min.z - 2.5 && p.z <= c.max.z + 2.5, past };
     };
     for (const f of level.forts.filter((ff) => ff.seal?.length)) {
       for (const [what, door] of [
@@ -74,7 +77,7 @@ describe('the ascent with the real player', () => {
         lv.solids.push(...[f.gate!, ...f.seal!].map((box, i) => ({ id: 99000 + f.id * 10 + i, box, material: 'wood' as const, tag: 'gate' })));
         const r = through(lv, door, f.courtyard);
         expect(r.failure, `arena ${f.id} ${what}: the player stopped at the closed door`).not.toBeNull();
-        expect(r.past, `arena ${f.id} ${what}: still on the arena side of the door`).toBeLessThan(0.8);
+        expect(r.past, `arena ${f.id} ${what}: still on the arena side of the door`).toBeLessThan(0);
         expect(r.inside, `arena ${f.id} ${what}: still in the arena`).toBe(true);
       }
       // the boss falls: the exit door opens (the way-on seal is further on) and the player walks out without a jump
@@ -82,7 +85,7 @@ describe('the ascent with the real player', () => {
       lv.solids.push({ id: 99000 + f.id * 10, box: f.gate!, material: 'wood', tag: 'gate' });
       const r = through(lv, f.seal![0], f.courtyard);
       expect(r.failure, `arena ${f.id}: the opened exit lets the player walk out`).toBeNull();
-      expect(r.past).toBeGreaterThan(3);
+      expect(r.past, `arena ${f.id}: walked out past the opened exit`).toBeGreaterThan(3);
     }
   });
 });

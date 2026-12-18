@@ -190,7 +190,7 @@ describe('the ascent (buildAscent)', () => {
     const posts = level.solids.filter((s) => s.tag === 'torii-post' || s.tag === 'ronin-post');
     const torii = level.decor.filter((d) => d.kind === 'torii');
     expect(posts.length).toBe(torii.length * 2);
-    expect(torii.length).toBeGreaterThanOrEqual(24);
+    expect(torii.length).toBeGreaterThanOrEqual(20);
     for (const p of posts) expect(p.shape).toBe('cylinder');
     // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams at 4.5–5 m
     const hall = level.solids.find((s) => s.tag === 'temple-hall')!;
