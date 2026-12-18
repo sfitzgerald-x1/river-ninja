@@ -78,20 +78,46 @@ export function siteAt(sites: readonly Site[], x: number, z: number): Site | nul
   return null;
 }
 
-/** Does a box's x/z footprint touch any site? Returns the site, or null. */
-export function siteTouching(sites: readonly Site[], b: Box3): Site | null {
-  for (const s of sites) {
-    // nearest point of the box to the site's shape: test the box corners, centre and the shape's own points
-    const pts: [number, number][] = [
-      [b.min.x, b.min.z],
-      [b.max.x, b.min.z],
-      [b.min.x, b.max.z],
-      [b.max.x, b.max.z],
-      [(b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2],
-    ];
-    if (pts.some(([x, z]) => siteDistance(s, x, z) <= 0)) return s;
-    const own: [number, number][] = s.rect ? [[(s.rect.x0 + s.rect.x1) / 2, (s.rect.z0 + s.rect.z1) / 2]] : (s.line ?? []);
-    if (own.some(([x, z]) => x >= b.min.x - s.margin && x <= b.max.x + s.margin && z >= b.min.z - s.margin && z <= b.max.z + s.margin)) return s;
+/** Distance (x/z) from segment a–b to an axis-aligned rectangle; 0 when the segment touches or crosses it. Exact. */
+export function segRectDist(ax: number, az: number, bx: number, bz: number, r: { x0: number; z0: number; x1: number; z1: number }): number {
+  const inside = (x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+  if (inside(ax, az) || inside(bx, bz)) return 0;
+  // does the segment cross one of the rectangle's edges?
+  const cross = (px: number, pz: number, qx: number, qz: number) => {
+    const d = (bx - ax) * (qz - pz) - (bz - az) * (qx - px);
+    if (Math.abs(d) < 1e-12) return false;
+    const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / d;
+    const u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / d;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  };
+  if (cross(r.x0, r.z0, r.x1, r.z0) || cross(r.x1, r.z0, r.x1, r.z1) || cross(r.x1, r.z1, r.x0, r.z1) || cross(r.x0, r.z1, r.x0, r.z0)) return 0;
+  const pt = (x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+  let d = Math.min(pt(ax, az), pt(bx, bz));
+  for (const [cx, cz] of [
+    [r.x0, r.z0],
+    [r.x1, r.z0],
+    [r.x0, r.z1],
+    [r.x1, r.z1],
+  ])
+    d = Math.min(d, segDist(ax, az, bx, bz, cx, cz));
+  return d;
+}
+
+/** Exact distance (x/z) from a rectangle to a site's shape (0 when they touch or overlap), minus the site's margin. */
+export function siteRectDistance(s: Site, r: { x0: number; z0: number; x1: number; z1: number }): number {
+  let d = Infinity;
+  if (s.rect) d = Math.hypot(Math.max(s.rect.x0 - r.x1, 0, r.x0 - s.rect.x1), Math.max(s.rect.z0 - r.z1, 0, r.z0 - s.rect.z1));
+  if (s.line) {
+    const l = s.line;
+    if (l.length === 1) d = Math.min(d, segRectDist(l[0][0], l[0][1], l[0][0], l[0][1], r));
+    for (let i = 0; i + 1 < l.length; i++) d = Math.min(d, segRectDist(l[i][0], l[i][1], l[i + 1][0], l[i + 1][1], r));
   }
+  return d - s.margin;
+}
+
+/** Does a box's x/z footprint touch any site (exactly: rectangle–rectangle and segment–rectangle)? The site, or null. */
+export function siteTouching(sites: readonly Site[], b: Box3): Site | null {
+  const r = { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z };
+  for (const s of sites) if (siteRectDistance(s, r) <= 0) return s;
   return null;
 }

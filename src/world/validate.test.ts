@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
@@ -13,6 +13,9 @@ import { rectXZ, TerrainComposer } from './terrain';
 import { validateLevel, vineProblems } from './validate';
 import { buildRiverValley } from './riverValley';
 import { PhysicsWorld } from '../core/physics';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 /** A small valid level: flat ground, a stream with a deep pool, a fort with a shogun, a squad, a house. */
 function mini(): Level {
@@ -84,11 +87,65 @@ function towerBoxes(l: Level, group: number) {
 
 describe('validateLevel', () => {
   it('thickets: every thicket zone is dense bamboo; every dense grove has one', () => {
-    expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo clumps/);
+    expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo canes/);
     expectProblem((l) => {
-      for (let i = 0; i < 9; i++) l.decor.push({ id: 9900 + i, kind: 'bamboo', pos: { x: -90 + (i % 3) * 3, y: 0, z: 70 + Math.floor(i / 3) * 3 }, yaw: 0, scale: 1, seed: 1 });
-    }, /bamboo grove at .* no thicket zone over it/);
+      for (let i = 0; i < 25; i++) l.decor.push({ id: 9900 + i, kind: 'bamboo', pos: { x: -90 + (i % 5) * 1.5, y: 0, z: 70 + Math.floor(i / 5) * 1.5 }, yaw: 0, scale: 1, seed: 1 });
+    }, /bamboo grove at .* thicket zones cover 0 of its 25 canes/);
   });
+
+  it('bamboo (valley): clump gaps, corridors along and across, ground-following zones off lanes, pebble-sized decor rocks', () => {
+    const lv = buildRiverValley(1);
+    const has = (l: Level, re: RegExp) => validateLevel(l).some((m) => re.test(m));
+    expect(validateLevel(lv)).toEqual([]);
+    const canes = () => lv.solids.filter((s) => s.material === 'bamboo');
+    // a cane of one clump pushed 0.4 m from another clump's cane
+    {
+      const l = structuredClone(lv);
+      const cs = l.solids.filter((s) => s.material === 'bamboo');
+      const a = cs[0];
+      const b = cs.find((s) => s.group !== a.group)!;
+      const dx = (a.box.min.x + a.box.max.x) / 2 + 0.4 + (a.box.max.x - a.box.min.x) - (b.box.min.x + b.box.max.x) / 2;
+      const dz = (a.box.min.z + a.box.max.z) / 2 - (b.box.min.z + b.box.max.z) / 2;
+      for (const k of ['min', 'max'] as const) (b.box[k].x += dx), (b.box[k].z += dz);
+      const d = l.decor.find((dd) => dd.kind === 'bamboo' && Math.abs(dd.pos.x - ((b.box.min.x + b.box.max.x) / 2 - dx)) < 0.002 && Math.abs(dd.pos.z - ((b.box.min.z + b.box.max.z) / 2 - dz)) < 0.002);
+      if (d) (d.pos.x += dx), (d.pos.z += dz);
+      expect(has(l, /bamboo canes \d+ and \d+ of two clumps: 0\.\d+ m apart/)).toBe(true);
+    }
+    // a fence of canes across the whole bench grove: no corridor along its long axis
+    {
+      const l = structuredClone(lv);
+      let id = 99100;
+      for (let x = 120; x <= 154; x += 0.9) {
+        l.solids.push({ id: id++, box: box3(x - 0.08, 19.4, 35.92, x + 0.08, 25, 36.08), material: 'bamboo', tag: 'trunk', shape: 'cylinder', climbable: false, group: 99999 });
+      }
+      expect(validateLevel(l, { skipGaps: true }).some((m) => /bamboo grove at .*no 1\.4 m corridor through it along z/.test(m))).toBe(true);
+    }
+    // a thicket zone stretched 3 m higher (no longer following the ground), and one over a patrol leg
+    {
+      const l = structuredClone(lv);
+      const z = l.zones.find((zz) => zz.kind === 'thicket')!;
+      z.box.max.y += 3;
+      expect(has(l, new RegExp(`thicket ${z.id}: top .* above the lowest ground under it`))).toBe(true);
+    }
+    {
+      const l = structuredClone(lv);
+      const z = l.zones.find((zz) => zz.kind === 'thicket')!;
+      const e = l.spawns.enemies.find((en) => en.patrol && en.patrol.length > 1)!;
+      z.box.min.x = e.patrol![0].x - 1;
+      z.box.max.x = e.patrol![0].x + 1;
+      z.box.min.z = e.patrol![0].z - 1;
+      z.box.max.z = e.patrol![0].z + 1;
+      expect(has(l, new RegExp(`thicket ${z.id}: within 1 m of the patrol of ${e.id}`))).toBe(true);
+    }
+    // a 1.65 m decor rock with no collider
+    {
+      const l = structuredClone(lv);
+      const r = l.decor.find((d) => d.kind === 'rock')!;
+      r.scale = 1.5;
+      expect(has(l, new RegExp(`decor rock ${r.id} .* 1\\.65 m tall with no collider`))).toBe(true);
+    }
+    expect(canes().length).toBeGreaterThan(0);
+  }, 120000);
 
   it('natural climbing: trunks are round, fort climb paths are stone or vine', () => {
     expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk')!.shape, /a tree trunk is round/);

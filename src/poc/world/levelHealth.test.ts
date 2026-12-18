@@ -1,6 +1,6 @@
 // Level health of the river valley with the REAL mechanics: ninja squads, both shoguns, the player motor driving the
 // declared main route, the ambush perches, and the fort gates. In-memory (no browser).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Actor, EnemySpawn, Fort, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -16,6 +16,9 @@ import { SHOGUN } from '../../mechanics/shared/tuning';
 import { AMBUSH_PERCHES, buildRiverValley, MAIN_ROUTE, polyDist, type RoutePoint } from '../../world';
 import { walksOutOfFort } from '../../world/testkit';
 import { driveRoute } from './routeDriver';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 
