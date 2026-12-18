@@ -142,5 +142,77 @@ export function throwDirection(ctx: SimContext, player: Actor, origin: Vec3, vie
   return d.x === 0 && d.y === 0 && d.z === 0 ? { ...view.aimDir } : d;
 }
 
+/**
+ * AUTO-TARGET for a throw with no lock-on (COMBAT.throwAuto*): the eligible hostile with the lowest score, where
+ * score = distance × (1 + headingAngle / cone) — the nearest, with enemies near the screen centre counted as closer.
+ * Eligible: alive, within throwAutoRange of `origin` (the chest), within throwAutoConeDeg of the camera HEADING
+ * (horizontal, so pitch does not matter and nobody behind the player qualifies) and visible from `origin`.
+ * `prev` (last step's pick) is kept while it stays eligible unless a rival scores below throwAutoSwitch × its score,
+ * so the pick does not flicker. Combat calls it every step while a throw is possible and reports
+ * CombatHud.throwTarget; a lock-on target always overrides it.
+ */
+export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null): Actor | null {
+  const cone = (COMBAT.throwAutoConeDeg * Math.PI) / 180;
+  const hl = Math.hypot(view.aimDir.x, view.aimDir.z);
+  const hx = hl > 1e-6 ? view.aimDir.x / hl : 0;
+  const hz = hl > 1e-6 ? view.aimDir.z / hl : 1;
+  const scoreOf = (a: Actor): number => {
+    if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
+    const chest = chestOf(a);
+    const dx = chest.x - origin.x;
+    const dz = chest.z - origin.z;
+    const dist = len3(sub3(chest, origin));
+    if (dist > COMBAT.throwAutoRange) return Infinity;
+    const flat = Math.hypot(dx, dz);
+    const ang = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * hx + dz * hz) / flat)));
+    if (ang > cone || !ctx.physics.lineOfSight(origin, chest)) return Infinity;
+    return dist * (1 + ang / cone);
+  };
+  let best: Actor | null = null;
+  let bestScore = Infinity;
+  for (const a of ctx.actors) {
+    const s = scoreOf(a);
+    if (s < bestScore) {
+      bestScore = s;
+      best = a;
+    }
+  }
+  if (prev && prev !== best) {
+    const ps = scoreOf(prev);
+    if (ps < Infinity && bestScore >= ps * COMBAT.throwAutoSwitch) return prev;
+  }
+  return best;
+}
+
+/**
+ * Where to throw at `target` so a shuriken leaving `origin` meets it: its chest led by its velocity (horizontal speed
+ * capped at COMBAT.throwLeadSpeedCap, like the archers' lead on the player) over the flight time at shurikenSpeed.
+ */
+export function leadPoint(origin: Vec3, target: Actor): Vec3 {
+  const chest = chestOf(target);
+  const v = (target as { vel?: Vec3 }).vel;
+  if (!v) return chest;
+  const sp = Math.hypot(v.x, v.z);
+  const k = sp > COMBAT.throwLeadSpeedCap ? COMBAT.throwLeadSpeedCap / sp : 1;
+  let p = chest;
+  for (let i = 0; i < 2; i++) {
+    const t = len3(sub3(p, origin)) / COMBAT.shurikenSpeed;
+    p = { x: chest.x + v.x * k * t, y: chest.y, z: chest.z + v.z * k * t };
+  }
+  return p;
+}
+
+/**
+ * Unit direction for a throw (replaces throwDirection once combat adopts auto-targeting):
+ *   1. the lock-on target → its led chest;  2. else `auto` (pickThrowTarget) → its led chest;
+ *   3. else the point under the screen centre (aimPoint) — straight along the aim, as before.
+ */
+export function throwAim(ctx: SimContext, origin: Vec3, view: View, lockTarget: Actor | null, auto: Actor | null): Vec3 {
+  const target = lockTarget && lockTarget.alive() ? lockTarget : auto && auto.alive() ? auto : null;
+  const goal = target ? leadPoint(origin, target) : aimPoint(ctx, view, origin);
+  const d = norm3(sub3(goal, origin));
+  return d.x === 0 && d.y === 0 && d.z === 0 ? { ...view.aimDir } : d;
+}
+
 /** Body centre of an actor (hit contact default). */
 export const centerOf = (a: Actor): Vec3 => boxCenter(a.bounds());
