@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
@@ -78,7 +79,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     this.renderer=renderer;
-    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field));
+    const terrain = new Heightfield(level.terrain);
+    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
     const wash = washMaterial(field, b, true);
@@ -112,8 +114,10 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
-    const terrain = new Heightfield(level.terrain);
     if(toll) batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+      batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
+    }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
@@ -231,7 +235,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll));
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
+      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
