@@ -28,6 +28,47 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
+// Point VITE_SHOGUN_MAIN at a checkout of 3b1fc0dc for a matrix-by-matrix
+// comparison. Keep its full replay fingerprints for shallow CI checkouts.
+it.skipIf(size !== 1 || 'foot' in MASTER_AI)('matches main from live 2 m idle through the chain', async () => {
+  const root = import.meta.env.VITE_SHOGUN_MAIN;
+  const MainRig: typeof Rig | undefined =
+    root && (await import(/* @vite-ignore */ `${root}/src/render/characters/pose.ts`)).Rig;
+  const main = MainRig && new MainRig(library, 'shogun', 'shogun');
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const w = setup(at(0, 0, -20));
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
+  const trace = { hood: [] as number[], hips: [] as number[], sword: [] as number[] };
+  for (let tick = -60; tick < 120; tick++) {
+    if (tick === 0) {
+      w.player.pos.z = 1;
+      expect(w.master.debugStartAttack('chain', w.ctx())).toBe(true);
+    }
+    w.step();
+    const v = w.master.view();
+    expect(v.height).toBe(2);
+    expect(v.footwork).toBeUndefined();
+    main?.pose(v, FIXED_DT);
+    rig.pose(v, FIXED_DT);
+    for (const key of ['hood', 'hips', 'sword'] as const) {
+      const matrix = rig.parts[key].matrixWorld.elements;
+      if (main) expect(matrix, `${key} ${v.anim} tick ${tick}`).toEqual(main.parts[key].matrixWorld.elements);
+      // Quantise to microns so libm rounding doesn't affect the trace.
+      for (const value of matrix) trace[key].push(Math.round(value * 1e6));
+    }
+  }
+  expect(w.events('swipe')).toHaveLength(3);
+  rig.dispose();
+  main?.dispose();
+  const { createHash } = await import('node:' + 'crypto');
+  const digest = (values: number[]) => createHash('sha256').update(values.join(',')).digest('hex');
+  expect({ hood: digest(trace.hood), hips: digest(trace.hips), sword: digest(trace.sword) }).toEqual({
+    hood: '3ed2fb37ddd1d7bee1c7f396f8d5727e109195e02fd921e894ba05090cac73f3',
+    hips: '32890bccdee8de2e557b50be39f8a7348cd9354633b34ce530176f061a88ca5f',
+    sword: '6583f308d46ca401dafe8caa45ded230621db8b456cc67898bf09efe4c80ad96',
+  });
+});
+
 it('scales the master from the published body and shifts his weight without moving the salute point', () => {
   const rig = new Rig(library, 'shogun', 'shogun');
   const v = setup(at(0, 0, -20)).master.view();
@@ -165,7 +206,10 @@ it.each([30, 60, 144])('keeps the displayed arc when a bound ends between ticks 
     const side = next === 'dodge';
     const run = next === 'stagger';
     const dash = !side && !run;
+    // Also exercise a producer with footwork but no size increase. The
+    // hint ends before the run; the rig must remember it through stagger.
     Object.assign(v, { height: run ? 2 : 2.5, grounded: true, stance: 'guard', yaw: 0, lookYaw: 0 });
+    if (run) rig.pose({ ...v, anim: 'idle', footwork: 'dashTell' }, FIXED_DT);
     let prior: Vector3[] = [];
     for (let i = -Math.round(0.9 * hz); i < hz * 0.23; i++) {
       const t = i * dt;
@@ -338,7 +382,9 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
         if (count > hits) {
           expect(range).toBeCloseTo(swipe!.radius, 3);
           expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
-          expect(tip.z).toBeGreaterThan(1.77 * size);
+          // The original two-metre master reaches the same wedge with ink
+          // alone; only the footwork producer adds a physical lunge.
+          if (size !== 1 || 'foot' in MASTER_AI) expect(tip.z).toBeGreaterThan(1.77 * size);
         }
       }
     }
@@ -456,15 +502,18 @@ it.each([30, 60, 144])('shows cut 2 when poise breaks before its first render at
     control.pose(v, dt);
     expect(rig.parts.sword.matrixWorld.elements).toEqual(control.parts.sword.matrixWorld.elements);
     const length = new Vector3().setFromMatrixColumn(edge, 2).length();
-    if (!frame) {
-      expect(length).toBeGreaterThan(0);
+    if (length) {
       const end = new Vector3(0, 0, 1)
         .applyMatrix4(edge)
         .applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw)
         .add(v.pos)
         .sub(cue.pos);
-      expect(Math.hypot(end.x, end.z)).toBeCloseTo(cue.radius, 5);
-    } else {
+      const range = Math.hypot(end.x, end.z);
+      expect(range).toBeLessThanOrEqual(cue.radius + 1e-6);
+      if (!frame) expect(range).toBeCloseTo(cue.radius, 5);
+    }
+    if (!frame) expect(length).toBeGreaterThan(0);
+    else {
       expect(length).toBeLessThanOrEqual(prior);
       if (frame === 1) expect(length).toBeGreaterThan(0);
     }

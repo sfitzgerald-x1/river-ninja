@@ -378,7 +378,7 @@ export class Scarf {
       this.relax(v, surface, floor, clearPlayer);
     }
     this.mesh.position.copy(neck);
-    this.writeSpline();
+    this.writeSpline(size !== 1);
   }
   private park(neck: T.Vector3) {
     this.delta.subVectors(neck, this.points[0]);
@@ -428,7 +428,7 @@ export class Scarf {
         }
       }
   }
-  private writeSpline() {
+  private writeSpline(scaledMaster: boolean) {
     const pts = this.points;
     const { position, along } = this.mesh.geometry.attributes;
     const columns = position.count / ribbonCount;
@@ -454,7 +454,7 @@ export class Scarf {
         const pinned = 1 - smoothstep(0, 0.34, u);
         // Let the wind turn the free end, not the clasp. A hard bank can
         // otherwise open a paper gap between the mantle and shoulder.
-        const span = this.capeBack === undefined ? 0.392 : 0.247;
+        const span = scaledMaster ? 0.247 : 0.392;
         p.addScaledVector(this.right, pinned * (span - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
         p.y -= 0.037 * pinned;
         // Braking a rush can send the free end past the hilt. Keep each

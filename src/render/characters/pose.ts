@@ -1064,7 +1064,7 @@ export class Rig {
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
     if (this.variant === 'shogun') {
       const cut = (this.disciplines ??= new Disciplines());
-      cut.readSlash(v, dt, this.swipeCue);
+      cut.readSlash(v, dt, this.guard!.agile, this.swipeCue);
       this.swipeCue = undefined;
       const lunge = cut.extension;
       if (lunge) {

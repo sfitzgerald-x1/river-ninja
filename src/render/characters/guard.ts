@@ -114,7 +114,7 @@ export class Guard {
   private gaze = 0;
   private side = 0;
   private lean = 0;
-  private master = false;
+  agile = false;
   private bank = 0;
   private drive = 0;
   private glide = 0;
@@ -133,28 +133,32 @@ export class Guard {
   cloth = 0;
 
   update(v: CharacterView, dt: number, scale: number) {
-    const master = (this.master = v.boss === 'shogun');
-    const speedXZ = Math.hypot(v.vel.x, v.vel.z);
-    const move = master ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
+    const master = v.boss === 'shogun';
+    // Footwork is only published during a move. Remember the producer
+    // across its landing, the subsequent tell and the return to guard.
+    this.agile ||= master && (v.height !== 2 || v.footwork !== undefined);
+    const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
+    const move = this.agile ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
     const flight = move === 'dashTell' ? undefined : move;
     const stance =
       !!move ||
-      (master && v.grounded && v.anim === 'stagger') ||
-      (v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && (master || speedXZ < 5))));
+      (this.agile && v.grounded && v.anim === 'stagger') ||
+      (v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && (this.agile || speedXZ < 5))));
     // The master can close over a metre during the chain tell. A static
     // brace here would pull the pelvis underground over a locked rear leg.
-    if (v.anim === 'windup')
-      this.closing =
-        master &&
-        (!!this.flight || (this.closing && this.prior === 'windup') || (v.telegraph === 'slash' && speedXZ > 0.4));
-    else if (v.anim === 'attack' || v.anim === 'recover') this.closing ||= !!this.flight;
+    if (v.anim === 'windup') {
+      const carried = this.closing && this.prior === 'windup';
+      const slash = v.telegraph === 'slash' && (speedXZ > 0.4 || carried);
+      this.closing = master && (slash || !!this.flight || (this.agile && carried));
+    } else if (v.anim === 'attack' || v.anim === 'recover') this.closing ||= !!this.flight;
     else this.closing = false;
     const active = stance || (this.closing && v.grounded);
     // A dormant spawn reports idle → fall → idle before first contact.
     // Don't spend the one-shot salute on that placement tick.
     const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
     if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
-    const guarding = stance;
+    // The two-metre master hands fast strides to the clip but keeps the guard.
+    const guarding = stance || (master && v.grounded && v.anim === 'run');
     if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     const entering = v.anim !== this.prior;
@@ -173,7 +177,7 @@ export class Guard {
       this.valid &&
       !this.saluting &&
       ((guarding && !this.guarding) ||
-        (master && this.guarding && !guarding && v.anim === 'attack') ||
+        (this.agile && this.guarding && !guarding && v.anim === 'attack') ||
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
@@ -183,8 +187,8 @@ export class Guard {
             v.anim === 'sweep')));
     if (this.switching) this.transfer = 0;
     else if (this.transfer < 1) {
-      const seconds =
-        active && v.anim !== 'attack' ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
+      const short = active && !(this.agile && v.anim === 'attack');
+      const seconds = short ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
       this.transfer = Math.min(1, this.transfer + dt / seconds);
     }
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
@@ -239,7 +243,7 @@ export class Guard {
     // Release procedural torso offsets over the tell instead of standing
     // straight up when the weapon takes over. The eyes follow the target
     // first; the hips don't inherit the absolute look direction.
-    if (master) {
+    if (this.agile) {
       this.ready = reset && !this.recorded ? 1 - this.salute : damp(this.ready, active ? 1 - this.salute : 0, 14, dt);
       // Poise breaks interrupt a world-space plant. Fold over that same
       // support rather than standing the master up into Hit_Knockback.
@@ -298,7 +302,7 @@ export class Guard {
     this.lean = clamp((ax * sin + az * cos) * 0.045, -0.105, 0.105);
     this.load = clamp(Math.hypot(ax, az) * 0.019, 0, 0.05);
     this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077, 8, dt);
-    if (master) {
+    if (this.agile) {
       this.side = damp(this.side, this.lateral, 10, dt);
       this.drive = damp(this.drive, this.forward, 10, dt);
       if (!flight) this.bank = damp(this.bank, clamp((ax * cos - az * sin) * 0.115, -0.29, 0.29), 18, dt);
@@ -332,7 +336,7 @@ export class Guard {
       return;
     }
     this.launch = damp(this.launch, 0, 23, dt);
-    this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (master && v.turnDir ? 0.36 : 0.22);
+    this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (this.agile && v.turnDir ? 0.36 : 0.22);
     const stride = clamp((speed / scale) * 0.216, 0.265, 0.465 + 0.115 * this.glide);
     const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
     // Anticipate a hard start even while the torso eases into the new
@@ -340,13 +344,13 @@ export class Guard {
     const travel = Math.max(speed, Math.hypot(dx, dz) * t);
     // Touchdown rounds up to a display sample. Budget half a frame for
     // that quantisation so the supporting knee stays in reach at 15 Hz.
-    if (master && !reset && (this.pursuit || (!this.closing && travel > 5.25))) {
+    if (this.agile && !reset && (this.pursuit || (!this.closing && travel > 5.25))) {
       this.chase(v, scale, dt, travel);
       return;
     }
     const duration = clamp(
       (0.94 * stride) / (travel / scale + 0.22 * Math.abs(this.rate) + 0.001) - dt * 0.5,
-      master ? 0.06 : 0.094,
+      this.agile ? 0.06 : 0.094,
       0.305,
     );
     this.swing = 0;
@@ -386,8 +390,8 @@ export class Guard {
       // Valley guards use the original absolute stride clock. Integrating
       // phase again changes which sample owns touchdown at high rates.
       let elapsed = this.time - b.takeoff;
-      if (master) elapsed = Math.max(elapsed, b.phase * b.duration + dt);
-      if (master && travel > 3) {
+      if (this.agile) elapsed = Math.max(elapsed, b.phase * b.duration + dt);
+      if (this.agile && travel > 3) {
         // Shorten an in-flight step on acceleration. Never rewind it, even
         // when a full run begins before the first slow transfer lands.
         const other = this.boots[1 - i];
@@ -453,7 +457,7 @@ export class Guard {
         // supporting knee straightens, including at reduced display rates.
         boot.duration = this.closing
           ? Math.max(1, Math.round(0.067 / dt)) * dt
-          : Math.ceil(Math.max(master ? 0.06 : 0.13, seconds) / dt - 1e-8) * dt;
+          : Math.ceil(Math.max(this.agile ? 0.06 : 0.13, seconds) / dt - 1e-8) * dt;
         boot.coarse = boot.duration <= 6 * dt;
         this.step = 0;
       }
@@ -614,11 +618,8 @@ export class Guard {
     if (this.switching) this.offGrip.copy(this.lastLeft);
     if (
       this.transfer < 1 &&
-      (this.guarding ||
-        this.salute > 0 ||
-        this.prior === 'windup' ||
-        this.prior === 'recover' ||
-        this.prior === 'attack')
+      ((this.agile && (this.guarding || this.prior === 'attack')) ||
+        (!this.guarding && (this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')))
     ) {
       this.lastLeft.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
       contacts.reachJoint(left, this.lastLeft);
@@ -651,11 +652,11 @@ export class Guard {
   body(scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number) {
     const sway = Math.sin(1.52 * this.time + 0.42);
     const ready = this.ready;
-    const pivot = this.master ? this.gaze : 0;
+    const pivot = this.gaze;
     const brace = this.coil + this.intent + 2.6 * this.dip;
     // Loose pelvis, level eyes. Load the outside knee into the turn;
     // the rib cage counter-rotates so the blade still threatens centre.
-    if (this.master) {
+    if (this.agile) {
       scene.position.x += scale * ready * (0.034 * this.weight + 0.064 * this.side + 0.108 * this.bank);
       scene.position.z += scale * ready * (0.042 * this.drive + 0.067 * this.intent);
       scene.position.y -= scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace + 0.14 * this.broken);
@@ -684,7 +685,7 @@ export class Guard {
     );
     const pitch = ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch);
     nodes.spine_01.rotateX(
-      0.05 * this.forward + this.lean + (this.master ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
+      0.05 * this.forward + this.lean + (this.agile ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
     );
     nodes.spine_01.rotateZ(0.043 * this.lateral - 0.019 * this.weight - ready * (0.128 * this.side + 0.52 * this.bank));
     nodes.spine_01.updateMatrixWorld(true);
@@ -696,7 +697,7 @@ export class Guard {
         0.62 * pivot -
         ready * (0.23 - 0.08 * this.side - 0.085 * this.weight),
     );
-    if (this.master) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath);
+    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath);
     nodes.Head.updateMatrixWorld(true);
   }
   private lead(joint: T.Object3D, angle: number) {
@@ -717,7 +718,7 @@ export class Guard {
       // position was already fitted: release that second compression as
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
-      if ((v.anim === 'recover' || v.anim === 'attack' || this.guarding) && this.transfer < 1) {
+      if ((v.anim === 'recover' || (this.agile && (v.anim === 'attack' || this.guarding))) && this.transfer < 1) {
         this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
         left.setPosition(this.lastLeft);
       } else this.lastLeft.setFromMatrixPosition(left);

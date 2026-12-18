@@ -41,7 +41,7 @@ export class Disciplines {
   // the master's vertical cut takes 0.40 s, counter 0.35 s, chain 0.50 s.
   // The first displayed animTime is zero even when progress is already
   // nonzero. Differences also work with skipped ticks and repeated poses.
-  readSlash(v: CharacterView, dt: number, swipe?: GameEvents['swipe']) {
+  readSlash(v: CharacterView, dt: number, agile: boolean, swipe?: GameEvents['swipe']) {
     // A later tick can break poise before the swipe is drawn. Keep the
     // horizontal contact for the ink only, not the attack pose or lunge.
     const interrupted = this.horizontal && !!swipe && v.anim === 'stagger';
@@ -68,11 +68,17 @@ export class Disciplines {
       // without the bus, use the last planted root before the swipe.
       if (swipe) this.inkCentre.copy(swipe.pos);
       this.inkRadius = swipe?.radius ?? 1.3 * v.height;
-    } else if (v.anim === 'stagger') this.inkAge += 1.5 * dt;
-    else if (cut >= 0 || v.anim === 'recover') this.inkAge += dt;
+    } else if (v.anim === 'stagger') {
+      // Without the lunge the ink covers more of the arc. Give that
+      // longer stroke another 14 ms to retract on a poise break.
+      this.inkAge += (agile ? 1.5 : 1.4) * dt;
+    } else if (cut >= 0 || v.anim === 'recover') this.inkAge += dt;
     else this.inkAge = Infinity;
     if (this.inkAge >= inkDuration) this.inkCentre.copy(v.pos);
     this.lastCut = cut;
+
+    // Both masters paint the swipe; only the footwork rig extends the arm.
+    if (!agile) return;
 
     // Chain progress restarts on contact. The counter instead reports
     // progress through recovery, with 125 ms of visible follow-through.
@@ -121,9 +127,13 @@ export class Disciplines {
     // wrist returns after a forward step clipped the ink.
     if (this.inkAge === 0) this.inkLength = limit;
     else this.inkLength = Math.min(this.inkLength, limit / fraction);
-    steel.decompose(this.pole, this.rotation, this.dir);
+    // The original stagger clip shears the blade under the armour's XZ
+    // scale. A quaternion round trip would change the ray we just clipped.
     const width = fraction * v.height * 0.5;
-    edge.compose(tip, this.rotation, this.dir.set(width, width, fraction * this.inkLength));
+    edge
+      .extractRotation(steel)
+      .scale(this.dir.set(width, width, fraction * this.inkLength))
+      .setPosition(tip);
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
