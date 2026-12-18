@@ -86,6 +86,9 @@ export const EMPRESS_AI = {
   descentDeadline: 2.5, // s: E8 (d) after the descent began she commits to the best column found and comes down there
   airRecastAt: 4.0, // s: E9 not down this long after the descent began → she glides toward her post and casts from the air
   airGlideMax: 1.0, // s: that glide's longest leg before the cast
+  airUnder: 3, // m: E10 a player this close to her ground point during an air cast gets the RING centred on him
+  dropDrift: 3, // m: E10 a broken cast over unsafe ground drifts this far at most toward a safe column while she falls
+  dropDriftSpeed: 12, // m/s that drift (a fall from her hover lasts ≈ 0.3 s)
   commitRadius: 4, // m: the deadline's search round her
   landClear: 0.2, // m kept between her body and another's when she lands
   stuckDash: 1.0, // s without progress toward her band → she dashes out / hops
@@ -412,6 +415,8 @@ export class EmpressActor implements BossActor {
     this.castQueue = [];
     this.pendingRelease = null;
     this.staggerOnLanding = false;
+    this.stunOnLanding = false;
+    this.dropDrift = null;
     this.shurikenHits = 0;
     this.lastKnown = null;
     this.perceived = null;
@@ -674,7 +679,10 @@ export class EmpressActor implements BossActor {
     const c = this.court;
     const inCourt = p.pos.x >= c.min.x - 1 && p.pos.x <= c.max.x + 1 && p.pos.z >= c.min.z - 1 && p.pos.z <= c.max.z + 1;
     if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) return true;
-    return !this.reachable && ctx.time < this.reachCheckAt && this.unreachT + ctx.dt >= EMPRESS_AI.unreachReset - 1e-9;
+    // E10: the AUTHORITATIVE unreachable reset — the reachability refresh due this step is run now (not a cached guess),
+    // then exactly trackReach's rule
+    if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
+    return !this.reachable && this.unreachT + ctx.dt >= EMPRESS_AI.unreachReset - 1e-9;
   }
   private silence(ctx: SimContext): void {
     if (this.dead) return;
@@ -705,6 +713,7 @@ export class EmpressActor implements BossActor {
 
   private breakCast(ctx: SimContext, isCast = true): void {
     if (isCast) this.stats.breaks++;
+    this.dropDrift = null;
     this.staggerOnLanding = false;
     this.castQueue = [];
     this.pendingRelease = null;
@@ -853,6 +862,22 @@ export class EmpressActor implements BossActor {
       case 'drop':
         // a broken cast: she falls (gravity); the breakStun s stun runs from her LANDING (the grounded punish window)
         this.levH = 0;
+        // E10 (3b): over ground not safe to stand on (fire, deep water) the fall drifts — ≤ dropDrift m, swept — toward the
+        // nearest safe column; none in reach: she lands where she is (her own fire burns her like anyone)
+        if (!this.grounded) this.dropSteer(ctx);
+        else this.dropDrift = null;
+        if (this.dropLandedAt === null && this.grounded && this.wet(ctx, this.pos)) {
+          // never in deep water: she recovers to her hover and comes down elsewhere; the stun starts at THAT landing
+          this.stunOnLanding = true;
+          this.baseY = this.pos.y;
+          this.levH = 0;
+          this.levTarget = EMPRESS.levitate.height;
+          this.grounded = false;
+          this.setAct('descend');
+          this.col = null;
+          this.startGlide(ctx);
+          break;
+        }
         if (this.dropLandedAt === null && this.grounded) this.dropLandedAt = ctx.time;
         if (this.dropLandedAt !== null && ctx.time - this.dropLandedAt >= TUNE.breakStun - 1e-9) {
           this.dropLandedAt = null;
@@ -909,6 +934,7 @@ export class EmpressActor implements BossActor {
   private setAct(a: Act): void {
     this.act = a;
     this.actT = 0;
+    if (a !== 'charge' && a !== 'cast') this.airCasting = false;
     if (a === 'descend') {
       this.descT = 0;
       this.descAge = 0;
@@ -1016,7 +1042,7 @@ export class EmpressActor implements BossActor {
       this.airGlide = true;
       this.airGlideT = 0;
       this.col = null;
-      this.glideTo = { ...this.post };
+      this.glideTo = this.safeAirColumn(ctx); // null: she is over a safe column already — she casts from here
     }
     if (this.airGlide) {
       this.airGlideT += ctx.dt;
@@ -1113,7 +1139,12 @@ export class EmpressActor implements BossActor {
       this.grounded = true;
       this.col = null;
       ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: (this.descY0 - col.y) * 2 / EMPRESS_AI.descend });
-      if (this.staggerOnLanding) {
+      if (this.stunOnLanding) {
+        // E10: a broken cast that fell into deep water recovered to hover; the stun starts at this landing
+        this.stunOnLanding = false;
+        this.setAct('drop');
+        this.dropLandedAt = ctx.time;
+      } else if (this.staggerOnLanding) {
         this.staggerOnLanding = false;
         this.setAct('stagger'); // E8: her poise broke after the release — the stagger follows the cast
       } else this.setAct('recover');
@@ -1123,15 +1154,95 @@ export class EmpressActor implements BossActor {
     this.vel = { x: 0, y: 0, z: 0 };
   }
 
+  /**
+   * E10 (3a): the fallback's hover destination — a column she could stand on (touchOk: dry, unburnt, in her court,
+   * standable, ≥ glideClear m from bodies), the nearest one along the way toward her post, else the nearest anywhere in
+   * her court, reachable at hover height. Null when she is over one already (she stays).
+   */
+  private safeAirColumn(ctx: SimContext): Vec3 | null {
+    const y = this.pos.y;
+    const here = this.columnBelow(ctx, this.pos.x, this.pos.z, y);
+    if (here && this.touchOk(ctx, here)) return null;
+    const ok = (x: number, z: number): Vec3 | null => {
+      const c = this.columnBelow(ctx, x, z, y);
+      return c && this.touchOk(ctx, c) && this.columnClear(ctx, c, y) && this.pathClear(ctx, c, y) ? c : null;
+    };
+    const d = distXZ(this.pos, this.post);
+    for (let s = 0.5; s <= d + 1e-6; s += 0.5) {
+      const f = s / Math.max(d, 1e-6);
+      const c = ok(this.pos.x + (this.post.x - this.pos.x) * f, this.pos.z + (this.post.z - this.pos.z) * f);
+      if (c) return c;
+    }
+    let best: Vec3 | null = null;
+    let bd = Infinity;
+    const r = this.courtRect;
+    for (let x = r.x0 + 0.5; x < r.x1; x += 1)
+      for (let z = r.z0 + 0.5; z < r.z1; z += 1) {
+        const dd = Math.hypot(x - this.pos.x, z - this.pos.z);
+        if (dd >= bd) continue;
+        const c = ok(x, z);
+        if (c) {
+          bd = dd;
+          best = c;
+        }
+      }
+    return best;
+  }
+
+  /** E10 (3b): the falling drift of a broken cast — toward the nearest safe column within dropDrift m (null: none / safe here). */
+  private dropSteer(ctx: SimContext): void {
+    const safe = (c: Vec3 | null): c is Vec3 => !!c && !this.wet(ctx, c) && !hazardAt(ctx.physics, c) && !this.fire!.burns(ctx, c, 'player');
+    if (this.dropDrift === null) {
+      const here = this.columnBelow(ctx, this.pos.x, this.pos.z, this.pos.y);
+      if (safe(here)) {
+        this.dropDrift = { x: this.pos.x, z: this.pos.z };
+        return;
+      }
+      let best: { x: number; z: number } | null = null;
+      for (let r = 0.5; r <= EMPRESS_AI.dropDrift + 1e-6 && !best; r += 0.5)
+        for (let k = 0; k < 16; k++) {
+          const f = forwardFromYaw((k * Math.PI) / 8);
+          const c = this.columnBelow(ctx, this.pos.x + f.x * (r + R), this.pos.z + f.z * (r + R), this.pos.y);
+          if (safe(c) && this.pathClear(ctx, c, this.pos.y)) {
+            best = { x: this.pos.x + f.x * (r + R), z: this.pos.z + f.z * (r + R) };
+            break;
+          }
+        }
+      this.dropDrift = best ?? { x: this.pos.x, z: this.pos.z };
+    }
+    const t = this.dropDrift;
+    const d = Math.hypot(t.x - this.pos.x, t.z - this.pos.z);
+    const st = Math.min(d, EMPRESS_AI.dropDriftSpeed * ctx.dt);
+    if (st < 1e-6) return;
+    const next = { x: this.pos.x + ((t.x - this.pos.x) / d) * st, y: this.pos.y, z: this.pos.z + ((t.z - this.pos.z) / d) * st };
+    if (!ctx.physics.isFree(this.standBox(next)) || this.selfBlocked(ctx, next)) return;
+    this.pos.x = next.x;
+    this.pos.z = next.z;
+  }
+  private dropDrift: { x: number; z: number } | null = null;
+  private stunOnLanding = false;
+
+  /** E10 (4): an air cast's aim at the decision step — his position as he stands (null: not an air cast / no player). */
+  private airAim(ctx: SimContext): { P: Vec3; under: boolean } | null {
+    const p = ctx.player;
+    if (!this.airCasting || !p || !p.alive()) return null;
+    const under = distXZ(p.pos, this.pos) <= EMPRESS_AI.airUnder;
+    if (under || this.seen || this.insideCourt(p.pos, 0)) return { P: { ...p.pos }, under };
+    return null;
+  }
+  private airCasting = false;
+
   /** E9 (b): a new cast from the air — an ordinary charge with its full tell, the pattern by her usual rules. */
   private airCast(ctx: SimContext): void {
     this.airGlide = false;
     this.glideTo = null;
     this.descAge = 0;
-    const P = this.perceived ?? this.lastKnown ?? this.pos;
+    const pl = ctx.player && ctx.player.alive() ? ctx.player : null;
+    const underNow = !!pl && distXZ(pl.pos, this.pos) <= EMPRESS_AI.airUnder;
+    const P = underNow ? { ...pl!.pos } : (this.perceived ?? this.lastKnown ?? this.pos);
     const n = this.phase() === 2 ? 2 : 1;
     const patterns: Pattern[] = [];
-    for (let i = 0; i < n; i++) patterns.push(this.unreachT >= EMPRESS_AI.unreachAnswer ? 'fan' : this.pickPattern());
+    for (let i = 0; i < n; i++) patterns.push(underNow ? 'ring' : this.unreachT >= EMPRESS_AI.unreachAnswer ? 'fan' : this.pickPattern());
     const first = this.silenced || !this.engaged ? null : this.choose(ctx, patterns[0], P);
     const charge = this.phase() === 2 ? 1.6 : EMPRESS.levitate.charge;
     const landAt = ctx.time + charge + FIXED_DT + (first ? this.landDelay(first, P) : 0);
@@ -1151,6 +1262,7 @@ export class EmpressActor implements BossActor {
     this.recast = true;
     this.holdCue = false;
     this.stats.airCasts++;
+    this.airCasting = true;
     this.setAct('charge');
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: this.pos.x, y: this.baseY, z: this.pos.z }, kind: 'fire', duration: charge + FIXED_DT });
   }
@@ -1354,19 +1466,20 @@ export class EmpressActor implements BossActor {
    * Unreachable for unreachAnswer s → she answers at range (fan, any distance in its reach; the path rule has no route to
    * keep) and burns his shurikens out of the air after the first; for unreachReset s → she disengages and resets.
    */
+  private refreshReach(ctx: SimContext, p: Actor): void {
+    this.reachCheckAt = ctx.time + EMPRESS_AI.reachEvery;
+    const c = this.courtRect;
+    const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
+    const from = { x: this.pos.x, y: this.levH > 0 ? this.baseY : this.onPillar ? this.post.y : this.pos.y, z: this.pos.z };
+    this.reachable = this.canReach(ctx, p.pos, this.onPillar ? this.reachPoint(ctx, p.pos) : from, rect);
+  }
   private trackReach(ctx: SimContext): void {
     const p = ctx.player;
     if (!this.engaged || this.dead || !p || !p.alive()) {
       this.unreachT = 0;
       return;
     }
-    if (ctx.time >= this.reachCheckAt) {
-      this.reachCheckAt = ctx.time + EMPRESS_AI.reachEvery;
-      const c = this.courtRect;
-      const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
-      const from = { x: this.pos.x, y: this.levH > 0 ? this.baseY : this.onPillar ? this.post.y : this.pos.y, z: this.pos.z };
-      this.reachable = this.canReach(ctx, p.pos, this.onPillar ? this.reachPoint(ctx, p.pos) : from, rect);
-    }
+    if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
     if (this.reachable) {
       this.unreachT = 0;
       this.unreachHitTaken = false;
@@ -2028,15 +2141,25 @@ export class EmpressActor implements BossActor {
             this.stats.releaseHeld++;
             if (this.holdCue) cue(FIXED_DT);
           }
-          this.pendingRelease = { pat: this.castQueue.shift()!, P: { ...(this.castTarget ?? this.pos) }, at: ctx.time };
+          let pat = this.castQueue.shift()!;
+          let at = { ...(this.castTarget ?? this.pos) };
+          // E10: an AIR cast picks its pattern and aim from where he stands at the decision step — within airUnder m of
+          // her ground point (she cannot see straight down) the RING centred on him
+          const aim = this.airAim(ctx);
+          if (aim) {
+            at = aim.P;
+            pat = aim.under ? (this.choose(ctx, 'ring', aim.P) ?? 'fan') : (this.choose(ctx, pat, aim.P) ?? 'fan');
+          }
+          this.pendingRelease = { pat, P: at, at: ctx.time };
         }
       }
     } else if (this.act === 'cast') {
       if (this.actT >= EMPRESS_AI.castPose - 1e-9) {
         if (this.castQueue.length) {
           // phase 2: the second pattern back to back (choose again against the new fire)
-          const P = this.perceived ?? this.castTarget ?? this.pos;
-          const next = this.choose(ctx, this.castQueue[0], P);
+          const aim = this.airAim(ctx);
+          const P = aim?.P ?? this.perceived ?? this.castTarget ?? this.pos;
+          const next = aim?.under ? (this.choose(ctx, 'ring', P) ?? this.choose(ctx, 'fan', P)) : this.choose(ctx, this.castQueue[0], P);
           if (next) {
             this.castQueue[0] = next;
             const at = ctx.time + 0.4 + this.landDelay(next, P);
@@ -2161,19 +2284,27 @@ export class EmpressActor implements BossActor {
   }
 
   /** Lines light at their time; rings close and burn whoever they touch (once). Independent of what she does. */
+  /**
+   * E10: every damage pass runs over a SNAPSHOT and stops the moment a delivery silences her (his death empties her
+   * effects synchronously): it never touches the cleared list or another target afterwards.
+   */
   private updateEffects(ctx: SimContext): void {
-    for (let i = this.effects.length - 1; i >= 0; i--) {
-      const e = this.effects[i];
+    const drop = (e: Effect) => {
+      const k = this.effects.indexOf(e);
+      if (k >= 0) this.effects.splice(k, 1);
+    };
+    for (const e of [...this.effects].reverse()) {
+      if (this.silenced || !this.effects.includes(e)) return;
       if (e.kind === 'line') {
         if (!e.lit && ctx.time + 1e-9 >= e.lightAt) {
           e.lit = true;
+          drop(e);
           this.lightLine(ctx, e);
-          this.effects.splice(i, 1);
         }
         continue;
       }
       const r = this.ringRadius(e, ctx.time);
-      for (const a of ctx.actors) {
+      for (const a of [...ctx.actors]) {
         if (a.faction === 'enemy' || !a.alive() || e.hitIds.has(a.id)) continue;
         const b = a.bounds();
         const feet = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
@@ -2184,22 +2315,26 @@ export class EmpressActor implements BossActor {
         if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && clear()) {
           e.hitIds.add(a.id);
           deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
+          if (this.silenced) return;
         }
       }
       // it ignites at its centre exactly startTime + closeTime (groundTell), admitted again then (B3)
       if (ctx.time + 1e-9 >= e.start + EMPRESS.ring.closeTime) {
+        drop(e);
         const disc = this.placeable(ctx, [{ pos: { ...e.centre }, r: EMPRESS_AI.ringCentrePatch }]);
         const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
         if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r);
         else this.stats.refusedIgnitions++;
-        this.effects.splice(i, 1);
       }
     }
   }
 
+
   private wet(ctx: SimContext, p: Vec3): boolean {
     const w = ctx.physics.waterAt(p.x, p.z);
-    return !!w && w.depth > FIRE.waterDepth;
+    if (w && w.depth > FIRE.waterDepth) return true;
+    // E10: deep-water zones too (a zone the level adds at run time)
+    return ctx.physics.inZone({ min: { x: p.x - 0.1, y: p.y - 0.1, z: p.z - 0.1 }, max: { x: p.x + 0.1, y: p.y + 0.1, z: p.z + 0.1 } }, 'deepWater');
   }
 
   /** E7: from `o` toward `end`, the part before the first CURRENT solid (backed off by the line's half-width). */
@@ -2247,8 +2382,9 @@ export class EmpressActor implements BossActor {
       this.stats.refusedIgnitions++;
       return;
     }
-    // 1 pip to anyone on it at this instant (not in water, not jumping over it)
-    for (const a of ctx.actors) {
+    // 1 pip to anyone on it at this instant (not in water, not jumping over it); E10: a snapshot, and nothing more of it
+    // once a delivery silences her (his death)
+    for (const a of [...ctx.actors]) {
       if (a.faction === 'enemy' || !a.alive()) continue;
       const b = a.bounds();
       const feet = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
@@ -2260,6 +2396,7 @@ export class EmpressActor implements BossActor {
       const from = { x: n.x, y: ctx.physics.groundHeight(n.x, n.z, e.a.y + 1).y + 1.0, z: n.z };
       if (!ctx.physics.lineOfSight(from, { x: feet.x, y: feet.y + 1.0, z: feet.z })) continue;
       deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
+      if (this.silenced) return;
     }
     for (const d of discs) this.ignite(ctx, d.pos, d.r);
   }
@@ -2294,6 +2431,14 @@ export class EmpressActor implements BossActor {
     for (const t of targetsInWedge(ctx, w, hostileTo('enemy'))) {
       if (!this.cutOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: EMPRESS.twoCut.damage, knockback: EMPRESS_AI.cutKnockback }));
+      if (this.silenced) {
+        // E10: the cut killed him — nothing more of this strike (no second cut, no cue)
+        this.unland('cut1');
+        this.unland('cut2');
+        this.cutsLeft = 0;
+        this.setAct('cutRecover');
+        return;
+      }
     }
     this.unland(this.cutsLeft === 2 ? 'cut1' : 'cut2');
     // (a) cut 2 has its own tell: from cut 1 to cut 2
