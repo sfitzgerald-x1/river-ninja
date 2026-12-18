@@ -16,6 +16,9 @@ export interface StealthProfile {
   noiseRadius: number;
   /** Not there to be perceived at all (the spawn-in ink swipe): never seen, at any distance. Set noiseRadius 0 with it. */
   untargetable?: boolean;
+  /** PHASE (still): invisible and undetectable — set together with hidden, untargetable and noiseRadius 0. Light enemies
+   *  that cannot perceive a phased attacker may be assassinated whatever their awareness (see isPhased). */
+  phased?: boolean;
 }
 
 /**
@@ -210,6 +213,15 @@ export function assassinationOpening(attacker: Actor, target: Actor): Assassinat
 }
 
 export const isUnawareForAssassination = (a: Awareness): boolean => a === 'unaware' || a === 'suspicious';
+/**
+ * Is `attacker` a PHASED player (the Phase ability's invisibility)? Enemy modules use it in canBeAssassinatedBy:
+ * `isUnawareForAssassination(awareness) || isPhased(attacker)` — light enemies only; majors are filtered by
+ * findAssassinationTarget. Duck-typed so perception.ts does not import the player seam.
+ */
+export const isPhased = (attacker: Actor): boolean => {
+  const st = (attacker as { stealth?: () => StealthProfile }).stealth;
+  return attacker.faction === 'player' && typeof st === 'function' && st.call(attacker).phased === true;
+};
 
 export interface AssassinationTarget {
   target: Actor;
