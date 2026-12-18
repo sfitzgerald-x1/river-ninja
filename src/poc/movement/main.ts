@@ -1,8 +1,10 @@
-// POC page: Movement & Parkour (3D). Third-person greybox build on the 3D test range with the real player motor
-// (src/mechanics/player) and no combat. Three training dummies spar so dodges / hits / perfect dodges can be felt.
+// POC page: Movement & Parkour (3D). Third-person build on the 3D test range with the real player motor
+// (src/mechanics/player), the real combat kit (sword + shurikens), the ink character rig, ink VFX and the ink HUD.
+// B toggles back to greybox characters + the movement debug HUD. Three training dummies spar so dodges / hits /
+// perfect dodges can be felt.
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { Action, CharacterView, GameEvents, InputState } from '../../core/contract';
+import type { Action, CharacterRenderer, CharacterView, GameEvents, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
@@ -11,7 +13,12 @@ import { dampAngle, distXZ, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
+import { createCombatKit } from '../../mechanics/combat';
 import { createPlayer } from '../../mechanics/player';
+import { buildHudView } from '../../mechanics/shared/enemy';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkVfx } from '../../render/vfx';
+import { InkHud } from '../../ui';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { FEEL, MOVE, PLAYER } from '../../mechanics/shared/tuning';
@@ -19,7 +26,8 @@ import { FEEL, MOVE, PLAYER } from '../../mechanics/shared/tuning';
 const stage = createStage();
 const level = makeTestLevel();
 const sim = new Sim(level);
-const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+const kit = createCombatKit();
+const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
 sim.add(player);
 
 // --- sparring dummies: telegraph 0.45 s, then a 1-pip slash if the player is still in reach --------
@@ -40,14 +48,38 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 const world = new GreyboxWorld();
 world.init(level, stage.scene, stage.renderer);
-const chars = new GreyboxCharacters();
+// characters: the ink rig (default) or greybox capsules (B); VFX + HUD only in ink mode
+let ink = true;
+let chars: CharacterRenderer = new InkCharacterRenderer();
 chars.init(stage.scene);
+const vfx = new InkVfx();
+vfx.attach(sim.events);
+const beforeVfx = new Set(stage.scene.children);
+vfx.init(stage.scene, stage.camera);
+/** The meshes InkVfx added to the scene: hidden in greybox mode (it keeps simulating, so nothing freezes). */
+const vfxObjects = stage.scene.children.filter((o) => !beforeVfx.has(o));
+vfx.setGroundSampler((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
+const hud = new InkHud();
+hud.attach(sim.events);
+function setInk(on: boolean) {
+  ink = on;
+  chars.dispose();
+  chars = on ? new InkCharacterRenderer() : new GreyboxCharacters();
+  chars.init(stage.scene);
+  debug = !on;
+  for (const o of vfxObjects) o.visible = on;
+  if (!on) cam.shake = { x: 0, y: 0, z: 0 };
+}
 
 // --- feature teleports (T) and respawn (G) -------------------------------------------------------
 const FEATURES: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'meadow', pos: { x: 0, y: 0, z: 2 }, yaw: 0 },
   { name: 'vault wall (1 m)', pos: { x: 4, y: 0, z: 12 }, yaw: 0 },
-  { name: 'stream', pos: { x: 8, y: 0, z: 38 }, yaw: 0 },
+  { name: 'stream (sprint across: water run)', pos: { x: 20, y: 0, z: 34 }, yaw: 0 },
+  { name: 'ford (wade)', pos: { x: 35, y: 0, z: 40 }, yaw: 0 },
   { name: 'cliff (12 m, climbable)', pos: { x: 15, y: 0, z: 72 }, yaw: 0 },
   { name: 'wall-run wall (east face)', pos: { x: 38, y: 0, z: 58 }, yaw: -0.3 },
   { name: 'wall-jump shaft', pos: { x: -42.5, y: 0, z: 74 }, yaw: Math.PI / 2 },
@@ -60,6 +92,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat || !player.alive()) return; // no auto-repeat; dead: wait for the respawn
   if (e.code === 'KeyT') pending = 'teleport';
   if (e.code === 'KeyG') pending = 'respawn';
+  if (e.code === 'KeyB') setInk(!ink);
 });
 
 // --- events: hit-stop / slow-mo, event log --------------------------------------------------------
@@ -88,7 +121,7 @@ sim.events.onAny((type, p) => {
   if (eventLog.length > 8) eventLog.shift();
 });
 
-let debug = true;
+let debug = false;
 const trail: { pos: Vec3; t: number }[] = [];
 const prevPos = new Map<number, Vec3>();
 const telegraphs: { id: number; until: number }[] = [];
@@ -96,13 +129,15 @@ const telegraphs: { id: number; until: number }[] = [];
 pocOverlay('Movement & Parkour', [
   'Click the view to capture the mouse (look around); Esc releases it',
   'W A S D: move (camera-relative)',
+  'Sword: left click or F (hold to charge the spin) · shuriken: right click or R · assassinate: E · lock-on: Q',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
   'Shift tap: dodge roll / air dash (i-frames) · hold Shift or X: sprint (latches while you keep moving)',
   'C or Ctrl: sneak (hold, slow) · slide (press while running) · let go of a wall / ledge',
-  'Run or jump into walls to wall-run (along or up) · move into blue-edged faces to climb (W/S/A/D on the wall)',
+  'Jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall) · running into a climbable face just stops you · run into plain walls to wall-run (along or up; along climbable ones only at an angle; never on trees)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
-  'F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=wallrun, climb, vault or slide to the URL; &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
+  'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
+  'Scripted demos: add ?demo=wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -152,6 +187,20 @@ const hold = (i: InputState, ...as: Action[]) => {
 let demoJumped = false;
 let demoRan = false;
 const DEMOS: Record<string, Demo> = {
+  swim: {
+    start: { pos: { x: -6, y: -1.4, z: 50 }, yaw: 0 },
+    drive(i) {
+      hold(i, 'forward');
+      i.cameraYaw = 0;
+    },
+  },
+  water: {
+    start: { pos: { x: 20, y: 0, z: 34 }, yaw: 0 },
+    drive(i) {
+      hold(i, 'forward', 'sprint');
+      i.cameraYaw = 0;
+    },
+  },
   wallrun: {
     start: { pos: { x: 38, y: 0, z: 58 }, yaw: -0.25 },
     drive(i) {
@@ -165,7 +214,20 @@ const DEMOS: Record<string, Demo> = {
     },
   },
   climb: {
-    start: { pos: { x: 15, y: 0, z: 74 }, yaw: 0 },
+    // walk at the cliff (you just stop against it), then jump onto it → climb
+    start: { pos: { x: 15, y: 0, z: 76 }, yaw: 0 },
+    drive(i) {
+      hold(i, 'forward');
+      i.cameraYaw = 0;
+      if (!demoJumped && sim.time > 1.2 && player.motor.grounded) {
+        demoJumped = true;
+        press(i, 'jump');
+      }
+    },
+  },
+  cliffstop: {
+    // walking into the climbable cliff on the ground: no climb, the body stops at the face
+    start: { pos: { x: 15, y: 0, z: 76 }, yaw: 0 },
     drive(i) {
       hold(i, 'forward');
       i.cameraYaw = 0;
@@ -194,6 +256,8 @@ const demo = demoName && Object.hasOwn(DEMOS, demoName) ? DEMOS[demoName] : unde
 /** `&amp;pause=&lt;anim&gt;[:seconds]` freezes the sim once the player's anim has played that long (deterministic screenshots). */
 const pauseSpec = new URLSearchParams(location.search).get('pause');
 const [pauseAnim, pauseAfter] = pauseSpec ? [pauseSpec.split(':')[0], Number(pauseSpec.split(':')[1] ?? 0.2)] : [null, 0];
+/** `&amp;at=&lt;seconds&gt;` freezes the sim at that sim time. */
+const pauseAt = Number(new URLSearchParams(location.search).get('at') ?? NaN);
 if (demo) {
   player.teleport(demo.start.pos, sim.context(emptyInput(), FIXED_DT), demo.start.yaw);
   cam.snap(player.pos, demo.start.yaw);
@@ -204,7 +268,9 @@ const loop = new Loop({
     const i = input.sample(dt);
     if (demo) {
       demo.drive(i);
-      cam.yaw = dampAngle(cam.yaw, demoName === 'wallrun' ? -0.9 : i.cameraYaw, 3, FIXED_DT); // wallrun: camera swings out to watch from the side
+      // wallrun / water: the camera swings out to watch from the side
+      const side = demoName === 'wallrun' ? -0.9 : demoName === 'water' || demoName === 'swim' ? 0.9 : i.cameraYaw;
+      cam.yaw = dampAngle(cam.yaw, side, 3, FIXED_DT);
     }
     if (i.pressed.debug) debug = !debug;
     if (!player.alive()) pending = null;
@@ -227,6 +293,7 @@ const loop = new Loop({
     for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
     sim.step(i, FIXED_DT * scale);
     sparStep(FIXED_DT * scale);
+    if (Number.isFinite(pauseAt) && sim.time >= pauseAt) loop.paused = true;
     if (pauseAnim) {
       const v = player.view();
       if (v.anim === pauseAnim && v.animTime >= pauseAfter) loop.paused = true;
@@ -246,18 +313,29 @@ const loop = new Loop({
       return v;
     });
     const pv = views.find((v) => v.id === player.id)!;
+    const t = sim.time;
+    const dt = loop.paused ? 0 : frameDt;
+    cam.shake = ink ? vfx.shakeOffset() : { x: 0, y: 0, z: 0 };
     cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
-    chars.sync(views);
+    chars.sync(views, dt, t);
+    chars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
+    vfx.update(dt, views, t); // always simulated (effects expire normally); only drawn in ink mode
+    if (!ink) for (const o of vfxObjects) o.visible = false; // the batches re-show themselves on flush
+    hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
-    drawOverlay(pv);
+    const ctx = stage.beginOverlay();
+    if (ink) {
+      vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
+      hud.draw(ctx, stage.width, stage.height, t, stage.project);
+    }
+    drawOverlay(ctx, pv);
   },
 });
 loop.start();
 
 // --- overlay: speed trail, telegraph rings, HP pips, debug HUD ------------------------------------
-function drawOverlay(pv: CharacterView) {
-  const ctx = stage.beginOverlay();
+function drawOverlay(ctx: CanvasRenderingContext2D, pv: CharacterView) {
   const W = stage.width;
   const H = stage.height;
   // speed trail: fading ink dots at the chest along the last 0.35 s
@@ -286,8 +364,8 @@ function drawOverlay(pv: CharacterView) {
     ctx.arc(p.x, p.y, 8 + 22 * ((t.until - sim.time) / WINDUP), 0, Math.PI * 2);
     ctx.stroke();
   }
-  // HP pips (bottom left)
-  for (let i = 0; i < PLAYER.maxHp; i++) {
+  // HP pips (bottom left; the ink HUD draws its own)
+  for (let i = 0; i < (ink ? 0 : PLAYER.maxHp); i++) {
     ctx.fillStyle = i < player.hp() ? '#c8231c' : 'rgba(20,20,20,0.2)';
     ctx.beginPath();
     ctx.arc(28 + i * 22, H - 28, 8, 0, Math.PI * 2);

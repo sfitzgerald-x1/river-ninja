@@ -6,7 +6,7 @@ import { Forms } from './forms';
 import { SlidingGate } from './gate';
 import { terrainTiles } from './tiles';
 import { Grove } from './grove';
-import { ground, inkField, riverMesh, washMaterial } from './pigment';
+import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mountains, skydome, mist } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
@@ -42,8 +42,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     const wash = washMaterial(field, b, true);
-    Object.assign(wash.uniforms, contact(level));
-    for (const tile of terrainTiles(ground(level.terrain, wash))) {
+    Object.assign(wash.uniforms, contact(level, field));
+    for (const tile of terrainTiles(ground(level.terrain, wash), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
     }
@@ -65,17 +65,19 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
       this.gates.set(id, door);
-      this.root.add(...door.leaves);
+      this.root.add(...door.leaves, door.impact);
     }
     for (const draws of batches.values()) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      // Write the fort and village silhouettes before shading the ground behind them.
+      mesh.renderOrder = -1;
       mesh.receiveShadow = mesh.castShadow = true;
       this.root.add(mesh);
     }
     this.grove = new Grove(level);
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    for (const m of [...level.rivers.map(r => riverMesh(r, field, b)), mist(level, field)]) {
+    for (const m of [...level.rivers.flatMap(r => riverMeshes(r, field, b)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }

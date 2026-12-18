@@ -8,7 +8,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { FREE, ROOTED, type MotorDirective, type MotorView, type PlayerCombatModule } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { rig, type InputSpec, type Rig, jumpOnto } from './testkit';
 
 const DT = FIXED_DT;
 const EAST = -Math.PI / 2; // camera yaw whose forward is −X
@@ -44,20 +44,22 @@ interface Traversal {
   name: string;
   spawn: Vec3;
   input: InputSpec;
+  /** The approach input (default `input`): faces to climb are JUMPED onto. */
+  approach?: (i: number) => InputSpec;
   /** Ready to watch: the mantle / vault we care about has started. */
   ready: (r: Rig) => boolean;
 }
 const TRAVERSALS: Traversal[] = [
   { name: 'vault over the 1 m wall', spawn: { x: 4, y: 0, z: 13 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'mantle' },
-  { name: 'cliff-top mantle (12 m)', spawn: { x: 15, y: 0, z: 76 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'mantle' && r.p.pos.y > 8 },
-  { name: 'mantle onto the 6 m overhanging ledge', spawn: { x: 0, y: 0, z: 76 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'mantle' },
+  { name: 'cliff-top mantle (12 m)', spawn: { x: 15, y: 0, z: 76 }, input: { down: ['forward'] }, approach: jumpOnto(), ready: (r) => r.p.motor.mode === 'mantle' && r.p.pos.y > 8 },
+  { name: 'mantle onto the 6 m overhanging ledge', spawn: { x: 0, y: 0, z: 76 }, input: { down: ['forward'] }, approach: jumpOnto(), ready: (r) => r.p.motor.mode === 'mantle' },
 ];
 
 describe('B2: mantles and vaults never pass through solids', () => {
   for (const t of TRAVERSALS) {
     it(`${t.name}: every step is collision-free and ends on top`, () => {
       const r = rig(t.spawn);
-      expect(r.until(() => t.ready(r), t.input, 600)).toBeGreaterThanOrEqual(0);
+      expect(r.until(() => t.ready(r), t.approach ?? t.input, 600)).toBeGreaterThanOrEqual(0);
       const ph = r.sim.physics;
       let steps = 0;
       while (r.p.motor.mode === 'mantle') {
@@ -75,7 +77,7 @@ describe('B2: mantles and vaults never pass through solids', () => {
           const r = rig(t.spawn);
           const d = new TrainingDummy({ id: 50, pos: { x: t.spawn.x - 20, y: 0, z: t.spawn.z } });
           r.sim.add(d);
-          r.until(() => t.ready(r), t.input, 600);
+          r.until(() => t.ready(r), t.approach ?? t.input, 600);
           const path = [...r.p.body.mantleRoute()];
           expect(path.length).toBeGreaterThan(1);
           r.until(() => r.p.view().animProgress >= frac, t.input, 60);
@@ -170,7 +172,7 @@ describe('S-ascent (R1) and S-coyote/dash (R2)', () => {
     expect(r.p.body.airDashAvailable).toBe(true); // never used this airtime
   });
 
-  it('R2: the air dash is restored only by the ground or a finished mantle — not by a wall jump, wall run, climb or hang', () => {
+  it('R2 (+ water ruling): the air dash is restored by the ground, a finished mantle, a climb or a hang — not by a wall jump or wall run', () => {
     const r = rig({ x: -42.5, y: 0, z: 74 });
     r.step({ down: ['jump'], pressed: ['jump'] });
     r.run(3, { down: ['jump'] });
@@ -185,14 +187,14 @@ describe('S-ascent (R1) and S-coyote/dash (R2)', () => {
     expect(r.p.motor.mode).toBe('air');
     r.until(() => r.p.motor.grounded, {}, 200);
     expect(r.p.body.airDashAvailable).toBe(true);
-    // climb + hang do not restore it either
+    // a climb restores it (water ruling: climb / climb zone / ledge hang restore both)
     const c = rig({ x: 15, y: 0, z: 78.4 });
     c.step({ down: ['jump'], pressed: ['jump'] });
     c.run(3, { down: ['jump'] });
     c.step({ down: ['forward'], pressed: ['dodge'] }); // dash into the cliff face
     c.until(() => c.p.motor.mode === 'climb' || c.p.motor.grounded, { down: ['forward'] }, 120);
     expect(c.p.motor.mode).toBe('climb');
-    expect(c.p.body.airDashAvailable).toBe(false);
+    expect(c.p.body.airDashAvailable).toBe(true);
   });
 
   it('a dash cancels the wall coyote; the wall coyote ages in every mode', () => {
@@ -265,18 +267,17 @@ describe('S-directive: one-shot precedence', () => {
     r.step({ down: ['right'] });
     expect(r.p.yaw).toBeCloseTo(2, 6);
   });
-  const ATTACHED: { mode: string; spawn: Vec3; input: InputSpec; yaw?: number; ready: (r: Rig) => boolean }[] = [
+  const ATTACHED: { mode: string; spawn: Vec3; input: InputSpec; yaw?: number; ready: (r: Rig) => boolean }[] = [ // climb: jumped onto (first step)
     { mode: 'climb', spawn: { x: 15, y: 0, z: 78 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'climb' },
     { mode: 'ledgeHang', spawn: { x: 0.4, y: 0, z: 19 }, input: { down: ['forward', 'jump'], move: { x: 0, y: 0.4 } }, ready: (r) => r.p.motor.mode === 'ledgeHang' },
-    { mode: 'mantle', spawn: { x: 4, y: 0, z: 13 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'mantle' && r.p.motor.modeTime > 0.05 },
     { mode: 'wallRun', spawn: { x: 39, y: 0, z: 85 }, input: { down: ['forward', 'sprint'], yaw: EAST }, ready: (r) => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.1 },
   ];
   for (const a of ATTACHED)
     for (const which of ['snapYaw', 'snapTo'] as const)
-      it(`${which} ends ${a.mode}`, () => {
+      it(`${which} ends ${a.mode} (scripted mantle / vault / air dash: see v2.test.ts › f)`, () => {
         const r = combatRig(a.spawn);
         if (a.mode === 'ledgeHang') r.step({ ...a.input, pressed: ['jump'] });
-        expect(r.until(() => a.ready(r), a.input, 300)).toBeGreaterThanOrEqual(0);
+        expect(r.until(() => a.ready(r), a.mode === 'climb' ? jumpOnto(a.input) : a.input, 300)).toBeGreaterThanOrEqual(0);
         const to = { ...r.p.pos };
         r.fixed(which === 'snapYaw' ? { ...FREE, snapYaw: 1 } : { ...FREE, snapTo: to });
         r.step({});
@@ -349,7 +350,7 @@ describe('S-letgo: C lets go everywhere and nothing re-attaches during the coold
   });
   it('climb: C lets go; W held into the face does not re-climb during the cooldown', () => {
     const r = rig({ x: 15, y: 0, z: 78 });
-    expect(r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120)).toBeGreaterThan(0);
+    expect(r.until(() => r.p.motor.mode === 'climb', jumpOnto(), 120)).toBeGreaterThan(0);
     r.run(40, { move: { x: 0, y: 1 } });
     r.step({ down: ['forward', 'sneak'], pressed: ['sneak'] });
     expect(r.p.motor.mode).toBe('air');
@@ -445,10 +446,17 @@ describe('S-sneak, S-latch, S-reset', () => {
 // ------------------------------------------------------------------------------------------------- climb zones
 describe('S-zones: climb zones', () => {
   const vines = (l: Level) => l.zones.push({ id: 992, kind: 'climb', box: box3(-20, 0, 20, -10, 8, 21) });
-  it('are entered from the ground by moving into them; Space leaps; C drops', () => {
+  it('are entered by jumping into them (never from the ground); Space leaps; C drops', () => {
     const r = rig({ x: -15, y: 0, z: 18 }, { level: vines });
-    r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120);
+    // walking into the vines (z 20…21) on the ground: no climb
+    r.until(() => r.p.pos.z > 20.3, () => {
+      expect(r.p.motor.mode).not.toBe('climb');
+      return { move: { x: 0, y: 0.3 } };
+    }, 200);
+    expect(r.p.motor.mode).toBe('ground');
+    r.until(() => r.p.motor.mode === 'climb', jumpOnto({ move: { x: 0, y: 1 } }), 60); // jump inside them → climb
     expect(r.p.motor.mode).toBe('climb');
+    r.step({ move: { x: 0, y: 1 } });
     expect(r.p.view().climbDir).not.toBeNull();
     r.run(10, { down: ['forward'] });
     const y0 = r.p.pos.y;

@@ -58,6 +58,8 @@ pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
   'Move: W A S D · Jump: Space · Dodge: Shift (tap) / sprint (hold) · Sneak: C or Ctrl',
+  'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
+  'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
   'Sword: left click or F (hold to charge spin) · Shuriken: right click or R · Assassinate / interact: E',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
