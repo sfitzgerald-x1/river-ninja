@@ -1,5 +1,16 @@
 import * as T from 'three';
-import type { Fall } from '../../core/contract';
+import type { Fall, River } from '../../core/contract';
+
+// The approach and pool are capped at their own radii, not the sheet's.
+export function feeds(r:River,{lip}:Fall) {
+  const end=r.points.at(-1)!;
+  return r.flow!==0 && Math.abs(lip.y-r.surfaceY.at(-1)!)<=.5 &&
+    Math.hypot(lip.x-end.x,lip.z-end.y)<=r.widths.at(-1)!*.5+1;
+}
+export function receives(r:River,{foot}:Fall) {
+  return r.flow!==0 && Math.abs(foot.y-r.surfaceY[0])<=.5 &&
+    Math.hypot(foot.x-r.points[0].x,foot.z-r.points[0].y)<=r.widths[0]*.5+2.5;
+}
 
 // Use the same world-space ink as the upper reach across its round cap.
 export const crestWash=`
@@ -15,19 +26,22 @@ export const crestWash=`
 /** Only an authored drop can make a curtain. The main run is plumb at
  * the plunge, not a continuation of the swim mesh over the cliff. A short
  * foaming roll turns over the lip; the outer filaments split into jets. */
-export function waterfall(f:Fall,field:T.Texture) {
+export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   const {dir,foot,lip,halfWidth:w,drop}=f;
   const travel=Math.hypot(foot.x-lip.x,foot.z-lip.z);
   if(!(drop>0 && w>0 && travel<=2.5 && Math.abs(lip.y-foot.y-drop)<.001)) return [];
   const points:number[]=[], coords:number[]=[], indices:number[]=[];
+  const upper=rivers.find(r=>feeds(r,f)), end=upper?.points.at(-1);
+  const radius=(upper?.widths.at(-1)??2*w)*.5;
+  const setback=end ? (lip.x-end.x)*dir.x+(lip.z-end.y)*dir.z : radius+.3;
   const spans=44;
   for(let i=0;i<=spans;i++) {
-    const u=2*i/spans-1, cross=u*w*.75;
+    const u=2*i/spans-1, cross=u*w;
     const reach=.23+.17*Math.sin(u*19)+.084*Math.sin(u*32);
     const x=foot.x+dir.x*reach-dir.z*cross, z=foot.z+dir.z*reach+dir.x*cross;
     // Curl the crest into the round end of the upper reach. Below the
     // crest all vertices of each strand share the same horizontal point.
-    const back=.46+w-Math.sqrt(w*w-cross*cross);
+    const back=Math.max(.16,setback+.16-Math.sqrt(Math.max(0,radius*radius-cross*cross)));
     const ax=lip.x-dir.x*back-dir.z*cross, az=lip.z-dir.z*back+dir.x*cross;
     const cut=Math.min(drop*.12,.46);
     points.push(ax,lip.y+.028,az, T.MathUtils.lerp(ax,x,.82),lip.y+.06+reach*.13, T.MathUtils.lerp(az,z,.82),
@@ -89,7 +103,7 @@ export function waterfall(f:Fall,field:T.Texture) {
   // particles or per-frame geometry edits. Expand the cull bound for drift.
   const spray=new T.BufferGeometry(), p:number[]=[], uv:number[]=[], ix:number[]=[];
   for(let i=0;i<15;i++) {
-    const d=w*(i/14-.5)*1.48, k=i*4;
+    const d=w*(i/14-.5)*1.9, k=i*4;
     for(const u of [-1,1]) for(const v of [-1,1]) {
       p.push(foot.x-dir.z*d+dir.x*.75,foot.y,foot.z+dir.x*d+dir.z*.75);
       uv.push(u,v,(i*.618)%1);

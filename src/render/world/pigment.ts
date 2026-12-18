@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
-import { crestWash } from './falls';
+import { crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, Fall, River } from '../../core/contract';
@@ -436,12 +436,10 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const geo=riverGeometry(r);
   if(!geo.index!.count) return [];
   // Foam belongs to the wet pool surface. Never project a plane through the bank.
-  const f=falls.find(({foot,halfWidth})=>Math.abs(foot.y-r.surfaceY[0])<1 &&
-    Math.hypot(foot.x-r.points[0].x,foot.z-r.points[0].y)<=halfWidth+2.5);
+  const f=falls.find(drop=>receives(r,drop));
   const pool=f ? new T.Vector4(f.foot.x,f.foot.z,f.dir.x,f.dir.z) : null;
   const end=r.points.at(-1)!;
-  const upper=falls.find(({lip,halfWidth})=>Math.abs(lip.y-r.surfaceY.at(-1)!)<.5 &&
-    Math.hypot(lip.x-end.x,lip.z-end.y)<=halfWidth+1);
+  const upper=falls.find(drop=>feeds(r,drop));
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
   return [new T.Mesh(geo, new T.ShaderMaterial({
     // Still ponds own their reflection over a same-height outlet. Bias
@@ -449,7 +447,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
     defines:{PLUNGE:!!f,CREST:!!upper},
     uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      pool:{value:pool}, span:{value:f?.halfWidth??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0} },
+      pool:{value:pool}, span:{value:f?.halfWidth??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
+      cap:{value:new T.Vector3(end.x,end.y,r.widths.at(-1)!*.5)} },
     fog: true, lights: true, side: T.DoubleSide,
     vertexShader: `
       #include <fog_pars_vertex>
@@ -473,6 +472,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       uniform float time, flow;
       #ifdef CREST
         uniform float width;
+        uniform vec3 cap;
         uniform vec4 lip;
         ${crestWash}
       #endif
@@ -523,8 +523,11 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         #endif
         col*=shadowTint();
         #ifdef CREST
-          float rim=length(p.xz-lip.xy+lip.zw*(width+.3))/width;
-          float head=smoothstep(.53,.93,rim)*smoothstep(-width-.3,-width*.66,dot(p.xz-lip.xy,lip.zw));
+          vec2 deltaCap=p.xz-cap.xy;
+          float rim=length(deltaCap)/cap.z;
+          float bank=abs(dot(p.xz-lip.xy,vec2(-lip.w,lip.z)));
+          float head=smoothstep(.53,.93,rim)*smoothstep(-.06,.23,dot(deltaCap,lip.zw)/cap.z)
+            *(1.-smoothstep(width,width+.53,bank));
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
         gl_FragColor=vec4(max(col,vec3(.02)),1.);
