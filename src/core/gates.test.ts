@@ -8,10 +8,20 @@ import { makeTestLevel } from './testLevel';
 function levelWithGate(): Level {
   const l = makeTestLevel();
   const f = l.forts[0];
-  return { ...l, forts: [{ ...f, gate: box3(-2, 0, 150, 2, 4, 151) }, ...l.forts.slice(1)] };
+  // the courtyard starts at the doors' line (like the A4 temple), so the engage and the doorway coincide
+  return { ...l, forts: [{ ...f, gate: box3(-2, 0, 150, 2, 4, 151), courtyard: box3(-10, 0, 150.5, 10, 10, 170) }, ...l.forts.slice(1)] };
 }
 const blocker = (box: ReturnType<typeof box3>): Actor =>
   ({ id: 5, alive: () => true, bounds: () => box, update() {}, faction: 'enemy' }) as unknown as Actor;
+const playerAt = (z: number): Actor & { box: ReturnType<typeof box3> } => {
+  const p = { id: 1, box: box3(-0.3, 0, z, 0.3, 1.8, z + 0.6), alive: () => true, update() {}, faction: 'player' } as unknown as Actor & {
+    box: ReturnType<typeof box3>;
+  };
+  (p as { bounds: () => unknown }).bounds = () => p.box;
+  return p;
+};
+/** A camera rig segment: look-at point at the player's shoulder → eye `eyeZ` (m) along the gate axis. */
+const camSeg = (fromZ: number, eyeZ: number) => ({ from: { x: 0, y: 1.5, z: fromZ }, to: { x: 0, y: 2.5, z: eyeZ } });
 
 describe('GateController', () => {
   it('closes BEHIND the player: waits for the doorway to clear, swings (not solid), then goes solid; opens on defeat / disengage', () => {
@@ -34,7 +44,7 @@ describe('GateController', () => {
     sim.actors = [];
     sim.add(blocker(box3(-0.3, 0, 154.0, 0.3, 1.8, 154.6))); // 3 m past the leaves: the swing starts
     gates.step();
-    expect(events).toEqual([{ closed: true, closeIn: GATE_SWING_S }]);
+    expect(events).toEqual([{ closed: false, closeIn: GATE_SWING_S }]); // `closed` stays false: still passable
     expect(gates.isClosed(fortId)).toBe(false);
     expect(sim.physics.isFree(probe)).toBe(true); // swinging leaves are not solid
     sim.time += GATE_SWING_S - 0.1;
@@ -52,7 +62,7 @@ describe('GateController', () => {
     // defeated mid-swing: the leaves swing open again, nothing ever became solid
     sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
     gates.step();
-    expect(events.at(-1)).toEqual({ closed: true, closeIn: GATE_SWING_S });
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: GATE_SWING_S });
     sim.events.emit('bossDefeated', { enemyId: 950, fortId });
     expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined });
     sim.time += 5;
@@ -75,7 +85,7 @@ describe('GateController', () => {
     expect(events).toEqual([]);
     sim.time += 0.05;
     gates.step();
-    expect(events).toEqual([true]); // swing starts: the leaves shut behind him
+    expect(events).toEqual([false]); // swing starts (closeIn): the leaves shut behind him
     const level2 = levelWithGate();
     const sim2 = new Sim(level2);
     const gates2 = new GateController(sim2, { swing: true });
@@ -88,22 +98,86 @@ describe('GateController', () => {
     expect(ev2).toEqual([]);
   });
 
-  it('never shuts between the camera and the player (until GATE_HOLD_S)', () => {
+  it('never starts the swing across the camera rig segment (until GATE_HOLD_S)', () => {
     const level = levelWithGate();
     const sim = new Sim(level);
-    let camera = { x: 0, y: 2, z: 146 }; // outside, behind the player
-    const gates = new GateController(sim, { swing: true, camera: () => camera });
+    let seg = camSeg(154.3, 147.8); // eye outside, 6.5 m behind the player
+    const gates = new GateController(sim, { swing: true, camera: () => seg });
     const fortId = level.forts[0].id;
-    const events: boolean[] = [];
-    sim.events.on('gate', (e) => events.push(e.closed));
-    const player = { ...blocker(box3(-0.3, 0, 154.0, 0.3, 1.8, 154.6)), faction: 'player' } as Actor;
-    sim.add(player);
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    sim.add(playerAt(154.0));
     sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
     gates.step();
-    expect(events).toEqual([]); // the camera's line to him crosses the doorway
-    camera = { x: 0, y: 2, z: 152 }; // the camera followed him in
+    expect(events).toEqual([]); // the rig's segment crosses the doorway
+    seg = camSeg(154.3, 156); // the camera turned to face back out: eye inside the hall
     gates.step();
-    expect(events).toEqual([true]);
+    expect(events).toEqual([{ closed: false, closeIn: GATE_SWING_S }]);
+  });
+
+  it('re-checks at the end of the swing: the camera swinging outside, or the player backing out, aborts it (never solid)', () => {
+    const level = levelWithGate();
+    const sim = new Sim(level);
+    let seg = camSeg(154.3, 158);
+    const gates = new GateController(sim, { swing: true, camera: () => seg });
+    const fortId = level.forts[0].id;
+    const probe = box3(-0.3, 0.1, 150.2, 0.3, 1.8, 150.8);
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    const pl = playerAt(154.0);
+    sim.add(pl);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    gates.step();
+    expect(events).toEqual([{ closed: false, closeIn: GATE_SWING_S }]);
+    // reviewer repro: he backs to 0.7 m inside the doorway, the rig's eye ends up outside
+    pl.box = box3(-0.3, 0, 151.2, 0.3, 1.8, 151.8);
+    seg = camSeg(151.5, 145);
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined }); // swing aborted: back open
+    expect(gates.isClosed(fortId)).toBe(false);
+    expect(sim.physics.isFree(probe)).toBe(true);
+    // he walks back in and turns: the swing starts again and this time goes solid
+    pl.box = box3(-0.3, 0, 154.0, 0.3, 1.8, 154.6);
+    seg = camSeg(154.3, 158);
+    gates.step();
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: GATE_SWING_S });
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(events.at(-1)).toEqual({ closed: true, closeIn: undefined });
+    expect(sim.physics.isFree(probe)).toBe(false);
+    // player backing OUT of the courtyard during the swing: aborted even after GATE_HOLD_S
+    sim.events.emit('bossDisengaged', { enemyId: 950, fortId });
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    gates.step();
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: GATE_SWING_S });
+    pl.box = box3(-0.3, 0, 146.0, 0.3, 1.8, 146.6);
+    seg = camSeg(146.3, 140);
+    sim.time += GATE_HOLD_S + 1;
+    gates.step();
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined });
+    expect(gates.isClosed(fortId)).toBe(false);
+    sim.time += 10;
+    gates.step();
+    expect(gates.isClosed(fortId)).toBe(false); // never shuts him out; the boss's leash disengages
+  });
+
+  it('`closed` is true only while solid: bosses and phantoms that read just `closed` never see a passable gate as shut', () => {
+    const level = levelWithGate();
+    const sim = new Sim(level);
+    const gates = new GateController(sim, { swing: true });
+    const fortId = level.forts[0].id;
+    let latched = false;
+    sim.events.on('gate', (e) => (latched = e.closed)); // what master.ts / ronin.ts / phantom.ts do
+    sim.add(playerAt(154.0));
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    gates.step();
+    expect(gates.isClosing(fortId)).toBe(true);
+    expect(latched).toBe(false);
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(latched).toBe(true);
+    expect(gates.isClosed(fortId)).toBe(true);
   });
 
   it('legacy close (no swing option: tests and POCs): solid as soon as nobody overlaps the gate box', () => {

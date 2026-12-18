@@ -1,11 +1,13 @@
 // Fort gate controller (owned by the captain). One owner for PhysicsWorld.setDynamicSolids.
 // With `swing` (the game), a gate shuts BEHIND the player, never on him or in his face (user: "the doors just clip shut, which is awkward"):
-//  1. wait: after bossEngaged, until no living body is within CLEAR_M of the gate box (horizontally) and the camera's
-//     line to the player doesn't cross it, or until HOLD_S has passed (then only "nobody inside the gate box");
-//  2. swing: emit `gate` { closed: true, closeIn } and let the renderer swing the leaves for `Fort.gateCloseTime`
-//     (default 0.9 s); the leaves are NOT solid during the swing;
-//  3. solid: at the end of the swing, once no living body overlaps the gate box, it becomes a dynamic solid and `gate`
-//     { closed: true } is emitted. On bossDefeated / bossDisengaged it opens (`gate` { closed: false }) from any phase.
+//  1. wait: after bossEngaged, until the player is inside the courtyard, nobody is in the doorway, and (until HOLD_S
+//     has passed) no living body is within CLEAR_M of the gate box and the camera rig's collision segment doesn't cross it;
+//  2. swing: emit `gate` { closed: false, closeIn } and let the renderer swing the leaves for `Fort.gateCloseTime`
+//     (default 0.9 s); the leaves are NOT solid during the swing, and `closed` stays false for every listener;
+//  3. solid: at the end of the swing the same checks run again; if they pass, the gate becomes a dynamic solid and
+//     `gate` { closed: true } is emitted. If they fail (the player backed out, someone stepped into the doorway, the
+//     camera swung outside before HOLD_S) the swing is aborted: `gate` { closed: false } (swing back open) and the wait
+//     resumes. On bossDefeated / bossDisengaged it opens (`gate` { closed: false }) from any phase.
 // Run arenas: each fort's `seal` boxes are solid from construction (level load) until that fort's boss is defeated,
 // then removed for good (`gate` event with seal: true).
 import type { Fort, Solid } from './contract';
@@ -14,22 +16,22 @@ import type { Sim } from './sim';
 
 /** How far (m, horizontally) every body must be from the gate box before the leaves start to swing. */
 export const GATE_CLEAR_M = 2.5;
-/** Seconds after engage when the wait gives up on the clearance and camera checks (the doorway itself must still be empty). */
+/** Seconds after engage when the wait gives up on the clearance and camera checks (the doorway itself must still be
+ *  empty and the player inside the courtyard). */
 export const GATE_HOLD_S = 3;
 /** Default swing time when a fort doesn't give `gateCloseTime`. */
 export const GATE_SWING_S = 0.9;
 
 export interface GateControllerOptions {
-  /** The swing behaviour above (wait for a clear doorway and camera line, swing, then solid). The game turns it on.
-   *  Off (default: tests and POC pages): the legacy close: solid as soon as nobody overlaps the gate box, one
-   *  `gate { closed: true }` event, no swing. */
+  /** The swing behaviour above. The game turns it on. Off (default: tests and POC pages): the legacy close: solid as
+   *  soon as nobody overlaps the gate box, one `gate { closed: true }` event, no swing. */
   swing?: boolean;
-  /** The rendering camera's world position (the game passes its camera rig), so a gate never closes between the
-   *  camera and the player. Absent = not checked. Only used with `swing`. */
-  camera?: () => Vec3 | null;
+  /** The camera rig's collision segment, look-at point → unobstructed eye (ThirdPersonCamera.target → idealEye), so
+   *  a gate never becomes solid across it (the rig would snap in). Absent = not checked. Only used with `swing`. */
+  camera?: () => { from: Vec3; to: Vec3 } | null;
 }
 
-type Phase = { kind: 'wait'; since: number } | { kind: 'swing'; until: number };
+type Phase = { kind: 'wait'; since: number } | { kind: 'swing'; since: number; until: number };
 
 export class GateController {
   private phases = new Map<number, Phase>();
@@ -73,36 +75,46 @@ export class GateController {
   step(): void {
     if (!this.phases.size) return;
     const now = this.sim.time;
-    for (const [id, phase] of [...this.phases]) {
+    for (const [id, phase] of this.phases) {
       const f = this.fort(id);
       if (!f?.gate) {
         this.phases.delete(id);
         continue;
       }
-      if (phase.kind === 'wait' && !this.opts.swing) {
+      if (!this.opts.swing) {
         // legacy close: solid the moment the doorway is empty
         if (this.bodyIn(f.gate, 0)) continue;
-        this.phases.delete(id);
-        this.closed.set(id, { id: this.nextSolidId++, box: f.gate, material: 'wood', tag: 'gate', group: f.id });
-        this.apply();
-        this.sim.events.emit('gate', { fortId: id, closed: true });
+        this.makeSolid(f, f.gate);
         continue;
       }
+      if (phase.kind === 'swing' && now < phase.until - 1e-9) continue; // leaves still swinging
+      const held = now - phase.since >= GATE_HOLD_S - 1e-9;
+      const clear =
+        this.playerInside(f) &&
+        !this.bodyIn(f.gate, 0) &&
+        (held || (!this.bodyIn(f.gate, GATE_CLEAR_M) && !this.cameraCrosses(f.gate)));
       if (phase.kind === 'wait') {
-        const held = now - phase.since >= GATE_HOLD_S - 1e-9;
-        const ready = held ? !this.bodyIn(f.gate, 0) : !this.bodyIn(f.gate, GATE_CLEAR_M) && !this.cameraCrosses(f.gate);
-        if (!ready) continue;
+        if (!clear) continue;
         const swing = f.gateCloseTime ?? GATE_SWING_S;
-        this.phases.set(id, { kind: 'swing', until: now + swing });
-        this.sim.events.emit('gate', { fortId: id, closed: true, closeIn: swing });
+        this.phases.set(id, { kind: 'swing', since: phase.since, until: now + swing });
+        this.sim.events.emit('gate', { fortId: id, closed: false, closeIn: swing });
         continue;
       }
-      if (now < phase.until - 1e-9 || this.bodyIn(f.gate, 0)) continue; // still swinging, or someone in the doorway: wait
-      this.phases.delete(id);
-      this.closed.set(id, { id: this.nextSolidId++, box: f.gate, material: 'wood', tag: 'gate', group: f.id });
-      this.apply();
-      this.sim.events.emit('gate', { fortId: id, closed: true });
+      if (clear) {
+        this.makeSolid(f, f.gate);
+        continue;
+      }
+      // blocked at the end of the swing: swing back open and keep waiting (never solid on anyone or across the camera)
+      this.phases.set(id, { kind: 'wait', since: phase.since });
+      this.sim.events.emit('gate', { fortId: id, closed: false });
     }
+  }
+
+  private makeSolid(f: Fort, box: Box3): void {
+    this.phases.delete(f.id);
+    this.closed.set(f.id, { id: this.nextSolidId++, box, material: 'wood', tag: 'gate', group: f.id });
+    this.apply();
+    this.sim.events.emit('gate', { fortId: f.id, closed: true });
   }
 
   /** Solid (the swing has finished and the leaves block). */
@@ -138,21 +150,31 @@ export class GateController {
     return false;
   }
 
-  /** Does the camera's line to the player's chest cross the gate box? */
-  private cameraCrosses(box: Box3): boolean {
-    const cam = this.opts.camera?.();
-    if (!cam) return false;
-    const pl = this.sim.actors.find((a) => a.faction === 'player' && a.alive());
-    if (!pl) return false;
+  /** Is the player (if any) inside the fort courtyard (horizontally)? A gate never shuts with him outside. */
+  private playerInside(f: Fort): boolean {
+    const pl = this.player();
+    if (!pl) return true;
     const b = pl.bounds();
-    const tx = (b.min.x + b.max.x) / 2;
-    const ty = b.min.y + (b.max.y - b.min.y) * 0.7;
-    const tz = (b.min.z + b.max.z) / 2;
-    this.seg.x = tx - cam.x;
-    this.seg.y = ty - cam.y;
-    this.seg.z = tz - cam.z;
-    const hit = segmentBox(cam, this.seg, box);
+    const x = (b.min.x + b.max.x) / 2;
+    const z = (b.min.z + b.max.z) / 2;
+    const c = f.courtyard;
+    return x >= c.min.x && x <= c.max.x && z >= c.min.z && z <= c.max.z;
+  }
+
+  /** Does the camera rig's collision segment cross the gate box? */
+  private cameraCrosses(box: Box3): boolean {
+    const seg = this.opts.camera?.();
+    if (!seg) return false;
+    this.seg.x = seg.to.x - seg.from.x;
+    this.seg.y = seg.to.y - seg.from.y;
+    this.seg.z = seg.to.z - seg.from.z;
+    const hit = segmentBox(seg.from, this.seg, box);
     return hit !== null && hit.t >= 0 && hit.t <= 1;
+  }
+
+  private player() {
+    for (const a of this.sim.actors) if (a.faction === 'player' && a.alive()) return a;
+    return null;
   }
 
   private apply(): void {

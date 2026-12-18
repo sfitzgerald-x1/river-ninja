@@ -914,9 +914,11 @@ export interface GameEvents {
   /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
   swipeWindow: { ownerId: number; duration: number };
   /** A fort's gate closing / closed / opened (emitted by the gate controller); `seal` = the run arena's exit seal opened
-   *  for good (see Fort.seal). A close comes in two events: first `{ closed: true, closeIn }` when the leaves START to
-   *  swing shut (not yet solid; renderers animate over `closeIn` seconds), then `{ closed: true }` with no `closeIn`
-   *  when they become solid. `{ closed: false }` opens them from either state. */
+   *  for good (see Fort.seal). `closed` is true ONLY while the gate is solid, so listeners that read just `closed`
+   *  (bosses, phantoms) never treat a passable gate as shut. A swing close comes in two events: first
+   *  `{ closed: false, closeIn }` when the leaves START to swing shut (still passable; renderers animate over `closeIn`
+   *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
+   *  aborted swing swinging back open). */
   gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
@@ -1078,8 +1080,13 @@ export interface WorldRenderer {
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
-  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
-  setGateClosed?(fortId: number, closed: boolean, seconds?: number): void;
+  /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
+   *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
+  setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
+   *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). */
+  setGateClosing?(fortId: number, seconds: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
