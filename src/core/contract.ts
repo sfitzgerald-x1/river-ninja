@@ -326,6 +326,12 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Optional: the gate's leaves for drawing the swing (`Fort.gate` stays the union box of the SHUT leaves). Each leaf
+   *  hinges on a post at `hinge` (ground point), is `width` × `height`, and turns from `openYaw` (swung into the arena)
+   *  to `shutYaw`. Renderers animate the swing over the `closeIn` seconds given by `GameEvents.gate`. */
+  gateLeaves?: { hinge: Vec3; width: number; height: number; openYaw: number; shutYaw: number }[];
+  /** Seconds the leaves take to swing shut (the gate controller's swing phase). Absent = 0.9 s. */
+  gateCloseTime?: number;
   /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
   shrine?: Vec3;
   /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
@@ -621,6 +627,11 @@ export interface CharacterView {
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
+  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -695,6 +706,11 @@ export interface HudView {
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
@@ -897,9 +913,13 @@ export interface GameEvents {
   dropImpact: { ownerId: number; pos: Vec3; radius: number; height: number; hit: boolean };
   /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
   swipeWindow: { ownerId: number; duration: number };
-  /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
-  /** A fort's gate closed / opened; `seal` = the run arena's exit seal opened for good (see Fort.seal). */
-  gate: { fortId: number; closed: boolean; seal?: boolean };
+  /** A fort's gate closing / closed / opened (emitted by the gate controller); `seal` = the run arena's exit seal opened
+   *  for good (see Fort.seal). `closed` is true ONLY while the gate is solid, so listeners that read just `closed`
+   *  (bosses, phantoms) never treat a passable gate as shut. A swing close comes in two events: first
+   *  `{ closed: false, closeIn }` when the leaves START to swing shut (still passable; renderers animate over `closeIn`
+   *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
+   *  aborted swing swinging back open). */
+  gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
@@ -995,8 +1015,9 @@ export interface Actor {
    *  - nothing it owns is in flight;
    *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
    */
-  canSleep?(): boolean;
+  canSleep?(ctx?: SimContext): boolean;
   /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
@@ -1060,8 +1081,13 @@ export interface WorldRenderer {
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
-  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
+  /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
+   *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
+   *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). */
+  setGateClosing?(fortId: number, seconds: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
@@ -1069,6 +1095,10 @@ export interface WorldRenderer {
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
   restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1123,6 +1153,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
