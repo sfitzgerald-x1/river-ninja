@@ -67,6 +67,104 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
 }
 
 describe('3D character renderer', () => {
+  it('staggers character LOD, carries only unposed time and draws attached scarves between poses', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    const a: CharacterView = { ...hero(), id: 4, kind: 'ninja' };
+    const b: CharacterView = { ...hero(), id: 5, kind: 'ninja' };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    const steps = (id: number) =>
+      spy.mock.calls.filter(([v]) => v.id === id).map(([, dt]) => Math.round(dt / FIXED_DT));
+    let tick = 0;
+    function frame(distance: number) {
+      tick++;
+      me.pos.x = distance;
+      b.pos.z = a.pos.z = tick * 0.07;
+      renderer.sync([a, b, me], FIXED_DT, tick * FIXED_DT);
+    }
+    try {
+      frame(91);
+      const root = scene.getObjectByName('ninja')!;
+      const scarf = scene.children.find((o) => o instanceof T.Mesh)!;
+      const offset = scarf.position.clone().sub(root.position);
+      frame(91);
+      expect(root.position.distanceTo(a.pos)).toBeLessThan(1e-6);
+      expect(scarf.position.clone().sub(root.position).distanceTo(offset)).toBeLessThan(1e-6);
+      for (let i = 3; i <= 8; i++) frame(91);
+      expect(steps(a.id)).toEqual([1, 3, 4]);
+      expect(steps(b.id)).toEqual([1, 2, 4]);
+      frame(60);
+      frame(60);
+      frame(60);
+      frame(44);
+      frame(44);
+      expect(steps(a.id)).toEqual([1, 3, 4, 2, 2, 1]);
+      expect(steps(b.id)).toEqual([1, 2, 4, 2, 2, 1, 1]);
+      expect(steps(me.id)).toEqual(Array(13).fill(1));
+      frame(91);
+      a.ninjaClass = 'phantom';
+      frame(91);
+      expect(steps(a.id).at(-1)).toBe(1);
+      expect(scene.children).not.toContain(root);
+      frame(91);
+      a.presence = 0;
+      frame(91);
+      expect(scene.children.filter((o) => o.name === 'ninja' && !o.visible)).toHaveLength(1);
+      a.presence = 1;
+      frame(91);
+      expect(scene.children.filter((o) => o.name === 'ninja' && o.visible)).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it.each(['banditKing', 'dragonEmpress', 'hollowRonin'] as const)(
+    'keeps %s LOD integration bounded across distance bands',
+    async (boss) => {
+      const renderer = new InkCharacterRenderer(),
+        scene = new T.Scene();
+      renderer.init(scene);
+      await renderer.ready;
+      const me = hero();
+      const v: CharacterView = { ...hero(), kind: 'shogun', boss, id: 8, height: boss === 'banditKing' ? 2.6 : 1.8 };
+      if (boss === 'dragonEmpress') {
+        v.anim = 'levitate';
+        v.pos.y = 2;
+        v.grounded = false;
+      }
+      const spy = vi.spyOn(Rig.prototype, 'pose');
+      let time = 0;
+      try {
+        for (let i = 0; i < 72; i++) {
+          const dt = i < 36 ? FIXED_DT : 2 * FIXED_DT;
+          time += dt;
+          me.pos.x = [44, 46, 89, 91, 95, 87, 46, 43, 40][Math.floor(i / 4) % 9];
+          v.animTime = time;
+          v.yaw += dt * 0.6;
+          v.pos.z += dt * 0.25;
+          renderer.sync([me, v], dt, time);
+          const root = scene.getObjectByName('shogun')!;
+          expect(root.position.distanceTo(v.pos)).toBeLessThan(1e-6);
+          const mat = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material;
+          expect(mat.uniforms.updraft.value.y).toBe(time);
+          expect(mat.uniforms.sockets.value.every((m: T.Matrix4) => m.elements.every(Number.isFinite))).toBe(true);
+          if (boss === 'banditKing') {
+            const fur = (root.children[2] as T.Mesh).geometry.attributes.position.array;
+            expect(fur.every((x) => Math.abs(x) < 4)).toBe(true);
+          }
+        }
+        const steps = spy.mock.calls.filter(([view]) => view === v).map(([, dt]) => dt);
+        expect(Math.max(...steps)).toBeCloseTo(4 * FIXED_DT);
+        expect(steps.reduce((a, b) => a + b, 0)).toBeCloseTo(time);
+      } finally {
+        spy.mockRestore();
+        renderer.dispose();
+      }
+    },
+  );
   it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {

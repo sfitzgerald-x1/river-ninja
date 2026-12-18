@@ -33,6 +33,35 @@ class ActorInk {
   private previousPresence = 0;
   private blinking = false;
   private coats: T.ShaderMaterial[];
+  private pending = 0;
+  private lastAnim?: CharacterView['anim'];
+  // Time belongs to this incarnation, not the reusable actor id. Don't
+  // decimate portals, new moves or cleaver hand-offs. At low display rates
+  // flush early, before the next skip would exhaust the scarf's 67 ms cap.
+  sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
+    this.pending += dt;
+    if (
+      offBeat &&
+      this.lastAnim === v.anim &&
+      this.pending + dt <= 0.067 &&
+      (v.presence ?? 1) === 1 &&
+      this.previousPresence === 1 &&
+      v.anim !== 'dead' &&
+      !(v.boss === 'banditKing' && v.telegraph === 'throw') &&
+      this.root.position.distanceToSquared(v.pos) <= 0.36
+    ) {
+      // The scarf is a scene sibling, unlike the pelt. Translate the drawn
+      // spline with its knot but retain its simulated world-space history.
+      if (this.scarf.mesh.visible) this.scarf.mesh.position.sub(this.root.position).add(v.pos);
+      this.root.position.copy(v.pos);
+      this.wash.updraft.value.y = time;
+      this.wash.flash.value = clamp(v.hitFlash, 0, 1);
+      return;
+    }
+    this.lastAnim = v.anim;
+    this.update(v, this.pending, time);
+    this.pending = 0;
+  }
   constructor(
     readonly kind: CharacterKind,
     readonly variant: Costume | undefined,
@@ -246,10 +275,18 @@ export class InkCharacterRenderer implements CharacterRenderer {
       else lib.dispose();
     });
   }
+  private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     if (!this.library) return;
     const seen = this.actorIDs;
     seen.clear();
+    this.lodFrame++;
+    let player: CharacterView | undefined;
+    for (const v of views)
+      if (v.kind === 'player') {
+        player = v;
+        break;
+      }
     for (const v of views) {
       seen.add(v.id);
       let actor = this.actors.get(v.id);
@@ -263,7 +300,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
         this.actors.set(v.id, actor);
       }
       actor.rig.groundSampler = this.sample;
-      actor.update(v, dt, time);
+      const d2 = player && v.kind !== 'player' ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
+      // Nested phases keep the 2x and 4x schedules aligned across bands.
+      const every = d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
+      actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
         this.releaseTime = time;
         this.releaseCenter
