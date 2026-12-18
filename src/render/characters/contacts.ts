@@ -47,6 +47,9 @@ export class Contacts {
   private readonly ankle = new T.Vector3();
   private moving = false;
   private steps?: CombatSteps;
+  get sink() {
+    return this.steps?.sink ?? 0;
+  }
   // Plant in world XZ, never in the actor's turning frame. Keep the authored
   // vertical roll of the shoe; release on lift, teleport or an unreachable step.
   plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number, dt: number) {
@@ -155,6 +158,7 @@ export class Contacts {
         const t = (state.step = Math.min(1, state.step + dt / 0.14));
         const lift = Math.sin(Math.PI * t);
         w = state.outgoing ? (1 - t) * (1 - t) : 1 - smoothstep(0.11, 1, t);
+        if (state.outgoing && state.point.y < 0.03 && t <= 0.12) w = 1;
         const arc = 0.014 + 0.135 * lift;
         dy = Math.max(0, arc - foot.y);
         if (state.outgoing) dy = Math.max(arc, foot.y + (state.point.y - foot.y) * w) - foot.y;

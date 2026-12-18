@@ -1,7 +1,8 @@
 import * as T from 'three';
 import type { CharacterKind, CharacterView, CharacterRenderer, ProjectileView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
-import { model } from './model';
+import { Brush, model, type Costume } from './model';
+import { cleaver } from './regalia';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
@@ -23,7 +24,7 @@ class ActorInk {
   private coats: T.ShaderMaterial[];
   constructor(
     readonly kind: CharacterKind,
-    readonly variant: CharacterView['ninjaClass'],
+    readonly variant: Costume | undefined,
     lib: Library,
     g: T.BufferGeometry,
     brush: T.Texture,
@@ -39,17 +40,18 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    skin.material = paint(this.wash, this.rig.matrices, false, kind === 'ninja' && variant !== 'heavy');
+    const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit';
+    skin.material = paint(this.wash, this.rig.matrices, false, red);
     this.coats.push(skin.material as T.ShaderMaterial);
     this.root.add(skin, line);
-    this.scarf = new Scarf(this.wash, kind === 'player', kind === 'shogun');
-    this.traces = new Traces(brush, kind === 'ninja' && variant !== 'heavy');
+    this.scarf = new Scarf(this.wash, kind === 'player' || variant === 'dragonEmpress', kind === 'shogun');
+    this.traces = new Traces(brush, red);
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
       this.toes = new ToeInk();
       this.root.add(this.toes.mesh);
     }
-    if (variant === 'phantom') {
+    if (variant === 'phantom' || variant === 'hollowRonin' || variant === 'shogun') {
       this.ribbons = unravel(this.wash);
       this.root.add(this.ribbons);
     }
@@ -59,15 +61,30 @@ class ActorInk {
     const presence = clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
-    const entering = this.kind === 'player' && presence < 1;
+    const entering = this.kind === 'player' && presence < 1 && v.anim !== 'shadowStep';
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
     if (this.ribbons) this.ribbons.visible = presence > 0 && presence < 1;
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
+    this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
+    const floating = this.variant === 'dragonEmpress';
+    this.wash.updraft.value.set(
+      floating && v.anim === 'levitate'
+        ? smoothstep(0.02, 0.62, v.animProgress)
+        : floating && v.anim === 'cast'
+          ? 1 - smoothstep(0.34, 1, v.animProgress)
+          : 0,
+      time,
+    );
     this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
     this.root.visible = presence > 0 && !(v.anim === 'dead' && v.animTime > 3);
-    this.scarf.mesh.visible = this.root.visible && silk > 0 && this.variant !== 'heavy';
+    this.scarf.mesh.visible =
+      this.root.visible &&
+      silk > 0 &&
+      this.variant !== 'heavy' &&
+      this.variant !== 'banditKing' &&
+      this.variant !== 'bandit';
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
     this.root.position.copy(v.pos);
@@ -77,11 +94,11 @@ class ActorInk {
     this.wash.charge.value = v.anim === 'chargeWindup' ? v.charge : 0;
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
-      .set(0, 0, this.kind === 'shogun' ? -0.52 : -0.24)
+      .set(0, 0, this.kind === 'shogun' && (!this.variant || this.variant === 'shogun') ? -0.52 : -0.24)
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
-    if (this.variant !== 'heavy') this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
+    if (this.scarf.mesh.visible) this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
     if (presence < 1) {
@@ -127,6 +144,25 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private projectileIDs = new Set<number>();
   private star = throwingStar();
   private arrow = arrowGeometry();
+  private axe?: T.BufferGeometry;
+  private iron = new T.MeshBasicMaterial({ vertexColors: true });
+  private thrownCleaver() {
+    if (!this.axe) {
+      const b = new Brush();
+      cleaver(b);
+      const g = b.geometry().translate(0, -0.068, -0.54);
+      const dyes = g.getAttribute('swatch');
+      const colors = new T.BufferAttribute(new Float32Array(dyes.count * 3), 3);
+      const c = new T.Color();
+      for (let i = 0; i < dyes.count; i++) {
+        const k = dyes.getY(i);
+        c.setHex(k === 5 ? 0xffe7be : k === 11 ? 0xa86b37 : k === 12 ? 0x48404a : 0x171217);
+        colors.setXYZ(i, c.r, c.g, c.b);
+      }
+      this.axe = g.setAttribute('color', colors);
+    }
+    return this.axe;
+  }
   private dart = new T.OctahedronGeometry(1).scale(0.063, 0.025, 0.204);
   private smear = new T.ConeGeometry(0.073, 0.72, 6).rotateX(-Math.PI * 0.5).translate(0, 0, -0.36);
   private black = new T.MeshBasicMaterial({ color: 0x100e13 });
@@ -152,7 +188,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     for (const v of views) {
       seen.add(v.id);
       let actor = this.actors.get(v.id);
-      const variant = v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
+      const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       if (!actor || actor.kind !== v.kind || actor.variant !== variant) {
         actor?.dispose();
         const key = variant ?? v.kind;
@@ -173,6 +209,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     const seen = this.projectileIDs;
     seen.clear();
     for (const p of ps) {
+      if (p.kind === 'fireBolt') continue; // Ink ball and smoke are both VFX-owned.
       seen.add(p.id);
       let g = this.stars.get(p.id);
       if (!g) {
@@ -188,6 +225,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (this.dir.copy(p.vel).lengthSq() > (p.stuck && arrow ? 0 : 0.001))
         g.quaternion.setFromUnitVectors(this.axis, this.dir.normalize());
       const body = g.children[0] as T.Mesh;
+      if (p.kind === 'cleaver') {
+        body.geometry = this.thrownCleaver();
+        body.material = this.iron;
+        body.rotation.set(p.spin, 0, 0.35, 'ZXY');
+        g.children[1].visible = false;
+        continue;
+      }
       const dart = p.kind === 'kunai' || arrow;
       body.geometry = arrow ? this.arrow : dart ? this.dart : this.star;
       body.material = p.owner === 'enemy' ? this.red : this.black;
@@ -211,6 +255,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.stars.clear();
     this.shapes.forEach((g) => g.dispose());
     this.shapes.clear();
+    this.axe?.dispose();
+    this.axe = undefined;
+    this.iron.dispose();
     for (const asset of [this.star, this.dart, this.arrow, this.smear, this.brush, this.black, this.red, this.wash])
       asset.dispose();
   }
