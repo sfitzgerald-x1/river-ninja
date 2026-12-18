@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, BoundsMemo, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -281,8 +281,9 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: KING_R, height: KING_H });
+    return this.boundsMemo.get(this.pos, KING_R, KING_H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.health.alive;
   }

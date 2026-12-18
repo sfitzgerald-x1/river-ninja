@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -287,9 +287,10 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
     // a body that has left takes no room anywhere (nothing can collide with or target it)
-    if (this.left) return { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? BANDIT_AI.seatedHeight : H });
+    if (this.left) return GONE_BOX;
+    return this.boundsMemo.get(this.pos, R, this.lowPose() ? BANDIT_AI.seatedHeight : H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   private lowPose(): boolean {
     if (this.dead) return false;
     if (this.seated || this.action === 'down') return true;

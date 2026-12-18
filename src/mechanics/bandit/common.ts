@@ -1,7 +1,7 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
 import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
 import { steepDescentBottom } from '../enemies/steer';
@@ -198,3 +198,30 @@ export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): P
     },
   });
 }
+
+/**
+ * A body's bounds as a MEMOISED FROZEN SNAPSHOT (no allocation per call): the last box and the inputs it was built from
+ * (feet position, radius, height); unchanged inputs → the same object; changed → a new frozen box. Never mutated in
+ * place, so a caller holding an older box keeps a consistent one. (The boss coder's BoundsMemo pattern.)
+ */
+export class BoundsMemo {
+  private box: Readonly<Box3> | null = null;
+  private x = NaN;
+  private y = NaN;
+  private z = NaN;
+  private r = NaN;
+  private h = NaN;
+  get(pos: Vec3, radius: number, height: number): Box3 {
+    if (this.box && pos.x === this.x && pos.y === this.y && pos.z === this.z && radius === this.r && height === this.h) return this.box as Box3;
+    const b = bodyBox({ pos, radius, height });
+    this.box = Object.freeze({ min: Object.freeze({ ...b.min }), max: Object.freeze({ ...b.max }) });
+    this.x = pos.x;
+    this.y = pos.y;
+    this.z = pos.z;
+    this.r = radius;
+    this.h = height;
+    return this.box as Box3;
+  }
+}
+/** The bounds of a body that has left the world: nothing can collide with or target it. */
+export const GONE_BOX: Box3 = Object.freeze({ min: Object.freeze({ x: 0, y: -1e6, z: 0 }), max: Object.freeze({ x: 0, y: -1e6, z: 0 }) }) as Box3;

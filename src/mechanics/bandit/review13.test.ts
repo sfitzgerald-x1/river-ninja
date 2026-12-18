@@ -124,3 +124,22 @@ describe('K8b.1: the step-in respects living bodies and is the tell\'s only trav
     expect(misses).toEqual([]);
   });
 });
+
+describe('bounds(): a memoised frozen snapshot (no allocation per call)', () => {
+  it('the King and a bandit return the SAME frozen box while they stand still, a NEW one after they move or change pose', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 8), yaw: Math.PI, groupId: 9 }, spawn(910, at(3, 0, 3), 0, { groupId: 9, rest: 'sit' })], at(0, 0, -20), flatLevel(), 0, { henchmen: false });
+    w.run(0.1);
+    for (const a of [w.king(), w.bandits().find((b) => b.id === 910)!]) {
+      const b1 = a.bounds();
+      expect(a.bounds()).toBe(b1);
+      expect(Object.isFrozen(b1) && Object.isFrozen(b1.min) && Object.isFrozen(b1.max)).toBe(true);
+      const old = { min: { ...b1.min }, max: { ...b1.max } };
+      a.pos.x += 0.5;
+      const b2 = a.bounds();
+      expect(b2).not.toBe(b1);
+      expect(b2.min.x).toBeCloseTo(b1.min.x + 0.5, 9);
+      expect(b1).toEqual(old); // the old snapshot is never mutated
+      a.pos.x -= 0.5;
+    }
+  });
+});
