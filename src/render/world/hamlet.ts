@@ -8,8 +8,8 @@ const pin=shaft.clone().rotateX(Math.PI/2);
 // Only the visible end of each tile, not a hidden cylinder through the roof.
 const rondel=new T.CircleGeometry(.5,7);
 const sprig=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([
-  -.14,0,0, .14,0,0, -.21,.61,0, .25,.53,0, .27,1,.11,
-],3)).setIndex([0,1,2,2,1,3,2,3,4]);
+  -.085,0,0, .085,0,0, -.095,.56,0, .15,.56,0, .08,.93,.06, .26,.92,.06, .49,1,.13,
+],3)).setIndex([0,1,2,2,1,3,2,3,4,4,3,5,4,5,6]);
 const bell=new T.LatheGeometry([[0,0],[.61,0],[.6,.065],[.51,.13],[.48,.88],[.42,1.02],[.24,1.15],[0,1.17]]
   .map(([x,y])=>new T.Vector2(x,y)),16);
 
@@ -176,20 +176,10 @@ export class Hamlet extends Forms {
   }
 
   private traverse(rock:boolean) {
-    // A continuous dry brush running between two guide strokes. Cut each
-    // stripe into the face rather than overlaying a second collision plane.
-    const base=rock?'#718390':plaster;
-    const bands:[number,string][]=[
-      [.14,rock?'#596474':stone],[.31,base],[.34,rock?'#aaa288':plaster],
-      [.354,ink],[.406,'#d34c1d'],[.42,'#ffe4a0'],[.514,rock?'#b7ac91':plaster],
-      [.528,'#9b3624'],[.85,base],[.935,rock?'#6c7f8b':plaster],[.97,ink],
-    ];
-    let v=0;
-    for(const [top,c] of bands) {
-      const cut=rock&&top<.85 ? top+.16 : top;
-      this.box(c,0,(cut+v)/2,0,1,cut-v,1);
-      v=cut;
-    }
+    // One flush face: pressure is painted into its wash, not on a decal.
+    this.box(rock?'#718390':plaster,0,.535,0,1,.79,1);
+    this.box(rock?'#596474':stone,0,.07,0,1,.14,1);
+    this.box(ink,0,.95,0,1,.04,1);
     // Coping joints are flush, not extra colliders or a lip in the run line.
     for(let j=0;j<36;j++) this.capBox(rock?stone:j%3?slate:'#516276',(j-17.5)/36,.985,0,1/36,.03,1);
   }
@@ -209,9 +199,9 @@ export class Hamlet extends Forms {
     }
     else if(key==='well') { this.wellHead();w=d=2;h=2.5; }
     else if(key==='rice') {
-      for(let i=-2;i<=2;i++) {
+      for(let i=-3;i<=3;i++) {
         this.yaw=i*2.41;
-        this.add(sprig,i%2?'#aec845':'#709232',0,0,0,.75,.93+.12*Math.sin(2*i),1,-.22-.1*i);
+        this.add(sprig,i%2?'#c8be50':'#8fa63b',0,0,0,.82,.87+.13*Math.sin(2*i),1,-.31-.087*i);
       }
       this.yaw=0;
     }
@@ -236,6 +226,22 @@ export class Hamlet extends Forms {
         for(const sign of [-1,1]) this.box(i%2?wood:beam,x,.59-h*.5,sign*.431,.045,h,.117,-.113+.012*i);
       }
     }
-    return this.geometry().scale(1/w,1/h,1/d);
+    const g=this.geometry().scale(1/w,1/h,1/d);
+    const {position:p,color:c}=g.attributes;
+    // Finish 15 uses RGB as local brush coordinates. Blue distinguishes
+    // rice blades, stone and lime plaster. No extra overlays or materials.
+    if(key==='rice') {
+      // plantRice scales one template unit to the concealment height.
+      // Normalize after splaying the blades, not before their rotation.
+      g.computeBoundingBox();
+      g.scale(1,1/g.boundingBox!.max.y,1);
+      for(let i=0;i<p.count;i++) c.setXYZW(i,c.getX(i),Math.min(1,p.getY(i)),0,15/255);
+    } else if(key==='run-rock'||key==='run-plaster') {
+      // Only the broad face has the shale/plaster finish, never its cap.
+      const face=key==='run-rock'?9:1;
+      for(let i=0;i<p.count;i++) if(Math.round(c.getW(i)*255)===face)
+        c.setXYZW(i,p.getX(i)+.5,p.getY(i),face===9?.5:1,15/255);
+    }
+    return g;
   }
 }

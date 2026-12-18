@@ -6,7 +6,7 @@ import { journeyStudy } from '../../poc/world-art/journey';
 import { campfires } from './campfire';
 import { homes } from './hamlet';
 import { Grove } from './grove';
-import { paddies, terraceWash } from './paddies';
+import { paddies, riceZones, terraceWash } from './paddies';
 import { Village } from './village';
 
 function study(snow=false) {
@@ -85,7 +85,7 @@ it.each([false,true])('grounds every house, keeps clear eaves and carries each w
   expect(planes).toBe(648);expect(tops).toBeGreaterThan(3800);
 });
 
-it('keeps a loaded leg below 25 draws and 300k triangles even before culling',()=>{
+it('keeps the whole kit within 16 draws and 300k triangles including shadows, water and smoke before culling',()=>{
   const {level,kit,material,camera}=study();
   expect(level.chunks?.[0].leg).toBe(2);
   expect(level.solids.every(s=>s.leg===level.chunks![0].leg)).toBe(true);
@@ -97,7 +97,7 @@ it('keeps a loaded leg below 25 draws and 300k triangles even before culling',()
   const wet=terraceWash(paddies(level),field,level.backdrop)!;
   let triangles=wet.geometry.index!.count/3;
   for(const mesh of [...kit.meshes,smoke.mesh]) triangles+=mesh.geometry.index!.count/3*mesh.instanceMatrix.count;
-  expect(kit.meshes.length+2).toBeLessThanOrEqual(25);
+  expect(kit.meshes.length+2).toBeLessThanOrEqual(16);
   expect(triangles).toBeLessThanOrEqual(300000);
   const lamps=kit.lights.slice();expect(lamps).toHaveLength(2);
   camera.position.set(0,16,4);kit.update(camera,1);
@@ -126,6 +126,41 @@ it('uses the rice itself for stealth cover, with no duplicate dry grass or reeds
     n++;
   }
   expect(n).toBeGreaterThan(200);
+});
+
+it('keeps visible cover when a paddy marker belongs to a different leg',()=>{
+  const level=journeyStudy();
+  const marker=level.decor.find(d=>d.tag==='paddy')!;
+  marker.leg=3;
+  expect(paddies(level).size).toBe(2);
+  expect(riceZones(level).has(level.zones[0])).toBe(false);
+  const grove=new Grove(level),eye=new T.Vector3(21,14,14);
+  grove.update(eye);
+  const clumps=grove.meshes.filter(m=>m.name.startsWith('cover-')&&m.visible);
+  const m=new T.Matrix4(),p=new T.Vector3();
+  let nearest=Infinity;
+  for(const mesh of clumps) for(let i=0;i<mesh.count;i++) {
+    mesh.getMatrixAt(i,m);p.setFromMatrixPosition(m);
+    nearest=Math.min(nearest,p.distanceTo(eye));
+  }
+  expect(nearest).toBeLessThan(1);
+});
+
+it('steps down to the mill race with level beds and a dry bund around each plot',()=>{
+  const level=journeyStudy(),terrain=new Heightfield(level.terrain);
+  const plots=riceZones(level);
+  expect(plots.size).toBe(3);
+  let previous=Infinity;
+  for(const [{box:{min,max}},river] of [...plots].reverse()) {
+    const y=river.surfaceY[0];
+    expect(y).toBeLessThan(previous);
+    previous=y;
+    for(let x=min.x-1;x<=max.x+1;x++) for(let z=min.z-1;z<=max.z+1;z++) {
+      const h=terrain.height(x,z);
+      if(x<min.x||x>max.x||z<min.z||z>max.z) expect(h).toBeGreaterThan(y);
+      else expect(y-h).toBeCloseTo(.18,4);
+    }
+  }
 });
 
 it('merges only marked terraces on their own leg, preserving the three receiving planes',()=>{

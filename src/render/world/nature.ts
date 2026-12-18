@@ -5,7 +5,7 @@ import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
 import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
-import { Range, forestReach } from './range';
+import { Range, forestReach, surveyView } from './range';
 import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
@@ -310,13 +310,13 @@ export class Forest {
     }
   }
 
-  update(eye: T.Vector3, horizon: number) {
+  update(eye: T.Vector3, horizon: number, survey=surveyView(eye)) {
     for (let i=0;i<this.meshes.length;i++) this.meshes[i].count=0;
-    this.entries.pick(eye);
+    this.entries.pick(eye,survey);
     for (let i=0;i<this.entries.count;i++) {
         const {row,batch:{near,mid,far}}=this.entries.nearby[i];
         const {matrix,anchor,stem,scenery,kind}=row,e=anchor.elements;
-        if((e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
+        if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         if(kind==='pine') {
           // Journey scenery gets the same silhouette cards and stem as

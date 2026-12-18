@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { Range, forestReach } from './range';
+import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
 import { caneDepth, caneProfile } from './bamboo';
@@ -139,8 +139,9 @@ export class StemBatches {
     }
   }
 
-  update(eye: T.Vector3) {
-    this.range.pick(eye);
+  update(eye: T.Vector3, overview?: boolean) {
+    const survey=surveyView(eye,overview);
+    this.range.pick(eye,survey);
     const meshes = this.meshes, stems = this.range.nearby, sun = this.direction;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
@@ -148,7 +149,7 @@ export class StemBatches {
       const stem = stems[i];
       if (!stem.active) continue;
       const m=stem.transform.elements;
-      if((m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
+      if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
       const slot = stem.batch;
       if (stem.visible) {
         // Squared distance to the box, not its centre. Stay scalar here:

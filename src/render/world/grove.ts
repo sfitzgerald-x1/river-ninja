@@ -2,7 +2,8 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
-import { forestReach, Range, ViewPlanes } from './range';
+import { riceZones } from './paddies';
+import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
@@ -204,6 +205,7 @@ export class Grove {
   private readonly visibleStems=new Range<Stem>(forestReach);
   private readonly crowns=new Range<Crown>(forestReach);
   private readonly horizonDistance:number;
+  private survey=false;
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
@@ -334,10 +336,9 @@ export class Grove {
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
     // where World placed them; the authored trees supply all overhead cover.
+    const rice=riceZones(level);
     for (const zone of coverZones) {
-      // A paddy zone is stealth metadata for the instanced rice, not a
-      // second crop of dry grass. It still suppresses decorative tufts.
-      if(zone.tag==='paddy') continue;
+      if(rice.has(zone)) continue;
       const { min, max } = zone.box, r = new Rng(zone.id);
       for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
         const px = x + r.range(0, Math.min(.55, max.x - x));
@@ -428,7 +429,9 @@ export class Grove {
     if (dt > 0) for (let i=0; i<this.springs.count; i++) {
       if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
     }
-    const moved = this.eye.distanceToSquared(eye) >= 1;
+    const survey=surveyView(eye,camera?.userData.overview);
+    const moved = survey!==this.survey || this.eye.distanceToSquared(eye) >= 1;
+    this.survey=survey;
     // A motionless camera can still see a runner or a recovering stalk.
     if (bending && !moved) {
       this.bambooStands.refresh(this.eye,horizonDistance);
@@ -446,14 +449,14 @@ export class Grove {
       this.bambooStands.refresh(eye,horizonDistance);
       this.activeStands.refresh(eye,horizonDistance);
     }
-    this.visibleStems.pick(this.eye);
+    this.visibleStems.pick(this.eye,survey);
     for(let i=0;i<this.visibleStems.count;i++) {
       const stem=this.visibleStems.nearby[i];
       stem.visible=!camera||this.frustum.intersectsSphere(stem.bounds);
     }
-    this.forest?.update(this.eye, horizonDistance);
+    this.forest?.update(this.eye, horizonDistance, survey);
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
-    this.crowns.pick(this.eye);
+    this.crowns.pick(this.eye,survey);
     for(let i=0;i<this.crowns.count;i++) {
       const {kind,matrix,stem}=this.crowns.nearby[i];
       if (!stem.visible) continue;
@@ -462,7 +465,7 @@ export class Grove {
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= horizonDistance ** 2 || (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2) continue;
+      if (d2 <= horizonDistance ** 2 || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

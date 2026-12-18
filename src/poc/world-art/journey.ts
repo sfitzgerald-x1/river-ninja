@@ -13,17 +13,26 @@ export function journeyStudy(winter=false) {
   level.backdrop.fog=.005;
   const leg=winter?4:2;
   level.chunks=[{id:'hamlet',leg,bounds:box3(-96,y-2,-96,96,y+95,96)}];
+  // Flat, 18 cm flooded beds. The two grid lines between adjacent plots
+  // form a continuous lip and a riser, stepping down toward the mill race.
+  const bed=(i:number)=>y+i*.95;
   level.terrain=terrainFromFn(-96,-96,1,193,193,(x,z)=>{
     const edges=Math.max(0,Math.abs(x)-25,Math.abs(z)-35);
     const channel=Math.max(0,Math.min(1,2.7-Math.abs(x-15)));
-    const band=Math.min(2,Math.max(0,Math.floor((x-18)/7)));
-    const rim=Math.max(0,Math.min(1,Math.hypot(x-21-7*band,Math.max(0,Math.abs(z-14)-6))-2));
-    if(x>=18&&x<=39&&Math.abs(z-14)<=11) return y+band*.74+rim*.46;
+    if(x>=18&&x<=38&&Math.abs(z-14)<=10) {
+      const i=Math.floor((x-18)/7);
+      const rim=Math.abs(x-21-7*i)>2 || Math.abs(z-14)>6;
+      return bed(i)+(rim?.55:0);
+    }
     if(x<=-20&&Math.abs(z+8)<14) return y+Math.min(1,(14-Math.abs(z+8))/4)*(5.15+Math.min(7,(-x-20)*.58));
     return y+edges*(.38+.16*Math.cos(.23*z+.14*x)+.12*Math.sin(.33*x))-.65*channel;
   });
   const terrain=new Heightfield(level.terrain);
-  level.terrain.paint=level.terrain.heights.map(h=>h>y+12?2:1);
+  level.terrain.paint=level.terrain.heights.map((h,i)=>{
+    const x=i%193-96,z=Math.floor(i/193)-96;
+    if(x>=18&&x<=38&&Math.abs(z-14)<=8) return 0; // packed earth bunds
+    return h>y+12?2:1;
+  });
   level.paths=[{id:'hamlet',surface:'earth',width:3.7,points:[{x:0,y,z:-25},{x:0,y,z:27}]}];
   level.rivers=[{points:[{x:15,y:-33},{x:15,y:33}],widths:[5,5],flow:.6,surfaceY:[y-.22,y-.22]}];
   let id=57000, group=9500;
@@ -33,7 +42,7 @@ export function journeyStudy(winter=false) {
   const prop=(kind:DecorKind,tag:string,x:number,z:number,yaw=0,scale=1,h=terrain.height(x,z))=>
     level.decor.push({kind,tag,yaw,scale,id:id++,seed:id*71,pos:{x,y:h,z}});
   for(let i=0;i<3;i++) {
-    const x=21+i*7,h=y+.18+i*.74;
+    const x=21+i*7,h=bed(i)+.18;
     level.rivers.push({points:[{x,y:8},{x,y:20}],widths:[5.6,5.6],surfaceY:[h,h],flow:0});
     prop('reeds','paddy',x,14,0,1,h);
     level.zones.push({kind:'grass',tag:'paddy',id:59000+i,leg,box:box3(x-2,h-.18,8,x+2,h+1,20)});
@@ -75,7 +84,7 @@ export function journeyStudy(winter=false) {
   }
   for(let i=0;i<260;i++) {
     const x=rng.range(-23,23),z=rng.range(-19,32);
-    if(Math.abs(x)<2.7||Math.abs(x-15)<2) continue;
+    if(Math.abs(x)<2.7||Math.abs(x-15)<2||x>=18&&Math.abs(z-14)<8) continue;
     prop('grass',i%2?'fern':'',x,z,i,.65);
   }
   for(const items of [level.decor,level.solids,level.rivers]) for(const item of items) item.leg=leg;

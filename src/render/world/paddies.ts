@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Backdrop, Level, River } from '../../core/contract';
+import type { Backdrop, Level, River, Zone } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
 import { riverMeshes } from './pigment';
@@ -10,7 +10,7 @@ import { riverGeometry } from './river';
  * The plots share a river wash instead of allocating one reflection per terrace. */
 export function paddies(level:Level) {
   const plots=new Set<River>();
-  for(const d of level.decor) if(d.tag==='paddy') {
+  for(const d of level.decor) if(d.kind==='reeds'&&d.tag==='paddy') {
     for(const r of level.rivers) {
       if(r.flow!==0||d.leg!==r.leg) continue;
       const hit=riverSample(r,d.pos.x,d.pos.z);
@@ -18,6 +18,32 @@ export function paddies(level:Level) {
     }
   }
   return plots;
+}
+
+/** Suppress fallback grass only for a zone inside a marked, plantable bed.
+ * A misplaced marker or a streamed-out neighbour must not create invisible cover. */
+export function riceZones(level:Level,plots=paddies(level)) {
+  const zones=new Map<Zone,River>();
+  if(!plots.size) return zones;
+  const ground=new Heightfield(level.terrain);
+  for(const zone of level.zones) if(zone.kind==='grass'&&zone.tag==='paddy') {
+    const {min,max}=zone.box;
+    for(const r of plots) {
+      if(r.leg!==zone.leg) continue;
+      const covered=(x:number,z:number)=>{
+        const hit=riverSample(r,x,z);
+        if(!hit||hit.dist>hit.halfWidth||hit.surfaceY<min.y||hit.surfaceY>=max.y) return false;
+        const depth=hit.surfaceY-ground.height(x,z);
+        return depth>=.015&&depth<=.58;
+      };
+      if(covered((min.x+max.x)/2,(min.z+max.z)/2)&&covered(min.x,min.z)&&covered(max.x,min.z)&&
+          covered(min.x,max.z)&&covered(max.x,max.z)) {
+        zones.set(zone,r);
+        break;
+      }
+    }
+  }
+  return zones;
 }
 
 export function terraceWash(plots:Set<River>,field:T.Texture,b:Backdrop) {
@@ -35,8 +61,9 @@ export function terraceWash(plots:Set<River>,field:T.Texture,b:Backdrop) {
 
 export function plantRice(plots:Set<River>,level:Level,plant:(m:T.Matrix4)=>void) {
   const terrain=new Heightfield(level.terrain);
-  const cover=level.zones.filter(z=>z.kind==='grass'&&z.tag==='paddy');
+  const zones=riceZones(level,plots);
   for(const r of plots) {
+    const cover=Array.from(zones.keys()).filter(z=>zones.get(z)===r);
     const bounds=new T.Box2();
     for(const p of r.points) bounds.expandByPoint(p);
     bounds.expandByScalar(Math.max(...r.widths)/2);
@@ -45,8 +72,7 @@ export function plantRice(plots:Set<River>,level:Level,plant:(m:T.Matrix4)=>void
       if(!hit||hit.dist>hit.halfWidth-.2) continue;
       const h=terrain.height(x,z),depth=hit.surfaceY-h;
       if(depth<.015||depth>.58) continue;
-      const zone=cover.find(({leg,box:{min,max}})=>leg===r.leg && x>=min.x && x<=max.x &&
-        z>=min.z && z<=max.z && hit.surfaceY>=min.y && hit.surfaceY<max.y);
+      const zone=cover.find(({box:{min,max}})=>x>=min.x&&x<=max.x&&z>=min.z&&z<=max.z);
       // Keep the short shoots outside the hiding volume. The tallest blade
       // in a clump comes to approximately one template unit above its root.
       const t=Math.sin(33*x+41*z);

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Decor, Level, Solid } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Hamlet, homes } from './hamlet';
@@ -46,7 +47,24 @@ export class Village {
     const solids=level.solids.filter(villageSolid), markers=level.decor.filter(d=>d.tag==='village-front');
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
+    const kit=new Hamlet(!!material.defines.FROST);
+    const blocks=new Map<number,T.BufferGeometry[]>();
     const groups=new Map<string,Stamp[]>();
+    let proxies=0;
+    // Bake the fixed facades and furnishings of each hamlet together. Keep
+    // repeated courses, rice and the moving wheel independently instanced.
+    const facade=(key:string,m:T.Matrix4,leg=0,caster=false)=>{
+      const piece=kit.pattern(key).applyMatrix4(m);
+      let block=blocks.get(leg);
+      if(!block) blocks.set(leg,block=[]);
+      block.push(piece);
+      if(caster) {
+        piece.computeBoundingSphere();
+        const bound=piece.boundingSphere!;
+        this.range.add({key:'',transform:m,caster,bound},bound.center.x,bound.center.z);
+        proxies++;
+      }
+    };
     const add=(key:string,m:T.Matrix4,caster=false)=>{
       let list=groups.get(key);
       if(!list) groups.set(key,list=[]);
@@ -76,21 +94,29 @@ export class Village {
       const size=new T.Vector3().subVectors(b,a);
       if(Math.abs(Math.sin(yaw))>.5) [size.x,size.z]=[size.z,size.x];
       const m=new T.Matrix4().makeRotationY(yaw).scale(size).setPosition(center(s));
-      if(key==='waterwheel') {
+      if(homes.includes(key)) facade(key,m,s.leg,true);
+      else if(key==='waterwheel') {
         // Turn inside a fixed axle frame; its cross-beam carries the landing.
         add('mill-frame',m);
         add(key,m.clone().scale(new T.Vector3(.83,.83,1)).setPosition(m.elements[12],a.y+.073*size.y,m.elements[14]));
       } else add(key,m,key!=='well'&&key!=='village-fence');
     }
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
-      add(d.tag,new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(d.pos.x,d.pos.y,d.pos.z));
+      facade(d.tag,new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(d.pos.x,d.pos.y,d.pos.z),d.leg);
       if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
     }
     if(plots.size) plantRice(plots,level,m=>add('rice',m));
-    const kit=new Hamlet(!!material.defines.FROST);
-    let proxies=0;
+    const facades=new Map<string,T.BufferGeometry>();
+    for(const [leg,pieces] of blocks) {
+      const key=`facades-${leg}`, geo=mergeGeometries(pieces);
+      for(const piece of pieces) piece.dispose();
+      geo.computeBoundingSphere();
+      const {x,y,z}=geo.boundingSphere!.center;
+      facades.set(key,geo.translate(-x,-y,-z));
+      add(key,new T.Matrix4().makeTranslation(x,y,z));
+    }
     for(const [key,rows] of groups) {
-      const geo=kit.pattern(key);
+      const geo=facades.get(key)??kit.pattern(key);
       geo.computeBoundingSphere();
       const mesh=new T.InstancedMesh(geo,material,rows.length);
       mesh.name='village-'+key;mesh.renderOrder=-1;mesh.receiveShadow=true;
@@ -133,7 +159,7 @@ export class Village {
         const {bound,key,transform,caster}=rows[i],c=bound.center,r=bound.radius;
         const d2=(p.x-c.x)**2+(p.y-c.y)**2+(p.z-c.z)**2;
         if(caster&&d2<(54+r)**2) this.shadow!.setMatrixAt(this.shadow!.count++,transform);
-        if(d2>(250+r)**2||!this.frustum.intersectsSphere(bound)) continue;
+        if(!key||d2>(250+r)**2||!this.frustum.intersectsSphere(bound)) continue;
         const m=this.batches.get(key)!;
         if(key==='waterwheel') this.turning[m.count]=transform;
         m.setMatrixAt(m.count++,transform);

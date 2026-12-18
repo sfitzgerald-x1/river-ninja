@@ -21,8 +21,10 @@ export class ViewPlanes {
   }
 }
 
-// Keep the long valley vista beyond the last near/mid tree bucket.
+// Ground fog hides distant stands. Above the playable heights a survey
+// camera thins that fog, so its bark and crowns must use the full frustum.
 export const forestReach=448;
+export const surveyView=(eye:Vec3,overview?:boolean)=>overview===true||eye.y>100;
 
 /** Cells select CPU work only, never GPU batches. Build keys once (including
  * negative world coordinates). Keep four metres of slack around the last
@@ -49,7 +51,18 @@ export class Range<T> {
     this.nearby.push(row);
     this.x=Infinity;
   }
-  pick(eye:Vec3) {
+  private all=false;
+  pick(eye:Vec3,all=false) {
+    if(all) {
+      if(this.all&&this.count===this.nearby.length) return false;
+      this.all=true;
+      this.count=0;
+      for(const column of this.columns.values()) for(const cell of column.values())
+        for(let i=0;i<cell.length;i++) this.nearby[this.count++]=cell[i];
+      this.x=Infinity;
+      return true;
+    }
+    this.all=false;
     const x=eye.x,z=eye.z,i=Math.floor(x/64),j=Math.floor(z/64);
     if(i===this.ix&&j===this.iz&&(x-this.x)**2+(eye.y-this.y)**2+(z-this.z)**2<16) return false;
     this.x=x;this.y=eye.y;this.z=z;this.ix=i;this.iz=j;

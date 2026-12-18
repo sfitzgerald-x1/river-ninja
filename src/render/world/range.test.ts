@@ -51,6 +51,28 @@ it('retains a far ridge of scenery-only pines across the Journey handoff',()=>{
   }
 });
 
+it('restores distant crowns in survey mode without losing frustum or ground-range culling',()=>{
+  const level=makeTestLevel();
+  level.zones=[];level.solids=[];level.decor=[];
+  for(const [i,z] of [0,100,-1500].entries()) {
+    level.decor.push({kind:i?'bamboo':'pine',tag:i?undefined:'cedar',id:i,yaw:0,scale:1,pos:{x:0,y:0,z},seed:i});
+    if(!i) level.solids.push({id:i,tag:'trunk',material:'wood',box:box3(-.3,-.2,z-.3,.3,6,z+.3)});
+  }
+  const grove=new Grove(level),cam=new T.PerspectiveCamera(50,16/9,.1,4000);
+  const counts=()=>{
+    grove.update(cam);
+    return grove.meshes.filter(m=>m.name.endsWith('-horizon')).map(m=>m.count);
+  };
+  cam.position.set(0,420,-520);cam.lookAt(0,30,0);
+  expect(counts()).toEqual([1,1]);
+  cam.position.y=20;cam.lookAt(0,30,0);
+  expect(counts()).toEqual([0,0]);
+  cam.userData.overview=true;
+  expect(counts()).toEqual([1,1]);
+  cam.userData.overview=false;
+  expect(counts()).toEqual([0,0]);
+});
+
 it('keeps one cedar crown at 190 m, shares draws across tiles, and clears stale rows on a teleport',()=>{
   const level=makeTestLevel();
   level.zones=[];level.solids=[];level.decor=[];
