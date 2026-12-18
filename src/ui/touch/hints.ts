@@ -4,6 +4,8 @@ export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | '
   'shuriken' | 'boss' | 'player' | 'affordances'> & {
   /** Who a throw (shuriken or Fire) would hit now, when mechanics publish it: the buttons mark that they will land. */
   throwTarget?: HudView['lockOn'];
+  /** Fire's own pick when it differs from the throw's (`HudView.fireTarget`, #210): the Fire button's pip follows it. */
+  fireTarget?: HudView['lockOn'];
 };
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;

@@ -180,3 +180,32 @@ it('marks the throw auto-target at its projected position, hides it with no targ
   view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
   expect(pip()).toBe(0);
 });
+
+it('marks Fire’s own target as a second, flame-tinted mark: at its projected position, apart from the throw mark, hidden without one, lock-on wins', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame } as HudView & { throwTarget: typeof target | null; fireTarget: typeof flame | null };
+  const translate = vi.fn(), arc = vi.fn(), quadraticCurveTo = vi.fn(), fills: string[] = [];
+  const c = new Proxy({ translate, arc, quadraticCurveTo, globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); quadraticCurveTo.mockClear(); fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const throwPip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  const tongues = () => fills.filter(f => f === '#ffb23d').length; // the ember flame tongue at Fire's foe
+  draw(0);
+  // Both marks, each at its own foe: the throw's round pip at the throw target, Fire's flame tongue at its own.
+  expect(project).toHaveBeenCalledWith(flame);
+  expect(translate).toHaveBeenCalledWith(430, 287); expect(translate).toHaveBeenCalledWith(380, 287);
+  expect(throwPip()).toBe(1); expect(tongues()).toBe(1);
+  // No separate Fire pick: only the throw mark.
+  view.fireTarget = null; draw(0.1);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(1); expect(translate).not.toHaveBeenCalledWith(380, 287);
+  // Lock-on wins over both.
+  view.fireTarget = flame; view.lockOn = target; draw(0.2);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(0);
+  // Off screen: nothing.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(tongues()).toBe(0);
+});
