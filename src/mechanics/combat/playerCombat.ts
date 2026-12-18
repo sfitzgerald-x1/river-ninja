@@ -73,8 +73,9 @@ export const CUE_FIRE_CHARGE = 'fireCharge' as ControlCue;
 /** A10: the finisher prompt (proposed ControlCue 'finish'; HudView.prompt 'Finish'). */
 export const CUE_FINISH = 'finish' as ControlCue;
 /** A10: the streak's tier-3 perk (any fodder at or below REWARD.streak.tier3FinishHpFrac is finishable) — kept only if
- *  the bench shows a masher cannot reach tier 3. */
-export const TIER3_PERK = { on: true };
+ *  the bench shows a masher cannot reach tier 3. OFF by that rule: the 40-seed gauntlet's button masher reached tier 3
+ *  in 3 of 40 runs (the gate: ≤ 1). */
+export const TIER3_PERK = { on: false };
 /** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
 export const FINISHER = { on: true };
 /** Sword hits (the bleeding boss's beads are taken by the sword only). */
