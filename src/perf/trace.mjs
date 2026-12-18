@@ -17,7 +17,8 @@ const PHASE = /^V8\.GC|^BlinkGC|Scavenge|MarkCompact/;
 
 /**
  * Incremental scanner for the trace JSON: `{"traceEvents":[{…},…], …}` or a bare `[{…},…]`. Feed string chunks with
- * `push`; each event object whose text matches `want` is parsed and handed to `onEvent`. Objects larger than
+ * `push`; each event object whose text may match `want` is parsed and handed to `onEvent`, which returns whether it
+ * used it (counted as `kept`). Objects larger than
  * `maxEventBytes` are skipped (counted). `end()` reports whether the input was complete.
  */
 export class TraceScanner {
@@ -36,7 +37,7 @@ export class TraceScanner {
     this.partsLen = 0;
     this.oversize = false;
     this.events = 0; // events seen
-    this.kept = 0; // events handed to onEvent
+    this.kept = 0; // events the consumer used (onEvent returned true)
     this.skippedLarge = 0;
     this.badJson = 0;
     this.closed = false; // the events array closed
@@ -111,7 +112,9 @@ export class TraceScanner {
       return;
     }
     const text = parts.length === 1 ? parts[0] : parts.join('');
-    if (!this.want.test(text)) return;
+    // cheap pre-filter on the raw text, only where it cannot miss: a \u escape can spell any name, so such events are
+    // always parsed; the collector then decides on the DECODED name
+    if (!this.want.test(text) && !text.includes('\\u')) return;
     let e;
     try {
       e = JSON.parse(text);
@@ -119,8 +122,7 @@ export class TraceScanner {
       this.badJson++;
       return;
     }
-    this.kept++;
-    this.onEvent(e);
+    if (this.onEvent(e)) this.kept++;
   }
 
   end() {
@@ -183,13 +185,16 @@ export function collector({ maxPhases = 2_000_000 } = {}) {
         if (!g) rafs.set(thread(e), (g = new Grow(Float64Array)));
         g.push(e.ts);
         g.push(e.dur ?? 0);
+        return true;
       } else if ((n === 'MinorGC' || n === 'MajorGC') && e.ph === 'X') {
         const d = e.args?.data ?? e.args ?? {};
         gcs.push({ name: n, ts: e.ts, dur: e.dur ?? 0, thread: thread(e), before: d.usedHeapSizeBefore, after: d.usedHeapSizeAfter, type: d.type });
+        return true;
       } else if (n === 'Profile') {
         const p = profileOf(e);
         p.thread = thread(e);
         if (e.args?.data?.startTime != null) p.t = e.args.data.startTime;
+        return true;
       } else if (n === 'ProfileChunk') {
         const p = profileOf(e);
         const d = e.args?.data;
@@ -209,10 +214,13 @@ export function collector({ maxPhases = 2_000_000 } = {}) {
           p.ids.push(samples[i]);
           p.ts.push(p.t);
         }
-      } else if (e.ph === 'X' && PHASE.test(n)) {
+        return true;
+      } else if (e.ph === 'X' && typeof n === 'string' && PHASE.test(n)) {
         if (phases.length < maxPhases) phases.push({ name: n, ts: e.ts, dur: e.dur ?? 0, thread: thread(e) });
         else phasesDropped++;
+        return true;
       }
+      return false;
     },
   };
 }
@@ -236,12 +244,12 @@ export function analyze(col, { longMs = 33, top = 15 } = {}) {
       mainThread = t;
     }
   const raf = col.rafs.get(mainThread);
-  const starts = [];
-  const durs = [];
-  if (raf) for (let i = 0; i < raf.n; i += 2) {
-    starts.push(raf.a[i]);
-    durs.push(raf.a[i + 1]);
-  }
+  // callbacks in timestamp order (trace files are not guaranteed chronological)
+  const order = [];
+  if (raf) for (let i = 0; i < raf.n; i += 2) order.push(i);
+  order.sort((x, y) => raf.a[x] - raf.a[y]);
+  const starts = order.map((i) => raf.a[i]);
+  const durs = order.map((i) => raf.a[i + 1]);
   // frames = intervals between consecutive rAF callback starts (what the player sees); long = over longMs
   const long = [];
   for (let i = 1; i < starts.length; i++) if ((starts[i] - starts[i - 1]) / 1000 > longMs) long.push({ a: starts[i - 1], b: starts[i], cb: durs[i - 1] });
@@ -336,6 +344,7 @@ export async function analyzeTrace(path, opts = {}) {
   if (info.skippedLarge) console.warn(`WARNING: ${info.skippedLarge} event(s) over the size bound were skipped`);
   if (info.badJson) console.warn(`WARNING: ${info.badJson} event(s) failed to parse`);
   if (!info.kept) console.warn('WARNING: no usable events (FireAnimationFrame / GC / Profile) in this trace');
+  else if (!col.rafs.size) console.warn('WARNING: no FireAnimationFrame callbacks: frame and long-frame attribution is empty');
   const r = analyze(col, { longMs, top: opts.top ?? 15 });
   if (r.phasesDropped) console.warn(`WARNING: ${r.phasesDropped} GC phase events beyond the retention bound were dropped`);
   console.log(`frames (rAF intervals on ${r.mainThread || '?'}): ${r.callbacks}, over ${longMs} ms: ${r.longFrames.length}`);

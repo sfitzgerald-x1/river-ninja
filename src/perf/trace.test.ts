@@ -78,7 +78,7 @@ describe('trace scanner', () => {
 
   it('bounds retained data: an event over the size limit is skipped and counted', () => {
     const big = { name: 'MajorGC', ph: 'X', pid: 1, tid: 2, ts: 1, dur: 1, args: { blob: 'x'.repeat(5000) } };
-    const s = new TraceScanner(() => undefined, { maxEventBytes: 1000 });
+    const s = new TraceScanner(() => true, { maxEventBytes: 1000 });
     s.push(JSON.stringify({ traceEvents: [big, ev[1]] }));
     expect(s.end()).toMatchObject({ events: 2, kept: 1, skippedLarge: 1, truncated: false });
   });
@@ -90,7 +90,28 @@ describe('trace scanner', () => {
   });
 });
 
+describe('trace scanner: decoded names, used-record counts', () => {
+  it('an event whose name is spelled with \\u escapes is still recognised (decoded name)', () => {
+    const text = '{"traceEvents":[{"name":"FireAnimationFram\\u0065","ph":"X","pid":1,"tid":2,"ts":10,"dur":1},{"name":"\\u004dinorGC","ph":"X","pid":1,"tid":2,"ts":20,"dur":1}]}';
+    const { col, info } = scan(text);
+    expect(info).toMatchObject({ events: 2, kept: 2, truncated: false });
+    expect(col.rafs.size).toBe(1);
+  });
+  it('an unrelated event mentioning a wanted name in its args is not counted as used', () => {
+    const text = JSON.stringify({ traceEvents: [{ name: 'RunTask', ph: 'X', pid: 1, tid: 2, ts: 1, dur: 1, args: { note: 'Profile ProfileChunk MajorGC' } }] });
+    const { info } = scan(text);
+    expect(info).toMatchObject({ events: 1, kept: 0 });
+  });
+});
+
 describe('trace attribution', () => {
+  it('callbacks are ordered by timestamp, not file order (0, 80, 40 ms → two 40 ms frames)', () => {
+    const ev = [0, 80_000, 40_000].map((ts) => ({ name: 'FireAnimationFrame', ph: 'X', pid: 1, tid: 2, ts, dur: 1000 }));
+    const { col } = scan(JSON.stringify({ traceEvents: ev }));
+    const r = analyze(col, { longMs: 33 });
+    expect(r.longFrames.map((f) => f.ms)).toEqual([40, 40]);
+  });
+
   it('long frames are rAF intervals; a GC is charged only the part overlapping each frame, phases per frame', () => {
     const { col } = scan(JSON.stringify({ traceEvents: events() }), 4096);
     const r = analyze(col, { longMs: 33 });

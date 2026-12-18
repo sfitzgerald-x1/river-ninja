@@ -1,12 +1,14 @@
 // Types for trace.mjs (a node script; the tests import its pure parts).
 export class TraceScanner {
-  constructor(onEvent: (e: Record<string, unknown>) => void, opts?: { want?: RegExp; maxEventBytes?: number });
+  constructor(onEvent: (e: Record<string, unknown>) => boolean, opts?: { want?: RegExp; maxEventBytes?: number });
   push(chunk: string): void;
   end(): { events: number; kept: number; truncated: boolean; skippedLarge: number; badJson: number; partial: boolean };
 }
 export function overlap(s: number, e: number, a: number, b: number): number;
 export interface Collector {
-  onEvent(e: Record<string, unknown>): void;
+  /** true when the event was used (counted as kept) */
+  onEvent(e: Record<string, unknown>): boolean;
+  readonly rafs: Map<string, unknown>;
   readonly phasesDropped: number;
 }
 export function collector(opts?: { maxPhases?: number }): Collector;
