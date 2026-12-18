@@ -741,9 +741,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #if NUM_POINT_LIGHTS > 0
-          vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
-          float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));
-          gl_FragColor.rgb+=pointLights[0].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          for(int j=0;j<NUM_POINT_LIGHTS;j++) {
+            vec3 flame=pointLights[j].position-(viewMatrix*vec4(p,1.)).xyz;
+            float warmth=1.-smoothstep(.0,pointLights[j].distance,length(flame));
+            gl_FragColor.rgb+=pointLights[j].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          }
         #endif
         #include <fog_fragment>
         #include <colorspace_fragment>

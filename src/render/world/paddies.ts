@@ -1,0 +1,51 @@
+import * as T from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Backdrop, Level, River } from '../../core/contract';
+import { Heightfield } from '../../core/terrain';
+import { riverSample } from '../../core/physics';
+import { riverMeshes } from './pigment';
+import { riverGeometry } from './river';
+
+/** Water comes from physics; a marker only requests rows of rice in that reach.
+ * The plots share a river wash instead of allocating one reflection per terrace. */
+export function paddies(level:Level) {
+  const plots=new Set<River>();
+  for(const d of level.decor) if(d.tag==='paddy') {
+    for(const r of level.rivers) {
+      if(r.flow!==0||d.leg!==r.leg) continue;
+      const hit=riverSample(r,d.pos.x,d.pos.z);
+      if(hit&&hit.dist<=hit.halfWidth&&Math.abs(d.pos.y-hit.surfaceY)<.65) plots.add(r);
+    }
+  }
+  return plots;
+}
+
+export function terraceWash(plots:Set<River>,field:T.Texture,b:Backdrop) {
+  const rows=Array.from(plots);
+  const [mesh]=riverMeshes(rows[0],field,b);
+  if(!mesh) return;
+  if(rows.length>1) {
+    const pieces=[mesh.geometry,...rows.slice(1).map(r=>riverGeometry(r))];
+    mesh.geometry=mergeGeometries(pieces);
+    for(const piece of pieces) piece.dispose();
+  }
+  mesh.name='village-paddies';
+  return mesh;
+}
+
+export function plantRice(plots:Set<River>,level:Level,plant:(m:T.Matrix4)=>void) {
+  const terrain=new Heightfield(level.terrain);
+  for(const r of plots) {
+    const bounds=new T.Box2();
+    for(const p of r.points) bounds.expandByPoint(p);
+    bounds.expandByScalar(Math.max(...r.widths)/2);
+    for(let x=bounds.min.x+.45;x<bounds.max.x;x+=.72) for(let z=bounds.min.y+.4;z<bounds.max.y;z+=.56) {
+      const hit=riverSample(r,x,z);
+      if(!hit||hit.dist>hit.halfWidth-.2) continue;
+      const h=terrain.height(x,z),depth=hit.surfaceY-h;
+      if(depth<.015||depth>.58) continue;
+      const t=Math.sin(33*x+41*z),height=depth+.34+.12*t;
+      plant(new T.Matrix4().makeRotationY(t).scale(new T.Vector3(.34,height,.34)).setPosition(x,h-.02,z));
+    }
+  }
+}

@@ -1,0 +1,126 @@
+import { expect, it } from 'vitest';
+import * as T from 'three';
+import { box3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
+import { journeyStudy } from '../../poc/world-art/journey';
+import { campfires } from './campfire';
+import { homes } from './hamlet';
+import { paddies, terraceWash } from './paddies';
+import { Village } from './village';
+
+function study(snow=false) {
+  const level=journeyStudy(snow);
+  const material=new T.ShaderMaterial({side:T.DoubleSide,defines:snow?{FROST:1}:{}});
+  const kit=new Village(level,material);
+  const camera=new T.PerspectiveCamera(100,2,.1,600);
+  camera.position.set(0,level.spawns.player.y+33,9);
+  camera.lookAt(0,level.spawns.player.y,9);
+  kit.update(camera,0);
+  return {level,kit,material,camera};
+}
+
+it.each([false,true])('grounds every house, keeps clear eaves and carries each walk and kick on its exact box (snow %s)',snow=>{
+  const {level,kit,material}=study(snow);
+  const ground=new Heightfield(level.terrain);
+  const ray=new T.Raycaster(),p=new T.Vector3(),m=new T.Matrix4();
+  let error=0,planes=0,tops=0;
+  const probe=(target:T.Mesh,x:number,y:number,z:number,axis:'x'|'y'|'z',sign:number)=>{
+    p.set(x,y,z);
+    ray.ray.origin.copy(p);ray.ray.origin[axis]+=sign*.1;
+    ray.ray.direction.setScalar(0);ray.ray.direction[axis]=-sign;
+    const hit=ray.intersectObject(target,false)[0];
+    if(!hit) throw new Error(`unsupported ${target.name} at ${p.toArray()}`);
+    error=Math.max(error,p.distanceTo(hit.point));
+  };
+  for(const s of level.solids) {
+    const {min:a,max:b}=s.box;
+    if(homes.includes(s.tag!)) {
+      const courses=level.solids.filter(r=>r.group===s.group&&r.tag==='village-roof');
+      expect(courses.length).toBeGreaterThanOrEqual(4);
+      for(const x of [a.x,b.x]) for(const z of [a.z,b.z]) expect(a.y).toBeLessThanOrEqual(ground.height(x,z));
+      let y=b.y;
+      for(const r of courses) {
+        const {min, max}=r.box;
+        expect(min.y).toBeCloseTo(y);
+        for(const x of [min.x,max.x]) for(const z of [min.z,max.z]) expect(min.y-ground.height(x,z)).toBeGreaterThanOrEqual(2.2);
+        y=max.y;
+      }
+    }
+    if(!['village-roof','porch','village-fence','broken-bridge','broken-stair','well','waterwheel','run-rock','run-plaster'].includes(s.tag!)) continue;
+    const key=s.tag==='village-roof' ? level.solids.some(t=>t.group===s.group&&t.tag==='farm-thatch')?'straw':'tiles':s.tag==='waterwheel'?'mill-frame':s.tag;
+    const mesh=kit.meshes.find(g=>g.name===`village-${key}`)!;
+    const target=new T.Mesh(mesh.geometry,material);target.name=mesh.name;
+    let matched=false;
+    for(let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,m);
+      if(p.setFromMatrixPosition(m).distanceTo(new T.Vector3((a.x+b.x)*.5,a.y,(a.z+b.z)*.5))<.0001) {
+        matched=true;target.matrixWorld.copy(m);break;
+      }
+    }
+    expect(matched,s.tag).toBe(true);
+    const at=(l:number,h:number,n:number)=>T.MathUtils.lerp(l+.001,h-.001,n/8);
+    for(let i=0;i<=8;i++) for(let j=0;j<=8;j++) {
+      probe(target,at(a.x,b.x,i),b.y,at(a.z,b.z,j),'y',1);tops++;
+      if(s.tag?.startsWith('run-')) for(const sign of [-1,1]) {
+        probe(target,sign<0?a.x:b.x,at(a.y,b.y,i),at(a.z,b.z,j),'x',sign);
+        probe(target,at(a.x,b.x,j),at(a.y,b.y,i),sign<0?a.z:b.z,'z',sign);
+        planes+=2;
+      }
+    }
+  }
+  // A landing test against the porch alone misses low trim on the house.
+  const pieces=kit.meshes.filter(m=>m.visible&&m.name!=='village-shadow');
+  // A porch tag also forms the buried pier below each broken bridge.
+  // Probe only exposed house decks here, not the inside of a bridge slab.
+  for(const s of level.solids.filter(s=>s.tag==='porch'&&level.solids.some(h=>h.group===s.group&&homes.includes(h.tag!)))) {
+    const {min:a,max:b}=s.box;
+    for(let i=0;i<=6;i++) for(let j=0;j<=6;j++) {
+      const x=T.MathUtils.lerp(a.x+.002,b.x-.002,i/6),z=T.MathUtils.lerp(a.z+.002,b.z-.002,j/6);
+      ray.ray.origin.set(x,b.y+.18,z);ray.ray.direction.set(0,-1,0);
+      expect(ray.intersectObjects(pieces,false)[0]?.point.y).toBeCloseTo(b.y,5);
+    }
+  }
+  expect(error).toBeLessThan(.00001);
+  expect(planes).toBe(648);expect(tops).toBeGreaterThan(3800);
+});
+
+it('keeps a loaded leg below 25 draws and 300k triangles even before culling',()=>{
+  const {level,kit,material,camera}=study();
+  expect(level.chunks?.[0].leg).toBe(2);
+  expect(level.solids.every(s=>s.leg===level.chunks![0].leg)).toBe(true);
+  expect(kit.meshes.every(m=>m.material===material)).toBe(true);
+  const field=new T.Texture();
+  const smoke=campfires(kit.smoke,field)!;
+  smoke.update(camera.position,0);
+  expect(smoke.lamp.intensity).toBe(0);
+  const wet=terraceWash(paddies(level),field,level.backdrop)!;
+  let triangles=wet.geometry.index!.count/3;
+  for(const mesh of [...kit.meshes,smoke.mesh]) triangles+=mesh.geometry.index!.count/3*mesh.instanceMatrix.count;
+  expect(kit.meshes.length+2).toBeLessThanOrEqual(25);
+  expect(triangles).toBeLessThanOrEqual(300000);
+  const lamps=kit.lights.slice();expect(lamps).toHaveLength(2);
+  camera.position.set(0,16,4);kit.update(camera,1);
+  expect(lamps[0].intensity).toBeGreaterThan(0);
+  camera.position.x=600;kit.update(camera,2);
+  expect(lamps.every(l=>l.intensity===0)).toBe(true);
+  expect(kit.meshes.every(m=>!m.visible&&!m.count)).toBe(true);
+  camera.position.x=0;kit.update(camera,3);
+  expect(kit.lights[0]).toBe(lamps[0]);expect(lamps[0].intensity).toBeGreaterThan(0);
+});
+
+it('merges only marked terraces on their own leg, preserving the three receiving planes',()=>{
+  const {level}=study();
+  level.chunks!.push({id:'other',leg:4,bounds:box3(-100,0,-100,100,100,100)});
+  level.rivers.push({...level.rivers[1],leg:4});
+  const plots=paddies(level);
+  expect(plots.size).toBe(3);
+  const wet=terraceWash(plots,new T.Texture(),level.backdrop)!;
+  const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
+  for(const r of plots) {
+    expect(r.leg).toBe(2);
+    for(const {x,y:z} of r.points) {
+      ray.ray.origin.set(x,90,z);
+      expect(ray.intersectObject(wet,false)[0].point.y).toBeCloseTo(r.surfaceY[0],4);
+    }
+  }
+});
