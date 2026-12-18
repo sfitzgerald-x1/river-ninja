@@ -45,7 +45,10 @@ export class Bow {
     // separate the string from the limbs when viewed along the shot axis.
     const swept = v.anim === 'knockdown' || v.anim === 'getUp';
     // Carry the bow parallel to the floor while the archer is on his back.
-    const roll = swept ? Math.acos(clamp((grip.y - 0.04) / 0.685, 0, 1)) : -0.27 * lift;
+    // Leave room for the recurved limb and upslope tip as the torso
+    // unwinds to vertical during the last part of get-up.
+    const clearance = 0.04 + (v.anim === 'getUp' ? 0.075 * smoothstep(0.48, 0.76, p) : 0);
+    const roll = swept ? Math.acos(clamp((grip.y - clearance) / 0.71, 0, 1)) : -0.27 * lift;
     bow.matrixWorld.makeRotationFromEuler(this.orientation.set(-pitch, 0.32 * lift, roll, 'XZY')).setPosition(grip);
     const drawn = loading ? smoothstep(0.19, 0.35, p) : firing ? 1 - smoothstep(0, 0.19, p) : 0;
     const nock = this.nock.set(0, 0.029, -0.195).applyMatrix4(bow.matrixWorld);

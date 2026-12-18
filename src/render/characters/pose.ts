@@ -1,5 +1,13 @@
 import * as T from 'three';
-import { BODY_SIZE, type CharacterKind, type CharacterView, type AnimState } from '../../core/contract';
+import { GroundFit } from './ground';
+import { UpperBlend } from './upper';
+import {
+  BODY_SIZE,
+  type CharacterKind,
+  type CharacterView,
+  type AnimState,
+  type GroundSampler,
+} from '../../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
@@ -132,6 +140,9 @@ export class Rig {
   private bow?: Bow;
   private heavy?: Heavy;
   private contacts = new Contacts();
+  groundSampler?: GroundSampler;
+  private ground?: GroundFit;
+  private upper?: UpperBlend;
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
   private blend: { bone: T.Bone; from: T.Quaternion; pos: T.Vector3; raw: T.Quaternion; rawPos: T.Vector3 }[];
@@ -222,7 +233,9 @@ export class Rig {
     private lib: Library,
     kind: CharacterKind,
     private variant?: Costume,
+    geometry?: T.BufferGeometry,
   ) {
+    if (kind === 'ninja' && variant !== 'heavy') this.ground = new GroundFit(variant ?? 'blade', geometry);
     const { body, scene } = lib.instance();
     this.scene = scene;
     this.body = body;
@@ -242,6 +255,7 @@ export class Rig {
               ? 0.934
               : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
+    if (kind === 'player') this.upper = new UpperBlend(this.nodes.spine_01);
     if (variant === 'heavy') {
       this.scale = 1.099;
       this.heavy = new Heavy(this.nodes);
@@ -497,7 +511,8 @@ export class Rig {
     this.mixer.update(0);
     this.blended = this.fade < 1;
     if (this.blended) {
-      const weight = a === 'skid' ? this.fade * this.fade * (3 - 2 * this.fade) : this.fade;
+      const weight =
+        a === 'skid' || a === 'sprintAttack' || a === 'slideAttack' ? smoothstep(0, 1, this.fade) : this.fade;
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
         raw.copy(bone.quaternion);
         rawPos.copy(bone.position);
@@ -721,6 +736,7 @@ export class Rig {
     }
   }
   pose(v: CharacterView, dt: number) {
+    this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
     this.motion?.restore(v, dt);
@@ -761,6 +777,7 @@ export class Rig {
     if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
+    if (this.ground) this.scene.quaternion.identity();
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp';
@@ -803,7 +820,7 @@ export class Rig {
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
-    if (roll || swept) {
+    if (roll) {
       const lower = Math.min(
         this.parts.hood.matrixWorld.elements[13] - 0.2,
         this.parts.hips.matrixWorld.elements[13] - 0.115,
@@ -857,8 +874,6 @@ export class Rig {
     }
     if (throwing(v) && v.aim) this.groundedAim(v);
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
-    if (a === 'slide' || (a === 'slideAttack' && v.animProgress < 0.43))
-      for (const j of slideTrim) this.parts[j].matrixWorld.makeScale(0, 0, 0);
     if (a === 'sit' || a === 'standUp') this.seated(v);
     if (dive) this.plunge(v);
     else if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
@@ -890,6 +905,14 @@ export class Rig {
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
+    this.upper?.finish(this, this.contacts);
+    if (a === 'slide' || a === 'slideAttack') {
+      // Arm IK refreshes the forearm children, so reveal the whole kit last.
+      const size = a === 'slide' ? 0 : smoothstep(0.29, 0.68, v.animProgress);
+      for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point.setScalar(size));
+    }
+    if (swept) this.ground?.fit(v, this, this.groundSampler);
+    else this.ground?.reset();
   }
   dispose() {
     this.mixer.stopAllAction();

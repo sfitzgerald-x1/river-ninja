@@ -915,6 +915,43 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('lifts unreachable point-blank rush anchors at 15 Hz across sprint phases and render offsets', () => {
+    const r = new Rig(library, 'player'),
+      v = hero(),
+      dt = 1 / 15;
+    let contacts = 0,
+      releases = 0,
+      slip = 0;
+    for (let stride = 0; stride < 24; stride++)
+      for (let offset = 0; offset <= 8; offset++) {
+        const last = [new T.Vector3(), new T.Vector3()];
+        for (let i = -6; i < 10; i++) {
+          v.anim = i < 0 ? 'sprint' : 'sprintAttack';
+          v.animTime = i * dt + (i < 0 ? 0.5 + stride / 45 : 0);
+          v.animProgress = i < 0 ? 0 : v.animTime / 0.62;
+          v.pos.z = i < 0 ? (i + 1 - offset / 8) * 12.5 * dt : 0;
+          v.vel.z = i < 0 ? 12.5 : 0;
+          v.plantAt = i < 0 ? undefined : 0;
+          r.pose(v, dt);
+          for (let j = 0; j < 2; j++) {
+            const prev = last[j],
+              toe = new T.Vector3().setFromMatrixPosition((j ? r.parts.footR : r.parts.footL).matrixWorld).add(v.pos);
+            if (i >= 0 && prev.y < 0.03) {
+              if (toe.y < 0.03) {
+                slip = Math.max(slip, Math.hypot(toe.x - prev.x, toe.z - prev.z));
+                if (!i) contacts++;
+              } else if (!i) releases++;
+            }
+            prev.copy(toe);
+          }
+        }
+      }
+    expect(contacts).toBeGreaterThan(0);
+    expect(releases).toBeGreaterThan(0);
+    expect(slip).toBeLessThan(0.003);
+    r.dispose();
+  });
+
   it.each([30, 60, 120])('locks both momentum cuts through the plant and stand at %i Hz', (hz) => {
     for (const distance of [2.8, 0.4, 0, -1]) {
       const low = distance < 0;
@@ -1001,6 +1038,108 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+
+  it.each(['blade', 'archer', 'phantom', 'bandit'] as const)(
+    'supports the full downed %s costume in both directions on flat and sloped ground',
+    (role) => {
+      const g = model('ninja', role),
+        r = new Rig(library, 'ninja', role, g),
+        v = hero();
+      v.kind = 'ninja';
+      v.ninjaClass = role;
+      v.pos.y = 3;
+      for (const yaw of [0, Math.PI])
+        for (const slope of [0, 0.25]) {
+          v.yaw = yaw;
+          const sampler = vi.fn(() => ({ y: 3, normal: new T.Vector3(0, 1, -slope).normalize() }));
+          r.groundSampler = sampler;
+          v.anim = 'idle';
+          r.pose(v, FIXED_DT);
+          for (let tick = 0; tick < 67; tick++) {
+            v.anim = tick < 42 ? 'knockdown' : 'getUp';
+            v.animTime = (tick < 42 ? tick : tick - 42) / 60;
+            v.animProgress = v.animTime / (tick < 42 ? 0.7 : 0.4);
+            r.pose(v, FIXED_DT);
+            let lowest = Infinity;
+            samples(r, g, (point, joint) => {
+              const m = r.parts[joint].matrixWorld.elements;
+              if (m[0] || m[1] || m[2]) lowest = Math.min(lowest, point.y - slope * point.z);
+            });
+            expect(lowest).toBeGreaterThanOrEqual(-0.001);
+            if (tick >= 32 && tick <= 41) expect(lowest).toBeLessThan(0.025);
+          }
+          expect(sampler).toHaveBeenCalledTimes(2);
+        }
+      r.dispose();
+      g.dispose();
+    },
+  );
+
+  it.each(['sprintAttack', 'slideAttack', 'berserk'] as const)(
+    'blends both wrists and the held prop through %s entry, exit and interruption at 240 Hz',
+    (anim) => {
+      const low = anim === 'slideAttack',
+        dt = 1 / 240;
+      const duration = low ? 0.63 : anim === 'berserk' ? 0.5 : 0.62;
+      for (const end of [15, 41, Math.ceil(duration / dt)]) {
+        const r = new Rig(library, 'player'),
+          v = hero();
+        const prev = [new T.Vector3(), new T.Vector3()],
+          oldTip = new T.Vector3();
+        let worst = 0,
+          edge = 0,
+          jump = 0;
+        for (let i = -40; i < end + 30; i++) {
+          v.anim = i < 0 ? (low ? 'slide' : anim === 'berserk' ? 'idle' : 'sprint') : i < end ? anim : 'idle';
+          v.animTime = (i < 0 ? i + 73 : i < end ? i : i - end) * dt;
+          v.animProgress = v.anim === anim ? v.animTime / duration : 0;
+          v.height = i < 0 && low ? 0.85 : 1.7;
+          v.berserk = anim === 'berserk' && i >= 0;
+          v.vel.z = i < 0 && anim !== 'berserk' ? 12.5 : 0;
+          v.pos.z = i * dt * v.vel.z;
+          r.pose(v, dt);
+          for (let j = 0; j < 2; j++) {
+            const wrist = new T.Vector3().setFromMatrixPosition((j ? r.parts.handR : r.parts.handL).matrixWorld);
+            const d = wrist.distanceTo(prev[j]);
+            if (i >= 0) worst = Math.max(worst, d);
+            if (i === 0 || i === end) edge = Math.max(edge, d);
+            prev[j].copy(wrist);
+          }
+          const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+          if (i >= 0) jump = Math.max(jump, tip.distanceTo(oldTip));
+          oldTip.copy(tip);
+        }
+        expect(edge).toBeLessThan(0.05);
+        expect(worst).toBeLessThan(0.15);
+        expect(jump).toBeLessThan(0.25);
+        r.dispose();
+      }
+    },
+  );
+
+  it('reveals hip, thigh and arm panels together after slide IK', () => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'slideAttack';
+    const { hips, thighL, thighR, armL, armR } = r.parts;
+    const panels = [hips, thighL, thighR, armL, armR];
+    const last = panels.map(() => 0);
+    for (let i = 0; i <= 150; i++) {
+      v.animProgress = i / 150;
+      v.animTime = v.animProgress * 0.63;
+      r.pose(v, 1 / 240);
+      for (const [j, part] of panels.entries()) {
+        const size = new T.Vector3().setFromMatrixColumn(part.matrixWorld, 0).length() / part.scale.x;
+        expect(Math.abs(size - last[j])).toBeLessThan(0.025);
+        last[j] = size;
+        if (i < 42) expect(size).toBeCloseTo(0, 5);
+        if (i === 65) expect(size).toBeGreaterThan(0.1);
+        if (i === 65) expect(size).toBeLessThan(0.7);
+        if (i > 105) expect(size).toBeCloseTo(0.901, 4);
+      }
+    }
+    r.dispose();
+  });
 
   it('crosses then flings both fists wide on Berserk activation without drawing a sword', () => {
     const r = new Rig(library, 'player'),
