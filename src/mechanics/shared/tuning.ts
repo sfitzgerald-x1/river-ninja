@@ -780,7 +780,11 @@ export const REWARD = {
   // berserkFromTier: an ORDINARY kill speeds Berserk only at this streak tier or above (a finisher always does) —
   // measured (A10, 40 seeds): with every kill feeding it, a masher bought a second Berserk inside one gauntlet (1.55 per
   // run) and cleared 22–24 of 40; a masher spends no time at tier 2.
-  spill: { fire: 2, phase: 2, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
+  // phaseOrdinary: what an ORDINARY kill adds to the Phase invisibility's recharge — nothing. `phase` is paid only by a
+  // kill that took an opening: a finisher (× finisherMul) or an assassination. Measured (A10 on the real receivers, 40
+  // seeds): with every kill feeding the invisibility a masher cleared 16 of 40 three-fight gauntlets against 5 with the
+  // reward off; the ablation without Phase spill gave 11.
+  spill: { fire: 2, phase: 2, phaseOrdinary: 0, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
   // STREAK: consecutive kills without TAKING DAMAGE (a hit turned away by Berserk is not damage). It ends only when he
   // is hit or dies — no timeout: it carries across a leg and into a boss fight. Index = tier 0…3.
   streak: {
