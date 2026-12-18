@@ -226,7 +226,7 @@ climb attaches while airborne and holding toward the face, in an airtime that be
 fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
 climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach (≥ 30° off the normal).
 On the ground, head-on contact with a climbable face never starts a wall run either (no unrequested run-up): you stop.
-Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`, bamboo clumps included) are never wall-run;
+Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`) are never wall-run (bamboo has no solids);
 a run aimed off a trunk's centre deflects around it. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
 back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
 ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
@@ -683,6 +683,12 @@ Chained moves keep speed; nothing new needs a key (left hand + mouse rule).
 - **Terrain variety.** Rock outcrops and boulders, stepped terraces, ravines and gullies, overhangs, natural arches,
   fallen-log bridges, varied slope bands, rapids with rocks. No flat empty meadow larger than ≈ 25 × 25 m.
 - **Thickets.** Every bamboo grove ≥ 6 × 6 m is a 'thicket' zone sized to what is drawn.
+- **Bamboo never blocks.** User: "The bamboo forrest sould never be so thick that you cant walk through it, and it
+  should bend out of your way rather than hard blocking you". Canes are decor plus the 'thicket' zone — no solids in
+  any level: bodies, projectiles and sight lines pass (the thicket rule alone decides who is seen); the renderer bends
+  the drawn canes away from nearby bodies. No slow-down; sprinting through rustles. Density, validated per grove:
+  cane centres ≥ 0.9 m apart (clump centres ≥ 1.4 m), ≤ 0.7 canes per m² over any 4 × 4 m window, a 1.6 m cane-free
+  corridor on footpaths, one clearing ≥ 4 m. Tree trunks keep their round solids.
 - **Spawns.** Squads of 3+ carry 1 archer (2 in squads of 5+) on their high ground; a few phantoms in groves, on
   village roofs and near the forts.
 
@@ -976,6 +982,9 @@ feels like the player is crabwalking."
   the body toward a target outside that step.
 - Lock-on no longer strafes: `faceYaw` only during an attack / charge / throw action and `lockFaceHold` after it;
   otherwise the body faces where it moves. The camera frames the target; each attack snaps to it on frame one.
+- A live lock owns swipe yaw (a nearer soft target never pulls a swipe off it). An UNSEEN lock target (`presence`
+  < 0.5: a phantom mid-teleport, the Ronin's feint) is aimed at where it was last seen — yaw, lunge, throw and the HUD
+  lock point freeze there, the lock and its timers are kept, and everything snaps back when it reappears.
 
 ### 11.9 Throws and assassinations (controls)
 
@@ -985,7 +994,9 @@ should auto lock on the nearest eligible enemy when within range" · "assassinat
   keyboard `interact`.
 - AUTO-TARGET (`pickThrowTarget`, `throwAim`): lock-on target first; else the best eligible hostile — alive, visible
   from the chest, within 20 m and within 65° of the camera heading; nearest wins, with enemies near the screen centre
-  counted as closer; the pick is sticky. The throw leads a moving target (≤ 9 m/s of its speed). Nobody eligible →
+  counted as closer; the pick is sticky. An enemy that has not noticed the player is eligible only within
+  `throwAutoUnawareDeg` (8°) of the crosshair, so a distraction throw flies where it is aimed. The throw leads a
+  moving target (≤ 9 m/s of its speed). Nobody eligible →
   straight along the aim. `CombatHud.throwTarget` / `HudView.throwTarget` mark who would be hit. Stealth rules
   unchanged (× 2 on an unaware target; a throw reveals you in a thicket). Ammo, regen and cooldown are unchanged, so
   a throw-only bot still cannot clear a squad.
@@ -993,3 +1004,38 @@ should auto lock on the nearest eligible enemy when within range" · "assassinat
   behind-kill, no plunge. An unaware major takes an AMBUSH instead (`AMBUSH`): the first hit from behind or above
   deals × 2; a heavy is poise-broken by it, a boss takes × 2 poise damage. Light enemies (blade, archer, phantom,
   bandit) are assassinated as before.
+
+### 11.10 A second verb, directional attacks, the dodge-counter (main's mouse-camera combat)
+
+User: "keep investing in the current combat direction on main" (the alternative — a chase camera with the mouse free
+for flicks or right-hand buttons — is explored on the standalone branch `rn/steer`, never merged without the user's
+say). Numbers: `STROKES`, `LAUNCH` (shared tuning); `MechanicsHitInfo.pierce` / `.launch`, `armourMul`, `launchOf`.
+
+- **HEAVY — right click** (action `heavy`). One committed brush stroke: 0.28 s start-up (a dodge cancels only its
+  first 0.12 s; any hit on the player interrupts it), planted through 0.42 s of recovery, 22 damage, 40 poise. It
+  PIERCES armour and guard (the heavy samurai's × 0.6, the Bandit King's guard), staggers light enemies and interrupts
+  a COMMITTED wind-up. Never chains into itself; a whiff pays the usual costs. Hold does nothing (the charged verb is
+  the spin on left click).
+- **Mixes.** L → H: the heavy comes out faster (0.2 s). **L, L, H = LAUNCHER**: a rising cut that throws light
+  enemies into the air (`LAUNCH`: ≈ 0.6 s; up to 3 air hits juggle; they land into a get-up; launch and knockdown
+  share one immunity clock); a heavy samurai and bosses take its 45 poise instead (L, L, H breaks a fresh heavy
+  samurai). **H → L**: only when the heavy HIT, a light press links into light step 2. A true feint (cancelling the
+  heavy's wind-up into a light) waits until an enemy reacts to wind-ups.
+- **Directional lights** — the stick at the press, against the attack bearing (lock → soft target → camera), no new
+  keys; neutral = the plain combo. FORWARD (as step 1, target out of plain reach): THRUST, a 3.2 m line stab that
+  lunges 2.4 m and hits everything on the line — the gap closer. BACK: RETREATING SLASH, a wide cut and a 2.2 m hop
+  back (no i-frames, no chain, 1.5 s cooldown, validated footing). SIDEWAYS: WIDE ARC, 220° with a short sidestep —
+  for a ring of enemies, weaker on one.
+- **Dodge-counter.** The perfect-dodge riposte (§10.3) stays on left click; right click inside the same window is a
+  heavy with 0.08 s start-up.
+- **Who needs what.** Blade: timed lights; its committed strike is beaten by a dodge or a heavy. Heavy samurai:
+  heavies / L, L, H (armour and poise), never light mashing. Bandits: wide arc and spin for the swarm; a heavy cuts
+  through their flinch immunity. Archer: thrust and sprint attack to close; lights cut arrows. Phantom: the
+  after-teleport window; thrust reaches it. Bandit King: heavies pierce his guard, the wall stun is still the big
+  opening. Ronin: unchanged — only his exposed window counts. Empress: break the cast, punish the landing.
+- **Fairness gates** (bots, real kit): a heavy-mash bot and a back-slash kiter lose like light mash does (4-squad:
+  ≤ 40 % wins or ≥ 4 pips lost); skilled play with the new verbs clears a 4-squad no slower than today and beats two
+  heavy samurai faster than light-only play; every boss bench is re-run with a heavy-mash cohort.
+- **Order.** Combat: V1 = heavy + pierce + L / H mixes + launcher + counter-heavy; V2 = directional lights; then the
+  abilities (§11.3). Receivers (blade, archer, bandit, phantom: launched; heavy samurai, King: pierce) follow V1 as
+  small commits per module.
