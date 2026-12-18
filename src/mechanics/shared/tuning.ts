@@ -218,7 +218,7 @@ export const COMBAT = {
     halfHeight: 1.1,
     damage: 12,
     poise: 14,
-    knockback: 9, // m/s along the player's HEADING (not radial): ≈ 1.8 m of push on a blade; heavies / bosses barely move
+    knockback: 4.5, // m/s along the player's HEADING (not radial): ≈ 0.8 m of push on a blade, so the target stays in reach of the linked light (was 9 / ≈ 1.8 m: the opener pushed its own follow-up out of range); heavies / bosses barely move
     lift: 0.15,
     heavy: false, // a flinch + the push; it does not stagger
   },
@@ -686,8 +686,10 @@ export const ABILITY = {
     boltRadius: 0.3,
     range: 26, // m: bursts on the first solid, hostile body or the ground — or in the air at this range
     burstRadius: 3.5, // m, needs a clear line from the burst point
-    damage: 18, // to every hostile in the burst (HitKind 'fire'); not `heavy`
+    damage: 18, // the DIRECT hit (HitKind 'fire', `thrown`); not `heavy`
     poise: 25,
+    splashDamage: 18, // everyone else in the burst (`splash`). MEASURED on 45 carry-over gauntlets (SPAM + all three): 11 / 15 → 21 clears, 18 / 25 → 15 clears (the gate: ≤ one third). A weaker splash leaves half-dead blades standing round a masher; the full burst does not help him. Kept as its own key so the direct hit and the splash can differ later
+    splashPoise: 25,
     knockback: 10, // m/s radially away from the burst point: the push-back
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player
@@ -799,7 +801,40 @@ export const EMPRESS = {
   twoCut: { telegraph: 0.5, gap: 0.35, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
   guards: 2, // heavy samurai — the user's spec; they take TURNS (she holds one of the squad's two melee tokens while engaged) and none starts a wind-up while her fire is in the air
   fireTail: 1.5, // s after her last fire lands before a guard may start a wind-up. Measured (E7, 20 seeds, two full guards, hp 300): 1.0 → decent 55 %, skilled 95 % (95 % of wins losing ≤ 2 pips); 1.5 → decent 70 %, skilled 90 % (78 %), spam 0 in both
+  // Promoted from the module's local table (E8–E11 rules; values as measured / reviewed there):
+  air: { recastAt: 4.0, glideMax: 1.0, under: 3, dropDrift: 3, dropDriftSpeed: 12 }, // not landed 4.0 s after a descent began → hover over a SAFE column and cast from the air; a player within `under` m of her ground point gets the ring. A BROKEN cast drifts at most `dropDrift` m (exactly) to a safe column
+  descent: { deadline: 2.5, commitRadius: 4, touchCheck: 0.5, glideClear: 2, bodyMargin: 0.1, landHold: 0.5 }, // a normal landing needs `glideClear` m from every living body; a broken-cast landing only radii + `bodyMargin`. Every touchdown is validated on its own step
+  unreach: { answer: 2.5, reset: 20, reachEvery: 0.5 }, // the unreachable-player rule: answer with fire after 2.5 s, reset (latched) after 20 s; reachability refreshed every 0.5 s and at every commit
+  move: { keepMin: 8, keepMax: 14, closeDash: 5, hopEvery: 10, hopMaxRise: 4.5, stuckDash: 1.0 }, // she keeps 8–14 m; dashes away inside 5 m; hops onto a pillar top (≤ 4.5 m) every ≈ 10 s
+  timing: { releaseHoldMax: 0.8, fireLead: 0.6, castPose: 0.35, descend: 0.3 },
   leash: 26,
+} as const;
+
+/**
+ * What the player's motor requires of a pose it will RETURN the player to after a hazard (kill volume, deep water, out
+ * of bounds) — and therefore what `validateLevel` must require of every authored anchor (player spawn, checkpoint,
+ * section start, shrine): a level whose anchors pass these can never reach the motor's lethal "no valid return pose".
+ * The motor (src/mechanics/player `placedSafe`) is the source of truth; these are its numbers (movement M-RETURN 6).
+ * An authored anchor is first moved to the ground under its centre.
+ */
+export const RETURN_POSE = {
+  radius: 0.35, // the standing body, as an axis-aligned box
+  height: 1.7,
+  footprint: 0.9, // support is sampled at the centre and four corners at ± footprint × radius (± 0.315 m)
+  killCutoffAbove: 2, // settled feet must be STRICTLY above level.bounds.min.y + this (so flat ground at y 0 needs bounds.min.y < −2)
+  minBoundsBelowGround: 3, // validator rule: level.bounds.min.y at least this far below the level's lowest walkable ground
+  supportReach: 0.3, // every footprint sample within this of the support top (a solid top or terrain)
+  solidCentreTol: 0.05, // on a static solid: the centre within this of its top
+  terrainNormalY: 0.8, // on terrain: the centre's normal y ≥ this (≈ 36.9°)
+  terrainSampleDrop: 0.5, // … and every sample within this of the top
+  maxLift: 0.4, // the footprint placement may raise the feet at most this above the ground under the centre (= the step height)
+  hazardMarginXZ: 0.5, // the standing box inflated by this sideways …
+  hazardMarginY: 0.1, // … and this below touches no kill volume or deep-water zone (so the centre is ≥ 0.85 m from a hazard sideways: an opening must be wider than 1.70 m)
+  dryAbove: 0.02, // feet above any water surface by more than this
+  settleTolY: 0.003, // one idle physics step moves the pose at most this vertically …
+  settleTolXZ: 0.002, // … and this horizontally
+  insideBounds: true, // the whole standing box inside level.bounds
+  bodiesIgnored: true, // a living body standing on an authored anchor does not invalidate it
 } as const;
 
 /** THE HOLLOW RONIN (boss 3; src/mechanics/ronin). Hard to hit except right after a teleport; three phantoms. */

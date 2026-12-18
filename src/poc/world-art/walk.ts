@@ -6,7 +6,7 @@ import { makeTestLevel } from '../../core/testLevel';
 /** Same valley, vegetation seeds, stones and sun on both passes. Only the
  * Level.paths input changes. The last 12 m are a paved forecourt. */
 export function walkStudy(bare: boolean, round=false, stand:string|null=null): Level {
-  const level=makeTestLevel(), rng=new Rng(38942);
+  const level=makeTestLevel(), rng=new Rng(38942), season=stand;
   level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
     .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
     Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21))+
@@ -70,16 +70,19 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
       place('rock',center(z)+side*(1.89+.4*size+rng.range(-.11,.1)),z,size,'path-edge');
     }
     place('stoneLantern',5.55*side,61,1.25);
-    place('maple',7.1*side,66,1.24);
+    if(season==='winter') continue;
+    place(season==='blossom'?'blossom':'maple',7.1*side,66,1.24,season==='summer'?'summer':undefined);
   }
   // Reproduce each stand from gameplay data, including the actual hit volumes.
+  if(stand==='winter') {level.backdrop.snow={line:-.2,full:.35};stand='bamboo';}
+  if(stand==='summer') stand='maple';
   if(stand==='cedar'||stand==='pine'||stand==='bamboo'||stand==='maple'||stand==='blossom') {
     level.decor=level.decor.filter(d=>d.kind!=='pine' && d.kind!=='bamboo');
     const spacing=stand==='bamboo'?1.5:4.3;
     for(let z=4;z<54;z+=spacing) for(const side of [-1,1]) for(let j=0;j<4;j++) {
       const x=center(z)+side*(3.8+j*spacing+rng.range(-.48,.48));
       const scale=rng.range(.85,1.29),id=90000+level.decor.length;
-      place(stand==='cedar'?'pine':stand,x,z+rng.range(-.53,.53),scale,stand);
+      place(stand==='cedar'?'pine':stand,x,z+rng.range(-.53,.53),scale,season==='summer'?'summer':stand);
       const pos=level.decor.at(-1)!.pos;
       const bamboo=stand==='bamboo',radius=bamboo?.05+.035*scale:.29*scale;
       const height=bamboo?5.78:stand==='maple'||stand==='blossom'?2.65:5.59;
@@ -87,7 +90,7 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
         box:box3(x-radius,pos.y-.6,pos.z-radius,x+radius,pos.y+height*scale,pos.z+radius)});
     }
   }
-  place('blossom',-2.85,78,2.25);
+  if(season!=='winter') place('blossom',-2.85,78,2.25);
   if(stand) for(const {pos:{x,y,z},scale,kind,id} of level.decor) {
     if(z<60 || (kind!=='maple' && kind!=='blossom')) continue;
     const radius=.32*scale;

@@ -1,10 +1,12 @@
 import * as T from 'three';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { Heightfield } from '../../core/terrain';
+import { readForest } from './nature';
 import { buildRiverValley } from '../../world';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Grove } from './grove';
-import { SHADOW_LAYER, Stem, StemBatches } from './stems';
+import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
 
 const tree = (x: number, z: number, bamboo = false) => ({
   id: z, tag: 'trunk', material: bamboo ? 'bamboo' as const : 'wood' as const,
@@ -48,6 +50,90 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   }
   expect(worst).toBeLessThan(.01);
   g.dispose(); release(batches.meshes);
+});
+
+// Parse the real quantized meshes; only the browser transport and image decode are stubbed.
+async function valleyKit() {
+  const fs=await import('node:'+'fs/promises');
+  const bytes=new Uint8Array(await fs.readFile('public/nature/forest.glb'));
+  vi.stubGlobal('self',globalThis);
+  vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1}));
+  const fetch=globalThis.fetch;
+  vi.stubGlobal('fetch',(url:string,init?:RequestInit)=>String(url).endsWith('forest.glb') ?
+    Promise.resolve(new Response(bytes)) : fetch(url,init));
+  try { return await readForest(); } finally { vi.unstubAllGlobals(); }
+}
+
+it('fits assembled valley hardwoods to their cylinders and keeps streamed branches above head height',async()=>{
+  const level=buildRiverValley(), field=new Heightfield(level.terrain), kit=await valleyKit();
+  level.zones=[];
+  level.decor=level.decor.filter(d=>d.kind==='maple'||d.kind==='blossom');
+  const grove=new Grove(level), bark=bole(true), v=new T.Vector3();
+  let overhang=0, gap=0, tallest=0, count=0;
+  let clearance=Infinity, grafts=0;
+  for(const tree of grove.trees) {
+    const {stem,scenery,matrix}=tree;
+    if(scenery || !stem.forked) continue;
+    count++;
+    const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+    const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
+    tallest=Math.max(tallest,max.y-matrix.elements[13]);
+    let top=-Infinity;
+    for(let i=0;i<bark.attributes.position.count;i++) {
+      v.fromBufferAttribute(bark.attributes.position,i).applyMatrix4(stem.transform);
+      top=Math.max(top,v.y);
+      const r=Math.hypot(v.x-cx,v.z-cz);
+      overhang=Math.max(overhang,r-radius);
+      gap=Math.max(gap,radius-r);
+    }
+    expect(top).toBeCloseTo(max.y,4);
+  }
+  // The mirror pass exposes all installed instance transforms, even for
+  // grafts out of the current frustum. Match the fork pivot to its root.
+  const installed=grove.install(kit);
+  const joins=new Map<typeof grove.trees[number],number>();
+  const owner=(transform:T.Matrix4)=>{
+    v.set(0,.405,0).applyMatrix4(transform);
+    return grove.trees.find(t=>Math.abs(t.matrix.elements[12]-v.x)<.001 && Math.abs(t.matrix.elements[14]-v.z)<.001)!;
+  };
+  grove.reflect((mesh,transforms)=>{
+    if(mesh.name==='Leader-near') for(const t of transforms) {
+      const tree=owner(t);
+      expect(t.elements[13]).toBeLessThan(tree.stem.box.max.y);
+      joins.set(tree,t.elements[13]+t.elements[5]);
+    }
+  });
+  grove.reflect((mesh,transforms)=>{
+    const p=mesh.geometry.attributes.position;
+    for(const transform of transforms) {
+      const tree=owner(transform);
+      if(tree.scenery || !tree.stem.forked) continue;
+      const {min,max}=tree.stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+      const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
+      const leader=mesh.name==='Leader-near';
+      if(!leader) grafts++;
+      let attached=false;
+      const tip=joins.get(tree)??max.y;
+      for(let i=0;i<p.count;i++) {
+        v.fromBufferAttribute(p,i).applyMatrix4(transform);
+        const r=Math.hypot(v.x-cx,v.z-cz);
+        if(leader) overhang=Math.max(overhang,r-radius);
+        if(r<=radius && v.y<=tip) attached=true;
+        if(r>radius+.00001)
+          clearance=Math.min(clearance,v.y-Math.max(tree.matrix.elements[13],field.height(v.x,v.z)));
+      }
+      if(!Array.isArray(mesh.material) && !mesh.material.alphaTest) expect(attached).toBe(true);
+    }
+  });
+  for(const mesh of installed) mesh.dispose();
+  kit.dispose();
+  expect(grafts).toBe(6*count); // wood + leaves, on all three grafts
+  expect(clearance).toBeGreaterThan(2.2);
+  expect(count).toBeGreaterThan(0);
+  expect(tallest).toBeGreaterThan(6);
+  expect(overhang).toBeLessThan(.00001);
+  expect(gap).toBeLessThan(.04);
+  bark.dispose();release(grove.meshes);
 });
 
 it('draws one stem per authored cane, with or without legacy valley colliders',()=>{
@@ -128,6 +214,38 @@ it('compacts a common crown and bark set on stationary turns, zoom and frustum e
   // The bark is outside the view by a metre, but the crown can overlap it.
   camera.zoom = Math.tan(Math.PI / 6) * 205 / 79; camera.updateProjectionMatrix(); check([0, 2]);
   release([...grove.meshes, ...batches.meshes]);
+});
+
+it('reuses bark and shadow buffers while matching box distance and sun-cylinder culling on moving frames',()=>{
+  const stems=Array.from({length:170},(_,i)=>new Stem(tree(72*Math.sin(i),i-85,i%3===0)));
+  const sun=new T.Vector3(-.6,.8,.3).normalize();
+  const batches=new StemBatches(stems,new T.MeshBasicMaterial(),sun);
+  const buffers=batches.meshes.map(m=>m.instanceMatrix.array);
+  const eye=new T.Vector3(), offset=new T.Vector3();
+  for(let frame=0;frame<32;frame++) {
+    eye.set(frame*2-24,frame*.89,frame-8);
+    const counts=new Map<string,number>();
+    for(const [i,s] of stems.entries()) {
+      s.active=(i+frame)%7!==0; s.visible=(i+frame)%4!==0;
+      if(!s.active) continue;
+      if(s.visible) {
+        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)<=28?'-near':'-far');
+        counts.set(name,1+(counts.get(name)??0));
+      }
+      offset.subVectors(s.bounds.center,eye);
+      const along=offset.dot(sun), r=s.bounds.radius;
+      if(Math.abs(along)<=105+r && offset.addScaledVector(sun,-along).length()<=49+r) {
+        const name=s.bamboo?'canes-shadow':'stem-shadow';
+        counts.set(name,1+(counts.get(name)??0));
+      }
+    }
+    batches.update(eye);
+    for(const [i,m] of batches.meshes.entries()) {
+      expect(m.instanceMatrix.array).toBe(buffers[i]);
+      expect(m.count).toBe(counts.get(m.name)??0);
+    }
+  }
+  release(batches.meshes);
 });
 
 it('retains the same off-camera cane caster across the 28 m threshold', () => {
