@@ -139,6 +139,16 @@ describe('PhysicsWorld 3D', () => {
     if (tl.terrainHeight(34, 20) > from.y) expect(tl.raycast(from, { x: 34, y: from.y, z: 19.72 + 34 / 60 })).not.toBeNull();
   });
 
+  it('resolves against the nearest blocking solid first (a dynamic solid in front of a farther static never embeds the body)', () => {
+    const l = { ...flat(), solids: [{ id: 50, box: box3(-3, -1, 15, 3, 1, 15.2), material: 'stone' as const }] };
+    const w = new PhysicsWorld(l);
+    w.setDynamicSolids([{ id: 51, box: box3(-1, 0.6, 14.97, 1, 3, 17), material: 'wood' }]);
+    const b = body(0, 0.001, 14.61, 0, 0, 3);
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    // the dynamic solid's near face is at 14.97: the body (radius 0.35) must stop at or before 14.62
+    expect(b.pos.z).toBeLessThanOrEqual(14.97 - 0.35 + 1e-6);
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });

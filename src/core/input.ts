@@ -125,8 +125,14 @@ export class Input {
       for (const a of ACTIONS) {
         this.keyHeld[a] = false;
         this.toggled[a] = false;
+        if (this.touchDown[a]) {
+          this.touchDown[a] = false;
+          if (!this.raw[a] && !this.padDown[a]) this.latchedRelease[a] = true;
+        }
         this.refresh(a);
       }
+      this.touchMove.x = 0;
+      this.touchMove.y = 0;
     });
     if (canvas) {
       const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -188,8 +194,13 @@ export class Input {
 
   private refresh(a: Action): void {
     const v = this.keyHeld[a] || this.toggled[a];
-    if (v && !this.raw[a]) this.latchedPress[a] = true;
-    if (!v && this.raw[a]) this.latchedRelease[a] = true;
+    // Only latch an edge when no other source (pad / touch) already holds the action: a key pressed while a touch
+    // button holds the same action must not fire a second press, and releasing it must not release the touch hold.
+    const other = this.padDown[a] || this.touchDown[a];
+    if (!other) {
+      if (v && !this.raw[a]) this.latchedPress[a] = true;
+      if (!v && this.raw[a]) this.latchedRelease[a] = true;
+    }
     this.raw[a] = v;
   }
 
@@ -201,6 +212,7 @@ export class Input {
     for (const a of ACTIONS) {
       const next = !!down[a];
       // latch edges so a tap that presses and releases between two fixed steps still registers (like a key)
+      if (next && !this.touchDown[a] && CLEARS_SNEAK_TOGGLE.includes(a)) this.setToggle('sneak', false);
       if (!this.raw[a] && !this.padDown[a] && next !== this.touchDown[a]) {
         if (next) this.latchedPress[a] = true;
         else this.latchedRelease[a] = true;
