@@ -400,9 +400,20 @@ export class ArcherActor implements EnemyActor {
   private readonly lastScanYaw: (number | undefined)[] = [];
 
   // ---------------------------------------------------------------- Actor basics
+  /**
+   * Memoised (allocation only): the last box and the position it was built from; unchanged → the same FROZEN object,
+   * moved → a new frozen box. Never mutated in place.
+   */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    const p = this.pos;
+    const m = this.boundsMemo;
+    if (m && m.x === p.x && m.y === p.y && m.z === p.z) return m.box;
+    const b = bodyBox({ pos: p, radius: R, height: H });
+    const box = Object.freeze({ min: Object.freeze({ ...b.min }), max: Object.freeze({ ...b.max }) }) as Box3;
+    this.boundsMemo = { x: p.x, y: p.y, z: p.z, box };
+    return box;
   }
+  private boundsMemo: { x: number; y: number; z: number; box: Box3 } | null = null;
   alive(): boolean {
     return !this.dead;
   }
