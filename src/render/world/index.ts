@@ -4,6 +4,7 @@ import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { WalkingPaths } from './paths';
 import { Pond, stillWater } from './pond';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
@@ -70,6 +71,11 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level, field));
+    const paths = new WalkingPaths(level.paths), pathMap = paths.texture(level.terrain, level.solids);
+    if (pathMap) {
+      wash.defines.WALKING_PATHS = 1;
+      wash.uniforms.pathMap = { value: pathMap };
+    }
     for (const tile of terrainTiles(ground(level.terrain, wash, level.solids), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
@@ -121,11 +127,11 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
-    this.grove = new Grove(level);
+    this.grove = new Grove(level, paths);
     this.hearth = campfires(level.decor,field);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (level.decor.some(d => d.kind === 'maple' || (d.kind === 'blossom' && d.scale>=1.65))) {
-      this.leaves = mapleLeaves(level);
+      this.leaves = mapleLeaves(level, paths);
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);

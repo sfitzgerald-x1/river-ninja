@@ -153,6 +153,8 @@ function defeated(c: Ctx, width: number, height: number) {
 export class InkHud implements Hud {
   readonly drawsRun = true;
   private view: HudView | null = null;
+  /** Seconds the end screen has been up (0 while running). */
+  private ended = 0;
   private flash = 0;
   private pair = 0;
   private focus = 0;
@@ -225,6 +227,7 @@ export class InkHud implements Hud {
 
   update(dt: number, hud: HudView) {
     this.view = hud;
+    this.ended = hud.run && hud.run.state !== 'running' ? this.ended + dt : 0;
     this.conceal += (Number(hud.hidden) - this.conceal) * (1 - Math.exp(-dt * 8));
     this.flash = Math.max(0, this.flash - dt * 4);
     this.pair = Math.max(0, this.pair - dt / 0.58);
@@ -239,8 +242,10 @@ export class InkHud implements Hud {
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run);
-    if (v.dead) return defeated(c, width, height);
+    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended);
+    // In a run, death plays out in the world (the game's death beat) before runEnd; the
+    // respawn sheet is only for builds without a run.
+    if (v.dead && !v.run) return defeated(c, width, height);
     if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown);
     c.save();
     this.danger.draw(c, width, height);
