@@ -381,12 +381,7 @@ describe('E8 4: the latch — only a blade ends it; his throws are refused by he
     expect([...last.values()].every((f) => f === null)).toBe(true);
   });
 
-  const realFilter = (() => {
-    const w = court({ heavies: true, playerAt: P });
-    return typeof (w.heavies[0] as unknown as { setHitFilter?: unknown }).setHitFilter === 'function';
-  })();
-
-  it.skipIf(!realFilter)("with the REAL heavy's filter: his shurikens at a guard while she is latched — 180 / 180, its awareness unchanged by them, on its post", () => {
+  it("with the REAL heavy's filter: his shurikens at a guard while she is latched — 180 / 180, its awareness unchanged by them, on its post", () => {
     const { w, hold } = latchedCourt(true);
     w.run(8, undefined, hold); // the guards are home
     const g = w.heavies[0];
@@ -407,7 +402,7 @@ describe('E8 4: the latch — only a blade ends it; his throws are refused by he
     expect(distXZ(g.pos, post)).toBeLessThan(1);
   });
 
-  it.skipIf(!realFilter)('with the REAL heavy: a foreign patch between a guard and its post after a reset — home within 8 s, never in the fire', () => {
+  it('with the REAL heavy: a foreign patch between a guard and its post after a reset — home within 8 s, never in the fire', () => {
     const w = court({ heavies: true, playerAt: P });
     w.step();
     w.engage();
