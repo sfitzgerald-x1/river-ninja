@@ -11,7 +11,7 @@
 // hit no longer stops the swing (it trades; view().telegraphCommitted); a heavy hit or a push always staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
 // the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
 // It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
@@ -25,6 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -947,23 +948,61 @@ export class BanditActor implements EnemyActor {
    * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
    * next evaluation sees it without an update.
    */
-  canSleep(_ctx?: SimContext): boolean {
+  canSleep(ctx?: SimContext): boolean {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
+    if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
+    if (!this.atRestOwn(ctx) || bodyNearby(ctx, this)) return false;
     const sq = this.squad;
-    if (!this.admitted || !sq || !this.placed || this.neverSleeps || KING_OF_SQUAD.has(sq)) return false;
-    if (this.dead) return this.grounded && this.corpseExpired();
+    if (sprungGroups.has(sq)) return false;
+    // THE GROUP, class-agnostic and from the CURRENT sim (the same membership body discovery uses): every living member
+    // of its group at rest (memberAtRest: the member's own atRest(), else unaware and motionless); no fresh body of its
+    // group lying unseen. Squad claims of members no longer in the sim are ignored (they are not in ctx.actors).
+    for (const a of ctx.actors) {
+      if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
+      if (a.alive()) {
+        if (!memberAtRest(a)) return false;
+      } else if (hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.()) return false;
+    }
+    return true;
+  }
+  /**
+   * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
+   * the group check, the body-clearance check and the where-it-stands policy (a post in a fort, a long-reach trigger, a
+   * King's group: those keep IT awake, not a mate), so a squad-mate of any class can ask without recursion.
+   */
+  atRest(): boolean {
+    return this.atRestOwn(null);
+  }
+  private atRestOwn(ctx: SimContext | null): boolean {
+    if (!this.admitted || !this.squad || !this.placed) return false;
+    // a timer whose expiry is visible keeps it awake: the hit flash
+    if (this.health.flash01 > 0) return false;
+    if (this.dead) return this.grounded && this.corpseExpired() && (!ctx || this.staticSupport(ctx));
     if (this.route !== null || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0 || this.pushing || Math.abs(angleDiff(this.yaw, this.wantYaw)) > 1e-9) return false;
     if (this.flourish > 0 || this.shoutIn !== null || this.stim !== null || this.bodyAt !== null || this.meter > 0) return false;
     if (this.riseFrames > 0 || this.rearm || this.fleeTo || (this.lurking && this.found)) return false;
     if (!this.lurking && !this.seated && distXZ(this.pos, this.post) > 0.4) return false;
-    if (sq.melee.size > 0 || sq.throwers.size > 0 || sprungGroups.has(sq) || sq.center !== null) return false;
-    for (const m of sq.members.values()) {
-      if (m === this || !(m instanceof BanditActor)) continue;
-      if (m.alive() ? m.aware !== 'unaware' : !m.left && !m.corpseExpired() && !this.bodiesSeen.has(m.id)) return false;
-    }
-    return true;
+    return !ctx || this.staticSupport(ctx);
   }
+  /**
+   * K-SLEEP.1: it stands on STATIC support — terrain, or a solid of the level's own list (never a dynamic solid: a gate
+   * seal, a lift). One ground query when it has settled, cached while it has not moved (the cache key is its feet
+   * position): a guard at its post pays it once.
+   */
+  private supportAt: Vec3 | null = null;
+  private supportStatic = false;
+  private staticSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    const c = this.supportAt;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
+    this.supportStatic = g.solid === null || ctx.level.solids.includes(g.solid);
+    this.supportAt = { x: p.x, y: p.y, z: p.z };
+    return this.supportStatic;
+  }
+  private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   /** Rejected by the admitted owner of its id: inert in every build (dev throws, production logs once). */
   rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
     if (this.left || this.retired || this.admitted) return;

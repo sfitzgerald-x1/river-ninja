@@ -6,11 +6,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
 import { ACTIVATION } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3, distXZ, Rng } from '../../core/math';
+import { box3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { CAMP, campLevel, kingSpawn } from './arena';
-import { BANDIT_AI, type BanditActor } from './bandit';
-import { at, setupReal, spawn } from './kingkit';
+import { BANDIT_AI, createBanditActor, type BanditActor } from './bandit';
+import { deliverHit, makeHit } from '../shared/damage';
+import { SLEEP_BODY_CLEARANCE } from '../shared/rest';
+import { at, flatLevel, setupReal, spawn } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
 // time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
@@ -23,9 +25,9 @@ const plain = () => ({ ...campLevel(), bounds: box3(-200, -30, -200, 200, 60, 20
 function roadSpawns(): EnemySpawn[] {
   return [
     spawn(801, at(-40, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
-    spawn(802, at(-38.5, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
+    spawn(802, at(-37, 0, 40), Math.PI, { groupId: 81, rest: 'sit' }),
     spawn(811, at(45, 0, 50), Math.PI, { groupId: 82 }),
-    spawn(812, at(47, 0, 50), Math.PI, { groupId: 82 }),
+    spawn(812, at(48, 0, 50), Math.PI, { groupId: 82 }),
     spawn(821, at(-45, 0, 25), 0, { groupId: 83, ambush: { at: at(-40, 0, 20), radius: 2.5 } }),
     spawn(822, at(-35, 0, 25), 0, { groupId: 83, ambush: { at: at(-40, 0, 20), radius: 2.5 } }),
     spawn(831, at(40, 0, 70), 0, { groupId: 84, patrol: [at(40, 0, 70), at(40, 0, 80)] }),
@@ -114,5 +116,98 @@ describe('K-SLEEP: never asleep in a fight', () => {
       for (const b of w.bandits()) expect(b.canSleep(w.ctx())).toBe(false);
     }
     expect(ACTIVATION.full).toBeLessThan(110);
+  });
+});
+
+// K-SLEEP.1 — the world around a sleeper (the shared rest.ts rule): another body within SLEEP_BODY_CLEARANCE keeps it
+// awake; its group is read class-agnostically from the current sim; it sleeps only on STATIC support; a hit flash keeps
+// it awake. The reviewer's repros (f15993bd, rn-ksleep-tkQShH) now match full rate.
+describe('K-SLEEP.1: a sleeper\'s world', () => {
+  const field = () => ({ ...flatLevel([]), bounds: box3(-250, -30, -250, 250, 60, 250), terrain: terrainFromFn(-250, -250, 1, 501, 501, () => 0) });
+  const opts = (activation: boolean) => ({ activation, autoRespawn: false, check: false });
+  const far = at(0, 0, -200);
+
+  it(`a patrol of another group walking past a seated guard (within ${SLEEP_BODY_CLEARANCE} m) — 600 ticks 200 m from the player: both bodies take the same path with the option off and on`, () => {
+    const rows = [false, true].map((activation) => {
+      const w = setupReal([spawn(810, at(0.25, 0, 0), 0, { groupId: 91, rest: 'sit' }), spawn(811, at(0, 0, -3), 0, { groupId: 92, patrol: [at(0, 0, -3), at(0, 0, 4)] })], far, field(), 0, opts(activation));
+      const out: string[] = [];
+      for (let k = 0; k < 600; k++) {
+        w.step();
+        out.push(w.bandits().map((b) => `${b.pos.x.toFixed(9)},${b.pos.z.toFixed(9)}`).join(' '));
+      }
+      return out;
+    });
+    expect(rows[1]).toEqual(rows[0]);
+  });
+
+  it('a same-group BLADE killed 3 m in front of a guard: the guard finds the body on the same tick with the option off and on (its group is read class-agnostically)', () => {
+    const rows = [false, true].map((activation) => {
+      const w = setupReal([spawn(810, at(0, 0, 0), 0, { groupId: 91 }), { ...spawn(812, at(0, 0, 3), 0, { groupId: 91 }), class: 'blade' as const }], far, field(), 0, opts(activation));
+      w.run(0.2);
+      const blade = w.enemies.find((x) => x.id === 812)!;
+      expect(deliverHit(w.ctx(), blade, makeHit(w.player, blade, { kind: 'assassination', damage: 1000, knockback: 0 })).killed).toBe(true);
+      w.run(0.5);
+      return w.events('awareness', (p) => p.enemyId === 810).map((e) => `${Math.round(e.time * 60)} ${e.p.level} ${e.p.reason}`);
+    });
+    expect(rows[0].length).toBeGreaterThan(0);
+    expect(rows[0][0]).toMatch(/body/);
+    expect(rows[1]).toEqual(rows[0]);
+  });
+
+  it('a guard standing on a DYNAMIC solid (a gate seal) never sleeps: it falls on the same ticks when the seal opens, option off and on', () => {
+    const rows = [false, true].map((activation) => {
+      const level = field();
+      level.forts = [{ id: 31, name: 'test passage', bounds: box3(-5, -1, -5, 6, 8, 15), courtyard: box3(-4, -1, 3, 4, 8, 15), entrances: [], bossSpawnId: 999, seal: [box3(-2, 0, -2, 2, 5, 2)] }] as typeof level.forts;
+      const w = setupReal([spawn(810, at(0, 5, 0), 0, { groupId: 91 })], far, level, 0, opts(activation));
+      w.run(0.4);
+      const a = w.bandits()[0];
+      if (activation) expect(a.canSleep(w.ctx())).toBe(false);
+      w.sim.events.emit('bossDefeated', { enemyId: 999, fortId: 31 } as never);
+      const ys: string[] = [];
+      for (let k = 0; k < 60; k++) {
+        w.step();
+        ys.push(a.pos.y.toFixed(9));
+      }
+      return ys;
+    });
+    expect(Number(rows[0].at(-1))).toBeLessThan(0.02);
+    expect(rows[1]).toEqual(rows[0]);
+  });
+
+  it('a mate REMOVED from the sim (raw, alerted) does not keep an idle guard awake; a fresh same-id replacement does until it is admitted and at rest', () => {
+    const w = setupReal([spawn(810, at(0, 0, 0), 0, { groupId: 91 }), spawn(811, at(12, 0, 0), 0, { groupId: 91 })], far, field(), 0, opts(true));
+    w.run(0.2);
+    const [a, b] = w.bandits();
+    expect(a.canSleep(w.ctx())).toBe(true);
+    b.notice(w.ctx(), at(12, 0, 0), 'hit');
+    expect(a.canSleep(w.ctx())).toBe(false);
+    w.sim.actors.splice(w.sim.actors.indexOf(b), 1);
+    expect(a.canSleep(w.ctx())).toBe(true);
+    w.step();
+    expect(a.canSleep(w.ctx())).toBe(true);
+    const fresh = createBanditActor(spawn(811, at(12, 0, 0), 0, { groupId: 91 }), w.sim.level, { shuriken: () => { throw new Error('bandits do not throw'); } });
+    w.sim.add(fresh);
+    expect(a.canSleep(w.ctx())).toBe(false); // not admitted yet: not at rest
+    let n = 0;
+    for (; n < 60 && !a.canSleep(w.ctx()); n++) w.step();
+    expect(fresh.atRest()).toBe(true);
+    expect(a.canSleep(w.ctx())).toBe(true);
+    expect(n).toBeLessThan(60);
+  });
+
+  it('a late hit on a seated guard: it stays awake while its hit flash runs — after 60 s 200 m away it wakes with the same health and flash as at full rate', () => {
+    const rows = [false, true].map((activation) => {
+      const w = setupReal([spawn(810, at(0, 0, 0), 0, { groupId: 91, rest: 'sit' })], far, field(), 0, opts(activation));
+      w.run(0.2);
+      const a = w.bandits()[0];
+      deliverHit(w.ctx(), w.player, makeHit({ id: 999, pos: w.player.pos }, w.player, { kind: 'enemySlash', damage: 99, knockback: 0 }));
+      w.step();
+      deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'shuriken', damage: 10, knockback: 0 }));
+      w.run(60);
+      w.player.respawn(at(0, 0, -35) as Vec3, w.ctx());
+      w.step();
+      return [a.hp(), a.view().hitFlash.toFixed(6)];
+    });
+    expect(rows[1]).toEqual(rows[0]);
   });
 });

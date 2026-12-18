@@ -330,6 +330,10 @@ export class BanditKing implements BossActor {
     this.beadsTaken++;
     return true;
   }
+  /** K-SLEEP.1 — RestingActor.atRest (shared rest.ts): the King never sleeps, so he never lets a group sleep. */
+  atRest(): boolean {
+    return false;
+  }
   /** A FALLEN King keeps his id reserved while his body is in the sim (until he is retired or removed). */
   holdsId(): boolean {
     return !this.retired && !this.inert;
