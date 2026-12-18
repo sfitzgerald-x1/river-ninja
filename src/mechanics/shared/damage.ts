@@ -202,7 +202,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       kind,
       dir: dir.x === 0 && dir.y === 0 && dir.z === 0 ? { x: 0, y: 1, z: 0 } : dir,
       killed: res.killed,
-      heavy: hit.heavy,
+      heavy: kind !== hit.kind ? false : hit.heavy, // a degraded finisher is an ordinary, non-heavy swipe
     });
     const feel = FEEL[kind];
     if (feel.duration > 0) ctx.events.emit('timeScale', { scale: feel.scale, duration: feel.duration });
