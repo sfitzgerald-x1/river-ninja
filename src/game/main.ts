@@ -70,8 +70,8 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer);
-sim.events.on('gate', ({ fortId, closed }) => world.setGateClosed?.(fortId, closed));
+world.init(level, stage.scene, stage.renderer, sim.events);
+sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 const vfx = components.createVfx();
