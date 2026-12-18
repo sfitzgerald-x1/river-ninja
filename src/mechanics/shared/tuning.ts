@@ -365,6 +365,8 @@ export const FEEL = {
   enemyFire: { scale: 0.5, duration: 0.05, trauma: 0.35 }, // a boss's fire on the player
   sprintSlash: { scale: 0.08, duration: 0.07, trauma: 0.3 }, // the base sprint attack (HitKind 'sprintSlash' once the contract has it)
   legSweep: { scale: 0.08, duration: 0.09, trauma: 0.3 }, // the slide attack's leg cut ('legSweep')
+  heavy: { scale: 0.05, duration: 0.11, trauma: 0.45 }, // the HEAVY stroke (right click; HitKind 'heavy' once the contract has it)
+  launcher: { scale: 0.06, duration: 0.1, trauma: 0.4 }, // light-light-heavy: the rising cut ('launcher')
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
@@ -739,7 +741,13 @@ export const BANDIT_KING = {
   height: 2.6,
   bodyWeight: 8,
   hp: 420,
-  damageTakenMul: 0.8,
+  damageTakenMul: 1.0, // in his openings (recoveries, release, wall stun, stagger); measured: at 0.8 a skilled fight ran 100–130 s
+  guardedTakenMul: 0.5, // outside his openings: mashing into his guard pays half
+  armourBreakPoise: 25, // poise only drops in his openings or from hits with at least this much poise damage: a masher never breaks him
+  stunDamageMul: 1.5, // damage taken while WALL-STUNNED (a poise stagger is × 1)
+  idleRelax: 1.2, // s without attacking after which the "not the same attack three times" rule gives way
+  unreachableThrow: { after: 2.5, minRange: 3 }, // a player he cannot reach for this long draws the cleaver from this close
+  walkMaxDrop: 1.6, // m: he never walks or charges off a drop deeper than this
   poise: 90,
   staggerTime: 1.6,
   walkSpeed: 3.4,
@@ -748,7 +756,7 @@ export const BANDIT_KING = {
   flurry: { telegraph: 0.5, gap: 0.35, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, maxAlive: 4 },
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 0.85,
   leash: 26,
@@ -764,7 +772,7 @@ export const EMPRESS = {
   staggerTime: 1.5,
   runSpeed: 9,
   dash: { distance: 9, time: 0.3, cooldown: 2.2 },
-  levitate: { height: 2.5, rise: 0.4, charge: 1.2, breakShurikens: 3, breakStun: 1.5, landRecover: 1.2 },
+  levitate: { height: 2.5, rise: 0.4, charge: 1.2, breakShurikens: 4, breakStun: 1.5, landRecover: 1.2 }, // 4 (was 3): at 3 a shuriken thrower broke every cast she started (8 / min)
   fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.8 },
   line: { length: 26, halfWidth: 1.4, telegraph: 0.5, damage: 1 }, // the tell is drawn on the ground before it lights
   ring: { outer: 8, closeTime: 1.6, thickness: 1.6, damage: 1 },
@@ -772,7 +780,7 @@ export const EMPRESS = {
   maxBurnFrac: 0.35, // of the court floor at once (she holds a cast that would exceed it)
   castCooldown: 3.2,
   twoCut: { telegraph: 0.5, gap: 0.3, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
-  guards: 2, // heavy samurai
+  guards: 2, // heavy samurai — the user's spec; they take TURNS (she holds one of the squad's two melee tokens while engaged) and none starts a wind-up while her fire is in the air
   leash: 26,
 } as const;
 
@@ -834,4 +842,83 @@ export const AMBUSH = {
   behindDeg: 80,
   heavyPoiseBreak: true, // a heavy samurai is poise-broken by it (HEAVY.staggerTime at its stagger damage multiplier)
   bossPoiseMul: 2, // bosses: × the hit's poise damage instead (no free stagger)
+} as const;
+
+/**
+ * A SECOND VERB AND DIRECTIONAL ATTACKS (plan §11.10; user: "keep investing in the current combat direction on
+ * main" — the package: right click = HEAVY, directional attacks from the held stick, a counter after a perfect
+ * dodge). No new left-hand keys. Combat (`src/mechanics/combat`) implements these; receivers read
+ * `MechanicsHitInfo.pierce` / `.launch` (damage.ts). Everything here is measured by the bots before it is final:
+ * a heavy-mash bot and a back-slash kiter must lose like the light-mash bot does.
+ */
+export const STROKES = {
+  /**
+   * HEAVY (action 'heavy' = right click): one committed brush stroke. Slow start-up that any hit on the player
+   * interrupts (no armour), planted through a long recovery, never chains into itself. It PIERCES armour and guard
+   * (HEAVY.damageTaken, a boss's guard multiplier), is a `heavy` hit (staggers light enemies, interrupts a COMMITTED
+   * wind-up) and carries real poise. Whiff costs as for every swipe.
+   */
+  heavy: {
+    startup: 0.28, // from neutral
+    chainStartup: 0.2, // pressed during a light swipe's chain window (L → H)
+    counterStartup: 0.08, // pressed inside the perfect-dodge riposte window: the dodge-counter's heavy form
+    dodgeCancelUntil: 0.12, // s into the start-up during which a dodge still cancels it; after that it is committed
+    active: 0.1,
+    recovery: 0.42,
+    radius: 2.7,
+    arcDeg: 90,
+    halfHeight: 1.3,
+    tiltDeg: 80, // an overhead diagonal stroke (visual plane)
+    damage: 22,
+    poise: 40, // two break a heavy samurai (60); ≥ BANDIT_KING.armourBreakPoise
+    knockback: 7,
+    lungeMax: 1.6, // one front-loaded step toward a soft / locked target (footwork rule), then planted
+    stepFree: 0.6,
+  },
+  /**
+   * LAUNCHER: heavy pressed after TWO light swipes of one combo (L, L, H) replaces the light finisher: a rising cut.
+   * Light enemies on the ground are LAUNCHED (LAUNCH below); a heavy samurai and bosses take the poise only
+   * (8 + 8 + 45 = 61 ≥ HEAVY.poise: the full string breaks a fresh heavy samurai).
+   */
+  launcher: { startup: 0.16, active: 0.1, recovery: 0.36, radius: 2.5, arcDeg: 100, halfHeight: 1.6, tiltDeg: 85, damage: 14, poise: 45, knockback: 1.5, lungeMax: 1.2, stepFree: 0.5 },
+  /**
+   * LINK (H → L): only when the heavy HIT, a light press from `from` s into its recovery cancels the rest and starts
+   * the light combo at step 2 (so H, L, L-finisher or H, L, H). A whiffed heavy has no link.
+   */
+  link: { from: 0.12 },
+  // --- DIRECTIONAL LIGHT ATTACKS: the stick at the press, measured against the attack bearing (lock target → soft
+  // target → camera forward), deflection ≥ dirDeflection, on the ground. Neutral stick = the plain combo. ---
+  dirDeflection: 0.5,
+  dirForwardDeg: 45, // within this of the bearing = forward
+  dirBackDeg: 135, // beyond this = back; between the two = sideways
+  /**
+   * THRUST (forward + attack as combo step 1, when the target is out of plain reach or there is none): a lunging
+   * line stab — the gap closer. It hits every body on the line; chains into light step 2.
+   */
+  thrust: { startup: 0.08, active: 0.1, recovery: 0.2, reach: 3.2, halfWidth: 0.5, halfHeight: 1.0, damage: 10, poise: 12, knockback: 4, lungeMax: 2.4, stepFree: 1.2 },
+  /**
+   * RETREATING SLASH (back + attack): a wide cut, then one hop back — it opens distance. No i-frames, no chain
+   * (the combo resets), planted after the hop; on cooldown the press is a plain swipe. The hop is a forced move:
+   * validated footing (no ledge > 1.5 m, no hazard), stops at solids.
+   */
+  backSlash: { startup: 0.06, active: 0.08, recovery: 0.22, radius: 2.2, arcDeg: 160, halfHeight: 1.0, damage: 8, poise: 6, knockback: 5, hop: 2.2, hopTime: 0.2, cooldown: 1.5 },
+  /**
+   * WIDE ARC (sideways + attack): a sweeping cut around the body with a short sidestep toward the stick — the
+   * answer to a ring of enemies; weaker than a plain swipe on a single target. It counts as a combo step.
+   */
+  wideArc: { startup: 0.1, active: 0.12, recovery: 0.24, radius: 2.4, arcDeg: 220, halfHeight: 1.0, damage: 8, poise: 8, knockback: 4, sidestep: 0.8 },
+} as const;
+
+/**
+ * LAUNCHED light enemies (blade, archer, phantom outside its leap, bandit): thrown up by a `launch` hit while
+ * grounded. In the air they cannot act and release tokens / reservations (as for a knockdown); every further hit
+ * juggles them a little less; they land into `getUp`. Launch and knockdown share one immunity clock
+ * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
+ */
+export const LAUNCH = {
+  vy: 9.5, // m/s up: apex ≈ 1.4 m, ≈ 0.6 s of air
+  juggleVy: 5, // the first air hit lifts by this …
+  juggleFalloff: 0.6, // … each later one by × this
+  juggleMax: 3, // air hits that still lift; later hits only damage
+  landGetUp: 0.4, // s of 'getUp' on landing (then KNOCKDOWN.immunity runs)
 } as const;
