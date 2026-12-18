@@ -30,8 +30,16 @@ const arena = (dummies: Parameters<typeof makeArena>[3] = [], level?: Parameters
   w.clear();
   return w;
 };
+/** (T1.1) the camera behind the chest looking +Z — the auto-target only picks enemies the camera frames */
+const camView = (w: Arena, down: Action[] = [], pressed: Action[] = []): InputState => {
+  const i = w.input(down, pressed);
+  const c = w.p.pos;
+  i.cameraPos = { x: c.x, y: c.y + 1.6, z: c.z - 3 };
+  i.aimDir = { x: 0, y: 0, z: 1 };
+  return i;
+};
 const press = (w: Arena, a: Action, down: Action[] = []): void => {
-  w.step(w.input(down, [a]));
+  w.step(camView(w, down, [a]));
 };
 const last = (w: Arena) => w.directives.at(-1)!;
 
