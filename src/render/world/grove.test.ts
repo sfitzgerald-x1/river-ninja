@@ -239,12 +239,12 @@ it('separates autumn, summer and cherry washes even before the forest kit loads'
     pos:{x:id*6,y:0,z:0},scale:1,yaw:0,seed:42,
   }));
   const grove=new Grove(level);
+  expect(new Set(grove.meshes.map(m=>m.material)).size).toBe(1);
   for(const tier of ['near','far']) {
     const hue=(kind:string)=>{
       const m=grove.meshes.find(m=>m.name.startsWith(kind+'-')&&m.name.endsWith(tier))!;
-      const flags=(m.material as T.MeshLambertMaterial).defines!;
-      expect(!!flags.INK_PETALS).toBe(kind==='blossom');
-      expect(!!flags.INK_AUTUMN).toBe(kind==='maple');
+      const wash=m.geometry.attributes.fanWash;
+      expect(new Set(wash.array)).toEqual(new Set([kind==='blossom'?1:kind==='maple'?2:0]));
       const {color,uv}=m.geometry.attributes, sum=new T.Color(0);
       for(let i=0;i<color.count;i++) if(uv.getX(i)>.15) sum.add(new T.Color().fromBufferAttribute(color,i));
       return sum.multiplyScalar(1/Math.max(sum.r,sum.g,sum.b)).getHSL({h:0,s:0,l:0},T.SRGBColorSpace).h;

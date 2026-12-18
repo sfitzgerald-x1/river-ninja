@@ -97,8 +97,12 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
     const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
-    shader.vertexShader = `${bloom}\nvarying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+    const fan=foliage?'varying float vFanWash;':'';
+    shader.vertexShader = `${bloom}\n${fan}\n#ifdef INK_GROVE\nattribute float fanWash;\n#endif\nvarying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
+      #ifdef INK_GROVE
+        vFanWash=fanWash;
+      #endif
       #ifdef INK_BLOOM
         bloomTier=0.;
         #ifdef USE_INSTANCING
@@ -107,6 +111,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif
       #include <begin_vertex>`);
     shader.fragmentShader = `${inkWash}
+      ${fan}
       ${bloom}
       varying vec3 inkPos;
       uniform vec3 inkShade;
@@ -166,13 +171,15 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           float bloom = texture2D(inkMap,inkPos.xz*.32+inkPos.y*.19).r;
           vec3 wet = diffuseColor.rgb*(.26+.84*bloom);
           outgoingLight=mix(wet,outgoingLight,.25);
-          #ifdef INK_PETALS
+          #ifdef USE_COLOR
+          if(vFanWash>.5 && vFanWash<1.5) {
             vec3 rose=mix(vec3(.49,.055,.045),vec3(1.,.71,.61),clamp(diffuseColor.g*1.22+bloom*.48,.0,1.));
             outgoingLight=mix(rose,diffuseColor.rgb,.18);
-          #elif defined(INK_AUTUMN) && defined(USE_COLOR)
+          } else if(vFanWash>1.5) {
             // Red ochre in the hollow of the spray, gold along sunlit tips.
             vec3 autumn=mix(vec3(.21,.013,.004),vColor.rgb,clamp(.24+diffuseColor.r*.66+bloom*.57,0.,1.));
             outgoingLight=mix(autumn,outgoingLight,.23);
+          }
           #endif
           outgoingLight+=vec3(.031,.036,.041)*pow(1.-diffuseColor.a,2.);
         } else {
