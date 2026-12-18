@@ -494,6 +494,13 @@ export class HeavyActor implements EnemyActor {
       this.updateAnim(dt);
       return;
     }
+    // (job 3.7a) ANY guard of a boss that is unaware, away from its post and not escorting walks home by the fire-aware
+    // route — not only one restored away from it (a guard moved or pushed after its restore takes the same way home)
+    if (!this.homeAfterReset && this.groupBossId !== null && this.aware === 'unaware' && distXZ(this.pos, this.post) > 0.4 && !this.findEscortBoss(ctx)) {
+      this.homeAfterReset = true;
+      this.homeRoute = null;
+      this.homePlanAt = -Infinity;
+    }
     if (this.homeAfterReset) {
       // (job 3.6) after a restore it walks home by the SAME fire-aware route as a stood-down guard, until it stands on
       // its post; it still perceives, and an alert or its boss re-engaging lifts this at once
