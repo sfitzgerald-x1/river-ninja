@@ -663,7 +663,9 @@ export class NavGraph {
             break;
           }
         }
-      const c = c0 + (second ? PURSUIT.secondLinkPenalty : 0) + (landed ? PURSUIT.occupiedPenalty : 0);
+      // (v5.7b: the penalties are summed FIRST, then added — the exact association of the original
+      // `c0 + penalty(l)`; regrouping changes the last bit and can flip a tie between two links)
+      const c = c0 + ((second ? PURSUIT.secondLinkPenalty : 0) + (landed ? PURSUIT.occupiedPenalty : 0));
       if (c < b) {
         sBest[l.id] = c;
         sPrev[l.id] = parent;
@@ -690,8 +692,10 @@ export class NavGraph {
 const NO_LINKS: readonly NavLink[] = [];
 
 /**
- * Math.hypot(a, b), bit for bit, without allocating: V8's builtin takes and returns BOXED numbers (the heap profile of
- * the search put almost all of its allocation there). Same algorithm as V8's (src/builtins/math.tq: scale by the
+ * Math.hypot(a, b) as V8 computes it, bit for bit, without allocating — for two reasons: ALLOCATION (V8's builtin takes
+ * and returns BOXED numbers; the heap profile of the search put almost all of its allocation there) and DETERMINISM
+ * ACROSS ENGINES (other engines' Math.hypot may differ in the last bit — WebKit's libm does for (1, 5) — while this
+ * function gives the same bits everywhere, so every engine plans the same routes). Same algorithm as V8's (src/builtins/math.tq: scale by the
  * larger magnitude, Kahan-summed squares, sqrt × max) — verified identical on 2·10⁷ random pairs incl. zeros,
  * negatives and tiny values; the routes and every hash are unchanged.
  */
