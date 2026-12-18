@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { InkHud } from './index';
-import type { GameEvents, HudView } from '../core/contract';
+import type { AbilityView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 
@@ -208,4 +208,33 @@ it('marks Fire’s own target as a second, flame-tinted mark: at its projected p
   // Off screen: nothing.
   view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
   expect(tongues()).toBe(0);
+});
+
+it('hides Fire’s mark on the throw mark’s own foe, without a ready charge, and just outside the viewport', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const fire = (o: Partial<AbilityView> = {}): AbilityView => ({ id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 6, charges: 2, chargesMax: 3, ...o });
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame, abilities: [fire()] };
+  const fills: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  let at = (p: { x: number; y: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 });
+  const project = vi.fn((p: { x: number; y: number; z: number }) => at(p));
+  const flames = () => { fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, 0, project); return fills.filter(f => f === '#ffb23d').length; };
+  expect(flames()).toBe(1);
+  // The same foe as the throw mark (combat's coordinates for both): one mark only, and Fire's is never projected.
+  view.fireTarget = v3(3, 1.3, -12); expect(flames()).toBe(0);
+  expect(project.mock.calls.length).toBe(1);
+  view.fireTarget = flame;
+  // Spent: no charge left while it refills: hidden, and not projected.
+  view.abilities = [fire({ charges: 0, cooldown: 2 })]; expect(flames()).toBe(0); expect(project.mock.calls.length).toBe(1);
+  // A refill timer alone does not hide it while a charge remains.
+  view.abilities = [fire({ charges: 1, cooldown: 2 })]; expect(flames()).toBe(1);
+  // Just outside the viewport (inside the projector's overscan): hidden; just inside: drawn.
+  at = p => ({ visible: true, x: p.x === flame.x ? -4 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 1284 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: p.x === flame.x ? 724 : 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: 287 }); expect(flames()).toBe(1);
 });

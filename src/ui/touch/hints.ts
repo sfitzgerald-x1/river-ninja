@@ -1,12 +1,7 @@
 import type { CharacterView, HudView } from '../../core/contract';
 
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
-  'shuriken' | 'boss' | 'player' | 'affordances'> & {
-  /** Who a throw (shuriken or Fire) would hit now, when mechanics publish it: the buttons mark that they will land. */
-  throwTarget?: HudView['lockOn'];
-  /** Fire's own pick when it differs from the throw's (`HudView.fireTarget`, #210): the Fire button's pip follows it. */
-  fireTarget?: HudView['lockOn'];
-};
+  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget'>;
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
 type Lesson = 'heavy' | 'throw';
