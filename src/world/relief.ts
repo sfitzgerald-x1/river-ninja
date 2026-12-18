@@ -1280,6 +1280,9 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     return best ? best.y : null;
   };
   const lowerTo = new Float64Array(N).fill(Infinity);
+  // (under the sight lines to the hilltop the line is not lifted either: the low ground comes down instead)
+  const sightsR = sightLines(layout);
+  const inSight = (x: number, z: number) => sightsR.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 10);
   for (let r = 0; r < tc.rows; r++)
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
@@ -1292,7 +1295,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
       if (isPad(x, z)) continue;
       let need = -Infinity;
       const sY0 = surfaceAt(x, z);
-      const sY = sY0 !== null && sY0 > H[i] + 0.3 ? sY0 : null; // (a line cell under the upper reach's water)
+      const sY = sY0 !== null && sY0 > H[i] + 0.3 ? sY0 : inSight(x, z) ? H[i] : null; // (under the upper reach's water, or under a sight line)
       for (let dr = -NR; dr <= NR; dr++)
         for (let dc = -NR; dc <= NR; dc++) {
           const rr = r + dr;
@@ -1344,12 +1347,12 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   // paths and pads keep their height
   const RB = Math.ceil(12 / cs);
   const lift = new Float32Array(N);
-  // (never the water: the river's course ± its half-width + 3 m, the pond + 3 m)
+  // (never the water: the river's course ± its half-width + 1 m, the pond + 3 m)
   const rpts = layoutRiver(layout).points;
   const pond = layout.pond;
   const wetAt = (x: number, z: number) => {
     if (((x - pond.centre[0]) / (pond.rx + 3)) ** 2 + ((z - pond.centre[1]) / (pond.rz + 3)) ** 2 < 1) return true;
-    for (let k = 0; k + 1 < rpts.length; k++) if (segNear(rpts[k].x, rpts[k].z, rpts[k + 1].x, rpts[k + 1].z, x, z).d < riverWidthAt(layout, rpts[k].z) / 2 + 3) return true;
+    for (let k = 0; k + 1 < rpts.length; k++) if (segNear(rpts[k].x, rpts[k].z, rpts[k + 1].x, rpts[k + 1].z, x, z).d < riverWidthAt(layout, rpts[k].z) / 2 + 1) return true;
     return false;
   };
   for (const [i, v] of raise) {
@@ -1367,7 +1370,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
         const j = rr * cols + cc;
         if (label[j] !== label[i] || pathD[j] <= PATH_SHOULDER + 0.2 || isPad(tc.vx(cc), tc.vz(rr))) continue;
         const l = def * (1 - dist / 12);
-        if (l <= lift[j] || wetAt(tc.vx(cc), tc.vz(rr))) continue;
+        if (l <= lift[j] || wetAt(tc.vx(cc), tc.vz(rr)) || inSight(tc.vx(cc), tc.vz(rr))) continue;
         lift[j] = l;
       }
   }
@@ -1709,11 +1712,15 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (alternated: the rims lift the upper side where the fill's foot came near; the fill then carves the new step —
   // twice, ending on the fill so no face is left)
   carveSteps(tc, info, [river]);
+  // the escarpments' art (talus foot, rolling top) before the rims measure them
+  escarpmentArt(tc, info, [river]);
   // the carve made new line cells beside the channels: the rims again
   containmentRims(tc, info);
   carveSteps(tc, info, [river]);
   containmentRims(tc, info);
   carveSteps(tc, info, [river]);
+  // (a last rims pass: its tilt is gentle — no face — and the margin is the rims' to keep)
+  containmentRims(tc, info);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
@@ -2496,6 +2503,11 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
       if (info.tight && above < 16 && z < info.tight.revealZ) {
         kind = 'bamboo';
         density = 0.75 * (1 - above / 18) * (0.7 + 0.3 * valueNoise(x / 9, z / 9, 101));
+        // (spring: sakura groves on the toes — clumps where the grove noise is high)
+        if (above < 6 && valueNoise(x / 13, z / 13, 613) > 0.35) {
+          kind = 'sakura';
+          density = 0.75;
+        }
       }
     } else if (leg === 2) {
       // a sakura forest (round the pond and its island too) giving way along the climb to the green summer forest
@@ -2521,7 +2533,11 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const nearArena = layout.stops.some((q) => q.boss && q.pad && x > q.pad.x0 - 8 && x < q.pad.x1 + 8 && z > q.pad.z0 - 8 && z < q.pad.z1 + 8);
     // the tight valley's walls are hard lines: nothing climbable within 22 m of their lips and their ends
     const nearValley = !!info.tight && z <= info.tight.revealZ + 22 && info.tight.inStretch(x, Math.min(z, info.tight.revealZ));
-    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.dropH + 2 || nearArena || nearValley || lowWall };
+    // (a trunk near a hard line is a relay only on its LOW side — the arena's: on the shelf above, beyond the lip's 4 m,
+    // the season's trees stand and show over the escarpment)
+    const lowSide = info.arenaGroups.includes(info.shelfIndex(x, z));
+    const nearLine = info.containD[i] < (lowSide ? CONTAIN.dropH + 2 : 4);
+    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: nearLine || nearArena || nearValley || lowWall };
   };
 }
 
@@ -4495,12 +4511,13 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
         continue;
       const rise = b.th(x, z) - info.shelf(x, z);
       const f = clamp(rise / top, 0, 1);
-      if (rise < 0.5 || f > 0.9) continue; // the crest zone stays open scrub
+      if (rise < 0.5 || rise > top - 5) continue; // the crest zone (its last 5 m) stays open scrub
       const clump = clamp(0.6 + 0.8 * valueNoise(x / 7, z / 7, 611), 0, 1.4);
-      const perM2 = 0.05 + 0.25 * Math.pow(1 - f / 0.9, 1.6);
+      // (≈ 0.30 / m² low thinning upward, never under 0.12 / m² on the band's lower half nor 0.05 on its upper half)
+      const perM2 = 0.05 + 0.25 * Math.pow(1 - f, 1.6);
       const leg = legOf(z);
       const canes = leg === 1 || leg === 4;
-      let e = perM2 * cs * cs * clump * (canes ? 1 : 1 / 6);
+      let e = Math.max(perM2 * clump, f < 0.5 ? 0.12 : 0.05) * cs * cs * (canes ? 1 : 1 / 6);
       let n = Math.floor(e);
       e -= n;
       if (rng.next() < e) n++;
@@ -4509,8 +4526,10 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
         const pz = z + rng.range(-1, 1);
         if (b.hf.slopeDeg(px, pz) < 46) continue; // (never on walkable ground: the floor's rules hold there)
         if (leg === 1) {
-          if (rise < CARVE.toeRise + 0.5 && rng.chance(0.08)) add('blossom', px, pz, rng.range(0.75, 1.05));
-          else add('bamboo', px, pz, rng.range(0.9, 1.3));
+          // spring: SAKURA GROVES (clumps of 5–12 where the grove noise is high) on the lower slopes, bamboo above
+          if (rise < 12 && valueNoise(x / 13, z / 13, 613) > 0.35) {
+            if (rng.chance(0.35)) add('blossom', px, pz, rng.range(0.75, 1.05));
+          } else add('bamboo', px, pz, rng.range(0.9, 1.3));
         } else if (leg === 4) add('bamboo', px, pz, rng.range(0.9, 1.3));
         else if (leg === 3) add('maple', px, pz, rng.range(0.75, 1.1));
         else {
@@ -4647,4 +4666,68 @@ export function terrainRibs(level: Level, exempt: (x: number, z: number) => bool
       out.push({ x, z, drop });
     }
   return out;
+}
+
+/**
+ * THE ESCARPMENTS' ART (the lead: "it reads as a block standing on the floor"): along each containment line
+ *  - a TALUS FOOT on the low side: fans 0.5–1.5 m high reaching 2–6 m out (noise: depths vary, the foot line wanders),
+ *    concave — walkable, and counted by the rims as the highest reachable ground (they lift the top to keep the margin);
+ *  - a ROLLING TOP on the upper side: the shelf 3–20 m behind the lip rises 0–1.8 m in noise swells (raise only), so
+ *    the skyline over the lip is not a mesa's ruler line;
+ * paths, pads, water and the stair cuts are left alone. Returns the vertices changed.
+ */
+export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const cs = tc.cellSize;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  const L = info.layout;
+  const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const stairs = L.paths.filter((q) => q.stairs || new Set(q.points.map((v) => info.shelfIndex(v[0], v[2]))).size > 1).map((q) => q.points.map(pl));
+  const pd = L.pond;
+  // (not in the gorges — the falls, the cascade gorge, the cuts — nor under the sight lines to the hilltop)
+  const gorges = reliefFeatures(info).list.filter((f) => f.kind === 'gorge' || f.name === 'the temple rock').map((f) => f.rect);
+  const sights = sightLines(L);
+  let n = 0;
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const i = r * C + c;
+      const cd = info.containD[i];
+      if (cd > 20) continue;
+      {
+        const x = tc.originX + c * cs;
+        const z = tc.originZ + r * cs;
+        if (gorges.some((g) => x >= g.x0 && x <= g.x1 && z >= g.z0 && z <= g.z1)) continue;
+        if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12)) continue;
+      }
+      const x = tc.originX + c * cs;
+      const z = tc.originZ + r * cs;
+      if (info.pathD[i] < 2 || pads.some((p) => x >= p.x0 - 2 && x <= p.x1 + 2 && z >= p.z0 - 2 && z <= p.z1 + 2)) continue;
+      if (((x - pd.centre[0]) / (pd.rx + 4)) ** 2 + ((z - pd.centre[1]) / (pd.rz + 4)) ** 2 < 1) continue;
+      if (idx.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 3;
+      }))
+        continue;
+      if (stairs.some((st) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < 6))) continue;
+      const low = info.arenaGroups.includes(info.shelfIndex(x, z));
+      if (low) {
+        // the talus: a fan's reach 2–6 m and height 0.5–1.5 m from two noises along the line
+        const reach = 2 + 4 * (0.5 + 0.5 * valueNoise(x / 9, z / 9, 811));
+        if (cd > reach) continue;
+        const ht = 0.5 + 1.0 * (0.5 + 0.5 * valueNoise(x / 6, z / 6, 813));
+        const t = 1 - cd / reach;
+        H[i] += ht * Math.pow(t, 1.6);
+        n++;
+      } else {
+        if (cd < 3) continue;
+        const swell = Math.max(0, fbm(x, z, 817, 14, 2)) * 1.8 * smoothstep(3, 8, cd) * (1 - smoothstep(14, 20, cd));
+        if (swell > 0.05) {
+          H[i] += swell;
+          n++;
+        }
+      }
+    }
+  return n;
 }
