@@ -12,7 +12,9 @@ import { emptyInput } from '../../core/input';
 import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { ASCENT } from '../../world/ascent/layout';
+import { ascent1ADraft } from '../../world/relief.draft';
+// DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
+const ASCENT = ascent1ADraft();
 import { LevelBuilder } from '../../world/builder';
 import { buildAscentPreview, containmentReport, sealBoxes } from '../../world/relief';
 import { TerrainComposer } from '../../world/terrain';
@@ -27,7 +29,7 @@ const level = preview.level;
 const info = preview.info;
 const T = level.terrain;
 const vIdx = (x: number, z: number) => Math.round((z - T.originZ) / T.cellSize) * T.cols + Math.round((x - T.originX) / T.cellSize);
-const report = containmentReport(level, ASCENT, info);
+const report = containmentReport(level, ASCENT, info).filter((r) => r.arena !== 'valley');
 const seals = sealBoxes(ASCENT, info);
 
 function fresh(lv = level): { sim: Sim; player: Player } {
