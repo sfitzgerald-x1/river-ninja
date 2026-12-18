@@ -38,6 +38,8 @@ export const BODY_R = BODY_SIZE.player.radius;
  *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
  *  (To mirror as shared ABILITY.phase.fireClearance.) */
 const PHASE_FIRE_CLEARANCE = 0.3;
+/** v4.10 / v4.11: the spacing (m) of the world-aligned lattice that settles a fire overlap whose named samples are wet. */
+const FIRE_GRID = 0.05;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -3114,11 +3116,15 @@ export class Motor implements MotorView {
 
   /** Pick 2 / v4.8 / v4.10: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player?
    *  (per hostile patch: patchBurns) */
-  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
+  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>, dryMemo?: Map<string, boolean>): boolean {
     // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
     // started in)
-    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
+    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow, dryMemo));
   }
+  /** v4.11: fire-lattice samples taken (a cost probe for tests); the dry lattice points per footprint position of
+   *  the current phaseEnd search. */
+  fireGridSamples = 0;
+  private fireDryPts = new Map<string, number[]>();
   /**
    * v4.9 / v4.10: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? The field's own rule per point
    * (within the radius, inside the height band, and DRY — water deeper than FIRE.waterDepth puts that point out), and
@@ -3127,29 +3133,62 @@ export class Motor implements MotorView {
    * submerged (it might still hide a dry point between them), a 5 cm grid over the grown footprint decides — only a
    * fully submerged overlap is safe.
    */
-  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
+  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number, dryMemo?: Map<string, boolean>): boolean {
     if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
     const r = BODY_R + grow;
     const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
     const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
     if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
+    // whether a DRY point of the overlap exists depends only on the plan position: shared across the heights tested
+    const key = dryMemo ? `p|${q.x},${q.z},${r},${v.id}` : '';
+    const known = dryMemo?.get(key);
+    if (known !== undefined) return known;
     const inside = (x: number, z: number) => Math.hypot(x - v.pos.x, z - v.pos.z) <= v.radius;
+    // (the field's water rule per point; memoised per point for the whole search — every patch and candidate share it)
     const dry = (x: number, z: number) => {
+      const wk = dryMemo ? `w|${x},${z}` : '';
+      const c = dryMemo?.get(wk);
+      if (c !== undefined) return c;
       const w = ctx.physics.waterAt(x, z);
-      return !(w && w.depth > FIRE.waterDepth);
+      const d = !(w && w.depth > FIRE.waterDepth);
+      dryMemo?.set(wk, d);
+      return d;
     };
+    let out = false;
     const named: [number, number][] = [[nx, nz], [q.x, q.z]];
     for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) named.push([q.x + sx * r, q.z + sz * r]);
-    for (const [x, z] of named) if (inside(x, z) && dry(x, z)) return true;
-    // every named point inside the patch is submerged: establish that the whole overlap is (a 5 cm grid)
-    const n = Math.max(2, Math.ceil((2 * r) / 0.05));
-    for (let i = 0; i <= n; i++)
-      for (let j = 0; j <= n; j++) {
-        const x = q.x - r + (2 * r * i) / n;
-        const z = q.z - r + (2 * r * j) / n;
-        if (inside(x, z) && dry(x, z)) return true;
+    for (const [x, z] of named)
+      if (inside(x, z) && dry(x, z)) {
+        out = true;
+        break;
       }
-    return false;
+    if (!out) {
+      // every named point inside the patch is submerged: establish that the whole overlap is — the DRY points of the 5 cm
+      // lattice over the grown footprint, anchored to the CANDIDATE footprint with v4.10's exact arithmetic (v4.11.1: a
+      // world-aligned lattice sampled other points and changed real decisions), found once per footprint position and
+      // shared by every patch and height; the patch burns if any of them lies inside it
+      const fk = `f|${q.x},${q.z},${r}`;
+      let pts = dryMemo ? this.fireDryPts.get(fk) : undefined;
+      if (!pts) {
+        pts = [];
+        const n = Math.max(2, Math.ceil((2 * r) / FIRE_GRID));
+        for (let i = 0; i <= n; i++)
+          for (let j = 0; j <= n; j++) {
+            const x = q.x - r + (2 * r * i) / n;
+            const z = q.z - r + (2 * r * j) / n;
+            this.fireGridSamples++;
+            if (dry(x, z)) pts.push(x, z);
+          }
+        if (dryMemo) this.fireDryPts.set(fk, pts);
+      }
+      for (let k = 0; k < pts.length; k += 2)
+        if (inside(pts[k], pts[k + 1])) {
+          out = true;
+          break;
+        }
+    }
+    dryMemo?.set(key, out);
+    return out;
   }
   /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
   private footLandY(ph: SimContext['physics'], p: Vec3): number {
@@ -3738,7 +3777,9 @@ export class Motor implements MotorView {
     // (v4.9: the patches he STARTED in only need the end clear of them (≥ 0); every other one keeps the full clearance)
     const startIn = new Set<number>();
     if (ctx) for (const v of fireField(ph).views()) if (this.patchBurns(ctx, v, this.pos, 0)) startIn.add(v.id);
-    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn) : false);
+    const dryMemo = new Map<string, boolean>(); // (v4.11: one dry-overlap answer per plan position and patch)
+    this.fireDryPts.clear();
+    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn, dryMemo) : false);
     /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
     const endOk = (p: Vec3) => {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
