@@ -4,16 +4,20 @@ import type { Vec3 } from '../../core/math';
 import { contact } from './contact';
 import { Forms } from './forms';
 import { SlidingGate } from './gate';
+import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { mapleLeaves } from './leaves';
 import { mountains, skydome, mist } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
+  private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private sky?: T.Mesh;
   private grove?: Grove;
+  private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
   private sun?: T.DirectionalLight;
@@ -46,7 +50,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level, field));
-    for (const tile of terrainTiles(ground(level.terrain, wash), 80)) {
+    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
     }
@@ -61,10 +65,14 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     for (const s of level.solids) if (!upright(s)) batch(s.box.min, f => f.solid(s));
     for (const d of level.decor) {
-      if (!['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
+      if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
     for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level);
+    if (level.decor.some(d => d.kind === 'maple')) {
+      this.leaves = mapleLeaves(level);
+      this.root.add(this.leaves.mesh);
+    }
     const formMaterial = batches.size || this.grove.stems.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Forms();
     for (const { id, gate } of level.forts) if (gate) {
@@ -90,6 +98,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(m); this.animated.push(m.material);
     }
     scene.add(this.root);
+    const grove = this.grove;
+    if (grove.trees.length) void readForest().then(kit => {
+      if (this.grove !== grove) { kit.dispose(); return; }
+      const meshes = grove.install(kit);
+      this.forest = { meshes, dispose: kit.dispose };
+      this.root.add(...meshes);
+    }).catch(err => console.warn('Using fallback forest:', err));
   }
 
   setGateClosed(fortId: number, closed: boolean) {
@@ -100,6 +115,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number) {
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
+    this.leaves?.update(camera.position, time);
     if (this.grove?.update(camera)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -116,6 +132,10 @@ export class InkWorldRenderer implements WorldRenderer {
 
   dispose() {
     this.root.removeFromParent();
+    if (this.forest) {
+      for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
+      this.forest.dispose(); this.forest = undefined;
+    }
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);
@@ -128,7 +148,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined;
+    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined; this.leaves = undefined;
     this.restore?.(); this.restore = undefined;
   }
 }

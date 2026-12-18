@@ -48,6 +48,10 @@ const composite = `
     // Dark vermilion (scarf, enemy tunics and gates) retains its contour.
     float blush = smoothstep(.33,.57,base.r)*smoothstep(.055,.15,base.g)*smoothstep(.12,.28,base.r-base.g);
     line*=1.-.94*blush*smoothstep(.55,.81,base.b/max(.001,base.g));
+    // Hot orange, but not the scarf's deep red. Preserve pigment on leaf-sized marks.
+    float autumn=smoothstep(.26,.59,base.r)*smoothstep(.036,.095,base.g)*
+      (1.-smoothstep(.16,.41,base.b))*smoothstep(.22,.49,base.r-base.g);
+    line*=1.-.75*autumn;
     color=mix(color,vec3(.001,.002,.003),line);
     float haze=smoothstep(29.,165.,z)*(1.-smoothstep(.84,1.,z/planes.y));
     color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));

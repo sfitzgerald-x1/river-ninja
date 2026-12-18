@@ -1,11 +1,11 @@
 import * as T from 'three';
-import type { TerrainData } from '../../core/contract';
+import type { Solid, TerrainData } from '../../core/contract';
 
 /** Match Heightfield.height, including the inside of saddles. In a cell the only
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = []) {
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
   // Linear-light mixing: pale clay paths stand out against sage fields;
@@ -27,6 +27,29 @@ export function ground(data: TerrainData, material: T.Material) {
     while (Math.abs(twist) > 4 * .049 * n * n) n *= 2;
     steps[i] = n;
     finest = Math.max(finest, n);
+  }
+
+  // The crest of a cliff can also be a plateau in the heightfield. Refine
+  // only contact cells, including non-grid-aligned cap edges. Keep one set of
+  // shared vertices, so the ramp back to natural ground has no T junctions.
+  const contacts = new Map<number, Solid[]>();
+  for (const s of solids) {
+    if (!['earth', 'rock', 'stone'].includes(s.material) && s.tag !== 'bridge') continue;
+    const { min, max } = s.box;
+    const x0 = Math.max(0, Math.floor((min.x - data.originX) / cellSize));
+    const x1 = Math.min(cols - 2, Math.floor((max.x - data.originX) / cellSize));
+    const z0 = Math.max(0, Math.floor((min.z - data.originZ) / cellSize));
+    const z1 = Math.min(rows - 2, Math.floor((max.z - data.originZ) / cellSize));
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const i = z * cols + x;
+      const a = heights[i], b = heights[i + 1], c = heights[i + cols], d = heights[i + cols + 1];
+      if (Math.min(a,b,c,d) > max.y + .05 || Math.max(a,b,c,d) < max.y - .04) continue;
+      const caps = contacts.get(i) ?? [];
+      caps.push(s); contacts.set(i, caps);
+      let n = steps[i];
+      while (cellSize / n > .5 || Math.abs(a - b - c + d) > .04 * n * n) n *= 2;
+      steps[i] = n; finest = Math.max(finest, n);
+    }
   }
 
   // The original row-major grid stays at the start of both arrays. Key only
@@ -60,7 +83,7 @@ export function ground(data: TerrainData, material: T.Material) {
   for (let i = 0; i < steps.length; i++) {
     const n = steps[i];
     if (!n) continue;
-    const s = 1 / n;
+    const s = 1 / n, start = index.length;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
       const u = x * s, v = y * s;
       const left = x === 0 && i % cols !== 0 ? Math.max(1, steps[i - 1] / n) : 1;
@@ -78,6 +101,15 @@ export function ground(data: TerrainData, material: T.Material) {
         fan(i, center, u + s, v + s, 0, -s, right);
         fan(i, center, u + s, v, -s, 0, top);
       }
+    }
+    const caps = contacts.get(i);
+    if (!caps) continue;
+    // Include the vertices of any triangle spanning the footprint even if no
+    // vertex lands inside. Displacement is absolute, never additive at joins.
+    for (const { box: { min, max } } of caps) for (let k = start; k < index.length; k++) {
+      const j = index[k] * 3, x = positions[j], z = positions[j+2], y = positions[j+1];
+      if (x < min.x-cellSize*s || x > max.x+cellSize*s || z < min.z-cellSize*s || z > max.z+cellSize*s) continue;
+      if (y > max.y - .024 && y <= max.y + .024) positions[j+1] = max.y - .024;
     }
   }
   const g = new T.BufferGeometry();
