@@ -208,6 +208,43 @@ export class Disciplines {
         this.hold(handR, sword, k * 0.813, -0.747, 0.55 - 0.47 * release, 0.35, 0.76);
         this.hold(handL, offhand, k * 0.813, 0.747, 0.55 - 0.47 * release, 0.35, -0.76);
       } else sword.matrixWorld.makeScale(0, 0, 0);
+    } else if (v.boss === 'hollowRonin' && a !== 'dead' && a !== 'stagger') {
+      // Iai reports thrust; step-strike already reports recovery progress
+      // during its opening cut, so time that one from the animation edge.
+      const draw =
+        a === 'thrust'
+          ? smoothstep(0, 0.74, p)
+          : a === 'attack'
+            ? smoothstep(0, 0.11, v.animTime)
+            : a === 'recover'
+              ? 1
+              : 0;
+      const load = preparing ? smoothstep(0, 0.66, p) : a === 'portal' || a === 'thrust' || a === 'attack' ? 1 : 0;
+      const settle = a === 'recover' ? smoothstep(0.17, 0.83, p) : 0;
+      const arc = Math.sin(draw * Math.PI);
+      const reach = draw * (1 - settle);
+      const stow = load * (1 - draw);
+      this.point.set(
+        -0.435 + 0.52 * stow - 0.078 * reach,
+        0.76 + 0.09 * stow + 0.19 * reach,
+        0.297 + 0.024 * stow + 0.36 * arc,
+      );
+      contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
+      this.hold(
+        handR,
+        sword,
+        k * 0.981,
+        -0.98 + 1.21 * stow - 0.13 * reach,
+        -0.62 + 0.43 * stow + 0.77 * reach,
+        0.73 - 1.72 * stow + 0.42 * arc - 0.49 * reach,
+        0.32 - 1.71 * reach,
+      );
+      contacts.solve(
+        handL,
+        this.point.set(0.252 + 0.18 * reach, 0.86 + 0.19 * reach, 0.179 - 0.45 * reach),
+        false,
+        this.pole.set(1, -0.13, -0.86),
+      );
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;

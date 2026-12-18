@@ -2863,6 +2863,29 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('keeps the Ronin in a wide low guard, then draws clear of the sheath on the iai dash', () => {
+    const rig = new Rig(library, 'shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    const { footL, footR, sword, handR } = rig.parts;
+    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    rig.pose(v, FIXED_DT);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
+    expect(tip().y).toBeGreaterThan(0);
+    expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
+    v.anim = 'thrust';
+    v.animProgress = 0;
+    rig.pose(v, FIXED_DT);
+    const atHip = tip();
+    v.animProgress = 0.71;
+    rig.pose(v, FIXED_DT);
+    expect(tip().distanceTo(atHip)).toBeGreaterThan(1);
+    expect(
+      new T.Vector3()
+        .setFromMatrixPosition(handR.matrixWorld)
+        .distanceTo(new T.Vector3().setFromMatrixPosition(sword.matrixWorld)),
+    ).toBeLessThan(0.061);
+    rig.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

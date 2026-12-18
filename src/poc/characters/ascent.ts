@@ -46,7 +46,7 @@ const sequences: Beat[][] = [
     ['throw', 0.82],
   ],
   [...fire, ...cut],
-  [...blink, ...rush],
+  [...blink, ['windup', 0.6, 'rush'], ['thrust', 0.35], ['recover', 1.1]],
   [...rush, ...fire, ...blink, ...flurry],
   [...cut, ['hurt', 0.38]],
 ];

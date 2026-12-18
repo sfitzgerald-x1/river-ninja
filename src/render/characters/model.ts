@@ -271,7 +271,7 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean) {
+function sword(b: Brush, boss: boolean, spirit = false) {
   b.joint = 'sword';
   const k = boss ? 1.85 : 1;
   b.loft(
@@ -282,8 +282,9 @@ function sword(b: Brush, boss: boolean) {
     ],
     8,
   );
-  for (let i = 0; i < 5; i++) b.oval(gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
-  b.oval(gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
+  for (let i = 0; i < 5; i++)
+    b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
+  b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
@@ -498,10 +499,10 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     if (variant === 'dragonEmpress') empress(b);
     else {
       ronin(b);
-      sword(b, false);
+      sword(b, false, true);
     }
     b.joint = 'neck';
-    b.oval(variant === 'dragonEmpress' ? red : 17, 0, 0, -0.033, 0.287, 0.151, 0.313);
+    b.oval(variant === 'dragonEmpress' ? red : 25, 0, 0, -0.033, 0.287, 0.151, 0.313);
     return b.geometry();
   }
   if (boss) armor(b);

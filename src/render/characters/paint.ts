@@ -97,7 +97,7 @@ export const common = `
       vec4 ink=texture2D(brush,uv,-1.4);
       float cut=.28*min(length(strip.xz),1.)+.16*abs(strip.y)+.39*ink.b+.21*ink.r+.18*ink.a;
       if(cut>presence) discard;
-      pigment=mix(pigment,vec3(.033,.012,.017),smoothstep(0.,.36,1.-presence));
+      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
     }
     if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
     // Cool the ink but leave enough vermilion to read the scarf direction.
@@ -155,6 +155,18 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          if(swatch.y==26.) {
+            float t=smoothstep(.1,1.26,-position.z);
+            point.y+=t*(.102*sin(3.5*updraft.y+5.*position.z+position.x)+.46*(1.-presence));
+            point.x+=t*.1*sin(2.9*updraft.y+3.*position.z);
+            point.z-=.48*t*(1.-presence);
+          }
+          if(swatch.y>=27. && swatch.y<=29.) {
+            float t=updraft.y*2.3+swatch.y*4.;
+            point.y+=.115*sin(t)+.32*(1.-presence);
+            point.x+=.081*cos(t)+.062*uv.y*sin(2.*t+6.*uv.y);
+            point.z+=.137*sin(t*.8);
+          }
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
           if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
@@ -271,6 +283,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
           if(k==14.) col=vec3(1.,.036,.012)+vec3(.2,.71,.39)*pow(1.-abs(st.y*2.-1.),5.);
           if(k==18.) col=vec3(.72,.979,1.);
+          if(k==35.) col=vec3(.071,.06,.071)+vec3(.196,.184,.19)*(.126+.69*v+.37*fibre+.22*mark.b);
+          if(k==25.||k==26.) {
+            col=mix(vec3(.52,.49,.45),paper,clamp(.28+.79*v+.17*fibre,0.,1.));
+            if(k==26.) {
+              float w=smoothstep(.36,.92,st.y+.16*fibre+.55*(1.-presence));
+              col=mix(col,vec3(.455,.867,.965),w);
+              if(w>.61 && mark.b+.13*fibre<.26+.62*(1.-presence)) discard;
+            }
+          }
+          if(k>=27. && k<=29.) col=mix(vec3(.225,.65,.896),vec3(.87,.981,1.),grazing*(1.-smoothstep(.18,.56,st.y+.32*fibre)));
           col=mix(col,vec3(.58,.872,1.),.45*veil);
           finishInk(col);
         #endif
