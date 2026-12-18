@@ -70,6 +70,19 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
 };
 
 describe('validateLevel', () => {
+  it('thickets: every thicket zone is dense bamboo; every dense grove has one', () => {
+    expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo clumps/);
+    expectProblem((l) => {
+      for (let i = 0; i < 9; i++) l.decor.push({ id: 9900 + i, kind: 'bamboo', pos: { x: -90 + (i % 3) * 3, y: 0, z: 70 + Math.floor(i / 3) * 3 }, yaw: 0, scale: 1, seed: 1 });
+    }, /bamboo grove at .* no thicket zone over it/);
+  });
+
+  it('natural climbing: trunks are round, fort climb paths are stone or vine', () => {
+    expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk')!.shape, /a tree trunk is round/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'tower')!.climbable = true), /a fort's climbable faces are stone or vine/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'vine')!.climbable = false), /vine strips are climbable/);
+  });
+
   it('rooftops: house roofs reachable, edges clean, no trap gaps between houses; fort upper circuits reachable', () => {
     const houseRoof = (l: Level) => l.solids.find((s) => s.tag === 'roof' && l.solids.some((h) => h.tag === 'house' && h.group === s.group))!;
     // clutter at an open roof edge (a post reaching 0.1 m above the roof, just outside its −x edge)

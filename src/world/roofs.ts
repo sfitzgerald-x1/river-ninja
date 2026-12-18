@@ -104,6 +104,13 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
     const r = sf.solid.box;
     overhang.set(sf.id, { '-x': h.box.min.x - r.min.x, '+x': r.max.x - h.box.max.x, '-z': h.box.min.z - r.min.z, '+z': r.max.z - h.box.max.z });
   }
+  // vine strips: a surface can be climbed where a 'vine' solid grows on its face
+  const vines = level.solids.filter((o) => o.tag === 'vine' && o.climbable);
+  const vinesOf = new Map<number, Solid[]>();
+  for (const sf of surfaces.values()) vinesOf.set(sf.id, vines.filter((v) => gapXZ(v, sf.solid) <= 0.05 && v.box.max.y >= sf.top - 0.5));
+  /** Can `sf` be climbed from the point x/z (its own face is climbable, or a vine on it is within reach)? */
+  const climbableFrom = (sf: RoofSurface, x: number, z: number): boolean =>
+    !!sf.solid.climbable || (vinesOf.get(sf.id) ?? []).some((v) => Math.max(v.box.min.x - x, x - v.box.max.x, 0) <= 0.8 && Math.max(v.box.min.z - z, z - v.box.max.z, 0) <= 0.8);
   /** Can `sf`'s edge facing the point x/z be grabbed from below? */
   const grabbable = (sf: RoofSurface, x: number, z: number): boolean => {
     const o = overhang.get(sf.id);
@@ -128,7 +135,7 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
       if (d <= 0.6) {
         if (Math.abs(dy) <= 0.4) kind = 'step';
         else if (dy > 0 && dy <= NINJA_LINKS.grab && grabbable(b, (a.solid.box.min.x + a.solid.box.max.x) / 2, (a.solid.box.min.z + a.solid.box.max.z) / 2)) kind = 'grab';
-        else if (dy > 0 && b.solid.climbable) kind = 'climb';
+        else if (dy > 0 && climbableFrom(b, (a.solid.box.min.x + a.solid.box.max.x) / 2, (a.solid.box.min.z + a.solid.box.max.z) / 2)) kind = 'climb';
         else if (dy < 0 && -dy <= NINJA_LINKS.drop) kind = 'drop';
       }
       if (!kind && d > 0.05) if (dy <= NINJA_LINKS.leapRise && -dy <= NINJA_LINKS.drop) kind = 'leap';
@@ -145,7 +152,7 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
       const y = g.y;
       const edge = s.top - y;
       if (edge <= 0) return;
-      const kind: GroundAccess['kind'] | null = edge <= NINJA_LINKS.grab && grabbable(s, x, z) ? 'grab' : s.solid.climbable ? 'climb' : null;
+      const kind: GroundAccess['kind'] | null = edge <= NINJA_LINKS.grab && grabbable(s, x, z) ? 'grab' : climbableFrom(s, x, z) ? 'climb' : null;
       if (!kind || (best && edge >= best.edge)) return;
       if (phys.querySolids(box3(x - BODY_R, y + 0.41, z - BODY_R, x + BODY_R, y + BODY_H, z + BODY_R)).length) return;
       const w = phys.waterAt(x, z);

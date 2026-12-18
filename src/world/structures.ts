@@ -111,7 +111,7 @@ export function bridge(b: LevelBuilder, o: BridgeOpts): void {
     for (const side of [-1, 1]) {
       const c = o.at + side * (w / 2 - 0.4);
       const p = rect(a - 0.3, a + 0.3, c - 0.3, c + 0.3);
-      if (b.terrainRange(p).max < o.deckY - deckT - 0.2) b.grounded(p, o.deckY - deckT, 'wood', { tag: 'pillar', group: o.group });
+      if (b.terrainRange(p).max < o.deckY - deckT - 0.2) b.grounded(p, o.deckY - deckT, 'wood', { tag: 'pillar', group: o.group, shape: 'cylinder' });
     }
   }
 }

@@ -76,7 +76,7 @@ describe('level health with real actors', () => {
     { group: 4, target: 110, kind: 'above', note: 'jump onto the outer wall at (106, 84), climb, along the wall top', route: [{ x: 106, z: 84 }, { x: 106, z: 88.75, move: 'climb' }, { x: 117.5, z: 88.75 }, { x: 117.5, z: 88.4 }] },
     { group: 5, target: 119, kind: 'behind', note: 'behind the shrine guard from z 255', route: [{ x: -72, z: 255 }, { x: -72, z: 250.6 }] },
     { group: 6, target: 116, kind: 'behind', note: 'from the shelf-side grass', route: [{ x: -18, z: 196 }, { x: -13, z: 195.1 }] },
-    { group: 7, target: 123, kind: 'above', note: 'jump onto the north-east tower from (112, 285), climb, its walkway', route: [{ x: 112, z: 285 }, { x: 108.6, z: 285, move: 'climb' }, { x: 102.45, z: 280 }] },
+    { group: 7, target: 123, kind: 'above', note: 'jump onto the north-east tower\'s vine from (112, 282.5), climb, its walkway', route: [{ x: 112, z: 282.5 }, { x: 108.6, z: 282.5, move: 'climb' }, { x: 102.45, z: 280 }] },
     { group: 8, target: 126, kind: 'behind', note: 'sneak through the open keep gate from CP9', route: [{ x: 40, z: 253 }, { x: 52.4, z: 253 }] },
   ];
   for (const f of STEALTH)
@@ -137,9 +137,10 @@ describe('level health with real actors', () => {
       const b = player.bounds();
       // beside the stem only (a climb that tops the trunk and steps off its top is not a side contact)
       if (b.max.y <= t.box.min.y || b.min.y >= t.box.max.y - 0.1) continue;
-      const gap = Math.max(Math.max(t.box.min.x - b.max.x, b.min.x - t.box.max.x), Math.max(t.box.min.z - b.max.z, b.min.z - t.box.max.z));
-      if (gap < -1e-3) inside = true;
-      if (gap <= 0.02) touched = true;
+      // RADIAL gap between the round trunk (cylinder inscribed in its box) and the body's box
+      const gap = Math.hypot(Math.max(b.min.x - cx, 0, cx - b.max.x), Math.max(b.min.z - cz, 0, cz - b.max.z)) - (t.box.max.x - t.box.min.x) / 2;
+      if (gap < -0.01) inside = true;
+      if (gap <= 0.05) touched = true;
       minGap = Math.min(minGap, gap);
     }
     return { minGap, inside, touched, climbedFromGround };
@@ -151,7 +152,7 @@ describe('level health with real actors', () => {
     ['run (move 1.0)', 1, false],
     ['sprint', 1, true],
   ] as const)
-    it(`tree contact, ${name}: the real player pushed into 24 trunks from 8 directions touches the trunk box (gap ≤ 0.02 m), never inside it`, () => {
+    it(`tree contact, ${name}: the real player pushed into 24 round trunks from 16 directions touches the bark (radial gap ≤ 0.05 m), never inside it`, () => {
       const sim = new Sim(structuredClone(level));
       const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
       sim.add(player);
@@ -160,13 +161,75 @@ describe('level health with real actors', () => {
       expect(trunks.length).toBe(24);
       const bad: string[] = [];
       for (const t of trunks)
-        for (let d = 0; d < 8; d++) {
-          const r = approach(sim, player, t, d * 45, move, sprint);
-          if (r.inside) bad.push(`trunk ${t.id} from ${d * 45}°: body inside the trunk box`);
-          else if (!r.touched) bad.push(`trunk ${t.id} from ${d * 45}°: stopped ${r.minGap.toFixed(3)} m short of the trunk box`);
+        for (let d = 0; d < 16; d++) {
+          const r = approach(sim, player, t, d * 22.5, move, sprint);
+          if (r.inside) bad.push(`trunk ${t.id} from ${d * 22.5}°: body inside the bark (min radial gap ${r.minGap.toFixed(3)} m)`);
+          else if (!r.touched) bad.push(`trunk ${t.id} from ${d * 22.5}°: stopped ${r.minGap.toFixed(3)} m short of the bark`);
         }
       expect(bad).toEqual([]);
     }, 120000);
+
+  it('round trunks: a run-and-jump onto every climbable sample trunk attaches to a climb from 16 directions (incl. the old corner diagonals)', () => {
+    const sim = new Sim(structuredClone(level));
+    const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
+    sim.add(player);
+    settle(sim);
+    const bad: string[] = [];
+    let tries = 0;
+    for (const t of sampleTrunks(sim).filter((s) => s.climbable)) {
+      const cx = (t.box.min.x + t.box.max.x) / 2;
+      const cz = (t.box.min.z + t.box.max.z) / 2;
+      const r = (t.box.max.x - t.box.min.x) / 2;
+      for (let d = 0; d < 16; d++) {
+        tries++;
+        const a = (d * 22.5 * Math.PI) / 180;
+        const sx = cx + Math.sin(a) * 4;
+        const sz = cz + Math.cos(a) * 4;
+        const yaw = yawOf({ x: cx - sx, y: 0, z: cz - sz });
+        player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, sim.context(emptyInput(), FIXED_DT), yaw);
+        settle(sim, 5);
+        let jumped = false;
+        let climbed = false;
+        for (let k = 0; k < 90 && !climbed; k++) {
+          const i = emptyInput();
+          i.down.forward = true;
+          i.move = { x: 0, y: 1 };
+          i.cameraYaw = yaw;
+          const p = player.motor.pos;
+          if (!jumped && Math.hypot(p.x - cx, p.z - cz) - r <= 1.4) {
+            i.pressed.jump = true;
+            i.down.jump = true;
+            jumped = true;
+          }
+          sim.step(i, FIXED_DT);
+          if (player.motor.mode === 'climb') climbed = true;
+        }
+        if (!climbed) {
+          const p = player.motor.pos;
+          bad.push(`trunk ${t.id} at (${cx.toFixed(2)}, ${cz.toFixed(2)}) r ${r.toFixed(2)} from ${d * 22.5}°: no climb (ended at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) in ${player.motor.mode})`);
+        }
+      }
+    }
+    console.log(`round-trunk jump attach: ${tries - bad.length}/${tries}`);
+    expect(bad).toEqual([]);
+  }, 120000);
+
+  it('round trunks: every climbable sample trunk top is a perch the player stands on', () => {
+    const sim = new Sim(structuredClone(level));
+    const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
+    sim.add(player);
+    settle(sim);
+    const bad: string[] = [];
+    for (const t of sampleTrunks(sim).filter((s) => s.climbable)) {
+      const cx = (t.box.min.x + t.box.max.x) / 2;
+      const cz = (t.box.min.z + t.box.max.z) / 2;
+      player.teleport({ x: cx, y: t.box.max.y + 0.02, z: cz }, sim.context(emptyInput(), FIXED_DT), 0);
+      settle(sim, 60);
+      const p = player.motor.pos;
+      if (Math.abs(p.y - t.box.max.y) > 0.05 || player.motor.mode !== 'ground') bad.push(`trunk ${t.id}: not standing on its ${t.box.max.y.toFixed(2)} m top (at ${p.y.toFixed(2)}, ${player.motor.mode})`);
+    }
+    expect(bad).toEqual([]);
+  });
 
   it('air-only climbing: a grounded approach (walk, run, sprint) never starts a climb on a trunk', () => {
     const sim = new Sim(structuredClone(level));

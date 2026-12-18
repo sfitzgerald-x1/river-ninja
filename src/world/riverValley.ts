@@ -473,6 +473,8 @@ export function buildRiverValley(seed = 1): Level {
   b.playerStart(START[0], START[1], 0);
   for (const [x, z] of CHECKPOINTS) b.checkpoint(x, z);
   forests(b, tc, river, rng);
+  thickets(b);
+  assignClasses(b);
 
 
   b.zone('killVolume', box3(-320, -90, -320, 320, -30, 320), 'below-world');
@@ -630,18 +632,19 @@ function westCliffs(b: LevelBuilder): void {
   }
   // shafts: closed at the back (3 m inner width between the flanking, non-climbable segments)
   for (const s of SHAFTS) b.grounded(rectXZ(68, s.z0, back, s.z1), top, 'rock', { tag: 'cliff' });
-  // vines on the non-climbable shaft flanks
+  // vines on the non-climbable shaft flanks: a 3 m strip of vine solids 0.15 m proud of the rock (no ladders)
   for (const f of faces.filter((f) => !f.climb).slice(0, 2)) {
     const zc = (f.z0 + f.z1) / 2;
-    const base = b.th(f.face - 0.4, zc);
-    b.zone('climb', box3(f.face - 0.8, base, zc - 1.5, f.face, top, zc + 1.5), 'vine');
+    const half = Math.min(1.5, (f.z1 - f.z0) / 2); // stays on its own rock face
+    const v = rectXZ(f.face - 0.15, zc - half, f.face, zc + half);
+    b.solid(box3(v.x0, b.terrainRange(v).min - 0.3, v.z0, v.x1, top, v.z1), 'vine', { tag: 'vine', climbable: true });
   }
   // gallery slot: two tall non-climbable rock walls (wall-run along them over the pit), pit exit, climbable end wall
   b.grounded(rectXZ(64, SLOT.z0 - 2.4, SLOT.x1 + 0.4, SLOT.z0), top, 'rock', { tag: 'cliff' });
   b.grounded(rectXZ(64, SLOT.z1, SLOT.x1 + 0.4, SLOT.z1 + 2.4), top, 'rock', { tag: 'cliff' });
   b.grounded(rectXZ(SLOT.pit[1] - 0.4, SLOT.z0, SLOT.pit[1] + 1.4, SLOT.z1), SLOT.floor, 'rock', { tag: 'ledge', climbable: true });
   b.grounded(rectXZ(SLOT.x1 - 2, SLOT.z0, SLOT.x1 + 0.4, SLOT.z1), top, 'rock', { tag: 'cliff', climbable: true });
-  b.zone('climb', box3(SLOT.pit[0] + 1, SLOT.pitY, SLOT.z0, SLOT.pit[0] + 4, SLOT.floor, SLOT.z0 + 0.8), 'vine');
+  b.solid(box3(SLOT.pit[0] + 1, SLOT.pitY - 0.3, SLOT.z0, SLOT.pit[0] + 4, SLOT.floor, SLOT.z0 + 0.15), 'vine', { tag: 'vine', climbable: true }); // vine out of the pit
   // perch ledge on the band above the group-3 patrol
   const pf = faces.find((f) => f.climb && f.z0 <= 52 && f.z1 >= 58) ?? faces.find((f) => f.climb && f.z0 > 45)!;
   const pz = (Math.max(pf.z0, 48) + Math.min(pf.z1, 62)) / 2;
@@ -676,7 +679,7 @@ export function ambushBeam(b: LevelBuilder, fortId: number, post: { x: number; z
   b.solid(box, 'wood', { tag: 'beam', group: fortId });
   const pz = end + dir * 3;
   const pr = axis === 'x' ? rectXZ(pz - 0.3, across - 0.3, pz + 0.3, across + 0.3) : rectXZ(across - 0.3, pz - 0.3, across + 0.3, pz + 0.3);
-  b.grounded(pr, topY - 0.25, 'wood', { tag: 'pillar', group: fortId }, 0.6);
+  b.grounded(pr, topY - 0.25, 'wood', { tag: 'pillar', group: fortId, shape: 'cylinder' }, 0.6);
   const stand = end + dir * 0.3;
   return axis === 'x' ? { x: stand, y: topY + 0.02, z: across } : { x: across, y: topY + 0.02, z: stand };
 }
@@ -728,7 +731,7 @@ function gorge(b: LevelBuilder, river: River): void {
   b.grass(rectXZ(-24, 155, -14, 163), 1.2, 'gorge');
   // group 6: a patrol on the pool bank under the shelf, one between the boulders and the chasm, a post below the shelf
   b.squad(6, [
-    { x: -21, z: 207.4, yaw: Math.PI / 2, patrol: [[-21, 207.4], [-15, 207.4]] },
+    { x: -15, z: 199, yaw: Math.PI }, // the squad's archer: on the rock shelf, over the chasm path and the pool bank
     { x: -20, z: 177, yaw: -Math.PI / 2, patrol: [[-20, 177], [-11, 177]] },
     { x: -13, z: 193.5, yaw: Math.PI },
   ]);
@@ -791,7 +794,8 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   void top;
   b.squad(7, [
     { x: c.x0 + 4, z: c.z1 - 1, yaw: Math.PI / 2, patrol: [[c.x0 + 4, c.z1 - 1], [c.x1 - 12, c.z1 - 1]] },
-    { x: c.x1 - 4, z: c.z0 + 1, yaw: -Math.PI / 2, patrol: [[c.x1 - 4, c.z0 + 1], [c.x0 + 4, c.z0 + 1]] },
+    // the squad's archer: on the gatehouse roof, covering the ramp and the south-west tower's vine
+    { x: c.x0 - 0.8, z: KEEP.centre.z - 3, yaw: -Math.PI / 2 },
     { x: c.x1 - 3.5, z: c.z1 - 1, yaw: Math.PI }, // at the wall-walk's end, under the north-east tower's walkway (perch)
   ]);
   // group 8: the courtyard watch along the walls (the wall-walks 7.9 m above are perches) and a post inside the gate
@@ -802,9 +806,95 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   ]);
 }
 
+// ---------------------------------------------------------------------------------------------- thickets
+/** Bamboo clumps closer than this (x/z) belong to the same grove. */
+const GROVE_LINK = 5;
+/** A grove at least this wide AND deep gets a 'thicket' zone. */
+export const THICKET_MIN = 6;
+/** Clumps a grove needs to be a thicket, and the most footprint (m²) per clump (sparser bamboo is just trees). */
+export const THICKET_CLUMPS = 4;
+export const THICKET_AREA = 60;
+/** A grove that must have a 'thicket' zone: ≥ THICKET_MIN × THICKET_MIN m, ≥ THICKET_CLUMPS clumps, one per THICKET_AREA m². */
+export const isThicketGrove = (g: { x0: number; z0: number; x1: number; z1: number; n: number }): boolean =>
+  g.x1 - g.x0 >= THICKET_MIN && g.z1 - g.z0 >= THICKET_MIN && g.n >= THICKET_CLUMPS && g.n * THICKET_AREA >= (g.x1 - g.x0) * (g.z1 - g.z0);
+/** Bamboo groves of the decor: single-link clusters of bamboo clumps (GROVE_LINK). */
+export function bambooGroves(decor: { kind: string; pos: { x: number; y: number; z: number }; scale?: number }[]): { x0: number; z0: number; x1: number; z1: number; n: number }[] {
+  const bam = decor.filter((d) => d.kind === 'bamboo');
+  const parent = bam.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < bam.length; i++)
+    for (let j = i + 1; j < bam.length; j++) if (Math.hypot(bam[i].pos.x - bam[j].pos.x, bam[i].pos.z - bam[j].pos.z) <= GROVE_LINK) parent[find(i)] = find(j);
+  const groups = new Map<number, typeof bam>();
+  for (let i = 0; i < bam.length; i++) groups.set(find(i), [...(groups.get(find(i)) ?? []), bam[i]]);
+  return [...groups.values()].map((g) => {
+    const hw = (d: (typeof bam)[number]) => 0.5 * (d.scale ?? 1); // the clump core (metrics TREE.bambooHalfPerScale)
+    return {
+      x0: Math.min(...g.map((d) => d.pos.x - hw(d))),
+      z0: Math.min(...g.map((d) => d.pos.z - hw(d))),
+      x1: Math.max(...g.map((d) => d.pos.x + hw(d))),
+      z1: Math.max(...g.map((d) => d.pos.z + hw(d))),
+      n: g.length,
+    };
+  });
+}
+/**
+ * One 'thicket' zone per bamboo grove of at least THICKET_MIN × THICKET_MIN m (its clumps' footprint, ground to 4 m):
+ * inside it the player is hidden. A 'grass' zone it covers by more than half is removed (the thicket replaces it).
+ */
+function thickets(b: LevelBuilder): void {
+  for (const g of bambooGroves(b.decor)) {
+    if (!isThicketGrove(g)) continue;
+    const r = rectXZ(g.x0, g.z0, g.x1, g.z1);
+    const t = b.terrainRange(r);
+    const zone = box3(r.x0, t.min - 0.3, r.z0, r.x1, t.max + 4, r.z1);
+    for (let i = b.zones.length - 1; i >= 0; i--) {
+      const z = b.zones[i];
+      if (z.kind !== 'grass') continue;
+      const ox = Math.min(z.box.max.x, zone.max.x) - Math.max(z.box.min.x, zone.min.x);
+      const oz = Math.min(z.box.max.z, zone.max.z) - Math.max(z.box.min.z, zone.min.z);
+      if (ox > 0 && oz > 0 && ox * oz > 0.5 * (z.box.max.x - z.box.min.x) * (z.box.max.z - z.box.min.z)) b.zones.splice(i, 1);
+    }
+    b.zone('thicket', zone, 'bamboo');
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- enemy classes
+/**
+ * Ninja classes (contract EnemySpawn.class; until they are built every class behaves as today's ninja):
+ *  - one 'archer' per squad (two in squads of 5+): the squad's highest member, posts before patrols, then lowest id;
+ *  - three 'phantom's: one in the village (101), one inside the bamboo thicket round squad 3's post (109), one at
+ *    Kurokawa Keep (125);
+ *  - everyone else 'blade'.
+ */
+export const PHANTOM_IDS = { village: 101, grove: 109, keep: 125 } as const;
+/** Squad 3's post that stands inside a bamboo thicket (the grove phantom). */
+const PHANTOM_GROVE = { x: 46, z: 46 };
+function assignClasses(b: LevelBuilder): void {
+  const ninjas = b.enemies.filter((e) => e.kind === 'ninja');
+  for (const e of ninjas) e.class = 'blade';
+  const groups = new Map<number, typeof ninjas>();
+  for (const e of ninjas) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
+  const phantoms = new Set<number>(Object.values(PHANTOM_IDS));
+  for (const e of ninjas) if (phantoms.has(e.id)) e.class = 'phantom';
+  for (const g of groups.values()) {
+    const ranked = g.filter((e) => !phantoms.has(e.id)).sort((a, c) => c.pos.y - a.pos.y || Number(!!a.patrol) - Number(!!c.patrol) || a.id - c.id);
+    for (const a of ranked.slice(0, g.length >= 5 ? 2 : 1)) a.class = 'archer';
+  }
+}
+
 // ---------------------------------------------------------------------------------------------- forests
+/** Autumn maple groves: centre x, z, radius, candidates. */
+export const MAPLE_GROVES: [number, number, number, number][] = [
+  [-80, 268, 15, 48], // round the plateau shrine
+  [-92, -212, 12, 36], // the village's west edge
+  [-100, -80, 13, 36], // the upper pine terraces
+  [22, 238, 10, 28], // the keep approach (south of the ramp)
+  [42, -150, 11, 28], // river bend, east bank
+  [-24, 100, 11, 28], // river bend, west bank
+  [-30, -40, 10, 26], // below bridge 2
+];
 /** Steepest terrain (degrees) each tree kind grows on. */
-export const TREE_MAX_SLOPE = { pine: 44, bamboo: 40, blossom: 30 } as const;
+export const TREE_MAX_SLOPE = { pine: 44, bamboo: 40, blossom: 30, maple: 35 } as const;
 function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): void {
   const hwMax = Math.max(...river.widths) / 2;
   const fortR = fortPadRect(HERON, 2);
@@ -836,7 +926,7 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
    * Plant a tree (decor + trunk collider) at x/z, or — when that spot is crowded (route, patrol lane, spawn, checkpoint,
    * another solid within TREE.minGap) — at up to `tries` re-rolled spots within `jitter` m. False if none fits.
    */
-  const plant = (kind: 'pine' | 'bamboo' | 'blossom', x0: number, z0: number, scale: number, tries = 4, jitter = 2.5): boolean => {
+  const plant = (kind: 'pine' | 'bamboo' | 'blossom' | 'maple', x0: number, z0: number, scale: number, tries = 4, jitter = 2.5): boolean => {
     const pad = trunkHalfWidth(kind, Math.round(scale * 1000) / 1000);
     for (let t = 0; t < tries; t++) {
       // every candidate (the first and each re-roll) passes every rule, on the rounded position the tree will have
@@ -850,6 +940,23 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
     return false;
   };
 
+  // first (before the pines take the ground) the phantom's grove: bamboo in a 3 × 4 grid (+1) round squad 3's post
+  // at (46, 46), between the two sides of the squad's patrol loop (x 38 / x 50) — he waits inside its thicket
+  for (const dz of [-6.5, -3.8, 0, 3.8, 6.5])
+    for (const dx of [-4.6, -2, 0.6]) {
+      if (dz === 0 && dx !== -4.6) continue; // keep the post itself clear
+      const x = PHANTOM_GROVE.x + dx + rng.range(-0.15, 0.15);
+      const z = PHANTOM_GROVE.z + dz + rng.range(-0.15, 0.15);
+      if (!onLane(x, z, 1.8)) tree(b, 'bamboo', x, z, rng.range(0.9, 1.15), rng.range(0, Math.PI * 2));
+    }
+  // autumn maple GROVES (before the pines take the ground): the shrine, the village's west edge, the terraces, the keep
+  // approach and three river bends
+  for (const [cx, cz, r, n] of MAPLE_GROVES)
+    for (let k = 0; k < n; k++) {
+      const a = rng.range(0, Math.PI * 2);
+      const d = r * Math.sqrt(rng.next());
+      plant('maple', cx + Math.cos(a) * d, cz + Math.sin(a) * d, rng.range(0.7, 1.1), 4, 1.5);
+    }
   // pines everywhere on the valley sides: denser on north-facing and upper slopes, sparse on the floor
   jitterGrid(rectXZ(-292, -292, 292, 292), 7, rng, (x, z) => {
     if (!inside(x, z) || inKeepOut(x, z)) return;
@@ -929,7 +1036,7 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   jitterGrid(rectXZ(-292, -292, 292, 292), 10, rng, (x, z) => {
     if (!inside(x, z) || inKeepOut(x, z)) return;
     const slope = b.hf.slopeDeg(x, z);
-    if (slope > 36 && rng.chance(0.35)) b.decorAt('rock', x, z, { scale: rng.range(0.8, 2.5), yaw: rng.range(0, 6.28) });
+    if (slope > 36 && rng.chance(0.35) && !nearSolid(b, x, z, 1)) b.decorAt('rock', x, z, { scale: rng.range(0.8, 2.5), yaw: rng.range(0, 6.28) }); // on the ground, not on a trunk
   });
   // a few distant hillside farmhouses (decor only, off the play space)
   for (const [x, z] of [

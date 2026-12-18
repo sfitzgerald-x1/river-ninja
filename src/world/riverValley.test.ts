@@ -280,7 +280,7 @@ describe('buildRiverValley', () => {
     expect(Math.max(...cliffH)).toBeGreaterThanOrEqual(10);
     expect(tags('trunk').length).toBeGreaterThanOrEqual(80);
     expect(level.zones.filter((z) => z.kind === 'grass').length).toBeGreaterThanOrEqual(6);
-    expect(level.zones.filter((z) => z.kind === 'climb').length).toBeGreaterThanOrEqual(2);
+    expect(level.solids.filter((s) => s.tag === 'vine' && s.climbable && s.material === 'vine').length).toBeGreaterThanOrEqual(3 + 16); // cliff vines + 2 per tower
     expect(level.zones.filter((z) => z.kind === 'deepWater').length).toBeGreaterThanOrEqual(2);
     expect(level.zones.filter((z) => z.kind === 'shadow').length).toBeGreaterThanOrEqual(3);
     const heron = level.forts.find((f) => f.name === 'Heron Gate')!;
@@ -332,6 +332,12 @@ describe('buildRiverValley', () => {
     console.log(`trees ${trees.length} (saplings ${saplings.length}), trunks ${trunks.length} (climbable ${trunks.filter((t) => t.climbable).length}), solids ${level.solids.length}, decor ${level.decor.length}`);
     expect(trunks.length).toBe(trees.length - saplings.length);
     expect(level.solids.filter((s) => s.tag === 'log').length).toBe(1);
+    // autumn maples in groves: ≥ 120, each with ≥ 4 other maples within 12 m
+    const maples = level.decor.filter((d) => d.kind === 'maple');
+    console.log(`maples: ${maples.length}`);
+    expect(maples.length).toBeGreaterThanOrEqual(120);
+    const lone = maples.filter((m) => maples.filter((o) => o !== m && Math.hypot(o.pos.x - m.pos.x, o.pos.z - m.pos.z) <= 12).length < 4);
+    expect(lone.length, 'maples stand in groves').toBeLessThanOrEqual(Math.floor(maples.length * 0.05));
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     for (const t of trunks) expect((t.box.max.x - t.box.min.x) <= 1.4 + 1e-9, `trunk ${t.id} width`).toBe(true);
@@ -378,6 +384,50 @@ describe('buildRiverValley', () => {
       expect(g.links.some((l) => g.surfaces.get(l.from)!.solid.tag === 'crate' && row.some((r) => r.id === l.to))).toBe(true);
     }
   }, 120000);
+
+  it('thickets, vines and enemy classes: bamboo hides, forts are climbed by vines, every squad has an archer, three phantoms', () => {
+    const th = level.zones.filter((z) => z.kind === 'thicket');
+    console.log(`thickets: ${th.length} — ${th.map((z) => `${(z.box.max.x - z.box.min.x).toFixed(1)} × ${(z.box.max.z - z.box.min.z).toFixed(1)} m at (${((z.box.min.x + z.box.max.x) / 2).toFixed(0)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(0)})`).join('; ')}`);
+    expect(th.length).toBeGreaterThanOrEqual(3);
+    expect(level.zones.some((z) => z.kind === 'climb')).toBe(false); // no ladder volumes anywhere
+    const towers = level.solids.filter((s) => s.tag === 'tower');
+    expect(towers.every((t) => !t.climbable)).toBe(true);
+    const vines = level.solids.filter((s) => s.tag === 'vine');
+    for (const t of towers) expect(vines.filter((v) => v.group === t.group && Math.max(t.box.min.x - v.box.max.x, v.box.min.x - t.box.max.x, t.box.min.z - v.box.max.z, v.box.min.z - t.box.max.z) <= 0.01).length, `tower ${t.id} vines`).toBe(2);
+    const ninjas = level.spawns.enemies.filter((e) => e.kind === 'ninja');
+    expect(ninjas.length).toBe(27);
+    expect(ninjas.every((e) => e.class)).toBe(true);
+    expect(ninjas.filter((e) => e.class === 'phantom').map((e) => e.id).sort()).toEqual([101, 109, 125]);
+    const p109 = ninjas.find((e) => e.id === 109)!.pos;
+    expect(th.some((z) => p109.x >= z.box.min.x && p109.x <= z.box.max.x && p109.z >= z.box.min.z && p109.z <= z.box.max.z), 'phantom 109 stands in a thicket').toBe(true);
+    const phys = new PhysicsWorld(level);
+    const sees = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => phys.lineOfSight({ ...from, y: from.y + 1.6 }, to);
+    for (const g of new Set(ninjas.map((e) => e.groupId))) {
+      const squad = ninjas.filter((e) => e.groupId === g);
+      const archers = squad.filter((e) => e.class === 'archer');
+      expect(archers.length, `squad ${g}`).toBe(squad.length >= 5 ? 2 : 1);
+      // the archer stands at least as high as the rest of its squad (bar phantoms) and sees most of it
+      const a = archers[0];
+      expect(a.pos.y).toBeGreaterThanOrEqual(Math.max(...squad.filter((e) => e.class !== 'phantom').map((e) => e.pos.y)) - 1e-6);
+      const seen = squad.filter((e) => e !== a && sees(a.pos, { ...e.pos, y: e.pos.y + 1 })).length;
+      expect(seen, `archer ${a.id} sees its squad`).toBeGreaterThanOrEqual(Math.ceil((squad.length - 1) / 2));
+    }
+    // every fort's vine strips are covered: some archer sees a point just in front of one of them
+    for (const f of level.forts) {
+      const fv = vines.filter((v) => v.group === f.id);
+      const pts = fv.flatMap((v) => {
+        const t = towers.find((tt) => Math.max(tt.box.min.x - v.box.max.x, v.box.min.x - tt.box.max.x, tt.box.min.z - v.box.max.z, v.box.min.z - tt.box.max.z) <= 0.01)!;
+        const cx = (v.box.min.x + v.box.max.x) / 2;
+        const cz = (v.box.min.z + v.box.max.z) / 2;
+        const out = { x: cx + Math.sign(cx - (t.box.min.x + t.box.max.x) / 2) * (v.box.max.x - v.box.min.x < 0.5 ? 0.5 : 0), z: cz + Math.sign(cz - (t.box.min.z + t.box.max.z) / 2) * (v.box.max.z - v.box.min.z < 0.5 ? 0.5 : 0) };
+        return [3, 5, 7].map((h) => ({ x: out.x, y: f.courtyard.min.y + 0.5 + h, z: out.z })); // 3 / 5 / 7 m up the vine
+      });
+      // a guard: an archer within 40 m of the strip it sees
+      const guards = ninjas.filter((e) => e.class === 'archer' && pts.some((p) => Math.hypot(p.x - e.pos.x, p.z - e.pos.z) <= 40 && sees(e.pos, p)));
+      expect(guards.length, `fort ${f.id} vine strips covered by an archer`).toBeGreaterThanOrEqual(1);
+      console.log(`fort ${f.id}: vine strips covered by archer(s) ${guards.map((e) => e.id).join(', ')}`);
+    }
+  });
 
   it('logs validator findings on the core test level (for the captain)', () => {
     const f = validateLevel(makeTestLevel());

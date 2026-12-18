@@ -4,7 +4,7 @@ import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
-import { polyDist } from './riverValley';
+import { bambooGroves, isThicketGrove, polyDist, THICKET_AREA, THICKET_CLUMPS } from './riverValley';
 import { roofProblems } from './roofs';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
@@ -113,6 +113,14 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
   out.push(...treeProblems(level, phys));
   out.push(...roofProblems(level, phys));
+  out.push(...thicketProblems(level));
+  // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
+  // wood, ladders or lattices
+  const fortIds = new Set(level.forts.map((f) => f.id));
+  for (const s of level.solids)
+    if (s.climbable && s.group !== undefined && fortIds.has(s.group) && !(s.material === 'stone' || s.material === 'rock' || s.material === 'vine'))
+      out.push(`solid ${s.id} (${s.tag}, ${s.material}): a fort's climbable faces are stone or vine (no man-made climb path)`);
+  for (const s of level.solids) if (s.material === 'vine' && (!s.climbable || s.tag !== 'vine')) out.push(`solid ${s.id}: vine strips are climbable with tag 'vine'`);
 
   // ------------------------------------------------------------------ actors on the ground
   const rivers = level.rivers.filter((r) => r.points.length >= 2 && r.widths.length === r.points.length && r.surfaceY.length === r.points.length).map((r) => new RiverIndex(r));
@@ -538,6 +546,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     const hw = trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
+    if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
     const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
     if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
     if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
@@ -584,5 +593,36 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     }
   }
   if (bad > 12) out.push(`… ${bad - 12} more tree problems`);
+  return out;
+}
+
+/**
+ * Thickets (dense bamboo that hides the player): every 'thicket' zone is a real grove (enough bamboo inside, ground to
+ * ≥ 3 m), every dense bamboo grove (`isThicketGrove`: ≥ 6 × 6 m, ≥ 4 clumps, one per 60 m²) is covered by one (≥ 75 %
+ * of its footprint), and no
+ * 'grass' zone sits mostly inside a thicket (the thicket replaces it).
+ */
+function thicketProblems(level: Level): string[] {
+  const out: string[] = [];
+  const zones = level.zones.filter((z) => z.kind === 'thicket');
+  const bam = level.decor.filter((d) => d.kind === 'bamboo');
+  const area = (x0: number, z0: number, x1: number, z1: number) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
+  for (const z of zones) {
+    const b = z.box;
+    const n = bam.filter((d) => d.pos.x >= b.min.x && d.pos.x <= b.max.x && d.pos.z >= b.min.z && d.pos.z <= b.max.z).length;
+    const a = area(b.min.x, b.min.z, b.max.x, b.max.z);
+    if (n < THICKET_CLUMPS || n * THICKET_AREA < a) out.push(`thicket ${z.id}: ${n} bamboo clumps in ${a.toFixed(0)} m² (needs ≥ ${THICKET_CLUMPS} and one per ${THICKET_AREA} m²)`);
+    if (b.max.y - b.min.y < 3) out.push(`thicket ${z.id}: only ${(b.max.y - b.min.y).toFixed(1)} m tall`);
+    for (const g of level.zones)
+      if (g.kind === 'grass') {
+        const o = area(Math.max(g.box.min.x, b.min.x), Math.max(g.box.min.z, b.min.z), Math.min(g.box.max.x, b.max.x), Math.min(g.box.max.z, b.max.z));
+        if (o > 0.5 * area(g.box.min.x, g.box.min.z, g.box.max.x, g.box.max.z)) out.push(`grass zone ${g.id} lies inside thicket ${z.id} (the thicket replaces it)`);
+      }
+  }
+  for (const g of bambooGroves(level.decor)) {
+    if (!isThicketGrove(g)) continue;
+    const covered = zones.reduce((m, z) => Math.max(m, area(Math.max(g.x0, z.box.min.x), Math.max(g.z0, z.box.min.z), Math.min(g.x1, z.box.max.x), Math.min(g.z1, z.box.max.z))), 0);
+    if (covered < 0.75 * area(g.x0, g.z0, g.x1, g.z1)) out.push(`bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m: no thicket zone over it`);
+  }
   return out;
 }
