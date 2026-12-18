@@ -47,6 +47,7 @@ import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { BoundsMemo } from '../shared/boundsmemo';
 
 export const MR = M.radius;
 export const MH = M.height;
@@ -335,9 +336,11 @@ export class ShogunMaster implements BossActor {
   }
 
   // ---------------------------------------------------------------- basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: MR, height: MH });
+    return this.boundsMemo.get(this.pos, MR, MH);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.state !== 'dead';
   }
