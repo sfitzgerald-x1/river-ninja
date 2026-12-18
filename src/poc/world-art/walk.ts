@@ -43,6 +43,22 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
       shape:round && tag!=='cut-wall' ? 'cylinder' : 'box',
       box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
   }
+  // A ridge pitches down towards the path; a taller tor breaks into
+  // ledges. Back each change of height with an actual landing cylinder.
+  if(round) for(const [x,z,r,h] of [
+    [-6.84,69.1,.79,.51],[-5.01,69.84,.66,.56],[-5.25,70.59,.47,.38],
+    [-6.32,69.53,.68,1.39],[-6.64,69.29,.47,1.51],[-5.42,69.61,.58,.93],
+    [-6.54,70.27,.66,.63],[-6.23,70.43,.46,.98],[-4.59,69.85,.43,.24],
+    [-6.21,69.05,.52,.81],[-5.89,69.31,.47,1.24],[-6.98,69.42,.51,1.06],
+    [-9.7,73.45,1.32,2.34],[-7.73,73.61,1.26,1.57],
+    [-8.76,74.18,1.2,4.39],[-9.24,73.84,.93,4.74],[-9.76,73.89,.68,4.94],
+    [-10.1,73.59,1.04,3.48],[-10.47,73.94,.89,2.91],[-10.94,73.21,.77,1.57],
+    [-7.47,73.99,1.13,2.67],[-7.79,73.98,.94,3.32],[-6.71,74.29,.91,2.18],
+  ]) {
+    const y=terrain.height(x,z);
+    level.solids.push({id:level.solids.length+80,tag:'outcrop',material:'rock',shape:'cylinder',
+      box:box3(x-r,y-.62,z-r,x+r,y+h,z+r)});
+  }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
   // Short right-angle approach behind the camp. The deck and stone
   // treads are actual solids; neither surface should receive road paint.

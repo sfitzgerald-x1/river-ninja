@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, roundBoulder } from './boulder';
+import { boulder, fracturedRock, roundBoulder } from './boulder';
 import { Architecture } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
@@ -222,8 +222,14 @@ export class Forms extends Architecture {
       // at the arrises: bedding and joints continue in world-space ink.
       this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
-      // A high outcrop can still be reached from a neighbouring ledge.
-      // Bevel only below the contact plane, never the landing itself.
+      if(s.shape==='cylinder' && s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop')) {
+        const radius=Math.min(w,d)*.5;
+        this.origin.y=this.footing(radius+.11,a.y,ground);
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id);
+        this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+        return;
+      }
+      // Stepping stones and parkour landings retain their full contact plane.
       const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
       this.add(g,s.shape==='cylinder'?basalt:shale,0,0,0,1,1,1);g.dispose();
     } else if (s.material === 'earth') {
@@ -415,7 +421,7 @@ export class Forms extends Architecture {
       for(let i=-2;i<=2;i++) {
         const a=phase+offset+i*width*.92/radius;
         const q=width*r.range(.57,1)*(1-.21*Math.abs(i));
-        const d=radius-1.2*q-r.range(.021,.05);
+        const d=radius-1.2*q-r.range(.101,.119);
         f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
       // Strands start in a side crack below the support plane. Keep their
@@ -424,7 +430,7 @@ export class Forms extends Architecture {
       for(let i=0;i<4;i++) {
         const a=phase+offset+i*.078/radius;
         const x=Math.sin(a),z=Math.cos(a);
-        for(let u=.14;u<run*(1-.22*i);u+=.089) {
+        for(let u=.39;u<run*(1-.22*i);u+=.089) {
           const q=.059*(1-.61*u/run), wave=.08*Math.sin(u*5);
           const p=new T.Vector3(cx+x*(radius-.012)+z*wave,max.y-u,cz+z*(radius-.012)-x*wave);
           f.pad(p,q,.072,q,moss,6);
@@ -437,7 +443,7 @@ export class Forms extends Architecture {
     for(let i=0;i<4;i++) {
       const angle=phase+1.21+i*1.67, drift=r.range(-.64,.64);
       const length=Math.min(max.y-min.y-.18,r.range(.44,1.32));
-      const start=r.range(.12,.32);
+      const start=r.range(.34,.47);
       let p=new T.Vector3(cx+(radius-.05)*Math.sin(angle),max.y-start,cz+(radius-.05)*Math.cos(angle));
       for(let u=.08;u<length;u+=.08) {
         const a=angle+(u*drift+.06*Math.sin(u*8))/radius;
@@ -457,7 +463,7 @@ export class Forms extends Architecture {
       const a=phase+i*2.4, x=Math.sin(a),z=Math.cos(a);
       const foot=new T.Vector3(cx+x*(radius+.09),0,cz+z*(radius+.09));
       foot.y=field.height(foot.x,foot.z);
-      if(foot.y<min.y-.1 || foot.y>max.y-.4) continue;
+      if(foot.y<min.y-.1 || foot.y>max.y-.55) continue;
       for(let k=-4;k<=4;k++) {
         const b=a+.29*k, len=r.range(.24,.62);
         const tip=foot.clone().add(new T.Vector3(len*Math.sin(b),.37*len,len*Math.cos(b)));
