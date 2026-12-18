@@ -64,6 +64,8 @@ function route(g: (typeof GUARDED_VINES)[number], startOut = 16, extraOut: numbe
 
 type Lookout = Partial<ArcherActor['lookout']>;
 let LOOK: Lookout = {};
+/** Extra watch points (another route the same archer covers) — S-d measurement only. */
+let EXTRA_WATCH: Vec3[] = [];
 /** `frac` ∈ [0, 1): where in the ARCHER'S REAL scan cycle (ArcherActor.scanCycle) the approach starts. */
 function rig(r: Route, frac: number, sneakStart = false, wall = false, at?: Vec3) {
   const spawn = level.spawns.enemies.find((e) => e.id === r.g.archerId)!;
@@ -72,7 +74,7 @@ function rig(r: Route, frac: number, sneakStart = false, wall = false, at?: Vec3
   const w = arena([{ ...spawn, patrol: undefined }], { x: from.x, y: from.y + 0.02, z: from.z }, { level, playerYaw: yaw });
   const a = w.archers[0];
   Object.assign(a.lookout, LOOK);
-  a.setWatch(r.watch);
+  a.setWatch([...r.watch, ...EXTRA_WATCH]);
   w.setCamera(yaw);
   // let the scan run to the wanted phase of its real cycle (the player waits out of sight, sneaking if asked)
   const cycle = a.scanCycle();
@@ -428,6 +430,32 @@ describe.skipIf(!MEASURE)('lookout timing grid (MEASURE=1): careless run shot vs
     }
     LOOK = {};
     console.log(`LOOKOUT GRID\n${lines.join('\n')}`);
+  });
+});
+
+describe.skipIf(!MEASURE)('lookout with TWO routes on one archer (MEASURE=1, printed): both Heron vines on archer 110, as the spawn data has them', () => {
+  it('careless run shot / timed wall sneak unseen per route when the archer scans two directions', () => {
+    const lines: string[] = [];
+    for (const g of HERON) {
+      const other = HERON.find((x) => x !== g)!;
+      EXTRA_WATCH = route(other).watch;
+      const r = route(g);
+      let shot = 0;
+      let ok = 0;
+      let cycle = 0;
+      for (let i = 0; i < 8; i++) {
+        const o = runUp(r, frac(i, 8), 'run');
+        cycle = o.a.scanCycle();
+        if (o.hits) shot++;
+      }
+      for (let i = 0; i < 4; i++) {
+        const o = runUp(r, frac(i, 4), 'wall', { waitForWindow: true });
+        if (!o.noticed && !o.hits && o.topped) ok++;
+      }
+      lines.push(`vine (${g.at.x}, ${g.at.z}) with both routes on archer 110 [cycle ${cycle.toFixed(1)} s]: careless run shot ${pct(shot, 8)} · timed wall sneak unseen ${pct(ok, 4)}`);
+    }
+    EXTRA_WATCH = [];
+    console.log(`TWO ROUTES ON ONE ARCHER\n${lines.join('\n')}`);
   });
 });
 

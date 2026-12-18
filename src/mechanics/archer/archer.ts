@@ -65,6 +65,7 @@ export const ARCHER_AI = {
   slashSpacing: 0.25, // s: the squad's blade slashes never land this close to an arrow (enemies TACTICS.slashSpacing)
   // --- positioning ---
   replan: 0.4, // s between position searches
+  flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
   ringRadii: [2.5, 5, 8] as readonly number[], // m: candidate points around itself…
   ringBearings: 12, // …at this many bearings (+ its post + where it stands)
   farRadii: [11, 15] as readonly number[], // m: the wider ring searched when no near point has a line
@@ -100,10 +101,9 @@ const isLegSweep = (hit: HitInfo): boolean => (hit.kind as string) === 'legSweep
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
 
 interface Landing {
+  key: 'draw' | 'arrow' | 'jab';
   from: number;
   to: number;
-  /** The two squad proxies holding [from, to]. */
-  ids: [number, number];
 }
 
 /** What the POC debug draw and tests read. */
@@ -219,12 +219,18 @@ export class ArcherActor implements EnemyActor {
   private predicted: Vec3 | null = null;
   private aimDir: Vec3 | null = null;
   private holdsMelee = false;
-  /** This archer's committed landings (the current draw, arrows in flight, the jab): the squad's single slash slot holds
-   *  the earliest; when it has landed the next one is re-reserved (a jab never erases an arrow still in flight). */
-  private readonly lands = new Map<string, Landing>();
-  /** Squad proxies holding this archer's landing reservations (see `land`). */
-  private readonly proxies = new Map<number, SquadMember>();
-  private proxySeq = 0;
+  /** AT MOST ONE landing reservation at a time — the current draw, the arrow in flight, or the jab (a jab waits until no
+   *  arrow of this archer is in flight). Its INTERVAL [from, to] is held by the archer's own squad slot (from) and ONE
+   *  fixed placeholder member (to); both are cancelled when the draw aborts, the arrow resolves / expires, the archer
+   *  dies or resets. */
+  private landing: Landing | null = null;
+  private endMember: SquadMember | null = null;
+  /** The projectile id of this archer's arrow in flight (its landing ends when it resolves). */
+  private arrowId: number | null = null;
+  /** Consecutive draws aborted for sight (flickering concealment): two → stop redrawing from this spot. */
+  private sightAborts = 0;
+  /** A posted lookout that lost the player twice: it holds its post and watches the last-known point until then. */
+  private watchLastUntil = -Infinity;
   /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
   private downImmune = 0;
   private hitOnce = new HitOnce();
@@ -515,6 +521,7 @@ export class ArcherActor implements EnemyActor {
           if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
         }),
         ctx.events.on('projectileImpact', (e) => {
+          if (e.projectileId === this.arrowId) this.unland('arrow'); // its arrow resolved
           if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
           if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
         }),
@@ -530,7 +537,7 @@ export class ArcherActor implements EnemyActor {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
 
-    this.syncSlash(ctx.time);
+    if (this.landing && this.landing.to < ctx.time) this.unland(); // its arrow can no longer touch anyone
     if (this.dead) {
       this.deadTime += dt;
       this.integrate(ctx);
@@ -546,7 +553,8 @@ export class ArcherActor implements EnemyActor {
       if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.distraction, 'noise');
       this.distraction = null;
     }
-    if (this.shoutIn !== null) {
+    // the group shout waits while it is knocked down (a killed archer never shouts: die() clears it)
+    if (this.shoutIn !== null && this.react !== 'down' && this.react !== 'getUp') {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
     }
@@ -940,7 +948,7 @@ export class ArcherActor implements EnemyActor {
 
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
-      if (!this.fleeing || this.nextPlan <= 0 || !this.retreatTo || distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive) {
+      if (!this.fleeing || this.nextPlan <= 0 || (this.retreatTo && distXZ(this.pos, this.retreatTo) < ARCHER_AI.arrive)) {
         const plan = this.planRetreat(ctx, P);
         this.retreatTo = plan.to;
         this.nextPlan = ARCHER_AI.replan;
@@ -955,7 +963,7 @@ export class ArcherActor implements EnemyActor {
       }
       this.role = 'retreat';
       const r = this.moveTo(ctx, this.retreatTo, speed, ARCHER_AI.arrive);
-      if (r !== 'moving') this.nextPlan = 0;
+      if (r !== 'moving') this.nextPlan = Math.min(this.nextPlan, 0.1);
       return;
     }
     if (this.fleeing) {
@@ -964,6 +972,27 @@ export class ArcherActor implements EnemyActor {
       this.nextPlan = 0;
     }
 
+    // FLICKERING CONCEALMENT: two draws in a row lost to sight → stop redrawing from here. A posted lookout holds its
+    // post and watches the last-known point (watchDwell); any other archer goes searching — it moves in on the
+    // last-known point and draws again only on a fresh sighting.
+    if (this.sightAborts >= 2) {
+      this.sightAborts = 0;
+      if (this.watch.length) this.watchLastUntil = ctx.time + ARCHER.watchDwell;
+      else this.relocate = this.flankPoint(ctx, P);
+    }
+    if (this.relocate) {
+      // moving to a firing point off the old bearing (or closer): no draw until it gets there and sees him afresh
+      this.role = 'reposition';
+      const r = this.moveTo(ctx, this.relocate, ARCHER.chaseSpeed * this.variance.speed, ARCHER_AI.arrive, false);
+      this.wantYaw = yawToward(this.pos, P);
+      if (r !== 'moving') this.relocate = null;
+      return;
+    }
+    if (ctx.time < this.watchLastUntil) {
+      this.role = 'perch';
+      this.wantYaw = yawToward(this.pos, P);
+      return;
+    }
     // SHOOT when it can
     const Pc = this.chestAt(P);
     const facing = yawToward(this.pos, P);
@@ -974,11 +1003,12 @@ export class ArcherActor implements EnemyActor {
     if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && ctx.physics.lineOfSight(bow, Pc)) {
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (this.tryDraw(ctx, P, bow)) return;
-      } else this.nextPlan = Math.min(this.nextPlan, 0); // a squad-mate in the lane: find another one
+      } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
     }
 
     // POSITION
-    if (this.nextPlan <= 0 || !this.goal) {
+    // a null goal (no firing point anywhere) is a CACHED result until the timer runs out — never a search every step
+    if (this.nextPlan <= 0) {
       this.goal = this.planBand(ctx, P);
       this.nextPlan = ARCHER_AI.replan;
       // nothing with a line nearby: one wider ring (rare; replanned at most every farReplan s)
@@ -999,35 +1029,35 @@ export class ArcherActor implements EnemyActor {
     if (this.goal && distXZ(this.pos, this.goal) > ARCHER_AI.arrive) {
       this.role = this.goal ? 'reposition' : 'seek';
       const r = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
-      if (r === 'blocked') this.nextPlan = 0;
+      if (r === 'blocked') this.nextPlan = Math.min(this.nextPlan, ARCHER_AI.replan / 2);
     }
     // it keeps its face (and its eyes) on the player while it repositions: back-pedal / sidestep
     this.wantYaw = facing;
   }
 
-  /** The arrival time an arrow drawn now would have (estimate: straight to the current chest, no lead). */
-  private estimateArrival(ctx: SimContext, bow: Vec3, Pc: Vec3): number {
-    return ctx.time + ARCHER.drawTelegraph + solveShot(bow, Pc).flight;
-  }
   /**
-   * An arrow's landing as a conservative INTERVAL: it is timed to the target's centre, but first body contact comes
-   * earlier by (player radius + arrow radius) / horizontal speed, plus one fixed step of sampling.
+   * An arrow's REACHABLE contact interval: the earliest a non-dodging player can meet it — sprinting straight at it
+   * (release + distance ÷ (arrow speed + MOVE.sprintSpeed)) — to the latest — standing at the aim point (centre arrival
+   * + (player radius + arrow radius) ÷ arrow speed); one fixed step of sampling either side.
    */
-  private arrowWindow(at: number, vel?: Vec3): { from: number; to: number } {
-    const vh = vel ? Math.hypot(vel.x, vel.z) : ARCHER.arrowSpeed;
-    return { from: at - (BODY_SIZE.player.radius + ARCHER.arrowRadius) / Math.max(1, vh) - FIXED_DT, to: at };
+  private arrowWindow(releaseAt: number, distance: number, flight: number): { from: number; to: number } {
+    return {
+      from: releaseAt + distance / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT,
+      to: releaseAt + flight + (BODY_SIZE.player.radius + ARCHER.arrowRadius) / ARCHER.arrowSpeed + FIXED_DT,
+    };
   }
 
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     const book = this.book!;
     const sq = this.squad!;
-    const at = this.estimateArrival(ctx, bow, this.chestAt(P));
-    const win = this.arrowWindow(at);
+    if (this.landing) return false; // an arrow of its own is still in flight (or a jab pending)
+    const chest = this.chestAt(P);
+    const win = this.arrowWindow(ctx.time + ARCHER.drawTelegraph, dist3(bow, chest), solveShot(bow, chest).flight);
     if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin)) return false;
-    if (!this.mayLand('draw', win.from, win.to)) return false;
+    if (!this.mayLand(win.from, win.to)) return false;
     void sq;
     book.reserve(this.id, win.from, win.to);
-    this.land(ctx, 'draw', win.from, win.to);
+    this.land('draw', win.from, win.to);
     this.shot = 'draw';
     this.shotT = 0;
     this.unseenInDraw = 0;
@@ -1040,6 +1070,30 @@ export class ArcherActor implements EnemyActor {
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'shoot', duration: ARCHER.drawTelegraph });
     return true;
   }
+
+  /**
+   * After two sight-aborted draws: a firing point ≥ 30° off the current bearing round the last-known point, and closer
+   * (down to ARCHER_AI.flankMinRange), reachable in a straight line on its surface; else a point straight in.
+   */
+  private flankPoint(ctx: SimContext, P: Vec3): Vec3 {
+    const d = distXZ(this.pos, P);
+    const r = Math.max(ARCHER_AI.flankMinRange, d - 5);
+    const base = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
+    for (const off of [30, -30, 45, -45, 60, -60]) {
+      const f = forwardFromYaw(base + deg(off));
+      const g = { x: P.x + f.x * r, y: this.pos.y, z: P.z + f.z * r };
+      const len = distXZ(this.pos, g);
+      if (len < 0.5) continue;
+      const dir = { x: (g.x - this.pos.x) / len, y: 0, z: (g.z - this.pos.z) / len };
+      if (this.walkLen(ctx.physics, this.pos, dir, len) < len - ARCHER_AI.walkSample) continue;
+      if (segPointDistXZ(this.pos, g, P) < ARCHER.retreatWithin + 0.5) continue;
+      return g;
+    }
+    const dir = { x: (P.x - this.pos.x) / Math.max(0.01, d), y: 0, z: (P.z - this.pos.z) / Math.max(0.01, d) };
+    const len = this.walkLen(ctx.physics, this.pos, dir, Math.max(0, d - r));
+    return { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len };
+  }
+  private relocate: Vec3 | null = null;
 
   /** Lead point for a perceived position / velocity over `horizon` s. */
   private leadPoint(chest: Vec3, vel: Vec3, horizon: number, jitter: number): Vec3 {
@@ -1173,17 +1227,14 @@ export class ArcherActor implements EnemyActor {
       this.abortShot('blocked');
       return false;
     }
-    const arrival = ctx.time + ARCHER.aimLock + shot.flight;
     const book = this.book!;
-    const sq = this.squad!;
-    void sq;
-    const win = this.arrowWindow(arrival, shot.vel);
-    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand('draw', win.from, win.to)) {
+    const win = this.arrowWindow(ctx.time + ARCHER.aimLock, dist3(bow, at), shot.flight);
+    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(win.from, win.to)) {
       this.abortShot('spacing');
       return false;
     }
     book.reserve(this.id, win.from, win.to);
-    this.land(ctx, 'draw', win.from, win.to);
+    this.land('draw', win.from, win.to);
     this.locked = shot;
     return true;
   }
@@ -1220,8 +1271,8 @@ export class ArcherActor implements EnemyActor {
     // (a sidestep after the lock must still work): sight now, no squad-mate stepped into the lane, nothing closed it
     if (!this.seen) return this.abortShot('sight');
     if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
-    if (!flightClear(ctx.physics, bow, shot.vel, shot.flight)) return this.abortShot('blocked');
-    throwShuriken(ctx, this.deps.shuriken, {
+    if (!flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return this.abortShot('blocked'); // to the aim point itself
+    const proj = throwShuriken(ctx, this.deps.shuriken, {
       kind: 'arrow',
       radius: ARCHER.arrowRadius,
       ownerId: this.id,
@@ -1235,7 +1286,9 @@ export class ArcherActor implements EnemyActor {
       life: ARCHER.arrowLife,
     });
     this.shotsFired++;
-    this.rekey('draw', `arrow${this.shotsFired}`);
+    this.sightAborts = 0;
+    this.arrowId = proj.id;
+    if (this.landing) this.landing.key = 'arrow';
     this.shot = 'release';
     this.shotT = 0;
   }
@@ -1247,6 +1300,7 @@ export class ArcherActor implements EnemyActor {
       this.book?.cancel(this.id);
       this.unland('draw');
       this.cooldown = Math.max(this.cooldown, ARCHER_AI.abortCooldown * this.variance.cooldown);
+      if (reason === 'sight') this.sightAborts++;
     } else if (this.shot === 'jab') this.unland('jab');
     if (this.shot === 'jab' || this.shot === 'jabStrike' || this.shot === 'jabRecover') this.releaseMelee();
     if (this.shot === 'release') this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
@@ -1261,10 +1315,11 @@ export class ArcherActor implements EnemyActor {
   private tryJab(ctx: SimContext): void {
     const sq = this.squad!;
     const landAt = ctx.time + ARCHER.jabTelegraph;
-    if (!this.mayLand('jab', landAt - FIXED_DT, landAt)) return;
+    if (this.landing) return; // its arrow is still in flight: the jab waits (one landing reservation at a time)
+    if (!this.mayLand(landAt - FIXED_DT, landAt)) return;
     if (!sq.requestMelee(this.id)) return;
     this.holdsMelee = true;
-    this.land(ctx, 'jab', landAt - FIXED_DT, landAt);
+    this.land('jab', landAt - FIXED_DT, landAt);
     this.shot = 'jab';
     this.shotT = 0;
     this.hitOnce = new HitOnce();
@@ -1293,71 +1348,62 @@ export class ArcherActor implements EnemyActor {
   /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
   private releaseSquad(): void {
     this.abortShot('lost');
-    this.unland('draw');
-    this.unland('jab');
+    this.unland(); // death / reset: every reservation of this archer is cancelled
     this.releaseMelee();
     this.squad?.release(this.id);
   }
 
-  // ---------------------------------------------------------------- slash spacing (squad) for every landing
-  // EVERY pending landing of this archer — the current draw, each arrow in flight, the jab — is reserved with the squad
-  // at once, as an INTERVAL [from, to] held by two squad PROXY members (ids ≥ 1e6, alive() false: invisible to tokens,
-  // rings, separation and body discovery; Squad.canSlash honours their reservations until cancelled). A mate can never
-  // reserve on top of a jab while an arrow is in flight, nor inside an arrow's early-contact window.
-  private proxy(): SquadMember {
-    const id = 1_000_000 + this.id * 64 + (this.proxySeq++ % 64);
-    let m = this.proxies.get(id);
-    if (!m) {
+  // ---------------------------------------------------------------- slash spacing (squad): ONE landing at a time
+  /** The fixed placeholder member holding the END of this archer's landing interval (one per archer; Squad has no way to
+   *  remove a member, so it stays — alive() false, invisible to tokens / rings / separation / body discovery — with its
+   *  reservation cancelled whenever this archer holds no landing). */
+  private end(): number {
+    if (!this.endMember) {
       const self = this;
-      m = { id, get pos() { return self.pos; }, alive: () => false };
-      this.proxies.set(id, m);
+      this.endMember = { id: 1_000_000 + this.id, get pos() { return self.pos; }, alive: () => false };
+      this.squad!.join(this.endMember);
     }
-    this.squad!.join(m);
-    return m;
+    return this.endMember.id;
   }
-  /** May `key` land over [from, to]: no squad-mate's slash (nor another landing of its own) within slashSpacing? */
-  private mayLand(key: string, from: number, to: number): boolean {
+  /** May a landing over [from, to] be reserved: no squad-mate's slash within slashSpacing of it (both ends)? */
+  private mayLand(from: number, to: number): boolean {
     const sq = this.squad!;
-    const old = this.lands.get(key);
-    if (old) for (const id of old.ids) sq.cancelSlash(id); // its own previous estimate does not count
+    const old = this.landing;
+    if (old) {
+      sq.cancelSlash(this.id);
+      sq.cancelSlash(this.end());
+    }
     const ok = sq.canSlash(this.id, from) && sq.canSlash(this.id, to);
     if (old) {
-      sq.reserveSlash(old.ids[0], old.from);
-      sq.reserveSlash(old.ids[1], old.to);
+      sq.reserveSlash(this.id, old.from);
+      sq.reserveSlash(this.end(), old.to);
     }
     return ok;
   }
-  private land(ctx: SimContext, key: string, from: number, to: number): void {
-    this.unland(key);
-    const ids: [number, number] = [this.proxy().id, this.proxy().id];
-    this.squad!.reserveSlash(ids[0], from);
-    this.squad!.reserveSlash(ids[1], to);
-    this.lands.set(key, { from, to, ids });
-    void ctx;
+  private land(key: Landing['key'], from: number, to: number): void {
+    this.squad!.reserveSlash(this.id, from);
+    this.squad!.reserveSlash(this.end(), to);
+    this.landing = { key, from, to };
   }
-  private unland(key: string): void {
-    const l = this.lands.get(key);
-    if (!l) return;
-    for (const id of l.ids) this.squad?.cancelSlash(id);
-    this.lands.delete(key);
+  /** Cancel the landing (`key` given: only if it is that one). */
+  private unland(key?: Landing['key']): void {
+    if (!this.landing || (key && this.landing.key !== key)) return;
+    this.squad?.cancelSlash(this.id);
+    if (this.endMember) this.squad?.cancelSlash(this.endMember.id);
+    this.landing = null;
+    if (key === undefined || key === 'arrow') this.arrowId = null;
   }
-  private rekey(from: string, to: string): void {
-    const l = this.lands.get(from);
-    if (!l) return;
-    this.lands.delete(from);
-    this.lands.set(to, l);
-  }
-  /** Drop landings that are over (their interval has passed). */
-  private syncSlash(now: number): void {
-    for (const [k, l] of this.lands) if (l.to < now) this.unland(k);
-  }
-  /** Landing times (interval ends) this archer holds (tests / debug). */
+  /** Landing interval ends this archer holds (tests / debug): 0 or 1 entry. */
   landings(): number[] {
-    return [...this.lands.values()].map((l) => l.to).sort((a, b) => a - b);
+    return this.landing ? [this.landing.to] : [];
   }
   /** Landing intervals (tests / debug). */
   landingWindows(): { from: number; to: number }[] {
-    return [...this.lands.values()].map((l) => ({ from: l.from, to: l.to })).sort((a, b) => a.to - b.to);
+    return this.landing ? [{ from: this.landing.from, to: this.landing.to }] : [];
+  }
+  /** Squad members this archer has added (itself + its one placeholder) — never grows (tests). */
+  placeholderCount(): number {
+    return this.endMember ? 1 : 0;
   }
 
   // ---------------------------------------------------------------- body
