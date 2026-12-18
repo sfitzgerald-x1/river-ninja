@@ -1,24 +1,19 @@
-// Shogun attack table, built from SHOGUN (shared/tuning.ts). Data only + pure geometry, so tests and the POC
-// can draw / reason about exactly the boxes the boss uses. See docs/mechanics/plan.md §5.
-import type { Facing } from '../../core/contract';
+// Shogun attack table (3D), built from SHOGUN (shared/tuning.ts). Data + pure geometry, so the boss, the tests and
+// the POC all use exactly the same volumes. See docs/mechanics/plan.md §5.
 import { BODY_SIZE } from '../../core/contract';
-import type { AABB } from '../../core/math';
-import { frontRect } from '../shared/hitbox';
+import type { Vec3 } from '../../core/math';
+import { forwardFromYaw } from '../../core/math';
+import { facingWedge, type Wedge } from '../shared/hitbox';
+import type { VisionParams } from '../shared/perception';
 import { SHOGUN } from '../shared/tuning';
 
-/** Half the shogun's body width: hit boxes start at his leading edge. */
-export const HALF_W = BODY_SIZE.shogun.w / 2;
+export const BOSS_RADIUS = BODY_SIZE.shogun.radius;
+export const BOSS_HEIGHT = BODY_SIZE.shogun.height;
+/** Chest height above the feet (60 % of the body, as targeting.chestOf): origin of his sweep and wall checks. */
+export const CHEST_HEIGHT = BOSS_HEIGHT * 0.6;
 
-/** v1 attacks. (v2 adds 'thrust' and 'upSlash'.) */
+/** v1 attacks (v2 adds 'thrust' and the anti-air 'upSlash'). */
 export type AttackId = 'sweep' | 'slam';
-
-export interface WaveDef {
-  speed: number;
-  range: number;
-  h: number;
-  damage: number;
-  knockback: number;
-}
 
 export interface AttackDef {
   id: AttackId;
@@ -26,21 +21,22 @@ export interface AttackDef {
   anim: 'sweep' | 'slam';
   /** `enemyTelegraph.kind`. */
   telegraphKind: 'sweep' | 'slam';
-  /** Phase-1 telegraph (s); phase 3 multiplies by SHOGUN.enrageTelegraphMul. */
+  /** Phase-1 telegraph (s); phase 3 multiplies it by SHOGUN.enrageTelegraphMul (telegraphFor). */
   telegraph: number;
   active: number;
   recover: number;
   damage: number;
   knockback: number;
-  /** He picks this attack when the player's centre is at most this far in front of his leading edge (px). */
+  /** He picks it when the player's feet are within `range` m (horizontal, centre to centre)… */
   range: number;
-  /** The hit box for the active frames, from his feet position and facing. */
-  box(pos: { x: number; y: number }, facing: Facing): AABB;
-  /** Ground wave released on impact (slam). */
-  wave?: WaveDef;
+  /** …and within this angle (radians) of his facing. */
+  cone: number;
 }
 
 const { sweep, slam } = SHOGUN;
+const DEG = Math.PI / 180;
+/** Slam is chosen only when the player is within this half-angle of his facing: the sphere sits in front of him. */
+const SLAM_CONE_DEG = 60;
 
 export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
   sweep: {
@@ -53,8 +49,7 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     damage: sweep.damage,
     knockback: sweep.knockback,
     range: sweep.range,
-    // low box: a jump (feet > 70 px up) clears it, a roll's i-frames pass through it
-    box: (pos, facing) => frontRect(pos, facing, HALF_W, sweep.w, sweep.h),
+    cone: (sweep.arcDeg / 2) * DEG, // "inside his front 160°"
   },
   slam: {
     id: 'slam',
@@ -66,26 +61,40 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     damage: slam.damage,
     knockback: slam.knockback,
     range: slam.range,
-    // tall box: cannot be jumped — step behind him or roll through
-    box: (pos, facing) => frontRect(pos, facing, HALF_W, slam.w, slam.h),
-    wave: { speed: slam.waveSpeed, range: slam.waveRange, h: slam.waveH, damage: slam.waveDamage, knockback: slam.knockback },
+    cone: SLAM_CONE_DEG * DEG,
   },
 };
 
-/** Width of the travelling ground-wave box (px). Not in the tuning table; local choice (≈ a player body + a little). */
-export const WAVE_W = 24;
+/** Sweep volume: horizontal wedge from his chest, only `bandHeight` tall from his feet (a jump clears it). */
+export function sweepWedge(feet: Vec3, yaw: number): Wedge {
+  const chest = { x: feet.x, y: feet.y + CHEST_HEIGHT, z: feet.z };
+  return { ...facingWedge(chest, yaw, sweep.radius, sweep.arcDeg, 0), yMin: feet.y, yMax: feet.y + sweep.bandHeight };
+}
 
-/** Seconds of the phase-change roar (stagger-immune). */
+/** Slam impact point: `slam.reach` m in front of him at his feet height (centre of the impact sphere and of the ring). */
+export function slamCenter(feet: Vec3, yaw: number): Vec3 {
+  const f = forwardFromYaw(yaw);
+  return { x: feet.x + f.x * slam.reach, y: feet.y, z: feet.z + f.z * slam.reach };
+}
+
+/** Telegraph seconds for an attack in a phase (the real duration sent in enemyTelegraph). */
+export const telegraphFor = (a: AttackDef, phase: 1 | 2 | 3): number => a.telegraph * (phase === 3 ? SHOGUN.enrageTelegraphMul : 1);
+
+/** Engage vision: range = SHOGUN.engageRange; cone / vertical limits / eye height per the boss brief (not in tuning yet). */
+export const BOSS_VISION: VisionParams = { range: SHOGUN.engageRange, halfAngleDeg: 70, upDeg: 45, downDeg: 60, eyeHeight: 2.5 };
+
+/** Seconds of the phase-change roar (cannot be staggered). */
 export const ROAR_TIME = 1;
-/** Shake trauma on a phase-change roar and on the slam impact. */
+/** Shake trauma of the roar / of the slam impact. */
 export const ROAR_TRAUMA = 0.6;
 export const SLAM_TRAUMA = 0.55;
-/** Seconds of stagger after a successful ambush (plan §5). */
+/** Seconds of stagger after a successful ambush. */
 export const AMBUSH_STAGGER = 1;
-/** Out of the arena (or dead) this long → he walks back to the arena centre. */
-export const LEASH_TIME = 6;
-/** Vision for engaging: range = SHOGUN.engageRange; cone and eye height are local (not in tuning yet). */
-export const BOSS_VISION = { range: SHOGUN.engageRange, halfAngle: 60, eyeHeight: 96 } as const;
-
-/** Telegraph seconds for an attack in a phase. */
-export const telegraphFor = (a: AttackDef, phase: 1 | 2 | 3): number => a.telegraph * (phase === 3 ? SHOGUN.enrageTelegraphMul : 1);
+/** Phase 3: a second ring follows the first after this many seconds. */
+export const SECOND_RING_DELAY = 0.4;
+/** He stops walking when the player is this close (m, centre to centre) and waits for an opening in his cones. */
+export const STOP_DISTANCE = slam.range * 0.75;
+/** He walks only while the player is within this angle of his facing; otherwise he turns in place. */
+export const WALK_CONE = 60 * DEG;
+/** Feet this far above his feet are out of reach of sweep / slam (v2: the anti-air answers it). */
+export const REACH_UP = 2;
