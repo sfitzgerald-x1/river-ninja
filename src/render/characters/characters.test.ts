@@ -659,6 +659,121 @@ describe('3D character renderer', () => {
       rig.dispose();
     },
   );
+  // Recorded game.html?test=1, alpha .35. Attack ticks 0/15/31 for the
+  // combos; otherwise hold attack, walk from tick 20 and run out of spin.
+  // Replay the recorded motor speeds, not the current combat tuning.
+  it.each([
+    { range: 3, sample: 1, release: 0 },
+    { range: 3.6, sample: 4, release: 0 },
+    { range: 28, sample: 1, release: 62 },
+    { range: 28, sample: 1, release: 70 },
+  ])(
+    'keeps steps reachable with $range m target, render stride $sample and release $release',
+    ({ range, sample, release }) => {
+      const v = hero(),
+        rig = new Rig(library, 'player');
+      const prev = [new T.Vector3(), new T.Vector3()];
+      const second =
+        range === 3 ? [6.5122, 7.0753, 7.7263, 8.4979, 9, 9, 9, 9] : [4.9901, 5.5531, 6.2042, 6.9758, 7.9228, 9];
+      const first = range === 3 ? 5 : 8;
+      let lifts = 0,
+        contacts = 0;
+      for (let i = -8; i <= (release ? release + 33 : 60); i++) {
+        const start = release
+          ? i < 18
+            ? 0
+            : i < release
+              ? 18
+              : i < release + 33
+                ? release
+                : release + 33
+          : i < 15
+            ? 0
+            : i < 31
+              ? 15
+              : 31;
+        const t = i - start;
+        let speed = 0;
+        if (i < 0) v.animTime = (8 + i) * FIXED_DT;
+        else if (!release) {
+          v.anim = 'swipe';
+          v.comboIndex = start === 0 ? 0 : start === 15 ? 1 : 2;
+          const hit = start === 0 ? first : start === 15 ? second.length : 8;
+          v.animTime = (t - Math.max(0, Math.min(3, t - hit)) * 0.9) * FIXED_DT;
+          v.animProgress = v.animTime / [0.3, 0.32, 0.5][v.comboIndex];
+          if (t < hit)
+            speed =
+              start === 0
+                ? first === 5
+                  ? 50 / 7
+                  : 9
+                : start === 15
+                  ? second[t]
+                  : range === 3
+                    ? 2.5359
+                    : t === 0
+                      ? 4.2945
+                      : 4.4311;
+        } else {
+          v.anim = i < 18 ? 'swipe' : i < release ? 'chargeWindup' : i < release + 33 ? 'chargeSpin' : 'run';
+          v.animTime = t * FIXED_DT;
+          v.charge = v.anim === 'chargeWindup' ? Math.min(1, t / 42) : 0;
+          v.animProgress = start === 0 ? t / 18 : start === 18 ? v.charge : t / 33;
+          speed =
+            start === 0
+              ? Math.max(0, 9 - (Math.max(0, i - 8) * 7) / 6)
+              : start === 18
+                ? Math.min(3.825, Math.max(0, i - 19))
+                : start === release
+                  ? Math.max(3.825, 8 - (Math.max(0, t - 14) * 7) / 6)
+                  : 4.825;
+        }
+        v.pos.z += (0.35 * speed + 0.65 * v.vel.z) * FIXED_DT;
+        v.vel.z = speed;
+        if ((i + 1) % sample) continue;
+        rig.pose(v, sample * FIXED_DT);
+        for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+          const p = new T.Vector3()
+            .setFromMatrixPosition(foot.matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+            .add(v.pos);
+          const q = prev[j];
+          if (i >= 0) {
+            expect(p.y).toBeLessThan(0.2);
+            expect(Math.abs(p.y - q.y)).toBeLessThan(0.17);
+            if (p.y < 0.03 && q.y < 0.03) {
+              contacts++;
+              expect(Math.hypot(p.x - q.x, p.z - q.z), `foot ${j} tick ${i}`).toBeLessThan(0.003);
+            }
+            if (p.y > 0.06 && q.y < 0.03) lifts++;
+            if (sample === 4 && i === 3) expect(p.y).toBeGreaterThan(0.06);
+          }
+          q.copy(p);
+        }
+      }
+      expect(contacts).toBeGreaterThan(2);
+      expect(lifts).toBeGreaterThan(1);
+      rig.dispose();
+    },
+  );
+  it.each([0.133, 0.187])('lands the lead foot on the supplied swipe deadline %s', (plantAt) => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    rig.pose(v, FIXED_DT);
+    v.anim = 'swipe';
+    v.plantAt = plantAt;
+    for (let i = 0; i < 8; i++) {
+      v.animProgress = i / 18;
+      v.animTime = i / 60;
+      const t = Math.min(1, (i + 1) / (plantAt * 18));
+      v.pos.z = 0.55 * (2 * t - t * t);
+      rig.pose(v, FIXED_DT);
+      const h = new T.Vector3().setFromMatrixPosition(rig.parts.footL.matrixWorld).y;
+      if (v.animProgress < plantAt) expect(h).toBeGreaterThan(0.03);
+      else expect(h).toBeLessThan(0.03);
+    }
+    rig.dispose();
+  });
   it.each([0.35, 1])('preserves toe XZ on the current W + Shift → S pivot at render alpha %s', (alpha) => {
     // Current flat-ground motor trace (f0c9784). Same 90 tick input as below,
     // now accelerating into sprint at 18 m/s² and turning at a faster rate.

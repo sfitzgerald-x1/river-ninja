@@ -63,7 +63,9 @@ export class Contacts {
         state.step = 0;
         state.braking = false;
         state.point.setFromMatrixPosition((i ? nodes.ball_r : nodes.ball_l).matrixWorld);
-        state.lock = state.point.y < 0.017;
+        // A committed landing can still be descending on the last spin
+        // frame. Preserve its anchor across the full 30 mm contact band.
+        state.lock = state.point.y < 0.03;
         if (state.lock) state.point.applyAxisAngle(T.Object3D.DEFAULT_UP, yaw).add(v.pos);
       }
     } else {

@@ -12,6 +12,7 @@ class Shoe {
   startYaw = 0;
   angle = 0;
   phase = 1;
+  elapsed = 0;
   duration = 0;
   lift = 0;
 }
@@ -26,6 +27,7 @@ export class CombatSteps {
   private next = 0;
   private distance = 0;
   private ankle = new T.Vector3();
+  private hip = new T.Vector3();
   private knee = new T.Vector3();
   private rotation = new T.Quaternion();
   private pitch = new T.Quaternion();
@@ -121,6 +123,14 @@ export class CombatSteps {
       back = this.shoes[1 - this.next];
     const gap = front.point.distanceTo(front.goal);
     const otherGap = back.point.distanceTo(back.goal);
+    // A support leg can run out of reach before the opposite foot lands.
+    // Test the actual ankle (including heel roll), not the toe-to-goal gap.
+    // At low frame rates both feet may already need to leave the ground.
+    const deadline = v.plantAt;
+    const planted = deadline !== undefined && v.animProgress >= deadline;
+    const progress = deadline === undefined ? 0 : planted ? 1 : v.animProgress / deadline;
+    const liftFront = this.endangered(v, nodes, yaw, this.next);
+    const liftBack = this.endangered(v, nodes, yaw, 1 - this.next);
     let swing = -1;
     if (
       front.phase === 1 &&
@@ -129,28 +139,45 @@ export class CombatSteps {
     )
       swing = this.next;
     else if (front.phase === 1 && back.phase === 1 && otherGap > (moving ? 0.59 : 0.145)) swing = 1 - this.next;
-    if (swing !== -1) {
-      const s = this.shoes[swing];
-      s.from.copy(s.point);
-      s.startYaw = s.yaw;
-      s.duration = 0.151 - 0.029 * moving - 0.055 * pace;
-      s.lift = 0.072 + 0.04 * moving + 0.048 * fast;
-      s.phase = 0;
-      this.next = 1 - swing;
-      this.distance = 0;
-    }
     for (let i = 0; i < 2; i++) {
       const s = this.shoes[i];
+      const urgent = s === front ? liftFront : liftBack;
+      const launch = deadline !== undefined && travel > 0.18 && s.phase === 1;
+      if (!planted && (urgent || launch || (i === swing && !liftBack))) {
+        s.from.copy(s.point);
+        s.startYaw = s.yaw;
+        s.duration = 0.151 - 0.029 * moving - 0.055 * pace;
+        s.lift = 0.072 + 0.04 * moving + 0.048 * fast;
+        s.elapsed = s.phase = 0;
+        this.next = 1 - i;
+        this.distance = 0;
+      }
       if (s.phase < 1) {
         const first = s.phase === 0;
-        s.phase = Math.min(1, s.phase + dt / s.duration);
+        // Never skip the airborne sample, even if a hitch lasts longer
+        // than this swing. The elapsed clock retains the overshoot.
+        s.elapsed += dt;
+        const clock = s.elapsed / s.duration;
+        // A supplied attack deadline owns touchdown. Do not finish early
+        // and launch a second stride just before the body brakes.
+        const phase = deadline === undefined ? clock : Math.max(s.phase, progress, Math.min(0.6, clock));
+        s.phase = Math.min(first ? 0.75 : 1, phase);
         // Aim ahead during swing, then commit to a landing point before
         // the shoe comes down. A sudden hit-stop mustn't drag it back.
-        if (first || s.phase < 0.84) {
+        if (deadline !== undefined && s.point.y > 0.03 && (planted || progress > 0.65)) {
+          // Land in a split stance, not a running stride beyond the end of
+          // the committed step. Never move a foot already in contact.
+          const side = i ? -1 : 1;
+          // The heavy strike carries the right hip forward over the toes.
+          const spin = a === 'chargeSpin';
+          const length = spin ? 0.18 + side * 0.08 : 0.105 + side * 0.207;
+          const width = side * (spin ? 0.14 : 0.205);
+          s.landing.set(v.pos.x + width * cos + length * sin, 0.013, v.pos.z - width * sin + length * cos);
+        } else if (first || s.phase < 0.84) {
           const lead = travel > 0 ? Math.min(0.39, speed * s.duration * (1 - s.phase)) / travel : 0;
           s.landing.set(s.goal.x + lead * dx, s.goal.y, s.goal.z + lead * dz);
         }
-        const w = smoothstep(0.03, 0.96, s.phase);
+        const w = smoothstep(v.height < 1.35 ? 0.15 : 0.08, 0.92, s.phase);
         s.point.lerpVectors(s.from, s.landing, w);
         s.point.y += s.lift * Math.sin(Math.PI * s.phase);
         s.yaw = s.startYaw + w * angleDiff(s.startYaw, s.angle);
@@ -161,28 +188,43 @@ export class CombatSteps {
     return true;
   }
 
+  private endangered(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number) {
+    const shoe = this.shoes[i];
+    if (shoe.phase < 1 || shoe.point.distanceToSquared(shoe.goal) < 0.01) return false;
+    const ankle = this.target(v, nodes, yaw, i);
+    const calf = ankle.parent!;
+    this.hip.setFromMatrixPosition(calf.parent!.matrixWorld);
+    const scale = this.knee.setFromMatrixColumn(ankle.matrixWorld, 1).length();
+    const reach = (calf.position.length() + ankle.position.length()) * scale;
+    return this.hip.distanceTo(this.ankle) > reach + 0.032;
+  }
+
+  private target(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number) {
+    const ankle = i ? nodes.foot_r : nodes.foot_l;
+    const ball = i ? nodes.ball_r : nodes.ball_l;
+    const shoe = this.shoes[i];
+    const toe = shoe.point;
+    this.ankle
+      .set(toe.x - v.pos.x, Math.max(0.013, toe.y), toe.z - v.pos.z)
+      .applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw);
+    const facing = angleDiff(yaw, shoe.yaw);
+    // UAL's ankle → ball axis is +Y. Roll the heel up on push-off, rather
+    // than stretching the planted leg or letting the toe slip backwards.
+    const roll = smoothstep(0.15, 0.54, -this.ankle.z) * 0.91;
+    this.rotation
+      .setFromAxisAngle(T.Object3D.DEFAULT_UP, facing)
+      .multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
+    const scale = this.knee.setFromMatrixColumn(ankle.matrixWorld, 1).length();
+    this.ankle.sub(this.knee.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.rotation));
+    return ankle;
+  }
+
   private apply(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, contacts: Contacts) {
     for (let i = 0; i < 2; i++) {
-      const ankle = i ? nodes.foot_r : nodes.foot_l;
-      const ball = i ? nodes.ball_r : nodes.ball_l;
-      const shoe = this.shoes[i],
-        side = i ? -1 : 1;
-      const toe = shoe.point;
-      this.ankle
-        .set(toe.x - v.pos.x, Math.max(0.013, toe.y), toe.z - v.pos.z)
-        .applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw);
-      const facing = angleDiff(yaw, shoe.yaw);
-      // UAL's ankle → ball axis is +Y. Roll the heel up on push-off, rather
-      // than stretching the planted leg or letting the toe slip backwards.
-      const roll = smoothstep(0.15, 0.54, -this.ankle.z) * 0.91;
-      this.rotation
-        .setFromAxisAngle(T.Object3D.DEFAULT_UP, facing)
-        .multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
-      const scale = this.knee.setFromMatrixColumn(ankle.matrixWorld, 1).length();
-      this.ankle.sub(this.knee.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.rotation));
-      const bend = clamp(facing, -1, 1) * 0.6 + side * 0.36;
+      const ankle = this.target(v, nodes, yaw, i);
+      const bend = clamp(angleDiff(yaw, this.shoes[i].yaw), -1, 1) * 0.6 + (i ? -0.36 : 0.36);
       this.knee.set(Math.sin(bend), 0, Math.cos(bend));
-      contacts.solve(ankle, this.ankle, true, this.knee, this.rotation);
+      contacts.solve(ankle, this.ankle, v.height < 1.35 || this.shoes[i].point.y < 0.03, this.knee, this.rotation);
     }
   }
 }
