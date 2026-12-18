@@ -56,13 +56,17 @@ function hero(): CharacterView {
 }
 
 // Read the same rigid joint palette used by the vertex shader.
-function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint) => void) {
+function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint, dye: number) => void) {
   const { position, swatch } = g.attributes;
   const point = new T.Vector3(),
     turn = new T.Matrix4().makeRotationY(r.yaw);
   for (let i = 0; i < position.count; ++i) {
     const j = swatch.getX(i);
-    measure(point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn), joints[j]);
+    measure(
+      point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn),
+      joints[j],
+      swatch.getY(i),
+    );
   }
 }
 
@@ -2756,15 +2760,37 @@ describe('3D character renderer', () => {
     for (let i = 0; i < 12; i++) {
       v.animTime = i * 0.134;
       r.pose(v, FIXED_DT);
-      samples(r, g, (p, j) => {
+      samples(r, g, (p, j, dye) => {
         if (j === 'offhand' || j === 'sword') return;
         box.expandByPoint(p);
+        // The torn reed brim is costume overhang, not the skull.
+        if (boss === 'hollowRonin' && (dye === 35 || dye === 36)) return;
         if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
       });
     }
     expect(box.max.y).toBeLessThan(height + 0.025);
-    expect(box.max.y).toBeGreaterThan(height * 0.92);
+    expect(box.max.y).toBeGreaterThan(height * (boss === 'hollowRonin' ? 0.79 : 0.92));
     expect(torso).toBeLessThan(radius + 0.055);
+    g.dispose();
+    r.dispose();
+  });
+  it('frames a low, wide Hollow Ronin with three head widths of torn reeds', () => {
+    const r = new Rig(library, 'shogun', 'hollowRonin'),
+      g = model('shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    r.pose(v, FIXED_DT);
+    const brim = new T.Box3(),
+      skull = new T.Box3();
+    samples(r, g, (p, j, dye) => {
+      if (j !== 'hood') return;
+      if (dye === 35 || dye === 36) brim.expandByPoint(p);
+      if (dye === 3) skull.expandByPoint(p);
+    });
+    const ratio = (brim.max.x - brim.min.x) / (skull.max.x - skull.min.x);
+    expect(ratio).toBeGreaterThan(2.5);
+    expect(ratio).toBeLessThan(3.2);
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(0.56);
+    expect(r.parts.footL.matrixWorld.elements[12] - r.parts.footR.matrixWorld.elements[12]).toBeGreaterThan(1.09);
     g.dispose();
     r.dispose();
   });
@@ -3240,6 +3266,29 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('keeps the Ronin in a wide low guard, then draws clear of the sheath on the iai dash', () => {
+    const rig = new Rig(library, 'shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    const { footL, footR, sword, handR } = rig.parts;
+    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    rig.pose(v, FIXED_DT);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
+    expect(tip().y).toBeGreaterThan(0);
+    expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
+    v.anim = 'thrust';
+    v.animProgress = 0;
+    rig.pose(v, FIXED_DT);
+    const atHip = tip();
+    v.animProgress = 0.71;
+    rig.pose(v, FIXED_DT);
+    expect(tip().distanceTo(atHip)).toBeGreaterThan(1);
+    expect(
+      new T.Vector3()
+        .setFromMatrixPosition(handR.matrixWorld)
+        .distanceTo(new T.Vector3().setFromMatrixPosition(sword.matrixWorld)),
+    ).toBeLessThan(0.061);
+    rig.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
