@@ -29,7 +29,7 @@ class ActorInk {
     brush: T.Texture,
     scene: T.Scene,
   ) {
-    this.rig = new Rig(lib, kind);
+    this.rig = new Rig(lib, kind, variant);
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
@@ -39,11 +39,11 @@ class ActorInk {
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
-    skin.material = paint(this.wash, this.rig.matrices, false, kind === 'ninja');
+    skin.material = paint(this.wash, this.rig.matrices, false, kind === 'ninja' && variant !== 'heavy');
     this.coats.push(skin.material as T.ShaderMaterial);
     this.root.add(skin, line);
     this.scarf = new Scarf(this.wash, kind === 'player', kind === 'shogun');
-    this.traces = new Traces(brush, kind === 'ninja');
+    this.traces = new Traces(brush, kind === 'ninja' && variant !== 'heavy');
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
       this.toes = new ToeInk();
@@ -57,11 +57,17 @@ class ActorInk {
   }
   update(v: CharacterView, dt: number, time: number) {
     const presence = clamp(v.presence ?? 1, 0, 1);
-    this.wash.presence.value = presence;
+    // Complete the body during the opening stroke. The last stroke of red
+    // is the scarf, which continues to unfurl as the entrance closes.
+    const entering = this.kind === 'player' && presence < 1;
+    this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
+    const silk = entering ? smoothstep(0.62, 1, presence) : 1;
+    this.scarf.mesh.material.uniforms.unfurl.value = silk;
     if (this.ribbons) this.ribbons.visible = presence > 0 && presence < 1;
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
-    this.root.visible = this.scarf.mesh.visible = presence > 0 && !(v.anim === 'dead' && v.animTime > 3);
+    this.root.visible = presence > 0 && !(v.anim === 'dead' && v.animTime > 3);
+    this.scarf.mesh.visible = this.root.visible && silk > 0 && this.variant !== 'heavy';
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
     this.root.position.copy(v.pos);
@@ -75,7 +81,7 @@ class ActorInk {
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
-    this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
+    if (this.variant !== 'heavy') this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
     if (presence < 1) {

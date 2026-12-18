@@ -227,7 +227,17 @@ else {
   const p = level.spawns.player;
   lookAt({ x: p.x - 8, y: p.y + 10, z: p.z - 14 }, { x: p.x + 5, y: p.y + 4, z: p.z + 40 });
 }
-if (params.get('play') === '1' || params.get('walk') === '1') togglePlay();
+if (params.get('play') === '1' || params.get('walk') === '1') {
+  togglePlay();
+  // &at=x,z[,yawDeg]: start the player there (on the highest standable surface)
+  const at = params.get('at')?.split(',').map(Number);
+  if (at && at.length >= 2 && at.every(Number.isFinite)) {
+    const yaw = ((at[2] ?? 0) * Math.PI) / 180;
+    const pos = { x: at[0], y: sim.physics.groundHeight(at[0], at[1]).y + 0.02, z: at[1] };
+    player.teleport(pos, sim.context(emptyInput(), FIXED_DT), yaw);
+    tpc.snap(pos, yaw);
+  }
+}
 
 const counts = (() => {
   const ninjas = level.spawns.enemies.filter((e) => e.kind === 'ninja');
@@ -243,7 +253,7 @@ const panel = pocOverlay('World Construction — the river valley', [
   'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview',
   'B: greybox view with markers + labels (T toggles labels) · V: validator findings',
   'Greybox markers: black post = start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun · yellow box = fort · orange = courtyard · green = entrance.',
-  'URL: ?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1, &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)',
+  'URL: ?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1 (&at=x,z[,yawDeg]), &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)',
 ]);
 if (params.get('clean') === '1') panel.classList.add('hidden');
 

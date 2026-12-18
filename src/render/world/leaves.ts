@@ -10,26 +10,31 @@ export function mapleLeaves(level: Level) {
   const ground = new Heightfield(level.terrain);
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];
   for (const { kind, pos, scale, seed } of level.decor) {
-    if (kind !== 'maple') continue;
-    const r = new Rng(seed), buf = new Float32Array(16 * spray);
+    const sakura=kind==='blossom' && scale>=1.65;
+    if (kind !== 'maple' && !sakura) continue;
+    // Reserve sixteen sprays for the hero tree, including a swept carpet
+    // under the branches. Matrix slots are shared with the maple renderer.
+    const r = new Rng(seed), count=sakura ? 16*spray : spray;
+    const buf = new Float32Array(16 * count);
     const m = new T.Matrix4();
     const drifts = [r.range(-1.8,1.8),r.range(-1.8,1.8)];
-    for (let j = 0; j < spray; j++) {
-      const air = j < 28;
+    for (let j = 0; j < count; j++) {
+      const air = j < (sakura ? 180 : 28);
       const a = r.range(0, 6.28), radius = scale * r.range(.42, 2.95);
       const x = pos.x + Math.sin(a) * radius + (air ? 1.4 : .76);
-      const z = pos.z + Math.cos(a) * radius * (air ? .85 : .22) + (air ? 0 : drifts[j%2]);
+      const z = pos.z + Math.cos(a) * radius * (air || sakura ? .85 : .22) + (air ? 0 : drifts[j%2]);
       const y = ground.height(x, z) + .027;
       const height = air ? Math.max(1, pos.y + scale * r.range(4.5, 7.5) - y) : 0;
       // The shader reads the size, phase, hue, start height and terrain normal
       // directly from the instance record. No transient vectors in update().
       const n = ground.normal(x, z);
-      m.set(r.range(.063,.14), r.next(), r.next(), x,
+      m.set(sakura ? r.range(.026,.068) : r.range(.063,.14), r.next(), r.next(), x,
         height, n.x, n.y, y,
-        n.z, r.range(.11,.21), r.next(), z,
-        0,0,0,1).toArray(buf, 16*j);
+        n.z, sakura ? r.range(.075,.128) : r.range(.11,.21), r.next(), z,
+        sakura ? 1 : 0,0,0,1).toArray(buf, 16*j);
     }
-    clusters.push({ pos, buf });
+    if(sakura) clusters.unshift({pos,buf});
+    else clusters.push({pos,buf});
   }
   const blade = new T.BufferGeometry();
   const points = [0,.14,0], triangles = [];
@@ -49,6 +54,8 @@ export function mapleLeaves(level: Level) {
         float seed=instanceMatrix[1].x, height=instanceMatrix[0].y;
         float phase=seed*6.283, a=phase;
         vec3 q=position*instanceMatrix[0].x;
+        bool petal=instanceMatrix[0].w>.5;
+        if(petal && length(q.xz)>0.) q.xz=normalize(q.xz)*instanceMatrix[0].x*vec2(.62,1.);
         if(height>0.){
           float t=fract(time*instanceMatrix[1].z+seed);
           float wave=phase+time*2.56;
@@ -62,6 +69,7 @@ export function mapleLeaves(level: Level) {
         q.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*q.xz;
         if(height==0.) q.y-=dot(q.xz,vec2(instanceMatrix[1].y,instanceMatrix[0].z))/max(.4,instanceMatrix[2].y);
         hue=mix(vec3(.37,.013,.004),vec3(1.,.29,.018),instanceMatrix[2].x)*(.88+.29*position.z);
+        if(petal) hue=mix(vec3(.78,.15,.18),vec3(1.,.84,.79),instanceMatrix[2].x)*(.87+.28*position.z);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p+q,1.);
       }`,
     fragmentShader: `varying vec3 hue; void main(){
@@ -69,7 +77,8 @@ export function mapleLeaves(level: Level) {
       #include <colorspace_fragment>
     }`,
   });
-  const mesh = new T.InstancedMesh(blade, material, spray * Math.min(capacity,clusters.length));
+  const slots = Math.min(capacity*spray,clusters.reduce((n,c)=>n+c.buf.length/16,0));
+  const mesh = new T.InstancedMesh(blade, material, slots);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   mesh.name = 'maple-wind'; mesh.frustumCulled = false; mesh.count = 0;
   const eye = new T.Vector3(Infinity,0,0);
@@ -78,12 +87,13 @@ export function mapleLeaves(level: Level) {
     if (eye.distanceToSquared(camera)<1) return;
     eye.copy(camera);
     let n=0;
-    for (let i=0; i<clusters.length && n<capacity; i++) {
+    for (let i=0; i<clusters.length && n<slots; i++) {
       const c=clusters[i];
-      if (eye.distanceToSquared(c.pos)>32*32) continue;
-      mesh.instanceMatrix.array.set(c.buf, n++ * spray * 16);
+      if (eye.distanceToSquared(c.pos)>32*32 || n+c.buf.length/16>slots) continue;
+      mesh.instanceMatrix.array.set(c.buf, n*16);
+      n+=c.buf.length/16;
     }
-    mesh.count=n*spray;
+    mesh.count=n;
     mesh.visible=n>0;
     if(n) mesh.instanceMatrix.needsUpdate=true;
   }};

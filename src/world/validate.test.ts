@@ -10,7 +10,9 @@ import { crate, house, lowWall } from './structures';
 import { tree } from './forest';
 import { TREE, trunkHalfWidth } from './metrics';
 import { rectXZ, TerrainComposer } from './terrain';
-import { validateLevel } from './validate';
+import { validateLevel, vineProblems } from './validate';
+import { buildRiverValley } from './riverValley';
+import { PhysicsWorld } from '../core/physics';
 
 /** A small valid level: flat ground, a stream with a deep pool, a fort with a shogun, a squad, a house. */
 function mini(): Level {
@@ -39,9 +41,10 @@ function mini(): Level {
     gate: { side: '-z' },
     wallWalks: ['+x'],
     gallery: '+z',
+    towerVines: [{ corner: ['x0', 'z0'], side: '-z' }],
     boss: { id: 900, groupId: 9, yaw: Math.PI },
   });
-  house(b, { cx: -30, cz: -40, w: 8, d: 6, veranda: '+x' });
+  house(b, { cx: -30, cz: -40, w: 8, d: 6, veranda: '+x', flush: ['+z', '-z'], group: 500 });
   lowWall(b, rectXZ(-10, -60, 10, -59.2));
   crate(b, 30, -60);
   b.squad(1, [
@@ -69,7 +72,99 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
   expect(p.some((s) => re.test(s)), `expected ${re} in:\n${p.join('\n')}`).toBe(true);
 };
 
+/** Whole towers (a tower is partitioned into a core + face pieces around its vine strand): the union box of each. */
+function towerBoxes(l: Level, group: number) {
+  const pieces = l.solids.filter((s) => s.group === group && s.tag === 'tower');
+  const cores = pieces.filter((s) => s.box.max.x - s.box.min.x > 4 && s.box.max.z - s.box.min.z > 4);
+  return cores.map((c) => {
+    const mine = pieces.filter((p) => p.box.min.x >= c.box.min.x - 0.2 && p.box.max.x <= c.box.max.x + 0.2 && p.box.min.z >= c.box.min.z - 0.2 && p.box.max.z <= c.box.max.z + 0.2);
+    return { box: box3(Math.min(...mine.map((p) => p.box.min.x)), c.box.min.y, Math.min(...mine.map((p) => p.box.min.z)), Math.max(...mine.map((p) => p.box.max.x)), c.box.max.y, Math.max(...mine.map((p) => p.box.max.z))), group };
+  });
+}
+
 describe('validateLevel', () => {
+  it('thickets: every thicket zone is dense bamboo; every dense grove has one', () => {
+    expectProblem((l) => l.zones.push({ id: 9980, kind: 'thicket', box: box3(-90, -1, 60, -80, 4, 70) }), /thicket 9980: 0 bamboo clumps/);
+    expectProblem((l) => {
+      for (let i = 0; i < 9; i++) l.decor.push({ id: 9900 + i, kind: 'bamboo', pos: { x: -90 + (i % 3) * 3, y: 0, z: 70 + Math.floor(i / 3) * 3 }, yaw: 0, scale: 1, seed: 1 });
+    }, /bamboo grove at .* no thicket zone over it/);
+  });
+
+  it('natural climbing: trunks are round, fort climb paths are stone or vine', () => {
+    expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk')!.shape, /a tree trunk is round/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'tower')!.climbable = true), /a fort's climbable faces are stone or vine/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'vine')!.climbable = false), /vine strips are climbable/);
+  });
+
+  it('vines: one flush strand of a sheer face — proud strips, short strands, climbable hosts and a second strand are rejected', () => {
+    const lv = buildRiverValley(1);
+    const vp = (l: Level) => vineProblems(l, new PhysicsWorld(l));
+    expect(vp(lv)).toEqual([]);
+    const tower = lv.solids.find((s) => s.material === 'vine' && s.group === 1)!;
+    const thinX = tower.box.max.x - tower.box.min.x < tower.box.max.z - tower.box.min.z;
+    const clone = () => structuredClone(lv);
+    // the old 2 m strip, 0.15 m proud of the face beside the strand
+    {
+      const l = clone();
+      const b = l.solids.find((s) => s.id === tower.id)!.box;
+      const strip = thinX ? box3(b.min.x - 0.15, b.min.y, b.max.z + 0.6, b.min.x, b.max.y, b.max.z + 2.6) : box3(b.max.x + 0.6, b.min.y, b.min.z - 0.15, b.max.x + 2.6, b.max.y, b.min.z);
+      const front = thinX ? (b.min.x + b.max.x) / 2 : (b.min.z + b.max.z) / 2;
+      void front;
+      l.solids.push({ id: 99001, box: strip, material: 'vine', climbable: true, tag: 'vine' });
+      const p = vp(l).filter((m) => m.startsWith('vine 99001'));
+      expect(p.some((m) => /2\.00 m wide/.test(m)), p.join(' | ')).toBe(true);
+    }
+    // a strand ending 3 m below the top of its tower
+    {
+      const l = clone();
+      l.solids.find((s) => s.id === tower.id)!.box.max.y -= 3;
+      expect(vp(l).some((m) => m.startsWith(`vine ${tower.id}: ends 3.00 m below the top`))).toBe(true);
+    }
+    // a strand on (or beside) a climbable face
+    {
+      const l = clone();
+      for (const s of l.solids) if (s.group === 1 && s.tag === 'tower') s.climbable = true;
+      expect(vp(l).some((m) => m.startsWith(`vine ${tower.id}:`) && /climbable face/.test(m))).toBe(true);
+    }
+    // a second strand on the same face
+    {
+      const l = clone();
+      const b = tower.box;
+      const shift = thinX ? { x: 0, z: 1.5 } : { x: 1.5, z: 0 };
+      l.solids.push({ id: 99002, box: box3(b.min.x + shift.x, b.min.y, b.min.z + shift.z, b.max.x + shift.x, b.max.y, b.max.z + shift.z), material: 'vine', climbable: true, tag: 'vine' });
+      expect(vp(l).some((m) => m.includes(`${tower.id} and 99002: two vines on one face`))).toBe(true);
+    }
+  }, 60000);
+
+  it('rooftops: house roofs reachable, edges clean, no trap gaps between houses; fort upper circuits reachable', () => {
+    const houseRoof = (l: Level) => l.solids.find((s) => s.tag === 'roof' && l.solids.some((h) => h.tag === 'house' && h.group === s.group))!;
+    // clutter at an open roof edge (a post reaching 0.1 m above the roof, just outside its −x edge)
+    expectProblem((l) => {
+      const r = houseRoof(l).box;
+      l.solids.push({ id: 9990, box: box3(r.min.x - 0.4, -0.6, r.min.z + 1, r.min.x - 0.1, r.max.y + 0.1, r.min.z + 1.3), material: 'wood', tag: 'pillar' });
+    }, /roof \d+: edge fouled by solid 9990/);
+    // a 0.6 m gap between two houses traps a body
+    expectProblem((l) => {
+      const h = l.solids.find((s) => s.tag === 'house')!.box;
+      l.solids.push({ id: 9991, box: box3(h.max.x + 0.6, h.min.y, h.min.z, h.max.x + 5, h.max.y, h.max.z), material: 'plaster', tag: 'house', group: 9991 });
+    }, /traps a body/);
+    // a roof 6.5 m up with no crate or neighbour: out of reach
+    expectProblem((l) => {
+      const r = houseRoof(l);
+      const h = l.solids.find((s) => s.tag === 'house' && s.group === r.group)!;
+      h.box.max.y += 3;
+      r.box.min.y += 3;
+      r.box.max.y += 3;
+    }, /roof \d+: not reachable from the ground/);
+    // eaves on the towers (0.6 m overhang over the climb): the tower tops drop out of the fort circuit
+    expectProblem((l) => {
+      for (const t of towerBoxes(l, 1)) {
+        const roof = l.solids.find((s) => s.tag === 'roof' && s.group === t.group && Math.abs(s.box.min.y - t.box.max.y) < 0.01 && s.box.min.x >= t.box.min.x && s.box.max.x <= t.box.max.x)!;
+        roof.box = box3(t.box.min.x - 0.6, t.box.max.y, t.box.min.z - 0.6, t.box.max.x + 0.6, t.box.max.y + 0.6, t.box.max.z + 0.6);
+      }
+    }, /fort 1: \d+ upper part\(s\) not reachable from the ground/);
+  });
+
   it('forts: every ground-level gate opening has a Fort.gate box that plugs it exactly', () => {
     expectProblem((l) => delete l.forts[0].gate, /gate opening but no Fort\.gate/);
     expectProblem((l) => (l.forts[0].gate!.max.y -= 1), /gap next to the gate/);

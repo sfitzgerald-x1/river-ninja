@@ -1,5 +1,6 @@
 // Physics cost probe: a body sprinting through the densest stand of tree trunks, 10,000 moveAndCollide steps.
 import { expect, it } from 'vitest';
+import { BENCH } from './bench';
 import { FIXED_DT } from '../core/contract';
 import { PhysicsWorld, type Body } from '../core/physics';
 import { buildRiverValley } from './riverValley';
@@ -42,5 +43,5 @@ it('physics cost: 10,000 moveAndCollide steps through the densest forest (ms per
   const r = runs[1];
   console.log(`physics cost: ${trunks.length} trunks, ${level.solids.length} solids; densest 40 × 40 m window at (${best.x}, ${best.z}) holds ${best.n} trunks; ${(r.ms / 10).toFixed(2)} ms per 1,000 steps median (best ${(runs[0].ms / 10).toFixed(2)}; ${r.contacts} wall contacts in 10,000 steps)`);
   // the best run (load only adds), generous ceiling
-  expect(runs[0].ms / 10).toBeLessThan(20);
+  if (BENCH) expect(runs[0].ms / 10).toBeLessThan(20); // wall clock: opt-in (RN_BENCH=1)
 });

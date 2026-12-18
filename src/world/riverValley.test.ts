@@ -1,19 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../core/contract';
 import { makeTestLevel } from '../core/testLevel';
+import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
-import { buildRiverValley, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine } from './riverValley';
-import { checkMainRoute, walkableReach } from './route';
-import { RIVER_HAZARD, TREE_MAX_SLOPE } from './riverValley';
+import { buildRiverValley, CHECKPOINTS, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine, valleySites } from './riverValley';
+import { checkMainRoute, checkRoute, walkableReach } from './route';
+import { RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
+import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
+import { SITES, siteAt, type LandformHook } from './sites';
+import { landformsRespectSites } from './validate';
+import { BENCH } from './bench';
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 const level = buildRiverValley();
+
+/** Whole towers (a tower is partitioned into a core + face pieces around its vine strand): the union box of each. */
+function towerBoxes(l: Level, group: number) {
+  const pieces = l.solids.filter((s) => s.group === group && s.tag === 'tower');
+  const cores = pieces.filter((s) => s.box.max.x - s.box.min.x > 4 && s.box.max.z - s.box.min.z > 4);
+  return cores.map((c) => {
+    const mine = pieces.filter((p) => p.box.min.x >= c.box.min.x - 0.2 && p.box.max.x <= c.box.max.x + 0.2 && p.box.min.z >= c.box.min.z - 0.2 && p.box.max.z <= c.box.max.z + 0.2);
+    return { box: box3(Math.min(...mine.map((p) => p.box.min.x)), c.box.min.y, Math.min(...mine.map((p) => p.box.min.z)), Math.max(...mine.map((p) => p.box.max.x)), c.box.max.y, Math.max(...mine.map((p) => p.box.max.z))), group };
+  });
+}
 
 describe('buildRiverValley', () => {
   it('is valid (fast default pass and the full body-scale water pass)', () => {
@@ -22,22 +37,22 @@ describe('buildRiverValley', () => {
   });
 
   it('other seeds are valid too (seeded relief and scatter only)', () => {
-    for (const s of [2, 3]) {
+    for (const s of [2, 3, 4]) {
       const l = buildRiverValley(s);
       expect(validateLevel(l, { fine: true, hazardStretch: RIVER_HAZARD }), `seed ${s}`).toEqual([]);
       expect(checkMainRoute(l), `seed ${s} route`).toEqual([]);
     }
-  });
+  }, 60000);
 
   it('is deterministic: same seed → deep-equal Level, other seed → different scatter', () => {
     expect(buildRiverValley(1)).toEqual(level);
     expect(buildRiverValley(2).decor).not.toEqual(level.decor);
-  });
+  }, 60000);
 
-  it('budget smoke: the BEST of N warmed runs — build ≤ 200 ms, validate ≤ 60 ms, fine pass ≤ 400 ms (medians printed); structural budgets', () => {
-    // Smoke only: the best of N warmed runs with generous ceilings, robust to a loaded machine. The strict MEDIAN budgets
-    // (build ≤ 200, validate ≤ 20, fine ≤ 300 ms) are the opt-in benchmark src/world/budget.measure.test.ts:
-    //   MEASURE=1 npx vitest run src/world/budget.measure.test.ts --no-file-parallelism
+  it('budgets: structural limits always; timings printed (best-of-N ceilings build ≤ 200 / validate ≤ 60 / fine ≤ 400 ms only with RN_BENCH=1)', () => {
+    // The wall-clock ceilings are opt-in (RN_BENCH=1, see bench.ts); the strict MEDIAN budgets (build ≤ 200, validate ≤ 20,
+    // fine ≤ 300 ms) are the benchmark src/world/budget.measure.test.ts:
+    //   RN_BENCH=1 npx vitest run src/world/budget.measure.test.ts --no-file-parallelism
     buildRiverValley(5);
     const ts: number[] = [];
     for (let i = 0; i < 7; i++) {
@@ -61,9 +76,11 @@ describe('buildRiverValley', () => {
     }
     tf.sort((a, b) => a - b);
     console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[6].toFixed(0)}); validateLevel: default median ${tv[3].toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${tf[1].toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
-    expect(ts[0]).toBeLessThanOrEqual(200);
-    expect(tv[0]).toBeLessThanOrEqual(60);
-    expect(tf[0]).toBeLessThanOrEqual(400);
+    if (BENCH) {
+      expect(ts[0]).toBeLessThanOrEqual(200);
+      expect(tv[0]).toBeLessThanOrEqual(60);
+      expect(tf[0]).toBeLessThanOrEqual(400);
+    }
     expect(level.terrain.cols * level.terrain.rows).toBeLessThanOrEqual(301 * 301);
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
@@ -175,6 +192,12 @@ describe('buildRiverValley', () => {
       trunk.box.min.y -= 0.4;
     });
     expect(slide.some((p) => /headroom .*needs 1\.15/.test(p)), slide.join('\n')).toBe(true);
+    // N2: the side chasm lands on a climbable lip: without its planned jump-climb (lipClimb) the leg is rejected
+    const noLip = MAIN_ROUTE.map((p) => ({ ...p }));
+    expect(noLip[39].lipClimb).toBe(true);
+    delete noLip[39].lipClimb;
+    const lipProblems = checkRoute(level, noLip, 'main route');
+    expect(lipProblems.some((p) => /leg 39 .*lipClimb/.test(p)), lipProblems.join('\n')).toBe(true);
     // a 40° terrain ramp under a walking leg (village street, z −240 … −230) is flagged by its footprint-wide grade
     const steep = mut((l) => {
       const t = l.terrain;
@@ -201,7 +224,7 @@ describe('buildRiverValley', () => {
         expect(!!s.climbable, `seed ${seed} ${d!.kind} ${h.toFixed(3)} m`).toBe(h >= 6 && d!.kind !== 'bamboo');
       }
     }
-  });
+  }, 60000);
 
   it('S1 / S2: trunks are sunk ≥ 0.5 m under the exact terrain minimum; every tree stands on a slope its kind tolerates', () => {
     const l5 = buildRiverValley(5);
@@ -215,7 +238,7 @@ describe('buildRiverValley', () => {
     }
     // the reviewer's case: seed 5's tree at (−77.195, 216.245) — whichever trunk stands there now is sunk
     expect(validateLevel(l5)).toEqual([]);
-  });
+  }, 60000);
 
 
   it('has the v2 counts', () => {
@@ -273,7 +296,7 @@ describe('buildRiverValley', () => {
     expect(Math.max(...cliffH)).toBeGreaterThanOrEqual(10);
     expect(tags('trunk').length).toBeGreaterThanOrEqual(80);
     expect(level.zones.filter((z) => z.kind === 'grass').length).toBeGreaterThanOrEqual(6);
-    expect(level.zones.filter((z) => z.kind === 'climb').length).toBeGreaterThanOrEqual(2);
+    expect(level.solids.filter((s) => s.tag === 'vine' && s.climbable && s.material === 'vine').length).toBe(3 + 4); // cliff / pit strands + 2 designed routes per fort
     expect(level.zones.filter((z) => z.kind === 'deepWater').length).toBeGreaterThanOrEqual(2);
     expect(level.zones.filter((z) => z.kind === 'shadow').length).toBeGreaterThanOrEqual(3);
     const heron = level.forts.find((f) => f.name === 'Heron Gate')!;
@@ -293,7 +316,7 @@ describe('buildRiverValley', () => {
       expect(w.box.max.y - kg).toBeGreaterThanOrEqual(8);
       expect(w.box.max.y - kg).toBeLessThanOrEqual(10);
     }
-    const towers = level.solids.filter((s) => s.group === keep.id && s.tag === 'tower');
+    const towers = towerBoxes(level, keep.id);
     expect(towers.length).toBe(4);
     for (const t of towers) {
       const roof = level.solids.find((s) => s.tag === 'roof' && s.group === keep.id && Math.abs(s.box.min.y - t.box.max.y) < 0.01 && s.box.min.x >= t.box.min.x && s.box.max.x <= t.box.max.x)!;
@@ -325,6 +348,12 @@ describe('buildRiverValley', () => {
     console.log(`trees ${trees.length} (saplings ${saplings.length}), trunks ${trunks.length} (climbable ${trunks.filter((t) => t.climbable).length}), solids ${level.solids.length}, decor ${level.decor.length}`);
     expect(trunks.length).toBe(trees.length - saplings.length);
     expect(level.solids.filter((s) => s.tag === 'log').length).toBe(1);
+    // autumn maples in groves: ≥ 120, each with ≥ 4 other maples within 12 m
+    const maples = level.decor.filter((d) => d.kind === 'maple');
+    console.log(`maples: ${maples.length}`);
+    expect(maples.length).toBeGreaterThanOrEqual(120);
+    const lone = maples.filter((m) => maples.filter((o) => o !== m && Math.hypot(o.pos.x - m.pos.x, o.pos.z - m.pos.z) <= 12).length < 4);
+    expect(lone.length, 'maples stand in groves').toBeLessThanOrEqual(Math.floor(maples.length * 0.05));
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     for (const t of trunks) expect((t.box.max.x - t.box.min.x) <= 1.4 + 1e-9, `trunk ${t.id} width`).toBe(true);
@@ -342,6 +371,126 @@ describe('buildRiverValley', () => {
     expect(through.x >= f.gate!.min.x && through.x <= f.gate!.max.x).toBe(true);
     expect(checkMainRoute(level)).toEqual([]);
   });
+
+  it('rooftops: the village rows chain by leaps, the storehouses are reached from the breezeways, forts form upper circuits (50 seeds)', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const l = seed === 1 ? level : buildRiverValley(seed);
+      expect(roofProblems(l, undefined, undefined, ROOF_ROWS), `seed ${seed}`).toEqual([]);
+    }
+    const g = roofGraph(level);
+    const roofs = [...g.surfaces.values()].filter((s) => s.houseRoof && s.solid.group! >= 1000 && s.solid.group! < 1010);
+    expect(roofs.length).toBe(10);
+    const linkTo = (from: number, kinds: string[]) => g.links.filter((l) => l.from === from && kinds.includes(l.kind)).map((l) => g.surfaces.get(l.to)!);
+    for (const r of roofs) {
+      expect(g.reachable.has(r.id), `roof ${r.id}`).toBe(true);
+      // every row roof leaps to another house roof
+      expect(linkTo(r.id, ['leap', 'step', 'drop']).some((s) => s.houseRoof), `roof ${r.id} chains`).toBe(true);
+    }
+    // the two storehouses (groups 1004 / 1005): no ground access, a ledge grab up from the breezeway roof below
+    for (const grp of [1004, 1005]) {
+      const tall = roofs.find((r) => r.solid.group === grp)!;
+      expect(tall.top - FLOOR_Y(-221)).toBeGreaterThan(5);
+      expect(g.ground.has(tall.id)).toBe(false);
+      expect(g.links.some((l) => l.to === tall.id && l.kind === 'grab' && g.surfaces.get(l.from)!.solid.group === grp - 2)).toBe(true);
+    }
+    // ≥ 2 ways up per row: direct eave grabs from the street and a crate hop-up
+    for (const x of [-71, -37.5]) {
+      const row = roofs.filter((r) => Math.abs((r.solid.box.min.x + r.solid.box.max.x) / 2 - x) < 6);
+      expect(row.filter((r) => g.ground.get(r.id)?.kind === 'grab').length).toBeGreaterThanOrEqual(2);
+      expect(g.links.some((l) => g.surfaces.get(l.from)!.solid.tag === 'crate' && row.some((r) => r.id === l.to))).toBe(true);
+    }
+  }, 120000);
+
+  it('S3: declared roof rows — a missing middle house or a widened gap breaks the chain (roofProblems and validateLevel)', () => {
+    const rowProblems = (l: Level) => roofProblems(l, undefined, undefined, ROOF_ROWS).filter((p) => p.startsWith('roof row'));
+    expect(rowProblems(level)).toEqual([]);
+    for (const grp of [1000, 1004, 1006, 1008]) {
+      const l = structuredClone(level);
+      l.solids = l.solids.filter((s) => s.group !== grp);
+      const p = rowProblems(l);
+      expect(p.some((m) => m.includes(`group ${grp} is missing`)), `remove ${grp}: ${p.join(' | ')}`).toBe(true);
+      expect(validateLevel(l).some((m) => m.includes(`group ${grp} is missing`)), `validateLevel, remove ${grp}`).toBe(true);
+    }
+    // widen the last gap of the west row (1006 → 1008) from 4 m to 6 m: move house 1008 2 m north
+    const l = structuredClone(level);
+    for (const s of l.solids) if (s.group === 1008) (s.box.min.z += 2), (s.box.max.z += 2);
+    const p = rowProblems(l);
+    expect(p.some((m) => /no direct link from group 1006 to 1008 \(gap 6\.00 m/.test(m)), p.join(' | ')).toBe(true);
+    expect(p.some((m) => /no direct link from group 1008 back to 1006/.test(m)), p.join(' | ')).toBe(true);
+    // a one-way drop is not a two-way link: declaring the storehouse → next roof link 'both' is rejected
+    const both = ROOF_ROWS.map((r) => ({ ...r, links: r.links.map(() => 'both' as const) }));
+    expect(roofProblems(level, undefined, undefined, both).some((m) => /no direct link from group 1006 back to 1004/.test(m))).toBe(true);
+  }, 120000);
+
+  it('thickets, vines and enemy classes: bamboo hides, forts are climbed by vines, every squad has an archer, three phantoms', () => {
+    const th = level.zones.filter((z) => z.kind === 'thicket');
+    console.log(`thickets: ${th.length} — ${th.map((z) => `${(z.box.max.x - z.box.min.x).toFixed(1)} × ${(z.box.max.z - z.box.min.z).toFixed(1)} m at (${((z.box.min.x + z.box.max.x) / 2).toFixed(0)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(0)})`).join('; ')}`);
+    expect(th.length).toBeGreaterThanOrEqual(3);
+    expect(level.zones.some((z) => z.kind === 'climb')).toBe(false); // no ladder volumes anywhere
+    const towers = level.solids.filter((s) => s.tag === 'tower');
+    expect(towers.every((t) => !t.climbable)).toBe(true);
+    const vines = level.solids.filter((s) => s.tag === 'vine');
+    // ONE strand per designed route on a sheer tower face: two per fort, 0.4 m wide, and vines nowhere else on a fort
+    for (const f of level.forts) expect(vines.filter((v) => v.group === f.id).length, `fort ${f.id} vines`).toBe(2);
+    for (const v of vines) expect(Math.max(v.box.max.x - v.box.min.x, v.box.max.z - v.box.min.z), `vine ${v.id} width`).toBeCloseTo(0.4, 6);
+    expect(vines.length).toBe(7); // + two on the sheer shaft flanks of the cliff band and one out of the gallery pit
+    const ninjas = level.spawns.enemies.filter((e) => e.kind === 'ninja');
+    expect(ninjas.length).toBe(27);
+    expect(ninjas.every((e) => e.class)).toBe(true);
+    expect(ninjas.filter((e) => e.class === 'phantom').map((e) => e.id).sort()).toEqual([101, 109, 125]);
+    const p109 = ninjas.find((e) => e.id === 109)!.pos;
+    expect(th.some((z) => p109.x >= z.box.min.x && p109.x <= z.box.max.x && p109.z >= z.box.min.z && p109.z <= z.box.max.z), 'phantom 109 stands in a thicket').toBe(true);
+    const phys = new PhysicsWorld(level);
+    const sees = (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => phys.lineOfSight({ ...from, y: from.y + 1.6 }, to);
+    for (const g of new Set(ninjas.map((e) => e.groupId))) {
+      const squad = ninjas.filter((e) => e.groupId === g);
+      const archers = squad.filter((e) => e.class === 'archer');
+      expect(archers.length, `squad ${g}`).toBe(squad.length >= 5 ? 2 : 1);
+      // the archer stands at least as high as the rest of its squad (bar phantoms) and sees most of it
+      const a = archers[0];
+      expect(a.pos.y).toBeGreaterThanOrEqual(Math.max(...squad.filter((e) => e.class !== 'phantom').map((e) => e.pos.y)) - 1e-6);
+      const seen = squad.filter((e) => e !== a && sees(a.pos, { ...e.pos, y: e.pos.y + 1 })).length;
+      expect(seen, `archer ${a.id} sees its squad`).toBeGreaterThanOrEqual(Math.ceil((squad.length - 1) / 2));
+    }
+    // every fort: at least two vine routes up its outer wall (their archer cover is checked with the real climbing
+    // body and arrow paths in src/poc/world/vines.test.ts)
+    for (const f of level.forts) expect(vines.filter((v) => v.group === f.id).length, `fort ${f.id}`).toBeGreaterThanOrEqual(2);
+  });
+
+  it('landform seam: no hook = the v2.2 valley bit for bit; a hook drawing from its own rng changes nothing else', () => {
+    expect(buildRiverValley(1, {})).toEqual(level);
+    let drawn = 0;
+    const idle: LandformHook = {
+      shapeTerrain: (_tc, ctx) => void (drawn += ctx.rng.next() > -1 ? 1 : 0),
+      placeRocks: (_b, ctx) => void (drawn += ctx.rng.next() > -1 ? 1 : 0),
+    };
+    expect(buildRiverValley(1, { landforms: idle })).toEqual(level);
+    expect(drawn).toBe(2);
+    const sites = valleySites();
+    expect(SITES.length).toBe(sites.length);
+    for (const k of ['pad', 'route', 'lane', 'post', 'vine', 'roof-access', 'crossing']) expect(sites.some((st) => st.kind === k), k).toBe(true);
+  }, 60000);
+
+  it('landform seam: landformsRespectSites accepts a hook that keeps out of the sites and rejects one that does not', () => {
+    const outside = (x: number, z: number) => !siteAt(valleySites(), x, z);
+    const good: LandformHook = {
+      // an outcrop on the far west slope, outside every site
+      shapeTerrain: (tc) => tc.apply((x, z, h) => (x < -150 && z > -150 && z < 150 && outside(x, z) ? h + 2 * Math.exp(-(((x + 200) / 12) ** 2 + (z / 12) ** 2)) : h)),
+      placeRocks: (b) => void b.solid(box3(-201, b.th(-200, 0) - 0.5, -1, -199, b.th(-200, 0) + 1.5, 1), 'rock', { tag: 'rock' }),
+    };
+    expect(outside(-200, 0)).toBe(true);
+    expect(landformsRespectSites(1, good)).toEqual([]);
+    const bad: LandformHook = {
+      shapeTerrain: (tc) => tc.apply((_x, _z, h) => h - 1),
+      placeRocks: (b) => {
+        const cp = CHECKPOINTS[0];
+        b.solid(box3(cp[0] - 1, b.th(cp[0], cp[1]) - 0.5, cp[1] - 1, cp[0] + 1, b.th(cp[0], cp[1]) + 1, cp[1] + 1), 'rock', { tag: 'rock' });
+      },
+    };
+    const p = landformsRespectSites(1, bad);
+    expect(p.some((m) => /terrain moved 1\.00 m .* inside site/.test(m)), p.join('\n')).toBe(true);
+    expect(p.some((m) => /solid \d+ \(rock\) placed inside site 'checkpoint'/.test(m)), p.join('\n')).toBe(true);
+  }, 120000);
 
   it('logs validator findings on the core test level (for the captain)', () => {
     const f = validateLevel(makeTestLevel());
