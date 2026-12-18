@@ -81,17 +81,31 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
   text.length = 0; pauseSheet(c, 1280, 720, false);
   expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
-  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Click');
-  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Click');
+  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
+  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
   expect(text.filter(s => s === 'E')).toHaveLength(1);
   for (const [key, name] of [['X', 'Berserk'], ['R', 'Fire'], ['F', 'Phase']]) {
     expect(text.filter(s => s === key)).toHaveLength(1);
     expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
   }
-  expect(text.filter(s => s.includes('sprint') || s.startsWith('Sprint')).every(s => text[text.indexOf(s) - 1] !== 'X')).toBe(true);
+  expect(text[text.indexOf('Hold to sprint across water') - 1]).toBe('Shift');
+  expect(text[text.indexOf('Hold beside a wall to wall-run') - 1]).toBe('Shift');
   expect(text.join(' ')).not.toMatch(/Click \/ F|F \/ Click|Shadow Step|Ink Fire/);
   text.length = 0; view.prompt = 'Ring shrine bell'; tick(); drawCues(c, 1280, 720, q, view);
   expect(text.slice(0, 2)).toEqual(['Click', 'Strike the bell']);
+});
+
+it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 'wallRun', 'waterRun'] as const)('maps %s consistently before and after pointer lock', cue => {
+  const { view, tick, q } = setup(); view.affordances = [cue];
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  for (const locked of [false, true]) {
+    view.mouseLocked = locked; tick(20); text.length = 0; drawCues(c, 1280, 720, q, view);
+    if (cue === 'wallRun' || cue === 'waterRun') expect(text.slice(0, 2)).toEqual(['Shift', expect.stringContaining('Hold')]);
+    else expect(text[0]).toBe('Left click');
+  }
 });
 
 it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Fire'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
@@ -156,7 +170,7 @@ it.each([0, 3])('keeps the attack prompt after lesson timeout with %i saved assa
   view.prompt = 'Assassinate';
   for (const frames of [1, 35, 325]) {
     tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
-    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['Click', 'Assassinate']);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
   }
   expect(q.current).toBeUndefined();
   view.prompt = null; expect(tick(60)).toBe('move');

@@ -12,18 +12,18 @@ const labels: Record<ControlCue, Label> = {
   move: ['W A S D', 'Move'], jump: ['Space', 'Jump'], doubleJump: ['Space', 'Jump again'],
   sprint: ['Shift', 'Dodge · hold to sprint'], dodge: ['Shift', 'Tap to dodge'], sneak: ['C', 'Toggle sneak'],
   slide: ['C', 'Slide while running'], climb: ['Space', 'Jump onto the wall to climb'],
-  wallRun: ['Shift', 'Sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
-  ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['Shift', 'Sprint across water'],
-  swim: ['W A S D', 'Swim'], attack: ['Click', 'Strike'], charge: ['Click', 'Hold to charge'],
+  wallRun: ['Shift', 'Hold to sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
+  ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['Shift', 'Hold to sprint across water'],
+  swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
-  assassinate: ['Click', 'Assassinate'], plunge: ['Click', 'Plunge attack'], dropAttack: ['Click', 'Dive strike'],
-  cutArrow: ['Click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
+  assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
+  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
   ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {
   if (id === 'climb' && v.player && !v.player.grounded) return ['W', 'Hold toward the wall'];
   if (id === 'wallJump' && v.player?.anim === 'climb') return ['S + Space', 'Jump away'];
-  if (id === 'charge' && v.charge) return ['Click', 'Release to spin'];
+  if (id === 'charge' && v.charge) return [labels.charge[0], 'Release to spin'];
   return labels[id];
 }
 const serif = '"Iowan Old Style", Georgia, serif';
@@ -83,7 +83,7 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
   if (v.prompt) {
-    const verb = v.prompt.replace(/^\[?(?:Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+    const verb = v.prompt.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
     const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
   } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
@@ -96,15 +96,15 @@ const movement: Label[] = [
   ['Shift', 'Dodge or dash now · hold to sprint'], ['Shift', 'Hold to sprint across water'],
   ['Ctrl / C', 'Hold Ctrl or tap C to sneak'], ['Ctrl / C', 'Slide while running · drop from wall'],
   ['Space', 'Jump toward a tree or wall to climb'], ['W A S D', 'Climb or swim · Space to leap'],
-  ['Shift', 'Sprint beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
+  ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
   [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Fire · blast foes back · 3 charges'],
   [powers.phase[0], 'Phase · move to hop (½) · still to hide (1)'],
 ];
 const combat: Label[] = [
-  ['Click', 'Strike · time it to cut an arrow'], ['Click', 'Strike on gold glint for a strong chain'],
-  ['Click', 'Hold, then release to spin'], ['Click', 'Dive from a high fall or wall kick'],
+  [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
+  [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],

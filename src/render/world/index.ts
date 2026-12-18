@@ -3,7 +3,9 @@ import type { Level, WorldRenderer } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { Pond, stillWater } from './pond';
 import { Forms } from './forms';
+import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -30,6 +32,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
+  private ponds: Pond[] = [];
+  private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
 
@@ -57,11 +61,15 @@ export class InkWorldRenderer implements WorldRenderer {
     const field = inkField(b.seed);
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
+    this.renderer=renderer;
+    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field));
+    for(const pond of this.ponds) this.root.add(pond.mesh);
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level, field));
     for (const tile of terrainTiles(ground(level.terrain, wash, level.solids), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
+      for(const pond of this.ponds) pond.shore(tile,true);
     }
     // Bucket references first, then expand just one cell's vertices at a time.
     const batches = new Map<string, Array<(forms: Forms) => void>>();
@@ -74,6 +82,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
+    const portalSolids = walls.filter(isPortalPost);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
       if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
@@ -86,7 +95,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(d.pos,f=>f.cherry(d,radius,terrain),true);
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
-        batch(d.pos, f => f.decor(d,terrain), d.kind==='rock');
+        batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
       }
     }
     if (hanging.length) {
@@ -127,7 +136,10 @@ export class InkWorldRenderer implements WorldRenderer {
         // Ankle-height scree adds no useful distant silhouette or shadow.
         mesh.geometry.computeBoundingSphere();
         this.rubble.push(mesh);
-      } else mesh.castShadow = true;
+      } else {
+        mesh.castShadow = true;
+        for(const pond of this.ponds) pond.shore(mesh);
+      }
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
@@ -135,7 +147,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    for (const m of [...level.rivers.flatMap(r => riverMeshes(r, field, b)), mist(level, field)]) {
+    for (const m of [...level.rivers.flatMap(r => stillWater(r) ? [] : riverMeshes(r, field, b)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
@@ -146,6 +158,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
+      for(const pond of this.ponds) pond.forest(grove);
     }).catch(err => console.warn('Using fallback forest:', err));
   }
 
@@ -179,10 +192,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.sun.position.copy(target).add(this.sunOffset);
     }
     for (const m of this.animated) m.uniforms.time.value = time;
+    for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
   }
 
   dispose() {
     this.root.removeFromParent();
+    for(const pond of this.ponds) pond.dispose();
+    this.ponds=[]; this.renderer=undefined;
     if (this.forest) {
       for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
       this.forest.dispose(); this.forest = undefined;
@@ -194,7 +210,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const shader = mesh.material as T.ShaderMaterial;
       if (shader.uniforms) for (const [name, u] of Object.entries(shader.uniforms)) {
         // Ink materials reference-count the shared pressure texture separately.
-        if (name !== 'inkMap' && u.value instanceof T.Texture) resources.add(u.value);
+        if (name !== 'inkMap' && u.value instanceof T.Texture && !u.value.isRenderTargetTexture) resources.add(u.value);
       }
     }
     for (const item of resources) item.dispose();

@@ -91,7 +91,7 @@ it('projects a visible target only and adds the assassination binding once', () 
   hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(project).toHaveBeenCalledWith(view.lockOn);
   expect(translate).toHaveBeenCalledWith(334, 71);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Click', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
   translate.mockClear(); project.mockReturnValue({ visible: false, x: 334, y: 71 });
   view.prompt = 'Click — Assassinate'; hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(334, 71);
@@ -100,5 +100,5 @@ it('projects a visible target only and adds the assassination binding once', () 
   translate.mockClear(); view.hidden = false;
   hud.update(1, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(320, 240);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Click', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
 });

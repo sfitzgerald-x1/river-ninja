@@ -92,7 +92,7 @@ export function mountains(level: Level) {
 }
 
 export function mist(level: Level, field: T.Texture) {
-  const clouds: { pos: { x: number; y: number; z: number }; scale: number }[] = level.decor.filter(d => d.kind === 'mist');
+  const clouds: { pos: { x: number; y: number; z: number }; scale: number; tag?:string }[] = level.decor.filter(d => d.kind === 'mist');
   // Low billows of spray at the transition from a steep drop to a pool.
   for (const { points, surfaceY, widths } of level.rivers) {
     const steep = (i: number) => i + 1 < points.length && surfaceY[i] - surfaceY[i + 1] >
@@ -107,23 +107,29 @@ export function mist(level: Level, field: T.Texture) {
   const material = new T.ShaderMaterial({
     uniforms: { field: { value: field }, time: { value: 0 } },
     transparent: true, depthWrite: false, side: T.FrontSide,
-    vertexShader: `varying vec3 p,unit;
+    vertexShader: `varying vec3 p,unit,cold;
       void main(){
+        cold=instanceColor;
         unit=position; vec4 v=instanceMatrix*vec4(position,1.); p=v.xyz;
         gl_Position=projectionMatrix*modelViewMatrix*v;
       }`,
-    fragmentShader: `varying vec3 p,unit; uniform sampler2D field; uniform float time;
+    fragmentShader: `varying vec3 p,unit,cold; uniform sampler2D field; uniform float time;
       void main(){
         float w=texture2D(field,p.xz*.041+vec2(time*.009,0.)).r;
         vec3 view=normalize(cameraPosition-p);
         float soft=max(0.,dot(unit,normalize(view*vec3(.5,2.86,1.))));
         float a=soft*soft*w*.34*smoothstep(6.,24.,length(cameraPosition-p));
-        gl_FragColor=vec4(.97,.94,.91,a);
+        gl_FragColor=vec4(mix(vec3(.97,.94,.91),vec3(.25,.59,.92),cold.r),a*(1.+1.51*cold.r));
         #include <colorspace_fragment>
       }`,
   });
   const mesh = new T.InstancedMesh(new T.SphereGeometry(1, 16, 10), material, clouds.length);
   const m = new T.Matrix4();
-  clouds.forEach(({ scale: s, pos }, i) => mesh.setMatrixAt(i, m.makeScale(16 * s, 2.8 * s, 8 * s).setPosition(pos.x, pos.y + s, pos.z)));
+  mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(clouds.length*3),3);
+  clouds.forEach(({ scale: s, pos, tag }, i) => {
+    const cold=tag==='ronin';
+    mesh.instanceColor!.setX(i,cold?1:0);
+    mesh.setMatrixAt(i,m.makeScale(16*s,(cold?1.6:2.8)*s,8*s).setPosition(pos.x,pos.y+(cold?.48:1)*s,pos.z));
+  });
   return mesh;
 }
