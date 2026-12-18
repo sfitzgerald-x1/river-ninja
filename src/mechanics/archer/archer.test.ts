@@ -1659,6 +1659,31 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
     expect(misses).toBe(0);
   });
 
+  it('close lane 3: no distance threshold on the centroid — the reviewer\'s sweep across 0.15 m: the heading moves < 1° for a 0.1 mm step; and the heading is continuous', () => {
+    const w = arena([archerSpawn(1026, at(0, 0, 0), 0)], at(0, 0, -60), { player: 'stub' });
+    const a = w.archers[0];
+    const L0 = at(0, 0, 1.2);
+    const pts = [...[0.151, 0.152, 0.153, 0.154].map((d) => at(L0.x, 0, L0.z + d)), at(L0.x + 0.153 * Math.sin((50 * PI) / 180), 0, L0.z + 0.153 * Math.cos((50 * PI) / 180))];
+    a.setWatch(pts);
+    const t = a.lookout.postDwell + 0.1;
+    // the reviewer's 0.1 mm move (z 1.1934622 → 1.1935622) and a fine sweep round it
+    let jump = 0;
+    let prev: number | null = null;
+    for (let z = 1.1924622; z <= 1.1945622 + 1e-12; z += 0.00001) {
+      a.pos = at(0, 0, z);
+      const y = a.scanYaw(t)!;
+      if (prev !== null) jump = Math.max(jump, angle(y, prev));
+      prev = y;
+    }
+    a.pos = at(0, 0, 1.1934622);
+    const y0 = a.scanYaw(t)!;
+    a.pos = at(0, 0, 1.1935622);
+    const y1 = a.scanYaw(t)!;
+    console.log(`close lane 3: z 1.1934622 → 1.1935622 heading ${((y0 * 180) / PI).toFixed(3)}° → ${((y1 * 180) / PI).toFixed(3)}°; largest step over the sweep ${((jump * 180) / PI).toFixed(4)}° per 0.01 mm`);
+    expect(angle(y0, y1)).toBeLessThan(PI / 180);
+    expect(jump).toBeLessThan(PI / 180);
+  });
+
   it('close lane 2: setWatch drops the previous list\'s facing — a new list is aimed from scratch', () => {
     const w = arena([archerSpawn(1025, at(0, 0, 0), 0)], at(0, 0, -60), { player: 'stub' });
     const a = w.archers[0];

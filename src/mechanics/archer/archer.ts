@@ -66,7 +66,8 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
-  watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it keeps its last valid facing)
+  watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it is left out of its group)
+  watchCentroidBlend: 0.05, // m: a group's centroid closer than this to the lookout blends its heading toward the cone interval's midpoint
   watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
   turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
   returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
@@ -390,15 +391,18 @@ export class ArcherActor implements EnemyActor {
       if (g && x.b - g[0].b <= 2 * half + 1e-9) g.push(x);
       else groups.push([x]);
     }
-    // one group: the centroid of ALL the cluster's points (as authored — an undisplaced lookout aims exactly as before)
-    const all = groups.length === 1 ? (this.watchPts[i] ?? pts) : null;
+    // each group aims at the centroid of its VALID points (the 0.15 m cutoff applies to individual points only — at its
+    // post with no point that close this is exactly the parent's heading), clamped into the cone interval. Only where
+    // the centroid (nearly) coincides with the lookout has it no usable bearing: below watchCentroidBlend m the heading
+    // blends toward the interval's midpoint by that distance, so it never jumps as the centroid passes through.
     return groups.map((g) => {
-      const src = all ?? g.map((x) => x.q);
-      const c = { x: src.reduce((a, q) => a + q.x, 0) / src.length, y: 0, z: src.reduce((a, q) => a + q.z, 0) / src.length };
+      const c = { x: g.reduce((a, x) => a + x.q.x, 0) / g.length, y: 0, z: g.reduce((a, x) => a + x.q.z, 0) / g.length };
       const lo = g[0].b;
       const hi = g[g.length - 1].b;
       const mid = (lo + hi) / 2;
-      const pref = distXZ(this.pos, c) >= ARCHER_AI.watchCoincident ? mid + wrapAngle(yawToward(this.pos, c) - mid) : mid;
+      const dc = distXZ(this.pos, c);
+      const k = Math.min(1, dc / ARCHER_AI.watchCentroidBlend);
+      const pref = k > 0 ? mid + k * wrapAngle(yawToward(this.pos, c) - mid) : mid;
       return wrapAngle(clamp(pref, hi - half, lo + half));
     });
   }
