@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
@@ -7,6 +8,7 @@ import { contact } from './contact';
 import { WalkingPaths } from './paths';
 import { naturalRock, outcrops } from './forms';
 import { escarpments } from './escarpment';
+import { courtWash, undergrowth } from './valley';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -19,6 +21,7 @@ import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
+import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
 import { campfires, sakuraCamp } from './campfire';
 import { ambushRustle } from './rustle';
@@ -77,7 +80,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     this.renderer=renderer;
-    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field));
+    const terrain = new Heightfield(level.terrain);
+    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
     const wash = washMaterial(field, b, true);
@@ -92,8 +96,14 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
     }
+    const toll=tollCrossing(level);
+    if(toll) {
+      wash.defines.TOLL=1;
+      wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
+    }
     const scarps = escarpments(level, paths);
     const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
@@ -106,13 +116,18 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
+    if(toll) batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+      batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
+    }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
+      batch(patch,f=>f.litter(patch.leaves,true),true);
     for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
@@ -147,7 +162,8 @@ export class InkWorldRenderer implements WorldRenderer {
         continue;
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
-        batch(d.pos, f => f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids), d.kind==='rock');
+        const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
+        batch(d.pos, f => f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids,byToll), d.kind==='rock');
       }
     }
     if (hanging.length) {
@@ -173,7 +189,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);
     }
-    this.hearth = campfires(level.decor,field,camp);
+    this.hearth = campfires(level.decor,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
       this.leaves = mapleLeaves(level, paths, camp);
@@ -223,8 +239,9 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings));
-    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field)]) {
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
+      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth));
+    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }

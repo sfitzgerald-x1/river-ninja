@@ -1,6 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import * as T from 'three';
 import { Encounters } from './encounters';
+import { BurstMask } from './cover';
 import { type Batch, Stamp } from './ink';
 
 // Read the instance stream without allocating WebGL resources or painting a DOM canvas.
@@ -76,7 +77,9 @@ it.each([-1, 1])('leans both Phase swipes along direction %i and trails behind t
 
 it('keeps all study transforms finite even along the view axis', () => {
   fx.levitate(center, 2.1, 0.86); fx.rush(center, camera.position, 0.95, false);
-  fx.burst(center, 1.4, 0.56); fx.step(center, center, 0.12, true);
+  const open = new BurstMask(); open.open(center);
+  fx.burst(center, 1.4, 0.56, open); fx.step(center, center, 0.12, true);
+  fx.playerBolt(center, up); fx.playerBolt(center, camera.position.clone().sub(center));
   fx.fireball(center, up); fx.spectral(center, 1, false);
   fx.dragonCast(center, 0.7, 2.1, 0.6); fx.dragonBolt(center, up); fx.dragonBolt(center, camera.position.clone().sub(center));
   for (const list of [stamps.list, ribbons.list]) {

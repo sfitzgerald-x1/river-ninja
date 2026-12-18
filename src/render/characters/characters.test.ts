@@ -2362,7 +2362,7 @@ describe('3D character renderer', () => {
         thrower = new Rig(library, 'player');
       v.anim = 'sprint';
       v.vel.z = 12.5;
-      for (let i = -10; i <= 30; i++) {
+      for (let i = -10; i <= 42; i++) {
         v.animTime = (i + 10) * FIXED_DT;
         run.pose(v, FIXED_DT);
         const throwing = i >= 0 && i < 27;
@@ -2373,14 +2373,21 @@ describe('3D character renderer', () => {
         for (const joint of ['hips', 'footL', 'footR'] as const)
           expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
         expect(thrower.yaw).toBe(run.yaw);
-        if (i === 6) {
+        if (anim === 'throw' && i === 6) {
           const dir = new T.Vector3()
             .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
             .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
             .normalize();
           expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
         }
-        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+        // Fire gathers first, then meets the bolt (not a shoulder ray).
+        // With no event bus the first non-cast view supplies the release.
+        if (anim === 'cast' && i >= 22 && i <= 27) {
+          const palm = new T.Vector3(0, 0.085, 0).applyMatrix4(thrower.parts.handR.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0.24, v.height * 0.6, 0.32))).toBeLessThan(0.002);
+        }
+        if (i < 0 || i >= (anim === 'throw' ? 27 : 40))
+          expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
       thrower.dispose();
       run.dispose();
@@ -3176,6 +3183,57 @@ describe('3D character renderer', () => {
     renderer.dispose();
   });
 
+  it('prewarms the thrown iron and the five live Phase passes without leaking a visible prop or ghost', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    expect(renderer.warmVariants()).toHaveLength(0);
+    renderer.sync([v], FIXED_DT, 0);
+    const iron = scene.getObjectByName('cleaver-warm') as T.Mesh;
+    expect(iron.visible).toBe(false);
+    expect(iron.parent).toBe(scene.getObjectByName('player'));
+    expect(scene.children).toHaveLength(2);
+    const variants = renderer.warmVariants();
+    expect(variants).toHaveLength(1);
+    const layers: T.ShaderMaterial[] = [];
+    scene.traverse((o) => {
+      if (o instanceof T.Mesh && o.visible && o.material.uniforms?.ghost) layers.push(o.material);
+    });
+    expect(layers).toHaveLength(5);
+    const state = () => layers.map((m) => [m.transparent, m.depthWrite, m.uniforms.ghost.value]);
+    const initial = state();
+    variants[0].apply();
+    const warm = state();
+    expect(warm.every(([transparent, depth, ghost]) => transparent && !depth && ghost === 1)).toBe(true);
+    variants[0].restore();
+    expect(state()).toEqual(initial);
+    renderer.sync([{ ...v, phased: true, presence: 0.25 }], FIXED_DT, FIXED_DT);
+    expect(state()).toEqual(warm);
+    renderer.syncProjectiles(
+      [
+        {
+          kind: 'cleaver',
+          id: 7,
+          owner: 'enemy',
+          pos: new T.Vector3(),
+          vel: new T.Vector3(1, 0, 0),
+          spin: 0,
+          stuck: false,
+        },
+      ],
+      FIXED_DT,
+      0.1,
+    );
+    const thrown = scene.children.at(-1)!.children[0] as T.Mesh;
+    expect(thrown.material).toBe(iron.material);
+    expect(thrown.geometry).toBe(iron.geometry);
+    expect(iron.visible).toBe(false);
+    renderer.dispose();
+    expect(scene.children).toHaveLength(0);
+  });
+
   it.each(['first frame', 'from full presence'])(
     'holds Phase without a portal (%s), then fades back in 200 ms',
     async (entry) => {
@@ -3558,13 +3616,94 @@ describe('3D character renderer', () => {
       }
       if (i === 103 && drop === i) expect(silk.arc).toBeGreaterThan(0.95);
       if ((i === 117 && drop > i) || (!broken && i === drop)) expect(silk.sweep).toBe(1);
-      if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+      if (v.telegraph === 'fire')
+        expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368)), `dragon at tick ${i}`).toBeLessThan(0.003);
       palm.copy(nextPalm);
       cuff.copy(nextCuff);
     }
     expect(silk.lift).toBeCloseTo(0, 5);
     expect(silk.wind).toBeGreaterThan(0);
     rig.dispose();
+  });
+  it.each([30, 60, 144])(
+    'keeps the Empress offering palm fixed, then folds through a refused landing at %i Hz',
+    (hz) => {
+      const r = new Rig(library, 'shogun', 'dragonEmpress');
+      const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8, grounded: false };
+      const mark = new T.Vector3(-0.407, 1.549, 0.368),
+        last = new T.Vector3();
+      let peak = 0,
+        low = Infinity,
+        high = -Infinity,
+        bowed = Infinity;
+      // The court refused the first touchdown at the water's edge. The next
+      // view freezes, rises at dash speed with progress zero, then moves across.
+      for (let f = 0; f <= hz * 4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const held = tick < 90,
+          drop = tick < 110,
+          retry = tick < 137;
+        v.anim = held ? 'levitate' : drop ? 'fall' : retry ? 'levitate' : 'stagger';
+        v.animTime = (tick - (held ? 0 : drop ? 90 : retry ? 110 : 137)) / 60;
+        v.telegraph = held ? 'fire' : undefined;
+        v.animProgress = held ? tick / 90 : retry ? 0 : Math.min(1, v.animTime / 1.5);
+        v.grounded = !retry;
+        v.vel.y = held || v.grounded ? 0 : drop ? -14 : tick === 110 ? 0 : tick < 116 ? 30 : tick < 120 ? 0 : -8;
+        r.pose(v, 1 / hz);
+        const y = r.parts.hood.matrixWorld.elements[13];
+        if (held) {
+          const palm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld);
+          expect(palm.distanceTo(mark)).toBeLessThan(0.01);
+          low = Math.min(low, y);
+          high = Math.max(high, y);
+        }
+        if (v.grounded) bowed = Math.min(bowed, y);
+        const free = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.offhand.matrixWorld);
+        if (f) peak = Math.max(peak, free.distanceTo(last));
+        last.copy(free);
+      }
+      expect(peak).toBeLessThan(0.065 * Math.max(1, 60 / hz));
+      expect(high - low).toBeGreaterThan(0.08);
+      expect(bowed).toBeLessThan(1.12);
+      expect(r.parts.hood.matrixWorld.elements[13]).toBeGreaterThan(1.4);
+      r.dispose();
+    },
+  );
+  it.each([30, 60, 144])('carries the Empress silks beyond a grounded dash and pillar hop at %i Hz', (hz) => {
+    const r = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    for (const anim of ['dodge', 'jump'] as const) {
+      const duration = anim === 'jump' ? 33 : 18;
+      let reach = 0,
+        dip = Infinity,
+        stream = 0,
+        tail = 0;
+      for (let f = 0; f < hz * 1.4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const moving = tick < duration;
+        v.anim = moving ? anim : 'idle';
+        v.animTime = (moving ? tick : tick - duration) / 60;
+        v.animProgress = moving ? tick / duration : 0;
+        v.vel.x = moving && anim === 'jump' ? 7 : 0;
+        v.vel.z = moving && anim === 'dodge' ? 30 : 0;
+        r.pose(v, 1 / hz);
+        if (moving) {
+          reach = Math.max(reach, r.parts.hood.matrixWorld.elements[14]);
+          stream = Math.max(stream, Math.abs(r.parts.sash.matrixWorld.elements[8]));
+        } else {
+          if (tick < duration + 5) tail = Math.max(tail, r.silks!.wind);
+          dip = Math.min(dip, r.parts.hips.matrixWorld.elements[13]);
+          expect(r.parts.bootL.matrixWorld.elements[13]).toBeCloseTo(0.012, 3);
+        }
+      }
+      if (anim === 'dodge') expect(reach).toBeGreaterThan(0.2);
+      else expect(stream).toBeGreaterThan(0.38);
+      expect(dip).toBeLessThan(anim === 'jump' ? 0.8 : 0.85);
+      expect(tail).toBeGreaterThan(0.33);
+      expect(r.silks!.wind).toBeLessThan(0.01);
+      expect(r.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.86);
+    }
+    r.dispose();
   });
   it.each(['glide', 'break'])('settles Empress sleeves across a short capped %s', (mode) => {
     const rig = new Rig(library, 'shogun', 'dragonEmpress');
@@ -3945,10 +4084,14 @@ describe('3D character renderer', () => {
     expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
     expect(tip().y).toBeGreaterThan(0);
     expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
-    v.anim = 'thrust';
-    v.animProgress = 0;
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    v.animProgress = 0.65;
     rig.pose(v, FIXED_DT);
     const atHip = tip();
+    expect(sword.matrixWorld.determinant()).toBe(0);
+    v.anim = 'thrust';
+    v.telegraph = undefined;
     v.animProgress = 0.71;
     rig.pose(v, FIXED_DT);
     expect(tip().distanceTo(atHip)).toBeGreaterThan(1);

@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
-import { Architecture, markRim } from './architecture';
+import { markRim } from './architecture';
+import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
@@ -24,7 +25,7 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
-for (const color of planking) finishes.set(color, 8);
+for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -69,7 +70,8 @@ export function outcrops(walls:readonly Solid[]) {
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms extends Architecture {
+export class Forms extends TollKit {
+  private plasterRun = false;
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
@@ -83,13 +85,17 @@ export class Forms extends Architecture {
     mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
-    const finish = finishes.get(color) ?? 0;
+    // Local height on the wall foot and cap survives rotation and stepped runs.
+    const foot=this.plasterRun && color==='#6e7478', ridge=this.plasterRun && color===tile;
+    const finish = foot || ridge ? 1 : finishes.get(color) ?? 0;
     // Shale packs pressure and the two local shoulder coordinates in RGB.
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
-      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+      if (foot || ridge) this.colors.push(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
+      else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
+      else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
@@ -222,9 +228,17 @@ export class Forms extends Architecture {
   }
 
   solid(s: Solid, ground?:Heightfield) {
-    const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
+    const { min: a, max: b } = s.box;
     const r = new Rng(s.id);
-    this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    // Older levels embed an entire pier flush in the last bay. Give its
+    // stonework relief in the shared batch (including the walkable cap).
+    // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
+    // alter the collision box or expand the toll gate's vault clearance.
+    const pier = s.tag==='wall-post' && s.group!==101;
+    const reveal = pier ? .03 : 0;
+    const lift = pier ? .018 : 0;
+    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
+    this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -235,7 +249,10 @@ export class Forms extends Architecture {
       this.lanternFoot(s.id,ground);
       return;
     }
-    if (this.landmark(s,w,h,d)) return;
+    this.plasterRun=s.tag==='temple-wall';
+    const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    this.plasterRun=false;
+    if (built) return;
     // The grove crossing has a shallow exposed shoulder. Pond and range
     // cylinders use the exact, vertical roundBoulder contact profile below.
     if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
@@ -301,8 +318,9 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.capBox(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
-      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
+      // A continuous head stone stands proud of the wall's 8 cm drip edge.
+      this.capBox(tile, 0, h - cap / 2, 0, width + (pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
+      this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
@@ -695,7 +713,7 @@ export class Forms extends Architecture {
     gnarls.dispose();
   }
 
-  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = []) {
+  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
     // Legacy levels supplied a portal without solids. Only fill missing posts;
     // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
     if (d.kind === 'torii' || d.tag === 'temple-gate') {
@@ -717,7 +735,7 @@ export class Forms extends Architecture {
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
     }
-    if (this.ornament(d)) return;
+    if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
@@ -843,9 +861,11 @@ export class Forms extends Architecture {
     }
   }
 
-  litter(g:T.BufferGeometry) {
+  litter(g:T.BufferGeometry, preserveTint=false) {
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
-    this.add(g,ink,0,0,0,1,1,1);
+    // Strokes carries its own leaf colours; finish 5 preserves those tints.
+    if(preserveTint) g.setAttribute('patina',g.attributes.color);
+    this.add(g,preserveTint?lamp:ink,0,0,0,1,1,1);
     g.dispose();
   }
 

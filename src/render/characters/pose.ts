@@ -1,11 +1,13 @@
 import * as T from 'three';
 import { Guard } from './guard';
+import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
   BODY_SIZE,
+  FIXED_DT,
   type CharacterKind,
   type CharacterView,
   type AnimState,
@@ -15,6 +17,7 @@ import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
 import { Silks } from './silks';
+import { Ronin } from './ronin';
 import { KingStep } from './kingStep';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
@@ -73,10 +76,9 @@ const actions: Partial<Record<AnimState, string>> = {
 };
 const light = ['Sword_Light_A', 'Sword_Light_B', 'Sword_Light_C'];
 const slideTrim = ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const;
-// A quick Fire shot uses the player's moving throw layer, not the Empress's
-// hovering legs. Airborne casts still use the two-palm aerial release.
+// The cast replaces only the upper body, even in flight. Keep the motor gait.
 function throwing(v: CharacterView) {
-  return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && v.grounded);
+  return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && !!v.aim);
 }
 const timed = new Set<AnimState>([
   'sprintAttack',
@@ -170,10 +172,10 @@ export class Rig {
   readonly guard?: Guard;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
-  private ghostTime = 0;
-  private iaiLoad = 0;
+  readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
+  readonly abilities?: PlayerAbilities;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
@@ -277,6 +279,7 @@ export class Rig {
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
     if (kind === 'player') {
       this.upper = new UpperBlend(this.nodes.spine_01);
+      this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
     if (variant === 'bandit') this.seat = new CampSeat();
@@ -304,6 +307,7 @@ export class Rig {
       return o;
     };
     if (variant === 'dragonEmpress') this.silks = new Silks();
+    if (variant === 'hollowRonin') this.ronin = new Ronin();
     const b = this.master;
     socket(
       'hood',
@@ -380,7 +384,7 @@ export class Rig {
     // Keep the shoulders facing the target for the hand-led iai instead.
     if (
       this.variant === 'hollowRonin' &&
-      (a === 'portal' || a === 'windup' || a === 'attack' || a === 'thrust' || a === 'recover')
+      (a === 'portal' || a === 'walk' || a === 'windup' || a === 'attack' || a === 'thrust' || a === 'recover')
     )
       return 'Idle_Loop';
     if (this.king && a !== 'dead') return 'Idle_Loop';
@@ -411,17 +415,8 @@ export class Rig {
       ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack' || a === 'leapStrike')
     )
       return (this.strike = 'Sword_Dash');
-    if (throwing(v) && v.kind === 'player') {
-      // Combat overrides anim, but not the motor's posture or velocity.
-      const speed = Math.hypot(v.vel.x, v.vel.z);
-      if (!v.grounded) return v.vel.y > 0 ? actions.jump! : actions.fall!;
-      if (v.height < 1.3) return speed > 0.3 ? actions.sneak! : actions.crouch!;
-      if (speed < 0.3) return 'Idle_Loop';
-      if (speed <= 4) return actions.walk!;
-      return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint)
-        ? actions.sprint!
-        : actions.run!;
-    }
+    if (this.castBase) return actions[this.castBase] ?? 'Idle_Loop';
+    if (throwing(v) && v.kind === 'player') return actions[this.locomotion(v)] ?? 'Idle_Loop';
     if (a === 'windup') {
       const hint = v.telegraph;
       if (!hint) this.strike = 'Sword_Heavy_A';
@@ -434,6 +429,50 @@ export class Rig {
     if (a === 'idle' && v.height < 1.3) return 'Crouch_Idle_Loop';
     return actions[a] ?? (this.boss ? 'Sword_Idle' : 'Idle_Loop');
   }
+  private locomotion(v: CharacterView): AnimState {
+    if (!v.grounded) return v.vel.y > 0 ? 'jump' : 'fall';
+    const speed = Math.hypot(v.vel.x, v.vel.z);
+    if (v.height < 1.3) return speed > 0.3 ? 'sneak' : 'crouch';
+    if (speed < 0.3) return 'idle';
+    if (speed <= 4) return 'walk';
+    return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint) ? 'sprint' : 'run';
+  }
+  // Legacy POC views can omit the motor sample. Only those casts need
+  // an estimated locomotion clock; live casts arrive here as their gait.
+  private castBase?: AnimState;
+  private baseTime = 0;
+  private baseAnim?: AnimState;
+  private sampledAt = 0;
+  private previousY = 0;
+  private previousVy = 0;
+  private sampleBase(v: CharacterView, time: number) {
+    const elapsed = Math.max(0, time - this.sampledAt);
+    this.sampledAt = time;
+    let base: AnimState | undefined;
+    if (v.anim === 'cast' && v.aim) {
+      base = this.locomotion(v);
+      if (base === 'jump' && this.baseAnim === 'doubleJump') base = 'doubleJump';
+    }
+    this.castBase = base;
+    if (!base) this.baseTime = v.animTime;
+    else if (base === this.baseAnim) this.baseTime += elapsed;
+    else {
+      this.baseTime = 0;
+      // A 30 Hz sample can lose the very first planted tick. If the
+      // previous fall would already have crossed this floor on that tick,
+      // keep the extra stride time rather than lagging until the next stop.
+      if (
+        v.grounded &&
+        this.baseAnim === 'fall' &&
+        elapsed > 1.5 * FIXED_DT &&
+        this.previousY + this.previousVy * FIXED_DT <= v.pos.y
+      )
+        this.baseTime = elapsed - FIXED_DT;
+    }
+    this.previousY = v.pos.y;
+    this.previousVy = v.vel.y;
+    this.baseAnim = base ?? v.anim;
+  }
   private strokeY = 0;
   private strokeZ = 0;
   private flight = 0;
@@ -445,7 +484,7 @@ export class Rig {
       clip = this.lib.clips.get(name)!;
     const p = clamp(v.animProgress, 0, 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
-    let seconds = v.animTime * (this.boss ? 0.77 : 1);
+    let seconds = this.castBase ? this.baseTime : v.animTime * (this.boss ? 0.77 : 1);
     const layer = throwing(v) && v.kind === 'player';
     const striking =
       a === 'attack' ||
@@ -547,7 +586,7 @@ export class Rig {
     const rate = gait[name];
     if (rate) {
       const pace = speed > 0.02 ? clamp(speed / (rate * this.scale * (this.heavy ? 1.26 : 1)), 0.18, 2.65) : 1;
-      this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
+      this.clock = changed ? (this.castBase ? this.baseTime : v.animTime) * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
     // Don't stand the hips up under a seated chest on the first frame of
@@ -595,7 +634,7 @@ export class Rig {
         bone.position.lerp(pos, 1 - weight);
       }
     }
-    if (layer) this.throwLayer(p);
+    if (layer && a === 'throw') this.throwLayer(p);
     this.motion?.apply(v, act.time / clip.duration, right, this.fade);
   }
   // Compute the contact support point on the actual skinned digits/soles,
@@ -836,7 +875,8 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
-  pose(v: CharacterView, dt: number, clothDt = dt) {
+  pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
+    const v = this.abilities?.base(view) ?? view;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -848,11 +888,14 @@ export class Rig {
         pos.copy(bone.position);
       }
     }
+    this.abilities?.restore(this);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
-    this.motion?.restore(v, dt);
-    this.motion?.update(v, dt);
+    if (this.abilities) this.sampleBase(v, time ?? this.sampledAt + dt);
+    this.motion?.restore(this.castBase ?? v.anim, dt);
+    this.abilities?.sample(view, dt, time);
+    this.motion?.update(v, dt, this.abilities?.stance);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
     if (this.restoreTorso) {
       this.nodes.spine_01.quaternion.copy(this.chestRest);
@@ -890,7 +933,9 @@ export class Rig {
       this.launchYaw += angleDiff(this.launchYaw, v.yaw);
       this.yaw = this.clingYaw + (this.launchYaw - this.clingYaw) * smoothstep(0.035, 0.215, v.animTime);
     }
-    if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
+    // The motor supplies the base clip, not the stationary cast's facing.
+    if (throwing(view) && view.aim && (view.kind !== 'player' || Math.hypot(view.vel.x, view.vel.z) < 0.3))
+      this.yaw = yawOf(view.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.seat?.update(v, this);
     this.ambushRise = a === 'standUp' && !!this.seat && !this.seat.active;
@@ -961,47 +1006,24 @@ export class Rig {
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
-    if (v.boss === 'hollowRonin' && this.drawn && a !== 'dead') {
-      this.ghostTime += dt;
-      const load =
-        a === 'windup'
-          ? smoothstep(0, 0.7, v.animProgress)
-          : a === 'portal'
-            ? 1
-            : a === 'thrust' || a === 'attack'
-              ? 1 - smoothstep(0, 0.83, v.animProgress)
-              : a === 'recover'
-                ? this.iaiLoad * (1 - smoothstep(0.24, 0.83, v.animProgress))
-                : 0;
-      if (a !== 'recover') this.iaiLoad = load;
-      if (v.grounded) this.scene.position.y -= (a === 'walk' ? 0.21 : 0.336) + 0.082 * load;
-      this.nodes.spine_01.rotateX(0.39 + 0.09 * load);
-      this.nodes.Head.rotateZ(0.145 + 0.055 * Math.sin(this.ghostTime * 1.94));
+    if (this.ronin && this.drawn && a !== 'dead') {
+      this.ronin.stance(v, this.scene, this.nodes.spine_01, dt, clothDt);
       this.scene.updateMatrixWorld(true);
       if (v.grounded) {
         for (let i = 0; i < 2; i++) {
           const s = i ? 1 : -1,
             ball = i ? this.parts.footL : this.parts.footR;
           const ankle = ball.parent!;
-          if (a === 'walk') {
-            this.point.setFromMatrixPosition(ankle.matrixWorld);
-            this.point.y += 0.21;
-            this.point.x += s * 0.125;
-            ankle.getWorldQuaternion(this.rot);
-            this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 0.85, 0, 1), this.rot);
-            continue;
-          }
           this.rot
             .setFromAxisAngle(up, 0.36 * s)
             .multiply(this.rotation.setFromAxisAngle(this.wallAxis.set(1, 0, 0), 2.106));
-          this.point
-            .set(s * (0.564 + 0.026 * load), 0.014, 0.12 - (0.202 + 0.065 * load) * s)
-            .sub(
-              this.diff
-                .copy(ball.position)
-                .multiplyScalar(this.wallAxis.setFromMatrixColumn(ankle.matrixWorld, 1).length())
-                .applyQuaternion(this.rot),
-            );
+          this.ronin.foot(v, s, this.point);
+          this.point.sub(
+            this.diff
+              .copy(ball.position)
+              .multiplyScalar(this.wallAxis.setFromMatrixColumn(ankle.matrixWorld, 1).length())
+              .applyQuaternion(this.rot),
+          );
           this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 1.48, 0.12, 1), this.rot);
         }
       }
@@ -1073,7 +1095,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (throwing(v) && v.aim) this.groundedAim(v);
+    if (a === 'throw' && v.aim) this.groundedAim(v);
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
@@ -1107,22 +1129,7 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
-    if (v.boss === 'hollowRonin') {
-      // Counter the hunch: the eye watches the target under the near rim.
-      const hood = this.parts.hood.matrixWorld;
-      this.point.setFromMatrixPosition(hood);
-      this.point.z *= 0.603;
-      this.point.y += 0.053;
-      hood
-        .makeRotationZ(0.193 + 0.035 * Math.sin(1.94 * this.ghostTime))
-        .multiply(this.toLocal.makeRotationX(-0.105))
-        .scale(this.diff.set(0.65, 0.54, 0.65))
-        .setPosition(this.point);
-      this.parts.offhand.matrixWorld.identity();
-      this.parts.sash.matrixWorld
-        .makeRotationY(0.104 * Math.sin(this.ghostTime * 2.2))
-        .setPosition(this.point.setFromMatrixPosition(this.parts.chest.matrixWorld));
-    }
+    this.ronin?.dress(this);
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
       const salute = this.guard.salute;
@@ -1150,6 +1157,7 @@ export class Rig {
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);
       this.headRest.copy(this.nodes.Head.quaternion);

@@ -17,8 +17,14 @@
 // 'hurt' or 'dead', right after a respawn, and from the step a dodge starts, the directive in force is FREE (no combat
 // anim, invulnerability or noise). Death clears stealth outputs (hidden false, noise 0); respawn resets every motor
 // flag (i-frames, cooldowns, crouch height, contacts, sprint latch).
-// HAZARDS: 'deepWater' and 'killVolume' cost PLAYER.hazardDamage pips and return the player to the last safe ground
-// (dead only at 0 HP) — they are not an instant kill.
+// HAZARDS: a 'killVolume' (and the kill plane under the level) costs PLAYER.hazardDamage pips and returns the player
+// to the last safe ground (dead only at 0 HP) — not an instant kill.
+// WATER NEVER HURTS THE PLAYER (user rule, "can we fix it such that you cant take damage in water"): shallow water is
+// waded, deep water is swum, and a 'deepWater' ZONE is BOUNDARY water — the current returns him to the last safe
+// ground with no pip lost, no `playerDamaged` and no hurt reaction; if no return pose is found he keeps swimming
+// (never damage, never death). Levels place 'deepWater' zones only where a boundary needs one (a fall's lip and
+// plunge, rapids at the level's edge), never on a crossing, a river mouth, a pond the player uses, or an arena floor.
+// Fire does not burn in water deeper than FIRE.waterDepth; hits from enemies land in water as anywhere else.
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS / gamepad B (Shift still held ≥ MOVE.sprintHold →
 // sprint), sneak / slide = C or Ctrl, attack = LMB (assassinate when the prompt shows), heavy = RMB / gamepad RB,

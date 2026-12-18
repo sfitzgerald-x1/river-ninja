@@ -4,7 +4,7 @@ import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
-import { crownRange, Forest, type Sapling, type readForest } from './nature';
+import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -98,7 +98,14 @@ class Stand {
     }
     const make = (near: boolean) => {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
-      if (!templates.has(name)) templates.set(name, plantGeometry(this.kind, this.variant, near));
+      if (!templates.has(name)) {
+        const g=plantGeometry(this.kind,this.variant,near);
+        // A byte per template vertex, not per tree. Branches and leaves
+        // share the material; the UV gutter still selects the bark brush.
+        const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
+        g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
+        templates.set(name,g);
+      }
       const template = templates.get(name)!;
       const geometry = this.slope ? drape(template, clumps, center, this.slope, terrain) : template;
       const mesh = new T.InstancedMesh(geometry, material, this.transforms.length);
@@ -344,11 +351,12 @@ export class Grove {
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
     for (const { kind, matrix, stem } of this.crowns) {
       if (!stem.visible) continue;
+      // Once installed, deciduous grafts thin in place all the way to fog.
+      if (this.forest && (kind==='blossom' || maple(kind))) continue;
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      const range=this.forest ? crownRange(kind,matrix,horizonDistance) : horizonDistance;
-      if (d2 <= range ** 2) continue;
+      if (d2 <= horizonDistance ** 2) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

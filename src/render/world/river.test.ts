@@ -4,6 +4,11 @@ import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
 import { feeds, receives, waterfall } from './falls';
 import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world/ascent/build';
+import { Heightfield } from '../../core/terrain';
+import { Pond, stillWater } from './pond';
+import { reedBeds } from './confluence';
+import { WalkingPaths } from './paths';
 import { riverMeshes } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
 import { riverGeometry } from './river';
@@ -124,6 +129,36 @@ it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reac
   expect(pool.material.uniforms.span.value).toBe(halfWidth);
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
 });
+
+it('shares one wash at the pond mouth and lands every ascent ribbon inside both wet reaches',()=>{
+  const level=buildAscent(1), {rivers,falls,backdrop}=level, ink=new T.Texture();
+  const field=new Heightfield(level.terrain),paths=new WalkingPaths(level.paths);
+  const ponds=rivers.filter(stillWater).map(r=>new Pond(r,ink,rivers,field,falls));
+  const mouth=ponds.find(p=>p.mouth)?.mouth!;
+  expect(mouth).toBeDefined();
+  const beds=reedBeds(mouth,field,paths);
+  expect(beds.length).toBeGreaterThan(0);
+  for(const bed of beds) {
+    expect(Math.abs(field.height(bed.x,bed.z)-bed.y)).toBeLessThan(.3);
+    expect(paths.overlaps(bed.x,bed.z,1.5)).toBe(false);
+    bed.blades.dispose();
+  }
+  for(const r of mouth.streams) {
+    const [m]=riverMeshes(r,ink,backdrop,falls,[],undefined,mouth);
+    expect(m.material.uniforms.wetMap.value).toBe(ponds.find(p=>p.mouth)!.mesh.material.uniforms.wetMap.value);
+    m.geometry.dispose();m.material.dispose();
+  }
+  expect(falls?.length).toBeGreaterThan(0);
+  for(const f of falls!) {
+    const [head]=riverMeshes(rivers.find(r=>feeds(r,f))!,ink,backdrop,falls);
+    const [pool]=riverMeshes(rivers.find(r=>receives(r,f))!,ink,backdrop,falls);
+    const [sheet,mist]=waterfall(f,ink,rivers);
+    wet(sheet,head,pool);
+    for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();}
+  }
+  for(const pond of ponds) {pond.mesh.geometry.dispose();pond.mesh.material.dispose();pond.dispose();}
+  mouth.uniforms.wetMap.value.dispose();ink.dispose();
+},30000);
 
 it('draws only explicit curtains, plumb below the lip, with spray at the authored foot',()=>{
   const field=new T.Texture();

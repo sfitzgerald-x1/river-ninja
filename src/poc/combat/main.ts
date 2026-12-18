@@ -33,7 +33,7 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
 /** The controls as the game teaches them (main's key map, captain PR #37). */
-const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk · R Fire · F Phase (when unlocked)';
+const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk (5 s invincible; a press while staggered is dropped and does not lift a knockdown) · R Ink Fire (a bursting fireball, 3 charges) · F Phase (with a direction: a 6 m step; standing still: invisible until you attack) — all unlocked here (?unlock=berserk,fire,phase / none)';
 const stage = createStage();
 const level: Level = makeTestLevel();
 /** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */
@@ -126,6 +126,10 @@ function build(): World {
   const sim = new Sim(level);
   const kit = createCombatKit();
   const player = createPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
+  // DEV SWITCH (POC only): the boss abilities are unlocked here — `?unlock=` picks which (comma list of
+  // berserk, fire, phase; `none` locks all; default: all three)
+  const unlockParam = new URLSearchParams(location.search).get('unlock') ?? 'berserk,fire,phase';
+  for (const id of ['berserk', 'fire', 'phase'] as const) if (unlockParam.split(',').includes(id)) kit.combat.grantAbility?.(id);
   sim.add(player); // the player first: enemies see this step's state
   // light dummies get the KNOCKDOWN reaction (a slide attack's leg cut puts them down); the gold shogun does not
   const ninja = (id: number, x: number, z: number) => new KnockdownDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
@@ -269,6 +273,31 @@ const openWindow = () => {
   const r = W.kit.combat.rhythmDebug();
   return !!r.window && r.clock >= r.window.opens && r.clock <= r.window.closes;
 };
+/**
+ * `?demo=berserk` / `fire` / `phase` (with ?at=lane): after 1 s the POC walks at the middle dummy and uses the ability —
+ * Berserk at 4 m, Ink Fire at 9 m, a Phase step forward at 9 m — then ¼ speed and F1 (headless screenshots).
+ */
+let abilityDone = false;
+function demoAbility(i: InputState): void {
+  if (DEMO !== 'berserk' && DEMO !== 'fire' && DEMO !== 'phase') return;
+  if (W.sim.time < 1 || abilityDone) return;
+  const target = W.dummies.find((d) => d.id === 51)!;
+  const dist = Math.hypot(target.pos.x - W.player.pos.x, target.pos.z - W.player.pos.z);
+  i.cameraYaw = 0;
+  const at = DEMO === 'berserk' ? 4 : 9;
+  if (dist > at) {
+    i.move = { x: 0, y: 1 };
+    return;
+  }
+  const key = DEMO === 'berserk' ? 'ability1' : DEMO === 'fire' ? 'ability2' : 'ability3';
+  (i.pressed as Record<string, boolean>)[key] = true;
+  (i.down as Record<string, boolean>)[key] = true;
+  if (DEMO === 'phase') i.move = { x: 0, y: 1 };
+  slowmo = 0.25;
+  debug = true;
+  abilityDone = true;
+}
+
 function demoStrokes(i: InputState): void {
   if (DEMO !== 'thrust' && DEMO !== 'heavy' && DEMO !== 'launcher') return;
   if (W.sim.time < 1 || strokeT === -2) return;
@@ -622,6 +651,24 @@ function drawStatus(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(x - 8, 8, w + 16, 20);
   ctx.fillStyle = P.ink;
   ctx.fillText(text, x, 22);
+  // the abilities (X / R / F): active seconds, charges, cooldowns — a second line under the status
+  const ab = (c.hud() as { abilities?: { id: string; unlocked: boolean; cooldown: number; charges?: number; active?: number }[] }).abilities ?? [];
+  const keyOf: Record<string, string> = { berserk: 'X BERSERK', fire: 'R FIRE', phase: 'F PHASE' };
+  const parts = ab.map((v) => {
+    if (!v.unlocked) return `${keyOf[v.id]} locked`;
+    if (v.active && v.active > 0) return `${keyOf[v.id]} ACTIVE ${v.active.toFixed(1)} s`;
+    const ch = v.charges !== undefined ? ` ${v.charges}` : '';
+    return `${keyOf[v.id]}${ch}${v.cooldown > 0.05 ? ` (${v.cooldown.toFixed(1)} s)` : ' ready'}`;
+  });
+  if (parts.length) {
+    const t2 = parts.join(' · ');
+    const w2 = ctx.measureText(t2).width;
+    const x2 = (stage.width - w2) / 2;
+    ctx.fillStyle = 'rgba(242,238,228,0.78)';
+    ctx.fillRect(x2 - 8, 30, w2 + 16, 20);
+    ctx.fillStyle = P.ink;
+    ctx.fillText(t2, x2, 44);
+  }
 }
 
 function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof buildHudView>): void {
@@ -898,6 +945,7 @@ const loop = new Loop({
     demoDive(i);
     demoSpecial(i);
     demoStrokes(i);
+    demoAbility(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;

@@ -246,6 +246,10 @@ export class HollowRonin implements BossActor {
   exposed(): boolean {
     return this.alive() && (this.exposedT > 0 || this.state === 'recover');
   }
+  /** Seconds left in the current exposed window (the post-teleport window or the recovery, whichever ends later). */
+  exposedLeft(): number {
+    return Math.max(this.exposedT, this.state === 'recover' ? Math.max(0, this.recoverFor - this.stateT) : 0);
+  }
   /** Could a hit landing now be evaded (POISED, body present, a free state)? (The point search may still fail.) */
   poised(): boolean {
     if (!this.alive() || !this.engaged || this.exposed() || this.presence < 0.5) return false;
@@ -1347,6 +1351,9 @@ export class HollowRonin implements BossActor {
       // a light hit during a wind-up makes him evade (the attack is cancelled): committed only once the strike is out
       telegraphCommitted: this.state === 'dash',
       exposed: this.exposed(),
+      // the REAL remaining window: the post-teleport window and / or what is left of the recovery (step-strike 1.0 s,
+      // iai 1.1 s), whichever is longer
+      ...(this.exposed() && this.exposedLeft() > 0 ? { exposedLeft: this.exposedLeft() } : {}),
     };
   }
 

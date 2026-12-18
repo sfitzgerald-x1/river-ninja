@@ -2,7 +2,7 @@
 // touchdown is immutable (an alternate lies within 1.5 m / 0.4 m of it); at most one retarget; every executed step is
 // validated against current solids and living bodies (the player where he is NOW); a failed step after the retarget, or
 // no alternate, calls the vault off at once. Repros on flat ground: a standard 0.65 s vault from (0, 2.6, 0) to the origin.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -11,6 +11,10 @@ import { VAULT_ALT_DY, VAULT_ALT_RADIUS, VAULT_MIN_ARC, type BanditActor } from 
 import { vaultPoint } from './common';
 import { KING_AI } from './king';
 import { at, flatLevel, setupReal, spawn } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const LAND = at(0, 0, 0);

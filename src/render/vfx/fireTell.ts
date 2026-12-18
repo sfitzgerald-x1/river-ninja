@@ -51,7 +51,7 @@ export class FireTell {
   private profiles = new Float32Array(maxEdges * (radialSteps + 1) * 4);
   private spoke = vectors(maxEdges);
   private p = new T.Vector3(); private along = new T.Vector3();
-  private across = new T.Vector3(); private normal = new T.Vector3();
+  private across = new T.Vector3(); private normal = new T.Vector3(); private centreNormal = new T.Vector3();
   private scale = new T.Vector3(); private m = new T.Matrix4();
   private right = new T.Vector3(); private q = new T.Quaternion(); private roll = new T.Quaternion();
 
@@ -63,14 +63,18 @@ export class FireTell {
       this.edges = maxEdges; this.centre.copy(a); this.radius = radius;
       this.diameter = halfWidth > 0 ? 2 * halfWidth : 0.36;
       this.clip(e.reach);
+      // Copy the centre's sample now: a sampler may reuse ONE result object, overwritten by the next call.
       const centre = sample?.(a.x, a.z, a.y);
+      const centreY = centre?.y ?? a.y;
+      this.centreNormal.copy(centre?.normal ?? up);
       for (let i = 0; i < this.edges; i++) {
         const angle = i * Math.PI * 2 / this.edges;
         const spoke = this.spoke[i].set(radius * Math.cos(angle), 0, radius * Math.sin(angle));
         for (let step = 0; step <= radialSteps; step++) {
           const p = this.p.copy(a).addScaledVector(spoke, step / radialSteps);
-          const support = step ? sample?.(p.x, p.z, a.y) : centre;
           const j = (i * (radialSteps + 1) + step) * 4;
+          if (!step) { this.profiles[j] = centreY; this.centreNormal.toArray(this.profiles, j + 1); continue; }
+          const support = sample?.(p.x, p.z, a.y);
           this.profiles[j] = support?.y ?? a.y;
           this.normal.copy(support?.normal ?? up).toArray(this.profiles, j + 1);
         }

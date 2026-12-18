@@ -1,10 +1,14 @@
 // B-REACH — the grunt's swing hits only where its cleaver goes: Characters measured the rendered blade's tip at a peak
 // 1.49–1.61 m from the grunt's centre, so the wedge's radius is BANDIT.swing.bladeReach (1.6 m) from its centre and the
 // target's own body adds its radius (≈ 1.95 m centre to centre on the player) — no longer 2.3 m + the radius.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { BANDIT } from '../shared/tuning';
 import { at, flatLevel, setup, spawn } from './testkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 
