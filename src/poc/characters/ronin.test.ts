@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { at, engage, graveyard, roninSpawns, setup, setupReal, solid } from '../../mechanics/ronin/testkit';
 import { Library } from '../../render/characters/library';
@@ -101,8 +102,15 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(m);
     planted(rig);
     if (prev) expect(tip.distanceTo(prev), `tip step at ${tick}`).toBeLessThan(dash ? 0.54 : 0.33);
-    if (v.anim === 'windup' && v.animProgress >= 0.5) {
-      const collar = new Vector3(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+    const collar = new Vector3(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+    const grip = rig.parts.arrow.matrixWorld;
+    const guard = new Vector3(0, 0, 0.132).applyMatrix4(grip);
+    const root = new Vector3(0, 0, 0.154);
+    expect(root.clone().applyMatrix4(m).distanceTo(root.applyMatrix4(grip))).toBeLessThan(0.001);
+    if (v.anim === 'windup' && v.animProgress >= 0.36 && v.animProgress <= 0.8) {
+      expect(guard.distanceTo(collar)).toBeLessThan(0.035);
+      expect(grip.determinant()).toBeGreaterThan(0.7);
+      expect(m.determinant()).toBe(0);
       const wrist = new Vector3().setFromMatrixPosition(rig.parts.handL.matrixWorld);
       expect(wrist.distanceTo(collar)).toBeLessThan(0.005);
       if (held > 0) expect(tip.distanceTo(prev!)).toBeLessThan(0.005);
@@ -112,8 +120,10 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     // shawl is behind the shoulder; the cut must stay on the open side.
     for (let i = 0; i <= 16; i++) {
       const f = i / 16;
-      const edge = new Vector3(0, 0.122 * f * f, 1.059 * f).applyMatrix4(m);
-      expect(Math.hypot(edge.x, edge.z)).toBeGreaterThan(0.44);
+      const edge = new Vector3(0, 0.122 * f * f, 0.154 + 0.905 * f).applyMatrix4(m);
+      // The collar sits 40 cm off centre. Only a point actually inside
+      // the mouth/guard can fall inside the free-blade clearance circle.
+      if (edge.distanceTo(collar) > 0.08) expect(Math.hypot(edge.x, edge.z)).toBeGreaterThan(0.44);
       expect(edge.z).toBeGreaterThan(0.23);
     }
     if (v.anim === (dash ? 'thrust' : 'attack') && previousAnim !== v.anim)
@@ -138,6 +148,86 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     prev = tip;
   }
   expect(follow).toBe(9);
+  rig.dispose();
+});
+
+it.each([0, 7, 14])('centres the actual enemyRush hit against a player advancing after %i ticks', (delay) => {
+  const w = setupReal(roninSpawns(), at(0, 0, -6));
+  w.run(0.05);
+  engage(w);
+  expect(w.ronin.debugStartAttack('dash', w.ctx())).toBe(true);
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  const forward = scriptedInput(['forward']);
+  let length = 0,
+    drawing = 0,
+    struck = false;
+  for (let i = 0; i < 60; i++) {
+    w.step(i >= delay ? forward : undefined);
+    const v = w.ronin.view();
+    rig.pose(v, FIXED_DT);
+    const m = rig.parts.sword.matrixWorld;
+    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(m);
+    const steel = tip.distanceTo(new Vector3(0, 0, 0.154).applyMatrix4(m));
+    if (v.anim === 'windup' && v.animProgress > 0.8) {
+      expect(steel).toBeGreaterThan(length);
+      expect(steel - length).toBeLessThan(0.2);
+      length = steel;
+      drawing++;
+    }
+    if (v.anim === 'thrust') {
+      expect(steel).toBeGreaterThan(0.83);
+      expect(Math.abs(tip.x)).toBeLessThan(0.01);
+      expect(tip.z).toBeGreaterThan(1.5);
+      expect(tip.y).toBeGreaterThan(0.85);
+    }
+    if (w.events('hit', (h) => h.kind === 'enemyRush' && h.targetId === w.player.id).length) {
+      expect(v.anim).toBe('thrust');
+      expect(v.animProgress).toBeLessThan(0.4);
+      struck = true;
+      break;
+    }
+  }
+  expect(drawing).toBeGreaterThanOrEqual(6);
+  expect(struck).toBe(true);
+  rig.dispose();
+});
+
+it('keeps the support toe in place while steering after a live evade', () => {
+  const w = setupReal(roninSpawns(), at(0, 0, -6));
+  w.run(0.05);
+  engage(w);
+  const r = w.ronin;
+  r.receiveHit(
+    { attackerId: w.player.id, kind: 'shuriken', damage: 6, knockback: at(0, 0, 0), pos: { ...r.pos }, heavy: false },
+    w.ctx(),
+  );
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  const strafe = scriptedInput(['left']);
+  let previous: Vector3[] | undefined,
+    plants = 0;
+  for (let i = 0; i < 72; i++) {
+    w.step(strafe);
+    const v = r.view();
+    rig.pose(v, FIXED_DT);
+    if (v.anim !== 'walk' || !v.exposed) {
+      previous = undefined;
+      continue;
+    }
+    const feet = [rig.parts.footL, rig.parts.footR].map((foot) =>
+      new Vector3()
+        .setFromMatrixPosition(foot.matrixWorld)
+        .applyAxisAngle(new Vector3(0, 1, 0), v.yaw)
+        .add(new Vector3(v.pos.x, 0, v.pos.z)),
+    );
+    for (const [j, foot] of feet.entries()) {
+      if (previous && foot.y < 0.0141 && previous[j].y < 0.0141) {
+        expect(foot.distanceTo(previous[j])).toBeLessThan(0.001);
+        plants++;
+      }
+    }
+    previous = feet;
+  }
+  expect(plants).toBeGreaterThan(30);
   rig.dispose();
 });
 
@@ -202,6 +292,9 @@ it.each([30, 60, 144])('leaves a trailing wake and opens the guard after a live 
     }
     if (!arrived) {
       expect(offhand.matrixWorld.elements[14]).toBeLessThan(-0.2);
+      expect(brim(rig)).toBeGreaterThan(1.37);
+      expect(handL.matrixWorld.elements[12] - rig.parts.handR.matrixWorld.elements[12]).toBeGreaterThan(1.23);
+      expect(tip.x).toBeLessThan(-1.33);
       arrived = true;
     }
     open ||= brim(rig) > 1.3 && handL.matrixWorld.elements[12] > 0.37;

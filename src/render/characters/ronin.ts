@@ -10,6 +10,7 @@ export class Ronin {
   private root = new T.Vector3();
   private stride = 0;
   private walking = false;
+  private plants = [new T.Vector3(), new T.Vector3()];
   private placed = false;
   private brake = 1;
   private first = 1;
@@ -24,18 +25,20 @@ export class Ronin {
   private turn = new T.Matrix4();
   private point = new T.Vector3();
   private scale = new T.Vector3();
+  sheathed = 0;
   spent = 0;
   open = 0;
 
   stance(v: CharacterView, scene: T.Object3D, spine: T.Object3D, dt: number, clothDt: number) {
     const a = v.anim,
       p = v.animProgress;
+    this.sheathed = 0;
     this.clock += dt;
     this.step(v, dt);
     const tell = a === 'portal' && v.telegraph === 'leap';
     const dissolve = 1 - (v.presence ?? 1);
     let load = 0;
-    if (a === 'windup') load = smoothstep(0, 0.54, p);
+    if (a === 'windup') load = smoothstep(0, v.exposed ? 0.54 : 0.36, p);
     else if (tell) load = 1;
     else if (a === 'portal') {
       // Don't straighten out of an interrupted windup before fading away.
@@ -47,8 +50,14 @@ export class Ronin {
     // An evade often goes directly into a counter, *not* recover. Show the
     // open shoulder there too. Never anticipate the step-strike's tick-zero hit.
     const answering = a === 'windup' || a === 'idle' || a === 'walk';
-    this.unguarded += ((v.exposed && answering ? 1 : 0) - this.unguarded) * (1 - Math.exp(-16 * dt));
-    this.open = !answering ? 0 : this.unguarded * (a === 'windup' ? 1 - smoothstep(0.19, 0.5, p) : 1);
+    // Fan the arms while still transparent so the opening is already clear
+    // on the first solid frame, even if he goes straight into a counter.
+    // A step vanish has the same animation but fades out for its full
+    // duration. Only the evade has a second, increasing presence ramp.
+    const returning = a === 'portal' && !tell ? smoothstep(0, 0.88, p - dissolve) : 0;
+    this.unguarded += ((v.exposed && answering ? 1 : 0) - this.unguarded) * (1 - Math.exp(-32 * dt));
+    this.unguarded = Math.max(this.unguarded, returning);
+    this.open = answering ? this.unguarded * (a === 'windup' ? 1 - smoothstep(0.16, 0.5, p) : 1) : returning;
     this.spent =
       v.exposed && (a === 'recover' || a === 'attack') ? smoothstep(0, 0.21, p) * (1 - smoothstep(0.44, 0.91, p)) : 0;
     const bow = this.spent + this.open;
@@ -59,13 +68,13 @@ export class Ronin {
     const sway = rest * Math.sin(phase - 0.42);
     if (v.grounded) {
       scene.position.y -= 0.336 + 0.082 * load + 0.046 * breath + 0.041 * this.spent * (1 - load);
-      scene.position.x += 0.049 * sway + 0.055 * bow;
+      scene.position.x += 0.049 * sway + 0.098 * bow;
       scene.position.z += 0.024 * breath + 0.014 * this.spent;
     }
     spine.rotateX(0.39 + 0.09 * load + 0.061 * breath + 0.116 * this.spent - 0.12 * this.open);
-    spine.rotateZ(0.052 * sway - 0.16 * bow);
-    this.roll = 0.193 + 0.035 * Math.sin(1.94 * this.clock) + 0.046 * sway - 0.33 * bow;
-    this.nod = -0.105 + 0.074 * load + 0.12 * breath + 0.227 * this.spent - 0.24 * this.open;
+    spine.rotateZ(0.052 * sway - 0.32 * bow);
+    this.roll = 0.193 + 0.035 * Math.sin(1.94 * this.clock) + 0.046 * sway - 0.84 * bow;
+    this.nod = -0.105 + 0.074 * load + 0.12 * breath + 0.23 * this.spent - 0.49 * this.open;
 
     // Velocity would turn a portal jump into an unbounded impulse. Drive
     // the cloth with the published dissolve instead, in the new bearing.
@@ -97,7 +106,7 @@ export class Ronin {
     this.walking = walk || this.brake < 1;
   }
 
-  foot(side: number, ball: T.Vector3) {
+  foot(v: CharacterView, side: number, ball: T.Vector3) {
     // On the support half, the -phase term cancels actor travel exactly.
     const phase = (this.stride + (side < 0 ? 0.5 : 0)) % 1;
     const pass = smoothstep(0, 0.5, phase);
@@ -105,10 +114,43 @@ export class Ronin {
     const lift = 0.093 * Math.sin(Math.PI * pass) * (1 - step) + 0.061 * Math.sin(Math.PI * step);
     const z = -0.112 + 0.928 * (pass - phase);
     ball.set(side * 0.564, 0.014 + lift, z + (0.12 - side * 0.232 - z) * step);
+
+    // The phase cancels forward travel but not steering. Pin each passing
+    // foot in world XZ until it lifts, then ease back to the swing arc.
+    const plant = this.plants[side < 0 ? 0 : 1];
+    if (!this.walking || lift >= 0.035) {
+      plant.y = 0;
+      return;
+    }
+    const c = Math.cos(v.yaw),
+      s = Math.sin(v.yaw);
+    if (!plant.y) {
+      if (lift < 0.0001) plant.set(v.pos.x + c * ball.x + s * ball.z, 1, v.pos.z + c * ball.z - s * ball.x);
+      return;
+    }
+    const dx = plant.x - v.pos.x,
+      dz = plant.z - v.pos.z;
+    const x = dx * c - dz * s,
+      targetZ = dz * c + dx * s;
+    if (Math.hypot(ball.x - x, ball.z - targetZ) > 0.23) {
+      plant.y = 0;
+      return;
+    }
+    const lock = 1 - smoothstep(0.0001, 0.035, lift);
+    ball.x += (x - ball.x) * lock;
+    ball.z += (targetZ - ball.z) * lock;
   }
 
   dress(r: Rig) {
-    const { hood, chest, bow, sash, offhand } = r.parts;
+    const { hood, chest, bow, sash, offhand, sword, arrow } = r.parts;
+    // The unused arrow socket carries the grip. Reveal just the projecting
+    // length of steel about its ferrule, with no change to the grip scale.
+    arrow.matrixWorld.copy(sword.matrixWorld);
+    if (this.sheathed > 0) {
+      const edge = 1 - this.sheathed;
+      sword.matrixWorld.multiply(this.turn.makeTranslation(0, 0, 0.154 * this.sheathed));
+      sword.matrixWorld.scale(this.scale.set(Math.min(1, 6 * edge), edge, edge));
+    }
     this.point.setFromMatrixPosition(hood.matrixWorld);
     // Keep the face over the capsule even in the deep recovery bow.
     this.point.z *= 0.603 - 0.14 * this.spent;

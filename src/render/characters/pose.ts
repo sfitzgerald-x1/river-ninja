@@ -973,7 +973,7 @@ export class Rig {
           this.rot
             .setFromAxisAngle(up, 0.36 * s)
             .multiply(this.rotation.setFromAxisAngle(this.wallAxis.set(1, 0, 0), 2.106));
-          this.ronin.foot(s, this.point);
+          this.ronin.foot(v, s, this.point);
           this.point.sub(
             this.diff
               .copy(ball.position)
