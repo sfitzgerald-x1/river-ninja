@@ -333,7 +333,7 @@ function riverCrossings(b: LevelBuilder): void {
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
-  // (ii) the stepping stones: on the road's own line across the channel, 1.2 m across and touching (a walk, no jump)
+  // (ii) the stepping stones: on the road's own line across the channel, 0.9–1.6 m across, nearly touching (a walk, no jump)
   {
     const c = CROSSINGS.stones;
     const r = riverAt(b, c.x, c.z);
@@ -354,11 +354,17 @@ function riverCrossings(b: LevelBuilder): void {
     let zb = c.z + across;
     while (za > c.z - across - 6 && b.th(xAtZ(za), za) < top - 0.3) za -= 0.2;
     while (zb < c.z + across + 6 && b.th(xAtZ(zb), zb) < top - 0.3) zb += 0.2;
-    const n = Math.max(1, Math.ceil((zb - za) / 1.2));
-    for (let i = 0; i < n; i++) {
-      const z = za + (zb - za) * ((i + 0.5) / n);
-      const x = r3(xAtZ(z));
-      b.grounded(rectXZ(x - 0.6, r3(z - 0.6), x + 0.6, r3(z + 0.6)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+    // natural stones (cut 1A-2b): radii 0.45–0.8 m, tops ± 0.1 m (≤ 0.2 m steps: a walk, no jump), each just touching the
+    // next, a little off the line; the same on every seed (the run)
+    const sr = new Rng(7331);
+    let zc = za;
+    while (zc < zb - 0.3) {
+      const rr = r3(sr.range(0.45, 0.8));
+      const z = Math.min(zc + rr, zb - rr * 0.5);
+      const x = r3(xAtZ(z) + sr.range(-0.15, 0.15));
+      const y = r3(top + sr.range(-0.1, 0.1));
+      b.grounded(rectXZ(r3(x - rr), r3(z - rr), r3(x + rr), r3(z + rr)), y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+      zc = z + rr - sr.range(0.03, 0.08); // (neighbours overlap a few cm: no gap a foot — or the river bed — shows in)
     }
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
