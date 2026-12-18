@@ -92,7 +92,13 @@ export const common = `
   uniform float flash,fade,charge,presence,phantom,spectral,ghost;
   varying vec3 strip;
   varying vec2 st;
+  #ifdef HEARTH
+    varying float warmth;
+  #endif
   void finishInk(vec3 pigment){
+    #ifdef HEARTH
+      pigment+=vec3(.57,.253,.063)*warmth;
+    #endif
     if(presence<1.){
       vec2 uv=vec2(strip.x*.16+strip.z*.07,strip.y*.49-strip.x*.17);
       vec4 ink=texture2D(brush,uv,-1.4);
@@ -134,6 +140,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
       uniform float charge, tension, fury;
+      #ifdef HEARTH
+        uniform vec4 hearth;
+        varying float warmth;
+      #endif
       uniform vec2 updraft;
       attribute vec3 swatch;
       varying vec3 dye,n;
@@ -224,6 +234,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
+        #ifdef HEARTH
+          vec3 incident=hearth.xyz-(modelMatrix*vec4(p,1.)).xyz;
+          float light=dot(normalize(n),normalize(incident));
+          float rim=1.-smoothstep(.05,.62,grazing);
+          warmth=hearth.w*smoothstep(-.14,.7,light)*(.32+.91*rim);
+        #endif
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
