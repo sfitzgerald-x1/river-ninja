@@ -3,6 +3,7 @@ import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
+import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { Danger } from './danger';
@@ -155,10 +156,13 @@ export class InkHud implements Hud {
   private flash = 0;
   private pair = 0;
   private focus = 0;
+  private lockTarget: number | null = null;
+  private portals = new PortalWarnings();
   private bossActor = -1;
   private phase = 1;
   private phaseTime = 0;
   private endFight(id: number) {
+    this.portals.end(id);
     this.run.dismissIntro(id);
     if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; }
   }
@@ -173,6 +177,7 @@ export class InkHud implements Hud {
   dispose() {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
+    this.portals.clear(); this.lockTarget = null;
   }
 
   attach(bus: EventBus<GameEvents>) {
@@ -191,22 +196,30 @@ export class InkHud implements Hud {
         this.phase = e.phase; this.phaseTime = 1.4;
       }),
       bus.on('enemyTelegraph', e => this.run.dismissIntro(e.enemyId)),
-      bus.on('teleport', e => this.run.dismissIntro(e.actorId)),
+      bus.on('teleport', e => {
+        if (this.portals.teleport(e)) this.run.dismissIntro(e.actorId);
+      }),
+      bus.on('teleportCancelled', e => this.portals.cancel(e)),
       bus.on('abilityUsed', e => this.run.dismissIntro(e.ownerId)),
       bus.on('bossDefeated', e => this.endFight(e.enemyId)),
       bus.on('bossDisengaged', e => this.endFight(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       bus.on('runStart', () => {
+        this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
         this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
+      bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
         this.flash = this.pair ? 0 : 1;
       }),
-      bus.on('lockOn', e => { this.focus = e.targetId === null ? 0 : 1; }),
-      bus.on('playerRespawn', () => { this.flash = this.pair = this.focus = this.conceal = 0; }),
+      bus.on('lockOn', e => { this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('playerRespawn', () => {
+        this.portals.clear(); this.lockTarget = null;
+        this.flash = this.pair = this.focus = this.conceal = 0;
+      }),
     ];
   }
 
@@ -261,7 +274,7 @@ export class InkHud implements Hud {
     if (v.hidden) stealth(c);
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden);
-    if (v.lockOn) {
+    if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
         c.save(); c.translate(p.x, p.y); c.rotate(-Math.PI * 0.25 + this.focus * 1.4);

@@ -52,6 +52,46 @@ describe('arena signals', () => {
     const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(real - 1);
     vfx.update(0.01, [a], 0.61); expect(drops.count).toBe(28);
   });
+  it('rejects both late fakes until the next cast, without affecting the same exits on another actor', () => {
+    const { vfx, bus, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const open = (actorId: number, portalId: number) => bus.emit('teleport', { actorId, portalId,
+      phase: 'appear', from: pos, to: v3(portalId - 1, 0, -6), duration: 0.6 });
+    for (const portalId of [1, 2]) bus.emit('teleportCancelled', { actorId: 2, portalId, pos, reason: 'feint' });
+    for (const id of [0, 1, 2]) open(2, id);
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(19);
+    const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(-1);
+    const other = windup('shogun'); other.id = 3; vfx.update(0, [other], 0.1);
+    open(3, 1); vfx.update(0, [], 0.1); expect(stamps.count).toBe(38);
+    vfx.update(1, [], 1.1);
+    bus.emit('teleport', { actorId: 2, phase: 'vanish', from: pos, to: pos, duration: 0.1 });
+    for (const id of [0, 1, 2]) open(2, id);
+    vfx.update(0.1, [], 1.2); expect(stamps.count).toBe(57);
+  });
+  it.each(['runStart', 'bossDisengaged'] as const)('clears early cancellations at %s including an omitted exit zero', reset => {
+    const { vfx, bus, stamps } = harness();
+    const engage = () => bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const open = () => bus.emit('teleport', { actorId: 2, portalId: 0, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
+    engage(); bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'feint' }); open();
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(0);
+    if (reset === 'runStart') bus.emit('runStart', { at: 0 });
+    else bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
+    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(19);
+  });
+  it('keeps both in-frame warnings above the phase plaque without shifting their bearing', () => {
+    const { vfx, bus, ctx, camera } = harness();
+    const boss = windup('shogun'), translate = vi.fn(), fill = vi.fn(); ctx.translate = translate; ctx.fillText = fill;
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const to = v3(0, -1.05 - 0.8 * 6 / camera.projectionMatrix.elements[5], -6);
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from: pos, to, duration: 0.6 });
+    vfx.update(0.3, [boss], 0.3); vfx.drawScreen(ctx, 960, 540, 0.3, vi.fn());
+    expect(translate.mock.calls[0][0]).toBe(480);
+    expect(translate.mock.calls[0][1] + 16).toBeLessThanOrEqual(540 - 160);
+    boss.exposed = true; vfx.update(0.4, [boss], 0.7);
+    vfx.drawScreen(ctx, 960, 540, 0.7, () => ({ visible: true, x: 493, y: 516 }));
+    expect(fill.mock.calls[0].slice(0, 2)).toEqual(['Strike now', 493]);
+    expect(fill.mock.calls[0][2] + 10).toBeLessThanOrEqual(540 - 160);
+  });
   it('maps omitted portal IDs to zero, without cancelling other slots or actors', () => {
     const { vfx, bus, stamps } = harness();
     bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
@@ -85,6 +125,20 @@ describe('arena signals', () => {
     vfx.update(0.08, [next], 0.08); ribbons.getMatrixAt(0, m);
     expect(m.elements[12]).toBeCloseTo(0.65); expect(m.elements[13]).toBeCloseTo(low ? 0.21 : 0.85);
     if (!low) { stamps.getMatrixAt(0, m); expect(m.elements[0]).toBeGreaterThan(1.4); }
+  });
+  it('samples the slope once for the skid and moving slide crescent together', () => {
+    const { vfx, bus, ribbons } = harness(), player = runner('slideAttack', 9), m = new T.Matrix4();
+    const sample = vi.fn(() => ({ y: 0, normal: v3(-0.6, 0.8, 0) }));
+    vfx.setGroundSampler(sample);
+    bus.emit('swipe', { ownerId: 1, pos: player.pos, dir: v3(1, 0, 0), planeNormal: up,
+      radius: 2.4, arc: 3.49, comboIndex: 0, air: false });
+    for (let i = 0; i < 6; i++) {
+      player.pos.x = i * 0.2; player.pos.y = i * 0.15;
+      vfx.update(0.016, [player], 0.016 * i); ribbons.getMatrixAt(0, m);
+      expect(m.elements[12]).toBeCloseTo(player.pos.x - 0.6 * 0.21);
+      expect(m.elements[13]).toBeCloseTo(player.pos.y + 0.8 * 0.21);
+    }
+    expect(sample).toHaveBeenCalledOnce();
   });
   it('kicks forward dust on a shove and waits for an actual knockdown on a low cut', () => {
     function hit(kind: 'sprintSlash' | 'legSweep', anim: CharacterView['anim']) {

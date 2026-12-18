@@ -99,6 +99,30 @@ it('flashes only new phases of the engaged boss, freezing on pause and clearing 
   bus.emit('bossDisengaged', event); expect(draw()).toEqual([]); hud.dispose();
 });
 
+it('masks only the feinting target until one exit remains, even when locks change or fake arrivals are late', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const pos = v3(1, 0, -5);
+  const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: pos };
+  const c = new Proxy({ globalAlpha: 1 }, { get: (target, key) => Reflect.get(target, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn(() => ({ visible: true, x: 200, y: 80 }));
+  const visible = () => { project.mockClear(); hud.update(0, view); hud.draw(c, 960, 540, 0, project); return !!project.mock.calls.length; };
+  const open = (portalId: number) => bus.emit('teleport', { actorId: 2, phase: 'appear', portalId, from: pos, to: pos, duration: 0.6 });
+  const cancel = (portalId: number) => bus.emit('teleportCancelled', { actorId: 2, portalId, pos, reason: 'feint' });
+  bus.emit('lockOn', { targetId: 2 }); expect(visible()).toBe(true);
+  open(0); expect(visible()).toBe(true);
+  open(1); open(2); open(2); expect(visible()).toBe(false);
+  bus.emit('lockOn', { targetId: 3 }); expect(visible()).toBe(true);
+  bus.emit('lockOn', { targetId: 2 }); cancel(1); expect(visible()).toBe(false);
+  cancel(2); expect(visible()).toBe(true);
+  open(1); open(2); expect(visible()).toBe(true);
+  bus.emit('teleport', { actorId: 2, phase: 'vanish', from: pos, to: pos, duration: 0.3 });
+  open(0); open(1); expect(visible()).toBe(false);
+  bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 }); expect(visible()).toBe(true);
+  open(1); open(2); expect(visible()).toBe(false);
+  bus.emit('runStart', { at: 0 }); bus.emit('lockOn', { targetId: 2 }); expect(visible()).toBe(true);
+});
+
 it('projects a visible target only and adds the assassination binding once', () => {
   const hud = new InkHud();
   const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,
