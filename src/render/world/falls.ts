@@ -12,6 +12,17 @@ export function receives(r:River,{foot}:Fall) {
     Math.hypot(foot.x-r.points[0].x,foot.z-r.points[0].y)<=r.widths[0]*.5+2.5;
 }
 
+// Follow the actual end tangent, including at an offset or turning pool.
+// Stay inside the semicircle's chords (up to 2 mm sagitta), even at the tips.
+export function capContact(r:River,upper:boolean,span:number,u:number) {
+  const i=upper?r.points.length-1:0, a=r.points[i], b=r.points[upper?i-1:1];
+  const dx=a.x-b.x,dz=a.y-b.y,len=Math.hypot(dx,dz)||1;
+  const radius=r.widths[i]*.5, safe=radius-Math.min(.003,.02*radius), width=Math.min(span,safe);
+  const cross=u*width*(upper?1:-1);
+  const along=Math.sqrt(Math.max(0,safe**2-cross**2))*.95;
+  return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width};
+}
+
 // Use the same world-space ink as the upper reach across its round cap.
 export const crestWash=`
   vec3 crestWash(vec2 p,vec4 lip,float clock,sampler2D field){
@@ -31,21 +42,19 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   const travel=Math.hypot(foot.x-lip.x,foot.z-lip.z);
   if(!(drop>0 && w>0 && travel<=2.5 && Math.abs(lip.y-foot.y-drop)<.001)) return [];
   const points:number[]=[], coords:number[]=[], indices:number[]=[];
-  const upper=rivers.find(r=>feeds(r,f)), end=upper?.points.at(-1);
-  const radius=(upper?.widths.at(-1)??2*w)*.5;
-  const setback=end ? (lip.x-end.x)*dir.x+(lip.z-end.y)*dir.z : radius+.3;
+  const upper=rivers.find(r=>feeds(r,f)), lower=rivers.find(r=>receives(r,f));
   const spans=44;
   for(let i=0;i<=spans;i++) {
     const u=2*i/spans-1, cross=u*w;
     const reach=.23+.17*Math.sin(u*19)+.084*Math.sin(u*32);
     const x=foot.x+dir.x*reach-dir.z*cross, z=foot.z+dir.z*reach+dir.x*cross;
-    // Curl the crest into the round end of the upper reach. Below the
-    // crest all vertices of each strand share the same horizontal point.
-    const back=Math.max(.16,setback+.16-Math.sqrt(Math.max(0,radius*radius-cross*cross)));
-    const ax=lip.x-dir.x*back-dir.z*cross, az=lip.z-dir.z*back+dir.x*cross;
+    const top=upper ? capContact(upper,true,w,u) : {x:lip.x-dir.z*cross,z:lip.z+dir.x*cross,y:lip.y};
+    const base=lower ? capContact(lower,false,w,u) : {x,z,y:foot.y};
     const cut=Math.min(drop*.12,.46);
-    points.push(ax,lip.y+.028,az, T.MathUtils.lerp(ax,x,.82),lip.y+.06+reach*.13, T.MathUtils.lerp(az,z,.82),
-      x,lip.y-cut,z, x,foot.y-.34,z);
+    // Start exactly on the upper plane. Plumb final strands enter the
+    // actual pool, rather than stopping at the authored foot on a dry bank.
+    points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.82),top.y+.06+reach*.13,T.MathUtils.lerp(top.z,z,.82),
+      base.x,top.y-cut,base.z, base.x,base.y-.34,base.z);
     coords.push(u,0,u,.035,u,.09,u,1);
     if(i) for(let j=0;j<3;j++) {
       const k=i*4+j;
@@ -103,9 +112,10 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   // particles or per-frame geometry edits. Expand the cull bound for drift.
   const spray=new T.BufferGeometry(), p:number[]=[], uv:number[]=[], ix:number[]=[];
   for(let i=0;i<15;i++) {
-    const d=w*(i/14-.5)*1.9, k=i*4;
+    const t=(i/14-.5)*1.9, d=w*t, k=i*4;
+    const hit=lower ? capContact(lower,false,w,t) : {x:foot.x-dir.z*d,y:foot.y,z:foot.z+dir.x*d};
     for(const u of [-1,1]) for(const v of [-1,1]) {
-      p.push(foot.x-dir.z*d+dir.x*.75,foot.y,foot.z+dir.x*d+dir.z*.75);
+      p.push(hit.x+dir.x*.75,hit.y,hit.z+dir.z*.75);
       uv.push(u,v,(i*.618)%1);
     }
     ix.push(k,k+2,k+1,k+1,k+2,k+3);
