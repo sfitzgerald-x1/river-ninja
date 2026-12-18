@@ -17,6 +17,12 @@ describe('first combat lessons', () => {
     expect(encounter(hud, [{ ...heavy, kind: 'shogun' }])).toBe('throw');
     expect(encounter(hud, [{ ...heavy, hp: 0 }, { ...heavy, pos: { x: 30, y: 1, z: 24 } }])).toBeNull();
   });
+  it('still recognizes the same guard for throws once Heavy has been taught', () => {
+    const guards = [{ ...enemy, ninjaClass: 'heavy' }] as const;
+    expect(encounter(hud, guards, true)).toBe('heavy');
+    expect(encounter(hud, guards, false)).toBe('throw');
+    expect(encounter({ ...hud, affordances: ['throw'] }, guards, false)).toBe('throw');
+  });
   it('recognizes a nearby enemy or explicit combat cues without requiring lock-on', () => {
     expect(encounter(hud, [player, enemy])).toBe('throw');
     expect(encounter({ ...hud, affordances: ['throw'] })).toBe('throw');

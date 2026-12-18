@@ -7,7 +7,11 @@ type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaCl
 type Lesson = 'heavy' | 'throw';
 
 // Proximity is only a teaching cue. Combat decides eligibility, line of sight and aim.
-export function encounter(hud: Pick<TouchHud, 'boss' | 'lockOn' | 'affordances'> & { player?: Contact }, views?: readonly Contact[]): Lesson | null {
+export function encounter(
+  hud: Pick<TouchHud, 'boss' | 'lockOn' | 'affordances'> & { player?: Contact },
+  views?: readonly Contact[],
+  allowHeavy = true,
+): Lesson | null {
   let lesson: Lesson | null = hud.boss || hud.lockOn || hud.affordances?.includes('throw') ? 'throw' : null;
   const player = hud.player;
   if (!views || !player || (player.presence ?? 1) < 0.95) return lesson;
@@ -16,7 +20,8 @@ export function encounter(hud: Pick<TouchHud, 'boss' | 'lockOn' | 'affordances'>
     if (v.kind === 'player' || v.hp <= 0 || v.presence === 0) continue;
     const dx = v.pos.x - p.x, dy = v.pos.y - p.y, dz = v.pos.z - p.z;
     if (dx * dx + dy * dy + dz * dz > 18 * 18) continue;
-    // A guard in a mixed squad takes priority over the general throw lesson.
+    // Once Heavy has been taught, the same guard can teach the general throw lesson.
+    if (!allowHeavy) return 'throw';
     if (v.kind === 'ninja' && v.ninjaClass === 'heavy') return 'heavy';
     lesson = 'throw';
   }
@@ -69,8 +74,8 @@ export class CombatHints {
     }
     if (this.prompt) return;
     if (this.lesson && (performance.now() >= this.until || (this.lesson === 'throw' && !this.ammo))) this.hideLesson();
-    if (this.taught.heavy && (this.taught.throw || this.lesson || !this.ammo)) return;
-    const next = encounter(hud, views);
+    if (this.lesson === 'heavy' || (this.taught.heavy && (this.taught.throw || !this.ammo))) return;
+    const next = encounter(hud, views, !this.taught.heavy);
     if (!next || this.taught[next] || (next === 'throw' && !this.ammo)) return;
     this.taught[next] = true;
     this.lesson = next;

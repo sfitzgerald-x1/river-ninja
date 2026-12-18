@@ -72,7 +72,7 @@ const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
   'Left: drag to move. Push to the rim or push twice to sprint.',
   'Right: drag to look, tap to slash or hold and release to spin.',
-  'Move to aim a light strike. Tap the sword for Heavy. Light, light, Heavy launches.',
+  'Tap the sword to preview the Heavy input.',
   'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
   'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
   'Gold seals: Berserk protects for 5 s. Tap Fire for a blast (3 charges).',

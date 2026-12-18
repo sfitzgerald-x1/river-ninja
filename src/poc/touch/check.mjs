@@ -201,7 +201,11 @@ try {
     const { ABILITY_ORDER } = await import('/src/core/contract.ts');
     const canvas = document.querySelector('canvas');
     const input = new Input(canvas);
-    const touch = createTouchControls(input, canvas);
+    let touch = createTouchControls(input, canvas);
+    window.resetLessons = () => {
+      touch.dispose();
+      touch = createTouchControls(input, canvas);
+    };
     window.sample = () => input.sample();
     window.hud = (state, count, cooldown, shuriken = 5, nearby = false, fire = 3, phase = 1, active = 0) => {
       const slots = [{ active }, { charges: fire, chargesMax: 3 }, { charges: phase, chargesMax: 1, active }];
@@ -309,6 +313,21 @@ try {
     assert.equal(await page.locator('.ability:visible').count(), 0);
     assert.equal(await page.evaluate(() => window.sample().released.attack), true);
   }
+  // Fresh player, same guard throughout. Heavy stays up until tapped, then yields to throw.
+  await page.evaluate(() => {
+    window.resetLessons();
+    window.hud('running', 3, 0, 5, 'heavy');
+    window.hud('running', 3, 0, 5, 'heavy');
+  });
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Heavy');
+  await button('heavy').tap();
+  await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
+  await button('throw').tap();
+  await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
+  assert.equal(await hint.isVisible(), false);
   await page.close();
   const desktop = await browser.newPage();
   desktop.on('pageerror', onError);
