@@ -96,42 +96,47 @@ export interface AscentLayout {
 
 const r = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
 
-/** THE OPENING FRAME (layout v0.7): from the spawn the player looks straight down the grove path's first leg at the
- *  sakura glade's fire, ≈ 70 m away; the bamboo opens a view corridor along this axis. */
-export const SPAWN_AXIS = { from: [62, -300] as [number, number], to: [52, -231] as [number, number] };
-/** The closed gate behind the spawn, 8 m back: it spans the valley mouth (x 56…68) — a level boundary, not a fort gate;
- *  the road starts at its doors. */
-export const SPAWN_GATE = { x0: 56, x1: 68, z0: -310, z1: -308, top: 10.6 } as const;
-/** The grove path: straight for the first 28 m along the axis, then one gentle S-bend (± 3 m, period 30.5 m) inside the
- *  view corridor, ending on the glade's floor. Sampled every 2 m through the bend (each turn ≤ 15°). */
+/** THE OPENING (layout v0.8, cut 1A-2): the player starts on a RISE just inside the closed gate and looks down the
+ *  road's straight first leg and on, over the bamboo tops, to the great sakura's crown and the fire's smoke in the
+ *  glade ≈ 163 m away; the road walks 178 m to the fire, winding through the bamboo of a tight valley. */
+export const SPAWN_AXIS = { from: [62, -425] as [number, number], to: [52, -262] as [number, number] };
+/** The closed gate behind the spawn, 8 m back: it spans the valley mouth (x 56…68) with the river's grated water arch
+ *  beside it (x 68…71) — a level boundary, not a fort gate; the road starts at its doors. */
+export const SPAWN_GATE = { x0: 56, x1: 68, z0: -435, z1: -433, top: 10.6, arch: { x0: 68, x1: 71 } } as const;
+/** The road's three river crossings (cut 1A-2), by road distance from the spawn: a plank bridge, stepping stones just
+ *  before the glade, a paved ford (ambush 2). */
+export const CROSSINGS = {
+  bridge: { s: 62, x: 59.19, z: -363.56 },
+  stones: { s: 155, x: 52.67, z: -277.8 },
+  ford: { s: 225, x: 63.47, z: -210.63 },
+} as const;
+/** The road from the gate to where the valley opens at the river (z −163): the straight, downhill first leg (55 m) from
+ *  the spawn's rise, one smooth S-bend (± 11 m) through the bamboo, the glade (past the fire on its +X side), and on. */
 function grovePath(): [number, number, number][] {
-  const [sx, sz] = SPAWN_AXIS.from;
-  const dx = SPAWN_AXIS.to[0] - sx;
-  const dz = SPAWN_AXIS.to[1] - sz;
-  const L = Math.hypot(dx, dz);
-  const u = [dx / L, dz / L];
-  const n = [u[1], -u[0]];
-  const s0 = 28;
-  const P = 30.5;
-  const q = (v: number) => Math.round(v * 100) / 100;
-  const at = (s: number, y: number): [number, number, number] => {
-    const lat = s > s0 && s < s0 + P ? 3 * Math.sin((2 * Math.PI * (s - s0)) / P) : 0;
-    return [q(sx + s * u[0] + lat * n[0]), y, q(sz + s * u[1] + lat * n[1])];
-  };
-  const out: [number, number, number][] = [at(-7.6, 2), at(0, 2), at(14, 2)];
-  for (let s = s0; s <= 58; s += 2) out.push(at(s, q(2 + (0.6 * s) / 58)));
-  // through the glade east of the fire, then on through the bamboo, winding, to where the valley opens at the river
-  out.push([58, 3, -237], [59.5, 3, -229], [58, 3, -219.5], [64, 3.2, -210], [68, 3.6, -195], [60, 4, -181], [47, 4.4, -173], [42, 4.8, -163]);
-  return out;
+  return [
+    [62.19, 10, -432.9],
+    [62, 10, -425],
+    [60.32, 6.44, -397.55],
+    [58.63, 3, -370.1],
+    [58.7, 3.02, -366.59], [59.19, 3.03, -363.56], [60.01, 3.04, -360.5], [61.07, 3.05, -357.43], [62.23, 3.07, -354.35],
+    [63.36, 3.08, -351.28], [64.34, 3.09, -348.21], [65.03, 3.11, -345.16], [65.33, 3.12, -342.14], [65.16, 3.13, -339.15],
+    [64.5, 3.14, -336.18], [63.35, 3.15, -333.25], [61.75, 3.17, -330.34], [59.78, 3.18, -327.45], [57.56, 3.2, -324.58],
+    [55.23, 3.21, -321.72], [52.93, 3.23, -318.86], [50.8, 3.24, -315.98], [48.97, 3.26, -313.09], [47.53, 3.27, -310.17],
+    [46.57, 3.28, -307.22], [46.11, 3.29, -304.25], [46.14, 3.3, -301.24], [46.6, 3.32, -298.2], [47.42, 3.33, -295.15],
+    [48.48, 3.35, -292.08], [49.64, 3.36, -289], [50.77, 3.37, -285.93], [51.74, 3.39, -282.86], [52.44, 3.4, -279.81],
+    [52.78, 3.41, -276.79],
+    [58, 3.45, -268], [59.5, 3.48, -261], [58, 3.53, -254],
+    [60, 3.71, -240], [66, 3.96, -222], [62, 4.2, -204], [52, 4.42, -190], [44, 4.63, -176], [42, 4.8, -163],
+  ];
 }
 const GROVE_END = grovePath()[grovePath().length - 1];
 
 export const ASCENT: AscentLayout = {
-  bounds: r(-150, -330, 150, 305),
+  bounds: r(-150, -460, 150, 305),
   stops: [
-    { id: 'spawn', name: 'The bamboo road', kind: 'spawn', centre: [SPAWN_AXIS.from[0], SPAWN_AXIS.from[1]], y: 2, pad: r(59, -303, 65, -297), annex: [r(47, -306, 77, -262)] },
+    { id: 'spawn', name: 'The bamboo road', kind: 'spawn', centre: [SPAWN_AXIS.from[0], SPAWN_AXIS.from[1]], y: 10, pad: r(59, -428, 65, -422) },
     // the camp's centre IS its fire: the spawn's view axis (the terrain's `viewAxis`) runs spawn centre → camp centre
-    { id: 'camp', name: 'The sakura glade', kind: 'camp', centre: [SPAWN_AXIS.to[0], SPAWN_AXIS.to[1]], y: 3, pad: r(40, -243, 64, -219) },
+    { id: 'camp', name: 'The sakura glade', kind: 'camp', centre: [SPAWN_AXIS.to[0], SPAWN_AXIS.to[1]], y: 3.45, pad: r(40, -274, 64, -250) },
     {
       id: 'A1',
       name: "The Bandit King's toll camp",
@@ -261,10 +266,18 @@ export const ASCENT: AscentLayout = {
       [0, 7, -78],
       [19, 6, -105],
       [26, 4.5, -140], // under the toll camp's bridge (deck 6 + 0.4)
-      [20, 3, -190],
-      [12, 1.5, -240],
-      [8, 0.8, -290],
-      [4, 0.3, -335],
+      // (layout v0.8, the terrain coder's course: the river runs INSIDE the bamboo valley beside the road, 5 m wide,
+      // and crosses it three times)
+      [28, 4.4, -152], [32, 4.3, -166], [37, 4.15, -180], [45, 4.0, -193], [54, 3.8, -203],
+      [63.47, 3.5, -210.63], // (iii) the ford: the road dips over the paving
+      [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [69, 3.0, -266], // +X of the road, outside the glade
+      [66, 2.9, -272], [62, 2.8, -279],
+      [52.67, 2.7, -277.8], // (ii) the stepping stones
+      [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
+      [59.19, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
+      [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+      [69.5, 0.6, -434], // the gate's grated water arch (x 68…71)
+      [69.5, 0.4, -447], [69.5, 0.3, -460], // a closed culvert to the level's edge
     ],
     falls: [
       { at: 1, drop: 4.3 },
@@ -277,8 +290,10 @@ export const ASCENT: AscentLayout = {
   pond: { centre: [-30, -38], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -38], r: 9, topY: 22 }, spill: 16 },
   groups: [
     // the grove's lone scouts: unaware, looking down the path (the first one is in the opening frame, 24 m ahead)
-    { id: 14, stop: 'spawn', name: 'the first scout and the first ambush', at: [56, -262], members: ['bandit', 'bandit', 'bandit'] },
-    { id: 1, stop: 'camp', name: 'round the fire', at: [52, -231], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
+    { id: 14, stop: 'spawn', name: 'the first scout and the first ambush', at: [66, -370], members: ['bandit', 'bandit', 'bandit'] },
+    { id: 16, stop: 'spawn', name: 'the road patrol', at: [50, -310], members: ['bandit', 'bandit'] },
+    { id: 1, stop: 'camp', name: 'round the fire', at: [52, -262], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
+    { id: 17, stop: 'camp', name: 'the ford ambush', at: [54, -218], members: ['bandit', 'bandit', 'bandit'] },
     { id: 2, stop: 'A1', name: 'the bridge toll', at: [38, -152], members: ['bandit', 'bandit', 'archer'] },
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
     { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-24, -118], members: ['bandit', 'bandit'] },

@@ -9,7 +9,7 @@ import { PAINT, rectXZ, TerrainComposer, type RectXZ } from '../terrain';
 import { ASCENT, type AscentLayout, type Rect } from './layout';
 
 /** The heightfield grid: 2 m cells over the bounds plus one cell. */
-export const GRID = { originX: -152, originZ: -332, cell: 2, cols: 153, rows: 321 } as const; // bounds ± 2 m (layout v0.7: z0 −330)
+export const GRID = { originX: -152, originZ: -462, cell: 2, cols: 153, rows: 386 } as const; // bounds ± 2 m (layout v0.8: z0 −460)
 /** Depth of the flowing river and the pond; the lantern court's reflecting channel. */
 export const RIVER_DEPTH = 2.6;
 export const CHANNEL = { z: 15.75, width: 3.5, depth: 0.3, x0: -34.5, x1: -5.5 } as const;

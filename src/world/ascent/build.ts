@@ -12,7 +12,7 @@ import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { ASCENT, CROSSINGS, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { trunkClimbable } from '../metrics';
@@ -31,7 +31,7 @@ export interface AscentOptions {
 export const GREAT_TREES = {
   // at the glade's west edge, 11 m from the fire (outside its crown's drip line): the fire and its smoke stand free of
   // the tree as seen from the spawn; the crown rises behind-left of them
-  sakura: { x: 43, z: -224, scale: 1.9 },
+  sakura: { x: 43, z: -255, scale: 2.3 },
   island: { x: -32.8, z: -39, scale: 2.3 },
 } as const;
 /** The sakura camp's fire: the glade's centre, on the spawn's view axis (the camp stop's centre). */
@@ -46,13 +46,23 @@ export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -237, rx: 48, rz
 export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
 /** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
  *  the sakura's trunk. */
-const BEHIND: [number, number] = [SPAWN_AXIS.from[0] + 0.1434 * 8, SPAWN_AXIS.from[1] - 0.9897 * 8]; // at the gate: the camera stands there
-export const VIEW_LANES = [
-  { points: [BEHIND, SPAWN_AXIS.from, SPAWN_AXIS.to] as [number, number][], half: 3 },
-  // …and to both sides of the sakura's crown (it stands left of the axis; its crown spreads ≈ 9 m)
-  { points: [BEHIND, SPAWN_AXIS.from, [40.3, -224.4]] as [number, number][], half: 3 },
-  { points: [BEHIND, SPAWN_AXIS.from, [45.7, -223.6]] as [number, number][], half: 3 },
-];
+/** The spawn camera (core's rig at the spawn pose: 6.3 m behind the player, 3.1 m over the feet) and the sight lines the
+ *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
+ *  them is drawn shorter (a height band, never a cleared strip). */
+export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
+export function sightTargets(): { x: number; y: number; z: number }[] {
+  const t = GREAT_TREES.sakura;
+  const g = stopY('camp');
+  const h = DECOR_SIZE.blossom.h * t.scale;
+  return [
+    { x: t.x, y: g + 0.62 * h, z: t.z },
+    { x: t.x - 3, y: g + 0.62 * h, z: t.z },
+    { x: t.x + 3, y: g + 0.62 * h, z: t.z },
+    { x: CAMP_FIRE.x, y: g + 6, z: CAMP_FIRE.z },
+    { x: CAMP_FIRE.x, y: g + 9, z: CAMP_FIRE.z },
+  ];
+}
+
 /** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
 export const GROVES = GROVE_DATA;
 export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
@@ -247,8 +257,74 @@ function spawnGate(b: LevelBuilder): void {
   b.grounded(rectXZ(G.x0 + 1.2, G.z0 + 0.4, G.x1 - 1.2, G.z1 - 0.4), r3(g + 6.5), 'wood', { tag: 'gate-door', group: grp });
   b.solid(box3(G.x0 + 1.2, r3(g + 6.5), G.z0, G.x1 - 1.2, r3(top - 0.6), G.z1), 'wood', { tag: 'gatehouse', group: grp });
   b.solid(box3(G.x0, r3(top - 0.6), G.z0 - 0.5, G.x1, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  // the river's grated water arch beside it (x 68…71): the gatehouse's east bay, an iron grate from the river bed up
+  const A = G.arch;
+  b.grounded(rectXZ(A.x0, G.z0 + 0.8, A.x1, G.z1 - 0.8), r3(top - 0.6), 'wood', { tag: 'grate', group: grp });
+  b.solid(box3(A.x0, r3(top - 0.6), G.z0 - 0.5, A.x1 + 1.2, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  b.grounded(rectXZ(A.x1, G.z0 - 0.3, A.x1 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
   // two lanterns before it, on the road's edges
   for (const x of [G.x0 + 2.4, G.x1 - 2.4]) b.decorAt('stoneLantern', x, G.z1 + 1.6, { scale: 0.9, y: r3(b.th(x, G.z1 + 1.6)) });
+}
+
+// ------------------------------------------------------------------------------------------------ the crossings
+/** The river's surface and its local course at (x, z): the nearest flowing segment's interpolated surface, its
+ *  half width and its direction. */
+function riverAt(b: LevelBuilder, x: number, z: number): { y: number; half: number; dx: number; dz: number; d: number } {
+  let best = { y: 0, half: 0, dx: 1, dz: 0, d: Infinity };
+  for (const rv of b.rivers) {
+    if (!(rv.flow > 0)) continue;
+    for (let k = 1; k < rv.points.length; k++) {
+      const a = rv.points[k - 1];
+      const c = rv.points[k];
+      const ex = c.x - a.x;
+      const ez = c.y - a.y;
+      const L2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / L2));
+      const d = Math.hypot(a.x + ex * t - x, a.y + ez * t - z);
+      if (d < best.d) {
+        const L = Math.sqrt(L2);
+        best = { y: rv.surfaceY[k - 1] + (rv.surfaceY[k] - rv.surfaceY[k - 1]) * t, half: (rv.widths[k - 1] + (rv.widths[k] - rv.widths[k - 1]) * t) / 2, dx: ex / L, dz: ez / L, d };
+      }
+    }
+  }
+  return best;
+}
+/** The road's three crossings of the valley river (cut 1A-2), all complete things on the road:
+ *  (i) a PLANK BRIDGE: a timber deck at the road's height along the road, abutting the banks, with 0.3 m rails;
+ *  (ii) STEPPING STONES: round, flat-topped river stones (1.1 m across, 0.4 m gaps: walked, not jumped) 0.3 m over the
+ *       water;
+ *  (iii) a paved FORD: flat stone pavers 0.3 m under the water across the road's width. */
+function riverCrossings(b: LevelBuilder): void {
+  const G = 1320; // the crossings' site
+  // (i) the plank bridge: the road runs ≈ +z there; span the river along z with 1.5 m on each bank
+  {
+    const c = CROSSINGS.bridge;
+    const r = riverAt(b, c.x, c.z);
+    const half = r.half / Math.max(0.3, Math.abs(r.dx)) + 1.5; // the river crosses the road at an angle
+    const deck = r3(Math.max(r.y + 1.0, b.th(c.x, c.z - half), b.th(c.x, c.z + half)));
+    const z0 = r3(c.z - half);
+    const z1 = r3(c.z + half);
+    b.solid(box3(c.x - 1.8, r3(deck - 0.35), z0, c.x + 1.8, deck, z1), 'wood', { tag: 'bridge', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.1 : c.x + 1.8, deck, z0 + 0.6, sx < 0 ? c.x - 1.8 : c.x + 2.1, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    // two piers in the water under the deck's middle
+    for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
+  }
+  // (ii) the stepping stones: along the road (≈ +z) across the channel
+  {
+    const c = CROSSINGS.stones;
+    const r = riverAt(b, c.x, c.z);
+    const across = r.half / Math.max(0.3, Math.abs(r.dx)) + 0.2;
+    const top = r3(r.y + 0.3);
+    for (let z = c.z - across + 0.55; z <= c.z + across - 0.55 + 1e-6; z += 1.5) b.grounded(rectXZ(c.x - 0.55, r3(z - 0.55), c.x + 0.55, r3(z + 0.55)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+  }
+  // (iii) the ford: pavers across the road's width where it crosses the water
+  {
+    const c = CROSSINGS.ford;
+    const r = riverAt(b, c.x, c.z);
+    const along = r.half / 0.6 + 0.5;
+    const top = r3(r.y - 0.3);
+    b.solid(box3(c.x - 1.8, r3(top - 0.3), r3(c.z - along), c.x + 1.8, top, r3(c.z + along)), 'stone', { tag: 'ford-paving', group: G });
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ paths
@@ -327,18 +403,29 @@ function campRing(b: LevelBuilder): void {
     const r = alongX ? rectXZ(x - 0.5, z - 0.3, x + 0.5, z + 0.3) : rectXZ(x - 0.3, z - 0.5, x + 0.3, z + 0.5);
     b.solid(box3(r.x0, r3(g - 0.1), r.z0, r.x1, r3(g + 0.4), r.z1), 'wood', { tag: 'seat', group: CAMP_SITE });
   }
-  for (const [x, z, yaw, sc] of [[45, -229.5, 1.2, 0.6], [47.5, -239.5, 0.5, 0.55]] as const) b.decorAt('house', x, z, { yaw, scale: sc, tag: 'bandit-tent', y: r3(b.th(x, z)) });
+  for (const [x, z, yaw, sc] of [[45, -260.5, 1.2, 0.6], [47.5, -270.5, 0.5, 0.55]] as const) b.decorAt('house', x, z, { yaw, scale: sc, tag: 'bandit-tent', y: r3(b.th(x, z)) });
 }
 
 /** Every group's posts, in the layout's group order. */
 const POSTS: Record<number, Post[]> = {
   // the scouts: alone on the grove path, unaware, looking down it (away from the spawn)
+  // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 85, past the plank bridge): two
+  // bandits in ONE cane patch 9 m off the road's +X side, facing it
   14: [
-    { x: 58.56, z: -276.25, yaw: -0.144 },
-    // the first ambush: two bandits in ONE patch of dense bamboo on the road's west side, 9 m off it (6 m of canes
-    // beyond the spawn's view corridor) and 4 m apart, facing it; one trigger on the road beside them
-    { x: 49.1, z: -263.2, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
-    { x: 46.5, z: -260.1, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
+    { x: 60.56, z: -401.47, yaw: -0.061 },
+    { x: 74.3, z: -343, yaw: -Math.PI / 2, ambush: { x: 65.27, z: -341.14, radius: 9 } },
+    { x: 74.3, z: -339, yaw: -Math.PI / 2, ambush: { x: 65.27, z: -341.14, radius: 9 } },
+  ],
+  // a patrol pair walking the road toward the player (s 140 → 110 and back)
+  16: [
+    { x: 46.6, z: -298.2, yaw: Math.PI, patrol: [[46.6, -298.2], [47.53, -310.17], [52.93, -318.86], [55.23, -321.72]] },
+    { x: 47.42, z: -295.15, yaw: Math.PI, patrol: [[47.42, -295.15], [46.57, -307.22], [50.8, -315.98], [55.23, -321.72]] },
+  ],
+  // the second ambush: three bandits in one cane patch beside the ford (s 225), springing when the player wades it
+  17: [
+    { x: 54.5, z: -216, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
+    { x: 55.5, z: -219.5, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
+    { x: 53, z: -220, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
   ],
   // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
   // toward the spawn's line of sight (south-south-east)
@@ -519,6 +606,23 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
  * Thicket zones over the spawn grove: 4 m cells holding ≥ 2 canes, and the cells the grove's paths run through between
  * canes (≥ 2 canes within 3 m: the footpath is concealed too — only the clearings stay open), merged along rows.
  */
+const stopY = (id: string) => ASCENT.stops.find((st) => st.id === id)!.y;
+/** The tallest a cane at (x, z) may be (its leaf crown 1.45 m + 0.3 m clear of every opening sight line). */
+function sightCap(b: LevelBuilder, x: number, z: number): number {
+  const C = SPAWN_CAMERA;
+  let cap = 99;
+  for (const t of sightTargets()) {
+    const dx = t.x - C.x;
+    const dz = t.z - C.z;
+    const L2 = dx * dx + dz * dz;
+    const k = Math.max(0, Math.min(1, ((x - C.x) * dx + (z - C.z) * dz) / L2));
+    const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
+    if (lat > 1.45 + 0.3 + 0.2) continue;
+    cap = Math.min(cap, C.y + (t.y - C.y) * k - b.th(x, z) - 0.4);
+  }
+  return cap;
+}
+
 /** Over a river or pond (within its half width + 0.4 m). */
 function wetAt(b: LevelBuilder, x: number, z: number): boolean {
   for (const rv of b.rivers)
@@ -701,6 +805,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   }
   const forts = buildArenas(b, seals);
   spawnGate(b);
+  riverCrossings(b);
   toriiAlong(b);
   // (no branch: nothing sticks out of the trunk — the climbable trunk's top is the perch)
   greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 0);
@@ -742,9 +847,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       paths: [road],
       pathWidth: 3.6,
       clearings: [{ ...GLADE }],
-      lanes: VIEW_LANES,
-      flank: { width: 4, boost: 0.5 },
       road: true,
+      heightCap: (x, z) => sightCap(b, x, z),
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids

@@ -2,7 +2,7 @@
 import type { DecorKind, Level } from '../core/contract';
 import { box3, type Rng } from '../core/math';
 import type { LevelBuilder } from './builder';
-import { BAMBOO, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, DECOR_SIZE, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import type { RectXZ } from './terrain';
 
 export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple'>;
@@ -62,6 +62,9 @@ export interface GroveSpec {
   lanes?: { points: [number, number][]; half: number }[];
   /** Denser bamboo along the lanes' flanks: the density field gains `boost` between `half` and `half + width` m. */
   flank?: { width: number; boost: number };
+  /** The tallest cane allowed at a point (m): a sight line passes over the bamboo there. Canes are drawn shorter (scale
+   *  ≥ 0.35); none where even that would block. */
+  heightCap?: (x: number, z: number) => number;
   /** A ROAD grove: no generated footpaths or clearings — only the authored paths (open roads, never under a thicket)
    *  and clearings cut it. */
   road?: boolean;
@@ -202,6 +205,11 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const ang = rng.range(0, 6.28);
     const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dn) * 1000) / 1000);
     if (edge <= 0 || dn < 0.04) continue;
+    if (spec.heightCap) {
+      const cap = spec.heightCap(x, z) / DECOR_SIZE.bamboo.h;
+      if (cap < 0.35) continue;
+      for (let i = 0; i < scales.length; i++) scales[i] = Math.round(Math.min(scales[i], cap) * 1000) / 1000;
+    }
     const spacing = B.spacing[1] - (B.spacing[1] - B.spacing[0]) * dn;
     const offs: [number, number][] = n === 1 ? [[0, 0]] : n === 2 ? [[-0.16, 0], [0.16, 0]] : [[0.19, 0], [-0.095, 0.165], [-0.095, -0.165]];
     const canes: Cane[] = offs.map(([ox, oz], i) => {
