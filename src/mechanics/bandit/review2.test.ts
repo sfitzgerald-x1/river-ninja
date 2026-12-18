@@ -1,7 +1,7 @@
 // G3 — the re-review of G2 (0e7bd24): the footing guard checks the LANDING and never cancels gravity (B1); steering and
 // the motor share one drop rule, and a refused move is fed back to steering (B2); an equal-time relay never overwrites
 // direct sight (should).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -9,6 +9,10 @@ import { box3, distXZ } from '../../core/math';
 import { applyGravity } from '../shared/kinematics';
 import { hazardFor } from './common';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 

@@ -1,7 +1,7 @@
 // THE BANDIT KING: identity / major rules, ambush, armour and poise, every attack (tell, damage, answer window with the
 // real player, line of sight), the wall stun (palisade, crate, ledge, closed gate, thin cover), henchmen (start, waves,
 // cap, entry points), enrage, engage / disengage / reset / defeat events, a phased player, determinism and cost.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, HitKind } from '../../core/contract';
 import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -14,6 +14,10 @@ import { AMBUSH, BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn } from './arena';
 import { KING_AI, type BanditKing } from './king';
 import { at, flatLevel, setup, setupReal, solid, zone, type World } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
