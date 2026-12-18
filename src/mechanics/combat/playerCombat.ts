@@ -790,7 +790,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     const me = chestOf(self);
     // a press now would start a swipe: idle, or a ground swipe at its chain point (the same rule as start())
-    const openerCanChain = a?.kind !== 'swipe' || !isOpener(a.move) ||
+    // (the gate applies only while that opener's link is switched ON: with it off the cue is main's)
+    const openerLinkEnabled = a?.kind === 'swipe' && (a.move === 'sprint' ? DEPTH.sprintChain : a.move === 'slide' && DEPTH.slideChain);
+    const openerCanChain = !openerLinkEnabled ||
       (opensLink(a) && !a.linkForfeit && !!this.window && this.rclock >= this.window.opens - EPS && this.rclock <= this.window.closes + EPS);
     const chainable = !!a && a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && openerCanChain;
     const free = canStartAttack(motor) && (!a || chainable);
