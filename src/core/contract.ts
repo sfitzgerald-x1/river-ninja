@@ -313,6 +313,17 @@ export interface Backdrop {
   seed: number;
 }
 
+/** A waterfall: water leaves the upper reach at `lip` (world point on the lip's centre, water-surface height) and lands at
+ *  `foot` (world point at the plunge pool's surface). `dir` = unit XZ flow direction; `halfWidth` = half the sheet's
+ *  width (m) across `dir`; `drop` = lip.y − foot.y (m, > 0). */
+export interface Fall {
+  lip: Vec3;
+  foot: Vec3;
+  dir: { x: number; z: number };
+  halfWidth: number;
+  drop: number;
+}
+
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
@@ -320,6 +331,10 @@ export interface Level {
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
+  /** Optional waterfalls joining river reaches (where water drops from one pool to the next). Visual + validator data:
+   *  the water surface never spans a fall (each reach ends at its lip); renderers draw a vertical falling-water ribbon from
+   *  `lip` down to `foot` plus foam / mist, and validators can check reaches against them. Absent = none. */
+  falls?: Fall[];
   decor: Decor[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
