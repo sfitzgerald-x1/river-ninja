@@ -1,0 +1,375 @@
+// STEERING EXPERIMENT: headless metrics. Runs scripted keyboard scenarios through the real sim (SteerSession) and
+// measures the chase camera honestly: positional jerk, view angular velocity, how often terrain / walls hide the player,
+// U-turn times and steering arc radii. The SAME player trajectory is also fed to main's ThirdPersonCamera with its
+// mouse-idle auto-follow (src/game/main.ts followYaw) as a baseline.
+import { ThirdPersonCamera } from '../core/camera';
+import type { Action, Level } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
+import { angleDiff, yawOf, type Vec3 } from '../core/math';
+import type { PhysicsWorld } from '../core/physics';
+import type { MotorMode } from '../mechanics/shared/player';
+import { MOVE } from '../mechanics/shared/tuning';
+import { MAIN_ROUTE } from '../world';
+import { KeyBot, steerKeys } from './bot';
+import { SteerSession } from './session';
+
+export interface CamSample {
+  pos: Vec3;
+  target: Vec3;
+  fov: number;
+}
+export interface Frame {
+  t: number;
+  feet: Vec3;
+  vel: Vec3;
+  yaw: number;
+  heading: number;
+  mode: MotorMode;
+  height: number;
+  keys: Action[];
+  cam: CamSample;
+  camYaw: number;
+  base: CamSample;
+  lockTarget: Vec3 | null;
+}
+
+export interface ScenarioCtx {
+  s: SteerSession;
+  t: number;
+  /** Scenario scratch state. */
+  st: Record<string, number | boolean>;
+}
+export interface Scenario {
+  name: string;
+  level: 'test' | 'valley';
+  spawn?: { pos: Vec3; yaw: number };
+  enemies?: boolean;
+  duration: number;
+  /** Keys held this step. */
+  keys(c: ScenarioCtx): Action[];
+  /** Optional: when the measured manoeuvre starts (U-turns) and the arc window. */
+  uturnAt?: number;
+  arcWindow?: [number, number];
+}
+
+/** Main's mouse-idle auto-follow (src/game/main.ts followYaw, pointer not captured). */
+function baselineAutoYaw(cam: ThirdPersonCamera, vel: Vec3): { yaw: number; weight: number } | null {
+  const speed = Math.hypot(vel.x, vel.z);
+  if (speed < 2) return null;
+  const heading = yawOf({ x: vel.x, y: 0, z: vel.z });
+  if (Math.abs(angleDiff(cam.yaw, heading)) > 1.3) return null;
+  return { yaw: heading, weight: 3.2 * Math.min(1, speed / 8) };
+}
+
+export function runScenario(sc: Scenario, level: Level): Frame[] {
+  const s = new SteerSession({ level, spawn: sc.spawn, enemies: sc.enemies ?? false });
+  const bot = new KeyBot();
+  const base = new ThirdPersonCamera();
+  base.snap(s.player.pos, sc.spawn?.yaw ?? level.spawns.playerYaw);
+  const frames: Frame[] = [];
+  const st: Record<string, number | boolean> = {};
+  const n = Math.round(sc.duration / FIXED_DT);
+  for (let k = 0; k < n; k++) {
+    const t = k * FIXED_DT;
+    const keys = sc.keys({ s, t, st });
+    s.step(bot.sample(keys));
+    s.updateCamera(FIXED_DT);
+    base.follow(s.player.pos, FIXED_DT, s.sim.physics, { autoYaw: baselineAutoYaw(base, s.player.vel) });
+    const m = s.player.motor;
+    const lt = s.lockActor();
+    frames.push({
+      t: t + FIXED_DT,
+      feet: { ...m.pos },
+      vel: { ...m.vel },
+      yaw: m.yaw,
+      heading: s.steer.heading,
+      mode: m.mode,
+      height: m.height,
+      keys,
+      cam: { pos: { ...s.cam.position }, target: { ...s.cam.target }, fov: s.cam.fov },
+      camYaw: s.cam.yaw,
+      base: { pos: { ...base.position }, target: { ...base.target }, fov: base.fov },
+      lockTarget: lt ? { x: lt.pos.x, y: lt.pos.y + 1.2, z: lt.pos.z } : null,
+    });
+  }
+  return frames;
+}
+
+// ------------------------------------------------------------------------------------------------ statistics
+const pct = (xs: number[], p: number): number => {
+  if (!xs.length) return 0;
+  const a = [...xs].sort((x, y) => x - y);
+  return a[Math.min(a.length - 1, Math.floor(p * (a.length - 1)))];
+};
+const mean = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+const r1 = (v: number, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
+
+export interface CamStats {
+  jerkP50: number;
+  jerkP95: number;
+  jerkMax: number;
+  angVelMean: number;
+  angVelP95: number;
+  angVelMax: number;
+  angAccP95: number;
+  /** Fraction of frames where BOTH chest and head rays from the eye are blocked (terrain or any solid). */
+  hidden: number;
+  /** Fraction with at least one of the two blocked. */
+  partly: number;
+  /** Mean eye distance to the player's chest (m). */
+  meanDist: number;
+}
+
+function viewDir(c: CamSample): Vec3 {
+  const d = { x: c.target.x - c.pos.x, y: c.target.y - c.pos.y, z: c.target.z - c.pos.z };
+  const l = Math.hypot(d.x, d.y, d.z) || 1;
+  return { x: d.x / l, y: d.y / l, z: d.z / l };
+}
+
+export function camStats(frames: Frame[], which: 'cam' | 'base', physics: PhysicsWorld, skip = 10): CamStats {
+  const dt = FIXED_DT;
+  const F = frames.slice(skip);
+  const jerk: number[] = [];
+  for (let i = 3; i < F.length; i++) {
+    const p0 = F[i - 3][which].pos, p1 = F[i - 2][which].pos, p2 = F[i - 1][which].pos, p3 = F[i][which].pos;
+    const j = Math.hypot(p3.x - 3 * p2.x + 3 * p1.x - p0.x, p3.y - 3 * p2.y + 3 * p1.y - p0.y, p3.z - 3 * p2.z + 3 * p1.z - p0.z) / dt ** 3;
+    jerk.push(j);
+  }
+  const av: number[] = [];
+  for (let i = 1; i < F.length; i++) {
+    const a = viewDir(F[i - 1][which]), b = viewDir(F[i][which]);
+    const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
+    av.push((Math.acos(dot) * 180) / Math.PI / dt);
+  }
+  const acc: number[] = [];
+  for (let i = 1; i < av.length; i++) acc.push(Math.abs(av[i] - av[i - 1]) / dt);
+  let hidden = 0, partly = 0;
+  const dists: number[] = [];
+  for (const f of F) {
+    const eye = f[which].pos;
+    const chest = { x: f.feet.x, y: f.feet.y + f.height * 0.7, z: f.feet.z };
+    const head = { x: f.feet.x, y: f.feet.y + f.height * 0.95, z: f.feet.z };
+    const bc = physics.raycast(eye, chest) !== null;
+    const bh = physics.raycast(eye, head) !== null;
+    if (bc && bh) hidden++;
+    if (bc || bh) partly++;
+    dists.push(Math.hypot(eye.x - chest.x, eye.y - chest.y, eye.z - chest.z));
+  }
+  return {
+    jerkP50: r1(pct(jerk, 0.5)),
+    jerkP95: r1(pct(jerk, 0.95)),
+    jerkMax: r1(Math.max(0, ...jerk)),
+    angVelMean: r1(mean(av)),
+    angVelP95: r1(pct(av, 0.95)),
+    angVelMax: r1(Math.max(0, ...av)),
+    angAccP95: r1(pct(acc, 0.95)),
+    hidden: r1(hidden / Math.max(1, F.length), 3),
+    partly: r1(partly / Math.max(1, F.length), 3),
+    meanDist: r1(mean(dists), 2),
+  };
+}
+
+/** Time (s after `t0`) until the velocity heading has reversed (within 20°) at ≥ 60 % run speed, and until the camera
+ *  yaw has followed (within 20° of the reversed heading). */
+export function uturnTimes(frames: Frame[], t0: number): { reverse: number | null; camera: number | null; minSpeed: number } {
+  const i0 = frames.findIndex((f) => f.t >= t0);
+  const h0 = yawOf(frames[i0].vel);
+  const back = h0 + Math.PI;
+  let reverse: number | null = null;
+  let camera: number | null = null;
+  let minSpeed = Infinity;
+  for (let i = i0; i < frames.length; i++) {
+    const f = frames[i];
+    const sp = Math.hypot(f.vel.x, f.vel.z);
+    if (reverse === null) minSpeed = Math.min(minSpeed, sp);
+    if (reverse === null && sp >= 0.6 * MOVE.runSpeed && Math.abs(angleDiff(yawOf(f.vel), back)) < (20 * Math.PI) / 180) reverse = r1(f.t - t0, 2);
+    if (camera === null && Math.abs(angleDiff(f.camYaw, back)) < (20 * Math.PI) / 180) camera = r1(f.t - t0, 2);
+  }
+  return { reverse, camera, minSpeed: r1(minSpeed, 2) };
+}
+
+/** Steady-state arc: mean speed, mean |turn rate| of the velocity, radius = speed / rate. */
+export function arcRadius(frames: Frame[], w: [number, number]): { speed: number; turnDegS: number; radius: number } {
+  const F = frames.filter((f) => f.t >= w[0] && f.t <= w[1]);
+  const sp: number[] = [];
+  const rate: number[] = [];
+  for (let i = 1; i < F.length; i++) {
+    sp.push(Math.hypot(F[i].vel.x, F[i].vel.z));
+    rate.push(Math.abs(angleDiff(yawOf(F[i - 1].vel), yawOf(F[i].vel))) / FIXED_DT);
+  }
+  const s = mean(sp), r = mean(rate);
+  return { speed: r1(s, 2), turnDegS: r1((r * 180) / Math.PI), radius: r1(s / Math.max(r, 1e-6), 2) };
+}
+
+/** Fraction of locked frames where both the player's chest and the target are inside the frame (|ndc| ≤ 0.95). */
+export function lockFraming(frames: Frame[], aspect = 16 / 9): { lockedFrac: number; bothInFrame: number } {
+  const L = frames.filter((f) => f.lockTarget);
+  let both = 0;
+  for (const f of L) {
+    const inF = (p: Vec3) => {
+      const c = f.cam;
+      const fw = viewDir(c);
+      let r = { x: -fw.z, y: 0, z: fw.x }; // cross(fw, up) — right-handed, +Y up
+      const rl = Math.hypot(r.x, r.z) || 1;
+      r = { x: r.x / rl, y: 0, z: r.z / rl };
+      const u = { x: r.y * fw.z - r.z * fw.y, y: r.z * fw.x - r.x * fw.z, z: r.x * fw.y - r.y * fw.x };
+      const v = { x: p.x - c.pos.x, y: p.y - c.pos.y, z: p.z - c.pos.z };
+      const z = v.x * fw.x + v.y * fw.y + v.z * fw.z;
+      if (z <= 0.1) return false;
+      const th = Math.tan(((c.fov * Math.PI) / 180) / 2);
+      const x = (v.x * r.x + v.y * r.y + v.z * r.z) / (z * th * aspect);
+      const y = (v.x * u.x + v.y * u.y + v.z * u.z) / (z * th);
+      return Math.abs(x) <= 0.95 && Math.abs(y) <= 0.95;
+    };
+    if (inF({ x: f.feet.x, y: f.feet.y + 1.2, z: f.feet.z }) && inF(f.lockTarget!)) both++;
+  }
+  return { lockedFrac: r1(L.length / Math.max(1, frames.length), 3), bothInFrame: r1(both / Math.max(1, L.length), 3) };
+}
+
+/** Mode time shares (which parkour states a scenario really exercised). */
+export function modeShare(frames: Frame[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const f of frames) out[f.mode] = (out[f.mode] ?? 0) + FIXED_DT;
+  for (const k of Object.keys(out)) out[k] = r1(out[k], 2);
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ scenarios
+const W: Action[] = ['forward'];
+const OPEN = { pos: { x: -30, y: 0, z: -20 }, yaw: 0 };
+
+export const SCENARIOS: Scenario[] = [
+  {
+    name: 'slalom',
+    level: 'test',
+    spawn: OPEN,
+    duration: 8,
+    keys: ({ t }) => (t < 1 ? W : [...W, Math.floor((t - 1) / 0.9) % 2 === 0 ? 'left' : 'right']),
+  },
+  {
+    name: 'arc-run',
+    level: 'test',
+    spawn: { pos: { x: -40, y: 0, z: 0 }, yaw: 0 },
+    duration: 7,
+    arcWindow: [2.5, 7],
+    keys: ({ t }) => (t < 1 ? W : [...W, 'right']),
+  },
+  {
+    name: 'arc-sprint',
+    level: 'test',
+    spawn: { pos: { x: -40, y: 0, z: 0 }, yaw: 0 },
+    duration: 7,
+    arcWindow: [2.5, 7],
+    keys: ({ t }) => (t < 1 ? ['forward', 'sprint'] : ['forward', 'sprint', 'right']),
+  },
+  {
+    name: 'uturn-pivot (S)',
+    level: 'test',
+    spawn: OPEN,
+    duration: 5,
+    uturnAt: 2,
+    keys: ({ t }) => (t < 2 ? W : ['back']),
+  },
+  {
+    name: 'uturn-arc (W+D, run)',
+    level: 'test',
+    spawn: OPEN,
+    duration: 5,
+    uturnAt: 2,
+    keys: ({ t }) => (t < 2 ? W : [...W, 'right']),
+  },
+  {
+    name: 'uturn-arc (W+D, sprint)',
+    level: 'test',
+    spawn: OPEN,
+    duration: 6,
+    uturnAt: 2,
+    keys: ({ t }) => (t < 2 ? ['forward', 'sprint'] : ['forward', 'sprint', 'right']),
+  },
+  {
+    name: 'turn-in-place (D only)',
+    level: 'test',
+    spawn: OPEN,
+    duration: 3,
+    keys: ({ t }) => (t > 0.5 && t < 2.5 ? ['right'] : []),
+  },
+  {
+    name: 'wallrun',
+    level: 'test',
+    spawn: { pos: { x: 38, y: 0, z: 58 }, yaw: -0.25 },
+    duration: 6,
+    keys: ({ s, t, st }) => {
+      const k: Action[] = ['forward', 'sprint'];
+      if (s.player.motor.mode === 'wallRun') st.ran = true;
+      if (!st.ran) k.push(...steerKeys(s.steer.heading, s.player.pos, { x: 33.6, z: 74 }));
+      if (!st.jumped && s.player.pos.z > 67 && s.player.motor.grounded) {
+        st.jumped = true;
+        k.push('jump');
+      }
+      if (t > 4.5) return [];
+      return k;
+    },
+  },
+  {
+    name: 'climb cliff',
+    level: 'test',
+    spawn: { pos: { x: 15, y: 0, z: 76 }, yaw: 0 },
+    duration: 6.5,
+    keys: ({ t, s }) => {
+      const k: Action[] = ['forward'];
+      if (t > 1.2 && t < 1.3 && s.player.motor.grounded) k.push('jump');
+      return k;
+    },
+  },
+  {
+    name: 'fort wall',
+    level: 'test',
+    spawn: { pos: { x: -10, y: 0, z: 141 }, yaw: 0 },
+    duration: 7,
+    keys: ({ s, st }) => {
+      const k: Action[] = ['forward'];
+      if (!st.j && s.player.pos.z > 147.6 && s.player.motor.grounded) {
+        st.j = true;
+        k.push('jump');
+      }
+      return k;
+    },
+  },
+  {
+    name: 'lock-on circle',
+    level: 'test',
+    spawn: { pos: { x: 6, y: 0, z: 26 }, yaw: 0 },
+    enemies: true,
+    duration: 6,
+    keys: ({ t }) => {
+      if (t > 0.3 && t < 0.4) return ['lock'];
+      if (t > 0.8 && t < 4.5) return ['right'];
+      if (t >= 4.5) return ['left', 'back'];
+      return [];
+    },
+  },
+  {
+    name: 'valley route',
+    level: 'valley',
+    duration: 40,
+    keys: ({ s, st }) => {
+      // follow MAIN_ROUTE with A/D only (sprint held), jump at risers / vaults, slide under trunks
+      let i = (st.wp as number) ?? 1;
+      const p = s.player.pos;
+      while (i < MAIN_ROUTE.length && Math.hypot(MAIN_ROUTE[i].x - p.x, MAIN_ROUTE[i].z - p.z) < 3) i++;
+      st.wp = i;
+      if (i >= MAIN_ROUTE.length) return [];
+      const wp = MAIN_ROUTE[i];
+      const k: Action[] = ['forward', 'sprint', ...steerKeys(s.steer.heading, p, wp)];
+      const d = Math.hypot(wp.x - p.x, wp.z - p.z);
+      // stuck against something for 0.4 s (a riser, a rock): jump, like a player would
+      const sp = Math.hypot(s.player.vel.x, s.player.vel.z);
+      st.stuck = sp < 2 && s.player.motor.grounded ? ((st.stuck as number) ?? 0) + 1 / 60 : 0;
+      const wantJump = ((wp.move === 'jumpUp' || wp.move === 'gap') && d < 6 && s.player.motor.grounded) || (wp.move === 'climb' && d < 3) || (st.stuck as number) > 0.4;
+      if (wantJump && !st.jprev) k.push('jump'); // fresh presses (a held key jumps once)
+      st.jprev = wantJump && !st.jprev;
+      if (wp.move === 'slide' && d < 5) k.push('sneak');
+      return k;
+    },
+  },
+];
