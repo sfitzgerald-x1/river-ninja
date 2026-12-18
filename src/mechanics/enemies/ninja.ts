@@ -3,7 +3,7 @@
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
-import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -157,14 +157,14 @@ const supportOverlap = (phys: SimContext['physics'], pos: Vec3, topY: number): n
   return a;
 };
 /**
- * E-SLEEP (activation): the Sim updates a sleeping-eligible actor every step within 60 m of the player, every 4th
- * step from 60 to 120 m (ctx.dt = the time since its last update), not at all beyond 120 m (waking within 110 m).
+ * E-SLEEP (core ACTIVATION): the Sim updates a sleeping-eligible actor every step within ACTIVATION.full (60 m) of
+ * the player, every ACTIVATION.thinEvery-th step out to ACTIVATION.dormant (120 m; ctx.dt = the time since its last
+ * update), not at all beyond (waking within dormant − hysteresis, 110 m).
  */
 export const SLEEP = {
-  fullRange: 60, // m: the Sim's full-rate radius (core)
   /** m: an ambusher sleeps only if its whole trigger lies within this of it — then whenever the player can fire the
    *  trigger he is inside the full-rate radius (the trigger is never evaluated at the thin rate). */
-  ambushReach: 55,
+  ambushReach: ACTIVATION.full - 5,
   arenaMargin: 2, // m around a fort courtyard: an arena post
   fireNear: 1.5, // m beyond a burning patch's radius (+ body radius): close enough to keep it awake
 } as const;
@@ -3479,7 +3479,7 @@ export const createNinja = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): N
 /**
  * E-SLEEP, decided once from the level: a blade that is never put to sleep — a member of a boss's group (an escort),
  * one posted in a boss arena (a fort courtyard), or an ambusher whose trigger the player could fire from farther than
- * SLEEP.fullRange from it (its trigger must be evaluated every step whenever the player could reach it).
+ * SLEEP.ambushReach of it (its trigger must be evaluated every step whenever the player could reach it).
  */
 function neverSleeps(spawn: EnemySpawn, level: Level | undefined): boolean {
   if (spawn.ambush && distXZ(spawn.pos, spawn.ambush.at) + spawn.ambush.radius > SLEEP.ambushReach) return true;

@@ -1,9 +1,10 @@
 // E-SLEEP: Actor.canSleep() and the dt-correctness of a blade's unaware paths under the Sim's activation schedule
 // (full rate ≤ 60 m, every 4th step 60–120 m with ctx.dt = the time since the last update, dormant beyond 120 m).
-// The schedule is applied by testkit's withActivation() until core's Sim carries the real option.
+// Runs on core's real option (`new Sim(level, { activation: true })`, ACTIVATION); trackUpdates() records what the Sim
+// did with each blade every step.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { ACTIVATION, FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, box3, Rng } from '../../core/math';
@@ -13,7 +14,8 @@ import { fireField } from '../shared/fire';
 import { NinjaActor } from './index';
 import { SLEEP } from './ninja';
 import type { World } from './testkit';
-import { at, setup, SLEEP_RANGES, spawn, withActivation } from './testkit';
+import type { UpdateTrack } from './testkit';
+import { at, setup, setupActivated, spawn, trackUpdates } from './testkit';
 
 const LOG = !!(globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.SLEEP_LOG;
 const PI = Math.PI;
@@ -36,6 +38,12 @@ function wideFlat(): Level {
 }
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
+/** How many steps in a row before step k the Sim skipped this actor. */
+const skippedRun = (t: UpdateTrack, k: number) => {
+  let n = 0;
+  for (let i = k - 1; i >= 0 && !t.updated[i]; i--) n++;
+  return n;
+};
 const yawErrDeg = (a: number, b: number) => Math.abs(angleDiff(a, b)) * (180 / PI);
 // --------------------------------------------------------------------------------------------- (a) equivalence
 describe('E-SLEEP (a): unaware paths at the thin rate match the full-rate run', () => {
@@ -52,8 +60,8 @@ describe('E-SLEEP (a): unaware paths at the thin rate match the full-rate run', 
       const sp = { ...sp0, id: sp0.id + phase * 10 };
       const player = at(90, 0, 0);
       const full = setup([sp], player, wideFlat());
-      const thin = setup([sp], player, wideFlat());
-      const act = withActivation(thin);
+      const thin = setupActivated([sp], player, wideFlat());
+      const act = trackUpdates(thin);
       const seqOf = (w: World) => {
         const seq: number[] = [];
         return {
@@ -71,10 +79,11 @@ describe('E-SLEEP (a): unaware paths at the thin rate match the full-rate run', 
       const a = full.ninjas[0];
       const b = thin.ninjas[0];
       const st = act.get(b.id)!;
-      const thinShare = st.modes.filter((m) => m === 'thin').length / st.modes.length;
+      const ups = st.updated.filter(Boolean).length;
+      const thinShare = st.dts.filter((d, i) => !st.updated[i] || d > FIXED_DT * 1.5).length / st.updated.length; // steps skipped or covered by a coarse update
       const dp = Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
       const dy = yawErrDeg(a.debug().yaw, b.debug().yaw);
-      if (LOG) console.log(`[sleep a] ${name} (phase ${phase}): Δpos ${dp.toFixed(3)} m, Δyaw ${dy.toFixed(2)}°, thin steps ${(thinShare * 100).toFixed(1)} %, updates ${st.updates} / ${st.modes.length}, waypoints ${fs.seq.length} / ${ts.seq.length}`);
+      if (LOG) console.log(`[sleep a] ${name} (phase ${phase}): Δpos ${dp.toFixed(3)} m, Δyaw ${dy.toFixed(2)}°, thin steps ${(thinShare * 100).toFixed(1)} %, updates ${ups} / ${st.updated.length}, waypoints ${fs.seq.length} / ${ts.seq.length}`);
       expect(a.debug().awareness).toBe('unaware');
       expect(b.debug().awareness).toBe('unaware');
       expect(dp).toBeLessThanOrEqual(0.5);
@@ -100,8 +109,8 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
     const dir = { x: fwd.x * Math.cos(off) - fwd.z * Math.sin(off), z: fwd.x * Math.sin(off) + fwd.z * Math.cos(off) }; // guard → player
     const startD = 130;
     const stopAt = behind ? 4 : mode === 'phase' ? 7 : 6;
-    const w = setup([spawn(910 + (seed % 7), at(0, 0, 0), guardYaw)], at(dir.x * startD, 0, dir.z * startD), wideFlat());
-    const act = activation ? withActivation(w) : null;
+    const w = (activation ? setupActivated : setup)([spawn(910 + (seed % 7), at(0, 0, 0), guardYaw)], at(dir.x * startD, 0, dir.z * startD), wideFlat());
+    const act = activation ? trackUpdates(w) : null;
     const n = w.ninjas[0];
     const st0 = w.player.stealth.bind(w.player);
     let phased = mode === 'phase';
@@ -111,6 +120,7 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
     let detected = Infinity;
     let fullBefore60 = true;
     let wokeAt = NaN;
+    let wakeDt = NaN;
     const total = steps(Math.ceil((startD - stopAt) / v) + 4);
     for (let i = 0; i < total; i++) {
       d = Math.max(stopAt, startD - v * FIXED_DT * i);
@@ -121,15 +131,20 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
       w.step(emptyInput());
       if (act) {
         const st = act.get(n.id)!;
-        const m = st.modes[st.modes.length - 1];
-        const dd = st.dists[st.dists.length - 1];
-        if (dd <= SLEEP_RANGES.full && m !== 'full') fullBefore60 = false;
-        if (Number.isNaN(wokeAt) && m !== 'dormant' && st.modes.slice(0, -1).includes('dormant')) wokeAt = dd;
+        const k = st.updated.length - 1;
+        const dd = st.dists[k];
+        if (dd <= ACTIVATION.full && !(st.updated[k] && st.dts[k] <= FIXED_DT * 1.5)) fullBefore60 = false;
+        // waking: the first update after a run of more than thinEvery skipped steps (dormant)
+        if (Number.isNaN(wokeAt) && st.updated[k] && skippedRun(st, k) > ACTIVATION.thinEvery) {
+          wokeAt = dd;
+          wakeDt = st.dts[k];
+        }
       }
       if (n.debug().awareness !== 'unaware' && detected === Infinity) detected = i;
     }
     const st = act?.get(n.id);
-    return { detected, fullBefore60, wokeAt, behind, dormantSteps: st ? st.modes.filter((m) => m === 'dormant').length : 0, firstWakeDt: st ? st.dts[0] : NaN };
+    const dormantSteps = st ? st.updated.filter((u, i) => !u && st.dists[i] > ACTIVATION.dormant).length : 0;
+    return { detected, fullBefore60, wokeAt, wakeDt, behind, dormantSteps };
   };
   for (const mode of ['walk', 'sprint', 'phase'] as Mode[])
     it(`${mode}: 20 seeded approaches from 130 m — dormant first, awake (full rate) before 60 m, detected within 4 ticks of the full-rate run`, () => {
@@ -141,7 +156,8 @@ describe('E-SLEEP (b): an approaching player — full rate before 60 m, detectio
         expect(a.detected, `seed ${seed}: the full-rate guard detects him`).toBeLessThan(Infinity);
         expect(b.fullBefore60, `seed ${seed}`).toBe(true);
         expect(b.dormantSteps, `seed ${seed}: dormant beyond 120 m`).toBeGreaterThan(0);
-        expect(b.wokeAt, `seed ${seed}: woke within the wake distance`).toBeLessThanOrEqual(SLEEP_RANGES.wake);
+        expect(b.wokeAt, `seed ${seed}: woke within the wake distance`).toBeLessThanOrEqual(ACTIVATION.dormant - ACTIVATION.hysteresis + 0.5);
+        expect(b.wakeDt, `seed ${seed}: woke with one step's dt (no catch-up)`).toBeCloseTo(FIXED_DT, 9);
         const lag = b.detected - a.detected;
         worst = Math.max(worst, Math.abs(lag));
         if (a.behind) noiseOnly++;
@@ -223,8 +239,8 @@ describe('E-SLEEP (c): canSleep() is false whenever skipping could be noticed', 
   });
   it('an ambusher being approached: its trigger is only ever evaluated at the full rate; it springs on the same tick as the full-rate run', () => {
     const run = (activation: boolean) => {
-      const w = setup([spawn(950, at(0, 0, 0), 0, { groupId: 12, ambush: { at: at(0, 0, 12), radius: 6 } })], at(0, 0, 140), wideFlat());
-      const act = activation ? withActivation(w) : null;
+      const w = (activation ? setupActivated : setup)([spawn(950, at(0, 0, 0), 0, { groupId: 12, ambush: { at: at(0, 0, 12), radius: 6 } })], at(0, 0, 140), wideFlat());
+      const act = activation ? trackUpdates(w) : null;
       const n = w.ninjas[0];
       let sprung = Infinity;
       let thinInTrigger = 0;
@@ -234,7 +250,8 @@ describe('E-SLEEP (c): canSleep() is false whenever skipping could be noticed', 
         w.step(emptyInput());
         if (act) {
           const st = act.get(n.id)!;
-          if (Math.abs(z - 12) <= 6 && st.modes[st.modes.length - 1] !== 'full') thinInTrigger++;
+          const k = st.updated.length - 1;
+          if (Math.abs(z - 12) <= 6 && !(st.updated[k] && st.dts[k] <= FIXED_DT * 1.5)) thinInTrigger++;
         }
         if (sprung === Infinity && w.events('ambush').length) sprung = i;
       }
@@ -320,7 +337,7 @@ describe('E-SLEEP (f): canSleep() is O(1) — no scan of the actors or of the sq
       Object.defineProperty(sq, 'members', { value: saved, configurable: true });
       Object.defineProperty(w.sim, 'actors', { value: actors, configurable: true, writable: true });
     }
-    expect(SLEEP.ambushReach).toBeLessThan(SLEEP_RANGES.full);
+    expect(SLEEP.ambushReach).toBeLessThan(ACTIVATION.full);
   });
   void ({} as Vec3);
 });
