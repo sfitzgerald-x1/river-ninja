@@ -195,6 +195,8 @@ describe('K9: no henchman starts a wind-up while the King is in an opening', () 
       // the pick's game files); linux-x64 from CI (PR #216, run 50373050804: decent seed 2 differs, the others match).
       // Another platform checks only that the fight replays identically and logs its values.
       const PINS: Record<string, readonly [string, string, string]> = {
+        // K-RESUME re-pinned the spam fight: it ends on the player's death tick, where a henchman now stands down (walks
+        // home) instead of closing on the body — per-tick traces identical to K9.4's through all 905 earlier ticks
         'darwin-arm64': ['245c2d04', 'c89683d4', SPAM_PIN],
         'linux-x64': ['245c2d04', '5d5bd136', SPAM_PIN],
       };
@@ -225,8 +227,8 @@ function dodgeOut(w: W, k: BanditKing, to: { x: number; y: number; z: number }) 
   Object.assign(w.player.pos, to);
 }
 /** A per-step hash of the King, his henchmen and the player through a seeded bench fight. */
-/** The spam fight's pin (it ends on the player's death tick). */
-const SPAM_PIN = '137f7348';
+/** The spam fight's pin (it ends on the player's death tick: K9.4 137f7348, K-RESUME 5a7659f1). */
+const SPAM_PIN = '5a7659f1';
 const PLATFORM = (() => {
   const pr = (globalThis as unknown as { process?: { platform?: string; arch?: string } }).process;
   return `${pr?.platform ?? '?'}-${pr?.arch ?? '?'}`;
