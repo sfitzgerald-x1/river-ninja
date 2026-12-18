@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, SimContext, Solid } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
-import { v3, type Vec3 } from '../../core/math';
+import { clamp, v3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
+import { clearPath } from '../../mechanics/shared/hitbox';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
 
@@ -1942,71 +1945,81 @@ describe('the Shogun (final master)', () => {
   });
 });
 describe('player abilities', () => {
-  /** Every ring point the ribbon shader can paint, and every stamp's quad corners. */
-  const paint = (ribbons: T.InstancedMesh, stamps: T.InstancedMesh) => {
-    const out: T.Vector3[] = [], m = new T.Matrix4(), params = ribbons.geometry.getAttribute('params');
-    for (let i = 0; i < ribbons.count; i++) {
-      ribbons.getMatrixAt(i, m);
-      const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
-      for (let k = 0; k <= 64; k++) for (const yy of [-0.5, 0.5]) {
-        const u = k / 64, load = Math.sin(u * Math.PI), wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
-        const r = 1 - (0.5 - yy) * width + load * width * wave * 0.038, a = start + arc * u;
-        out.push(new T.Vector3(r * Math.cos(a), r * Math.sin(a), 0).applyMatrix4(m));
-      }
-    }
-    for (let i = 0; i < stamps.count; i++) {
-      stamps.getMatrixAt(i, m);
-      for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) out.push(new T.Vector3(x, y, 0).applyMatrix4(m));
-    }
-    return out;
+  // A small world with a terrain RIDGE to the east (1.4–2.0 m out, 2.5 m high) and a LOW WALL to the north
+  // (0.5 m high, 1.6 m out): combat's own hit query (sphere + clearPath with physics line of sight) is the judge.
+  const world = () => {
+    const terrain = terrainFromFn(-8, -8, 0.25, 65, 65, (x, z) => (x >= 1.4 && x <= 2.0 && Math.abs(z) < 1.2 ? 2.5 : 0));
+    const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [lowWall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    return { level, physics: new PhysicsWorld(level) };
   };
-  const crosses = (c: T.Vector3Like, p: T.Vector3Like, b: { min: T.Vector3Like; max: T.Vector3Like }) => {
-    let lo = 0, hi = 1;
-    for (const [o, d, min, max] of [[c.x, p.x - c.x, b.min.x, b.max.x], [c.z, p.z - c.z, b.min.z, b.max.z]]) {
-      if (Math.abs(d) < 1e-12) { if (o < min || o > max) return false; continue; }
-      const t1 = (min - o) / d, t2 = (max - o) / d;
-      lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
-    }
-    return lo <= hi;
+  /** Would combat's burst at `at` hit a standard body standing at (x, z)? (sphere overlap, then clearPath) */
+  const hitByCombat = (physics: PhysicsWorld, at: Vec3, x: number, z: number) => {
+    const g = physics.groundHeight(x, z, at.y + 1.5).y;
+    const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
+    const q = { x: clamp(at.x, box.min.x, box.max.x), y: clamp(at.y, box.min.y, box.max.y), z: clamp(at.z, box.min.z, box.max.z) };
+    if (Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z) > 3.5) return false;
+    return clearPath({ physics } as unknown as SimContext, at, box);
   };
-  const burstAt = (boxes: { min: T.Vector3; max: T.Vector3 }[], at: T.Vector3, normal: T.Vector3) => {
+  const burst = (at: Vec3, normal: Vec3, physics?: PhysicsWorld, level?: Level) => {
     const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
-    vfx.setLevel({ backdrop: {}, solids: boxes.map((box, id) => ({ id, box, material: 'stone' })) } as unknown as Level);
+    if (level) vfx.setLevel(level);
+    if (physics) vfx.setPhysics(physics);
     vfx.update(0, [player], 0);
     bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' });
     bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal });
-    return { vfx, ribbons, stamps, player };
+    const covers = (vfx as unknown as { burstCovers: { reach: Float64Array; sectors: number; width: number }[] }).burstCovers;
+    return { bus, vfx, ribbons, stamps, player, covers };
   };
-  it('keeps the Ink Fire burst’s painted ring, flames and flash out of cover and inside 3.5 m', () => {
-    const at = new T.Vector3(0, 1, -8), pillar = { min: new T.Vector3(1.4, 0, -8.3), max: new T.Vector3(1.9, 3, -7.7) };
-    const { vfx, ribbons, stamps, player } = burstAt([pillar], at, new T.Vector3(0, 1, 0));
-    let farthest = 0;
-    for (const [dt, time] of [[0.05, 0.05], [0.1, 0.15], [0.15, 0.3], [0.08, 0.38]]) {
-      vfx.update(dt, [player], time);
-      for (const p of paint(ribbons, stamps)) {
-        if (Math.abs(p.y - at.y) > 3) continue; // the bolt's own launch spray up by the player
-        const d = Math.hypot(p.x - at.x, p.z - at.z);
-        if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 1.5) continue;
-        farthest = Math.max(farthest, d);
-        expect(d).toBeLessThanOrEqual(3.5 + 1e-6);
-        expect(crosses(at, p, pillar)).toBe(false);
+  it('draws the Ink Fire burst exactly where combat’s own hit query reaches: past a low wall, not past a ridge', () => {
+    const { physics, level } = world(), at = { x: 0, y: 0.3, z: 0 };
+    const { covers } = burst(at, { x: 0, y: 1, z: 0 }, physics, level);
+    const cover = covers[0];
+    let over = 0, under = 0, open = 0, checks = 0;
+    for (let k = 0; k < cover.sectors; k++) {
+      // Sample the whole sector: the drawn ring at radius r in this sector must be backed by a hit everywhere in it.
+      for (const f of [0.1, 0.5, 0.9]) {
+        const a = (k + f) * cover.width, dx = Math.cos(a), dz = -Math.sin(a);
+        let combat = 3.5; // how far combat keeps hitting along this ray
+        for (let r = 0.35; r <= 3.5 + 1e-9; r += 0.05) if (!hitByCombat(physics, at, at.x + dx * r, at.z + dz * r)) { combat = r - 0.05; break; }
+        checks++;
+        if (cover.reach[k] > combat + 0.05) over++; // drawn where combat cannot hit
+        if (cover.reach[k] < combat - 0.36) under++; // combat hits well past the drawing (beyond one 0.35 m step)
+        if (combat > 3.4) open++;
       }
     }
-    expect(farthest).toBeGreaterThan(3); // open directions carry it out to its radius
+    expect(checks).toBe(cover.sectors * 3);
+    expect(over).toBe(0);
+    expect(under).toBeLessThanOrEqual(checks * 0.06); // only a sector's edge where its centre ray is blocked
+    expect(open).toBeGreaterThan(checks * 0.5);
+    // The two cases Sol found: east over the ridge is cut short; north over the low wall still reaches 3.5 m.
+    const sector = (a: number) => Math.floor((((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / cover.width);
+    expect(cover.reach[sector(0)]).toBeLessThan(2.2); // a body ON the ridge is still hit; none behind it
+    expect(hitByCombat(physics, at, 0, -3)).toBe(true);
+    expect(cover.reach[sector(Math.PI / 2)]).toBeGreaterThan(3.1);
   });
-  it('bursts only on the open side of the wall it hit', () => {
-    // It hit a wall face at z = −8 (the wall runs from z −8 to −9): nothing may be painted behind the face.
-    const wall = { min: new T.Vector3(-5, 0, -9), max: new T.Vector3(5, 3, -8) }, at = new T.Vector3(0, 1, -8);
-    const { vfx, ribbons, stamps, player } = burstAt([wall], at, new T.Vector3(0, 0, 1));
-    let front = 0;
-    for (const [dt, time] of [[0.1, 0.1], [0.2, 0.3]]) {
-      vfx.update(dt, [player], time);
-      for (const p of paint(ribbons, stamps)) {
-        if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 1.5) continue;
-        expect(p.z).toBeGreaterThan(-8 - 1e-4); // on or in front of the face
-        front++;
-      }
+  it('keeps each overlapping burst’s own mask: a second, open-ground impact does not repaint the first', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    vfx.update(0.05, [player], 0.05);
+    const first = Array.from(covers[0].reach);
+    expect(Math.min(...first)).toBeLessThan(2.2); // clipped by the ridge
+    // A second bolt lands in the open 0.05 s later, while the first is still burning.
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 8, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: { x: -5, y: 0.3, z: 5 }, projectileId: 8, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    vfx.update(0.05, [player], 0.1);
+    expect(Array.from(covers[0].reach)).toEqual(first);
+    // The first burst's rings are still arcs (clipped), the second's whole.
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), arcs = { first: [] as number[], second: [] as number[] };
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      (Math.hypot(m.elements[12], m.elements[14]) < 1 ? arcs.first : arcs.second).push(Math.abs(params.getZ(i)));
     }
-    expect(front).toBeGreaterThan(0);
+    expect(arcs.first.length).toBeGreaterThan(0); expect(Math.max(...arcs.first)).toBeLessThan(2 * Math.PI - 1e-3);
+    expect(arcs.second.every(a => Math.abs(a - 2 * Math.PI) < 1e-6)).toBe(true);
+  });
+  it('draws the burst whole where there is no physics or level (study pages)', () => {
+    const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
+    expect(Math.min(...covers[0].reach)).toBe(3.5);
   });
 });

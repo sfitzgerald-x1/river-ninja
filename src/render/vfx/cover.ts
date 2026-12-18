@@ -63,6 +63,14 @@ export class CoverReach {
     }
   }
 
+  /** Set the plane (centre, basis) and fill every sector to `radius`, for a caller that fills `reach` itself
+   * (e.g. from live line-of-sight rays). */
+  plane(centre: Vec3, radius: number, axis: Vec3, cross: Vec3) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
+    this.ax = axis.x; this.az = axis.z; this.bx = cross.x; this.bz = cross.z;
+    this.det = this.ax * this.bz - this.bx * this.az;
+    this.reach.fill(radius);
+  }
   /** Every sector clear to `radius`: no cover at all. */
   clear(radius: number) { this.radius = radius; this.reach.fill(radius); }
 

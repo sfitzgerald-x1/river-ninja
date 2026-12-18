@@ -11,7 +11,7 @@ import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
-import { riverSampleInto } from '../../core/physics';
+import { PhysicsWorld, riverSampleInto } from '../../core/physics';
 import { CoverReach } from './cover';
 
 const scuffStride = 1.1;
@@ -63,6 +63,8 @@ type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
+  /** A pooled resource index (an Ink Fire burst's line-of-sight mask). */
+  slot = 0;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -109,8 +111,14 @@ export class InkVfx implements VfxSystem {
   /** Bandit King leaps in the air: their landing-ring radius by owner, consumed by that landing. */
   private leaps = new Map<number, number>();
   private slamCover = new CoverReach();
-  /** The player's Ink Fire burst: its cover from the burst point (one burst at a time: casts are 0.5 s apart). */
-  private burstCover = new CoverReach();
+  /** The player's Ink Fire bursts: each pooled burst keeps its own line-of-sight mask (casts are 0.5 s apart, but a
+   * long shot and a short one can land together). */
+  private burstCovers = Array.from({ length: 4 }, () => new CoverReach(48));
+  private burstSlot = 0;
+  /** Live physics for line of sight (the game's), or one built once from the level; none on bare study pages. */
+  private physics?: PhysicsWorld;
+  private ownPhysics?: PhysicsWorld;
+  private losFrom = { x: 0, y: 0, z: 0 }; private losTo = { x: 0, y: 0, z: 0 };
   private raging = false;
   private scuff = 0; private scuffSide = 1;
   private enraged = -1;
@@ -172,8 +180,10 @@ export class InkVfx implements VfxSystem {
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
+  /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
+  setPhysics(physics: PhysicsWorld) { this.physics = physics; }
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
-    this.level = level;
+    this.level = level; this.ownPhysics = undefined;
     this.squads.clear(); this.roninSquads.clear();
     for (const e of level.spawns?.enemies ?? []) {
       this.squads.set(e.id, e.groupId);
@@ -588,6 +598,48 @@ export class InkVfx implements VfxSystem {
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
   }
+  /**
+   * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, per sector: combat hits a body that
+   * touches its 3.5 m sphere when any of four points on that body has a clear line from the origin (hitbox
+   * clearPath). Here a standard body (0.6 m wide, 1.7 m tall) is stood on the ground every 0.35 m out along each
+   * sector, and the same four points are cast with physics line of sight; the reach ends before the first spot
+   * it cannot hit. Once per burst. Without physics or a level: unclipped.
+   */
+  private burstReach(cover: CoverReach, at: Vec3) {
+    cover.plane(at, 3.5, right, burstCross);
+    const physics = this.physics ?? this.levelPhysics();
+    if (!physics) return;
+    const n = cover.sectors, w = cover.width, steps = 10, from = this.losFrom, to = this.losTo;
+    from.x = at.x; from.y = at.y; from.z = at.z;
+    for (let k = 0; k < n; k++) {
+      const a = (k + 0.5) * w, dx = Math.cos(a), dz = -Math.sin(a);
+      let reach = 3.5;
+      for (let i = 1; i <= steps; i++) {
+        const r = 3.5 * i / steps, x = at.x + dx * r, z = at.z + dz * r;
+        const g = physics.groundHeight(x, z, at.y + 1.5).y;
+        // The sphere test: the body's box must come within 3.5 m of the origin.
+        const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
+        let hit = Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5;
+        if (hit) {
+          hit = false;
+          // clearPath's points: centre, near top, near feet, and the point nearest the origin (inset).
+          for (let j = 0; j < 4 && !hit; j++) {
+            to.x = j === 3 ? clamp(at.x, x - 0.25, x + 0.25) : x;
+            to.z = j === 3 ? clamp(at.z, z - 0.25, z + 0.25) : z;
+            to.y = j === 0 ? g + 0.85 : j === 1 ? g + 1.55 : j === 2 ? g + 0.35 : clamp(at.y, g + 0.15, g + 1.55);
+            hit = physics.lineOfSight(from, to);
+          }
+        }
+        if (!hit) { reach = 3.5 * (i - 1) / steps; break; }
+      }
+      cover.reach[k] = reach;
+    }
+  }
+  private levelPhysics() {
+    const level = this.level as Level | undefined;
+    if (!level?.terrain || !level.solids) return undefined;
+    return (this.ownPhysics ??= new PhysicsWorld(level));
+  }
   /** The Shogun (the run's final master): his cuts, rush, fire and shadow step are black lacquer and gold leaf. */
   private master(id: number) {
     return (this.actor(id)?.boss ?? (id === this.bossActor ? this.boss : undefined)) === 'shogun';
@@ -796,10 +848,8 @@ export class InkVfx implements VfxSystem {
           // Player Fire has a 3.5 m push radius, never a persistent floor hazard.
           if (fire === 'player') {
             const burst = this.stroke('burst', e.pos, 0.42); burst.radius = 3.5;
-            // Cover once, from just off the surface it hit (so the wall or floor it burst on is not "inside"),
-            // in the burst's plane basis (X, up × X) and an air burst's ±1.5 m band.
-            this.p.copy(e.pos).addScaledVector(e.normal as T.Vector3, 0.05);
-            this.burstCover.compute(this.level, this.p, 3.5, right, burstCross, -1.5, 1.5);
+            burst.slot = this.burstSlot; this.burstSlot = (this.burstSlot + 1) % this.burstCovers.length;
+            this.burstReach(this.burstCovers[burst.slot], e.pos);
           }
           this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : ember, Stamp.Brush, true, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true, true);
@@ -1195,7 +1245,7 @@ export class InkVfx implements VfxSystem {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCover); break;
+      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot]); break;
       case 'rageEnd': {
         const who = this.actor(s.id);
         if (who) this.encounters!.berserkEnd(who.pos, who.height, t);
