@@ -228,13 +228,18 @@ it.each(rates)('eases out of Berserk before the first ordinary idle sample at %i
 });
 
 it.each(rates)('keeps the actual jumping and falling shoes through an airborne cast at %i Hz', (hz) => {
-  for (const [takeoff, when] of [
-    [30, 3],
-    [30, 7],
-    [30, 11],
-    [30, 15],
-    [31, 15],
-  ]) {
+  for (const [takeoff, fire, second, sprint] of [
+    [30, 33, -1, false],
+    [30, 37, -1, false],
+    [30, 41, -1, false],
+    [30, 45, -1, false],
+    [31, 46, -1, false],
+    // Fire can overlap the second impulse, start before that jump was
+    // displayed at 30 Hz, or span the first planted stride on landing.
+    [29, 37, 39, true],
+    [29, 40, 39, true],
+    [29, 47, -1, true],
+  ] as const) {
     const { sim, player, actor } = range();
     const compare = new Sim(graveyard());
     const plain = createPlayer({ spawn: { x: 0, y: 0, z: -11 }, yaw: 0, combat: createCombatKit().combat });
@@ -244,14 +249,28 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
       drift = 0,
       casts = 0;
     for (let tick = 0; tick < 76; tick++) {
-      const jump: Action[] = tick === takeoff ? ['jump'] : [];
-      sim.step(scriptedInput(['forward', ...jump], tick === takeoff + when ? ['ability2'] : jump), FIXED_DT);
-      compare.step(scriptedInput(['forward', ...jump], jump), FIXED_DT);
+      const jump: Action[] = tick === takeoff || tick === second ? ['jump'] : [];
+      const held: Action[] = ['forward', ...jump];
+      if (sprint) held.push('sprint');
+      const last = player.view().pos;
+      sim.step(scriptedInput(held, tick === fire ? ['ability2'] : jump), FIXED_DT);
+      compare.step(scriptedInput(held, jump), FIXED_DT);
       for (; frame * 60 < (tick + 1) * hz; frame++) {
         const v = player.view();
+        const ref = plain.view();
+        expect(v.pos).toEqual(ref.pos);
+        // Interpolated feet can be above the ground on a planted tick.
+        const alpha = (frame * 60) / hz - tick;
+        v.pos = new Vector3().lerpVectors(last, v.pos, alpha);
+        ref.pos = new Vector3().lerpVectors(last, ref.pos, alpha);
         if (v.anim === 'cast' && !v.grounded) casts++;
-        renderer.sync([v], 1 / hz, sim.time);
-        control.pose(plain.view(), 1 / hz);
+        if (sprint && tick === (second === 39 ? 44 : 54)) {
+          expect(v.anim).toBe('cast');
+          expect(ref.anim).toBe(second === 39 ? 'doubleJump' : 'sprint');
+        }
+        // VFX and HUD still consume the original cast after the body pose.
+        renderer.sync([Object.freeze(v)], 1 / hz, sim.time);
+        control.pose(ref, 1 / hz);
         for (const key of ['hips', 'thighL', 'thighR', 'footL', 'footR'] as const) {
           const a = new Vector3().setFromMatrixPosition(actor().rig.parts[key].matrixWorld);
           const b = new Vector3().setFromMatrixPosition(control.parts[key].matrixWorld);
@@ -261,7 +280,7 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
     }
     control.dispose();
     expect(casts).toBeGreaterThan(0);
-    expect(drift, `cast ${when} ticks after take-off`).toBeLessThan(0.002);
+    expect(drift, `jump ${takeoff}, cast ${fire}, second jump ${second}`).toBeLessThan(0.002);
   }
 });
 

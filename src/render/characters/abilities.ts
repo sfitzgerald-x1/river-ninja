@@ -34,6 +34,7 @@ export class PlayerAbilities {
   private berserkEnd = NaN;
   stance = 0;
   private stepAt = NaN;
+  private readonly motor = {} as CharacterView;
   private casting = false;
   private fired = false;
   private landing = Infinity;
@@ -63,6 +64,37 @@ export class PlayerAbilities {
       bones.hand_r,
     ];
     this.saved = this.joints.map(() => new T.Quaternion());
+  }
+  // Fire is an arm layer. Keep the original view intact for that layer and
+  // VFX, but feed the mixer, transitions and foot IK the same locomotion
+  // sample they would have received without the cast. A second impulse or
+  // touchdown can change all three motor fields between display samples.
+  base(v: CharacterView) {
+    if (v.anim !== 'cast' || !v.aim || !v.motorAnim || v.motorAnimTime === undefined) return v;
+    const base = this.motor;
+    base.id = v.id;
+    base.kind = v.kind;
+    base.pos = v.pos;
+    base.vel = v.vel;
+    base.yaw = v.yaw;
+    base.anim = v.motorAnim;
+    base.animTime = v.motorAnimTime;
+    base.animProgress = v.motorAnimProgress ?? 0;
+    base.grounded = v.grounded;
+    base.wallNormal = v.wallNormal;
+    base.climbDir = v.climbDir;
+    base.height = v.height;
+    base.hp = v.hp;
+    base.maxHp = v.maxHp;
+    base.invulnerable = v.invulnerable;
+    base.hitFlash = v.hitFlash;
+    base.awareness = v.awareness;
+    base.hidden = v.hidden;
+    base.berserk = v.berserk;
+    base.targetId = v.targetId;
+    base.aim = null;
+    base.charge = base.comboIndex = 0;
+    return base;
   }
   restore(rig: Rig) {
     if (!this.applied) return;

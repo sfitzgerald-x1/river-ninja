@@ -436,9 +436,8 @@ export class Rig {
     if (speed <= 4) return 'walk';
     return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint) ? 'sprint' : 'run';
   }
-  // A cast replaces both motor fields with its own 150 ms upper-body cue.
-  // Carry the underlying clip clock across the override, including the
-  // apex. Use simulation time: several displays can share one motor tick.
+  // Legacy POC views can omit the motor sample. Only those casts need
+  // an estimated locomotion clock; live casts arrive here as their gait.
   private castBase?: AnimState;
   private baseTime = 0;
   private baseAnim?: AnimState;
@@ -875,7 +874,8 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
-  pose(v: CharacterView, dt: number, clothDt = dt, time?: number) {
+  pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
+    const v = this.abilities?.base(view) ?? view;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -893,7 +893,7 @@ export class Rig {
     this.heavy?.restore();
     if (this.abilities) this.sampleBase(v, time ?? this.sampledAt + dt);
     this.motion?.restore(this.castBase ?? v.anim, dt);
-    this.abilities?.sample(v, dt, time);
+    this.abilities?.sample(view, dt, time);
     this.motion?.update(v, dt, this.abilities?.stance);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
     if (this.restoreTorso) {
@@ -1192,7 +1192,7 @@ export class Rig {
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
-    this.abilities?.apply(v, this, this.contacts, dt);
+    this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);
       this.headRest.copy(this.nodes.Head.quaternion);
