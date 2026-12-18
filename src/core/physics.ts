@@ -125,8 +125,14 @@ export class PhysicsWorld {
   /** Is this box free of solids and above the terrain? */
   isFree(b: Box3): boolean {
     if (this.querySolids(b).length) return false;
+    // Terrain clearance uses the SAME footprint as groundUnder (centre + corners at 0.9 of the half-width), so a body
+    // resting on a slope at its support height is free there (snap-down and stand-up checks rely on this).
     const t = this.terrain;
-    return b.min.y >= Math.max(t.height(b.min.x, b.min.z), t.height(b.max.x, b.min.z), t.height(b.min.x, b.max.z), t.height(b.max.x, b.max.z)) - EPS;
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    const rx = ((b.max.x - b.min.x) / 2) * 0.9;
+    const rz = ((b.max.z - b.min.z) / 2) * 0.9;
+    return b.min.y >= Math.max(t.height(cx, cz), t.height(cx - rx, cz - rz), t.height(cx + rx, cz - rz), t.height(cx - rx, cz + rz), t.height(cx + rx, cz + rz)) - EPS;
   }
 
   /** Terrain height at x/z. */

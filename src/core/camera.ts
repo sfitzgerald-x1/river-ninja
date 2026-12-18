@@ -10,8 +10,11 @@ export interface CameraRig {
   pitch: number;
   distance: number;
   fov: number;
+  /** Unshaken eye position / look-at point: gameplay (Input aim, lock-on) reads these. */
   position: Vec3;
   target: Vec3;
+  /** Optional render-only offset (camera shake), added in Stage.applyCamera — never fed back into aiming. */
+  shake?: Vec3;
 }
 
 export interface FollowOptions {
@@ -36,7 +39,7 @@ export class ThirdPersonCamera implements CameraRig {
   maxPitch = 0.75;
   minDistance = 1.2;
   maxDistance = 12;
-  /** Extra offset (shake), meters. */
+  /** Render-only offset (shake), meters — applied by Stage.applyCamera, not baked into position/target. */
   shake: Vec3 = { x: 0, y: 0, z: 0 };
   /** Mouse sensitivity (radians per CSS pixel). */
   sensitivity = 0.0026;
@@ -78,11 +81,11 @@ export class ThirdPersonCamera implements CameraRig {
     }
     // pull in fast, ease out slow
     this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
-    this.target = { x: target.x + this.shake.x, y: target.y + this.shake.y, z: target.z + this.shake.z };
+    this.target = { x: target.x, y: target.y, z: target.z };
     this.position = {
-      x: target.x - fwd.x * this.currentDist + this.shake.x,
-      y: target.y - fwd.y * this.currentDist + this.shake.y,
-      z: target.z - fwd.z * this.currentDist + this.shake.z,
+      x: target.x - fwd.x * this.currentDist,
+      y: target.y - fwd.y * this.currentDist,
+      z: target.z - fwd.z * this.currentDist,
     };
   }
 
