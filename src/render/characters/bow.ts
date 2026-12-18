@@ -28,8 +28,8 @@ export class Bow {
   pose(v: CharacterView, parts: Rig['parts']) {
     const { bow, handL, handR, arrow } = parts;
     const p = clamp(v.animProgress, 0, 1);
-    const loading = v.anim === 'windup' && v.telegraph !== 'slash';
-    const firing = v.anim === 'throw';
+    const loading = v.anim === 'bowDraw' || (v.anim === 'windup' && v.telegraph !== 'slash');
+    const firing = v.anim === 'throw' || v.anim === 'bowRelease';
     const lift = loading ? smoothstep(0.1, 0.47, p) : firing ? 1 - p : 0;
     const pitch = Math.asin(clamp(v.aim?.y ?? 0, -0.59, 0.59)) * lift;
     const grip = this.grip.set(0, 0.069, 0).applyMatrix4(handL.matrixWorld);

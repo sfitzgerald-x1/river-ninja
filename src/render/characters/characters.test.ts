@@ -407,7 +407,7 @@ describe('3D character renderer', () => {
     expect(rig.motion!.rolling).toBe(false);
     rig.dispose();
   });
-  it.each([4, 8, 12, 16, 20, 24])('continues the visual landing roll when dodging on tick %i', (tick) => {
+  it.each([0, 1, 4, 8, 12, 16, 20, 24])('continues the visual landing roll when dodging on tick %i', (tick) => {
     const r = new Rig(library, 'player'),
       v = hero();
     v.anim = 'fall';
@@ -434,6 +434,81 @@ describe('3D character renderer', () => {
     expect(pos(toe).distanceTo(pos(r.parts.footR.matrixWorld))).toBeLessThan(0.01);
     expect(r.motion!.dodgePhase(0.5)).toBeGreaterThan(phase);
     expect(r.motion!.dodgePhase(1)).toBeCloseTo(0.74);
+    for (let i = 2; i <= 24; i++) {
+      v.animProgress = i / 24;
+      r.pose(v, FIXED_DT);
+      expect(pos(r.parts.hood.matrixWorld).y).toBeGreaterThanOrEqual(0.18);
+      expect(pos(r.parts.hips.matrixWorld).y).toBeGreaterThanOrEqual(0.1);
+    }
+    r.dispose();
+  });
+  it.each(['left', 'right', 'acceleration', 'braking', 'skid'])(
+    'locks both toe plants and releases on lift: %s',
+    (mode) => {
+      const rig = new Rig(library, 'player'),
+        v = hero(),
+        up = new T.Vector3(0, 1, 0);
+      const prev = [new T.Vector3(), new T.Vector3()],
+        samples = [0, 0],
+        lifts = [0, 0];
+      v.anim = 'sprint';
+      for (let i = 0; i < 56; i++) {
+        // Four-tick quarter turns, timed to land on opposite feet.
+        const t = i - (mode === 'right' ? 14 : 27);
+        v.yaw =
+          ((mode === 'left' ? 1 : mode === 'right' ? -1 : 0) * Math.max(0, Math.min(1, (t + 1) / 4)) * Math.PI) / 2;
+        if (mode === 'skid' && t >= 0) v.anim = 'skid';
+        const speed =
+          v.anim === 'skid'
+            ? 0
+            : mode === 'braking'
+              ? Math.max(6, 13 - i * 0.12)
+              : mode === 'acceleration'
+                ? Math.min(12.5, 6 + i * 0.15)
+                : 12.5;
+        v.vel.x = speed * Math.sin(v.yaw);
+        v.vel.z = speed * Math.cos(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        v.animTime = (v.anim === 'skid' ? t : i) * FIXED_DT;
+        rig.pose(v, FIXED_DT);
+        for (let j = 0; j < 2; j++) {
+          const toe = new T.Vector3()
+            .setFromMatrixPosition((j ? rig.parts.footR : rig.parts.footL).matrixWorld)
+            .applyAxisAngle(up, v.yaw)
+            .add(v.pos);
+          const last = prev[j];
+          if (i > 2 && last.y < 0.017 && toe.y < 0.017) {
+            samples[j]++;
+            expect(Math.hypot(toe.x - last.x, toe.z - last.z)).toBeLessThan(0.003);
+          }
+          if (toe.y > 0.12 && toe.distanceTo(last) > 0.1) lifts[j]++;
+          last.copy(toe);
+        }
+      }
+      expect(Math.min(...samples)).toBeGreaterThan(3);
+      expect(Math.min(...lifts)).toBeGreaterThan(6);
+      rig.dispose();
+    },
+  );
+  it.each(['skid', 'throw'] as const)('blends sprint offsets into %s without dropping the hand or hood', (next) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'sprint';
+    v.vel.z = 12.5;
+    for (let i = 0; i < 27; i++) {
+      v.animTime = i * FIXED_DT;
+      r.pose(v, FIXED_DT);
+    }
+    const point = (x: T.Object3D) => new T.Vector3().setFromMatrixPosition(x.matrixWorld);
+    const head = point(r.parts.hood),
+      hand = point(r.parts.handL);
+    v.anim = next;
+    v.animProgress = v.animTime = 0;
+    if (next === 'skid') v.vel.z = 0;
+    r.pose(v, FIXED_DT);
+    expect(head.distanceTo(point(r.parts.hood))).toBeLessThan(0.07);
+    expect(hand.distanceTo(point(r.parts.handL))).toBeLessThan(next === 'throw' ? 0.06 : 0.17);
     r.dispose();
   });
   it('keeps both feet on the uninterrupted sprint cycle throughout a moving throw', () => {
@@ -751,6 +826,26 @@ describe('3D character renderer', () => {
     expect(r.parts.hips.matrixWorld.elements[14]).toBeLessThan(0);
     r.dispose();
   });
+  it.each([-1, 1])('keeps a hand on the lip while shimmying sideways (%i)', (sign) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'shimmy';
+    v.grounded = false;
+    v.wallNormal = { x: 0, y: 0, z: -1 };
+    v.vel.x = 1.8 * sign;
+    v.climbDir = { x: sign, y: 0 };
+    const planted = sign > 0 ? r.parts.handL : r.parts.handR,
+      free = sign > 0 ? r.parts.handR : r.parts.handL;
+    for (let i = 0; i < 12; i++) {
+      v.pos.x = i * v.vel.x * FIXED_DT;
+      r.pose(v, FIXED_DT);
+      const p = planted.matrixWorld.elements;
+      expect(Math.abs(p[13] - 1.735)).toBeLessThan(0.016);
+      expect(Math.abs(p[12] + v.pos.x - 0.435 * sign)).toBeLessThan(0.012);
+      if (i === 6) expect(free.matrixWorld.elements[14]).toBeLessThan(p[14] - 0.05);
+    }
+    r.dispose();
+  });
   it('holds the ledge with both hands as the torso comes up', () => {
     const r = new Rig(library, 'player'),
       v = hero();
@@ -775,8 +870,7 @@ describe('3D character renderer', () => {
       v = hero();
     v.kind = 'ninja';
     v.ninjaClass = 'archer';
-    v.anim = 'windup';
-    v.telegraph = 'throw';
+    v.anim = 'bowDraw';
     const heights = [];
     for (const y of [-0.55, 0, 0.55]) {
       v.aim = { x: 0, y, z: Math.sqrt(1 - y * y) };
@@ -793,7 +887,7 @@ describe('3D character renderer', () => {
     }
     expect(heights[2] - heights[1]).toBeGreaterThan(0.25);
     expect(heights[1] - heights[0]).toBeGreaterThan(0.25);
-    v.anim = 'throw';
+    v.anim = 'bowRelease';
     v.animProgress = 0.4;
     r.pose(v, 1 / 60);
     expect(r.parts.arrow.matrixWorld.determinant()).toBe(0);
@@ -802,6 +896,24 @@ describe('3D character renderer', () => {
       v.comboIndex = 1;
       r.pose(v, 1 / 60);
     }
+    r.dispose();
+  });
+  it('crouches in the portal before lunging with the sword', () => {
+    const v = hero(),
+      r = new Rig(library, 'ninja');
+    v.kind = 'ninja';
+    v.ninjaClass = 'phantom';
+    r.pose(v, 0);
+    const standing = r.parts.hood.matrixWorld.elements[13];
+    v.anim = 'portal';
+    r.pose(v, 0);
+    expect(r.drawn).toBe(false);
+    expect(r.parts.hood.matrixWorld.elements[13]).toBeLessThan(standing - 0.2);
+    v.anim = 'leapStrike';
+    v.animProgress = 0.85;
+    r.pose(v, 0);
+    expect(r.drawn).toBe(true);
+    expect(r.parts.sword.matrixWorld.determinant()).toBeGreaterThan(0.1);
     r.dispose();
   });
   it('dissolves costume, skin and scarf together and swaps class on a reused ID', async () => {

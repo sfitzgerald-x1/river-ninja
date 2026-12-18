@@ -8,7 +8,7 @@ import { clamp, smoothstep } from '../../core/math';
 const vertical = 1.06,
   lateral = 0.72;
 const tau = 2 * Math.PI;
-export class Climb {
+export class Contacts {
   private last = new T.Vector3();
   private dir = new T.Vector3();
   private onWall = false;
@@ -26,24 +26,88 @@ export class Climb {
   private push = 0;
   private target = new T.Vector3();
   private grip = new T.Vector3();
-  private saved = new Map<T.Object3D, T.Quaternion>();
-  private applied: T.Object3D[] = [];
+  private saved = Array.from({ length: 12 }, () => new T.Quaternion());
+  private applied = new Array<T.Object3D>(12);
+  private count = 0;
   restore() {
-    for (const bone of this.applied) bone.quaternion.copy(this.saved.get(bone)!);
-    this.applied.length = 0;
+    for (let i = 0; i < this.count; i++) this.applied[i].quaternion.copy(this.saved[i]);
+    this.count = 0;
   }
   private save(bone: T.Object3D) {
-    if (!this.saved.has(bone)) this.saved.set(bone, new T.Quaternion());
-    this.saved.get(bone)!.copy(bone.quaternion);
+    this.applied[this.count] = bone;
+    this.saved[this.count++].copy(bone.quaternion);
+  }
+  private readonly stance = [
+    { lock: false, point: new T.Vector3() },
+    { lock: false, point: new T.Vector3() },
+  ];
+  private readonly origin = new T.Vector3();
+  private readonly ankle = new T.Vector3();
+  private moving = false;
+  // Plant in world XZ, never in the actor's turning frame. Keep the authored
+  // vertical roll of the shoe; release on lift, teleport or an unreachable step.
+  plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number) {
+    const travel = this.origin.distanceToSquared(v.pos);
+    this.origin.copy(v.pos);
+    this.moving = active && travel <= 1 && (travel > 1e-10 || this.moving);
+    if (!this.moving) {
+      this.stance[0].lock = this.stance[1].lock = false;
+      return;
+    }
+    const cos = Math.cos(yaw),
+      sin = Math.sin(yaw);
+    for (let i = 0; i < 2; i++) {
+      const state = this.stance[i],
+        toe = i ? nodes.ball_r : nodes.ball_l,
+        ankle = i ? nodes.foot_r : nodes.foot_l;
+      const foot = this.grip.setFromMatrixPosition(toe.matrixWorld);
+      // The sprint-exit clip starts with the feet reversed on some strides.
+      // Step over to the braking stance instead of dragging the toes across it.
+      if (v.anim === 'skid' && fade < 1) {
+        const step = Math.sin(Math.PI * fade);
+        const lead = i === 0 ? fade : 1 - fade;
+        const lift = (0.05 + 0.024 * lead) * step - foot.y;
+        if (lift > 0) {
+          state.lock = false;
+          this.target.setFromMatrixPosition(ankle.matrixWorld);
+          this.target.y += lift;
+          this.solve(ankle, this.target);
+          continue;
+        }
+      }
+      if (foot.y > 0.085) {
+        state.lock = false;
+        continue;
+      }
+      const x = v.pos.x + foot.x * cos + foot.z * sin,
+        z = v.pos.z - foot.x * sin + foot.z * cos;
+      if (!state.lock) {
+        if (foot.y < 0.017) {
+          state.lock = true;
+          state.point.set(x, 0, z);
+        }
+        continue;
+      }
+      const dx = state.point.x - x,
+        dz = state.point.z - z,
+        d2 = dx * dx + dz * dz;
+      const w = (1 - smoothstep(0.022, 0.085, foot.y)) * Math.min(1, 0.214 / Math.sqrt(Math.max(d2, 1e-10)));
+      // Under extreme braking, yield the anchor instead of snapping back to
+      // the uncorrected clip or overextending the knee.
+      if (d2 > 0.214 * 0.214) state.point.set(x + w * dx, 0, z + w * dz);
+      this.target.set((dx * cos - dz * sin) * w, 0, (dx * sin + dz * cos) * w);
+      this.solve(ankle, this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)));
+    }
   }
   update(v: CharacterView, yaw: number) {
     this.offset.setScalar(0);
     this.clip = '';
     this.weight = this.reach = this.push = 0;
-    const hang = v.anim === 'ledgeHang';
+    const shimmy = v.anim === 'shimmy';
+    const hang = v.anim === 'ledgeHang' || shimmy;
     if (hang) this.lip = v.pos.y + v.height + 0.1;
     this.hanging = hang || (this.hanging && v.anim === 'mantle');
-    if (v.anim !== 'climb') {
+    if (v.anim !== 'climb' && !shimmy) {
       this.onWall = false;
       this.leap = -1;
       if (this.hanging && !hang) {
@@ -75,8 +139,9 @@ export class Climb {
     }
     this.onWall = true;
     if (speed < 0.01) {
-      this.clip = 'Climb_Idle_Loop';
-      this.sample = 0;
+      this.clip = shimmy ? 'ClimbLedge' : 'Climb_Idle_Loop';
+      this.sample = shimmy ? 0.19 : 0;
+      if (shimmy) this.offset.y = 0.116;
       this.leap = -1;
       return;
     }
@@ -107,6 +172,7 @@ export class Climb {
       // Delay the centre while reaching; accelerate through the pull.
       this.offset.copy(this.dir).multiplyScalar(-0.069 * this.stride * Math.sin(2 * tau * this.phase));
     }
+    if (shimmy) this.offset.y += 0.183;
     this.sample = this.phase - 0.044 * Math.sin(2 * tau * this.phase);
     this.weight = 1 - this.push;
   }
@@ -133,7 +199,6 @@ export class Climb {
   private solve(wrist: T.Object3D, goal: T.Vector3) {
     const lower = wrist.parent!,
       upper = lower.parent!;
-    this.applied.push(upper, lower, wrist);
     this.save(upper);
     this.save(lower);
     this.save(wrist);
@@ -161,7 +226,7 @@ export class Climb {
   }
   fit(v: CharacterView, nodes: Record<string, T.Object3D>, fade: number) {
     const mantle = v.anim === 'mantle';
-    const ledge = v.anim === 'ledgeHang' || (mantle && this.hanging);
+    const ledge = v.anim === 'ledgeHang' || (mantle && this.hanging) || (v.anim === 'shimmy' && !this.weight);
     if (!ledge && !this.weight && !this.push) return;
     for (const s of ['l', 'r'])
       for (const hand of [true, false]) {
@@ -183,7 +248,10 @@ export class Climb {
           target.set(sign * (this.side ? 0.36 : 0.245), hand ? 1.415 : 0.29, grip.z);
           target.addScaledVector(this.dir, step);
           // Arc the free limb around the planted one; leave it off the wall.
-          if (this.side) target.y += 0.1 * free;
+          if (v.anim === 'shimmy' && hand) {
+            target.y = this.lip - v.pos.y - 0.065 + 0.045 * free;
+            target.x = sign * 0.255 + this.dir.x * step;
+          } else if (this.side) target.y += 0.1 * free;
           else target.x += sign * (hand ? 0.14 : 0.065) * free;
           target.lerp(grip, 1 - this.weight);
           target.addScaledVector(this.dir, hand ? 0.24 * this.reach : -0.16 * this.push);

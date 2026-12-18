@@ -5,7 +5,7 @@ import { joints, type Joint } from './model';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
-import { Climb } from './climb';
+import { Contacts } from './contacts';
 import { Bow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
@@ -23,6 +23,8 @@ const actions: Partial<Record<AnimState, string>> = {
   wallRunUp: 'Climb_Up_Loop',
   wallSlide: 'Climb_Down_Loop',
   ledgeHang: 'Climb_Idle_Loop',
+  portal: 'Crouch_Idle_Loop',
+  leapStrike: 'Sword_Dash',
   mantle: 'ClimbLedge',
   vault: 'SafetyVault',
   waterSkim: 'Sprint_Loop',
@@ -73,6 +75,7 @@ const armed = new Set<AnimState>([
   'assassinate',
   'windup',
   'attack',
+  'leapStrike',
   'sweep',
   'slam',
   'thrust',
@@ -99,7 +102,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private pitch?: T.AnimationAction;
   private bow?: Bow;
-  private climb = new Climb();
+  private contacts = new Contacts();
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
   private blend: { bone: T.Bone; from: T.Quaternion; pos: T.Vector3; raw: T.Quaternion; rawPos: T.Vector3 }[];
@@ -191,9 +194,9 @@ export class Rig {
     this.body = body;
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
-    if (!this.boss) this.motion = new Motion(this.nodes);
     this.scale = this.boss ? 1.325 : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
+    if (!this.boss) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -262,13 +265,17 @@ export class Rig {
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallRun' || a === 'wallJump')
       return a === 'wallRun' ? `WallRun_${right ? 'R' : 'L'}_Loop` : `WallRun_Jump_${right ? 'R' : 'L'}`;
-    if (this.climb.clip) return this.climb.clip;
+    if (this.contacts.clip) return this.contacts.clip;
     if (v.ninjaClass === 'archer') {
-      if (a === 'windup' && v.telegraph !== 'slash') return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
-      if (a === 'throw') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
+      if (a === 'bowDraw' || (a === 'windup' && v.telegraph !== 'slash'))
+        return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
+      if (a === 'bowRelease' || a === 'throw') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
       if (a === 'recover' && this.active?.getClip().name.startsWith('Bow_')) return 'Bow_Shoot';
     }
-    if (v.ninjaClass === 'phantom' && ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack'))
+    if (
+      v.ninjaClass === 'phantom' &&
+      ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack' || a === 'leapStrike')
+    )
       return (this.strike = 'Sword_Dash');
     if (a === 'throw' && v.kind === 'player') {
       // Combat overrides anim, but not the motor's posture or velocity.
@@ -301,11 +308,18 @@ export class Rig {
       speed = Math.hypot(v.vel.x, v.vel.z);
     let seconds = v.animTime * (this.boss ? 0.77 : 1);
     const layer = a === 'throw' && v.kind === 'player';
-    const striking = a === 'attack' || a === 'sweep' || a === 'slam' || a === 'thrust' || (a === 'throw' && !layer);
-    if (this.climb.clip) seconds = this.climb.sample * clip.duration;
+    const striking =
+      a === 'attack' ||
+      a === 'sweep' ||
+      a === 'slam' ||
+      a === 'thrust' ||
+      a === 'bowRelease' ||
+      (a === 'throw' && !layer);
+    if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
+    else if (this.contacts.clip) seconds = this.contacts.sample * clip.duration;
     else if (name.startsWith('Bow_')) {
       if (name === 'Bow_Notch') seconds = p * clip.duration;
-      else if (a === 'windup') seconds = 0;
+      else if (a === 'windup' || a === 'bowDraw') seconds = 0;
       else if (name === 'Bow_RapidShoot_Loop') seconds = p * clip.duration;
       else seconds = (a === 'recover' ? 0.55 + 0.45 * p : 0.55 * p) * clip.duration;
     } else if ((!layer && timed.has(a)) || (a === 'alerted' && this.boss)) {
@@ -348,7 +362,9 @@ export class Rig {
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
-    this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
+    // A very early input can even interrupt the blend *into* the landing roll.
+    if (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)
+      this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     const act = this.active!;
@@ -356,7 +372,7 @@ export class Rig {
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
-    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'throw')) {
+    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && (a === 'throw' || a === 'bowRelease'))) {
       const pitch = v.aim?.y ?? 0;
       const target = this.lib.clips.get(pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
       if (this.pitch?.getClip() !== target) {
@@ -364,7 +380,7 @@ export class Rig {
         this.pitch = this.mixer.clipAction(target).reset().play();
         this.pitch.paused = true;
       }
-      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'throw' ? 1 - p : 1);
+      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'throw' || a === 'bowRelease' ? 1 - p : 1);
       act.weight = 1 - w;
       this.pitch.weight = w;
     } else if (this.pitch) {
@@ -375,11 +391,12 @@ export class Rig {
     this.mixer.update(0);
     this.blended = this.fade < 1;
     if (this.blended) {
+      const weight = a === 'skid' ? this.fade * this.fade * (3 - 2 * this.fade) : this.fade;
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
         raw.copy(bone.quaternion);
         rawPos.copy(bone.position);
-        bone.quaternion.slerp(from, 1 - this.fade);
-        bone.position.lerp(pos, 1 - this.fade);
+        bone.quaternion.slerp(from, 1 - weight);
+        bone.position.lerp(pos, 1 - weight);
       }
     }
     if (layer) this.throwLayer(p);
@@ -421,7 +438,7 @@ export class Rig {
     } else {
       for (const key in c) {
         const bone = this.nodes[(key.startsWith('hand') ? 'lowerarm_' : 'calf_') + key.at(-1)];
-        this.moveBone(bone, axis, r - this.climb.clearance(key) - this.support(c[key], axis));
+        this.moveBone(bone, axis, r - this.contacts.clearance(key) - this.support(c[key], axis));
       }
     }
   }
@@ -494,8 +511,8 @@ export class Rig {
     }
   }
   pose(v: CharacterView, dt: number) {
-    this.climb.restore();
-    this.motion?.restore();
+    this.contacts.restore();
+    this.motion?.restore(v, dt);
     this.motion?.update(v, dt);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
     if (this.restoreTorso) {
@@ -514,13 +531,14 @@ export class Rig {
     const n = v.wallNormal,
       a = v.anim;
     const run = a === 'wallRun',
-      climb = a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang';
+      climb = a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang' || a === 'shimmy';
     const right = !!n && n.x * Math.cos(v.yaw) - n.z * Math.sin(v.yaw) > 0;
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
-    if (v.ninjaClass === 'archer' && a === 'windup' && v.aim) this.yaw = yawOf(v.aim);
-    this.climb.update(v, this.yaw);
+    if (v.ninjaClass === 'archer' && (a === 'windup' || a === 'bowDraw' || a === 'bowRelease') && v.aim)
+      this.yaw = yawOf(v.aim);
+    this.contacts.update(v, this.yaw);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     this.drawn =
@@ -532,7 +550,7 @@ export class Rig {
     if (this.boss && a === 'alerted') this.roar(v.animProgress);
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
-    this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.climb.offset);
+    this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
     if (this.boss) {
       this.scene.scale.x *= 0.79;
       this.scene.scale.z *= 0.82;
@@ -541,7 +559,8 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
-    if (this.motion?.rolling || this.motion?.continuing) {
+    const roll = this.motion?.rolling || a === 'dodge';
+    if (roll) {
       const lower = Math.min(
         this.parts.hood.matrixWorld.elements[13] - 0.2,
         this.parts.hips.matrixWorld.elements[13] - 0.115,
@@ -552,7 +571,10 @@ export class Rig {
       }
     }
     if (v.height < 1.35) {
-      const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
+      // A rolling ninja can be supported by the shoulder or hood. Never pull
+      // those below the floor just because the soles are above the head.
+      const sole = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
+      const foot = roll ? Math.max(0, sole) : sole;
       // During a slide blend a bent knee can dip below the floor. Measure
       // crown height relative to the planted sole before applying compression.
       const high = this.parts.hood.matrixWorld.elements[13] + 0.19 + foot;
@@ -562,9 +584,22 @@ export class Rig {
       this.scene.position.y += blend * ((this.scene.position.y + foot) * squeeze - this.scene.position.y);
       this.scene.updateMatrixWorld(true);
     }
-    this.climb.fit(v, this.nodes, this.fade);
+    this.contacts.fit(v, this.nodes, this.fade);
+    if (!this.boss)
+      this.contacts.plant(
+        v,
+        this.nodes,
+        this.yaw,
+        v.grounded &&
+          !this.motion?.rolling &&
+          (a === 'run' ||
+            a === 'sprint' ||
+            a === 'skid' ||
+            (a === 'throw' && v.kind === 'player' && this.motion!.intensity > 0)),
+        this.fade,
+      );
     if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
-    else if (a === 'vault' || (a === 'mantle' && !this.climb.clip) || (a === 'slam' && !this.boss)) {
+    else if (a === 'vault' || (a === 'mantle' && !this.contacts.clip) || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);

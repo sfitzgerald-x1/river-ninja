@@ -316,17 +316,15 @@ function view(kind: CharacterKind, i: number): CharacterView {
     const aim = [0, 0.38, -0.36][Math.floor(t / 2) % 3];
     v.ninjaClass = 'archer';
     v.comboIndex = 0;
-    v.anim = u < 1.15 ? 'windup' : u < 1.54 ? 'throw' : 'recover';
+    v.anim = u < 1.15 ? 'bowDraw' : u < 1.54 ? 'bowRelease' : 'recover';
     v.animTime = u < 1.15 ? u : u < 1.54 ? u - 1.15 : u - 1.54;
     v.animProgress = v.animTime / (u < 1.15 ? 1.15 : u < 1.54 ? 0.39 : 0.46);
-    v.telegraph = 'throw';
     v.aim = { x: f.x * Math.cos(aim), y: Math.sin(aim), z: f.z * Math.cos(aim) };
   } else if (study === 'phantom') {
     const u = t % 3;
     v.ninjaClass = 'phantom';
     v.presence = 1 - clamp((u - 0.42) / 0.64, 0, 1) + clamp((u - 1.27) / 0.64, 0, 1);
-    v.anim = u < 1.27 ? 'idle' : u < 2.17 ? 'windup' : u < 2.48 ? 'attack' : 'recover';
-    v.telegraph = 'slash';
+    v.anim = u < 1.27 ? 'idle' : u < 2.17 ? 'portal' : u < 2.48 ? 'leapStrike' : 'recover';
     v.animTime = u < 1.27 ? u : u < 2.17 ? u - 1.27 : u < 2.48 ? u - 2.17 : u - 2.48;
     v.animProgress = v.animTime / (u < 1.27 ? 1.27 : u < 2.17 ? 0.9 : u < 2.48 ? 0.31 : 0.52);
   }
@@ -365,7 +363,7 @@ function frame(now: number) {
   cast.sync(views, dt, time);
   const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
-    .filter((v) => v.anim === 'throw' && v.animProgress >= release(v))
+    .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
       const archer = v.ninjaClass === 'archer';
       const f = archer ? v.aim! : forwardFromYaw(v.yaw),
@@ -441,7 +439,7 @@ function frame(now: number) {
         ? v.anim === 'idle'
           ? 'Vanish'
           : 'Appear'
-        : v.ninjaClass === 'archer' && v.anim === 'windup'
+        : v.ninjaClass === 'archer' && v.anim === 'bowDraw'
           ? v.animProgress < 0.48
             ? 'Draw'
             : 'Aim'

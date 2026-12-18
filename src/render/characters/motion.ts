@@ -5,13 +5,27 @@ import { clamp, damp, smoothstep } from '../../core/math';
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
 const rollDuration = 0.42;
-const sides = ['l', 'r'] as const;
+const transitions = new Set(['run', 'sprint', 'skid', 'idle', 'walk', 'jump', 'fall', 'land', 'waterSkim', 'wallRun']);
+class Offset {
+  readonly rest = new T.Quaternion();
+  readonly previous = new T.Quaternion();
+  active = false;
+  constructor(readonly bone: T.Object3D) {}
+}
 
 // All offsets are in the actor's frame (+Z forward). UAL's left and right
 // limbs have different bind axes, so a shared local Euler is not sufficient.
 export class Motion {
-  private cache = new Map<T.Object3D, T.Quaternion>();
-  private changed: T.Object3D[] = [];
+  private readonly pelvis: Offset;
+  private readonly spine: Offset;
+  private readonly head: Offset;
+  private readonly limbs;
+  private readonly changed = new Array<Offset>(11);
+  private count = 0;
+  private readonly offsets: Offset[];
+  private blend = 1;
+  private lastState: CharacterView['anim'] | undefined;
+  private speed = 0;
   private axis = new T.Vector3();
   private dir = new T.Vector3();
   private rot = new T.Quaternion();
@@ -43,27 +57,67 @@ export class Motion {
   get rollPhase() {
     return (0.68 * Math.max(0, this.roll - 0.04)) / (rollDuration - 0.04);
   }
-  constructor(private nodes: Record<string, T.Object3D>) {}
+  constructor(n: Record<string, T.Object3D>) {
+    this.pelvis = new Offset(n.pelvis);
+    this.spine = new Offset(n.spine_01);
+    this.head = new Offset(n.Head);
+    this.limbs = [
+      {
+        thigh: new Offset(n.thigh_l),
+        calf: new Offset(n.calf_l),
+        upper: new Offset(n.upperarm_l),
+        lower: new Offset(n.lowerarm_l),
+        hand: n.hand_l,
+      },
+      {
+        thigh: new Offset(n.thigh_r),
+        calf: new Offset(n.calf_r),
+        upper: new Offset(n.upperarm_r),
+        lower: new Offset(n.lowerarm_r),
+        hand: n.hand_r,
+      },
+    ];
+    this.offsets = [this.pelvis, this.spine, this.head];
+    for (const arm of this.limbs) this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
+  }
 
-  // Restore even constant tracks, which the mixer need not rewrite each frame.
-  restore() {
-    for (const bone of this.changed) bone.quaternion.copy(this.cache.get(bone)!);
-    this.changed.length = 0;
+  // Cache the displayed delta, not the whole pose: the UAL mixer already
+  // fades the underlying clip, and throw layers own their own envelope.
+  restore(v: CharacterView, dt: number) {
+    const changed = this.lastState !== v.anim;
+    if (changed) {
+      this.blend =
+        dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(v.anim) ? 0 : 1;
+      if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
+      this.lastState = v.anim;
+    }
+    for (let i = 0; i < this.count; i++) {
+      const item = this.changed[i];
+      if (changed && this.blend === 0) {
+        item.previous.copy(item.rest).invert().multiply(item.bone.quaternion);
+      }
+      item.bone.quaternion.copy(item.rest);
+      item.active = false;
+    }
+    this.count = 0;
+    this.blend = Math.min(1, this.blend + dt / 0.085);
   }
-  private save(bone: T.Object3D) {
-    if (this.changed.includes(bone)) return;
-    if (!this.cache.has(bone)) this.cache.set(bone, new T.Quaternion());
-    this.cache.get(bone)!.copy(bone.quaternion);
-    this.changed.push(bone);
+  private save(item: Offset) {
+    if (item.active) return;
+    item.rest.copy(item.bone.quaternion);
+    item.active = true;
+    this.changed[this.count++] = item;
   }
-  private rotate(bone: T.Object3D, axis: T.Vector3, angle: number) {
+  private rotate(item: Offset, axis: T.Vector3, angle: number) {
     if (!angle) return;
-    this.save(bone);
+    this.save(item);
+    const bone = item.bone;
     const local = this.axis.copy(axis).applyQuaternion(bone.parent!.getWorldQuaternion(this.inv).invert());
     bone.quaternion.premultiply(this.rot.setFromAxisAngle(local, angle));
   }
-  private aim(bone: T.Object3D, end: T.Object3D, x: number, y: number, z: number, weight: number) {
-    this.save(bone);
+  private aim(item: Offset, end: T.Object3D, x: number, y: number, z: number, weight: number) {
+    this.save(item);
+    const bone = item.bone;
     const local = bone.parent!.getWorldQuaternion(this.inv).invert();
     const direction = this.dir.set(x, y, z).normalize().applyQuaternion(local);
     const from = this.axis.copy(end.position).normalize().applyQuaternion(bone.quaternion);
@@ -72,7 +126,8 @@ export class Motion {
   }
   update(v: CharacterView, dt: number) {
     const { x, y, z } = v.vel,
-      speed = Math.hypot(x, z);
+      speed = Math.sqrt(x * x + z * z);
+    this.speed = speed;
     const known = Number.isFinite(this.vx) && dt < 0.15;
     const a = v.anim;
     // A dodge owns the motor immediately, but continues the already visible
@@ -88,12 +143,13 @@ export class Motion {
     // while standing still must not tip the character. Filter over ~70 ms.
     if (dt > 0 && known) {
       const lateral = ((x - this.vx) * Math.cos(v.yaw) - (z - this.vz) * Math.sin(v.yaw)) / dt;
-      const forward = (speed - Math.hypot(this.vx, this.vz)) / dt;
+      const previousSpeed = Math.sqrt(this.vx * this.vx + this.vz * this.vz);
+      const forward = (speed - previousSpeed) / dt;
       this.bank = damp(this.bank, clamp(lateral / 42, -1, 1) * smoothstep(3, red ? 7 : 11, speed), 14, dt);
       this.drive = damp(this.drive, clamp(forward / 55, -1, 1), 15, dt);
       // Even an instantaneous velocity cutoff needs a readable catch.
       this.brake = Math.max(0, this.brake - dt);
-      if (forward < -35 && Math.hypot(this.vx, this.vz) > 6) this.brake = 0.21;
+      if (forward < -35 && previousSpeed > 6) this.brake = 0.21;
       this.absorb = Math.max(0, this.absorb - dt);
       this.roll += dt;
       if (v.grounded && !this.lastGround && this.vy < -6 && speed > 4) {
@@ -116,10 +172,21 @@ export class Motion {
         : 0;
   }
   apply(v: CharacterView, phase: number, right: boolean, fade: number) {
-    if (this.rolling || v.height < 1.35) return;
+    if (this.rolling || this.continuing || v.height < 1.35) return;
+    this.style(v, phase, right, fade);
+    if (this.blend < 1) {
+      const weight = 1 - smoothstep(0, 1, this.blend);
+      for (let i = 0; i < this.offsets.length; i++) {
+        const item = this.offsets[i];
+        this.save(item);
+        this.rot.copy(item.rest).multiply(item.previous);
+        item.bone.quaternion.slerp(this.rot, weight);
+      }
+    }
+  }
+  private style(v: CharacterView, phase: number, right: boolean, fade: number) {
     const a = v.anim,
-      n = this.nodes,
-      speed = Math.hypot(v.vel.x, v.vel.z);
+      speed = this.speed;
     const fast = this.intensity;
     const red = v.kind === 'ninja';
     const strength = red ? 0.74 : 1;
@@ -145,47 +212,44 @@ export class Motion {
     // Pitch the pelvis too, but counter-rotate both thighs. The planted feet
     // remain on their measured UAL trajectories, independent of torso lean.
     const hips = pitch * 0.39;
-    this.rotate(n.pelvis, xAxis, hips);
-    for (const side of sides) {
-      const thigh = n['thigh_' + side];
+    this.rotate(this.pelvis, xAxis, hips);
+    for (let side = 0; side < 2; side++) {
+      const thigh = this.limbs[side].thigh;
       this.rotate(thigh, xAxis, -hips);
       // Extend in flight only. Either toe keeps its native velocity through
       // the plant (left at .04–.20, right at .54–.70 of the cycle).
       if (fast && !red) {
         const split = Math.cos(cycle - 0.91 * 2 * Math.PI);
         const reach = fast * 0.21 * split * smoothstep(0.57, 1, Math.abs(split));
-        this.rotate(thigh, xAxis, side === 'l' ? -reach : reach);
+        this.rotate(thigh, xAxis, side === 0 ? -reach : reach);
       }
       if (air) {
         const tuck = airborne * smoothstep(-14, -3, v.vel.y);
-        this.rotate(thigh, xAxis, -tuck * (side === 'l' ? 0.67 : 0.17));
-        this.rotate(n['calf_' + side], xAxis, tuck * 0.48);
+        this.rotate(thigh, xAxis, -tuck * (side === 0 ? 0.67 : 0.17));
+        this.rotate(this.limbs[side].calf, xAxis, tuck * 0.48);
       }
     }
     const skim = a === 'waterSkim' ? 0.11 * clamp(v.animTime / 0.1, 0, 1) : 0;
-    this.rotate(n.spine_01, xAxis, pitch - hips + skim);
-    this.rotate(n.spine_01, zAxis, -bank);
-    this.rotate(n.Head, xAxis, -(pitch + skim) * 0.75);
-    this.rotate(n.Head, zAxis, bank * 0.28);
+    this.rotate(this.spine, xAxis, pitch - hips + skim);
+    this.rotate(this.spine, zAxis, -bank);
+    this.rotate(this.head, xAxis, -(pitch + skim) * 0.75);
+    this.rotate(this.head, zAxis, bank * 0.28);
     if (wall) {
       // Trail a palm along the wall; the contact solver plants the fingers.
-      const s = right ? 'r' : 'l';
-      this.aim(n['upperarm_' + s], n['lowerarm_' + s], wallSide * 0.6, 0.32, -0.68, 0.86 * fade);
-      this.aim(n['lowerarm_' + s], n['hand_' + s], wallSide * 0.7, 0.2, -0.58, 0.84 * fade);
-    } else if ((fast || air) && a !== 'throw') {
-      for (const side of sides) {
-        const sign = side === 'l' ? 1 : -1;
+      const arm = this.limbs[right ? 1 : 0];
+      this.aim(arm.upper, arm.lower.bone, wallSide * 0.6, 0.32, -0.68, 0.86 * fade);
+      this.aim(arm.lower, arm.hand, wallSide * 0.7, 0.2, -0.58, 0.84 * fade);
+    } else if (fast || air) {
+      const p = v.animProgress;
+      const sweep = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
+      if (!sweep) return;
+      for (let side = 0; side < 2; side++) {
+        const arm = this.limbs[side];
+        const sign = side === 0 ? 1 : -1;
         const pump = Math.sin(cycle) * sign;
-        const weight = air ? airborne * 0.78 : fast * 0.98;
-        this.aim(
-          n['upperarm_' + side],
-          n['lowerarm_' + side],
-          sign * (air ? 0.86 : 0.42),
-          -0.14 + 0.45 * pump,
-          -1,
-          weight,
-        );
-        this.aim(n['lowerarm_' + side], n['hand_' + side], sign * 0.32, -0.09 + 0.37 * pump, -1, weight);
+        const weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
+        this.aim(arm.upper, arm.lower.bone, sign * (air ? 0.86 : 0.42), -0.14 + 0.45 * pump, -1, weight);
+        this.aim(arm.lower, arm.hand, sign * 0.32, -0.09 + 0.37 * pump, -1, weight);
       }
     }
   }
