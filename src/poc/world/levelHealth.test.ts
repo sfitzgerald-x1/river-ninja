@@ -65,48 +65,88 @@ function sampleTrunks(sim: Sim): Solid[] {
 }
 
 describe('level health with real actors', () => {
-  it('tree contact: the real player walking into 24 trunks from 8 directions reaches the trunk box (gap ≤ 0.02 m), never inside it', () => {
+  /** One approach: start 3.2 m out, hold toward the trunk centre for 2.5 s (contact, then keep pushing). */
+  const approach = (sim: Sim, player: ReturnType<typeof createPlayer>, t: Solid, dirDeg: number, move: number, sprint: boolean) => {
+    const cx = (t.box.min.x + t.box.max.x) / 2;
+    const cz = (t.box.min.z + t.box.max.z) / 2;
+    const a = (dirDeg * Math.PI) / 180;
+    const sx = cx + Math.sin(a) * 3.2;
+    const sz = cz + Math.cos(a) * 3.2;
+    const yaw = yawOf({ x: cx - sx, y: 0, z: cz - sz });
+    player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, sim.context(emptyInput(), FIXED_DT), yaw);
+    settle(sim, 5);
+    let minGap = Infinity;
+    let inside = false;
+    let climbedFromGround = false;
+    let touched = false;
+    for (let k = 0; k < 150; k++) {
+      const i = emptyInput();
+      i.down.forward = true;
+      if (sprint) {
+        i.down.sprint = true;
+        i.held.sprint = 1;
+      }
+      i.move = { x: 0, y: move };
+      i.cameraYaw = yaw;
+      sim.step(i, FIXED_DT);
+      // no jump is ever pressed here: any climb is one started from the ground (directly or out of a wall run)
+      if (player.motor.mode === 'climb') climbedFromGround = true;
+      const b = player.bounds();
+      // beside the stem only (a climb that tops the trunk and steps off its top is not a side contact)
+      if (b.max.y <= t.box.min.y || b.min.y >= t.box.max.y - 0.1) continue;
+      const gap = Math.max(Math.max(t.box.min.x - b.max.x, b.min.x - t.box.max.x), Math.max(t.box.min.z - b.max.z, b.min.z - t.box.max.z));
+      if (gap < -1e-3) inside = true;
+      if (gap <= 0.02) touched = true;
+      minGap = Math.min(minGap, gap);
+    }
+    return { minGap, inside, touched, climbedFromGround };
+  };
+  // Is the air-only climb rule on main yet? Probe: walk into a known climbable trunk for 60 steps; a climb = old motor.
+  const airOnlyClimb = (() => {
     const sim = new Sim(structuredClone(level));
     const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
     sim.add(player);
     settle(sim);
-    const trunks = sampleTrunks(sim);
-    expect(trunks.length).toBe(24);
-    const bad: string[] = [];
-    for (const t of trunks) {
-      const cx = (t.box.min.x + t.box.max.x) / 2;
-      const cz = (t.box.min.z + t.box.max.z) / 2;
-      for (let d = 0; d < 8; d++) {
-        const a = (d * Math.PI) / 4;
-        const sx = cx + Math.sin(a) * 3.2;
-        const sz = cz + Math.cos(a) * 3.2;
-        const ctx = sim.context(emptyInput(), FIXED_DT);
-        const yaw = yawOf({ x: cx - sx, y: 0, z: cz - sz });
-        player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, ctx, yaw);
-        settle(sim, 5);
-        let minGap = Infinity;
-        let inside = false;
-        for (let k = 0; k < 150; k++) {
-          const i = emptyInput();
-          i.down.forward = true;
-          i.move = { x: 0, y: 0.6 }; // a walk: a slow approach (≈ 3.5 m/s), no wall run
-          i.cameraYaw = yaw;
-          sim.step(i, FIXED_DT);
-          const b = player.bounds();
-          // beside the stem only (a climb that tops the trunk and steps off its 0.7 m top is not a side contact)
-          if (b.max.y <= t.box.min.y || b.min.y >= t.box.max.y - 0.1) continue;
-          const gx = Math.max(t.box.min.x - b.max.x, b.min.x - t.box.max.x);
-          const gz = Math.max(t.box.min.z - b.max.z, b.min.z - t.box.max.z);
-          const gap = Math.max(gx, gz);
-          if (gap < -1e-3) inside = true;
-          minGap = Math.min(minGap, gap);
-          // the approach ends at contact (today's motor may then climb; after the climb change it just stands there)
-          if (gap <= 0.02) break;
+    const t = sampleTrunks(sim).find((s) => s.climbable)!;
+    return ![0.49, 0.6, 1].some((m) => approach(sim, player, t, 0, m, false).climbedFromGround);
+  })();
+
+  for (const [name, move, sprint] of [
+    ['walk (move 0.49)', 0.49, false],
+    ['run (move 0.6)', 0.6, false],
+    ['run (move 1.0)', 1, false],
+    ['sprint', 1, true],
+  ] as const)
+    it(`tree contact, ${name}: the real player pushed into 24 trunks from 8 directions touches the trunk box (gap ≤ 0.02 m), never inside it`, () => {
+      const sim = new Sim(structuredClone(level));
+      const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
+      sim.add(player);
+      settle(sim);
+      const trunks = sampleTrunks(sim);
+      expect(trunks.length).toBe(24);
+      const bad: string[] = [];
+      for (const t of trunks)
+        for (let d = 0; d < 8; d++) {
+          const r = approach(sim, player, t, d * 45, move, sprint);
+          if (r.inside) bad.push(`trunk ${t.id} from ${d * 45}°: body inside the trunk box`);
+          else if (!r.touched) bad.push(`trunk ${t.id} from ${d * 45}°: stopped ${r.minGap.toFixed(3)} m short of the trunk box`);
         }
-        if (inside) bad.push(`trunk ${t.id} from ${d * 45}°: body inside the trunk box`);
-        else if (!(minGap <= 0.02)) bad.push(`trunk ${t.id} from ${d * 45}°: stopped ${minGap.toFixed(3)} m short of the trunk box`);
-      }
-    }
+      expect(bad).toEqual([]);
+    }, 120000);
+
+  it.skipIf(!airOnlyClimb)('air-only climbing (active once the movement change is on main): a grounded approach never starts a climb', () => {
+    const sim = new Sim(structuredClone(level));
+    const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
+    sim.add(player);
+    settle(sim);
+    const bad: string[] = [];
+    for (const t of sampleTrunks(sim).filter((s) => s.climbable))
+      for (const [move, sprint] of [
+        [0.49, false],
+        [1, false],
+        [1, true],
+      ] as const)
+        for (let d = 0; d < 8; d += 2) if (approach(sim, player, t, d * 45, move, sprint).climbedFromGround) bad.push(`trunk ${t.id} from ${d * 45}° (move ${move}${sprint ? ', sprint' : ''})`);
     expect(bad).toEqual([]);
   }, 120000);
 

@@ -3,8 +3,9 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkHalfWidth } from './metrics';
+import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { polyDist } from './riverValley';
+import { terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
 const MAX_GRID = 4096;
@@ -105,11 +106,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     // crates standing on the terrain (not stacked) are load-bearing too
     const standingCrate = s.tag === 'crate' && b.min.y <= Math.max(hf.height(b.min.x, b.min.z), hf.height(b.max.x, b.max.z), hf.height(b.min.x, b.max.z), hf.height(b.max.x, b.min.z)) + 0.05;
     if (!s.tag || (!GROUNDED_TAGS.has(s.tag) && !standingCrate)) continue;
-    let minT = Infinity;
-    const sx = Math.max(1, Math.ceil((b.max.x - b.min.x) / 2));
-    const sz = Math.max(1, Math.ceil((b.max.z - b.min.z) / 2));
-    for (let i = 0; i <= sx; i++)
-      for (let j = 0; j <= sz; j++) minT = Math.min(minT, hf.height(b.min.x + ((b.max.x - b.min.x) * i) / sx, b.min.z + ((b.max.z - b.min.z) * j) / sz));
+    const minT = terrainRangeExact(hf, t, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z }).min;
     if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
@@ -446,10 +443,29 @@ export function bodyInWater(phys: PhysicsWorld, deep: { id: number; box: Box3 }[
  */
 function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level): string[] {
   const out: string[] = [];
-  const opening = f.entrances.find((e) => e.min.y <= floorY + 0.3 && e.max.y >= floorY + 2);
-  if (!f.gate) return opening ? [`fort ${f.id}: has a ground-level gate opening but no Fort.gate box`] : [];
+  const ground = f.entrances.filter((e) => e.min.y <= floorY + 0.3 && e.max.y >= floorY + 2);
+  if (!f.gate) return ground.length ? [`fort ${f.id}: has a ground-level gate opening but no Fort.gate box`] : [];
   const g = f.gate;
   if (!sizeOk(g)) return [`fort ${f.id}: gate box is empty`];
+  // single-door contract: the gate is the only ground-level way in
+  if (ground.length > 1) out.push(`fort ${f.id}: ${ground.length} ground-level openings — only one (the gate) is allowed`);
+  const match = ground.find((e) => boxesOverlap(e, g));
+  if (!match) out.push(`fort ${f.id}: the gate box sits in no declared ground-level opening`);
+  else {
+    // the door's six faces are the opening's: threshold, lintel, both jambs, both wall faces (depth)
+    const T = 0.05;
+    const along: 'x' | 'z' = match.max.x - match.min.x >= match.max.z - match.min.z ? 'x' : 'z';
+    const across: 'x' | 'z' = along === 'x' ? 'z' : 'x';
+    const face = (what: string, a: number, b: number) => {
+      if (Math.abs(a - b) > T) out.push(`fort ${f.id}: gate ${what} at ${a.toFixed(2)}, the opening's is at ${b.toFixed(2)}`);
+    };
+    face('threshold', g.min.y, match.min.y);
+    face('lintel', g.max.y, match.max.y);
+    face(`jamb (min ${along})`, g.min[along], match.min[along]);
+    face(`jamb (max ${along})`, g.max[along], match.max[along]);
+    face(`inner/outer face (min ${across})`, g.min[across], match.min[across]);
+    face(`inner/outer face (max ${across})`, g.max[across], match.max[across]);
+  }
   const sx = g.max.x - g.min.x;
   const sz = g.max.z - g.min.z;
   if (Math.min(sx, sz) < 0.5) out.push(`fort ${f.id}: gate is ${Math.min(sx, sz).toFixed(2)} m thick (≥ 0.5)`);
@@ -516,6 +532,11 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     const hw = trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
+    const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
+    if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
+    if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
+    const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
+    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
   }
   for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
   // clearance: other solids, lanes, spawns, checkpoints

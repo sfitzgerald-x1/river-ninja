@@ -207,3 +207,40 @@ export class TerrainComposer {
     return data;
   }
 }
+
+/**
+ * Exact min / max of the (bilinear) terrain over an x/z rectangle. A bilinear patch takes its extremes on its border, so
+ * it is enough to sample the grid vertices inside the rectangle, its four corners, and every point where a grid line
+ * (x or z) crosses one of its edges — between those the terrain is linear along the edge.
+ */
+export function terrainRangeExact(hf: { height(x: number, z: number): number }, d: TerrainData, rect: RectXZ): { min: number; max: number } {
+  let min = Infinity;
+  let max = -Infinity;
+  const take = (h: number) => {
+    if (h < min) min = h;
+    if (h > max) max = h;
+  };
+  const c0 = Math.max(0, Math.ceil((rect.x0 - d.originX) / d.cellSize - 1e-9));
+  const c1 = Math.min(d.cols - 1, Math.floor((rect.x1 - d.originX) / d.cellSize + 1e-9));
+  const r0 = Math.max(0, Math.ceil((rect.z0 - d.originZ) / d.cellSize - 1e-9));
+  const r1 = Math.min(d.rows - 1, Math.floor((rect.z1 - d.originZ) / d.cellSize + 1e-9));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) take(d.heights[r * d.cols + c]);
+  for (const [x, z] of [
+    [rect.x0, rect.z0],
+    [rect.x1, rect.z0],
+    [rect.x0, rect.z1],
+    [rect.x1, rect.z1],
+  ])
+    take(hf.height(x, z));
+  for (let c = c0; c <= c1; c++) {
+    const x = d.originX + c * d.cellSize;
+    take(hf.height(x, rect.z0));
+    take(hf.height(x, rect.z1));
+  }
+  for (let r = r0; r <= r1; r++) {
+    const z = d.originZ + r * d.cellSize;
+    take(hf.height(rect.x0, z));
+    take(hf.height(rect.x1, z));
+  }
+  return { min, max };
+}

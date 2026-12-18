@@ -80,6 +80,18 @@ describe('validateLevel', () => {
       g.min.z += d;
       g.max.z += d;
     }, /gate box intrudes into the courtyard|gap next to the gate/);
+    // G1: a second ground-level opening is rejected (single-door contract)
+    expectProblem((l) => {
+      const e = l.forts[0].entrances[0];
+      l.forts[0].entrances.push({ min: { ...e.min, x: e.min.x + 10 }, max: { ...e.max, x: e.min.x + 13 } });
+    }, /2 ground-level openings/);
+    // G2: the door's faces must be the opening's
+    expectProblem((l) => (l.forts[0].gate!.min.y -= 1), /gate threshold/);
+    expectProblem((l) => {
+      const g = l.forts[0].gate!;
+      g.min.z += 0.4;
+      g.max.z -= 0.4; // 1.5 → 0.7 m thick
+    }, /inner\/outer face/);
   });
 
   it('trees: collision = the visible trunk (one centred, sized, grounded trunk per tree; saplings exempt)', () => {
@@ -107,6 +119,15 @@ describe('validateLevel', () => {
     expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.box.min.y = 0.2), /sunk/);
     expectProblem((l) => l.solids.push({ id: 9999, box: box3(41, 0, -40.2, 41.6, 3, -39.8), material: 'rock', tag: 'rock' }), /within 1.2 m of solid 9999/);
     expectProblem((l) => (l.checkpoints[0].pos = { x: 40, y: 0.02, z: -41.1 }), /within 1 m of checkpoint/);
+    expectProblem((l) => {
+      const t = l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!;
+      t.material = 'rock';
+      t.climbable = true;
+      t.box.max.y += 2;
+    }, /material rock/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.climbable = true), /climbable true, .* bamboo must be false/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.box.max.y += 2), /top .* needs terrain \+/);
+    expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk' && s.material === 'wood')!.climbable, /climbable false, .* pine must be true/);
   });
 
 

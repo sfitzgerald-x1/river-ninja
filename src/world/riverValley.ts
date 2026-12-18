@@ -15,6 +15,7 @@ import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { LevelBuilder } from './builder';
 import { jitterGrid, nearSolid, tree } from './forest';
 import { fort, fortPadRect, type FortOpts, type FortResult } from './fort';
+import { trunkHalfWidth } from './metrics';
 import { fbm, ridged } from './noise';
 import { bridge, crate, house, lowWall } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
@@ -784,6 +785,8 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
 }
 
 // ---------------------------------------------------------------------------------------------- forests
+/** Steepest terrain (degrees) each tree kind grows on. */
+export const TREE_MAX_SLOPE = { pine: 44, bamboo: 40, blossom: 30 } as const;
 function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): void {
   const hwMax = Math.max(...river.widths) / 2;
   const fortR = fortPadRect(HERON, 2);
@@ -795,7 +798,8 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
     rectXZ(GORGE.climb.x0 - 2, GORGE.climb.z0 - 3, GORGE.climb.x1 + 2, GORGE.climb.z1 + 3),
     ...BRIDGES.flatMap((br) => [rectXZ(br.from - 9, br.z - 5, br.to + 9, br.z + 5)]),
   ];
-  const inKeepOut = (x: number, z: number) => keepOut.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+  /** Is x/z (grown by `pad`, e.g. a trunk's half-width) inside a keep-out rectangle? */
+  const inKeepOut = (x: number, z: number, pad = 0) => keepOut.some((r) => x + pad >= r.x0 && x - pad <= r.x1 && z + pad >= r.z0 && z - pad <= r.z1);
   const vidx = (x: number, z: number) => Math.round((z - tc.originZ) / tc.cellSize) * tc.cols + Math.round((x - tc.originX) / tc.cellSize);
   const inside = (x: number, z: number) => Math.abs(x) < 292 && Math.abs(z) < 292;
   // keep trees off patrol lines, guard posts, checkpoints and the start
@@ -815,10 +819,13 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
    * another solid within TREE.minGap) — at up to `tries` re-rolled spots within `jitter` m. False if none fits.
    */
   const plant = (kind: 'pine' | 'bamboo' | 'blossom', x0: number, z0: number, scale: number, tries = 4, jitter = 2.5): boolean => {
+    const pad = trunkHalfWidth(kind, Math.round(scale * 1000) / 1000);
     for (let t = 0; t < tries; t++) {
-      const x = t ? x0 + rng.range(-jitter, jitter) : x0;
-      const z = t ? z0 + rng.range(-jitter, jitter) : z0;
-      if (!inside(x, z) || inKeepOut(x, z) || tc.riverDist[vidx(x, z)] < hwMax + 3) continue;
+      // every candidate (the first and each re-roll) passes every rule, on the rounded position the tree will have
+      const x = Math.round((t ? x0 + rng.range(-jitter, jitter) : x0) * 1000) / 1000;
+      const z = Math.round((t ? z0 + rng.range(-jitter, jitter) : z0) * 1000) / 1000;
+      if (!inside(x, z) || inKeepOut(x, z, pad) || tc.riverDist[vidx(x, z)] < hwMax + 3) continue;
+      if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE[kind]) continue;
       if (polyDist(MAIN_LINE, x, z) < 3 || onLane(x, z, 3)) continue;
       if (tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2))) return true;
     }
