@@ -299,6 +299,10 @@ export class BanditKing implements BossActor {
    * successor's. He installs no bus handler and wraps nothing on another object, so there is nothing else to remove.
    * His henchmen are retired by the game one by one (each releases its own claims).
    */
+  /** A FALLEN King keeps his id reserved while his body is in the sim (until he is retired or removed). */
+  holdsId(): boolean {
+    return !this.retired && !this.inert;
+  }
   /** Rejected by the admitted owner of his id or group: inert in every build (dev throws, production logs once). */
   rejectDuplicate(_ctx: SimContext, ownerId?: number): void {
     if (this.inert || this.retired || this.admitted) return; // an admitted King is never rejected: he is the owner
@@ -307,7 +311,9 @@ export class BanditKing implements BossActor {
   }
   retire(ctx: SimContext): void {
     if (this.retired) return;
-    if (this.engaged) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
+    // only the King who still OWNS the encounter opens its gate (a late retire of a replaced King changes nothing)
+    const owns = !!this.squad && KING_OF_SQUAD.get(this.squad) === this;
+    if (this.engaged && owns) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.cutCleavers();
     const sq = this.squad;
@@ -410,6 +416,9 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- hits: armour, poise, ambush
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || !this.alive()) return NO_HIT;
+    // K-RESUME.1: the player lies dead — he is resetting his camp (full health): a late hit (a shuriken already in
+    // flight) is cut like a chip throw (shared delivery emits `deflect`): no damage, no engagement, no alert
+    if (!ctx.player || !ctx.player.alive()) return { applied: false, damage: 0, killed: false };
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut

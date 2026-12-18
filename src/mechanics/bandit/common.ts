@@ -174,7 +174,14 @@ export function purgeStale(sq: Squad, actors: readonly Actor[]): void {
  * a later one while that owner is LIVE AND IN THE SIM is a duplicate (inert in every build). Death frees the id (a
  * corpse does not block its replacement); an owner no longer in the sim is replaced (the newcomer purges its claims).
  */
-export type Admittable = { readonly id: number; alive(): boolean; gone?(): boolean; rejectDuplicate?(ctx: SimContext, ownerId?: number): void };
+export type Admittable = {
+  readonly id: number;
+  alive(): boolean;
+  gone?(): boolean;
+  rejectDuplicate?(ctx: SimContext, ownerId?: number): void;
+  /** Keeps its id reserved while it is in the sim even when not alive (a fallen King: K-RESUME.1). Default: alive(). */
+  holdsId?(): boolean;
+};
 const ID_OWNERS = new WeakMap<object, Map<number, Admittable>>();
 /** Eligible to own an id / a group: living, not retired, not rejected, not leaving (inert and retired actors report
  *  `alive()` false; a corpse is not eligible: death frees the id). */
@@ -189,7 +196,7 @@ export function admitId(ctx: SimContext, self: Admittable): boolean {
   if (!reg) ID_OWNERS.set(ctx.physics, (reg = new Map()));
   const prev = reg.get(self.id);
   if (prev === self) return true;
-  if (prev && prev.alive() && ctx.actors.includes(prev as unknown as Actor)) return false;
+  if (prev && (prev.holdsId ? prev.holdsId() : prev.alive()) && ctx.actors.includes(prev as unknown as Actor)) return false;
   const first = ctx.actors.find((a) => a.id === self.id && eligibleOwner(a as unknown as Admittable));
   if (first && (first as unknown) !== self) return false;
   reg.set(self.id, self);
