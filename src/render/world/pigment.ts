@@ -103,7 +103,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #include <fog_pars_vertex>
       ${shadowVertex}
       varying vec3 p,n,tint;
-      uniform vec3 sun;
+      uniform vec3 sun,rockFocus;
       varying float finish;
       #if defined(FROST) && defined(WELDED)
         varying float rimHeight,plank;
@@ -140,10 +140,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
-          // Preserve the physical landing within chase range. Further away
+          // Preserve the physical landing around the player. Further away
           // blend out the contact lip into the stone's rounded silhouette.
           if(finish>31.5) {
-            vec2 roll=(tint.gb*255.-128.)/96.*smoothstep(7.5,15.,distance(cameraPosition,p));
+            vec2 roll=(tint.gb*255.-128.)/96.*smoothstep(7.5,15.,distance(rockFocus,p));
             local.xz+=roll;
             local.y-=.47*dot(roll,roll);
             p=(modelMatrix*local).xyz;
@@ -806,6 +806,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
     material.defines.FROST=1;
     material.uniforms.snowBand={value:band};
   }
+  if(!terrain) material.uniforms.rockFocus={value:new T.Vector3()};
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
   return material;
 }

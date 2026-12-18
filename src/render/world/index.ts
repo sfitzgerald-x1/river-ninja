@@ -319,6 +319,15 @@ export class InkWorldRenderer implements WorldRenderer {
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
     this.village?.update(camera,time);
+    // Anchor the contact lip to the interpolated feet, not chase zoom.
+    // Actor-free flythroughs still get the full nearby landing geometry.
+    if(this.formMaterial) {
+      const focus:T.Vector3=this.formMaterial.uniforms.rockFocus.value;
+      focus.copy(camera.position);
+      if(actors) for(let i=0;i<actors.length;i++) {
+        if(actors[i].kind==='player') {focus.copy(actors[i].pos);break;}
+      }
+    }
     const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis

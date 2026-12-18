@@ -2,7 +2,9 @@ import * as T from 'three';
 import {it,expect} from 'vitest';
 import {box3} from '../../core/math';
 import {PhysicsWorld} from '../../core/physics';
-import {BODY_SIZE} from '../../core/contract';
+import {BODY_SIZE,type CharacterView} from '../../core/contract';
+import {InkWorldRenderer} from './index';
+import {washMaterial} from './pigment';
 import {ground} from './ground';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import {makeTestLevel} from '../../core/testLevel';
@@ -128,6 +130,46 @@ it('supports the full player footprint even when only its outside corner catches
     mesh.geometry.dispose();
   }
   material.dispose();
+});
+
+it('holds the landed footprint on pond rock 902 through 6.5 and 12 m chase zooms',()=>{
+  // Seed 1, assembly 3ce30a9c. Stand near the edge, where pulling the
+  // camera back used to roll the entire support out from under the player.
+  const box=box3(16.488,20.895,-40.922,18.943,24.652,-38.466);
+  const forms=new Forms(),world=new InkWorldRenderer(),camera=new T.PerspectiveCamera();
+  forms.solid({id:902,tag:'rock',material:'rock',shape:'cylinder',box});
+  const texture=new T.Texture(),mat=washMaterial(texture,makeTestLevel().backdrop);
+  world['formMaterial']=mat;
+  const mesh=forms.mesh(mat),{position:p,color:c}=mesh.geometry.attributes,rest=p.clone();
+  const bounds=new T.Box3().setFromObject(mesh),foot=BODY_SIZE.player.radius;
+  const player={kind:'player',pos:{x:box.max.x+.1,y:24.653,z:-39.694}} as CharacterView;
+  const other={kind:'ninja',pos:{x:0,y:0,z:0}} as CharacterView;
+  // Mirror the vertex displacement before clipping triangles, not a raycast
+  // against the undeformed CPU geometry. Pin the shader's distance source.
+  expect(mat.vertexShader).toContain('smoothstep(7.5,15.,distance(rockFocus,p))');
+  const focus:T.Vector3=mat.uniforms.rockFocus.value;
+  const support=()=>{
+    const v=new T.Vector3();
+    for(let i=0;i<p.count;i++) {
+      v.fromBufferAttribute(rest,i);
+      const roll=T.MathUtils.smoothstep(v.distanceTo(focus),7.5,15)/96;
+      const dx=(255*c.getY(i)-128)*roll,dz=(255*c.getZ(i)-128)*roll;
+      p.setXYZ(i,v.x+dx,v.y-.47*(dx*dx+dz*dz),v.z+dz);
+    }
+    return footprint(mesh,foot,bounds)(player.pos.x,player.pos.z);
+  };
+  const heights=[6.5,12].map(zoom=>{
+    camera.position.copy(player.pos);camera.position.z+=zoom;
+    world.update(camera,0,0,[other,player]);
+    expect(mat.uniforms.rockFocus.value).toBe(focus);
+    return support();
+  });
+  expect(Math.abs(heights[0]-player.pos.y)).toBeLessThan(.052);
+  expect(heights[1]).toBe(heights[0]);
+  // Without actors, the same 12 m camera is a positive control for the bug.
+  world.update(camera,0,0);
+  expect(support()).toBeLessThan(player.pos.y-.15);
+  mesh.geometry.dispose();world.dispose();texture.dispose();
 });
 
 it('shares detail transitively across tile seams but not with stepping stones or distant banks',()=>{
