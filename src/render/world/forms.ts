@@ -203,7 +203,8 @@ export class Forms extends Architecture {
     if(s.tag==='toro-eave' && s.shape==='cylinder') return;
     if(s.tag==='toro' && s.shape==='cylinder') {
       this.scale=Math.min(w,d)/.44;
-      this.origin.y=b.y-1.8*this.scale;
+      // The swept rim blocks from 2 m up, above the uphill approach.
+      this.origin.y=b.y-2*this.scale;
       this.lanternFoot(s.id,ground);
       return;
     }

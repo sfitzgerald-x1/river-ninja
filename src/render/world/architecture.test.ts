@@ -64,7 +64,7 @@ describe('ascent kit',()=>{
     const small=forms.geometry();small.computeBoundingBox();
     expect(small.boundingBox!.max.y).toBeLessThan(1);small.dispose();
     const solid={id:13,tag:'toro',material:'stone' as const,shape:'cylinder' as const,
-      box:{min:{x:-.22,y:-.7,z:-.22},max:{x:.22,y:1.8,z:.22}}};
+      box:{min:{x:-.22,y:-.7,z:-.22},max:{x:.22,y:2,z:.22}}};
     const malformed={...solid,shape:'box' as const};
     forms.decor(decor,slope,[malformed]);
     const fallback=forms.geometry();fallback.computeBoundingBox();
@@ -90,11 +90,29 @@ describe('ascent kit',()=>{
     expect(moss).toBeGreaterThan(80);
     g.dispose();
   });
+  it('lets a grounded player walk under the first eave at z=245 until the shaft stops them',()=>{
+    const physics=new PhysicsWorld(level), lamp=level.solids.find(s=>s.id===10000)!;
+    const {min,max}=lamp.box, x=(min.x+max.x)/2, z=245;
+    expect((min.z+max.z)/2).toBe(z);
+    const pos={x:0,y:field.height(0,z),z};
+    const body={pos,...BODY_SIZE.player,vel:{x:0,y:0,z:0}};
+    for(let i=0;i<90;i++) {
+      body.vel.x=Math.sign(x)*4; body.vel.y=-1;
+      const {walls,grounded}=physics.moveAndCollide(body,1/60,{wasGrounded:true});
+      expect(grounded).toBe(true);
+      // Touch probes also report nearby walls before velocity is blocked.
+      if(body.vel.x!==0) continue;
+      expect(walls[0].solid?.id,`stopped ${Math.abs(x-pos.x).toFixed(3)} m from centre`).toBe(lamp.id);
+      expect(Math.abs(x-pos.x)).toBeCloseTo(body.radius+.22,2);
+      return;
+    }
+    throw new Error('missed the shaft');
+  });
   it('matches the narrow shafts and wide eaves of all eight torii-walk lights to separate cylinders',()=>{
     const physics=new PhysicsWorld(level),lights=level.solids.filter(s=>s.tag==='toro');
     expect(lights).toHaveLength(8);
     for(const s of lights) {
-      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-.9;
+      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-1.1;
       const d=level.decor.find(d=>d.tag==='toro' && d.pos.x===x && d.pos.z===z)!;
       const shade=level.solids.find(t=>t.tag==='toro-eave' && Math.abs(t.box.min.x+.67-x)<.001 && Math.abs(t.box.min.z+.67-z)<.001)!;
       expect(shade.box.min.y).toBeCloseTo(max.y,5);
@@ -106,7 +124,7 @@ describe('ascent kit',()=>{
       let eave=0;
       for(let i=0;i<p.count;i++) {
         const r=Math.hypot(p.getX(i)-x,p.getZ(i)-z);
-        if(p.getY(i)>max.y) eave=Math.max(eave,r);
+        if(p.getY(i)>d.pos.y+1.8) eave=Math.max(eave,r);
         else if(p.getY(i)>d.pos.y+.3) expect(r).toBeLessThan(radius+.04);
       }
       expect(eave).toBeCloseTo((shade.box.max.x-shade.box.min.x)/2,4);
@@ -120,7 +138,7 @@ describe('ascent kit',()=>{
         const offset=eave-.01, across=(h:number)=>physics.raycast({x:x+dx-dz*offset,y:h,z:z+dz+dx*offset},
           {x:x-dx-dz*offset,y:h,z:z-dz+dx*offset});
         expect(across(y)?.solid).not.toBe(s);
-        expect(across(max.y+.21)?.solid?.id).toBe(shade.id);
+        expect(across(max.y+.01)?.solid?.id).toBe(shade.id);
       }
       mat.dispose();g.dispose();
     }

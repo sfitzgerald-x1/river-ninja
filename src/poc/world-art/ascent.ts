@@ -101,8 +101,8 @@ export function ascent():Level {
       put('stoneLantern',x,z,z<275?1:1.16,z<275?'toro':undefined);
       if(z<275) {
         const y=field.height(x,z);
-        solid('toro',x,z,.44,2.3,.44,'stone',y-.5).shape='cylinder';
-        solid('toro-eave',x,z,1.34,.8,1.34,'stone',y+1.8).shape='cylinder';
+        solid('toro',x,z,.44,2.5,.44,'stone',y-.5).shape='cylinder';
+        solid('toro-eave',x,z,1.34,.6,1.34,'stone',y+2).shape='cylinder';
       }
     }
     for(const z of [302,316,330]) solid('temple-wall',side*22,z,.79,2.7,14);
