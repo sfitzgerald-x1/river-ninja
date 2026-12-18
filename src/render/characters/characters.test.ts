@@ -3006,7 +3006,7 @@ describe('3D character renderer', () => {
     g.dispose();
     r.dispose();
   });
-  it('keeps both Empress fans on their own wrists through carry, ascent and release', () => {
+  it('keeps the Empress open palms and sweeping cuffs registered through ascent and release', () => {
     const r = new Rig(library, 'shogun', 'dragonEmpress'),
       g = model('shogun', 'dragonEmpress');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
@@ -3016,10 +3016,10 @@ describe('3D character renderer', () => {
     ] as const;
     for (const [weapon] of hands) {
       const swatch = g.attributes.swatch;
-      let ribs = 0;
+      let fingers = 0;
       for (let i = 0; i < swatch.count; i++)
-        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.5) ribs++;
-      expect(ribs).toBeGreaterThan(100);
+        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.16) fingers++;
+      expect(fingers).toBeGreaterThan(30);
     }
     for (const a of ['idle', 'walk', 'levitate', 'cast', 'fall', 'recover'] as const) {
       v.anim = a;
@@ -3033,7 +3033,7 @@ describe('3D character renderer', () => {
           expect(m.determinant()).toBeGreaterThan(0.25);
           const grip = new T.Vector3().setFromMatrixPosition(m);
           const wrist = new T.Vector3().setFromMatrixPosition(r.parts[hand].matrixWorld);
-          expect(grip.distanceTo(wrist)).toBeCloseTo(0.04, 2);
+          expect(grip.distanceTo(wrist)).toBeCloseTo(0.059 * 0.871, 4);
           expect(Math.sign(m.elements[8])).toBe(weapon === 'sword' ? -1 : 1);
         }
       }
@@ -3110,6 +3110,7 @@ describe('3D character renderer', () => {
         anim: 'levitate',
         grounded: false,
         height: role === 'shogun' ? 2 : 1.8,
+        animTime: 1.35,
         animProgress: 0.85,
       };
       for (let i = 0; i < 16; i++) r.pose(v, FIXED_DT);
@@ -3119,6 +3120,16 @@ describe('3D character renderer', () => {
       expect(Math.abs(r.parts.footL.matrixWorld.elements[13] - r.parts.footR.matrixWorld.elements[13])).toBeGreaterThan(
         0.14,
       );
+      if (role === 'dragonEmpress') {
+        const palm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld);
+        expect(palm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.025);
+        v.animProgress = 0;
+        r.pose(v, FIXED_DT);
+        expect(new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld).distanceTo(palm)).toBeLessThan(
+          0.01,
+        );
+        expect(r.guard!.planting).toBe(false);
+      }
       const z = wrist[14];
       v.pos.y = 2.5;
       r.pose(v, FIXED_DT);

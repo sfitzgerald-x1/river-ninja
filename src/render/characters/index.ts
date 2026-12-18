@@ -108,11 +108,7 @@ class ActorInk {
     this.wash.fury.value =
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.updraft.value.set(
-      floating && v.anim === 'levitate'
-        ? smoothstep(0.02, 0.62, v.animProgress)
-        : floating && v.anim === 'cast'
-          ? 1 - smoothstep(0.34, 1, v.animProgress)
-          : 0,
+      floating && v.anim === 'levitate' ? smoothstep(0, 0.4, v.animTime) : floating && v.anim === 'cast' ? 1 : 0,
       time,
     );
     this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
@@ -120,6 +116,7 @@ class ActorInk {
     this.scarf.mesh.visible =
       this.root.visible &&
       silk > 0 &&
+      !floating &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';

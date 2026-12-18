@@ -162,6 +162,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             point.y+=tail*(.21*sin(6.*updraft.y+5.*position.z+2.*position.x)+.31*fury);
           }
           if(swatch.y==20.||swatch.y==23.) point.xz*=1.+.16*fury*uv.y;
+          if(swatch.y==24.){
+            float t=smoothstep(.07,1.56,-position.z);
+            point.x+=t*.18*sin(3.*updraft.y+4.*position.z);
+            point.y+=t*(.28*updraft.x+.096*sin(4.*updraft.y+6.*position.z+position.x));
+          }
+          if((swatch.y==16.||swatch.y==1.) && (swatch.x==${sockets.indexOf('sword')}. || swatch.x==${sockets.indexOf('offhand')}.)){
+            float t=smoothstep(.17,.83,abs(position.x));
+            point.x+=t*.16*sin(updraft.y*4.+5.*position.z);
+            point.y+=t*(.32*updraft.x+.087*sin(updraft.y*5.+5.*position.z));
+          }
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
           if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
