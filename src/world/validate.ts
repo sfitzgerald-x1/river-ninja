@@ -983,13 +983,16 @@ export function groveCorridors(canes: { x: number; z: number; r: number }[], wit
   return { x: flood('x'), z: flood('z') };
 }
 
-/** Decor rocks have no collider: at most DECOR_ROCK_MAX_H tall (DECOR_SIZE.rock.h × scale) unless a solid stands there. */
+/** Decor rocks have no collider: at most DECOR_ROCK_MAX_H tall (DECOR_SIZE.rock.h × scale; a path-edge stone's scale is
+ *  its long DIAMETER in metres — the renderer's reading — and it is drawn as a low flat stone, ≤ PATH_EDGE_H_RATIO × its
+ *  diameter tall) unless a solid stands there. */
+const PATH_EDGE_H_RATIO = 0.6;
 function rockDecorProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   let n = 0;
   for (const d of level.decor) {
     if (d.kind !== 'rock') continue;
-    const h = DECOR_SIZE.rock.h * (d.scale ?? 1);
+    const h = d.tag === 'path-edge' ? PATH_EDGE_H_RATIO * (d.scale ?? 1) : DECOR_SIZE.rock.h * (d.scale ?? 1);
     if (h <= DECOR_ROCK_MAX_H + 1e-6) continue;
     if (phys.querySolids(box3(d.pos.x - 0.01, -1e5, d.pos.z - 0.01, d.pos.x + 0.01, 1e5, d.pos.z + 0.01)).length) continue;
     if (n++ < 6) out.push(`decor rock ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): ${h.toFixed(2)} m tall with no collider (≤ ${DECOR_ROCK_MAX_H} m)`);
