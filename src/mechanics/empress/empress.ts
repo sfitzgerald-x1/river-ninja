@@ -2235,7 +2235,10 @@ export class EmpressActor implements BossActor {
       // (a) / E7 the danger of a fan is its bolts' arrival: a second tell, at the target, lasting until the SWEPT contact
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: contact });
     } else if (pat === 'line') {
-      const { a, b } = this.lineThrough(P, ctx);
+      const lt = this.lineThrough(P, ctx);
+      const a = lt.a;
+      // the drawn lane ends where the fire does: b clipped back to the first wall along a → b (the ignition's test)
+      const b = this.clipFrom(ctx, a, lt.b);
       const line: LineEffect = { kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false, origin: { ...P } };
       this.effects.push(line);
       this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph });
@@ -2245,7 +2248,7 @@ export class EmpressActor implements BossActor {
       this.effects.push(ring);
       // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
       // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
-      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime });
+      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime, reach: this.ringReach(ctx, P) });
       const reach = EMPRESS.ring.thickness / 2 + 0.3;
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
     }
@@ -2586,7 +2589,41 @@ export class EmpressActor implements BossActor {
   }
 
   /** R6: the line / ring ground tell for VFX (GameEvents.groundTell lands with the captain's contract PR; one typed helper). */
-  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number }): void {
+  /**
+   * groundTell.reach (VFX): the CLEAR reach from the ring's centre along RING_RAYS rays (ray i toward (cos 2πi/N, sin 2πi/N)
+   * in XZ), with the SAME line-of-sight test its damage uses (chest height from the centre to the target's chest height
+   * over the ground there), each capped at the ring's radius — sampled once, at the release. A binary search per ray.
+   */
+  ringReach(ctx: SimContext, c: Vec3): number[] {
+    const R0: number = EMPRESS.ring.outer;
+    const from = { x: c.x, y: c.y + 1.0, z: c.z };
+    const clear = (dx: number, dz: number, d: number) => {
+      const x = c.x + dx * d;
+      const z = c.z + dz * d;
+      return ctx.physics.lineOfSight(from, { x, y: ctx.physics.groundHeight(x, z, c.y + 1).y + 1.0, z });
+    };
+    const out: number[] = [];
+    for (let i = 0; i < RING_RAYS; i++) {
+      const t = (2 * Math.PI * i) / RING_RAYS;
+      const dx = Math.cos(t);
+      const dz = Math.sin(t);
+      if (clear(dx, dz, R0)) {
+        out.push(R0);
+        continue;
+      }
+      let lo = 0;
+      let hi = R0;
+      for (let k = 0; k < 10; k++) {
+        const mid = (lo + hi) / 2;
+        if (clear(dx, dz, mid)) lo = mid;
+        else hi = mid;
+      }
+      out.push(lo);
+    }
+    return out;
+  }
+
+  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[] }): void {
     // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
     (ctx.events.emit as unknown as (t: string, p: unknown) => void)('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
   }
@@ -2812,6 +2849,9 @@ export class EmpressActor implements BossActor {
  */
 const BLADE_KINDS: ReadonlySet<HitInfo['kind']> = new Set<HitInfo['kind']>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'assassination', 'rush']);
 const isBladeHit = (hit: HitInfo): boolean => BLADE_KINDS.has(hit.kind) && !isThrownHit(hit);
+
+/** groundTell.reach rays for a ring (the contract's minimum is 4). */
+const RING_RAYS = 96;
 
 function segNearestXZ(a: Vec3, b: Vec3, p: Vec3): { x: number; z: number } {
   const dx = b.x - a.x;

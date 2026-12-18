@@ -3,7 +3,7 @@
 // ankle-deep water channel across it (fire never lights there: your refuge), and her two heavy samurai.
 // Scenes (T cycles): 0 the Empress with her two heavies · 1 the Empress alone.
 // URL options (screenshots): ?scene=0|1 · ?engage=1 engage at load · ?force=fan|line|ring her only pattern ·
-// ?freeze=charge|guard|band|edge|line|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
+// ?freeze=charge|guard|band|bandfire|edge|line|recast|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -42,6 +42,8 @@ const empress = enemies.find((e): e is EmpressActor => e instanceof EmpressActor
 const heavies: EnemyActor[] = enemies.filter((e) => e !== empress);
 const force = params.get('force') as Pattern | null;
 if (force) empress.force = force;
+// ?phase=2 (screenshots): start her below half health — a levitation casts two patterns back to back
+if (params.get('phase') === '2') empress.health.damage(empress.health.max / 2 + 1);
 const fire = fireField(sim.physics);
 
 let scene = params.get('scene') === '1' ? 1 : 0;
@@ -229,6 +231,8 @@ const loop = new Loop({
       engage();
       engagePending = false;
     }
+    // ?engage=1: keep her engaged through the opening respawn (a respawn resets her encounter by design)
+    if (params.get('engage') === '1' && sim.time < 10 && !empress.debug().engaged && empress.debug().act === 'dormant') engage();
     if (frozen) return;
     let scale = 1;
     if (slowT > 0) {
@@ -256,6 +260,10 @@ const loop = new Loop({
     // levitating with a guard mid-strike (R2 still allows one before her release − 0.6 s)
     if (freeze === 'guard' && (d.act === 'rise' || d.act === 'charge') && heavies.some((h) => h.alive() && sim.actors.includes(h) && (h.view().anim === 'attack' || (h.view().anim === 'windup' && h.view().animProgress > 0.6)))) frozen = true;
     if (freeze === 'line' && empress.effects.some((e) => e.kind === 'line')) frozen = true;
+    // phase two: the second charge (its tell) while the first line's ground tell is still live
+    if (freeze === 'recast' && d.act === 'charge' && (empress as unknown as { recast: boolean }).recast && d.actT > 0.08 && empress.effects.some((e) => e.kind === 'line' && !e.lit)) frozen = true;
+    // a guard holding off in its band while her bolts are in the air
+    if (freeze === 'bandfire' && empress.boltIds().length > 0 && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) >= 4.5 && h.view().anim !== 'windup' && h.view().anim !== 'attack')) frozen = true;
     if (freeze === 'ring' && empress.effects.some((e) => e.kind === 'ring' && empress.ringRadius(e, sim.time) < 5)) frozen = true;
     if (freeze === 'fan' && empress.boltIds().length > 0 && d.act === 'cast' && d.actT > 0.2) frozen = true;
   },
