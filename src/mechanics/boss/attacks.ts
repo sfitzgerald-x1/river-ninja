@@ -40,16 +40,9 @@ export interface AttackDef {
 
 const { sweep, slam, thrust, upSlash } = SHOGUN;
 const DEG = Math.PI / 180;
-/** Thrust: chosen only when the player is within this half-angle of his facing (local; he tracks during the wind-up). */
-export const THRUST_CONE_DEG = 20;
-/**
- * Sweep → sweep chain (phase 2+): telegraph of the chained second sweep (× enrage in phase 3) and its chance.
- * 0.55 s, not the brief's 0.4: with the tuned jump (≈ 0.69 s airtime, ≈ 0.106 s to clear the 1.1 m band) the earliest
- * landing after jumping the first sweep is ≈ 0.58 s after its strike starts, so a second jump needs ≥ ≈ 0.53 s of chain
- * telegraph to clear the second strike. Phase 3 (× 0.8 = 0.44 s) is answered by jump + roll instead.
- */
-export const CHAIN_TELEGRAPH = 0.55;
-export const CHAIN_CHANCE = 0.5;
+/** Sweep → sweep chain (phase 2+): telegraph of the chained second sweep (× enrage in phase 3) and its chance (SHOGUN). */
+export const CHAIN_TELEGRAPH = sweep.chainTelegraph;
+export const CHAIN_CHANCE = sweep.chainChance;
 /** A thrust ends in a wall stun when a wall contact's normal opposes the dash by more than this (deg). */
 export const WALL_STUN_ANGLE_DEG = 45;
 
@@ -94,7 +87,7 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     knockback: thrust.knockback,
     rangeMin: thrust.rangeMin,
     range: thrust.rangeMax,
-    cone: THRUST_CONE_DEG * DEG,
+    cone: thrust.halfAngleDeg * DEG,
   },
   upSlash: {
     id: 'upSlash',

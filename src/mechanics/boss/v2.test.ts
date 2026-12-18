@@ -15,6 +15,7 @@ import { BOSS_ID, harness, type Harness } from './testing';
 const DT = FIXED_DT;
 const steps = (s: number) => Math.round(s / DT);
 const { thrust, upSlash, sweep } = SHOGUN;
+const SHOGUN_BODY = 0.85; // BODY_SIZE.shogun.radius
 const crate = (x0: number, z0: number, x1: number, z1: number, h: number): Omit<Solid, 'id'> => ({ box: box3(x0, 0, z0, x1, h, z1), material: 'wood', tag: 'crate' });
 
 const hit = (h: Harness, spec: Partial<HitSpec> & { damage: number }) => deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...spec }));
@@ -83,14 +84,27 @@ describe('S6 — the slam telegraph shows the centre the impact really uses', ()
 });
 
 describe('thrust (phase 2+)', () => {
-  it('phase 1 never thrusts; phase 2 chooses it at 5–13 m in his front cone', () => {
-    const h1 = harness({ player: { x: 0, y: 0, z: -4 } }); // 9 m ahead
+  it('phase 1 never thrusts; phase 2 chooses it at rangeMin–rangeMax (5–9 m) in his front cone', () => {
+    const h1 = harness({ player: { x: 0, y: 0, z: -3 } }); // 8 m ahead
     h1.step(steps(2));
     expect(h1.events('enemyTelegraph').map((e) => e.kind)).not.toContain('thrust');
-    const h2 = harness({ player: { x: 0, y: 0, z: -4 } });
+    const h2 = harness({ player: { x: 0, y: 0, z: -3 } });
     toPhase(h2, 2);
     for (let n = 0; n < 120 && h2.events('enemyTelegraph').length === 0; n++) h2.step(1);
     expect(lastTelegraph(h2)).toMatchObject({ kind: 'thrust', duration: thrust.telegraph });
+  });
+
+  it('beyond rangeMax (11 m) he walks in first; the thrust starts only once the dash can arrive (≤ 9 m)', () => {
+    const h = harness({ player: { x: 0, y: 0, z: -6 } }); // 11 m
+    toPhase(h, 2);
+    let at = -1;
+    for (let n = 0; n < 600 && at < 0; n++) {
+      h.step(1);
+      if (h.events('enemyTelegraph').length > 0) at = Math.hypot(h.player.pos.x - h.boss.pos.x, h.player.pos.z - h.boss.pos.z);
+    }
+    expect(lastTelegraph(h)?.kind).toBe('thrust');
+    expect(at).toBeLessThanOrEqual(thrust.rangeMax + 1e-6);
+    expect(at).toBeGreaterThan(thrust.rangeMax - 0.2);
   });
 
   it('telegraph 0.55 s (tracking), dash 0.45 s at 15 m/s along the locked yaw, recover 0.8 s; a standing player takes 2', () => {
@@ -186,6 +200,55 @@ describe('thrust (phase 2+)', () => {
     toPhase(h, 3);
     h.boss.debugStartAttack('thrust', h.ctx());
     expect(lastTelegraph(h)?.duration).toBeCloseTo(thrust.telegraph * SHOGUN.enrageTelegraphMul, 9);
+  });
+});
+
+describe('thrust vs solid bodies (shared/separation)', () => {
+  const MIN_D = SHOGUN_BODY + 0.35 - 0.02;
+
+  it('against a standing (non-dodging) player: one hit, and the bodies never overlap on any step', () => {
+    const h = harness({ player: { x: 0, y: 0, z: -1 } }); // 6 m ahead
+    toPhase(h, 2);
+    h.boss.debugStartAttack('thrust', h.ctx());
+    let minD = Infinity;
+    h.step(steps(thrust.telegraph + thrust.dashTime + 0.3), () => {
+      minD = Math.min(minD, Math.hypot(h.player.pos.x - h.boss.pos.x, h.player.pos.z - h.boss.pos.z));
+    });
+    minD = Math.min(minD, Math.hypot(h.player.pos.x - h.boss.pos.x, h.player.pos.z - h.boss.pos.z));
+    expect(bossHits(h)).toHaveLength(1);
+    expect(minD).toBeGreaterThanOrEqual(MIN_D);
+  });
+
+  it('a player rolling THROUGH him during the dash is neither hit nor shoved (same roll as an unobstructed control)', () => {
+    const roll = (withBoss: boolean) => {
+      const h = harness({ player: withBoss ? { x: 0, y: 0, z: -1 } : { x: 12, y: 0, z: -1 } });
+      toPhase(h, 2);
+      h.player.pos = withBoss ? { x: 0, y: 0, z: -1 } : { x: 12, y: 0, z: -1 };
+      if (withBoss) h.boss.debugStartAttack('thrust', h.ctx());
+      else h.boss.debug.ignorePlayer = true;
+      // i-frames start as the dash starts and cover the whole pass. (Pressed one frame earlier, they end while the bodies
+      // still overlap by ≈ 0.14 m and shared separation pushes the roller out the FAR side, along his roll — no hit, no
+      // lateral shove; that is separation's rule for a non-dodging body, not the boss.)
+      const press = steps(thrust.telegraph) - Math.ceil(MOVE.dodgeIFrameStart / DT);
+      const start = { x: 0, z: 0 };
+      h.step(press + 1 + steps(MOVE.dodgeTime) + 1, (i) => {
+        if (i === press) {
+          start.x = h.player.pos.x;
+          start.z = h.player.pos.z;
+          return scriptedInput(['forward'], ['dodge'], [], 0); // +Z: straight at / through him
+        }
+        return undefined;
+      });
+      return { h, dx: h.player.pos.x - start.x, dz: h.player.pos.z - start.z };
+    };
+    const test = roll(true);
+    const control = roll(false);
+    expect(test.h.events('perfectDodge')).toHaveLength(1);
+    expect(bossHits(test.h)).toHaveLength(0);
+    expect(test.h.player.hp()).toBe(PLAYER.maxHp);
+    expect(Math.abs(test.dx - control.dx)).toBeLessThan(0.02);
+    expect(Math.abs(test.dz - control.dz)).toBeLessThan(0.02);
+    expect(test.h.player.pos.z).toBeGreaterThan(test.h.boss.pos.z); // he came out on the far side
   });
 });
 
@@ -349,6 +412,21 @@ describe('v2 animation sync and determinism', () => {
     a.player.pos = { x: 12, y: 0, z: 12 };
     a.boss.debugStartAttack('upSlash', a.ctx());
     checkProgress(trace(a), ['windup', 'attack', 'recover']);
+
+    // a dash cut short at the gate boundary / a dais edge still finishes its lunge pose: last 'thrust' frame = progress 1
+    for (const fixture of [
+      { bossPos: { x: 0, y: 0, z: -9 }, player: { x: 0, y: 0, z: -26 } },
+      { bossPos: { x: 0, y: 1.5, z: 8 }, player: { x: 12, y: 0, z: 12 }, solids: [{ box: box3(-4, 0, 0, 4, 1.5, 12), material: 'stone' as const }] },
+    ]) {
+      const g = harness(fixture);
+      toPhase(g, 2);
+      g.boss.debugStartAttack('thrust', g.ctx());
+      const tr = trace(g);
+      const dash = tr.filter((s) => s.anim === 'thrust');
+      expect(dash.length).toBeLessThan(steps(thrust.dashTime)); // really cut short
+      expect(dash.at(-1)!.p).toBe(1);
+      checkProgress(tr, ['windup', 'thrust', 'recover']);
+    }
 
     const w = harness({ bossPos: { x: 8, y: 0, z: -9.5 }, player: { x: 12, y: 0, z: 12 } });
     toPhase(w, 2);

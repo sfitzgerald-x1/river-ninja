@@ -21,6 +21,7 @@ import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '
 import { fortOf, type AlertReason, type BossActor } from '../shared/enemy';
 import { HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { passesThroughBodies } from '../shared/separation';
 import { assassinationOpening, canHear, canSee } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, SHOGUN } from '../shared/tuning';
@@ -116,6 +117,8 @@ export class Shogun implements BossActor {
   /** Sign of his last engaged turn: kept while the player is behind his shoulders so he commits to one direction. */
   private turnDir: -1 | 0 | 1 = 0;
   private physics: PhysicsWorld | null = null;
+  /** The thrust dash was cut short (gate boundary / drop): this step shows 'thrust' at progress 1, recover starts next. */
+  private dashDone = false;
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
 
@@ -331,15 +334,20 @@ export class Shogun implements BossActor {
     }
     this.targetId = this.engaged && target ? target.id : null;
     const contacts = this.move(ctx, speed);
-    if (this.state === 'active' && this.attack?.def.id === 'thrust') this.afterDashMove(ctx, contacts);
+    if (this.state === 'active' && this.attack?.def.id === 'thrust' && !this.dashDone) this.afterDashMove(ctx, contacts);
   }
 
   /** Thrust dash speed for this step; ends the dash (→ recover, no stun) at its time, at a courtyard opening or a drop. */
   private dashSpeed(ctx: SimContext): number {
-    if (this.stateTime >= thrust.dashTime - EPS) {
+    if (this.dashDone || this.stateTime >= thrust.dashTime - EPS) {
+      this.dashDone = false;
       this.enter('recover');
       return 0;
     }
+    const cut = (): number => {
+      this.dashDone = true; // finish the lunge pose (progress 1) on this step; recover from the next
+      return 0;
+    };
     const f = forwardFromYaw(this.yaw);
     const step = thrust.dashSpeed * ctx.dt;
     const lead = { x: this.pos.x + f.x * (step + BOSS_RADIUS), z: this.pos.z + f.z * (step + BOSS_RADIUS) };
@@ -347,15 +355,9 @@ export class Shogun implements BossActor {
       // leaving the courtyard: a wall there stops him with a stun (afterDashMove); an opening (the gate) just ends the dash
       const probe = { x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z };
       const blocked = ctx.physics.raycast(probe, { x: lead.x + f.x * 0.3, y: probe.y, z: lead.z + f.z * 0.3 });
-      if (!blocked) {
-        this.enter('recover');
-        return 0;
-      }
+      if (!blocked) return cut();
     }
-    if (ctx.physics.groundHeight(lead.x, lead.z, this.pos.y + 0.5).y < this.pos.y - 0.6) {
-      this.enter('recover'); // never off a drop
-      return 0;
-    }
+    if (ctx.physics.groundHeight(lead.x, lead.z, this.pos.y + 0.5).y < this.pos.y - 0.6) return cut(); // never off a drop
     return thrust.dashSpeed;
   }
 
@@ -518,15 +520,43 @@ export class Shogun implements BossActor {
     const f = forwardFromYaw(this.yaw);
     this.vel.x = f.x * speed + this.push.x;
     this.vel.z = f.z * speed + this.push.z;
+    this.blockAgainstBodies(ctx);
     this.vel.y = applyGravity(this.vel.y, dt); // semi-implicit Euler: gravity first, then move
     const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT }, dt, { wasGrounded: this.grounded });
     this.grounded = c.grounded;
     return c;
   }
 
+  /**
+   * Bodies are solid (shared/separation): he never yields to anyone, but he must not walk or dash INTO a body either.
+   * The part of his velocity toward each overlapping-in-height living body is capped so he stops at its surface — except
+   * bodies that pass through others right now (a dodging player: rolling through him stays the answer).
+   */
+  private blockAgainstBodies(ctx: SimContext): void {
+    const mine = this.bounds();
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
+      const b = a.bounds();
+      if (b.max.y <= mine.min.y || b.min.y >= mine.max.y) continue;
+      const dx = a.pos.x - this.pos.x;
+      const dz = a.pos.z - this.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 1e-6) continue;
+      const nx = dx / d;
+      const nz = dz / d;
+      const into = this.vel.x * nx + this.vel.z * nz;
+      const allowed = Math.max(0, d - (BOSS_RADIUS + (b.max.x - b.min.x) / 2)) / ctx.dt;
+      if (into > allowed) {
+        this.vel.x -= nx * (into - allowed);
+        this.vel.z -= nz * (into - allowed);
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- transitions
   private enter(s: ShogunState): void {
     if (s !== 'approach') this.turnDir = 0;
+    if (s !== 'active') this.dashDone = false;
     this.state = s;
     this.stateTime = 0;
   }
@@ -683,7 +713,7 @@ export class Shogun implements BossActor {
       case 'telegraph':
         return clamp(t / (this.attack?.telegraph ?? 1), 0, 1);
       case 'active':
-        return clamp(t / (this.attack?.def.active ?? 1), 0, 1);
+        return this.dashDone ? 1 : clamp(t / (this.attack?.def.active ?? 1), 0, 1);
       case 'recover':
         return clamp(t / (this.attack?.def.recover ?? 1), 0, 1);
       case 'stagger':
