@@ -10,7 +10,7 @@ import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
-  terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge } from './relief';
+  terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
 import { LevelBuilder } from './builder';
 import { Rng } from '../core/math';
 import { validateLevel } from './validate';
@@ -433,4 +433,36 @@ describe('the ascent relief', () => {
       }
     }
   }, 300000);
+  // THE FOREST WALKS (T-ART 2): the lantern verges stay clear — no trunk solid within the verge + its radius of a walk's
+  // edge, no tree (decor: maple, sakura, pine, bamboo cane; scrub excepted) within the verge — on every seed
+  for (const seed of [1, 2, 3])
+    it(`forest walks, seed ${seed}: the lantern verges hold no trunk`, () => {
+      const p = buildAscentPreview(ASCENT, seed);
+      const bad: string[] = [];
+      for (const id of GRADE_WALKS) {
+        const q = ASCENT.paths.find((pp) => pp.id === id);
+        if (!q) continue;
+        const edge = (x: number, z: number) => {
+          let d = Infinity;
+          for (let k = 0; k + 1 < q.points.length; k++) {
+            const [ax, , az] = q.points[k];
+            const [bx, , bz] = q.points[k + 1];
+            const L = Math.hypot(bx - ax, bz - az) || 1;
+            const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (L * L)));
+            d = Math.min(d, Math.hypot(x - (ax + (bx - ax) * t), z - (az + (bz - az) * t)));
+          }
+          return d - q.width / 2;
+        };
+        for (const so of p.level.solids.filter((x) => x.tag === 'trunk')) {
+          const r = Math.max(so.box.max.x - so.box.min.x, so.box.max.z - so.box.min.z) / 2;
+          const d = edge((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2);
+          if (d - r < GRADE.verge) bad.push(`trunk ${so.id} ${(d - r).toFixed(2)} m from ${id}'s edge`);
+        }
+        for (const dd of p.level.decor.filter((x) => ['maple', 'blossom', 'pine', 'bamboo'].includes(x.kind) && x.tag !== 'shrub')) {
+          const d = edge(dd.pos.x, dd.pos.z);
+          if (d < GRADE.verge) bad.push(`${dd.kind}${dd.tag ? ':' + dd.tag : ''} ${d.toFixed(2)} m from ${id}'s edge`);
+        }
+      }
+      expect(bad).toEqual([]);
+    }, 300000);
 });

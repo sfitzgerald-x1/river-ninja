@@ -1476,16 +1476,125 @@ export function gradeWalk(tc: TerrainComposer, info: ReliefInfo): { lowered: num
 }
 
 /** Within a forest walk's lantern verge (`GRADE.verge` + 0.5 m of its edge — a trunk's radius clear of the rows). */
-export function onWalkVerge(info: ReliefInfo, x: number, z: number): boolean {
+export function onWalkVerge(info: ReliefInfo, x: number, z: number, within: number = GRADE.verge + 0.5): boolean {
   for (const id of GRADE_WALKS) {
     const q = info.layout.paths.find((pp) => pp.id === id);
     if (!q) continue;
     for (let k = 0; k + 1 < q.points.length; k++) {
       const sn = segNear(q.points[k][0], q.points[k][2], q.points[k + 1][0], q.points[k + 1][2], x, z);
-      if (sn.d - q.width / 2 <= GRADE.verge + 0.5) return true;
+      if (sn.d - q.width / 2 <= within) return true;
     }
   }
   return false;
+}
+
+/**
+ * THE RIMS ROLL AND RAG (T-ART 2: "break the straight top edges, roll the faces"): on the UPPER side of every
+ * containment line — the escarpments' tops, the stair cuts' rims, the A2 mesa — the rim and the ground up to 6 m behind
+ * it rise by 0–2.5 m (two noises of different wavelength: a ragged, rounded skyline, tapering back into the shelf).
+ * RAISE ONLY, on ground ≥ 6 m over the low side beside it: every line's margin only grows, nothing new is within reach.
+ * Never on a path, a pad, water, the walks' graded ground, within 10 m of a hilltop sight line or 4 m of a seal.
+ * Returns the vertices raised.
+ */
+export function rimRoll(tc: TerrainComposer, info: ReliefInfo): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const N = H.length;
+  const L = info.layout;
+  const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const sights = sightLines(L);
+  const seals = sealBoxes(L, info).map((s) => s.box);
+  const feats = reliefFeatures(info);
+  const label = new Int16Array(N);
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) label[r * C + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
+  const H0 = Float64Array.from(H);
+  const NR = 3;
+  let raised = 0;
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const i = r * C + c;
+      const dl = info.containD[i];
+      if (dl > 6 || info.pathD[i] <= PATH_SHOULDER + 1 || info.graded?.[i]) continue;
+      // the upper side: ≥ 6 m over the lowest lower-labelled ground within 6 m
+      let low = Infinity;
+      for (let dr = -NR; dr <= NR; dr++)
+        for (let dc = -NR; dc <= NR; dc++) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+          const j = rr * C + cc;
+          if (label[j] < label[i] && H0[j] < low) low = H0[j];
+        }
+      if (!(H0[i] - low >= 6)) continue;
+      const x = tc.vx(c);
+      const z = tc.vz(r);
+      if (pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) continue;
+      if (seals.some((b) => x >= b.min.x - 4 && x <= b.max.x + 4 && z >= b.min.z - 4 && z <= b.max.z + 4)) continue;
+      if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 10)) continue;
+      const n = clamp(0.6 * valueNoise(x / 9, z / 9, 911) + 0.4 * valueNoise(x / 3.5, z / 3.5, 912), -1, 1);
+      let up = 2.5 * Math.max(0, n) * (1 - smoothstep(0, 6, dl));
+      // (outside the declared features no step to a neighbour grows past the carve's own (69°: ≤ 5.1 m a cell) — a
+      // rim on a carved hillside must not become a face)
+      if (!feats.inFeature(x, z))
+        for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C])
+          if (j >= 0 && j < N && H0[j] < H0[i]) up = Math.min(up, Math.max(0, H0[j] + 5.1 - H0[i]));
+      if (up <= 0.05) continue;
+      H[i] = H0[i] + up;
+      raised++;
+    }
+  return raised;
+}
+
+/**
+ * THE SPILL'S TERRACES ROUND (T-ART 2): beside the pond's spill — the biggest fall south of the pond, no hard line —
+ * the terraces' flat facets and straight edges are rounded: twice, every vertex within 16 m of the fall (but its water
+ * and its face) takes the mean of itself and its neighbours that stand within 2.5 m of it (a step, never the fall's
+ * face). Returns the vertices moved.
+ */
+export function spillRound(tc: TerrainComposer, info: ReliefInfo, river: River, fallAfter: Set<number>): number {
+  const L = info.layout;
+  const pts = layoutRiver(L).points;
+  let best: { x: number; z: number; drop: number } | null = null;
+  for (const k of fallAfter) {
+    if (k + 1 >= pts.length) continue;
+    const a = pts[k];
+    const b = pts[k + 1];
+    const drop = a.y - b.y;
+    // (the fall nearest south of the pond: its spill)
+    if (a.z > L.pond.centre[1] || L.pond.centre[1] - a.z > L.pond.rz + 30) continue;
+    if (!best || drop > best.drop) best = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, drop };
+  }
+  if (!best || best.drop < 6) return 0;
+  const H = tc.heights;
+  const C = tc.cols;
+  const idx = new RiverIndex(river, 8);
+  let moved = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const H0 = Float64Array.from(H);
+    tc.forEachIn(rectXZ(best.x - 16, best.z - 16, best.x + 16, best.z + 16), (i, x, z) => {
+      if (Math.hypot(x - best!.x, z - best!.z) > 16 || info.pathD[i] <= PATH_SHOULDER + 0.5 || info.containD[i] <= 14) return;
+      const w = idx.sample(x, z);
+      if (w && w.dist <= w.halfWidth + 1.5) return;
+      // (and never the pond: its shore, its wading shelves)
+      const pd = L.pond;
+      if (((x - pd.centre[0]) / (pd.rx + 4)) ** 2 + ((z - pd.centre[1]) / (pd.rz + 4)) ** 2 <= 1) return;
+      const c = i % C;
+      let sum = H0[i];
+      let n = 1;
+      for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) {
+        if (j < 0 || j >= H0.length || Math.abs(H0[j] - H0[i]) > 2.5) continue;
+        sum += H0[j];
+        n++;
+      }
+      const v = sum / n;
+      if (Math.abs(v - H0[i]) > 0.01) {
+        H[i] = v;
+        moved++;
+      }
+    });
+  }
+  return moved;
 }
 
 /** The structures coder's gate tops (the lintel's top, m) on each hard line — the seal stand-ins stop lower. */
@@ -2071,6 +2180,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   gatePostRims(tc, info);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
+  // T-ART 2: the hard lines' rims roll and rag (raise only: margins only grow); the spill's terraces round
+  rimRoll(tc, info);
+  spillRound(tc, info, river, fallAfter);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
@@ -2787,6 +2899,9 @@ export interface Biome {
    *  containment line, within 8 m of an arena pad, and on sheer rock beside a path (kind 'rock' there = shrubs, ferns,
    *  hanging grass on a cut's faces and lips). */
   noClimbable: boolean;
+  /** A forest walk's fringe (from its lantern verge out to 8 m beyond it): the undergrowth there is planted at the
+   *  opening's density under the trees too, so the verges read as the only clear strips. */
+  walk?: boolean;
 }
 
 /**
@@ -2813,7 +2928,15 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const z1 = legEnds[k] ?? layout.bounds.z1;
     return clamp((z - z0) / Math.max(1, z1 - z0), 0, 1);
   };
+  // (a forest walk's fringe: from the lantern verge out to 8 m beyond it)
+  const fringe = (x: number, z: number) => info.pathD[idx(x, z)] < GRADE.verge + 8.5 && onWalkVerge(info, x, z, GRADE.verge + 8.5);
+  const base = biomeAt;
   return (x: number, z: number): Biome => {
+    const b = base(x, z);
+    if (b.kind !== 'none' && fringe(x, z)) b.walk = true;
+    return b;
+  };
+  function biomeAt(x: number, z: number): Biome {
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
     if (info.pathD[i] < 0.4) return { kind: 'none', density: 0, noClimbable: true }; // (the path and its rock edging; the fringe starts there)
@@ -4712,9 +4835,23 @@ export function plantUndergrowth(
   for (let r = 0; r < R; r++)
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
-      if (covered[k] || blocked[k] || under[k] >= 2) continue;
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
+      // A FOREST WALK'S FRINGE (the lead: the verges the only clear strips): from the lantern verge outward the
+      // undergrowth stands at the opening's density — under the trees too — ferns, maple scrub in maple country, grass
+      if (!blocked[k] && under[k] < 3 && (!near || near(x, z)) && b.hf.slopeDeg(x, z) <= 50 && !open(x, z)) {
+        const bw = biome(x, z);
+        if (bw.walk) {
+          for (let q = under[k]; q < 3; q++) {
+            const px = x + rng.range(-0.9, 0.9);
+            const pz = z + rng.range(-0.9, 0.9);
+            if (bw.kind === 'maple' && rng.chance(0.5)) add('maple', px, pz, 'shrub', rng.range(0.28, 0.45));
+            else add('grass', px, pz, rng.chance(0.55) ? 'fern' : undefined, rng.range(0.8, 1.3));
+          }
+          continue;
+        }
+      }
+      if (covered[k] || blocked[k] || under[k] >= 2) continue;
       if (near && !near(x, z)) continue;
       const sl = b.hf.slopeDeg(x, z);
       if (sl > 70 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
