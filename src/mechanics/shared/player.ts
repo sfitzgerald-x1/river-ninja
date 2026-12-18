@@ -276,6 +276,8 @@ export interface CombatHud {
    * a throw is possible (ammo, cooldown, mode). The HUD marks it (HudView.throwTarget).
    */
   throwTarget?: Vec3 | null;
+  /** Fire's own target when Fire is ready and it differs from throwTarget (HudView.fireTarget); absent otherwise. */
+  fireTarget?: Vec3 | null;
   /** The boss abilities, always all three in ABILITY_ORDER (HudView.abilities); absent = no ability system. */
   abilities?: AbilityView[];
 }
