@@ -4,6 +4,7 @@ import { Rng } from '../../core/math';
 import { boulder, fracturedRock, roundBoulder } from './boulder';
 import { Architecture, markRim } from './architecture';
 import { portalPosts } from './portal';
+import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
@@ -20,9 +21,9 @@ export function stoneLedge(height: number, tag: Solid['tag']) {
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474';
+const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -485,6 +486,26 @@ export class Forms extends Architecture {
       p.setXYZ(i,cx+x*scale,p.getY(i),cz+z*scale);
     }
     this.add(g,moss,0,0,0,1,1,1);g.dispose();
+  }
+
+  /** Scarp and talus are ink only, never a solid or a second ground. */
+  escarpment(face:Scarp,field:Heightfield) {
+    this.origin.set(0,0,0); this.scale=1; this.yaw=0;
+    const rock=scarpRock(face,field);
+    this.add(rock,scarp,0,0,0,1,1,1); rock.dispose();
+    // A fan of low chips grading out from the foot. Follow the exact bank
+    // rather than spanning a hollow or offering a step up the wall.
+    const {x,z,nx,nz,seed}=face,r=new Rng(seed^0xa341);
+    for(let j=0;j<5;j++) {
+      const t=r.next(), out=.63+1.49*t, across=r.range(-1.36,1.36);
+      const u=x+nz*across+nx*out,v=z-nx*across+nz*out;
+      if(field.normal(u,v).y<.58) continue;
+      const size=(1-.72*t)*r.range(.5,1.44), first=this.points.length;
+      this.add(stone,r.chance(.22)?moss:shale,u,0,v,size,.38*size,.72*size,r.range(-.24,.24));
+      for(let i=first;i<this.points.length;i+=3) {
+        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.135,this.points[i+1]);
+      }
+    }
   }
 
   /** Slate flakes, moss and wind-blown reeds on the shoulders of a spill.

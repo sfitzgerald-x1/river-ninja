@@ -106,8 +106,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         varying float rimHeight,plank;
       #endif
       #ifdef TERRAIN
-        attribute vec3 paintMix;
-        varying vec3 surfaceMix;
+        attribute vec4 paintMix;
+        varying vec4 surfaceMix;
       #endif
       #ifdef WALKING_PATHS
         attribute float damp;
@@ -167,7 +167,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
       #endif
       #ifdef TERRAIN
-        varying vec3 surfaceMix;
+        varying vec4 surfaceMix;
         uniform sampler2D contactMap;
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
@@ -204,9 +204,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         vec2 f=texture2D(field,p.xz*.104).rg;
         #ifdef TERRAIN
           vec3 fine=texture2D(field,p.xz*.187).rgb;
-          float mineralSlope=slope*surfaceMix.b;
+          // An escarpment often joins two grass-painted shelves. Expose
+          // bedrock between them without repainting the walkable edges.
+          float cliff=surfaceMix.a*(1.-smoothstep(.31,.46,plane.y));
+          float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
-          float mineralSlope=slope;
+          float cliff=step(12.5,finish);
+          float mineralSlope=max(slope,cliff);
         #endif
         if(slope>0.) {
           vec3 weights=N*N; weights*=weights; weights/=dot(weights,vec3(1.));
@@ -264,7 +268,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 stone=mix(vec3(.105,.13,.148),vec3(.353,.311,.227),
             smoothstep(.21,.86,f.g+.71*grain+.29*pool));
           vec3 hillside=soil*(.88+.41*grain+.29*pool-.32*marks)+stone*surfaceMix.b;
-          float painted=dot(surfaceMix,vec3(1.));
+          float painted=dot(surfaceMix.rgb,vec3(1.));
           col+=slope*(hillside-col*painted);
           #ifdef WALKING_PATHS
             // A broad, lighter centre and two broken foot tracks. Perturb
@@ -328,6 +332,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>12.5) {
+            // The projecting rock and the face share the same ink below.
+            paperInk=tint*(.41+.72*level+.41*grain);
           } else if(finish>11.5) {
             // Fracture a boulder across the grain, not in concentric rings.
             // Two oblique cuts give each plate a lit cheek and an ink seam.
@@ -467,7 +474,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           } else if(finish>4.5) paperInk=tint*(.93+grain);
         #endif
         // Broken vertical mineral washes on steep terrain and built cliff faces.
-        if(mineralSlope>.0 && (finish<.5 || abs(finish-11.)<.5)) {
+        if(mineralSlope>.0 && (finish<.5 || abs(finish-11.)<.5 || cliff>0.)) {
+          paperInk=mix(paperInk,vec3(.145,.162,.175)*(.51+.53*level+.66*grain+.32*pool),cliff*.69);
           vec2 axis=vec2(p.x+p.z,p.y);
           vec3 vein=texture2D(field,axis*vec2(.043,.008)+.017*grain).rgb;
           float runoff=vein.r+.18*(f.g-.5)+.23*(vein.g-.5)+grain*.19;
@@ -483,7 +491,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // Dark clefts fork along near-vertical bedding. Break the
             // repeated 2 m terrain grid with much wider, skewed plates.
             #ifdef TERRAIN
-              float sheer=surfaceMix.b*(1.-smoothstep(.29,.7,plane.y));
+              float sheer=max(cliff,surfaceMix.b*(1.-smoothstep(.29,.7,plane.y)));
             #else
               float sheer=1.;
             #endif
@@ -525,7 +533,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // Ochre spalls and fine moss feather the transition to soil.
             float toe=4.*surfaceMix.b*(1.-surfaceMix.b);
             plate+=toe*vec3(.35,.245,.134)*smoothstep(.48,.69,grain+.74*fine.g+.18*seam);
-            paperInk=mix(paperInk,plate,mineralSlope);
+            paperInk=mix(paperInk,plate,mineralSlope*(1.-.53*cliff));
           #else
             // Broken, dipping laminations instead of stacked block courses.
             float layer=p.y*1.27+.18*p.x-.15*p.z+.26*cleft.r+.08*grain;
@@ -533,6 +541,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float joint=fract(layer);
             paperInk*=.54+.46*smoothstep(.0,.09+aa,joint);
             paperInk+=vec3(.105,.098,.067)*smoothstep(.8,.98,joint)*cleft.g*(1.-aa*2.);
+          #endif
+            // Deep, forked faults travel through the heightfield and its
+            // projecting shards alike. Leave the ochre cheek on one side.
+            if(cliff>0.) {
+              float strike=.31*p.x+.24*p.z-.093*p.y+.52*cleft.g+.19*grain;
+              float split=fract(strike);
+              float strata=.41*p.y+.096*p.x-.078*p.z+.41*floor(strike)+.33*abs(split-.28)+.32*cleft.r+.19*grain;
+              float fault=fract(strata);
+              float width=min(.21,fwidth(strata));
+              float recess=smoothstep(.0,.078+width,min(fault,split));
+              float rim=smoothstep(.84,.98,fault)*smoothstep(.12,.78,parting+.27*grain);
+              paperInk*=1.+cliff*(recess*(.53+.61*split+.54*fault)-.84);
+              paperInk+=cliff*rim*vec3(.25,.176,.093)*(1.-4.*width);
+            }
+          #ifndef TERRAIN
           }
           #endif
         }
