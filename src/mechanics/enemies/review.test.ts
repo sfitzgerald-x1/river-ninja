@@ -11,7 +11,7 @@ import { chestOf } from '../shared/targeting';
 import { NINJA, PLAYER } from '../shared/tuning';
 import { createNinja, JUMP_CLEARANCE, NINJA_AI, NinjaActor, squadFor } from './index';
 import { ringRadius, TACTICS } from './tactics';
-import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
+import { at, flatLevel, perchLevel, setup, solid, spawn, zone } from './testkit';
 
 const PI = Math.PI;
 const same = (a: Vec3 | null, b: Vec3 | null) => (a === null || b === null ? a === b : Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.z - b.z) < 1e-9);
@@ -306,7 +306,7 @@ describe('S3 — throws need the full chest-to-chest line and leave from the che
   });
 
   it('a clear throw spawns the shuriken at the thrower’s chest', () => {
-    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel());
     w.run(0.1);
     const n = w.ninjas[0];
     n.notice(w.ctx(), w.player.pos, 'group');
@@ -389,13 +389,22 @@ describe('S6 — live ring spread and the pool detour', () => {
       stable++;
       const c = w.player.pos;
       const slots = ringers.map((id) => sq.slots.get(id)!);
-      // on one of the two rings round the shared centre (inner, or the outer overflow ring: S32 / S34)
-      for (const sl of slots) expect(Math.min(Math.abs(distXZ(sl, c) - ringRadius()), Math.abs(distXZ(sl, c) - ringRadius() - TACTICS.outerRingStep))).toBeLessThan(0.05);
+      // every slot lies round the ONE shared centre: on the ray at the bearing the squad assigned it, at the inner or the
+      // outer ring radius or (S32: blocked further out) marched inward along that ray — never round a stale centre
+      const held = (sq as unknown as { held: Map<number, { yaw: number; outer: boolean }> }).held;
+      for (const [k, sl] of slots.entries()) {
+        const hb = held.get(ringers[k]);
+        if (!hb) continue; // a fallback hold (no valid bearing): checked by the S32 tests
+        const r = distXZ(sl, c);
+        expect(Math.abs(Math.atan2(Math.sin(yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }) - hb.yaw), Math.cos(yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }) - hb.yaw)))).toBeLessThan(1e-6);
+        expect(r).toBeLessThanOrEqual((hb.outer ? ringRadius() + TACTICS.outerRingStep : ringRadius()) + 0.05);
+        expect(r).toBeGreaterThanOrEqual(1.2 - 0.05);
+      }
       const b = slots.map((sl) => yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }));
       const outer = slots.map((sl) => distXZ(sl, c) > ringRadius() + 1);
       for (let i = 0; i < b.length; i++)
         for (let j = i + 1; j < b.length; j++)
-          if (outer[i] === outer[j]) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThanOrEqual((TACTICS.ringMinSepDeg * PI) / 180 - 1e-6); // S28: same-ring slots ≥ ringMinSepDeg apart
+          if (outer[i] === outer[j] && held.has(ringers[i]) && held.has(ringers[j])) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThanOrEqual((TACTICS.ringMinSepDeg * PI) / 180 - 1e-6); // S28: same-ring slots ≥ ringMinSepDeg apart
           else expect(distXZ(slots[i], slots[j])).toBeGreaterThanOrEqual(TACTICS.slotMinDist - 1e-6); // across the two rings: S32
     });
     expect(stable).toBeGreaterThan(60);
@@ -545,7 +554,7 @@ describe('S9 — a respawn cancels the attack', () => {
   });
 
   it('a respawn mid-throw: no old throw, token released', () => {
-    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel());
     w.run(0.1);
     const n = w.ninjas[0];
     n.notice(w.ctx(), w.player.pos, 'group');

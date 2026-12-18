@@ -7,6 +7,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
+import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
@@ -73,7 +74,7 @@ export class Squad {
   requestClimb(id: number): boolean {
     if (this.climbers.has(id)) return true;
     this.prune(this.climbers);
-    if (this.climbers.size >= 1) return false;
+    if (this.climbers.size >= PURSUIT.maxInTransit) return false;
     this.melee.delete(id);
     this.throwers.delete(id);
     this.climbers.add(id);
@@ -82,6 +83,21 @@ export class Squad {
   }
   releaseClimb(id: number): void {
     this.climbers.delete(id);
+  }
+  /** All pursuit tokens are held by others. */
+  pursuersFull(id: number): boolean {
+    this.prune(this.climbers);
+    return !this.climbers.has(id) && this.climbers.size >= PURSUIT.maxInTransit;
+  }
+  /** First arrival time of a squad member on each raised surface (the PURSUIT.surfaceDelay timer). */
+  readonly surfaceArrival = new Map<number, number>();
+  /** Up links squad-mates committed to recently (link → its start and the commit time): later pursuers prefer others. */
+  readonly linkUse = new Map<number, { start: Vec3; time: number }>();
+  /** Sim time of the squad's last pursuit shout. */
+  pursuitShoutAt = -Infinity;
+  arrive(surface: number, time: number): void {
+    const t = this.surfaceArrival.get(surface);
+    if (t === undefined || time - t > 30) this.surfaceArrival.set(surface, time);
   }
 
   releaseMelee(id: number): void {
@@ -325,19 +341,35 @@ export class Squad {
     return this.holds.has(id);
   }
 
+  /** Static part of `valid` (support, solids, hazards) memoised per x/z/centre height: slots repeat every step. */
+  private readonly standMemo = new Map<string, Vec3 | null>();
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
   private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
     this.candidateChecks++;
     if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
     if (!phys || !this.center) return q;
-    const c = this.center;
+    const key = `${q.x.toFixed(3)},${q.z.toFixed(3)},${this.center.y.toFixed(2)}`;
+    let memo = this.standMemo.get(key);
+    if (memo === undefined) {
+      memo = this.stand(phys, q);
+      if (this.standMemo.size > 4096) this.standMemo.clear();
+      this.standMemo.set(key, memo);
+    }
+    if (!memo) return null;
+    // the memo keeps the support height; the destination is the queried point itself (bearings stay exact)
+    const feet: Vec3 = { x: q.x, y: memo.y, z: q.z };
+    if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
+    return feet;
+  }
+
+  private stand(phys: PhysicsWorld, q: Vec3): Vec3 | null {
+    const c = this.center!;
     // support under the body's inner half: a slot never overhangs an edge
     const gy = innerSupport(phys, q.x, q.z, c.y + 1);
     if (Math.abs(gy - c.y) > 1) return null;
     const feet = { x: q.x, y: gy, z: q.z };
     if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
     if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
-    if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
     return feet;
   }
 

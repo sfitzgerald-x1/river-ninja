@@ -5,7 +5,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -16,10 +16,11 @@ import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssas
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
-import { climbBody, CLIMB, findClimb, validateClimb, type BodyTest, type ClimbPlan } from './climb';
+import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
+import { GROUND, hopPose, navFor, PURSUIT, routeTicket, surfaceAt, type NavLink } from './nav';
 import { squadFor, type Squad } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult, surfaceTravel } from './steer';
+import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -75,7 +76,7 @@ export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 const OVERHEAD = JUMP_CLEARANCE + 0.3;
 
 
-type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'mantle' | 'standUp';
+type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'hang' | 'mantle' | 'hop' | 'dropOut' | 'fall' | 'standUp' | 'kick';
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -113,10 +114,29 @@ export interface NinjaDebug {
   /** The goal handed to steering on the last step (null: none). */
   goal: Vec3 | null;
   climbBlockedT: number;
+  /** Pursuit: the planned links (kinds + starts) and the manoeuvre in progress. */
+  pursuit: { kind: string; start: Vec3; end: Vec3 }[] | null;
+  footing: number;
   /** Patrol route (null: guard / gave the route up) and the point it is heading for. */
   route: Vec3[] | null;
   routeIdx: number;
   groupId: number;
+}
+
+/**
+ * Ninjas of this Sim that were in (or may enter) a kinematic manoeuvre this step: the set is rebuilt once per step from
+ * the ninjas' pursuit state (any ninja with a pursuit role or in a manoeuvre), so walkers do not scan every actor.
+ */
+const kinCache = new WeakMap<object, { t: number; list: NinjaActor[] }>();
+function manoeuvringIn(ctx: SimContext): NinjaActor[] {
+  let c = kinCache.get(ctx.physics);
+  if (!c || c.t !== ctx.time) {
+    const list: NinjaActor[] = [];
+    for (const a of ctx.actors) if (a instanceof NinjaActor && a.alive() && a.mayManoeuvre()) list.push(a);
+    c = { t: ctx.time, list };
+    kinCache.set(ctx.physics, c);
+  }
+  return c.list;
 }
 
 export class NinjaActor implements EnemyActor {
@@ -134,7 +154,7 @@ export class NinjaActor implements EnemyActor {
   /** Guard post (or where it gave up returning to an unreachable one). */
   private post: Vec3;
   private readonly postYaw: number;
-  private route: Vec3[] | null;
+  private patrolRoute: Vec3[] | null;
   private routeIdx = 0;
   private routePause = 0;
   private routeFails = 0;
@@ -195,6 +215,19 @@ export class NinjaActor implements EnemyActor {
   private detourBest = 0;
 
   private episodeReason: AlertReason = 'sight';
+  // pursuit (v3): the planned route through the parkour space and the manoeuvre in progress
+  private route: NavLink[] | null = null;
+  private routeAt = -Infinity;
+  private routeTo = GROUND - 1;
+  private link: NavLink | null = null; // the manoeuvre in progress (or being approached)
+  private linkFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  private linkApproachT = 0;
+  private linkBest = Infinity;
+  private readonly rejectedLinks = new Map<number, number>();
+  private pursuitCd = 0; // sim time before which this ninja does not start a new pursuit link
+  private footingT = 0;
+  private landStagger = false;
+  private holdT = 0;
   // tactics (v2.1)
   private backstepCd = 0;
   private backstepFrom: Vec3 = { x: 0, y: 0, z: 0 };
@@ -202,6 +235,9 @@ export class NinjaActor implements EnemyActor {
   private backstepLen = 0;
   private backstepSupport = 0;
   private brakeNext = false;
+  private noRouteTo = GROUND - 2;
+  private noRouteUntil = -Infinity;
+  private kickIdx = 0;
   private pincerNoSpot = 0;
   private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
   /** EnemySpawn.rest 'sit': sits at its post while unaware (relaxed senses), stands up on alert. */
@@ -219,10 +255,6 @@ export class NinjaActor implements EnemyActor {
   diedAt: number | null = null;
   private bodyDiedAt = 0;
   // climbing: rejected columns (key → until), retry cooldown, approach watchdog, body-blocked hold
-  private readonly climbRejected = new Map<string, number>();
-  private climbRetryUntil = 0;
-  private climbApproachT = 0;
-  private climbBest = Infinity;
   private climbBlockedT = 0;
 
   // bodies, climbing
@@ -273,13 +305,13 @@ export class NinjaActor implements EnemyActor {
     if (route.length === 1) {
       // a single patrol point is a guard post that must be reached before standing still
       this.post = route[0];
-      this.route = null;
+      this.patrolRoute = null;
       this.returning = distXZ(this.pos, this.post) > 0.3;
-    } else this.route = route.length > 1 ? route : null;
+    } else this.patrolRoute = route.length > 1 ? route : null;
     this.rng = new Rng((spawn.id * 2654435761) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.throwCooldown = this.rng.range(0, NINJA.throwCooldownMin * 0.5);
-    if (this.route) this.routeIdx = this.nearestRoutePoint();
+    if (this.patrolRoute) this.routeIdx = this.nearestRoutePoint();
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -341,7 +373,9 @@ export class NinjaActor implements EnemyActor {
       flinchImmunity: this.flinchImmunity,
       goal: this.lastGoal ? { ...this.lastGoal } : null,
       climbBlockedT: this.climbBlockedT,
-      route: this.route ? this.route.map((p) => ({ ...p })) : null,
+      route: this.patrolRoute ? this.patrolRoute.map((p) => ({ ...p })) : null,
+      pursuit: this.route ? this.route.map((l) => ({ kind: l.kind, start: { ...l.start }, end: { ...l.end } })) : null,
+      footing: this.footingT,
       routeIdx: this.routeIdx,
       groupId: this.groupId,
     };
@@ -423,7 +457,7 @@ export class NinjaActor implements EnemyActor {
     this.meter = 0;
     this.stim = null;
     this.returning = true;
-    if (this.route) this.routePause = 0;
+    if (this.patrolRoute) this.routePause = 0;
     this.setAwareness(ctx, 'unaware', this.episodeReason);
   }
 
@@ -485,13 +519,15 @@ export class NinjaActor implements EnemyActor {
     const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence);
     // S41: a reaction on a SEATED ninja replaces sitting (it is knocked out of the seat); the alert below then finds
     // it no longer seated and keeps the reaction instead of overwriting it with a stand-up
-    if (this.seated && (backstep || !shrugs)) {
+    if (this.seated && (backstep || !shrugs || climbing)) {
       this.seated = false;
       this.seatedSusp = 0;
     }
-    if (backstep) this.startBackstep(ctx, hit);
+    if (climbing) {
+      // ANY hit knocks a pursuer off a wall, a hang, a mantle, a hop or a drop: it falls, staggers on landing
+      this.knockOff(ctx, true);
+    } else if (backstep) this.startBackstep(ctx, hit);
     else if (!shrugs) {
-      if (climbing) this.dropOff(ctx, true);
       this.interruptAction();
       this.action = hit.heavy ? 'stagger' : 'hurt';
       this.actionT = 0;
@@ -627,6 +663,14 @@ export class NinjaActor implements EnemyActor {
     this.meleeRearm = Math.max(0, this.meleeRearm - dt);
     if (this.action !== 'hurt' && this.action !== 'stagger' && this.action !== 'backstep') this.flinchImmunity = Math.max(0, this.flinchImmunity - dt);
     this.backstepCd = Math.max(0, this.backstepCd - dt);
+    this.footingT = Math.max(0, this.footingT - dt);
+    // a dodge roll through a hanging / climbing / mantling ninja kicks it off (no damage)
+    if ((this.action === 'hang' || this.action === 'mantle' || this.action === 'climb') && ctx.player && ctx.player.alive() && passesThroughBodies(ctx.player)) {
+      const pb = ctx.player.bounds();
+      const mb = this.bounds();
+      const m = PURSUIT.kickMargin;
+      if (pb.min.x < mb.max.x + m && pb.max.x > mb.min.x - m && pb.max.y > mb.min.y - PURSUIT.kickReachDown && pb.min.y < mb.max.y + PURSUIT.hangReach + PURSUIT.kickReachUp && pb.min.z < mb.max.z + m && pb.max.z > mb.min.z - m) this.knockOff(ctx, true);
+    }
     // TURTLING (TACTICS.turtle): the player dealt no damage and stays put → throw cooldowns run twice as fast
     this.throwCooldown = Math.max(0, this.throwCooldown - dt * (this.squad?.turtling(ctx.time) ? 2 : 1));
     this.flourish = Math.max(0, this.flourish - dt);
@@ -794,12 +838,22 @@ export class NinjaActor implements EnemyActor {
 
   /** On the way up a face: the hop onto it, the climb, the mantle (hits knock it off; it finishes before searching). */
   private climbing(): boolean {
-    return this.action === 'climbJump' || this.action === 'climb' || this.action === 'mantle';
+    return this.action === 'climbJump' || this.action === 'climb' || this.action === 'hang' || this.action === 'mantle' || this.action === 'hop' || this.action === 'dropOut' || this.action === 'kick';
   }
 
   /** Attached to the face (kinematic: no gravity, no steering). */
+  /** Pursuing (or in a manoeuvre): it may be in a kinematic manoeuvre during this step. */
+  mayManoeuvre(): boolean {
+    return this.role === 'climb' || this.manoeuvring();
+  }
+
+  /** In a kinematic pursuit manoeuvre (validated against bodies; it does not yield to separation). */
+  manoeuvring(): boolean {
+    return this.onFace() || this.action === 'climbJump';
+  }
+
   private onFace(): boolean {
-    return this.action === 'climb' || this.action === 'mantle';
+    return this.action === 'climb' || this.action === 'hang' || this.action === 'mantle' || this.action === 'hop' || this.action === 'dropOut' || this.action === 'kick';
   }
 
   /**
@@ -946,7 +1000,7 @@ export class NinjaActor implements EnemyActor {
   private nearestRoutePoint(): number {
     let best = 0;
     let bd = Infinity;
-    this.route!.forEach((p, i) => {
+    this.patrolRoute!.forEach((p, i) => {
       const d = distXZ(p, this.pos);
       if (d < bd) {
         bd = d;
@@ -959,11 +1013,13 @@ export class NinjaActor implements EnemyActor {
   private behaveUnaware(ctx: SimContext): void {
     if (this.returning) {
       this.role = 'return';
-      if (this.route) {
+      if (this.patrolRoute) {
         this.routeIdx = this.nearestRoutePoint();
         this.routePause = 0;
         this.returning = false;
       } else {
+        // home by links (drops) when the post is on another surface
+        if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
         const r = this.travel(ctx, this.post, NINJA.patrolSpeed, 0.25, NINJA_AI.returnCap);
         if (r === 'arrived') {
           this.returning = false;
@@ -977,7 +1033,7 @@ export class NinjaActor implements EnemyActor {
         return;
       }
     }
-    if (!this.route) {
+    if (!this.patrolRoute) {
       this.role = 'guard';
       this.wantYaw = this.postYaw;
       // a resting ninja sits back down once it is at its post, facing its yaw
@@ -987,20 +1043,20 @@ export class NinjaActor implements EnemyActor {
     this.role = 'patrol';
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
-      if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
-      else this.wantYaw = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+      if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
+      else this.wantYaw = yawToward(this.pos, this.patrolRoute[(this.routeIdx + 1) % this.patrolRoute.length]);
       return;
     }
-    const r = this.travel(ctx, this.route[this.routeIdx], NINJA.patrolSpeed, 0.2, NINJA_AI.returnCap);
+    const r = this.travel(ctx, this.patrolRoute[this.routeIdx], NINJA.patrolSpeed, 0.2, NINJA_AI.returnCap);
     if (r === 'arrived') {
       this.routeFails = 0;
       this.routePause = NINJA_AI.patrolPause;
     } else if (r === 'stuck' || r === 'blocked') {
       // unreachable patrol point: skip it; if none is reachable, stand guard here
-      if (++this.routeFails >= this.route.length) {
-        this.route = null;
+      if (++this.routeFails >= this.patrolRoute.length) {
+        this.patrolRoute = null;
         this.post = { ...this.pos };
-      } else this.routeIdx = (this.routeIdx + 1) % this.route.length;
+      } else this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
       this.steer.resetEpisode();
     }
   }
@@ -1057,7 +1113,12 @@ export class NinjaActor implements EnemyActor {
     }
     this.searchT += ctx.dt;
     const lk = this.lastKnown ?? this.post;
-    if (!this.arrived) {
+    // the last PERCEIVED position is on another surface (a roof, a crate top): follow it there by links first; while
+    // that is not possible yet (retry cooldown, token taken) look around below it instead of "arriving" under it
+    const above = !!this.lastKnown && this.grounded && surfaceAt(ctx.physics, this.lastKnown) !== this.mySurface(ctx);
+    if (!this.arrived && this.lastKnown && this.pursue(ctx, this.lastKnown)) return;
+    if (!this.arrived && above && distXZ(this.pos, this.lastKnown!) < 3) this.lookAround(ctx.dt);
+    else if (!this.arrived) {
       const r = this.travel(ctx, lk, NINJA.investigateSpeed, 0.8, NINJA_AI.investigateCap);
       if (r === 'arrived' || r === 'stuck') {
         this.arrived = true;
@@ -1090,7 +1151,13 @@ export class NinjaActor implements EnemyActor {
 
     // CLIMBING PURSUER (v2): the player is out of jump reach above and a climbable face leads up to him
     const aim = target ?? (p ? this.lastKnown : null);
-    if (aim && this.tryClimb(ctx, aim)) return;
+    if (aim && this.pursue(ctx, aim)) return;
+    // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
+    if (this.footingT > 0) {
+      this.role = 'none';
+      if (aim) this.wantYaw = yawToward(this.pos, aim);
+      return;
+    }
 
     if (!target) {
       // lost the player: run to the last observed position (the lose-sight timer is running)
@@ -1139,7 +1206,7 @@ export class NinjaActor implements EnemyActor {
       const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
-        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph)) this.startWindup(ctx);
+        if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph) && this.surfaceReady(ctx)) this.startWindup(ctx);
       } else {
         this.moveTo(ctx, target, NINJA.chaseSpeed, NINJA.meleeRange * 0.6);
         if (dxz <= NINJA.meleeRange) this.wantYaw = yawToward(this.pos, target);
@@ -1199,78 +1266,305 @@ export class NinjaActor implements EnemyActor {
       return;
     }
 
-    // ring: circle the player at an evenly spread slot
+    // ring: circle the player at an evenly spread slot (on a raised surface only slots on that surface: stage B)
     const ring = squad.ringSlot(this.id, ctx.time, ctx.physics);
+    const surf = this.mySurface(ctx);
+    if (ring && surf !== GROUND && surfaceAt(ctx.physics, { ...ring, y: this.pos.y }) !== surf) {
+      this.wantYaw = yawToward(this.pos, target);
+      return;
+    }
     // a ring move never leaves the current surface either (S35); with no ring slot it closes in on the player
     const slot = ring ? this.onSurface(ctx, ring).goal : target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
   /**
-   * Take the squad's climb token and climb toward `aim` when it is out of jump reach above and a climbable face within
-   * CLIMB.searchRadius leads up to its level (climb.ts findClimb). Returns true while this ninja is the climber.
+   * PURSUIT (v3, plan §4): follow toward `aim` (the last PERCEIVED player position — or, going home, the post) onto a
+   * surface that walking does not reach, by a route of nav links (navFor: walk / hop / ledge / climb / drop). The ninja
+   * walks to each link's start (bounded by a watchdog), re-validates the manoeuvre against solids, hazards and living
+   * bodies, takes one of the squad's PURSUIT.maxInTransit tokens for an up link (never while blocked: a bounded hold,
+   * then the link is rejected) and commits: the hop emits `jump`; the first commit of a chase shouts. Returns true
+   * while it pursues (this step's behaviour is decided).
    */
-  private tryClimb(ctx: SimContext, aim: Vec3): boolean {
-    const squad = this.squad!;
-    const above = aim.y - this.pos.y > OVERHEAD;
-    if (!above || !this.grounded || ctx.time < this.climbRetryUntil) {
-      this.climb = null;
+  private pursue(ctx: SimContext, aim: Vec3, home = false): boolean {
+    if (!PURSUIT.enabled) return false;
+    // far away (beyond PURSUIT.planRadius): plain chase on the ground first — no route search across the valley
+    if (!home && distXZ(this.pos, aim) > PURSUIT.planRadius) {
+      this.clearRoute();
       return false;
     }
-    // one climber per squad: while a squad-mate holds the climb token, the others throw / hold
-    for (const id of squad.climbers)
-      if (id !== this.id && squad.members.get(id)?.alive()) {
-        this.climb = null;
-        return false;
-      }
-    for (const [k, until] of this.climbRejected) if (until <= ctx.time) this.climbRejected.delete(k);
-    const bodies = this.bodyTest(ctx);
-    if (!this.climb || Math.abs(this.climb.top - aim.y) > CLIMB.topBelow + CLIMB.topAbove || distXZ(this.climb.stand, this.pos) > CLIMB.searchRadius + 1) {
-      this.climb = findClimb(ctx.physics, this.pos, aim, bodies, new Set(this.climbRejected.keys()));
-      this.climbApproachT = 0;
-      this.climbBest = Infinity;
+    const phys = ctx.physics;
+    const squad = this.squad!;
+    const mine = this.mySurface(ctx);
+    const theirs = surfaceAt(phys, aim);
+    if (mine === theirs || !this.grounded || ctx.time < this.pursuitCd) {
+      this.clearRoute();
+      return false;
     }
-    const plan = this.climb;
-    if (!plan) return false;
+    for (const [id, until] of this.rejectedLinks) if (until <= ctx.time) this.rejectedLinks.delete(id);
+    // a target surface that had no route a moment ago is not searched again for PURSUIT.noRouteRetry
+    if (this.noRouteTo === theirs && ctx.time < this.noRouteUntil) {
+      this.clearRoute();
+      squad.releaseClimb(this.id);
+      return false;
+    }
+    // replans are staggered by id so a squad does not search on the same step
+    const due = this.routeTo !== theirs || ctx.time - this.routeAt >= PURSUIT.replanEvery + (this.id % 7) * 0.03;
+    // a new target surface without a route yet must wait for a ticket (one query per Sim per step); a due REPLAN with a
+    // route in hand just keeps the old route one more step
+    const ticket = due && routeTicket(phys, ctx.time);
+    if (due && !ticket && this.routeTo !== theirs) {
+      this.clearRoute();
+      return false; // a new target: wait a step for a query rather than follow a route to the old one
+    }
+    if (ticket) {
+      const avoid: NavLink[] = [];
+      for (const m of squad.members.values()) if (m !== this && m instanceof NinjaActor && m.alive() && m.route && m.route.length) avoid.push(m.route[0]);
+      // …and links a squad-mate went up recently: the second pursuer flanks by another column
+      for (const [id, u] of squad.linkUse) if (ctx.time - u.time <= PURSUIT.linkMemory) avoid.push({ id, start: u.start } as NavLink);
+      const occupied: Vec3[] = [];
+      for (const a of ctx.actors) if (a !== this && a.alive()) occupied.push(a.pos);
+      const r = navFor(phys).route(this.pos, mine, aim, theirs, avoid, new Set(this.rejectedLinks.keys()), occupied);
+      this.route = r && r.length ? r : null;
+      if (!r) {
+        this.noRouteTo = theirs;
+        this.noRouteUntil = ctx.time + PURSUIT.noRouteRetry;
+      }
+      this.routeAt = ctx.time;
+      this.routeTo = theirs;
+    }
+    if (!this.route) {
+      squad.releaseClimb(this.id);
+      return false;
+    }
+    const link = this.route[0];
+    if (this.link !== link) {
+      this.link = link;
+      this.linkApproachT = 0;
+      this.linkBest = Infinity;
+      this.holdT = 0;
+    }
+    const up = link.kind === 'hop' || link.kind === 'ledge' || link.kind === 'climb' || link.kind === 'kickUp';
+    // up links need one of the squad's PURSUIT.maxInTransit tokens, taken when the approach starts (so the others cover
+    // from below as throwers); it is never held by a blocked ninja: the approach watchdog and the bounded hold reject
+    // the link and release it
+    if (!home && up && !squad.requestClimb(this.id)) return false;
+    this.role = 'climb';
     squad.releaseMelee(this.id);
     squad.releaseThrow(this.id);
     squad.leaveRing(this.id);
-    this.role = 'climb';
     this.throwHold = 0;
-    // approach the column foot WITHOUT the token (B12), bounded by a watchdog (progress = the distance shrinking)
-    const d = distXZ(this.pos, plan.stand);
-    this.climbApproachT += ctx.dt;
-    if (d < this.climbBest - NINJA_AI.netProgress) {
-      this.climbBest = d;
-      this.climbApproachT = 0;
+    const d = distXZ(this.pos, link.start);
+    this.linkApproachT += ctx.dt;
+    if (d < this.linkBest - NINJA_AI.netProgress) {
+      this.linkBest = d;
+      this.linkApproachT = 0;
     }
-    if (d > 0.15) {
-      const r = this.moveTo(ctx, plan.stand, NINJA.chaseSpeed, 0.12);
-      if (this.climbApproachT >= CLIMB.approachCap || r === 'blocked') this.rejectClimb(ctx, plan);
+    if (link.kind === 'walk') {
+      const r = this.moveTo(ctx, link.end, NINJA.chaseSpeed, 0.2);
+      if (r === 'arrived' || this.mySurface(ctx) === link.to) this.linkDone(ctx);
+      else if (this.linkApproachT >= PURSUIT.approachCap || r === 'blocked') this.rejectLink(ctx, link);
       return true;
     }
-    // at the foot: re-validate the full body (snap, column, mantle sweep, landing) and only then reserve the token
-    const snap = { x: plan.stand.x, y: this.pos.y, z: plan.stand.z };
-    const box = climbBody({ ...snap, y: snap.y + 0.02 });
-    if (!ctx.physics.isFree(box) || bodies(box) || validateClimb(ctx.physics, plan, this.pos.y, bodies) !== null) {
-      this.rejectClimb(ctx, plan);
-      return false;
+    if (d > 0.15) {
+      const r = this.moveTo(ctx, link.start, NINJA.chaseSpeed, 0.12);
+      if (this.linkApproachT >= PURSUIT.approachCap || r === 'blocked') this.rejectLink(ctx, link);
+      return true;
     }
-    if (!squad.requestClimb(this.id)) {
-      this.climb = null;
-      return false;
+    // at the start: re-validate with the living bodies; a body in the way → bounded hold, then reject the link
+    const block = this.linkBlock(ctx, link, this.bodyTest(ctx));
+    if (block === 'solid' || block === 'hazard') {
+      this.rejectLink(ctx, link);
+      return true;
     }
-    // climbs start from the AIR (user rule): hop at the foot, attach on contact while airborne (runAction 'climbJump')
-    this.pos.x = snap.x;
-    this.pos.z = snap.z;
-    this.yaw = this.wantYaw = plan.faceYaw;
-    this.vel = { x: 0, y: NINJA.jumpSpeed, z: 0 };
-    this.grounded = false;
-    this.action = 'climbJump';
-    this.actionT = 0;
-    this.climbBlockedT = 0;
-    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+    if (block === 'body') {
+      this.holdT += ctx.dt;
+      if (this.holdT >= PURSUIT.holdMax) this.rejectLink(ctx, link);
+      this.wantYaw = yawOf({ x: -link.normal.x, y: 0, z: -link.normal.z });
+      return true;
+    }
+    this.commitLink(ctx, link);
     return true;
+  }
+
+  /** Is the manoeuvre of `link` (from where the body stands now) blocked by a solid, a hazard or a living body? */
+  private linkBlock(ctx: SimContext, link: NavLink, bodies: BodyTest): 'solid' | 'hazard' | 'body' | null {
+    const phys = ctx.physics;
+    // a manoeuvre never starts with a living body pressed against the take-off pose (it could not yield to it)
+    if (link.kind !== 'walk') {
+      for (const o of ctx.actors) {
+        if (o === this || !o.alive() || passesThroughBodies(o) || Math.abs(o.pos.y - this.pos.y) >= H - 0.3) continue;
+        if (distXZ(o.pos, this.pos) < 2 * R - PURSUIT.startClear) return 'body';
+      }
+    }
+    switch (link.kind) {
+      case 'ledge':
+      case 'climb':
+        return link.plan ? validateClimb(phys, link.plan, this.pos.y, bodies) : 'solid';
+      case 'kickUp': {
+        if (!link.plan || !link.kicks) return 'solid';
+        let prev = { ...this.pos };
+        for (const k of link.kicks) {
+          const mid = { x: (prev.x + k.pos.x) / 2, y: Math.max(prev.y, k.pos.y) + 0.3, z: (prev.z + k.pos.z) / 2 };
+          for (const q of [mid, k.pos]) {
+            const b = climbBody({ ...q, y: q.y + 0.02 });
+            if (!phys.isFree(b)) return 'solid';
+            if (bodies(b)) return 'body';
+          }
+          prev = k.pos;
+        }
+        return validateClimb(phys, link.plan, link.plan.stand.y, bodies);
+      }
+      case 'hop': {
+        for (let k = 1; k <= 12; k++) {
+          const q = hopPose(this.pos, link.end, k / 12);
+          const b = climbBody({ ...q, y: q.y + 0.02 });
+          if (!phys.isFree(b)) return 'solid';
+          if (bodies(b)) return 'body';
+        }
+        return null;
+      }
+      case 'drop': {
+        const step = climbBody({ x: link.end.x, y: this.pos.y + 0.02, z: link.end.z });
+        const land = climbBody({ ...link.end, y: link.end.y + 0.02 });
+        if (!phys.isFree(step) || !phys.isFree(land)) return 'solid';
+        if (hazardAt(phys, link.end, STEER.hazardMargin)) return 'hazard';
+        if (bodies(step) || bodies(land)) return 'body';
+        return null;
+      }
+      default:
+        return null;
+    }
+  }
+
+  /** Commit to a manoeuvre (the hop / grab / climb / drop starts now; the commitment is visible and audible). */
+  private commitLink(ctx: SimContext, link: NavLink): void {
+    if (link.kind !== 'walk' && link.kind !== 'drop') this.squad?.linkUse.set(link.id, { start: { ...link.start }, time: ctx.time });
+    this.link = link;
+    this.linkFrom = { ...this.pos };
+    this.holdT = 0;
+    const squad = this.squad!;
+    if (link.kind !== 'drop' && ctx.time - squad.pursuitShoutAt > PURSUIT.shoutGap) {
+      // the first commit of a chase shouts (the alert event the HUD / VFX already hear)
+      squad.pursuitShoutAt = ctx.time;
+      this.shoutFlash = 0.6;
+      ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'alert', reason: 'group' });
+    }
+    this.actionT = 0;
+    switch (link.kind) {
+      case 'hop':
+        this.action = 'hop';
+        this.yaw = this.wantYaw = yawOf({ x: link.end.x - this.pos.x, y: 0, z: link.end.z - this.pos.z });
+        this.grounded = false;
+        this.vel = { x: 0, y: 0, z: 0 };
+        ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+        return;
+      case 'ledge':
+      case 'climb': {
+        const plan = link.plan!;
+        this.climb = plan;
+        this.pos.x = plan.stand.x;
+        this.pos.z = plan.stand.z;
+        this.yaw = this.wantYaw = plan.faceYaw;
+        this.vel = { x: 0, y: NINJA.jumpSpeed, z: 0 };
+        this.grounded = false;
+        this.action = 'climbJump';
+        this.climbBlockedT = 0;
+        ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+        return;
+      }
+      case 'drop':
+        this.action = 'dropOut';
+        this.yaw = this.wantYaw = yawOf(link.normal);
+        this.vel = { x: 0, y: 0, z: 0 };
+        return;
+      case 'kickUp':
+        // the first jump into the alley is the tell (heard and seen); each wall contact is a 'wall' jump
+        this.climb = link.plan!;
+        this.kickIdx = 0;
+        this.action = 'kick';
+        this.grounded = false;
+        this.vel = { x: 0, y: 0, z: 0 };
+        ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** A link's manoeuvre finished: next link, or arrival (token released, footing, the squad's surface timer). */
+  private linkDone(ctx: SimContext): void {
+    this.link = null;
+    this.climb = null;
+    this.mantleFrom = null;
+    this.route?.shift();
+    this.linkApproachT = 0;
+    this.linkBest = Infinity;
+    const here = this.mySurface(ctx);
+    if (!this.route || this.route.length === 0 || here === this.routeTo) {
+      this.route = null;
+      this.squad?.releaseClimb(this.id);
+      this.footingT = PURSUIT.footing;
+      if (here !== GROUND) this.squad?.arrive(here, ctx.time);
+      this.unreachable = false;
+      this.resetProgress();
+    }
+    this.routeAt = -Infinity; // replan from here
+  }
+
+  private clearRoute(): void {
+    if (!this.route && !this.link) return;
+    this.route = null;
+    this.link = null;
+    this.routeTo = GROUND - 1;
+    this.squad?.releaseClimb(this.id);
+  }
+
+  /** Give up on a link: reject it for PURSUIT.retryCooldown, release the token, replan. */
+  private rejectLink(ctx: SimContext, link: NavLink): void {
+    this.rejectedLinks.set(link.id, ctx.time + PURSUIT.retryCooldown);
+    this.squad?.releaseClimb(this.id);
+    this.route = null;
+    this.link = null;
+    this.routeAt = -Infinity;
+    this.holdT = 0;
+  }
+
+  /**
+   * Off the wall / hang / mantle / hop: by a hit or a dodge-roll kick (`stagger`: 0.6 s stagger on landing) or by an
+   * abort (blocked). The body falls from where it is (a mantle in progress is pulled back over its column, which was
+   * validated free); the token is released, the link rejected and this ninja waits PURSUIT.retryCooldown.
+   */
+  private knockOff(ctx: SimContext, stagger: boolean): void {
+    const plan = this.climb;
+    const link = this.link;
+    if (plan && this.action === 'mantle') {
+      this.pos.x = plan.stand.x;
+      this.pos.z = plan.stand.z;
+    }
+    if (link) this.rejectedLinks.set(link.id, ctx.time + PURSUIT.retryCooldown);
+    this.squad?.releaseClimb(this.id);
+    this.pursuitCd = ctx.time + PURSUIT.retryCooldown;
+    const n = plan?.normal ?? link?.normal ?? null;
+    this.vel = n && !stagger ? { x: n.x * 1.5, y: 0, z: n.z * 1.5 } : { x: 0, y: 0, z: 0 };
+    this.climb = null;
+    this.mantleFrom = null;
+    this.climbBlockedT = 0;
+    this.route = null;
+    this.link = null;
+    this.routeAt = -Infinity;
+    this.action = 'fall';
+    this.actionT = 0;
+    this.grounded = false;
+    this.landStagger = stagger;
+  }
+
+  /** No slash may be telegraphed on a surface until PURSUIT.surfaceDelay after the squad's FIRST arrival there. */
+  private surfaceReady(ctx: SimContext): boolean {
+    const surf = this.mySurface(ctx);
+    if (surf === GROUND) return true;
+    const first = this.squad?.surfaceArrival.get(surf);
+    return first === undefined || ctx.time >= first + PURSUIT.surfaceDelay;
   }
 
   /** Living bodies that block this climber (squad-mates and the player; a dodging player passes through). */
@@ -1278,34 +1572,6 @@ export class NinjaActor implements EnemyActor {
     const boxes: Box3[] = [];
     for (const a of ctx.actors) if (a !== this && a.alive() && !passesThroughBodies(a)) boxes.push(a.bounds());
     return (b) => boxes.some((o) => boxesOverlap(o, b));
-  }
-
-  /** Give up on a column: reject it and do not plan another climb for CLIMB.retryCooldown. */
-  private rejectClimb(ctx: SimContext, plan: ClimbPlan): void {
-    this.climbRejected.set(plan.key, ctx.time + CLIMB.retryCooldown);
-    this.climbRetryUntil = ctx.time + CLIMB.retryCooldown;
-    this.climb = null;
-    this.squad?.releaseClimb(this.id);
-  }
-
-  /**
-   * Let go of the wall: a mantle in progress is pulled back over the column (validated free), then the body falls —
-   * no hurt (a hit sets its own). Releases the token and rejects the column for CLIMB.retryCooldown.
-   */
-  private dropOff(ctx: SimContext, byHit: boolean): void {
-    const plan = this.climb;
-    if (plan) {
-      if (this.action === 'mantle') {
-        this.pos.x = plan.stand.x;
-        this.pos.z = plan.stand.z;
-      }
-      this.rejectClimb(ctx, plan);
-      if (!byHit) this.vel = { x: plan.normal.x * 1.5, y: 0, z: plan.normal.z * 1.5 };
-    }
-    this.mantleFrom = null;
-    this.climbBlockedT = 0;
-    this.grounded = false;
-    if (!byHit) this.endAction();
   }
 
   /**
@@ -1351,7 +1617,7 @@ export class NinjaActor implements EnemyActor {
       // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
       if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       this.wantYaw = yawToward(this.pos, target);
-      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph)) {
+      if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph) && this.surfaceReady(ctx)) {
         this.startWindup(ctx);
         return;
       }
@@ -1461,8 +1727,45 @@ export class NinjaActor implements EnemyActor {
     return surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.defensiveMaxDrop, true);
   }
 
+  private postSurf = { x: NaN, y: NaN, z: NaN, id: GROUND };
+  /** The surface of the post (memoised until the post moves). */
+  private postSurface(ctx: SimContext): number {
+    const m = this.postSurf;
+    if (m.x !== this.post.x || m.y !== this.post.y || m.z !== this.post.z) {
+      m.x = this.post.x;
+      m.y = this.post.y;
+      m.z = this.post.z;
+      m.id = surfaceAt(ctx.physics, this.post);
+    }
+    return m.id;
+  }
+
+  private surfMemo = { t: NaN, x: NaN, y: NaN, z: NaN, id: GROUND };
+  /** surfaceAt(this.pos), memoised while the body has not moved this step (it is asked from several places). */
+  private mySurface(ctx: SimContext): number {
+    const m = this.surfMemo;
+    if (m.t !== ctx.time || m.x !== this.pos.x || m.y !== this.pos.y || m.z !== this.pos.z) {
+      m.t = ctx.time;
+      m.x = this.pos.x;
+      m.y = this.pos.y;
+      m.z = this.pos.z;
+      m.id = surfaceAt(ctx.physics, this.pos);
+    }
+    return m.id;
+  }
+
+  private onSurfaceMemo: { at: number; from: Vec3; goal: Vec3; out: { goal: Vec3; clipped: boolean } } | null = null;
   /** A steered defensive goal (throw-band retreat, ring slot) clipped so the move never leaves the current surface. */
   private onSurface(ctx: SimContext, goal: Vec3): { goal: Vec3; clipped: boolean } {
+    // re-evaluated every 0.2 s, or when the body or the goal moved by more than 0.3 m (the sweep is the costly part)
+    const m = this.onSurfaceMemo;
+    if (m && ctx.time - m.at < 0.2 && distXZ(m.from, this.pos) < 0.3 && distXZ(m.goal, goal) < 0.3) return m.out.clipped ? m.out : { goal, clipped: false };
+    const out = this.onSurfaceNow(ctx, goal);
+    this.onSurfaceMemo = { at: ctx.time, from: { ...this.pos }, goal: { ...goal }, out };
+    return out;
+  }
+
+  private onSurfaceNow(ctx: SimContext, goal: Vec3): { goal: Vec3; clipped: boolean } {
     const dx = goal.x - this.pos.x;
     const dz = goal.z - this.pos.z;
     const d = Math.hypot(dx, dz);
@@ -1630,13 +1933,13 @@ export class NinjaActor implements EnemyActor {
         }
         this.yaw = this.wantYaw = plan.faceYaw;
         if (this.grounded && t > 0.05) {
-          this.dropOff(ctx, false); // landed without a grab (should not happen): give the column up
+          this.knockOff(ctx, false); // landed without a grab (should not happen): give the column up
           return;
         }
         if (this.vel.y > 0 && t < CLIMB.grabMaxT) return;
         const block = validateClimb(ctx.physics, plan, this.pos.y, this.bodyTest(ctx));
         if (block !== null) {
-          this.dropOff(ctx, false);
+          this.knockOff(ctx, false);
           return;
         }
         this.pos.x = plan.stand.x;
@@ -1647,6 +1950,13 @@ export class NinjaActor implements EnemyActor {
           // a low face: the hop already reached the mantle height — pull over from here (never step down, S24)
           this.action = 'mantle';
           this.mantleFrom = { ...this.pos };
+        } else if (plan.kind === 'ledge') {
+          // a top edge in reach: hang from it, then pull up
+          if (this.pos.y + BODY_SIZE.ninja.height + PURSUIT.hangReach < plan.top - 0.05) {
+            this.knockOff(ctx, false); // the hop fell short (should not happen: validated at planning)
+            return;
+          }
+          this.action = 'hang';
         } else this.action = 'climb';
         return;
       }
@@ -1661,14 +1971,14 @@ export class NinjaActor implements EnemyActor {
         // re-validate the rest of the climb every step (B9–B11): solids / hazards → drop; a body → hold below the edge
         const block = validateClimb(ctx.physics, plan, this.pos.y, this.bodyTest(ctx));
         if (block === 'solid' || block === 'hazard') {
-          this.dropOff(ctx, false);
+          this.knockOff(ctx, false);
           return;
         }
         const edge = plan.top - CLIMB.mantleStart;
         if (block === 'body') {
           this.climbBlockedT += ctx.dt;
           if (this.climbBlockedT >= CLIMB.blockedHold) {
-            this.dropOff(ctx, false);
+            this.knockOff(ctx, false);
             return;
           }
         } else this.climbBlockedT = 0;
@@ -1691,7 +2001,7 @@ export class NinjaActor implements EnemyActor {
         const bodies = this.bodyTest(ctx);
         const block = validateClimb(ctx.physics, plan, this.pos.y, bodies, true);
         if (block === 'solid' || block === 'hazard') {
-          this.dropOff(ctx, false);
+          this.knockOff(ctx, false);
           return;
         }
         // the next pose of the full body must be free of solids and bodies, and while a body occupies the sweep or the
@@ -1702,7 +2012,7 @@ export class NinjaActor implements EnemyActor {
         if (bodies(nb) || !ctx.physics.isFree(nb) || (block === 'body' && k > 0.5)) {
           this.actionT -= ctx.dt; // hold this pose
           this.climbBlockedT += ctx.dt;
-          if (this.climbBlockedT >= CLIMB.blockedHold) this.dropOff(ctx, false);
+          if (this.climbBlockedT >= CLIMB.blockedHold) this.knockOff(ctx, false);
           return;
         }
         this.climbBlockedT = 0;
@@ -1712,14 +2022,144 @@ export class NinjaActor implements EnemyActor {
         if (k >= 1) {
           this.endAction();
           this.grounded = true;
-          this.climb = null;
-          this.mantleFrom = null;
-          this.squad?.releaseClimb(this.id);
-          this.unreachable = false;
-          this.resetProgress();
+          this.vel = { x: 0, y: 0, z: 0 };
+          this.linkDone(ctx);
         }
         return;
       }
+      case 'hang': {
+        this.role = 'climb';
+        const plan = this.climb;
+        if (!plan) {
+          this.knockOff(ctx, false);
+          return;
+        }
+        this.yaw = this.wantYaw = plan.faceYaw;
+        const block = validateClimb(ctx.physics, plan, this.pos.y, this.bodyTest(ctx));
+        if (block === 'solid' || block === 'hazard') {
+          this.knockOff(ctx, false);
+          return;
+        }
+        if (block === 'body') {
+          this.actionT -= ctx.dt; // keep hanging while a body occupies the landing (bounded)
+          this.climbBlockedT += ctx.dt;
+          if (this.climbBlockedT >= CLIMB.blockedHold) this.knockOff(ctx, false);
+          return;
+        }
+        this.climbBlockedT = 0;
+        if (t >= PURSUIT.hangTime) {
+          this.action = 'mantle';
+          this.actionT = 0;
+          this.mantleFrom = { ...this.pos };
+        }
+        return;
+      }
+      case 'hop': {
+        this.role = 'climb';
+        const link = this.link;
+        if (!link) {
+          this.knockOff(ctx, false);
+          return;
+        }
+        const k = clamp(t / PURSUIT.hopTime, 0, 1);
+        const next = hopPose(this.linkFrom, link.end, k);
+        const nb = climbBody({ ...next, y: next.y + 0.02 });
+        if (!ctx.physics.isFree(nb) || this.bodyTest(ctx)(nb)) {
+          this.actionT -= ctx.dt;
+          this.holdT += ctx.dt;
+          if (this.holdT >= PURSUIT.holdMax) this.knockOff(ctx, false);
+          return;
+        }
+        this.holdT = 0;
+        this.pos.x = next.x;
+        this.pos.y = next.y;
+        this.pos.z = next.z;
+        if (k >= 1) {
+          this.endAction();
+          this.grounded = true;
+          this.linkDone(ctx);
+        }
+        return;
+      }
+      case 'kick': {
+        // KICK-UP: wall to wall in kickTime each (a rising arc), swept and checked against bodies every step; the last
+        // contact is the hang under the edge, then the ledge machinery (hang → mantle) takes over
+        this.role = 'climb';
+        const link = this.link;
+        const kicks = link?.kicks;
+        if (!link || !kicks || !this.climb) {
+          this.knockOff(ctx, false);
+          return;
+        }
+        const from = this.kickIdx === 0 ? this.linkFrom : kicks[this.kickIdx - 1].pos;
+        const to = kicks[this.kickIdx].pos;
+        const u = clamp(t / PURSUIT.kickTime, 0, 1);
+        const e = u * u * (3 - 2 * u);
+        const next = { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * Math.sin((Math.PI / 2) * u) + Math.sin(Math.PI * u) * 0.3, z: from.z + (to.z - from.z) * e };
+        const nb = climbBody({ ...next, y: next.y + 0.02 });
+        if (!ctx.physics.isFree(nb) || this.bodyTest(ctx)(nb)) {
+          this.actionT -= ctx.dt;
+          this.holdT += ctx.dt;
+          if (this.holdT >= PURSUIT.holdMax) this.knockOff(ctx, false);
+          return;
+        }
+        this.holdT = 0;
+        this.pos.x = next.x;
+        this.pos.y = next.y;
+        this.pos.z = next.z;
+        this.yaw = this.wantYaw = yawOf({ x: -kicks[this.kickIdx].normal.x, y: 0, z: -kicks[this.kickIdx].normal.z });
+        if (u >= 1) {
+          ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'wall' });
+          this.kickIdx++;
+          this.actionT = 0;
+          if (this.kickIdx >= kicks.length) {
+            this.yaw = this.wantYaw = this.climb.faceYaw;
+            this.action = 'hang';
+          }
+        }
+        return;
+      }
+      case 'dropOut': {
+        this.role = 'climb';
+        const link = this.link;
+        if (!link) {
+          this.knockOff(ctx, false);
+          return;
+        }
+        const k = clamp(t / PURSUIT.dropOutTime, 0, 1);
+        const next = { x: this.linkFrom.x + (link.end.x - this.linkFrom.x) * k, y: this.linkFrom.y, z: this.linkFrom.z + (link.end.z - this.linkFrom.z) * k };
+        const nb = climbBody({ ...next, y: next.y + 0.02 });
+        if (!ctx.physics.isFree(nb) || this.bodyTest(ctx)(nb)) {
+          this.actionT -= ctx.dt;
+          this.holdT += ctx.dt;
+          if (this.holdT >= PURSUIT.holdMax) {
+            this.endAction();
+            this.rejectLink(ctx, link);
+          }
+          return;
+        }
+        this.pos.x = next.x;
+        this.pos.z = next.z;
+        if (k >= 1) {
+          this.action = 'fall';
+          this.actionT = 0;
+          this.vel = { x: 0, y: 0, z: 0 };
+          this.grounded = false;
+        }
+        return;
+      }
+      case 'fall':
+        // a drop link or a knock-off: physics carries the body down; on landing a knocked-off ninja staggers
+        this.role = 'none';
+        if (this.grounded && t > 0.02) {
+          this.endAction();
+          if (this.landStagger) {
+            this.landStagger = false;
+            this.action = 'stagger';
+            this.actionT = 0;
+          } else if (this.link && this.link.kind === 'drop') this.linkDone(ctx);
+        }
+        return;
       case 'none':
         return;
     }
@@ -1818,7 +2258,7 @@ export class NinjaActor implements EnemyActor {
       this.grounded = false;
       return;
     }
-    const rooted = this.dead || this.seated || this.action === 'standUp' || this.flourish > 0 || this.action === 'climbJump' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
+    const rooted = this.dead || this.seated || this.action === 'standUp' || this.flourish > 0 || this.action === 'climbJump' || this.action === 'fall' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
     const reacting = this.action === 'hurt' || this.action === 'stagger';
     if (this.forceVel) {
       this.vel.x = this.forceVel.x;
@@ -1847,6 +2287,40 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead) {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      // a squad-mate in a kinematic manoeuvre (hop, face, hang, mantle, drop-out) cannot yield its half: the walker
+      // takes the whole correction, so nobody ends inside a pursuer's validated pose
+      const kin = manoeuvringIn(ctx);
+      if (kin.length && !this.manoeuvring()) {
+        const push = { x: 0, y: 0, z: 0 };
+        for (const o of kin) {
+          if (o === this || !o.alive() || !o.manoeuvring()) continue;
+          if (o.pos.y + H <= this.pos.y || o.pos.y >= this.pos.y + H) continue;
+          const dx = this.pos.x - o.pos.x;
+          const dz = this.pos.z - o.pos.z;
+          const d = Math.hypot(dx, dz);
+          const depth = 2 * R - d;
+          if (depth <= 0 || d < 1e-4) continue;
+          push.x += (dx / d) * depth / ctx.dt;
+          push.z += (dz / d) * depth / ctx.dt;
+        }
+        if (push.x !== 0 || push.z !== 0) ctx.physics.moveAndCollide({ pos: this.pos, vel: push, radius: R, height: H }, ctx.dt, { wasGrounded: this.grounded });
+        // …and never steps into one this tick: the inward part of its own velocity is removed
+        for (const o of kin) {
+          if (o === this || !o.alive() || !o.manoeuvring()) continue;
+          if (o.pos.y + H <= this.pos.y || o.pos.y >= this.pos.y + H) continue;
+          const nx = this.pos.x + this.vel.x * ctx.dt - o.pos.x;
+          const nz = this.pos.z + this.vel.z * ctx.dt - o.pos.z;
+          const d = Math.hypot(this.pos.x - o.pos.x, this.pos.z - o.pos.z);
+          if (Math.hypot(nx, nz) >= 2 * R || d < 1e-4) continue;
+          const ux = (this.pos.x - o.pos.x) / d;
+          const uz = (this.pos.z - o.pos.z) / d;
+          const into = -(this.vel.x * ux + this.vel.z * uz);
+          if (into > 0) {
+            this.vel.x += ux * into;
+            this.vel.z += uz * into;
+          }
+        }
+      }
       // …nor over the edge of the surface it stands on (a squad-mate pressing it toward a terrace edge)
       const pushedOff = this.grounded && this.pos.y - innerSupport(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.3) > TACTICS.defensiveMaxDrop && before.y - innerSupport(ctx.physics, before.x, before.z, before.y + 0.3) <= TACTICS.defensiveMaxDrop;
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && (pushedOff || (!safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)))) {
@@ -1933,7 +2407,16 @@ export class NinjaActor implements EnemyActor {
         return clamp(this.actionT / CLIMB.mantleTime, 0, 1);
       case 'climb':
       case 'climbJump':
+      case 'fall':
         return 0; // looping / airborne: animTime
+      case 'hop':
+        return clamp(this.actionT / PURSUIT.hopTime, 0, 1);
+      case 'hang':
+        return clamp(this.actionT / PURSUIT.hangTime, 0, 1);
+      case 'kick':
+        return clamp(this.actionT / PURSUIT.kickTime, 0, 1);
+      case 'dropOut':
+        return clamp(this.actionT / PURSUIT.dropOutTime, 0, 1);
       default:
         return this.flourish > 0 ? 1 - this.flourish / NINJA_AI.alertFlourish : 0;
     }
@@ -1958,7 +2441,15 @@ export class NinjaActor implements EnemyActor {
       case 'throwRelease':
         return 'throw';
       case 'climbJump':
+      case 'hop':
         return 'jump';
+      case 'hang':
+        return 'ledgeHang';
+      case 'kick':
+        return 'wallJump';
+      case 'dropOut':
+      case 'fall':
+        return 'fall';
       case 'climb':
         return 'climb';
       case 'mantle':
@@ -1999,7 +2490,7 @@ export class NinjaActor implements EnemyActor {
       comboIndex: 0,
       charge: 0,
       grounded: this.grounded,
-      wallNormal: this.climbing() && this.climb ? { ...this.climb.normal } : null,
+      wallNormal: this.action === 'kick' && this.link?.kicks ? { ...this.link.kicks[Math.min(this.kickIdx, this.link.kicks.length - 1)].normal } : this.climbing() && this.climb ? { ...this.climb.normal } : null,
       climbDir: this.action === 'climb' ? { x: 0, y: 1 } : null,
       height: H,
       hp: this.health.hp,

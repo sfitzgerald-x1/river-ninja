@@ -1,0 +1,482 @@
+// Pursuit through the parkour space (v3 stage A, plan §4): a navigation graph of standable SURFACES (the terrain and
+// every solid top a ninja can stand on) and LINKS between them, each a validated manoeuvre with a cost in seconds:
+//   walk  — an adjacent top within a step (≤ MOVE.stepHeight)
+//   hop   — jump onto a top ≤ the hop apex − 0.15 m (kinematic arc, swept)
+//   ledge — hop, hang from a top edge (≤ apex + body + MOVE.ledgeReachUp above the feet), mantle (house roofs, walls)
+//   climb — a `climbable` face of any height: hop onto it, climb, mantle (v2)
+//   drop  — step off an edge onto a surface ≤ PURSUIT.maxDrop below, never into a hazard or water
+// Built once per PhysicsWorld from its solids + terrain (no authored data), cached, deterministic. Trunks ('trunk')
+// are never surfaces. Every link's body volumes are validated at build time against solids and hazards; the ninja
+// re-validates them (and living bodies) before and during the manoeuvre. Routes: Dijkstra over link ends.
+import { BODY_SIZE } from '../../core/contract';
+import type { Solid } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { distXZ, yawOf } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
+import { MOVE, NINJA } from '../shared/tuning';
+import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
+import { hazardAt, JUMP_CLEARANCE, STEER } from './steer';
+
+const R = BODY_SIZE.ninja.radius;
+const H = BODY_SIZE.ninja.height;
+
+export const PURSUIT = {
+  /** Master switch (benchmarks compare with and without pursuit in one process). */
+  enabled: true,
+  maxInTransit: 2, // pursuers per squad on the way up at once (the climb tokens)
+  sampleStep: 0.75, // m between link samples along an edge
+  hopMax: JUMP_CLEARANCE, // a top this far above the feet is hopped onto (apex − 0.15 m)
+  /** a top edge up to this far above the feet is grabbed: hop apex + body + the player's ledge reach */
+  ledgeMax: JUMP_APEX + H + MOVE.ledgeReachUp,
+  hangReach: MOVE.ledgeReachUp, // hands reach this far above the body top when hanging
+  maxDrop: 10, // m: drops onto a surface at most this far below
+  hopTime: 0.45, // s for a hop arc
+  hopClear: 0.35, // m the hop arc clears the higher end by
+  hangTime: 0.2, // s hanging before the pull-up (the grab reads on screen)
+  dropOutTime: 0.15, // s to step out over an edge before falling
+  edgeInset: 0.3, // m past an edge that a link ends / starts on a top (plus the body radius)
+  planRadius: 45, // m: ground links farther than this from both the pursuer and the target are ignored
+  maxExpansions: 600, // A* budget per query (expanded links)…
+  routeWork: 4000, // …and relaxed links
+  queriesPerStep: 1, // route queries per Sim per step (the rest wait a step: no stacked spikes)
+  noRouteRetry: 2, // s: after a failed query for a target surface, no new query for it this long
+  walkDetour: 1.25, // walking distance factor on the ground (steering detours)
+  secondLinkPenalty: 3, // s added to a link starting within secondLinkRadius of a squad-mate's planned link
+  secondLinkRadius: 2.5,
+  occupiedRadius: 1.2, // m: an up link landing this close to a living body…
+  occupiedPenalty: 4, // …costs this many seconds more (another column is preferred)
+  linkMemory: 8, // s a squad-mate's up link stays "taken" for that penalty after it committed
+  footing: 0.6, // s a ninja that arrives on the player's surface needs before it may attack
+  surfaceDelay: 0.8, // s after the FIRST arrival on a surface before any slash may be telegraphed there
+  knockStagger: 0.6, // s stagger on landing after being knocked off a wall / hang / mantle / hop
+  holdMax: 1, // s a manoeuvre blocked by a living body is held before it is aborted
+  startClear: 0.05, // m: a manoeuvre starts only with no living body closer than 2R − this to the take-off pose
+  approachCap: 4, // s without progress toward a link start → the link is rejected
+  retryCooldown: 3, // s a rejected link (and pursuit by this ninja) waits
+  replanEvery: 0.5, // s between route refreshes while walking
+  // KICK-UP (wall kicks in an alley: two facing plain walls 2.5–4 m apart, zig-zag up, grab the top, mantle)
+  kickGapMin: 2.5,
+  kickGapMax: 4,
+  kickMax: 4, // kicks at most
+  kickTop: 6.5, // m: highest top edge above the alley floor
+  kickGain: 1.7, // m of height gained per kick (at most)
+  kickTime: 0.32, // s per kick (wall to wall)
+  shoutGap: 10, // s: the first pursuit commit after this long shouts (a chase's first commit)
+  kickMargin: 0.1, // m: a dodging player's body this close to a hanging / mantling ninja kicks it off
+  kickReachDown: 0.4, // m: …including a hanging ninja's dangling legs below its body box
+  kickReachUp: 0.2, // m: …and its hands on the edge above it (a roll along the roof edge kicks the hands)
+};
+
+export const GROUND = -1;
+export type LinkKind = 'walk' | 'hop' | 'ledge' | 'climb' | 'drop' | 'kickUp';
+
+export interface NavLink {
+  id: number;
+  kind: LinkKind;
+  /** Surface the manoeuvre starts on / ends on (GROUND or a solid id). */
+  from: number;
+  to: number;
+  /** Feet position where the manoeuvre starts (on `from`) and ends (on `to`). */
+  start: Vec3;
+  end: Vec3;
+  /** Manoeuvre time (s), excluding the walk to `start`. */
+  time: number;
+  /** Outward normal of the edge (horizontal unit) — facing direction is −normal for up links. */
+  normal: Vec3;
+  /** Ledge / climb / kickUp links: the plan the v2 climb machinery executes (kickUp: its final grab and mantle). */
+  plan?: ClimbPlan;
+  /** kickUp: the wall contacts in order (feet poses) and each contact's wall normal (into the alley). */
+  kicks?: { pos: Vec3; normal: Vec3 }[];
+}
+
+/** Highest support under a ninja footprint at x/z at or below fromY: height and the surface id (null: a trunk top). */
+export function supportAt(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; id: number | null } {
+  let y = -Infinity;
+  let solid: Solid | null = null;
+  for (const [sx, sz] of [
+    [0, 0],
+    [-R * 0.9, -R * 0.9],
+    [R * 0.9, -R * 0.9],
+    [-R * 0.9, R * 0.9],
+    [R * 0.9, R * 0.9],
+  ]) {
+    const g = phys.groundHeight(x + sx, z + sz, fromY);
+    if (g.y > y + 1e-6) {
+      y = g.y;
+      solid = g.solid;
+    }
+  }
+  if (solid && solid.tag === 'trunk') return { y, id: null };
+  return { y, id: solid ? solid.id : GROUND };
+}
+
+/** The surface a body with its feet at `pos` stands on (GROUND for terrain or anything unknown). */
+export function surfaceAt(phys: PhysicsWorld, pos: Vec3): number {
+  // fast path: feet on the terrain itself (one height sample instead of five footprint probes)
+  if (Math.abs(pos.y - phys.terrain.height(pos.x, pos.z)) < 0.05 && phys.groundHeight(pos.x, pos.z, pos.y + 0.15).solid === null) return GROUND;
+  const s = supportAt(phys, pos.x, pos.z, pos.y + 0.15);
+  if (s.id === null || pos.y - s.y > 0.6) return GROUND;
+  return s.id;
+}
+
+const HAZARDS = ['deepWater', 'killVolume'] as const;
+const unionBox = (a: Box3, b: Box3): Box3 => ({
+  min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+  max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
+});
+const hazardBox = (phys: PhysicsWorld, b: Box3): boolean => HAZARDS.some((k) => phys.inZone(b, k));
+
+/**
+ * Feet pose along a hop from `a` to `b` at progress k (0..1): the body rises first (to the higher end + hopClear at
+ * k = 0.55) and only then travels over — so it never cuts the edge it jumps onto — and settles onto `b`.
+ */
+export function hopPose(a: Vec3, b: Vec3, k: number): Vec3 {
+  const peak = Math.max(a.y, b.y) + PURSUIT.hopClear;
+  const up = 0.55;
+  const y = k <= up ? a.y + (peak - a.y) * Math.sin((Math.PI / 2) * (k / up)) : peak + (b.y - peak) * ((k - up) / (1 - up)) ** 2;
+  const u = Math.min(1, Math.max(0, (k - 0.35) / 0.6));
+  const kx = u * u * (3 - 2 * u);
+  return { x: a.x + (b.x - a.x) * kx, y, z: a.z + (b.z - a.z) * kx };
+}
+
+/** Is the whole hop arc free of solids and hazards (sampled every ≈ 0.1 m of travel)? */
+function hopClear(phys: PhysicsWorld, a: Vec3, b: Vec3): boolean {
+  const n = Math.max(6, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.1));
+  for (let i = 1; i <= n; i++) {
+    const p = hopPose(a, b, i / n);
+    const box = climbBody({ ...p, y: p.y + 0.02 });
+    if (!phys.isFree(box) || hazardBox(phys, box)) return false;
+  }
+  return true;
+}
+
+/** Can a ninja stand with its feet at p (body free, supported within 0.05 m, no hazard / water)? */
+function standable(phys: PhysicsWorld, p: Vec3): boolean {
+  if (!phys.isFree(climbBody({ ...p, y: p.y + 0.02 }))) return false;
+  if (hazardAt(phys, p, STEER.hazardMargin)) return false;
+  return true;
+}
+
+/** The ledge plan for an edge sample (shared by ledge / climb / kickUp). */
+function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, over: Vec3, top: number): ClimbPlan {
+  return {
+    solidId: s.id,
+    kind: 'ledge',
+    stand: out,
+    faceYaw: yawOf({ x: -f.n.x, y: 0, z: -f.n.z }),
+    normal: { ...f.n },
+    top,
+    over,
+    key: `${s.id}:${f.axis}${f.n.x + f.n.z}:${a.toFixed(2)}`,
+  };
+}
+
+/** Feet height at which a body hangs from an edge at `top` (hands just over it). */
+export const hangFeetY = (top: number): number => top - H - PURSUIT.hangReach + 0.1;
+
+export class NavGraph {
+  readonly links: NavLink[] = [];
+  readonly out = new Map<number, NavLink[]>();
+  /** Surfaces (solid ids) that have at least one standable spot. */
+  readonly surfaces = new Set<number>();
+  buildMs = 0;
+
+  constructor(private readonly phys: PhysicsWorld) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    for (const s of phys.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
+    for (const l of this.links) {
+      let arr = this.out.get(l.from);
+      if (!arr) this.out.set(l.from, (arr = []));
+      arr.push(l);
+    }
+    this.buildMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+  }
+
+  /**
+   * KICK-UP from the alley floor in front of wall `s` (outward normal f.n): a facing wall 2.5–4 m across, ≤ kickMax
+   * kicks of ≤ kickGain each, alternating walls and ending against `s` at the hang height; then the ledge grab + mantle
+   * (validated like a ledge: the column from the floor, the mantle sweep, the landing). Every kick segment is swept.
+   */
+  private kickUp(s: Solid, f: { n: Vec3 }, ex: number, ez: number, out: Vec3, overFeet: Vec3, over: Vec3, top: number, plan: ClimbPlan): void {
+    const phys = this.phys;
+    // the facing wall: the first solid across the alley at chest height, with the alley clear up to it
+    let gap = -1;
+    for (let d = 2 * R + 0.1; d <= PURSUIT.kickGapMax + 0.05; d += 0.1) {
+      const p = { x: ex + f.n.x * d, z: ez + f.n.z * d };
+      const probe = { min: { x: p.x - 0.02, y: out.y + 1.2, z: p.z - 0.02 }, max: { x: p.x + 0.02, y: out.y + 1.6, z: p.z + 0.02 } };
+      if (!phys.isFree(probe)) {
+        gap = d;
+        break;
+      }
+    }
+    if (gap < PURSUIT.kickGapMin || gap > PURSUIT.kickGapMax) return;
+    const hy = hangFeetY(top);
+    const kicks = Math.ceil((hy - out.y) / PURSUIT.kickGain);
+    if (kicks < 1 || kicks > PURSUIT.kickMax) return;
+    const nearA = { x: ex + f.n.x * (R + 0.05), z: ez + f.n.z * (R + 0.05) };
+    const nearB = { x: ex + f.n.x * (gap - R - 0.05), z: ez + f.n.z * (gap - R - 0.05) };
+    // contacts from the last (against s, at the hang height) backwards, alternating walls
+    const seq: { pos: Vec3; normal: Vec3 }[] = [];
+    for (let i = kicks; i >= 1; i--) {
+      const onA = (kicks - i) % 2 === 0;
+      const xz = onA ? nearA : nearB;
+      seq.unshift({ pos: { x: xz.x, y: out.y + ((hy - out.y) * i) / kicks, z: xz.z }, normal: onA ? { ...f.n } : { x: -f.n.x, y: 0, z: -f.n.z } });
+    }
+    // the far wall must stand where it is kicked
+    for (const k of seq) {
+      if (k.normal.x === f.n.x && k.normal.z === f.n.z) continue;
+      const w = { x: k.pos.x - k.normal.x * (R + 0.15), z: k.pos.z - k.normal.z * (R + 0.15) };
+      if (phys.isFree({ min: { x: w.x - 0.05, y: k.pos.y + 0.6, z: w.z - 0.05 }, max: { x: w.x + 0.05, y: k.pos.y + 1.2, z: w.z + 0.05 } })) return;
+    }
+    // every segment swept (body boxes at both ends and the midpoint, a little higher: the arc)
+    let prev = { ...out };
+    for (const k of seq) {
+      const mid = { x: (prev.x + k.pos.x) / 2, y: Math.max(prev.y, k.pos.y) + 0.3, z: (prev.z + k.pos.z) / 2 };
+      for (const q of [mid, k.pos]) {
+        const b = climbBody({ ...q, y: q.y + 0.02 });
+        if (!phys.isFree(b) || hazardBox(phys, b)) return;
+      }
+      if (!phys.isFree(unionBox(climbBody({ ...prev, y: prev.y + 0.02 }), climbBody({ ...k.pos, y: k.pos.y + 0.02 })))) {
+        // the straight hull may graze a wall at the contacts; the three samples above decide
+      }
+      prev = k.pos;
+    }
+    const p: ClimbPlan = { ...plan, kind: 'ledge', stand: { ...nearA, y: out.y } as Vec3 };
+    if (validateClimb(phys, p, out.y, null) !== null) return;
+    void over;
+    this.add({ kind: 'kickUp', from: supportAt(phys, out.x, out.z, out.y + 0.3).id ?? GROUND, to: s.id, start: out, end: overFeet, time: kicks * PURSUIT.kickTime + PURSUIT.hangTime + CLIMB.mantleTime, normal: f.n, plan: p, kicks: seq });
+  }
+
+  private add(l: Omit<NavLink, 'id'>): void {
+    this.links.push({ ...l, id: this.links.length });
+  }
+
+  /** Sample the four top edges of a solid and add the up / down / walk links through each sample. */
+  private edgesOf(s: Solid): void {
+    const phys = this.phys;
+    const b = s.box;
+    const top = b.max.y;
+    const faces = [
+      { axis: 'x' as const, at: b.min.x, n: { x: -1, y: 0, z: 0 }, lo: b.min.z, hi: b.max.z },
+      { axis: 'x' as const, at: b.max.x, n: { x: 1, y: 0, z: 0 }, lo: b.min.z, hi: b.max.z },
+      { axis: 'z' as const, at: b.min.z, n: { x: 0, y: 0, z: -1 }, lo: b.min.x, hi: b.max.x },
+      { axis: 'z' as const, at: b.max.z, n: { x: 0, y: 0, z: 1 }, lo: b.min.x, hi: b.max.x },
+    ];
+    for (const f of faces) {
+      if (f.hi - f.lo < 2 * R + 0.02) continue;
+      const count = Math.max(1, Math.floor((f.hi - f.lo - 2 * R) / PURSUIT.sampleStep) + 1);
+      const span = f.hi - f.lo - 2 * R;
+      for (let k = 0; k < count; k++) {
+        const a = count === 1 ? (f.lo + f.hi) / 2 : f.lo + R + (span * k) / (count - 1);
+        const ex = f.axis === 'x' ? f.at : a;
+        const ez = f.axis === 'x' ? a : f.at;
+        // on top, just inside the edge (narrow ledges: the body may overhang the edge a little, as the player's does)
+        let over: Vec3 | null = null;
+        for (const inset of [PURSUIT.edgeInset, 0, -0.2]) {
+          const o = { x: ex - f.n.x * (R + inset), y: top + CLIMB.lift, z: ez - f.n.z * (R + inset) };
+          const sup = supportAt(phys, o.x, o.z, top + 0.05);
+          if (sup.id === s.id && Math.abs(sup.y - top) < 0.05 && standable(phys, { ...o, y: top })) {
+            over = o;
+            break;
+          }
+        }
+        if (!over) continue;
+        this.surfaces.add(s.id);
+        // outside the edge: the spot below (ground or another top)
+        const out = { x: ex + f.n.x * (R + 0.03), y: 0, z: ez + f.n.z * (R + 0.03) };
+        // an adjacent top within a step (walk), else the surface below the edge
+        const level = supportAt(phys, out.x, out.z, top + MOVE.stepHeight + 0.05);
+        const below = level.id !== null && Math.abs(level.y - top) <= MOVE.stepHeight ? level : supportAt(phys, out.x, out.z, top - 0.05);
+        if (below.id === null || !Number.isFinite(below.y)) continue;
+        out.y = below.y;
+        const rise = top - below.y;
+        const overFeet = { ...over, y: top };
+        if (rise <= MOVE.stepHeight) {
+          // an adjacent surface at (nearly) the same height: walk both ways (dedupe: only from the lower id side)
+          if (below.id !== s.id && below.id !== GROUND && standable(phys, out)) {
+            this.add({ kind: 'walk', from: below.id, to: s.id, start: out, end: overFeet, time: 0.2, normal: f.n });
+            this.add({ kind: 'walk', from: s.id, to: below.id, start: overFeet, end: out, time: 0.2, normal: { x: -f.n.x, y: 0, z: -f.n.z } });
+          }
+          continue;
+        }
+        const outStandable = standable(phys, out);
+        // DROP: from just inside the edge, step out and fall onto the surface below
+        if (outStandable && rise <= PURSUIT.maxDrop && phys.waterAt(out.x, out.z) === null) {
+          const fall = unionBox(climbBody({ ...out, y: out.y + 0.02 }), climbBody({ ...out, y: top + 0.02 }));
+          const step = unionBox(climbBody({ ...overFeet, y: top + 0.02 }), climbBody({ ...out, y: top + 0.02 }));
+          if (phys.isFree(fall) && phys.isFree(step) && !hazardBox(phys, fall)) {
+            const fallT = Math.sqrt((2 * rise) / Math.abs(MOVE.gravity));
+            this.add({ kind: 'drop', from: s.id, to: below.id, start: overFeet, end: out, time: PURSUIT.dropOutTime + fallT, normal: f.n });
+          }
+        }
+        if (!outStandable) continue;
+        // UP: hop / ledge / climb from the outside spot onto this top
+        if (rise <= PURSUIT.hopMax) {
+          if (hopClear(phys, out, overFeet)) this.add({ kind: 'hop', from: below.id, to: s.id, start: out, end: overFeet, time: PURSUIT.hopTime, normal: f.n });
+          continue;
+        }
+        const plan: ClimbPlan = {
+          solidId: s.id,
+          kind: s.climbable ? 'climb' : 'ledge',
+          stand: out,
+          faceYaw: yawOf({ x: -f.n.x, y: 0, z: -f.n.z }),
+          normal: { ...f.n },
+          top,
+          over,
+          key: `${s.id}:${f.axis}${f.n.x + f.n.z}:${a.toFixed(2)}`,
+        };
+        // a top edge within reach is grabbed (hop, hang, mantle) — climbable or not; taller climbable faces are climbed;
+        // taller plain walls with a facing wall across an alley are KICKED up (zig-zag); others wait for stage B
+        const ledge = rise <= PURSUIT.ledgeMax;
+        if (!ledge && !s.climbable) {
+          if (rise <= PURSUIT.kickTop) this.kickUp(s, f, ex, ez, out, overFeet, over, top, plan_(s, f, a, out, over, top));
+          continue;
+        }
+        plan.kind = ledge ? 'ledge' : 'climb';
+        if (ledge) {
+          if (validateClimb(phys, plan, out.y, null) !== null) continue;
+          this.add({ kind: 'ledge', from: below.id, to: s.id, start: out, end: overFeet, time: PURSUIT.hopTime + PURSUIT.hangTime + CLIMB.mantleTime, normal: f.n, plan });
+          continue;
+        }
+        // a climb starts with a hop from standing room in front of the face (as v2)
+        const roomOut = { x: ex + f.n.x * (CLIMB.standRoom + R), y: out.y, z: ez + f.n.z * (CLIMB.standRoom + R) };
+        const room = unionBox(climbBody({ ...out, y: out.y + 0.02 }), climbBody({ ...roomOut, y: out.y + 0.02 }));
+        if (!phys.isFree(room) || Math.abs(phys.groundHeight(roomOut.x, roomOut.z, out.y + 0.5).y - out.y) > 0.3) continue;
+        if (validateClimb(phys, plan, out.y, null) !== null) continue;
+        const time = PURSUIT.hopTime + Math.max(0, rise - JUMP_APEX - CLIMB.mantleStart) / CLIMB.speed + CLIMB.mantleTime;
+        this.add({ kind: 'climb', from: below.id, to: s.id, start: out, end: overFeet, time, normal: f.n, plan });
+      }
+    }
+  }
+
+  /**
+   * Cheapest route (links in order) from `start` (feet, on surface `from`) to the surface `to` (the target's), or null.
+   * Walking on a surface costs distance / NINJA.chaseSpeed (× walkDetour on the ground); `avoid` = squad-mates'
+   * planned links (a link starting near one costs PURSUIT.secondLinkPenalty more, so a second pursuer flanks);
+   * `rejected` link ids are skipped.
+   */
+  route(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[] = [], rejected: ReadonlySet<number> = new Set(), occupied: readonly Vec3[] = []): NavLink[] | null {
+    if (from === to) return [];
+    const speed = NINJA.chaseSpeed;
+    const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
+    const near = (l: NavLink) => l.from !== GROUND || distXZ(l.start, start) <= PURSUIT.planRadius || distXZ(l.start, target) <= PURSUIT.planRadius;
+    // a landing a living body stands on right now (a squad-mate already up there, the player) costs extra: pick
+    // another column rather than wait under it
+    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < PURSUIT.occupiedRadius && Math.abs(o.y - l.end.y) < 1);
+    const penalty = (l: NavLink) =>
+      (avoid.some((o) => o.id !== l.id && o.kind !== 'walk' && distXZ(o.start, l.start) < PURSUIT.secondLinkRadius) || avoid.some((o) => o.id === l.id) ? PURSUIT.secondLinkPenalty : 0) +
+      (landed(l) ? PURSUIT.occupiedPenalty : 0);
+    // A* over link arrivals: best[link id] = cost to reach link.end; heuristic = the straight walk from link.end to the
+    // target as the final leg is costed (× walkDetour on the ground). It may over-estimate a route that crosses a long
+    // raised walkway toward a ground target (bounded: ≤ walkDetour × optimal) — in exchange a far target no longer
+    // expands the whole graph (measured 7–14 ms → see the report)
+    const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / speed;
+    const h = (p: Vec3) => distXZ(p, target) * hk;
+    const best = new Map<number, number>();
+    const prev = new Map<number, number>();
+    const heap = new MinHeap();
+    // ground links near the pursuer or the target, filtered ONCE per query (the ground has most of the links)
+    const groundNear = (this.out.get(GROUND) ?? []).filter((l) => !rejected.has(l.id) && near(l));
+    let work = 0;
+    const relax = (fromPos: Vec3, surf: number, base: number, parent: number) => {
+      for (const l of surf === GROUND ? groundNear : (this.out.get(surf) ?? [])) {
+        work++;
+        if (rejected.has(l.id)) continue;
+        const c = base + walk(fromPos, l.start, surf) + l.time + penalty(l);
+        if (c < (best.get(l.id) ?? Infinity)) {
+          best.set(l.id, c);
+          prev.set(l.id, parent);
+          heap.push(l.id, c + h(l.end));
+        }
+      }
+    };
+    relax(start, from, 0, -1);
+    let goal = -1;
+    let goalCost = Infinity;
+    let expansions = 0;
+    // bounded work per query (an unreachable target would otherwise relax every link in range)
+    while (heap.size && expansions < PURSUIT.maxExpansions && work < PURSUIT.routeWork) {
+      const [id, f] = heap.pop();
+      if (f >= goalCost) break;
+      const l0 = this.links[id];
+      const cost = best.get(id) ?? Infinity;
+      if (f > cost + h(l0.end) + 1e-9) continue; // stale entry
+      expansions++;
+      const l = this.links[id];
+      if (l.to === to) {
+        const c = cost + walk(l.end, target, to);
+        if (c < goalCost) {
+          goalCost = c;
+          goal = l.id;
+        }
+        continue;
+      }
+      relax(l.end, l.to, cost, l.id);
+    }
+    if (goal < 0) return null;
+    const out: NavLink[] = [];
+    for (let id = goal; id >= 0; id = prev.get(id) ?? -1) out.unshift(this.links[id]);
+    return out;
+  }
+}
+
+/** A small binary min-heap of (id, cost). */
+class MinHeap {
+  private ids: number[] = [];
+  private cs: number[] = [];
+  get size(): number {
+    return this.ids.length;
+  }
+  push(id: number, c: number): void {
+    let i = this.ids.length;
+    this.ids.push(id);
+    this.cs.push(c);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.cs[p] <= this.cs[i]) break;
+      this.swap(i, p);
+      i = p;
+    }
+  }
+  pop(): [number, number] {
+    const top: [number, number] = [this.ids[0], this.cs[0]];
+    const last = this.ids.length - 1;
+    this.swap(0, last);
+    this.ids.pop();
+    this.cs.pop();
+    let i = 0;
+    for (;;) {
+      const l = 2 * i + 1;
+      const r = l + 1;
+      let m = i;
+      if (l < this.ids.length && this.cs[l] < this.cs[m]) m = l;
+      if (r < this.ids.length && this.cs[r] < this.cs[m]) m = r;
+      if (m === i) break;
+      this.swap(i, m);
+      i = m;
+    }
+    return top;
+  }
+  private swap(a: number, b: number): void {
+    [this.ids[a], this.ids[b]] = [this.ids[b], this.ids[a]];
+    [this.cs[a], this.cs[b]] = [this.cs[b], this.cs[a]];
+  }
+}
+
+const cache = new WeakMap<PhysicsWorld, NavGraph>();
+/** The nav graph of a simulation's world (built on first use, cached per PhysicsWorld). */
+const stepQueries = new WeakMap<PhysicsWorld, { t: number; n: number }>();
+/** May a route query run this step (PURSUIT.queriesPerStep per Sim)? Counts it when it may. */
+export function routeTicket(phys: PhysicsWorld, time: number): boolean {
+  let q = stepQueries.get(phys);
+  if (!q || q.t !== time) stepQueries.set(phys, (q = { t: time, n: 0 }));
+  if (q.n >= PURSUIT.queriesPerStep) return false;
+  q.n++;
+  return true;
+}
+
+export function navFor(phys: PhysicsWorld): NavGraph {
+  let g = cache.get(phys);
+  if (!g) cache.set(phys, (g = new NavGraph(phys)));
+  return g;
+}
