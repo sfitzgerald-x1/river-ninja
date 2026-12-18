@@ -18,6 +18,7 @@ import { createStage } from '../../core/three';
 import { createShogun } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja, squadsOf } from '../../mechanics/enemies';
+import { ascentCampLevel } from '../../mechanics/bandit/ascent';
 import { CAMP, campfireBandits, campLevel, createBandit, isBandit, kingSpawn, type BanditActor } from '../../mechanics/bandit';
 import { isKing, makeBanditKing, withBanditKing, type BanditKing } from '../../mechanics/bandit/king';
 import { createPlayer, type Player } from '../../mechanics/player';
@@ -51,6 +52,11 @@ const START_SCENE = Math.max(0, Math.min(2, Number(params.get('scene') ?? '1') -
 const AT = params.get('at')?.split(',').map(Number) ?? null;
 const FORCE = params.get('force') as 'charge' | 'flurry' | 'chop' | 'throw' | null;
 const FREEZE_AFTER = params.has('freeze') ? Number(params.get('freeze')) : null;
+/** ?camp=ascent: the ascent's camp (the river bank east, open north, the 3.5 m deck); ?king=x,z,yawDeg places the King. */
+const ASCENT_CAMP = params.get('camp') === 'ascent';
+const KING_AT = params.get('king')?.split(',').map(Number) ?? null;
+/** ?yaw=deg: the player's starting facing (screenshots). */
+const PLAYER_YAW = params.has('yaw') ? (Number(params.get('yaw')) * Math.PI) / 180 : null;
 
 interface Scene {
   name: string;
@@ -88,12 +94,13 @@ function say(text: string): void {
 
 function reset(): void {
   const sc = SCENES[scene];
-  level = campLevel({ enemies: sc.spawns() });
+  const spawns = sc.spawns().map((s) => (KING_AT && s.kind === 'shogun' ? { ...s, pos: { x: KING_AT[0], y: 0, z: KING_AT[1] }, yaw: ((KING_AT[2] ?? 0) * Math.PI) / 180 } : s));
+  level = ASCENT_CAMP ? ascentCampLevel({ enemies: spawns }) : campLevel({ enemies: spawns });
   sim = new Sim(level);
   gates = new GateController(sim);
   const kit = createCombatKit();
   const start = AT ? { x: AT[0], y: 0, z: AT[1] } : sc.player;
-  player = createPlayer({ spawn: start, yaw: sc.yaw, combat: kit.combat });
+  player = createPlayer({ spawn: start, yaw: PLAYER_YAW ?? sc.yaw, combat: kit.combat });
   sim.add(player);
   const shogun = withBanditKing(createShogun, { henchmen: sc.henchmen });
   spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
@@ -188,7 +195,7 @@ window.addEventListener('keydown', (e) => {
 pocOverlay(`${BOSS_NAMES.banditKing} & bandits`, [
   'Real player + combat kit, ink characters / VFX / HUD in the toll camp (greybox world). Click the view to capture the mouse; Esc releases it.',
   `BANDITS: ${BANDIT.hp} HP cleaver brawlers — a wide swing (${BANDIT.swing.telegraph} s tell, ${BANDIT.swing.arcDeg}°, 1 heart); a hit makes them flinch (then they shrug off light hits for ${BANDIT.flinchImmunity} s), a swing past ${BANDIT.commitFrac * 100} % of its tell trades; they sit at camp fires (dull senses, slow to stand) and fall over to a slide attack.`,
-  `THE BANDIT KING: ${BANDIT_KING.hp} HP, poise ${BANDIT_KING.poise}, never assassinated. CHARGE (${BANDIT_KING.charge.telegraph} s snort): sidestep or roll through — bait him into a wall or crate stack and he is STUNNED ${BANDIT_KING.charge.wallStun} s. FLURRY: three swings, roll out after the first. LEAP: leave the landing ring. CLEAVER THROW: dodge or cut it. Henchmen join at 66 % and 33 %; below 33 % he charges twice.`,
+  `THE BANDIT KING: ${BANDIT_KING.hp} HP, poise ${BANDIT_KING.poise}, never assassinated. CHARGE (${BANDIT_KING.charge.telegraph} s snort): sidestep or roll through — bait him into a wall or crate stack and he is STUNNED ${BANDIT_KING.charge.wallStun} s; at the river bank he TEETERS (a shorter opening). FLURRY: three swings at blade reach, stepping in between them — BACK OFF or roll back as it starts (rolling THROUGH him only works from farther out), then punish his recovery. LEAP: leave the landing ring. CLEAVER THROW: dodge or cut it. Henchmen join at 66 % and 33 %; below 33 % he charges twice.`,
   'W A S D move · Space jump · Shift: tap = dodge roll, hold = sprint · C / Ctrl: sneak · Left click: attack (hold, release = charge spin; assassinate when prompted) · E: shuriken · Q: lock-on',
   'POC keys: T next scene · 1 / 2 / 3 pick a scene · Z reset · V (debug) King attacks now · B greybox ⇄ ink characters · G slow motion · Tab pause · F1 debug overlay',
 ]);
