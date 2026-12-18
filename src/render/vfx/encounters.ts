@@ -190,7 +190,7 @@ export class Encounters {
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
     const palm = this.center.copy(pos);
     palm.x += -0.407 * c + 0.368 * s; palm.z += 0.407 * s + 0.368 * c;
-    palm.y += Math.min(1.549, height * 0.84);
+    palm.y += 1.549; // the measured palm, whatever her collision height
     const grow = 0.25 + 0.75 * unit(power * 1.4), n = 16;
     // An S rising from the palm and arching over, as in the reference: the body
     // climbs, then levels out so the head turns side-on and its open jaw reads in

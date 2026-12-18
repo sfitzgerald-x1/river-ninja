@@ -100,6 +100,9 @@ it('coils the casting dragon up from the right palm and grows it with the windup
   expect(dx * -Math.cos(yaw) + dz * Math.sin(yaw)).toBeCloseTo(0.407, 2);
   expect(dx * Math.sin(yaw) + dz * Math.cos(yaw)).toBeCloseTo(0.368, 2);
   expect(palm[13] - center.y).toBeCloseTo(1.549, 3);
+  // The 1.8 m Empress: no clamp by height, the measured held palm exactly.
+  stamps.list.length = 0; fx.dragonCast(center, yaw, 1.8, 0.5);
+  expect(stamps.list.find(s => s.kind === Stamp.Mist)!.transform.elements[13] - center.y).toBeCloseTo(1.549, 4);
 });
 
 it('streams the dragon bolt behind its head, with the head leading the flight', () => {

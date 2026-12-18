@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
+import { emptyInput } from '../../core/input';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import { KNOCKDOWN, LAUNCH } from '../shared/tuning';
 import { alertOn, at, flatLevel, setup, spawn } from './testkit';
@@ -159,6 +160,27 @@ describe('job 3.3: no teleport of any kind', () => {
       expect(crossed).toBe(false);
       // released: from 2.4 m it falls in ≈ 0.4 s — never held 'launched' beyond 0.3 s + that
       expect(launchedFrames * FIXED_DT).toBeLessThan(0.3 + 0.6);
+    });
+  }
+});
+
+describe('job 3.4: the separation push of an airborne body', () => {
+  for (const kind of ['killVolume', 'deepWater'] as const) {
+    it(`the real player walks into a launched phantom beside a ${kind} slab (x ≥ 0.40, y 2.19–2.35): 0 overlap frames, alive`, async () => {
+      const { setupReal } = await import('./testkit');
+      const w = setupReal([spawn(601, at(0, 0, 4), Math.PI)], at(-0.95, 0, 4), flatLevel([], [{ id: 7400, kind, box: box3(0.4, 2.19, 2, 4, 2.35, 6) }]), Math.PI / 2);
+      w.run(0.05);
+      const ph = w.enemies[0] as unknown as Ph;
+      // the production launcher: 8 damage, a 1.5 m/s carry away from the player, 11.5 m/s lift
+      deliverHit(w.ctx(), ph as never, { ...makeHit(w.player as never, ph as never, { kind: 'swipe', damage: 8, poiseDamage: 16, heavy: true, knockback: 0 }), knockback: { x: 1.5, y: 0, z: 0 }, launch: 11.5 } as HitInfo);
+      let overlap = 0;
+      for (let i = 0; i < steps(2.5); i++) {
+        const p = w.player.pos;
+        w.step({ ...emptyInput(), move: { x: 0, y: 1 }, cameraYaw: Math.atan2(ph.pos.x - p.x, ph.pos.z - p.z) });
+        if (w.sim.physics.inZone(ph.bounds(), kind)) overlap++;
+      }
+      expect(overlap).toBe(0);
+      expect(ph.alive()).toBe(true);
     });
   }
 });
