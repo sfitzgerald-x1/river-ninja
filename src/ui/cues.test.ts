@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CharacterView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
-import { CueQueue } from './cues';
+import { CueQueue, type ControlCue } from './cues';
 import { Danger } from './danger';
 import { drawCues, pauseSheet } from './controls';
 
@@ -17,6 +17,33 @@ function setup() {
   return { q, bus, player, view, tick };
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it('prioritises an armoured encounter and unlocks the launcher lesson after three player heavies', () => {
+  const { tick, view, bus } = setup();
+  const offer = (...ids: ControlCue[]) => { view.affordances = ids as HudView['affordances']; };
+  offer('attack', 'dodge', 'heavy');
+  expect(tick(15)).toBe('heavy');
+  const heavy = { ownerId: id, dir: pos, pos, planeNormal: pos, radius: 2, arc: 1, air: false, comboIndex: 0, style: 'heavy' } as const;
+  bus.emit('swipe', { ...heavy, ownerId: 19 });
+  bus.emit('swipe', heavy); bus.emit('swipe', heavy);
+  offer('attack', 'launcher');
+  expect(tick(60)).toBe('attack');
+  bus.emit('swipe', heavy);
+  offer('attack'); expect(tick(55)).not.toBe('launcher');
+  offer('attack', 'launcher'); expect(tick(55)).toBe('launcher');
+  for (let i = 0; i < 3; i++) bus.emit('swipe', { ...heavy, style: 'launcher' });
+  offer('heavy', 'launcher'); expect(tick(60)).toBeUndefined();
+});
+
+it.each(['heavy', 'launcher'] as const)('does not replay %s when an opportunity briefly drops out', cue => {
+  vi.stubGlobal('localStorage', { getItem: () => cue === 'launcher' ? '{"heavy":3}' : '{}' });
+  const { view, tick } = setup();
+  const offer = () => { view.affordances = ['attack', cue] as HudView['affordances']; };
+  offer(); expect(tick(20)).toBe(cue);
+  view.affordances = []; tick(16); offer(); expect(tick(30)).not.toBe(cue);
+  view.affordances = []; tick(140); offer(); expect(tick(30)).toBe(cue);
+  tick(270); view.affordances = []; tick(1); offer(); expect(tick(35)).not.toBe(cue);
+});
 
 it('invites a click first, then moves from walk to jump, sprint, dodge and sneak without looping', () => {
   const { q, player, view, bus, tick } = setup();
@@ -81,6 +108,8 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
   text.length = 0; pauseSheet(c, 1280, 720, false);
   expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
+  expect(text[text.indexOf('Right click') + 1]).toContain('Heavy');
+  expect(text[text.indexOf('Left, Left, Right') + 1]).toContain('Launcher');
   expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
   expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
   expect(text.filter(s => s === 'E')).toHaveLength(1);
