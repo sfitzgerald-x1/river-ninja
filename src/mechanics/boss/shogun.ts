@@ -149,6 +149,10 @@ export class Shogun implements BossActor {
   private phase: 1 | 2 | 3 = 1;
   private pendingRoars = 0;
   private defeatedEmitted = false;
+  /** (B-RESUME.2) the player's alive → dead transition, seen on his own update (the death reset, engaged or not) */
+  private playerWasAlive = true;
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
   private aware: Awareness = 'unaware';
   private ambushUsed = false;
   private staggerFor = 0;
@@ -282,8 +286,22 @@ export class Shogun implements BossActor {
     return { applied: true, damage: r.damage, killed: false, staggered };
   }
 
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living Shogun (his unbeaten group re-spawned on a resume): an engaged
+   * fight is cancelled (attack aborted, shockwaves cleared, `bossDisengaged` so the gate controller OPENS); an idle one
+   * only drops its shockwaves. After this nothing of the instance affects the sim. On a beaten Shogun: a no-op.
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    if (this.state === 'dead') return;
+    if (this.engaged) this.cancelFight(ctx);
+    else this.rings = [];
+  }
+
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
     this.physics = ctx.physics;
     if (!this.placed) {
@@ -296,6 +314,17 @@ export class Shogun implements BossActor {
       this.deadTime += dt;
       this.move(ctx, 0);
       return;
+    }
+    // (B-RESUME.2) the player's DEATH resets the encounter in full even when he had ALREADY leashed out (not engaged at
+    // the moment of death): FULL health, phase 1, no roar owed. An engaged Shogun resets through cancelFight below.
+    {
+      const pAlive = !!ctx.player && ctx.player.alive();
+      if (this.playerWasAlive && !pAlive && ctx.player && !this.engaged) {
+        this.health.hp = this.health.max;
+        this.phase = 1;
+        this.pendingRoars = 0;
+      }
+      this.playerWasAlive = pAlive;
     }
     // 1. Target validity and leash FIRST: nothing of an abandoned fight (attack, shockwave) may act this step.
     const target = this.target(ctx);
