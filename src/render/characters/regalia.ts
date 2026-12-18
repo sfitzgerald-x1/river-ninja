@@ -14,9 +14,9 @@ const bronze = 11,
   ash = 12,
   flame = 15,
   garnet = 16,
-  mist = 17,
-  ice = 18,
-  slate = 19;
+  bone = 25,
+  spectre = 26,
+  spirit = 27;
 const { sin, cos, PI } = Math;
 const sides = [-1, 1];
 
@@ -183,9 +183,9 @@ export function bandit(b: Brush) {
 // The two robes share the same construction, but a different cut: long,
 // divided and flame-shaped for the Empress; short and frayed for the Ronin.
 function robe(b: Brush, fire: boolean) {
-  const silk = fire ? garnet : slate,
-    outer = fire ? red : mist,
-    edge = fire ? flame : ice;
+  const silk = fire ? garnet : ink,
+    outer = fire ? red : black,
+    edge = fire ? flame : ash;
   b.joint = 'chest';
   b.loft(
     silk,
@@ -254,8 +254,27 @@ function robe(b: Brush, fire: boolean) {
       x = cos(a),
       z = sin(a),
       torn = 0.5 + 0.5 * sin(7.31 * i);
-    const l = (fire ? 0.622 : 0.374) + 0.104 * torn - 0.133 * z;
-    const r = fire ? 0.447 : 0.339;
+    if (!fire) {
+      // Short box pleats, torn across the grain rather than pointed tails.
+      const length = 0.23 + 0.176 * torn - 0.032 * z;
+      b.loft(
+        i % 3 === 0 ? 37 : 38,
+        [
+          [0.142 * x, 0.075, 0.1 * z, 0.047, 0.061],
+          [0.211 * x, -0.069, 0.162 * z, 0.079, 0.064],
+          [0.298 * x, -0.49 * length, 0.219 * z - 0.07, 0.099, 0.04],
+          [0.348 * x, -0.79 * length, 0.281 * z - 0.151, 0.098, 0.031],
+          [0.36 * x, -length, 0.294 * z - 0.158, 0.077, 0.021],
+          [0.343 * x, -length - 0.012, 0.281 * z - 0.168, 0.053, 0.01],
+        ],
+        8,
+        0.004,
+        [-z, 0, x],
+      );
+      continue;
+    }
+    const l = 0.622 + 0.104 * torn - 0.133 * z;
+    const r = 0.447;
     b.loft(
       i % 3 === 0 ? outer : silk,
       [
@@ -282,7 +301,7 @@ function robe(b: Brush, fire: boolean) {
       );
   }
   b.plate(black, 0, -0.026, 0, 0.212, 0.156, 0.174, 0.92);
-  for (let i = 0; i < 2; i++) b.plate(fire ? gold : mist, 0, -0.017 + i * 0.097, 0, 0.21, 0.024, 0.176, 0.99, 0.002);
+  for (let i = 0; i < 2; i++) b.plate(fire ? gold : ash, 0, -0.017 + i * 0.097, 0, 0.21, 0.024, 0.176, 0.99, 0.002);
   b.oval(edge, 0, 0.044, 0.176, 0.057, 0.049, 0.022, 0.004);
 }
 
@@ -369,56 +388,173 @@ export function ronin(b: Brush) {
   robe(b, false);
   b.joint = 'hood';
   b.oval(black, 0, 0.012, 0, 0.345, 0.341, 0.347);
-  b.oval(ice, 0, 0.031, 0.341, 0.159, 0.014, 0.017, 0, 12);
   b.loft(
-    slate,
+    paper,
     [
-      [0, 0.128, 0, 0.006],
-      [0, 0.087, 0, 0.913, 0.886],
-      [0, 0.134, 0, 0.897, 0.876],
-      [0, 0.523, 0, 0.158],
-      [0, 0.554, 0, 0.002],
+      [-0.05, -0.081, 0.36, 0.002],
+      [0.067, -0.075, 0.351, 0.025, 0.014],
+      [0.173, -0.046, 0.313, 0.029, 0.015],
+      [0.289, 0.041, 0.21, 0.001],
     ],
-    36,
-    0.009,
+    8,
+    0,
+    [0, 1, 0],
   );
-  for (let i = 0; i < 40; i++) {
-    const a = (i * PI) / 20,
-      x = cos(a),
-      z = sin(a);
-    b.loft(
-      i % 4 ? mist : ice,
-      [
-        [x * 0.127, 0.533, z * 0.124, 0.012],
-        [x * 0.601, 0.295, z * 0.586, 0.011],
-        [x * 0.91, 0.115, z * 0.889, 0.014],
-        [x * 0.944, 0.074 - 0.116 * (1 + sin(17 * i)) * (1 - z) * 0.5, z * 0.913, 0.001],
-      ],
-      5,
-      0.001,
-      [-z, 0, x],
-    );
-  }
-  b.plate(mist, 0, 0.493, 0, 0.206, 0.042, 0.191, 0.78, 0.002);
-  // Straw rain cape, left shoulder caught in the wind.
-  b.joint = 'chest';
-  for (let i = 0; i < 21; i++) {
-    const a = PI * (0.32 + i * 0.072),
+  // Shorten and split individual reeds, leaving actual holes at the rim.
+  b.loft(
+    36,
+    [
+      [0, 0.159, 0, 0.01],
+      [0, 0.178, 0, 0.61],
+      [0, 0.534, 0, 0.093],
+      [0, 0.551, 0, 0.001],
+    ],
+    32,
+    0.005,
+  );
+  for (let i = 0; i < 58; i++) {
+    const a = (2 * PI * i) / 58,
       x = cos(a),
       z = sin(a),
-      j = 0.5 + 0.5 * cos(15.7 * i);
+      torn = i % 9 === 2 || i % 13 === 6;
+    const l = torn ? 0.693 : 0.956 + 0.052 * sin(i * 21.1);
+    const shaft: Ring[] = [
+      [x * 0.041, 0.553, z * 0.041, 0.018],
+      [x * 0.38, 0.356, z * 0.38, 0.032, 0.023],
+      [x * 0.565, 0.24, z * 0.565, 0.046, 0.023],
+    ];
+    if (i % 11 === 3 || i % 13 === 0) shaft.push([x * 0.726, 0.168, z * 0.726, 0.006, 0.008]);
+    shaft.push(
+      [x * l * 0.94, 0.565 - l * 0.51, z * l * 0.94, 0.066, 0.021],
+      [x * l, 0.54 - l * 0.53 + 0.03 * cos(i * 6.9), z * l, 0.044, 0.013],
+      [x * l * 1.045, 0.533 - l * 0.562 - 0.061 * sin(i * 4), z * l * 1.034, 0.001],
+    );
+    b.loft(i % 5 === 0 ? 36 : 35, shaft, 6, 0.002, [-z, 0, x]);
+  }
+  for (let i = -3; i <= 3; i++)
     b.loft(
-      i % 3 ? slate : mist,
+      ink,
       [
-        [x * 0.133, 0.477, z * 0.158, 0.045],
-        [x * 0.288, 0.347, z * 0.23, 0.074, 0.053],
-        [x * 0.392, 0.219, z * 0.289 - 0.087, 0.073, 0.03],
-        [x * (0.411 + j * 0.111), 0.021 - j * 0.245, z * 0.33 - 0.282, 0.013],
-        [x * 0.47, -0.006 - j * 0.296, z * 0.372 - 0.362, 0.001],
+        [0, 0.52, 0, 0.049],
+        [0.036, 0.682, 0.01 * i, 0.045],
+        [0.113, 0.752 + 0.012 * i, -0.042, 0.023],
+        [0.208, 0.732 + 0.023 * i, -0.046, 0.001],
+      ],
+      6,
+      0.002,
+      [0, 1, 0],
+    );
+  // Bone fabric over a torn black kimono.
+  b.joint = 'chest';
+  for (let i = 0; i < 21; i++) {
+    const a = PI * (0.32 + i * 0.09),
+      x = cos(a),
+      z = sin(a),
+      j = 0.5 + 0.5 * cos(13.927 * i);
+    b.loft(
+      i % 4 ? bone : ink,
+      [
+        [x * 0.133, 0.438, z * 0.158, 0.045],
+        [x * 0.334, 0.374, z * 0.277, 0.09, 0.067],
+        [x * 0.456, 0.309, z * 0.36 - 0.063, 0.078, 0.038],
+        [x * (0.415 + j * 0.08), 0.16 - j * 0.071, z * 0.35 - 0.129, 0.071, 0.02],
+        [x * 0.483, 0.099 - j * 0.194, z * 0.361 - 0.201, 0.046, 0.016],
+        [x * 0.456, 0.074 - j * 0.226, z * 0.378 - 0.23, 0.031, 0.009],
       ],
       7,
       0.004,
       [-z, 0, x],
     );
+  }
+  b.joint = 'sash';
+  for (let i = -4; i <= 4; i++) {
+    const x = i * 0.064,
+      h = 0.068 * cos(i * 4.3),
+      length = 1.24 + 0.49 * sin(i * 1.9);
+    const path: Ring[] = [];
+    for (let j = 0; j <= 12; j++) {
+      const t = j / 12,
+        w = (0.062 + 0.03 * cos(i * 3)) * (1 - t ** 2) + 0.001;
+      path.push([
+        x * (1 + 1.65 * t) + 0.22 * t,
+        0.345 + h + t * (0.11 * sin(8 * t + i) + 0.044 * i - 0.071),
+        -0.07 - length * t,
+        w,
+        0.42 * w,
+      ]);
+    }
+    b.loft(spectre, path, 5, 0.002, [0, 1, 0]);
+  }
+  for (const s of sides) {
+    b.joint = s < 0 ? 'thighR' : 'thighL';
+    // Broken hakama pleats flare around each bent knee, not a rigid skirt.
+    for (let i = 0; i < 10; i++) {
+      const x = cos((PI * i) / 5),
+        z = sin((PI * i) / 5);
+      b.loft(
+        i % 3 ? 37 : 38,
+        [
+          [0.102 * x, 0.035, 0.092 * z, 0.034],
+          [0.165 * x, 0.22, 0.15 * z, 0.064, 0.041],
+          [0.198 * x, 0.392, 0.178 * z, 0.071, 0.033],
+          [0.192 * x, 0.458 + 0.046 * sin(i * 11), 0.19 * z, 0.058, 0.025],
+          [0.176 * x, 0.488 + 0.054 * sin(i * 11), 0.181 * z, 0.039, 0.018],
+        ],
+        6,
+        0.004,
+        [-z, 0, x],
+      );
+    }
+    b.joint = s < 0 ? 'shinR' : 'shinL';
+    for (let i = 0; i < 5; i++)
+      b.plate(i % 2 ? ink : ash, 0, 0.147 + 0.047 * i, 0, 0.084 - 0.007 * i, 0.045, 0.089 - 0.007 * i, 0.94, 0.002);
+    b.joint = s < 0 ? 'upperR' : 'upperL';
+    for (let i = 0; i < 9; i++) {
+      const x = 0.104 * sin((PI * i * 2) / 9),
+        z = 0.114 * cos((PI * i * 2) / 9);
+      b.loft(
+        38,
+        [
+          [x, 0.07, z, 0.037],
+          [1.34 * x, 0.196, 1.37 * z, 0.062],
+          [x * 1.56, 0.291, z * 1.73, 0.043],
+          [x * 1.68, 0.35 + 0.045 * sin(i * 4), z * 1.86, 0.034],
+          [x * 1.64, 0.39 + 0.045 * sin(i * 4), z * 1.78, 0.019],
+        ],
+        6,
+        0.002,
+      );
+    }
+  }
+  b.joint = 'hips';
+  b.loft(
+    black,
+    [
+      [0.225, 0.013, 0.403, 0.028],
+      [0.229, 0.01, 0.161, 0.036],
+      [0.254, -0.017, -0.163, 0.044],
+      [0.368, -0.118, -0.844, 0.035],
+      [0.392, -0.116, -0.937, 0.014],
+    ],
+    10,
+    0.005,
+  );
+  b.oval(ash, 0.228, 0.013, 0.155, 0.071, 0.077, 0.017);
+  for (let i = 0; i < 5; i++) b.oval(ash, 0.224, 0.015, 0.21 + 0.047 * i, 0.033, 0.032, 0.01, 0, 7);
+  // All three hitodama share a single actor-local palette entry. The
+  // vertex shader uses their dye IDs as independent phase offsets.
+  b.joint = 'offhand';
+  for (let i = 0; i < 3; i++) {
+    const x = [-0.64, 0.53, 0.77][i],
+      y = [1.18, 1.55, 0.84][i],
+      z = [-0.21, -0.5, -0.36][i],
+      k = i === 1 ? 1 : 0.71;
+    const stroke: Ring[] = [];
+    for (let j = 0; j <= 13; j++) {
+      const u = j / 13,
+        r = 0.079 * k * (1 - u) ** 2 * Math.min(1, Math.sqrt(7 * u)) + 0.0008;
+      stroke.push([x + 0.214 * u * u + 0.04 * u * sin(9 * u), y + k * (0.367 * u - 0.075), z - 0.271 * u * u, r]);
+    }
+    b.loft(spirit + i, stroke, 6, 0);
   }
 }
