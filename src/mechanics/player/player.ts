@@ -514,14 +514,16 @@ export class Player implements PlayerActor {
       this.pendingSpawn = null;
       m.reset(e.pos, ctx.physics, e.yaw); // (ground-snapped; clears every motor buffer)
       this.clearCombatState();
+      // pick 2: the interval before this step runs on the OLD clocks first (an active Berserk ages, THEN the spawn's
+      // interrupt ends it — its cooldown reads its full value on this frame, not one tick less); still once per step
+      this.hooks().tickClocks?.(ctx);
       this.combat.interrupt('respawn');
-    }
+    } else this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.health.tick(ctx.dt);
     this.spawnT = Math.max(0, this.spawnT - ctx.dt);
     const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
     m.prepare(ctx.physics, ctx.dt);
     m.step(ctx, none, FREE);
-    this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.directive = FREE;
     this.hidden = true;
     this.noise = 0;

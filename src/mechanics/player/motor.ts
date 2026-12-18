@@ -28,11 +28,14 @@ import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } 
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
+import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
 import { ABILITY, COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
+/** Pick 2: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch edge). */
+const FIRE_STANDOFF = 0.1;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -790,7 +793,7 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics) : null;
+    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
     if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
@@ -3523,9 +3526,12 @@ export class Motor implements MotorView {
    * WALKABLE ground (a rise steeper than the walk limit or a step above stepHeight ends it like a wall; ground falling
    * away by more than snapDown is crossed at the current height); airborne, the feet keep their height. Living bodies
    * are passed through, but the end is never inside one (shortened to contact − 0.1 m); the end needs standable,
-   * hazard-free ground within safeDrop below it (else shortened to the last point that has it).
+   * hazard-free ground within safeDrop below it (else shortened to the last point that has it). Pick 2: the end is
+   * never on BURNING ground lit by the other side (shared fireField): the body's footprint grown by FIRE_STANDOFF
+   * touches no hostile patch — a step ACROSS fire onto clear ground is fine (the far end is tried first), a step into
+   * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
    */
-  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics']): Vec3 | null {
+  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics'], ctx?: SimContext): Vec3 | null {
     const A = ABILITY.phase;
     const l = Math.hypot(dir.x, dir.z);
     if (!(l > 1e-6)) return null;
@@ -3621,13 +3627,25 @@ export class Motor implements MotorView {
       }
       return false;
     };
-    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water. */
+    // pick 2: hostile fire at the end (exact: the footprint box vs each patch's circle, via the field's own test)
+    const fire = ctx ? fireField(ph) : null;
+    const burning = (q: Vec3, grow: number): boolean => {
+      if (!fire || !ctx) return false;
+      const r = BODY_R + grow;
+      const pts: Vec3[] = [q, { x: q.x - r, y: q.y, z: q.z - r }, { x: q.x + r, y: q.y, z: q.z - r }, { x: q.x - r, y: q.y, z: q.z + r }, { x: q.x + r, y: q.y, z: q.z + r }];
+      for (const v of fire.views())
+        if (v.faction !== 'player') pts.push({ x: Math.min(q.x + r, Math.max(q.x - r, v.pos.x)), y: q.y, z: Math.min(q.z + r, Math.max(q.z - r, v.pos.z)) });
+      return pts.some((pt) => fire.burns(ctx, pt, 'player'));
+    };
+    const fireGrow = burning(this.pos, 0) ? 0 : FIRE_STANDOFF;
+    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
     const endOk = (p: Vec3) => {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
       const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
       if (p.y - land.y > A.safeDrop + 1e-9) return false;
       if (!this.standable(land)) return false;
       if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      if (burning(land, fireGrow)) return false; // (pick 2: never onto hostile burning ground)
       const w = ph.waterAt(land.x, land.z);
       return !(w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY); // never ends in deep water
     };
