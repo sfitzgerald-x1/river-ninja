@@ -8,7 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
-import { applySeparation } from '../shared/separation';
+import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
@@ -90,15 +90,49 @@ export class Player implements PlayerActor {
       if (!o || !o.alive() || !this.overlaps(o)) this.passThrough.delete(id);
     }
     const ignore = (o: { id: number }) => this.passThrough.has(o.id);
+    // M-RETURN 8: an exempt body is not a licence to walk THROUGH it — while they overlap, the part of the player's own
+    // velocity toward its centre is removed (sideways and outward are free): he can leave the overlap, never cross it
+    if (body.vel && !passesThroughBodies(this)) {
+      for (const id of this.passThrough) {
+        const o = ctx.actors.find((a) => a.id === id);
+        if (!o) continue;
+        const dx = o.pos.x - body.pos.x;
+        const dz = o.pos.z - body.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1e-9) continue;
+        const into = (body.vel.x * dx + body.vel.z * dz) / d;
+        if (into > 0) {
+          body.vel.x -= (dx / d) * into;
+          body.vel.z -= (dz / d) * into;
+        }
+      }
+    }
     const before = { ...body.pos };
     const inHazard = () => ctx.physics.inZone(this.body.bounds(), 'killVolume') || ctx.physics.inZone(this.body.hazardBox(ctx.physics), 'deepWater');
     const was = inHazard();
     if (!applySeparation(ctx, this, body, grounded, { ignore })) return;
     if (was || !inHazard()) return;
+    const sx = body.pos.x - before.x;
+    const sz = body.pos.z - before.z;
     body.pos.x = before.x;
     body.pos.y = before.y;
     body.pos.z = before.z;
-    for (const o of ctx.actors) if (o !== this && o.alive() && !ignore(o) && this.overlaps(o)) this.passThrough.add(o.id);
+    // (exempt ONLY the bodies whose own push points toward the hazard — the player moved the rejected push's length
+    //  along that body's own push direction would be in it; a bystander pushing along the bank is never exempted)
+    const L = Math.hypot(sx, sz);
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive() || ignore(o) || !this.overlaps(o)) continue;
+      const nx = before.x - o.pos.x;
+      const nz = before.z - o.pos.z;
+      const n = Math.hypot(nx, nz);
+      if (n < 1e-9) continue;
+      body.pos.x = before.x + (nx / n) * L;
+      body.pos.z = before.z + (nz / n) * L;
+      const toward = inHazard();
+      body.pos.x = before.x;
+      body.pos.z = before.z;
+      if (toward) this.passThrough.add(o.id);
+    }
   }
 
   /** This body overlaps `o` (vertical cylinders: radii from the body boxes, heights overlapping). */
