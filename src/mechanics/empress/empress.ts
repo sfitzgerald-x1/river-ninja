@@ -22,14 +22,17 @@ import { boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrap
 import { bodyBox, type Body } from '../../core/physics';
 import { flightPath, solveShot, type ArrowParams } from './ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
+import { contactAllowed, noteContact } from '../bandit/common';
+import { fireReachFrom, type FirePathOptions } from '../shared/firepath';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { AMBUSH, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
+import { AMBUSH, DROP, EMPRESS, FIRE, HEAVY, MOVE, NINJA } from '../shared/tuning';
 
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
@@ -72,6 +75,18 @@ export const EMPRESS_AI = {
   cutKnockback: 6,
   lineHitHeight: FIRE.height, // feet this far above the ground clear a lighting line / the ring (a jump)
   respawnJump: 6,
+  standDownBlock: 1.0, // s after her defeat / a reset during which her guards' strikes on the player are refused (E6 B1)
+  firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
+  reachEvery: 0.5, // s between "can she reach him at all" checks (B6)
+  unreachAnswer: 2.5, // s unreachable → she answers at range (fan, any distance in its reach) and burns thrown shurikens
+  unreachReset: 20, // s unreachable → she disengages and resets
+  landHold: 0.5, // s (in total) a body in her way may hold the vertical part of her descent
+  landGlide: 12, // m/s she glides toward a slid landing while she comes down
+  landClear: 0.2, // m kept between her body and another's when she lands
+  stuckDash: 1.0, // s without progress toward her band → she dashes out / hops
+  cut2Gap: 0.35, // s between the two cuts (≥ 21 frames; shared twoCut.gap is 0.3)
+  cutCommit: 0.6, // fraction of a cut's tell after which it is committed (stops tracking)
+  castCommit: 0.25, // s before the release a cast is committed (telegraphCommitted)
 } as const;
 
 /**
@@ -196,8 +211,35 @@ export class EmpressActor implements BossActor {
   private fireBusyUntil = -Infinity;
   /** R4: time since the last pillar hop (a hop about every hopEvery s). */
   private sinceHop = 0;
-  /** Bolts in flight (liveness: a bolt that expires without an impact ends too). */
-  private readonly boltProj = new Map<number, { alive(): boolean }>();
+  /** Bolts in flight — the ACTUAL kit projectiles (defeat / reset cut them out of the air). */
+  private readonly boltProj = new Map<number, { alive(): boolean; cut?: () => void }>();
+  /** Her own burning patches (ids from ignite): a reset / defeat quenches these, never the shared registry. */
+  private readonly myPatches = new Set<number>();
+  /** Her guards' posts (from the level's spawns of her group): a reset puts them back. */
+  private readonly guardPosts = new Map<number, { pos: Vec3; yaw: number }>();
+  /** E6 B2: the encounter's admission gate on the player (one per player object). */
+  private readonly gatedPlayers = new WeakSet<object>();
+  private contactSeq = 0;
+  /** After her defeat / a reset her guards' strikes on the player are refused until then (B1). */
+  private guardBlockUntil = -Infinity;
+  /** Every delivery from her encounter that reached the gate (tests): time, attacker, kind, admitted, applied. */
+  readonly deliveries: { t: number; attackerId: number; kind: string; admitted: boolean; applied: boolean }[] = [];
+  /** B7: the last bossPhase emitted (0 = none this engagement). */
+  private phaseSent: 0 | 1 | 2 = 0;
+  /** B4: the release decided this step, committed at the start of the next update (after this step's hits resolve). */
+  private pendingRelease: { pat: Pattern; P: Vec3 } | null = null;
+  /** B4: a broken cast's stun runs from her landing. */
+  private dropLandedAt: number | null = null;
+  /** B6: can she reach him at all (walkable route, fire ignored)? */
+  private unreachT = 0;
+  private reachCheckAt = -Infinity;
+  private reachable = true;
+  private unreachHitTaken = false;
+  /** B5: the descent's landing (slid aside when a body stands under her) and how long she has held over a body. */
+  private landHoldT = 0;
+  private landTo: Vec3 | null = null;
+  /** SHOULD (c): a committed drop attack whose dive column passes through her raised body: it strikes her then. */
+  private dropStrike: { at: number; ownerId: number; from: Vec3; to: Vec3 } | null = null;
 
   // perception
   private seen = false;
@@ -224,7 +266,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0 };
+  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -242,6 +284,7 @@ export class EmpressActor implements BossActor {
     this.court = fort ? fort.courtyard : { min: { x: p.x - 17, y: p.y - 2, z: p.z - 15 }, max: { x: p.x + 17, y: p.y + 14, z: p.z + 15 } };
     this.courtRect = { x0: this.court.min.x, z0: this.court.min.z, x1: this.court.max.x, z1: this.court.max.z };
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0x6e3) >>> 0);
+    for (const e of level.spawns.enemies) if (e.id !== spawn.id && e.groupId === spawn.groupId) this.guardPosts.set(e.id, { pos: { ...e.pos }, yaw: e.yaw });
   }
 
   // ---------------------------------------------------------------- Actor / BossActor
@@ -300,6 +343,7 @@ export class EmpressActor implements BossActor {
     };
   }
   private lastTime = 0;
+  private liveCtx: SimContext | null = null;
 
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
@@ -311,38 +355,167 @@ export class EmpressActor implements BossActor {
     this.castCd = 1.2;
     this.setAct('move');
     ctx.events.emit('bossEngaged', { enemyId: this.id, fortId: this.fortId, name: BOSS_NAMES.dragonEmpress, boss: 'dragonEmpress' });
+    // B7: phase 1 on every engagement (2 if she is already below the threshold), then 2 once at the live crossing
+    this.phaseSent = 0;
+    this.sendPhase(ctx);
+    this.unreachT = 0;
+    this.reachable = true;
+    this.unreachHitTaken = false;
+    this.reachCheckAt = -Infinity;
+    this.guardBlockUntil = -Infinity;
     // her guards join the fight
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId) a.notice(ctx, this.lastKnown ?? this.pos, 'boss');
   }
 
-  /** Full reset (leash / player death): effects and fire cleared, healed, poise refilled, walks home. */
+  /** B7: emit bossPhase when her phase is not the one last sent (engage: 1; the live 50 % crossing: 2, once). */
+  private sendPhase(ctx: SimContext): void {
+    const ph = this.phase();
+    if (this.phaseSent === ph || (this.phaseSent === 2 && ph === 1)) return;
+    this.phaseSent = ph;
+    ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: 'dragonEmpress' });
+  }
+
+  /**
+   * Full reset (leash / player death / unreachable for unreachReset s): her live bolts are cut out of the air, her own
+   * effects and patches end, she is healed, and the ENCOUNTER is restored — her living guards stand down, healed, on
+   * their posts. She walks home (or stays there if she already is).
+   */
   private resetFight(ctx: SimContext): void {
     if (!this.engaged) return;
     this.engaged = false;
     this.stats.resets++;
     this.dropTokens();
+    this.standDownGuards(ctx, true);
     this.clearAll(ctx);
     this.health.reset();
     this.poise = EMPRESS.poise;
     this.castQueue = [];
+    this.pendingRelease = null;
     this.shurikenHits = 0;
     this.lastKnown = null;
     this.perceived = null;
+    this.dropStrike = null;
+    this.phaseSent = 0;
+    // a levitating / airborne body comes down where it is (no cast is released)
+    if (this.levH > 0) {
+      this.levH = 0;
+      this.pos.y = this.baseY;
+    }
     this.setAct('home');
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
   }
 
+  /** Her living guards (same groupId) stop at once — no strike of theirs lands from now on — and (restore) are healed on their posts. */
+  private standDownGuards(ctx: SimContext, restore: boolean): void {
+    this.guardBlockUntil = ctx.time + EMPRESS_AI.standDownBlock;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+      const g = a as unknown as {
+        standDown?: (c: SimContext, o: { restore: boolean }) => void;
+        health?: Health;
+        poise?: number;
+        pos: Vec3;
+        vel: Vec3;
+        yaw: number;
+      };
+      this.squad?.releaseMelee(a.id);
+      this.squad?.cancelSlash(a.id);
+      // the heavy module's stand-down hook when it has one (asked for); else the parts this module can restore
+      if (typeof g.standDown === 'function') g.standDown(ctx, { restore });
+      else if (restore) {
+        g.health?.reset();
+        if (typeof g.poise === 'number') g.poise = HEAVY.poise;
+        const post = this.guardPosts.get(a.id);
+        if (post) {
+          g.pos.x = post.pos.x;
+          g.pos.y = post.pos.y;
+          g.pos.z = post.pos.z;
+          g.vel.x = g.vel.y = g.vel.z = 0;
+          g.yaw = post.yaw;
+        }
+      }
+    }
+  }
+
+  /** Her bolts cut out of the air, her pending lines / rings dropped, HER patches quenched (never another owner's fire). */
   private clearAll(ctx: SimContext): void {
     this.effects.length = 0;
     for (const k of [...this.lands.keys()]) this.unland(k);
-    this.fire?.clear(ctx);
+    for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
+    this.boltProj.clear();
     this.bolts.clear();
+    if (this.fire) for (const id of [...this.myPatches]) this.fire.quench(ctx, id);
+    this.myPatches.clear();
+  }
+
+  /** Light one of her patches (tracked: hers to quench). */
+  private ignite(ctx: SimContext, pos: Vec3, radius: number): number | null {
+    const id = this.fire!.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos, radius, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
+    if (id !== null) this.myPatches.add(id);
+    return id;
+  }
+
+  // ---------------------------------------------------------------- E6 B2: ONE admission gate for every hit of her encounter
+  /** Is this attacker part of her encounter (her, her patches, her bolts, or a guard of her group)? */
+  private ownsAttack(ctx: SimContext, attackerId: number): boolean {
+    if (attackerId === this.id) return true;
+    if (this.guardPosts.has(attackerId)) return true;
+    const a = ctx.actors.find((x) => x.id === attackerId);
+    return !!a && a !== this && isEnemyActor(a) && a.groupId === this.groupId;
+  }
+  /**
+   * Wrap the player's receiveHit ONCE: every hit of her encounter (bolt, line, ring, burn tick, cut, guard strike) is
+   * checked against the squad's contact record (bandit/common: CONTACT_SPACING 0.25 s) and STAMPED before the player's own
+   * receiveHit runs — so a hit the player then refuses (mercy frames, Berserk) still closes the gate. A withheld hit is
+   * delivered as evaded (a bolt flies on through him, as through a dodge). After her defeat nothing of hers lands, and
+   * her guards' strikes are refused for standDownBlock s after a defeat / reset.
+   */
+  private installGate(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || this.gatedPlayers.has(p)) return;
+    this.gatedPlayers.add(p);
+    const target = p as unknown as { receiveHit: (hit: HitInfo, c: SimContext) => HitResultEx };
+    const inner = target.receiveHit.bind(p);
+    const refused = (): HitResultEx => ({ applied: false, evaded: true, killed: false, damage: 0 });
+    target.receiveHit = (hit: HitInfo, c: SimContext): HitResultEx => {
+      if (!this.ownsAttack(c, hit.attackerId)) return inner(hit, c);
+      const mine = hit.attackerId === this.id;
+      if ((mine && this.dead) || (!mine && c.time < this.guardBlockUntil)) {
+        this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
+        return refused();
+      }
+      const sq = this.squad ?? squadFor(c.physics, this.groupId);
+      // her deliveries are each their own strike (five bolts of one fan never share the gate); a guard's are its own
+      const by = mine ? -(1_000_000 + ++this.contactSeq) : hit.attackerId;
+      if (!contactAllowed(sq, by, c.time)) {
+        this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
+        return refused();
+      }
+      noteContact(sq, by, c.time);
+      const r = inner(hit, c);
+      this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
+      return r;
+    };
+  }
+  /** Would the gate admit a hit of hers now (no stamp)? */
+  private gateOpen(ctx: SimContext): boolean {
+    const sq = this.squad;
+    return !sq || contactAllowed(sq, -1, ctx.time);
   }
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead) return NO_HIT;
     const p = ctx.player;
+    // B6: a player she cannot reach does not kill her for free — after his first shuriken while unreachable she BURNS
+    // his thrown shurikens out of the air (deflect: no damage)
+    if (hit.kind === 'shuriken' && this.engaged && this.unreachT >= EMPRESS_AI.unreachAnswer && p && hit.attackerId === p.id) {
+      if (this.unreachHitTaken) {
+        this.stats.deflected++;
+        return NO_HIT; // deliverHit emits 'deflect'; the kit's shuriken ends on her
+      }
+      this.unreachHitTaken = true;
+    }
     // AMBUSH: the first player hit (not a shuriken) on her while unaware, from behind or from above (a drop attack)
     let mul = 1;
     let poiseMul = 1;
@@ -407,12 +580,46 @@ export class EmpressActor implements BossActor {
     this.dead = true;
     this.engaged = false;
     this.dropTokens();
+    // BEFORE the victory event: her guards stop (no strike of theirs lands on or after this frame), her bolts are cut,
+    // her pending fire is dropped and her patches quenched
+    this.standDownGuards(ctx, false);
     this.clearAll(ctx);
+    this.pendingRelease = null;
+    this.castQueue = [];
     this.setAct('dead');
     this.vel = { x: 0, y: 0, z: 0 };
     ctx.events.emit('bossDefeated', { enemyId: this.id, fortId: this.fortId, boss: 'dragonEmpress' });
     for (const u of this.unlisten) u();
     this.unlisten = [];
+  }
+
+  /**
+   * (c) THE DROP ROUTE: a player's drop attack is committed at dropStart (a straight dive from → to at DROP.diveSpeed after
+   * DROP.startup). The combat kit only strikes at the landing, under her hover; so when the dive's path passes through
+   * her RAISED body (within her radius + 0.5 m of her axis, between her feet and her head) she is struck when the dive
+   * gets there — a direct drop hit (heavy): it breaks the cast. "Through her body" = within DROP.directRadius (the kit's
+   * own direct-hit radius) of her axis, between her feet and her head: a walk-off from a 4.2 m deck beside her works.
+   */
+  private onDropStart(ctx: SimContext, e: { ownerId: number; from: Vec3; to: Vec3; duration: number }): void {
+    if (this.dead || !this.levitating() || !ctx.player || e.ownerId !== ctx.player.id) return;
+    const n = 24;
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      const q = { x: e.from.x + (e.to.x - e.from.x) * f, y: e.from.y + (e.to.y - e.from.y) * f, z: e.from.z + (e.to.z - e.from.z) * f };
+      if (distXZ(q, this.pos) > DROP.directRadius || q.y < this.pos.y - 0.2 || q.y > this.pos.y + H + 0.2) continue;
+      const at = ctx.time + DROP.startup + Math.max(0, e.from.y - q.y) / DROP.diveSpeed;
+      this.dropStrike = { at, ownerId: e.ownerId, from: { ...e.from }, to: { ...e.to } };
+      return;
+    }
+  }
+  private checkDropStrike(ctx: SimContext): void {
+    const d = this.dropStrike;
+    if (!d || ctx.time + 1e-9 < d.at) return;
+    this.dropStrike = null;
+    const p = ctx.player;
+    if (this.dead || !this.levitating() || !p || p.id !== d.ownerId || !p.alive()) return;
+    const n = dropNumbers(d.from.y - d.to.y);
+    deliverHit(ctx, this, makeHit(p, this, { kind: DROP_HIT_KIND, damage: n.directDamage, knockback: 0, heavy: true, poiseDamage: n.directPoise, from: { ...p.pos } }));
   }
 
   private levitating(): boolean {
@@ -422,6 +629,9 @@ export class EmpressActor implements BossActor {
   private breakCast(ctx: SimContext): void {
     this.stats.breaks++;
     this.castQueue = [];
+    this.pendingRelease = null;
+    this.dropLandedAt = null;
+    this.dropStrike = null;
     this.unland('cast');
     this.shurikenHits = 0;
     this.castCd = TUNE.castCooldown;
@@ -435,6 +645,7 @@ export class EmpressActor implements BossActor {
     if (this.act === 'cutTell') this.unland('cut1'), this.unland('cut2');
     if (this.levitating()) {
       this.castQueue = [];
+      this.pendingRelease = null;
       this.unland('cast');
     }
   }
@@ -453,10 +664,18 @@ export class EmpressActor implements BossActor {
         ctx.events.on('projectileImpact', (e) => {
           this.boltProj.delete(e.projectileId);
           if (!this.bolts.delete(e.projectileId)) return;
-          this.boltLanded(ctx, e.pos);
+          this.boltLanded(this.liveCtx ?? ctx, e.pos);
         }),
+        ctx.events.on('fireZoneEnd', (e) => void this.myPatches.delete(e.id)),
+        // (c) a committed drop attack: its dive column through her RAISED body strikes her when the dive gets there
+        ctx.events.on('dropStart', (e) => this.onDropStart(this.liveCtx ?? ctx, e)),
       );
     }
+    this.liveCtx = ctx;
+    this.phys = ctx.physics;
+    this.installGate(ctx);
+    // B4: last step's release goes out now that its incoming hits have resolved
+    if (this.pendingRelease) this.commitRelease(ctx);
     this.squad!.join(this);
     this.fire.update(ctx);
     if (this.engaged && !this.dead) this.takeToken();
@@ -468,6 +687,8 @@ export class EmpressActor implements BossActor {
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     for (const [k, l] of this.lands) if (l.to < ctx.time) this.unland(k);
     this.updateEffects(ctx);
+    if (this.engaged && !this.dead) this.sendPhase(ctx);
+    this.checkDropStrike(ctx);
     if (this.dead) {
       this.deadTime += dt;
       this.integrate(ctx, false);
@@ -478,6 +699,7 @@ export class EmpressActor implements BossActor {
     this.poiseIdle += dt;
     if (this.poiseIdle >= EMPRESS_AI.poiseRegenDelay && this.act !== 'stagger') this.poise = Math.min(EMPRESS.poise, this.poise + EMPRESS_AI.poiseRegen * dt);
     this.perceive(ctx);
+    this.trackReach(ctx);
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
@@ -516,17 +738,7 @@ export class EmpressActor implements BossActor {
         break;
       case 'descend':
         kinematic = true;
-        // ease-in (accelerating, like a fall) from the height she held: levH = from × (1 − t²) over EMPRESS_AI.descend
-        {
-          const t = clamp(this.actT / EMPRESS_AI.descend, 0, 1);
-          this.levH = this.descendFrom * (1 - t * t);
-        }
-        this.pos.y = this.baseY + this.levH;
-        if (this.actT >= EMPRESS_AI.descend - 1e-9) {
-          this.levH = 0;
-          this.pos.y = this.baseY;
-          this.setAct('recover');
-        }
+        this.descendStep(ctx);
         break;
       case 'recover':
         if (this.perceived) this.wantYaw = yawToward(this.pos, this.perceived);
@@ -548,9 +760,11 @@ export class EmpressActor implements BossActor {
         }
         break;
       case 'drop':
-        // a broken cast: she falls (gravity) and lies stunned for breakStun
+        // a broken cast: she falls (gravity); the breakStun s stun runs from her LANDING (the grounded punish window)
         this.levH = 0;
-        if (this.actT >= TUNE.breakStun - 1e-9) {
+        if (this.dropLandedAt === null && this.grounded) this.dropLandedAt = ctx.time;
+        if (this.dropLandedAt !== null && ctx.time - this.dropLandedAt >= TUNE.breakStun - 1e-9) {
+          this.dropLandedAt = null;
           this.poise = EMPRESS.poise;
           this.setAct('move');
         }
@@ -565,12 +779,143 @@ export class EmpressActor implements BossActor {
         break;
     }
     this.integrate(ctx, kinematic);
+    this.depenetrate(ctx);
     this.updateAnim(dt);
+  }
+
+  /**
+   * B5 safety net: a solid that APPEARS over her (a dynamic solid added on her landing, a gate closing on her) never
+   * leaves her inside it — she is put at the nearest free pose (sideways first, then up), her action ended if it was a
+   * kinematic one.
+   */
+  private depenetrate(ctx: SimContext): void {
+    if (ctx.physics.isFree(this.standBox(this.pos))) return;
+    for (let d = 0.1; d <= 2.5 + 1e-6; d += 0.1)
+      for (let k = 0; k < 17; k++) {
+        const q =
+          k === 16
+            ? { x: this.pos.x, y: this.pos.y + d, z: this.pos.z }
+            : { x: this.pos.x + forwardFromYaw((k * Math.PI) / 8).x * d, y: this.pos.y, z: this.pos.z + forwardFromYaw((k * Math.PI) / 8).z * d };
+        if (!ctx.physics.isFree(this.standBox(q))) continue;
+        this.pos = q;
+        this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
+        this.stats.depenetrations++;
+        if (this.act === 'hop' || this.act === 'dash') {
+          this.grounded = false;
+          this.setAct('move');
+        }
+        return;
+      }
+  }
+
+  /** Her body standing (or hovering) with its feet at `p`, for free-space checks: from a step's clearance above the
+   *  feet (a sloped bank under her is not "inside geometry") to just above her head. */
+  private standBox(p: Vec3): Box3 {
+    const c = 0.25;
+    return bodyBox({ pos: { x: p.x, y: p.y + c, z: p.z }, radius: R, height: H - c + 0.01 });
   }
 
   private setAct(a: Act): void {
     this.act = a;
     this.actT = 0;
+    if (a === 'descend') {
+      this.descT = 0;
+      this.landHoldT = 0;
+      this.landTo = null;
+    }
+  }
+  private descT = 0;
+
+  /** Is her body free of solids and of other bodies (kept landClear apart) with its feet at `p`? */
+  private bodyFree(ctx: SimContext, p: Vec3, clear: number): boolean {
+    if (!ctx.physics.isFree(this.standBox(p))) return false;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive()) continue;
+      const b = a.bounds();
+      if (p.y + H <= b.min.y || p.y >= b.max.y) continue;
+      const rr = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      if (Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < R + rr + clear) return false;
+    }
+    return true;
+  }
+  /** A landing for her feet: supported, dry, unburnt, inside her court, clear of solids and bodies (≥ her radius + theirs + landClear). */
+  private landingOk(ctx: SimContext, p: Vec3): boolean {
+    if (!this.insideCourt(p, R + 0.2) || this.wet(ctx, p) || hazardAt(ctx.physics, p)) return false;
+    if (this.fire!.burns(ctx, p, 'player') && !this.fire!.burns(ctx, { ...this.pos, y: this.baseY }, 'player')) return false;
+    return this.bodyFree(ctx, p, EMPRESS_AI.landClear);
+  }
+  /** The nearest valid landing to (x, z) at about `y` (her base), within 3.5 m, reachable at her hover height. */
+  private slideLanding(ctx: SimContext, y: number): Vec3 | null {
+    const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    for (let d = 0.25; d <= 3.5 + 1e-6; d += 0.25) {
+      let best: Vec3 | null = null;
+      let bestD = -Infinity;
+      for (let k = 0; k < 16; k++) {
+        const f = forwardFromYaw((k * Math.PI) / 8);
+        const q = { x: this.pos.x + f.x * d, y: 0, z: this.pos.z + f.z * d };
+        q.y = ctx.physics.groundHeight(q.x, q.z, y + MOVE.stepHeight + 0.05).y;
+        if (Math.abs(q.y - y) > MOVE.stepHeight) continue;
+        if (!this.landingOk(ctx, q)) continue;
+        // the slide happens at her hover height: that sweep must be free too
+        const mid = { x: (q.x + this.pos.x) / 2, y: this.pos.y, z: (q.z + this.pos.z) / 2 };
+        if (!ctx.physics.isFree(bodyBox({ pos: { ...mid, y: mid.y + 0.02 }, radius: R + d / 2, height: H - 0.04 }))) continue;
+        // the nearest ring that has room; on it, the point farthest from the player (she lands away from his blade)
+        const away = P ? distXZ(q, P) : 0;
+        if (away > bestD) {
+          bestD = away;
+          best = q;
+        }
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
+  /**
+   * B5: the descent (ease-in over EMPRESS_AI.descend from the held height) is SWEPT: every step's body must be free of
+   * solids. Her landing must be valid (supported, dry, unburnt, in her court, clear of every body by her radius + its +
+   * landClear): if the spot under her is taken (the player standing under her) she SLIDES the landing to the nearest
+   * valid point and glides there as she comes down (re-chosen whenever it is taken again); a body in her way holds the
+   * vertical part at most landHold s in total. Never inside anything, never onto a body.
+   */
+  private descendStep(ctx: SimContext): void {
+    const here = { x: this.pos.x, y: this.baseY, z: this.pos.z };
+    if (!this.landTo || !this.landingOk(ctx, this.landTo)) {
+      this.landTo = this.landingOk(ctx, here) ? here : (this.slideLanding(ctx, this.baseY) ?? this.landTo ?? here);
+    }
+    const to = this.landTo;
+    // horizontal: glide toward the landing (fast: a slide of ≤ 3.5 m fits in the descent)
+    const dxz = distXZ(this.pos, to);
+    const stepXZ = Math.min(dxz, EMPRESS_AI.landGlide * ctx.dt);
+    const nx = dxz > 1e-6 ? this.pos.x + ((to.x - this.pos.x) / dxz) * stepXZ : this.pos.x;
+    const nz = dxz > 1e-6 ? this.pos.z + ((to.z - this.pos.z) / dxz) * stepXZ : this.pos.z;
+    // vertical: the ease-in, held while a body is in the way (≤ landHold s in total)
+    const t = clamp((this.descT + ctx.dt) / EMPRESS_AI.descend, 0, 1);
+    const lev = this.descendFrom * (1 - t * t);
+    const base = to.y;
+    let next = { x: nx, y: base + lev, z: nz };
+    let advance = true;
+    if (!ctx.physics.isFree(this.standBox(next))) {
+      next = { x: this.pos.x, y: this.pos.y, z: this.pos.z }; // a solid: stay (the swept rise guaranteed the way back)
+      advance = false;
+    } else if (!this.bodyFree(ctx, next, 0) && this.landHoldT < EMPRESS_AI.landHold - 1e-9) {
+      this.landHoldT += ctx.dt;
+      next = { x: nx, y: this.pos.y, z: nz };
+      advance = false;
+    }
+    if (advance) this.descT += ctx.dt;
+    this.levH = Math.max(0, next.y - base);
+    this.baseY = base;
+    this.vel = { x: (next.x - this.pos.x) / ctx.dt, y: (next.y - this.pos.y) / ctx.dt, z: (next.z - this.pos.z) / ctx.dt };
+    this.pos = next;
+    if (advance && t >= 1 - 1e-9 && distXZ(this.pos, to) < 0.02) {
+      this.levH = 0;
+      this.pos = { ...to };
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.supportY = this.baseY;
+      this.grounded = true;
+      this.setAct('recover');
+    }
   }
 
   // ---------------------------------------------------------------- perception / leash
@@ -600,14 +945,51 @@ export class EmpressActor implements BossActor {
       this.lostRingDone = false;
     } else this.perceived = null;
     if (!this.engaged) {
-      if (s.seen && boxContains(this.court, p.pos) && this.act === 'dormant') {
+      if (s.seen && boxContains(this.court, p.pos) && (this.act === 'dormant' || this.act === 'home')) {
         this.lastKnown = { ...p.pos };
         this.engage(ctx);
       }
       return;
     }
-    // leash: the player too far from her post (he left the fight)
-    if (distXZ(p.pos, this.post) > EMPRESS.leash) this.resetFight(ctx);
+    // leash: the player too far from her post AND out of her court (he left the fight) — a corner of a large court may
+    // lie beyond the leash radius of her post; standing in it is still the fight
+    const inCourt = p.pos.x >= this.court.min.x - 1 && p.pos.x <= this.court.max.x + 1 && p.pos.z >= this.court.min.z - 1 && p.pos.z <= this.court.max.z + 1;
+    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) this.resetFight(ctx);
+  }
+
+  /**
+   * B6: can the player and she reach each other on foot at all (a supported, player-wide walkable route — fire ignored;
+   * deep water and kill volumes block; a perch above a step's height is not reached)? Checked every reachEvery s.
+   * Unreachable for unreachAnswer s → she answers at range (fan, any distance in its reach; the path rule has no route to
+   * keep) and burns his shurikens out of the air after the first; for unreachReset s → she disengages and resets.
+   */
+  private trackReach(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!this.engaged || this.dead || !p || !p.alive()) {
+      this.unreachT = 0;
+      return;
+    }
+    if (ctx.time >= this.reachCheckAt) {
+      this.reachCheckAt = ctx.time + EMPRESS_AI.reachEvery;
+      const c = this.courtRect;
+      const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
+      const from = { x: this.pos.x, y: this.levH > 0 ? this.baseY : this.onPillar ? this.post.y : this.pos.y, z: this.pos.z };
+      this.reachable = fireReachFrom(ctx, p.pos, { rect, cell: 1, ignoreFire: true }).reaches(this.onPillar ? this.reachPoint(ctx, p.pos) : from);
+    }
+    if (this.reachable) {
+      this.unreachT = 0;
+      this.unreachHitTaken = false;
+      return;
+    }
+    this.unreachT += ctx.dt;
+    if (this.unreachT >= EMPRESS_AI.unreachReset) {
+      this.stats.unreachResets++;
+      this.resetFight(ctx);
+    }
+  }
+  /** B6 (tests / debug): seconds he has been unreachable. */
+  unreachable(): number {
+    return this.unreachT;
   }
 
   /** The player is phased (published stealth: untargetable / phased): lost, not gone. */
@@ -665,12 +1047,16 @@ export class EmpressActor implements BossActor {
       }
     }
     // cast when ready, in the band
-    if (this.castCd <= 0 && this.grounded && d >= EMPRESS_AI.keepMin - 1 && d <= EMPRESS_AI.keepMax + 6) {
+    const answering = this.unreachT >= EMPRESS_AI.unreachAnswer;
+    const fanReach = EMPRESS.fan.speed * EMPRESS_AI.bolt.life * 0.8;
+    if (this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS_AI.keepMin - 1 && d <= EMPRESS_AI.keepMax + 6)) {
       const n = this.phase() === 2 ? 2 : 1;
       const patterns: Pattern[] = [];
-      for (let i = 0; i < n; i++) patterns.push(this.pickPattern());
+      // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
+      for (let i = 0; i < n; i++) patterns.push(answering ? 'fan' : this.pickPattern());
       if (this.startCast(ctx, patterns, P)) return;
     }
+    if (answering) return; // she holds her ground and answers at range (no walking at a barrier)
     // keep the band (R4): he closes within closeDash → a dash to the best band point (a guard between them if one lives);
     // cornered (no dash) or every hopEvery s → a pillar hop
     this.sinceHop += ctx.dt;
@@ -683,7 +1069,17 @@ export class EmpressActor implements BossActor {
     if (d < EMPRESS_AI.keepMin || d > EMPRESS_AI.keepMax) {
       const goal = this.bandPoint(ctx, P);
       if (goal) this.moveTo(ctx, goal, EMPRESS.runSpeed, 0.5, false);
-    }
+      // pinned (a wall behind her, the water she will not wade at her side): no progress toward her band for
+      // stuckDash s → she dashes out (a dash may skim the channel) or hops
+      if (distXZ(this.pos, this.stuckFrom) > 0.4) {
+        this.stuckFrom = { ...this.pos };
+        this.stuckT = 0;
+      } else this.stuckT += ctx.dt;
+      if (this.stuckT >= EMPRESS_AI.stuckDash && this.grounded && this.dashCd <= 0) {
+        this.stuckT = 0;
+        if (this.tryDash(ctx, P, true) || (!this.onPillar && this.tryHop(ctx, P))) return;
+      }
+    } else this.stuckT = 0;
     this.wantYaw = yawToward(this.pos, P);
   }
 
@@ -696,7 +1092,7 @@ export class EmpressActor implements BossActor {
       const g = { x: P.x + f.x * mid, y: 0, z: P.z + f.z * mid };
       if (!this.insideCourt(g, 1)) continue;
       g.y = ctx.physics.groundHeight(g.x, g.z, this.pos.y + 1).y;
-      if (Math.abs(g.y - this.pos.y) > 1) continue;
+      if (Math.abs(g.y - this.pos.y) > 1 || this.wet(ctx, g)) continue;
       return g;
     }
     return null;
@@ -724,7 +1120,7 @@ export class EmpressActor implements BossActor {
     const g = phys.groundHeight(p.x, p.z, fromY + MOVE.stepHeight + 0.05);
     if (fromY - g.y > 0.6 || g.y - fromY > MOVE.stepHeight) return false; // ledge-safe: no drop, no climb
     const feet = { x: p.x, y: g.y, z: p.z };
-    if (!phys.isFree(bodyBox({ pos: { x: p.x, y: g.y + 0.05, z: p.z }, radius: R, height: H - 0.1 }))) return false;
+    if (!phys.isFree(this.standBox({ x: p.x, y: g.y, z: p.z }))) return false;
     if (hazardAt(phys, feet)) return false;
     // never INTO her own fire (standing in it already — after a cast at a player beside her — she may dash out through it)
     if (this.fire!.burns(ctx, feet, 'player') && !this.fire!.burns(ctx, this.pos, 'player')) return false;
@@ -746,7 +1142,7 @@ export class EmpressActor implements BossActor {
       const p = { x: this.pos.x + dir.x * s, y, z: this.pos.z + dir.z * s };
       if (!this.footSafe(ctx, p, y)) break;
       y = ctx.physics.groundHeight(p.x, p.z, y + MOVE.stepHeight + 0.05).y;
-      ok = { x: p.x, y, z: p.z };
+      if (!this.wet(ctx, { x: p.x, y, z: p.z })) ok = { x: p.x, y, z: p.z }; // she may skim water, never end in it
     }
     return ok && distXZ(ok, this.pos) >= 3 ? ok : null;
   }
@@ -843,8 +1239,8 @@ export class EmpressActor implements BossActor {
         if (!this.insideCourt(g, 1)) continue;
         g.y = ctx.physics.groundHeight(g.x, g.z, this.pos.y - 0.5).y;
         if (this.pos.y - g.y < 1) continue;
-        if (hazardAt(ctx.physics, g) || this.fire!.burns(ctx, g, 'player')) continue;
-        if (!ctx.physics.isFree(bodyBox({ pos: { ...g, y: g.y + 0.05 }, radius: R, height: H - 0.1 }))) continue;
+        if (hazardAt(ctx.physics, g) || this.wet(ctx, g) || this.fire!.burns(ctx, g, 'player')) continue;
+        if (!ctx.physics.isFree(this.standBox(g))) continue;
         return this.startHop(g);
       }
     }
@@ -872,10 +1268,12 @@ export class EmpressActor implements BossActor {
     const a = this.hopFrom!;
     const b = this.hopTo!;
     const next = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t + EMPRESS_AI.hopArc * 4 * t * (1 - t), z: a.z + (b.z - a.z) * t };
-    if (!ctx.physics.isFree(bodyBox({ pos: { ...next, y: next.y + 0.05 }, radius: R * 0.9, height: H - 0.1 })) && t < 0.95) {
-      // blocked mid-hop: fall from here
+    // B5: every step — the next pose AND the landing (against the solids and bodies as they are NOW: a dynamic solid or a
+    // body arriving there) — else she falls from where she is
+    if (!this.bodyFree(ctx, next, 0) || !this.bodyFree(ctx, b, 0)) {
       this.setAct('move');
       this.grounded = false;
+      this.vel = { x: 0, y: 0, z: 0 };
       return;
     }
     this.vel = { x: (next.x - this.pos.x) / ctx.dt, y: (next.y - this.pos.y) / ctx.dt, z: (next.z - this.pos.z) / ctx.dt };
@@ -920,6 +1318,7 @@ export class EmpressActor implements BossActor {
     if (pattern === 'line') {
       const { a, b } = this.lineThrough(P);
       const out: { pos: Vec3; r: number }[] = [];
+      if (distXZ(a, b) < 0.05) return [{ pos: { ...P }, r: EMPRESS.line.halfWidth }];
       const len = distXZ(a, b);
       const n = Math.max(1, Math.ceil(len / EMPRESS_AI.lineSpacing));
       for (let i = 0; i <= n; i++) out.push({ pos: { x: a.x + ((b.x - a.x) * i) / n, y: P.y, z: a.z + ((b.z - a.z) * i) / n }, r: EMPRESS.line.halfWidth });
@@ -928,21 +1327,31 @@ export class EmpressActor implements BossActor {
     return [{ pos: { ...P }, r: EMPRESS_AI.ringCentrePatch }];
   }
 
-  /** The line wall through P, across the court, perpendicular to her → P, clipped to the court. */
-  private lineThrough(P: Vec3): { a: Vec3; b: Vec3 } {
+  /** The line wall through P, perpendicular to her → P, clipped to the court AND at the first solid either side (B3: a
+   *  wall or a partition stops it — it never burns or hits through one). */
+  private lineThrough(P: Vec3, ctx?: SimContext): { a: Vec3; b: Vec3 } {
     const toP = yawOf({ x: P.x - this.pos.x, y: 0, z: P.z - this.pos.z });
     const side = forwardFromYaw(toP + Math.PI / 2);
     const half = EMPRESS.line.length / 2;
-    const clip = (s: number) => {
-      // shorten toward P until inside the court
-      for (let k = s; Math.abs(k) > 0.5; k -= Math.sign(s) * 0.5) {
-        const q = { x: P.x + side.x * k, z: P.z + side.z * k };
-        if (this.insideCourt(q, 0.2)) return { x: q.x, y: P.y, z: q.z };
+    const phys = ctx?.physics ?? this.phys;
+    const clip = (sgn: number) => {
+      let last = { x: P.x, y: P.y, z: P.z };
+      for (let k = 0.1; k <= half + 1e-6; k += 0.1) {
+        const q = { x: P.x + side.x * k * sgn, y: P.y, z: P.z + side.z * k * sgn };
+        if (!this.insideCourt(q, 0.2)) break;
+        if (phys && !phys.isFree({ min: { x: q.x - 0.05, y: P.y + 0.25, z: q.z - 0.05 }, max: { x: q.x + 0.05, y: P.y + 1.2, z: q.z + 0.05 } })) {
+          // back off the wall by the line's half-width so its fire stays on this side
+          const back = Math.max(0, k - EMPRESS.line.halfWidth);
+          last = { x: P.x + side.x * back * sgn, y: P.y, z: P.z + side.z * back * sgn };
+          break;
+        }
+        last = q;
       }
-      return { x: P.x, y: P.y, z: P.z };
+      return last;
     };
-    return { a: clip(-half), b: clip(half) };
+    return { a: clip(-1), b: clip(1) };
   }
+  private phys: SimContext['physics'] | null = null;
 
   /** Coverage (fraction of the court floor) if `extra` discs were added to the burning patches. */
   private coverageWith(ctx: SimContext, extra: { pos: Vec3; r: number }[]): number {
@@ -960,95 +1369,117 @@ export class EmpressActor implements BossActor {
     return n ? hit / n : 0;
   }
 
-  /**
-   * ALWAYS A PATH: on a 1 m grid over the court, is there a non-burning walkable route from (a cell within 2 m of) the
-   * player to (a cell next to) her, with `extra` discs burning too? Water never burns; solids (pillars, walls) block.
-   */
-  pathExists(ctx: SimContext, extra: { pos: Vec3; r: number }[], P: Vec3): boolean {
-    const size = EMPRESS_AI.pathCell;
-    const R0 = this.courtRect;
-    const cols = Math.ceil((R0.x1 - R0.x0) / size);
-    const rows = Math.ceil((R0.z1 - R0.z0) / size);
-    const cells = new Uint8Array(cols * rows);
-    const zones = this.fire!.views().filter((z) => z.faction === 'enemy');
-    const floorY = this.post.y;
-    // her guards' bodies block the way out like walls do (they must not box him into her fire)
-    const guards = ctx.actors.filter((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId).map((a) => a.pos);
-    for (let r = 0; r < rows; r++)
-      for (let c = 0; c < cols; c++) {
-        const x = R0.x0 + (c + 0.5) * size;
-        const z = R0.z0 + (r + 0.5) * size;
-        const g = ctx.physics.groundHeight(x, z, floorY + 1.2);
-        const solid = !ctx.physics.isFree(bodyBox({ pos: { x, y: g.y + 0.1, z }, radius: 0.3, height: 1.5 }));
-        if (solid || guards.some((g) => Math.hypot(g.x - x, g.z - z) < EMPRESS_AI.guardBlock)) {
-          cells[r * cols + c] = 2;
-          continue;
-        }
-        const w = ctx.physics.waterAt(x, z);
-        const wet = !!w && w.depth > FIRE.waterDepth;
-        const burning = !wet && (zones.some((p) => Math.hypot(x - p.pos.x, z - p.pos.z) <= p.radius) || extra.some((p) => Math.hypot(x - p.pos.x, z - p.pos.z) <= p.r));
-        cells[r * cols + c] = burning ? 1 : 0;
-      }
-    const idx = (p: { x: number; z: number }) => {
-      const c = clamp(Math.floor((p.x - R0.x0) / size), 0, cols - 1);
-      const r = clamp(Math.floor((p.z - R0.z0) / size), 0, rows - 1);
-      return r * cols + c;
-    };
-    const goal = new Set<number>();
-    const me = this.onPillar ? null : idx(this.pos);
-    if (me !== null) for (const [dc, dr] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) goal.add(me + dr * cols + dc);
-    else {
-      // on a pillar: the cells round its foot count (the player reaches her by a wall kick from there)
-      for (let r = 0; r < rows; r++)
-        for (let c = 0; c < cols; c++) {
-          const x = R0.x0 + (c + 0.5) * size;
-          const z = R0.z0 + (r + 0.5) * size;
-          if (Math.hypot(x - this.pos.x, z - this.pos.z) <= 2) goal.add(r * cols + c);
-        }
+  /** Where she is reached on foot: under her while she levitates; on a pillar, its foot on P's side. */
+  private reachPoint(ctx: SimContext, P: Vec3): Vec3 {
+    const y = this.levH > 0 ? this.baseY : this.pos.y;
+    if (!this.onPillar) return { x: this.pos.x, y, z: this.pos.z };
+    const l = distXZ(P, this.pos) || 1;
+    const dir = { x: (P.x - this.pos.x) / l, z: (P.z - this.pos.z) / l };
+    for (let d = 0.6; d <= 4; d += 0.2) {
+      const q = { x: this.pos.x + dir.x * d, y: 0, z: this.pos.z + dir.z * d };
+      q.y = ctx.physics.groundHeight(q.x, q.z, y - 0.5).y;
+      if (y - q.y > 1 && ctx.physics.isFree(bodyBox({ pos: { ...q, y: q.y + 0.05 }, radius: 0.35, height: 1.6 }))) return q;
     }
-    const queue: number[] = [];
-    const pc = idx(P);
-    for (let r = -2; r <= 2; r++)
-      for (let c = -2; c <= 2; c++) {
-        const i = pc + r * cols + c;
-        if (i >= 0 && i < cells.length && cells[i] === 0) {
-          cells[i] = 3;
-          queue.push(i);
-        }
-      }
-    let found = false;
-    while (queue.length) {
-      const i = queue.shift()!;
-      if (goal.has(i)) {
-        found = true;
-        break;
-      }
-      const c = i % cols;
-      const r = (i / cols) | 0;
-      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nc = c + dc;
-        const nr = r + dr;
-        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
-        const j = nr * cols + nc;
-        if (cells[j] !== 0) continue;
-        cells[j] = 3;
-        queue.push(j);
-      }
-    }
-    this.lastGrid = { x0: R0.x0, z0: R0.z0, size, cols, rows, cells };
-    return found;
+    return { x: this.pos.x, y, z: this.pos.z };
   }
 
-  /** Can this pattern be cast now: under the burn cap, and the path rule holds? Returns the pattern to cast or null. */
+  /** B3: the discs that may light at all — centre inside her court, on dry ground (water never burns), over no hazard. */
+  private placeable(ctx: SimContext, discs: { pos: Vec3; r: number }[], keepWet = false): { pos: Vec3; r: number }[] {
+    return discs.filter((d) => {
+      if (!boxContains(this.court, { x: d.pos.x, y: clamp(d.pos.y, this.court.min.y, this.court.max.y), z: d.pos.z })) return false;
+      if (!keepWet && this.wet(ctx, d.pos)) return false;
+      const foot = { min: { x: d.pos.x - 0.3, y: d.pos.y - 0.2, z: d.pos.z - 0.3 }, max: { x: d.pos.x + 0.3, y: d.pos.y + 1.6, z: d.pos.z + 0.3 } };
+      return !ctx.physics.inZone(foot, 'killVolume') && !ctx.physics.inZone(foot, 'deepWater');
+    });
+  }
+
+  /** Points just outside new + existing fire round P (8 directions, inside the court, on free ground). */
+  private escapePoints(ctx: SimContext, P: Vec3, inFire: (q: Vec3) => boolean): Vec3[] {
+    const out: Vec3[] = [];
+    for (let k = 0; k < 8; k++) {
+      const f = forwardFromYaw((k * Math.PI) / 4);
+      for (let d = 0.25; d <= 8; d += 0.25) {
+        const q = { x: P.x + f.x * d, y: 0, z: P.z + f.z * d };
+        if (!this.insideCourt(q, 0.4)) break;
+        q.y = ctx.physics.groundHeight(q.x, q.z, P.y + 0.6).y;
+        if (!ctx.physics.isFree(bodyBox({ pos: { ...q, y: q.y + 0.3 }, radius: 0.35, height: 1.3 }))) break;
+        if (!inFire(q)) {
+          out.push({ x: q.x + f.x * 0.3, y: q.y, z: q.z + f.z * 0.3 });
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * B3 ADMISSION of new fire (`discs`, already placeable) with the player at P: under the burn cap, and a player-wide,
+   * supported, unburnt route (firepath.ts: validated edges, solids / hazards / water-as-hazard block) from where the
+   * player can stand to where she is reached. P standing in the new or existing fire → the escape points round him:
+   * `strict` (deciding a cast) needs EVERY side he may step to connected; at the moment of ignition (`strict` false) one
+   * side is enough (he stands where he stands). An unreachable player (B6) has no route to keep open: cap only.
+   */
+  private admitFire(ctx: SimContext, discs: { pos: Vec3; r: number }[], P: Vec3, strict: boolean): boolean {
+    if (!discs.length) return false;
+    if (this.coverageWith(ctx, discs) > EMPRESS.maxBurnFrac) return false;
+    if (this.unreachT >= EMPRESS_AI.unreachAnswer) return true;
+    return this.routeOut(ctx, discs, P, strict);
+  }
+
+  /**
+   * The route rule (shared firepath: validated player-wide edges; solids, drops, hazards, other fire and the new discs
+   * block; fire already under his feet may be walked out of): from the player at P to where she is reached, inside her
+   * COURT (nothing outside it counts). P inside the NEW fire → from the escape points round him (strict: every side he
+   * may step to; else one).
+   */
+  private routeOut(ctx: SimContext, discs: { pos: Vec3; r: number }[], P: Vec3, strict: boolean): boolean {
+    const o: FirePathOptions = { rect: this.courtRect, cell: EMPRESS_AI.firePathCell, candidates: discs.map((d) => ({ pos: d.pos, radius: d.r })) };
+    const inNew = (q: Vec3) => discs.some((d) => Math.hypot(q.x - d.pos.x, q.z - d.pos.z) <= d.r + 0.35);
+    const inFire = (q: Vec3) => inNew(q) || this.fire!.burns(ctx, q, 'player');
+    // where she is reached: under / beside her — or, when that spot itself lies in the new fire (he stands under her
+    // hover and her bolts land round them both), the edge of that fire next to her
+    const at = this.reachPoint(ctx, P);
+    const goals = inNew(at) ? this.escapePoints(ctx, at, inFire) : [at];
+    if (!goals.length) return false;
+    // he is not in the new fire: one flood from where he stands (his own burning ground may be walked out of)
+    if (!inNew(P)) {
+      const flood = fireReachFrom(ctx, P, o);
+      return goals.some((g) => flood.reaches(g));
+    }
+    // he stands in it: ONE flood from where she is reached answers every side he may step to (the escape points are
+    // outside all fire by construction, so the start-patch rule is not needed at their end)
+    const outs = this.escapePoints(ctx, P, inFire);
+    if (!outs.length) return false;
+    const flood = fireReachFrom(ctx, goals[0], o);
+    return strict ? outs.every((q) => flood.reaches(q)) : outs.some((q) => flood.reaches(q));
+  }
+
+  /** Tests: is there a route for the player at P to her with `extra` discs burning too (the ignition-time rule)? */
+  pathExists(ctx: SimContext, extra: { pos: Vec3; r: number }[], P: Vec3): boolean {
+    return this.routeOut(ctx, extra, P, false);
+  }
+
+  /** Can this pattern be cast now: P in her court (line / ring), placeable, under the burn cap, every way out kept? */
   private choose(ctx: SimContext, wanted: Pattern, P: Vec3): Pattern | null {
     const order: Pattern[] = wanted === 'fan' ? ['fan'] : [wanted, 'fan'];
     for (const p of order) {
-      const discs = this.patternDiscs(p, P);
+      if (p !== 'fan' && !this.insideCourt(P, 0)) {
+        this.lastChoice = { wanted, chosen: null, reason: `${p}: target outside her court` };
+        continue;
+      }
+      const placed = this.placeable(ctx, this.patternDiscs(p, P), true);
+      if (p !== 'fan' && !placed.length) {
+        this.lastChoice = { wanted, chosen: null, reason: `${p}: nowhere to burn` };
+        continue;
+      }
+      // water never burns: the wet discs of a line / ring are cast (harmless there), only the dry ones are admitted
+      const discs = placed.filter((d) => !this.wet(ctx, d.pos));
       if (this.coverageWith(ctx, discs) > EMPRESS.maxBurnFrac) {
         this.lastChoice = { wanted, chosen: null, reason: `${p}: burn cap` };
         continue;
       }
-      if (!this.pathExists(ctx, discs, P)) {
+      // the fan's patches are admitted one by one where they land (B3); a line / ring is decided whole, strictly
+      if (p !== 'fan' && discs.length && !this.admitFire(ctx, discs, P, true)) {
         this.lastChoice = { wanted, chosen: null, reason: `${p}: would cut the path` };
         continue;
       }
@@ -1059,6 +1490,8 @@ export class EmpressActor implements BossActor {
   }
 
   private castTarget: Vec3 | null = null;
+  private stuckFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  private stuckT = 0;
 
   /** Start a levitation that casts `patterns` (back to back) at `P`. False (and a short hold) if nothing may be cast. */
   private startCast(ctx: SimContext, patterns: Pattern[], P: Vec3): boolean {
@@ -1080,13 +1513,18 @@ export class EmpressActor implements BossActor {
     this.castTarget = { ...P };
     this.shurikenHits = 0;
     this.baseY = this.pos.y;
-    // ceiling: never levitate into a solid
-    let h: number = EMPRESS.levitate.height;
-    while (h > 0.2 && !ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: this.baseY + h + 0.05, z: this.pos.z }, radius: R, height: H }))) h -= 0.1;
-    this.levTarget = Math.max(0, h);
+    // B5: the rise is SWEPT — the highest hover reachable without her body touching a solid on the way up (a slab
+    // between her and the full height caps the hover under it; a ceiling likewise)
+    let h = 0;
+    for (let y = 0.05; y <= EMPRESS.levitate.height + 1e-6; y += 0.05) {
+      if (!ctx.physics.isFree(this.standBox({ x: this.pos.x, y: this.baseY + y, z: this.pos.z }))) break;
+      h = y;
+    }
+    this.levTarget = h;
     this.charge = charge;
     this.setAct('rise');
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: EMPRESS.levitate.rise + charge });
+    // (the release is committed one step after the charge completes, B4: the tell lasts until then)
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: EMPRESS.levitate.rise + charge + FIXED_DT });
     return true;
   }
   private levTarget = 0;
@@ -1104,23 +1542,32 @@ export class EmpressActor implements BossActor {
     const lev = EMPRESS.levitate;
     if (this.act === 'rise') {
       const t = clamp(this.actT / lev.rise, 0, 1);
-      this.levH = this.levTarget * (1 - (1 - t) * (1 - t));
+      const want = this.levTarget * (1 - (1 - t) * (1 - t));
+      // swept per step: a body / solid moved over her stops the rise where she is (she hovers lower)
+      if (this.bodyFree(ctx, { x: this.pos.x, y: this.baseY + want, z: this.pos.z }, 0)) this.levH = want;
+      else this.levTarget = this.levH;
       if (t >= 1 - 1e-9) this.setAct('charge');
     } else if (this.act === 'charge') {
-      if (this.castTarget && this.perceived) this.castTarget = { ...this.perceived };
+      // she tracks him while he is in her court (a player outside it is not a target for her line / ring)
+      if (this.castTarget && this.perceived && this.insideCourt(this.perceived, 0)) this.castTarget = { ...this.perceived };
       if (this.castTarget) this.wantYaw = yawToward(this.pos, this.castTarget);
-      if (this.actT >= this.charge - 1e-9) {
+      // the release is DECIDED on the step before it is due and COMMITTED at the start of the next update (B4): a hit
+      // that arrives during this step — a fourth shuriken on the release frame — breaks the cast before any fire leaves
+      if (!this.pendingRelease && this.actT >= this.charge - 1e-9) {
         // R2: never release while a guard's strike is about to land, or without the second token — keep charging, ≤ +0.8 s
         const late = this.actT - this.charge;
-        const hold = (!this.secondHeld || this.guardStriking(ctx)) && late < EMPRESS_AI.releaseHoldMax - 1e-9;
-        if (!hold) {
-          const pat = this.castQueue.shift()!;
-          const P = this.castTarget ?? this.pos;
-          const at = ctx.time + this.landDelay(pat, P);
-          if (this.mayLand('cast', at - 0.05, at + 0.05)) this.land('cast', at - 0.05, at + 0.05);
+        const blocked = !this.secondHeld || this.guardStriking(ctx);
+        if (blocked && late >= EMPRESS_AI.releaseHoldMax - 1e-9) {
+          // (b) the hold timed out without the lock: the cast is CANCELLED (no fire without the second token)
+          this.stats.releaseCancelled++;
+          this.castQueue = [];
+          this.unland('cast');
+          this.castCd = 1.0;
+          this.descendFrom = this.levH;
+          this.setAct('descend');
+        } else if (!blocked) {
           if (late > 1e-9) this.stats.releaseHeld++;
-          this.release(ctx, pat, P);
-          this.setAct('cast');
+          this.pendingRelease = { pat: this.castQueue.shift()!, P: { ...(this.castTarget ?? this.pos) } };
         }
       }
     } else if (this.act === 'cast') {
@@ -1151,18 +1598,38 @@ export class EmpressActor implements BossActor {
     this.vel = { x: 0, y: 0, z: 0 };
   }
 
+  /** B4: the release decided last step goes out now — unless the cast was broken / cancelled in between. */
+  private commitRelease(ctx: SimContext): void {
+    const pr = this.pendingRelease;
+    this.pendingRelease = null;
+    if (!pr || this.act !== 'charge' || this.dead || !this.engaged) return;
+    let pat = pr.pat;
+    // B3: a line / ring is admitted again at its release against the fire and the player as they are now
+    if (pat !== 'fan' && this.choose(ctx, pat, pr.P) !== pat) pat = 'fan';
+    const at = ctx.time + this.landDelay(pat, pr.P);
+    if (this.mayLand('cast', at - 0.05, at + 0.05)) this.land('cast', at - 0.05, at + 0.05);
+    this.release(ctx, pat, pr.P);
+    this.setAct('cast');
+  }
+
   private release(ctx: SimContext, pat: Pattern, P: Vec3): void {
     this.stats.casts[pat]++;
-    if (pat === 'fan') this.castFan(ctx, P);
-    else if (pat === 'line') {
-      const { a, b } = this.lineThrough(P);
+    if (pat === 'fan') {
+      this.castFan(ctx, P);
+      // (a) the danger of a fan is its bolts' arrival: a second tell, at the target, lasting their flight
+      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: this.landDelay('fan', P) });
+    } else if (pat === 'line') {
+      const { a, b } = this.lineThrough(P, ctx);
       this.effects.push({ kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false });
       this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       this.effects.push({ kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false });
+      // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
+      // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
       this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime });
-      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: EMPRESS.ring.closeTime });
+      const reach = EMPRESS.ring.thickness / 2 + 0.3;
+      ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
     }
   }
 
@@ -1195,9 +1662,17 @@ export class EmpressActor implements BossActor {
     }
   }
 
+  /** A bolt's patch where it landed — admitted again there (B3): in her court, placeable, and a way out kept. */
   private boltLanded(ctx: SimContext, at: Vec3): void {
+    if (this.dead || !this.engaged) return;
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
-    this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x: at.x, y: g.y, z: at.z }, radius: TUNE.fanPatch, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
+    const disc = this.placeable(ctx, [{ pos: { x: at.x, y: g.y, z: at.z }, r: TUNE.fanPatch }]);
+    const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    if (!disc.length || (P && !this.admitFire(ctx, disc, P, false))) {
+      this.stats.refusedIgnitions++;
+      return;
+    }
+    this.ignite(ctx, disc[0].pos, disc[0].r);
   }
 
   ringRadius(e: RingEffect, now: number): number {
@@ -1228,8 +1703,12 @@ export class EmpressActor implements BossActor {
           deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
         }
       }
-      if (r <= 0) {
-        this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { ...e.centre }, radius: EMPRESS_AI.ringCentrePatch, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
+      // it ignites at its centre exactly startTime + closeTime (groundTell), admitted again then (B3)
+      if (ctx.time + 1e-9 >= e.start + EMPRESS.ring.closeTime) {
+        const disc = this.placeable(ctx, [{ pos: { ...e.centre }, r: EMPRESS_AI.ringCentrePatch }]);
+        const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+        if (disc.length && (!P || this.admitFire(ctx, disc, P, false))) this.ignite(ctx, disc[0].pos, disc[0].r);
+        else this.stats.refusedIgnitions++;
         this.effects.splice(i, 1);
       }
     }
@@ -1241,6 +1720,22 @@ export class EmpressActor implements BossActor {
   }
 
   private lightLine(ctx: SimContext, e: LineEffect): void {
+    // admitted again at ignition (B3): the discs that may burn, and the player's way out as he stands now; refused → it
+    // fizzles (no flame, no hit)
+    const len0 = distXZ(e.a, e.b);
+    const n0 = Math.max(1, Math.ceil(len0 / EMPRESS_AI.lineSpacing));
+    const discs0: { pos: Vec3; r: number }[] = [];
+    for (let i = 0; i <= n0; i++) {
+      const x = e.a.x + ((e.b.x - e.a.x) * i) / n0;
+      const z = e.a.z + ((e.b.z - e.a.z) * i) / n0;
+      discs0.push({ pos: { x, y: ctx.physics.groundHeight(x, z, e.a.y + 1).y, z }, r: EMPRESS.line.halfWidth });
+    }
+    const discs = this.placeable(ctx, discs0);
+    const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
+    if (!discs.length || (P && !this.admitFire(ctx, discs, P, false))) {
+      this.stats.refusedIgnitions++;
+      return;
+    }
     // 1 pip to anyone on it at this instant (not in water, not jumping over it)
     for (const a of ctx.actors) {
       if (a.faction === 'enemy' || !a.alive()) continue;
@@ -1250,20 +1745,13 @@ export class EmpressActor implements BossActor {
       if (segDistXZ(e.a, e.b, feet) <= EMPRESS.line.halfWidth + 0.3)
         deliverHit(ctx, a, makeHit({ id: this.id, pos: feet }, a, { kind: 'enemyFire', damage: EMPRESS.line.damage, knockback: 2, from: { x: feet.x + 0.01, y: feet.y, z: feet.z } }));
     }
-    const len = distXZ(e.a, e.b);
-    const n = Math.max(1, Math.ceil(len / EMPRESS_AI.lineSpacing));
-    for (let i = 0; i <= n; i++) {
-      const x = e.a.x + ((e.b.x - e.a.x) * i) / n;
-      const z = e.a.z + ((e.b.z - e.a.z) * i) / n;
-      const y = ctx.physics.groundHeight(x, z, e.a.y + 1).y;
-      this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x, y, z }, radius: EMPRESS.line.halfWidth, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
-    }
+    for (const d of discs) this.ignite(ctx, d.pos, d.r);
   }
 
   // ---------------------------------------------------------------- melee: the two-cut
   private startCut(ctx: SimContext): boolean {
     const t1 = ctx.time + EMPRESS.twoCut.telegraph;
-    const t2 = t1 + EMPRESS.twoCut.gap;
+    const t2 = t1 + this.cutGap();
     if (!this.mayLand('cut1', t1 - FIXED_DT, t1) || !this.mayLand('cut2', t2 - FIXED_DT, t2)) return false;
     this.land('cut1', t1 - FIXED_DT, t1);
     this.land('cut2', t2 - FIXED_DT, t2);
@@ -1274,10 +1762,14 @@ export class EmpressActor implements BossActor {
     return true;
   }
 
+  /** (a) the second cut follows ≥ 21 frames after the first (its own tell in between). */
+  private cutGap(): number {
+    return Math.max(EMPRESS.twoCut.gap, EMPRESS_AI.cut2Gap);
+  }
   private cutStep(ctx: SimContext): void {
-    const due = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : EMPRESS.twoCut.telegraph + EMPRESS.twoCut.gap;
+    const due = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : EMPRESS.twoCut.telegraph + this.cutGap();
     if (this.actT < due - 1e-9) {
-      if (this.perceived && this.actT < EMPRESS.twoCut.telegraph * 0.6) this.wantYaw = yawToward(this.pos, this.perceived);
+      if (this.perceived && this.cutsLeft === 2 && this.actT < EMPRESS.twoCut.telegraph * EMPRESS_AI.cutCommit) this.wantYaw = yawToward(this.pos, this.perceived);
       return;
     }
     this.cutOnce = new HitOnce();
@@ -1288,6 +1780,8 @@ export class EmpressActor implements BossActor {
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: EMPRESS.twoCut.damage, knockback: EMPRESS_AI.cutKnockback }));
     }
     this.unland(this.cutsLeft === 2 ? 'cut1' : 'cut2');
+    // (a) cut 2 has its own tell: from cut 1 to cut 2
+    if (this.cutsLeft === 2) ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: this.cutGap() });
     this.cutsLeft--;
     if (this.cutsLeft <= 0) this.setAct('cutRecover');
   }
@@ -1300,21 +1794,38 @@ export class EmpressActor implements BossActor {
   // ---------------------------------------------------------------- lost: hover at the court centre
   private hover(ctx: SimContext): boolean {
     if (this.perceived || !this.playerPhased(ctx)) {
-      this.levH = 0;
-      this.pos.y = this.baseY;
+      // he is back: she comes down (the swept descent: never onto a body)
+      if (this.levH > 0) {
+        this.descendFrom = this.levH;
+        this.setAct('descend');
+        return true;
+      }
       this.setAct('move');
       return false;
     }
-    const c = { x: (this.court.min.x + this.court.max.x) / 2, y: this.post.y, z: (this.court.min.z + this.court.max.z) / 2 };
-    if (distXZ(this.pos, c) > 0.6 && this.levH <= 0) {
-      this.moveTo(ctx, c, EMPRESS.runSpeed * 0.6, 0.5);
-      return false;
-    }
+    // she rises low where she is, then GLIDES (hovering: water, not ground, under her is fine) to the court centre —
+    // every step's body swept against solids and bodies
     if (this.levH <= 0) this.baseY = this.pos.y;
-    this.levH = Math.min(EMPRESS_AI.lostHover, this.levH + ctx.dt * 2);
-    this.pos.y = this.baseY + this.levH;
+    const up = Math.min(EMPRESS_AI.lostHover, this.levH + ctx.dt * 2);
+    if (this.bodyFree(ctx, { x: this.pos.x, y: this.baseY + up, z: this.pos.z }, 0)) this.levH = up;
+    const c = { x: (this.court.min.x + this.court.max.x) / 2, y: this.post.y, z: (this.court.min.z + this.court.max.z) / 2 };
+    const d = distXZ(this.pos, c);
     this.vel = { x: 0, y: 0, z: 0 };
-    this.wantYaw += ctx.dt * 0.8;
+    if (this.levH >= EMPRESS_AI.lostHover - 1e-6 && d > 0.3) {
+      const sp = Math.min(d, EMPRESS.runSpeed * 0.5 * ctx.dt);
+      const nx = this.pos.x + ((c.x - this.pos.x) / d) * sp;
+      const nz = this.pos.z + ((c.z - this.pos.z) / d) * sp;
+      const g = ctx.physics.groundHeight(nx, nz, this.baseY + 1).y;
+      const base = Math.abs(g - this.baseY) <= MOVE.stepHeight ? g : this.baseY;
+      if (this.bodyFree(ctx, { x: nx, y: base + this.levH, z: nz }, 0)) {
+        this.vel = { x: (nx - this.pos.x) / ctx.dt, y: 0, z: (nz - this.pos.z) / ctx.dt };
+        this.pos.x = nx;
+        this.pos.z = nz;
+        this.baseY = base;
+      }
+      this.wantYaw = yawToward(this.pos, c);
+    } else this.wantYaw += ctx.dt * 0.8;
+    this.pos.y = this.baseY + this.levH;
     return true;
   }
 
@@ -1382,7 +1893,8 @@ export class EmpressActor implements BossActor {
    * squad landing — a guard's strike, her own cast or cut — is reserved within the squad's slash spacing of now, so no two
    * hits on him land within 0.25 s across steel, bolt and burn.
    */
-  private readonly admitBurn = (ctx: SimContext, _victim: Actor): boolean => !this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time);
+  private readonly admitBurn = (ctx: SimContext, victim: Actor): boolean =>
+    victim !== ctx.player || ((!this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time)) && this.gateOpen(ctx));
 
   /** Tokens (tests / debug). */
   tokens(): { own: boolean; second: boolean } {
@@ -1456,7 +1968,9 @@ export class EmpressActor implements BossActor {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const g = ctx.physics.groundHeight(nx, nz, this.supportY + MOVE.stepHeight + 0.05).y;
-      if (this.supportY - g > 0.6 || hazardAt(ctx.physics, { x: nx, y: g, z: nz })) {
+      // B5: she never walks into water (wet footing) — the channel is the player's refuge
+      const intoWater = this.act !== 'home' && this.wet(ctx, { x: nx, y: g, z: nz }) && !this.wet(ctx, this.pos);
+      if (this.supportY - g > 0.6 || hazardAt(ctx.physics, { x: nx, y: g, z: nz }) || intoWater) {
         this.vel.x = 0;
         this.vel.z = 0;
       }
@@ -1495,7 +2009,7 @@ export class EmpressActor implements BossActor {
       case 'stagger':
         return clamp(this.actT / EMPRESS.staggerTime, 0, 1);
       case 'drop':
-        return clamp(this.actT / TUNE.breakStun, 0, 1);
+        return this.dropLandedAt === null ? 0 : clamp((this.lastTime - this.dropLandedAt) / TUNE.breakStun, 0, 1);
       case 'dead':
         return clamp(this.deadTime / NINJA.corpseTime, 0, 1);
       default:
@@ -1547,7 +2061,12 @@ export class EmpressActor implements BossActor {
   }
 
   view(): CharacterView {
-    const telegraph = this.act === 'rise' || this.act === 'charge' ? ('fire' as const) : this.act === 'cutTell' && this.actT < EMPRESS.twoCut.telegraph ? ('slash' as const) : undefined;
+    const cutT = this.act === 'cutTell' ? (this.cutsLeft === 2 ? this.actT : this.actT - EMPRESS.twoCut.telegraph) : 0;
+    const cutDur = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : this.cutGap();
+    const telegraph = this.act === 'rise' || this.act === 'charge' ? ('fire' as const) : this.act === 'cutTell' && cutT < cutDur ? ('slash' as const) : undefined;
+    // (a) committed: a cut past its commit point (it stops tracking); a cast in its last castCommit s before the release
+    const committed =
+      (this.act === 'cutTell' && cutT >= cutDur * EMPRESS_AI.cutCommit) || (this.act === 'charge' && (!!this.pendingRelease || this.actT >= this.charge - EMPRESS_AI.castCommit));
     return {
       id: this.id,
       kind: 'shogun',
@@ -1573,6 +2092,7 @@ export class EmpressActor implements BossActor {
       aim: null,
       targetId: this.engaged ? this.playerId : null,
       ...(telegraph ? { telegraph } : {}),
+      ...(telegraph && committed ? { telegraphCommitted: true } : {}),
     };
   }
 

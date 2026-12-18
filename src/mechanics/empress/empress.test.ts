@@ -40,7 +40,8 @@ describe('the cast loop and its tells', () => {
     });
     expect(maxY).toBeCloseTo(EMPRESS.levitate.height, 1);
     const tel = firstTell(w)[0];
-    expect(tel.p.duration).toBeCloseTo(EMPRESS.levitate.rise + EMPRESS.levitate.charge, 6);
+    // E6 B4: the release is committed one step after the charge completes (a hit arriving that step still breaks it)
+    expect(tel.p.duration).toBeCloseTo(EMPRESS.levitate.rise + EMPRESS.levitate.charge + FIXED_DT, 6);
     expect(acts.join(' ')).toContain('rise charge cast descend recover');
     expect(w.empress.view().anim === 'levitate' || acts.includes('rise')).toBe(true);
   });
@@ -129,7 +130,7 @@ describe('phase 2', () => {
     });
     expect(rises).toBe(1);
     expect(casts()).toBe(2);
-    const tel = firstTell(w).find((t) => Math.abs((t.p.duration as number) - (EMPRESS.levitate.rise + 1.6)) < 1e-9);
+    const tel = firstTell(w).find((t) => Math.abs((t.p.duration as number) - (EMPRESS.levitate.rise + 1.6 + FIXED_DT)) < 1e-9);
     expect(tel).toBeDefined();
   });
 });
@@ -428,7 +429,8 @@ describe('mobility safety, squad, events, stealth rules', () => {
       const e = w.empress;
       const act = e.debug().act;
       if (act === 'dash' || act === 'move') {
-        if (!w.sim.physics.isFree(bodyBox({ pos: { ...e.pos, y: e.pos.y + 0.05 }, radius: EMPRESS.radius * 0.9, height: EMPRESS.height - 0.1 }))) bad++;
+        // (from a step's clearance above the feet: standing on the channel's sloped bank is not "inside geometry")
+        if (!w.sim.physics.isFree(bodyBox({ pos: { ...e.pos, y: e.pos.y + 0.25 }, radius: EMPRESS.radius * 0.9, height: EMPRESS.height - 0.3 }))) bad++;
         if (hazardAt(w.sim.physics, e.pos)) bad++;
       }
       dists.push(distXZ(e.pos, w.player.pos));
