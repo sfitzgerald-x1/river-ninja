@@ -3,6 +3,7 @@
 // 'projectileImpact' with onEntity false queues the impact. Ninjas read the queue on their next update (they cannot
 // receive a SimContext inside an event listener), so the distraction lands one step after the impact.
 import type { GameEvents, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
@@ -37,6 +38,10 @@ export class Ears {
 
   /** Drop impacts older than a second (called once per step by any ninja). */
   tick(time: number): void {
+    // E-SLEEP: when NO ninja ticked for a while (all asleep under the Sim's activation), impacts heard since were stamped
+    // with the stale last tick time — restamp them as of the previous step (what they would have carried had a ninja
+    // ticked every step), so a waking ninja does not find them already a second old. Every-step ticking: untouched.
+    if (time - this.time > FIXED_DT * 1.5) for (const im of this.impacts) if (im.time === this.time) im.time = time - FIXED_DT;
     this.time = time;
     while (this.impacts.length && time - this.impacts[0].time > 1) this.impacts.shift();
   }
