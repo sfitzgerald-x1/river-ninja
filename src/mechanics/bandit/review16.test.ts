@@ -1,0 +1,98 @@
+// K8b.4 — support over his FULL FOOTPRINT in every sweep he makes himself: the step-in never buries his feet in a kerb
+// (it mounts it legally or stops short), and an open slope never wall-stuns a charge — only a real wall does.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT } from '../../core/contract';
+import { box3, distXZ } from '../../core/math';
+import { BANDIT_KING } from '../shared/tuning';
+import { applyIntendedKing } from './bots';
+import { at, flatLevel, setup, setupReal } from './kingkit';
+
+const DT = FIXED_DT;
+const K = BANDIT_KING;
+let restore: () => void = () => {};
+beforeAll(() => {
+  restore = applyIntendedKing();
+});
+afterAll(() => restore());
+
+describe('K8b.4: the step-in and a 34 cm kerb', () => {
+  const kerb = () => flatLevel([{ id: 99_101, box: box3(-4, 0, 0, 4, 0.34, 5), material: 'stone', tag: 'kerb' }]);
+  it('the reviewer repro, a NATURAL engage: the King at (0, 0, −0.82), a stationary player on the kerb at (0, 0.34, 1.7) — never embedded (the per-tick body check), his flurry comes', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -0.82), yaw: 0, groupId: 9 }], at(0, 0.34, 1.7), kerb(), Math.PI, { henchmen: false });
+    const k = w.king();
+    const ys: number[] = [];
+    for (let i = 0; i < Math.round(3 / DT); i++) {
+      Object.assign(w.player.pos, at(0, 0.34, 1.7));
+      w.step(); // checkBodies throws on any tick he is inside the kerb
+      if (k.currentState() === 'tell' || k.currentState() === 'retell' || k.currentState() === 'swing') ys.push(k.pos.y);
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+    }
+    console.log(`[k8b.4] kerb, natural: flurry ticks ${ys.length}, y range ${Math.min(...ys).toFixed(3)}…${Math.max(...ys).toFixed(3)}`);
+    expect(ys.length).toBeGreaterThan(0);
+  });
+  it('the same, a FORCED flurry from the start: never embedded', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -0.82), yaw: 0, groupId: 9 }], at(0, 0.34, 1.7), kerb(), Math.PI, { henchmen: false });
+    w.run(0.02);
+    const k = w.king();
+    expect(k.debugStartAttack('flurry', w.ctx())).toBe(true);
+    for (let i = 0; i < Math.round(1.6 / DT); i++) {
+      Object.assign(w.player.pos, at(0, 0.34, 1.7));
+      w.step();
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+    }
+    expect(distXZ(k.pos, w.player.pos)).toBeGreaterThan(1.2);
+  });
+});
+
+describe('K8b.4: an open slope never stuns a charge; a real wall on a slope does, at contact', () => {
+  for (const grade of [0.1, 0.2, 0.3]) {
+    for (const dir of ['up', 'down'] as const) {
+      it(`${dir} a ${grade * 100} % grade with no solid: the full charge, no wall contact, no stun`, () => {
+        const h = (_x: number, z: number) => -grade * z; // uphill toward −z
+        const z0 = dir === 'up' ? 8 : -8;
+        const yaw = dir === 'up' ? Math.PI : 0;
+        const w = setupReal([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, h(0, z0), z0), yaw, groupId: 9 }], at(0, h(0, 0), 0), flatLevel([], [], h), 0, { henchmen: false, check: false });
+        w.run(0.05);
+        const k = w.king();
+        expect(k.debugStartAttack('charge', w.ctx())).toBe(true);
+        let charged = false;
+        let from: { x: number; z: number } | null = null;
+        let travelled = 0;
+        let stunned = false;
+        for (let i = 0; i < Math.round(2.5 / DT); i++) {
+          if (charged) Object.assign(w.player.pos, at(-8, h(-8, 0), 0)); // out of the lane
+          w.step();
+          if (k.currentState() === 'charge' && !charged) {
+            charged = true;
+            from = { x: k.pos.x, z: k.pos.z };
+          }
+          if (from) travelled = Math.max(travelled, Math.hypot(k.pos.x - from.x, k.pos.z - from.z));
+          if (k.currentState() === 'stun') stunned = true;
+        }
+        console.log(`[k8b.4] ${dir} ${grade * 100} %: travelled ${travelled.toFixed(2)} m, stun ${stunned}, wallContact ${w.events('wallContact').length}`);
+        expect(w.events('wallContact', (e) => e.id === k.id)).toHaveLength(0);
+        expect(stunned).toBe(false);
+        expect(travelled).toBeGreaterThan(K.charge.maxDistance - 1);
+      });
+    }
+  }
+  it('a real palisade across a 20 % upslope: he stops at contact and is stunned', () => {
+    const h = (_x: number, z: number) => -0.2 * z;
+    const wall = { id: 99_102, box: box3(-6, -5, -4.6, 6, 6, -4), material: 'wood' as const, tag: 'palisade' };
+    const w = setupReal([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, h(0, 8), 8), yaw: Math.PI, groupId: 9 }], at(0, h(0, 0), 0), flatLevel([wall], [], h), 0, { henchmen: false, check: false });
+    w.run(0.05);
+    const k = w.king();
+    expect(k.debugStartAttack('charge', w.ctx())).toBe(true);
+    let charged = false;
+    for (let i = 0; i < Math.round(2.5 / DT); i++) {
+      if (charged) Object.assign(w.player.pos, at(-8, h(-8, 0), 0));
+      w.step();
+      if (k.currentState() === 'charge') charged = true;
+      if (k.currentState() === 'stun') break;
+    }
+    console.log(`[k8b.4] palisade on a 20 % upslope: stopped at z ${k.pos.z.toFixed(2)} (wall face −4), state ${k.currentState()}`);
+    expect(k.currentState()).toBe('stun');
+    expect(w.events('wallContact', (e) => e.id === k.id)).toHaveLength(1);
+    expect(k.pos.z).toBeLessThanOrEqual(-4 + K.radius + 0.2); // within one sweep sub-step of contact
+  });
+});
