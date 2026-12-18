@@ -143,6 +143,10 @@ export class Rig {
   groundSampler?: GroundSampler;
   private ground?: GroundFit;
   private upper?: UpperBlend;
+  private sliding = false;
+  private trim = 1;
+  private trimFrom = 1;
+  private trimFade = 1;
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
   private blend: { bone: T.Bone; from: T.Quaternion; pos: T.Vector3; raw: T.Quaternion; rawPos: T.Vector3 }[];
@@ -482,8 +486,10 @@ export class Rig {
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
-    // A very early input can even interrupt the blend *into* the landing roll.
-    if (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)
+    // Don't stand the hips up under a seated chest on the first frame of
+    // an interrupted slide. Leave the normal attack and plant timing alone.
+    const leavingSlide = this.sliding && a !== 'slide' && a !== 'slideAttack';
+    if (!leavingSlide && (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0))
       this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
@@ -891,7 +897,8 @@ export class Rig {
     }
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
-      (this.bow ??= new Bow()).pose(v, this.parts);
+      this.bow ??= new Bow();
+      if (!swept || !this.ground) this.bow.pose(v, this.parts);
     }
     if (
       (this.boss && this.variant) ||
@@ -906,12 +913,26 @@ export class Rig {
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
     this.upper?.finish(this, this.contacts);
-    if (a === 'slide' || a === 'slideAttack') {
-      // Arm IK refreshes the forearm children, so reveal the whole kit last.
-      const size = a === 'slide' ? 0 : smoothstep(0.29, 0.68, v.animProgress);
-      for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point.setScalar(size));
+    // Arm IK refreshes the forearm children. Ease out of the last displayed
+    // reveal, even when a hit interrupts the slide before stand-up starts.
+    const sliding = a === 'slide' || a === 'slideAttack';
+    if (this.sliding && !sliding) {
+      this.trimFrom = this.trim;
+      this.trimFade = 0;
+    } else this.trimFade = sliding ? 1 : Math.min(1, this.trimFade + dt / 0.14);
+    this.sliding = sliding;
+    if (sliding) this.trim = a === 'slide' ? 0 : smoothstep(0.29, 0.68, v.animProgress);
+    else if (this.trimFade < 1) {
+      const reveal = smoothstep(0, 1, this.trimFade);
+      this.trim = this.trimFrom + (1 - this.trimFrom) * reveal;
+      // The scabbard was fully hidden, even during a partial panel reveal.
+      this.parts.sash.matrixWorld.scale(this.point.setScalar(reveal));
+    } else this.trim = 1;
+    if (this.trim < 1) {
+      this.point.setScalar(this.trim);
+      for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point);
     }
-    if (swept) this.ground?.fit(v, this, this.groundSampler);
+    if (swept) this.ground?.fit(v, this, this.groundSampler, this.bow);
     else this.ground?.reset();
   }
   dispose() {

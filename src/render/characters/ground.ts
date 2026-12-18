@@ -3,6 +3,7 @@ import type { CharacterView, GroundSampler } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import { joints, model, type Costume } from './model';
 import type { Rig } from './pose';
+import type { Bow } from './bow';
 
 const up = new T.Vector3(0, 1, 0);
 const supports = new Map<Costume, Float32Array[]>();
@@ -47,7 +48,7 @@ export class GroundFit {
     this.state = '';
   }
 
-  fit(v: CharacterView, rig: Rig, sample?: GroundSampler) {
+  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow) {
     const down = v.anim === 'knockdown';
     if (this.state !== v.anim) {
       // One sample on landing and one on rising, including any knockback.
@@ -58,6 +59,13 @@ export class GroundFit {
       this.state = v.anim;
     }
     const w = down ? smoothstep(0.09, 0.31, v.animProgress) : 1 - smoothstep(0.61, 0.88, v.animProgress);
+    const delta = this.local.subVectors(v.pos, this.origin).dot(this.normal);
+    const n = this.local.copy(this.normal).applyAxisAngle(up, -rig.yaw);
+    this.turn.setFromUnitVectors(up, n).slerp(this.inverse.identity(), 1 - w);
+    // Pull the plane back through the partial slope rotation. The bow still
+    // needs this plane after the torso has returned to vertical.
+    n.applyQuaternion(this.inverse.copy(this.turn).invert());
+    bow?.pose(v, rig.parts, n, delta);
     if (!w) return;
     // Cloth compresses against the back, rather than propping up the
     // whole body by the length of the hanging tunic or the hat brim.
@@ -66,16 +74,11 @@ export class GroundFit {
       const i = panel.index;
       const k = i === hip ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
       const m = rig.matrices[i];
-      this.local.setFromMatrixPosition(m);
-      m.premultiply(this.shift.makeScale(1, 1 - k * fold, 1)).setPosition(this.local);
-      panel.folded.copy(m);
+      // Scale the vertical basis about the panel's own pivot.
+      panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);
+      m.copy(panel.folded);
     }
-    const delta = this.local.subVectors(v.pos, this.origin).dot(this.normal);
-    const n = this.local.copy(this.normal).applyAxisAngle(up, -rig.yaw);
-    this.turn.setFromUnitVectors(up, n).slerp(this.inverse.identity(), 1 - w);
-    // Pull the plane back through the partial slope rotation. Test only
-    // visible sockets, after IK and the bow/string transforms have settled.
-    n.applyQuaternion(this.inverse.copy(this.turn).invert());
+    // Test only visible sockets, after IK and the bow/string transforms.
     let min = Math.min(rig.parts.hood.matrixWorld.elements[13] - 0.2, rig.parts.hips.matrixWorld.elements[13] - 0.115);
     for (let j = 0; j < this.support.length; j++) {
       const m = rig.matrices[j].elements,

@@ -1040,7 +1040,7 @@ describe('3D character renderer', () => {
   );
 
   it.each(['blade', 'archer', 'phantom', 'bandit'] as const)(
-    'supports the full downed %s costume in both directions on flat and sloped ground',
+    'supports the full downed %s costume through recovery along and across slopes',
     (role) => {
       const g = model('ninja', role),
         r = new Rig(library, 'ninja', role, g),
@@ -1048,7 +1048,7 @@ describe('3D character renderer', () => {
       v.kind = 'ninja';
       v.ninjaClass = role;
       v.pos.y = 3;
-      for (const yaw of [0, Math.PI])
+      for (const yaw of [0, Math.PI, Math.PI / 2, -Math.PI / 2])
         for (const slope of [0, 0.25]) {
           v.yaw = yaw;
           const sampler = vi.fn(() => ({ y: 3, normal: new T.Vector3(0, 1, -slope).normalize() }));
@@ -1066,6 +1066,11 @@ describe('3D character renderer', () => {
               if (m[0] || m[1] || m[2]) lowest = Math.min(lowest, point.y - slope * point.z);
             });
             expect(lowest).toBeGreaterThanOrEqual(-0.001);
+            if (role === 'archer') {
+              const grip = new T.Vector3(0, 0.069, 0).applyMatrix4(r.parts.handL.matrixWorld);
+              const handle = new T.Vector3().setFromMatrixPosition(r.parts.bow.matrixWorld);
+              expect(grip.distanceTo(handle)).toBeLessThan(0.001);
+            }
             if (tick >= 32 && tick <= 41) expect(lowest).toBeLessThan(0.025);
           }
           expect(sampler).toHaveBeenCalledTimes(2);
@@ -1074,6 +1079,34 @@ describe('3D character renderer', () => {
       g.dispose();
     },
   );
+
+  it.each([15, 30])('starts the wrist and weapon blend on the displayed frame at %i Hz', (hz) => {
+    const dt = 1 / hz;
+    for (const attack of ['sprintAttack', 'slideAttack', 'berserk'] as const) {
+      const r = new Rig(library, 'player'),
+        v = hero();
+      const low = attack === 'slideAttack';
+      const { handL, handR, sword } = r.parts;
+      const last = [handL, handR, sword].map(() => new T.Matrix4());
+      for (let tick = -5; tick <= 2; tick++) {
+        v.anim = tick < 0 ? (low ? 'slide' : attack === 'berserk' ? 'idle' : 'sprint') : tick === 2 ? 'hurt' : attack;
+        v.animTime = (tick < 0 ? tick + 6 : tick % 2) * dt;
+        v.animProgress = tick === 1 ? dt / 0.62 : 0;
+        v.height = low && tick < 0 ? 0.85 : 1.7;
+        v.vel.z = tick < 0 && attack !== 'berserk' ? 12.5 : 0;
+        v.pos.z = tick * dt * v.vel.z;
+        r.pose(v, dt);
+        for (const [i, part] of [handL, handR, sword].entries()) {
+          if (tick === 0 || tick === 2) {
+            for (const [k, x] of part.matrixWorld.elements.entries()) expect(x).toBeCloseTo(last[i].elements[k], 5);
+          }
+          if (tick === 1 && part === handR) expect(part.matrixWorld.equals(last[i])).toBe(false);
+          last[i].copy(part.matrixWorld);
+        }
+      }
+      r.dispose();
+    }
+  });
 
   it.each(['sprintAttack', 'slideAttack', 'berserk'] as const)(
     'blends both wrists and the held prop through %s entry, exit and interruption at 240 Hz',
@@ -1116,6 +1149,31 @@ describe('3D character renderer', () => {
       }
     },
   );
+
+  it.each([14, 70])('eases all five panels out of a slide interrupted at tick %i of 240 Hz', (tick) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    const { hips, thighL, thighR, armL, armR } = r.parts;
+    const panels = [hips, thighL, thighR, armL, armR];
+    const last = panels.map(() => 0);
+    for (let i = -1; i <= 36; i++) {
+      v.anim = i < 0 ? 'slideAttack' : 'hurt';
+      v.animTime = (i < 0 ? tick : i) / 240;
+      v.animProgress = v.animTime / (i < 0 ? 0.63 : 0.3);
+      r.pose(v, 1 / 240);
+      for (const [j, part] of panels.entries()) {
+        const size = new T.Vector3().setFromMatrixColumn(part.matrixWorld, 0).length() / part.scale.x;
+        if (i === 0) expect(size).toBeCloseTo(last[j], 5);
+        if (i > 0) {
+          expect(size).toBeGreaterThanOrEqual(last[j] - 0.00001);
+          expect(size - last[j]).toBeLessThan(0.045);
+        }
+        if (i === 36) expect(size).toBeCloseTo(0.901, 4);
+        last[j] = size;
+      }
+    }
+    r.dispose();
+  });
 
   it('reveals hip, thigh and arm panels together after slide IK', () => {
     const r = new Rig(library, 'player'),

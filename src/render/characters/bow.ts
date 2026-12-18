@@ -33,7 +33,7 @@ export class Bow {
   private q = new T.Quaternion();
   private orientation = new T.Euler();
   private unit = new T.Vector3(1, 1, 1);
-  pose(v: CharacterView, parts: Rig['parts']) {
+  pose(v: CharacterView, parts: Rig['parts'], plane?: T.Vector3, distance = 0) {
     const { bow, handL, handR, arrow } = parts;
     const p = clamp(v.animProgress, 0, 1);
     const loading = drawingBow(v);
@@ -48,7 +48,16 @@ export class Bow {
     // Leave room for the recurved limb and upslope tip as the torso
     // unwinds to vertical during the last part of get-up.
     const clearance = 0.04 + (v.anim === 'getUp' ? 0.075 * smoothstep(0.48, 0.76, p) : 0);
-    const roll = swept ? Math.acos(clamp((grip.y - clearance) / 0.71, 0, 1)) : -0.27 * lift;
+    let roll = swept ? Math.acos(clamp((grip.y - clearance) / 0.71, 0, 1)) : -0.27 * lift;
+    if (plane) {
+      // Keep the grip fixed and limit the normal projection of both limbs.
+      // Include the 0.76 m tips, 0.22 m recurve and grip thickness.
+      // Build both strings from the corrected tips below.
+      const available = grip.dot(plane) + distance - 0.034 - 0.22 * Math.abs(plane.z);
+      const tilt = Math.atan2(plane.x, plane.y);
+      const limit = Math.acos(clamp(available / (0.765 * Math.hypot(plane.x, plane.y)), 0, 1));
+      roll = clamp(roll + tilt, limit, Math.PI - limit) - tilt;
+    }
     bow.matrixWorld.makeRotationFromEuler(this.orientation.set(-pitch, 0.32 * lift, roll, 'XZY')).setPosition(grip);
     const drawn = loading ? smoothstep(0.19, 0.35, p) : firing ? 1 - smoothstep(0, 0.19, p) : 0;
     const nock = this.nock.set(0, 0.029, -0.195).applyMatrix4(bow.matrixWorld);

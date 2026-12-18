@@ -17,6 +17,10 @@ export class UpperBlend {
   private progress = 1;
   private step = 1;
   private parent = new T.Quaternion();
+  private parentInverse = new T.Matrix4();
+  private spineFrame = new T.Matrix4();
+  private spineOrigin = new T.Vector3();
+  private spineRest = new T.Vector3();
   private applied = false;
   private start = new T.Quaternion();
   private startSize = new T.Vector3();
@@ -39,13 +43,17 @@ export class UpperBlend {
   // Snapshot before Contacts.restore, including interrupted blends. Return
   // the destination rotations first so the mixer's rest caches stay clean.
   begin(v: CharacterView, rig: Rig, dt: number) {
-    if (v.anim !== this.last) {
+    const entering = v.anim !== this.last;
+    if (entering) {
       const blend = this.last && (this.applied || procedural(this.last) || procedural(v.anim));
       this.progress = blend ? 0 : 1;
       if (blend) {
+        this.spineFrame.copy(this.spine.matrixWorld);
         for (const j of this.joints) {
-          if (j.bone === this.spine) j.bone.getWorldQuaternion(j.start);
-          else j.start.copy(j.bone.quaternion);
+          if (j.bone === this.spine) {
+            this.spineFrame.decompose(this.spineOrigin, j.start, this.scale);
+            j.start.normalize();
+          } else j.start.copy(j.bone.quaternion);
         }
         this.left.setFromMatrixPosition(rig.parts.handL.matrixWorld);
         this.right.setFromMatrixPosition(rig.parts.handR.matrixWorld);
@@ -54,11 +62,18 @@ export class UpperBlend {
       this.last = v.anim;
     }
     if (this.applied) {
+      this.spine.position.copy(this.spineRest);
       for (const j of this.joints) j.bone.quaternion.copy(j.raw);
       this.applied = false;
     }
-    const duration = v.anim === 'slideAttack' ? 0.047 : v.anim === 'sprintAttack' ? 0.063 : 0.09;
     if (this.progress >= 1) return;
+    // dt on entry belongs to the previous pose. At 15 Hz it can consume
+    // the entire draw before the first attack sample is even displayed.
+    if (entering) {
+      this.step = 0;
+      return;
+    }
+    const duration = v.anim === 'slideAttack' ? 0.047 : v.anim === 'sprintAttack' ? 0.063 : 0.09;
     const before = smoothstep(0, 1, this.progress);
     this.progress = Math.min(1, this.progress + dt / duration);
     // Consume the remaining angle incrementally. A rotating elbow can cross
@@ -90,7 +105,15 @@ export class UpperBlend {
     this.weapon(rig, this.offset, this.q, this.scale);
     this.goalL.setFromMatrixPosition(rig.parts.handL.matrixWorld).lerp(this.left, 1 - t);
     this.goalR.setFromMatrixPosition(rig.parts.handR.matrixWorld).lerp(this.right, 1 - t);
-    this.spine.parent!.getWorldQuaternion(this.parent);
+    // A new leg clip may already have moved the hips beyond arm reach.
+    // Carry the shoulder frame with the wrists, never rewind the pelvis.
+    const parent = this.spine.parent!;
+    parent.getWorldQuaternion(this.parent);
+    this.spineRest.copy(this.spine.position);
+    this.spine.position
+      .copy(this.spineOrigin)
+      .applyMatrix4(this.parentInverse.copy(parent.matrixWorld).invert())
+      .lerp(this.spineRest, t);
     for (const j of this.joints) {
       const q = j.bone.quaternion;
       j.raw.copy(q);
@@ -100,9 +123,15 @@ export class UpperBlend {
       if (j.bone === this.spine) q.premultiply(this.parent.invert());
     }
     this.applied = true;
-    this.spine.updateMatrixWorld(true);
-    ik.reachJoint(rig.parts.handL, this.goalL);
-    ik.reachJoint(rig.parts.handR, this.goalR);
+    if (t === 0) {
+      // A compressed slide can include shear, lost in decomposition.
+      this.spine.matrixWorld.copy(this.spineFrame);
+      for (const child of this.spine.children) child.updateMatrixWorld(true);
+    } else {
+      this.spine.updateMatrixWorld(true);
+      ik.reachJoint(rig.parts.handL, this.goalL);
+      ik.reachJoint(rig.parts.handR, this.goalR);
+    }
     // Interpolate the grip offset, not the tip's world position: even an
     // interrupted draw or sheathe must follow the final blended hand.
     if (!this.scale.x) this.q.copy(this.start);
