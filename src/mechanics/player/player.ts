@@ -192,25 +192,30 @@ export class Player implements PlayerActor {
     this.noise = Math.max(this.moveNoise(res.landImpact), dd.noise ?? 0);
   }
 
-  /** Last safe ground, else the last checkpoint, else the level spawn — each re-validated where it actually lands. */
   /**
-   * Hazard return: the last safe ground, validated as it will actually be placed; else the nearest valid spot on rings
-   * around it (0.5 m steps out to 3 m); else the last checkpoint; else the level spawn.
+   * Hazard return (review B1): candidates are validated at the pose they will actually SETTLE at (Motor.safePose).
+   * Order: the recent shoreline (last dry, hazard-free grounded pose) and rings around it (0.5 m steps out to 3 m,
+   * nearest first); then the long-lived validated last safe ground and rings around it; then the last checkpoint;
+   * then the level spawn.
    */
   private returnToSafeGround(ctx: SimContext): void {
     const m = this.body;
     const ph = ctx.physics;
-    const base = m.lastSafe;
-    const cands: Vec3[] = [{ ...base }];
-    for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
-      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
-      for (let i = 0; i < n; i++) {
-        const a = (i / n) * Math.PI * 2;
-        const x = base.x + Math.cos(a) * r;
-        const z = base.z + Math.sin(a) * r;
-        cands.push({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z });
+    const cands: Vec3[] = [];
+    const around = (base: Vec3) => {
+      cands.push({ ...base });
+      for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
+        const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          const x = base.x + Math.cos(a) * r;
+          const z = base.z + Math.sin(a) * r;
+          cands.push({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z });
+        }
       }
-    }
+    };
+    around(m.shore);
+    around(m.lastSafe);
     cands.push({ ...this.respawnPoint }, { ...ctx.level.spawns.player });
     for (const c of cands) {
       const placed = m.placedSafe(c, ph);

@@ -54,7 +54,10 @@ let chars: CharacterRenderer = new InkCharacterRenderer();
 chars.init(stage.scene);
 const vfx = new InkVfx();
 vfx.attach(sim.events);
+const beforeVfx = new Set(stage.scene.children);
 vfx.init(stage.scene, stage.camera);
+/** The meshes InkVfx added to the scene: hidden in greybox mode (it keeps simulating, so nothing freezes). */
+const vfxObjects = stage.scene.children.filter((o) => !beforeVfx.has(o));
 vfx.setGroundSampler((x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
@@ -67,6 +70,8 @@ function setInk(on: boolean) {
   chars = on ? new InkCharacterRenderer() : new GreyboxCharacters();
   chars.init(stage.scene);
   debug = !on;
+  for (const o of vfxObjects) o.visible = on;
+  if (!on) cam.shake = { x: 0, y: 0, z: 0 };
 }
 
 // --- feature teleports (T) and respawn (G) -------------------------------------------------------
@@ -130,7 +135,7 @@ pocOverlay('Movement & Parkour', [
   'C or Ctrl: sneak (hold, slow) · slide (press while running) · let go of a wall / ledge',
   'Run or jump into walls to wall-run (along or up) · move into blue-edged faces to climb (W/S/A/D on the wall)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
-  'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s) · swim in deep water, Space jumps out',
+  'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
   'Scripted demos: add ?demo=wallrun, climb, vault, slide, water or swim to the URL; &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
@@ -294,12 +299,12 @@ const loop = new Loop({
     const pv = views.find((v) => v.id === player.id)!;
     const t = sim.time;
     const dt = loop.paused ? 0 : frameDt;
-    if (ink) cam.shake = vfx.shakeOffset();
+    cam.shake = ink ? vfx.shakeOffset() : { x: 0, y: 0, z: 0 };
     cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     chars.sync(views, dt, t);
     chars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
-    vfx.update(ink ? dt : 0, views, t);
+    vfx.update(dt, views, t); // always simulated (effects expire normally); only drawn in ink mode
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();
