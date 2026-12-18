@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { escapeAnalysis } from './landforms';
-import { buildAscentPreview, containmentReport, designatedOpen, foliageCoverage, VALLEY_WALL, viewAxis, VIEW_LANE } from './relief';
+import { buildAscentPreview, containmentReport, designatedOpen, foliageCoverage, sightClearance, VALLEY_WALL, viewAxis, VIEW_LANE } from './relief';
 import { ascent1ADraft } from './relief.draft';
 import { validateLevel } from './validate';
 
@@ -35,7 +35,7 @@ describe('the tight valley (cut 1A)', () => {
           mn = Math.min(mn, b - a);
           mx = Math.max(mx, b - a);
         }
-        prof.push(`z ${z0}…${z0 + 10}: ${mn.toFixed(0)}–${mx.toFixed(0)} m`);
+        prof.push(`z ${z0.toFixed(0)}…${(z0 + 10).toFixed(0)}: ${mn.toFixed(0)}–${mx.toFixed(0)} m`);
         if (z0 >= tv.gateZ + 20) {
           expect(mn, `floor at z ${z0}`).toBeGreaterThanOrEqual(28);
           expect(mx, `floor at z ${z0}`).toBeLessThanOrEqual(52);
@@ -94,6 +94,22 @@ describe('the tight valley (cut 1A)', () => {
         `1A seed ${seed}: gate ${gateW.toFixed(1)} m; walls ≥ ${lowest.toFixed(1)} m over the floor (VALLEY_WALL ${VALLEY_WALL}); floor ${prof.join(' · ')}\n` +
           `  stretch coverage ${covered}/${cells} = ${((covered / Math.max(1, cells)) * 100).toFixed(1)} % (canes ${canes}, undergrowth ${under}); valley flood ${valley.reached} cells, crossed ${valley.crossed}; view lane solids ${inLane.length}`,
       );
+      // THE REVEAL: from the road's last bamboo-edge point (eye 1.6 m) the first fort's camp (its centre 2 m up, its
+      // corners at palisade height, 3 m up), and the bridge are in view over the ground
+      const road = L.paths.find((q) => q.id === 'grove')!.points;
+      const last = road[road.length - 1];
+      const eye: [number, number, number] = [last[0], hf.height(last[0], last[2]) + 1.6, last[2]];
+      const a1 = L.stops.find((q) => q.boss && q.pad)!.pad!;
+      const toll = L.paths.find((q) => q.id === 'toll-road')!.points;
+      const bridge = toll[toll.length - 1];
+      const targets: [string, [number, number, number]][] = [
+        ['camp centre', [(a1.x0 + a1.x1) / 2, hf.height((a1.x0 + a1.x1) / 2, (a1.z0 + a1.z1) / 2) + 2, (a1.z0 + a1.z1) / 2]],
+        ...([[a1.x0, a1.z0], [a1.x1, a1.z0], [a1.x0, a1.z1], [a1.x1, a1.z1]] as [number, number][]).map(([x, z], k) => [`camp corner ${k + 1}`, [x, hf.height(x, z) + 3, z]] as [string, [number, number, number]]),
+        ['the bridge', [bridge[0], bridge[1] + 1, bridge[2]]],
+      ];
+      const sight = targets.map(([n, t]) => ({ n, ...sightClearance(lv, eye, t) }));
+      console.log(`  reveal from (${last[0]}, ${last[2]}): ${sight.map((q) => `${q.n} ${q.min.toFixed(1)} m`).join(' · ')}`);
+      for (const q of sight) expect(q.min, `the reveal: ${q.n} hidden at (${q.at.map((v) => v.toFixed(0))})`).toBeGreaterThan(0.3);
       expect(covered / cells).toBeGreaterThanOrEqual(0.95);
       expect(inLane.map((so) => so.id)).toEqual([]);
     });
