@@ -125,7 +125,12 @@ class ActorInk {
     // The hanfu supplies its own face, neck, hands and slippers. The
     // skeleton remains live, but the heavy fighter's skin would pierce it.
     if (variant !== 'dragonEmpress') this.root.add(skin, line);
-    this.scarf = new Scarf(this.wash, kind === 'player' || variant === 'dragonEmpress', kind === 'shogun');
+    this.scarf = new Scarf(
+      this.wash,
+      kind === 'player' || variant === 'dragonEmpress',
+      kind === 'shogun',
+      !!this.rig.guard,
+    );
     this.traces = new Traces(brush, red);
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
@@ -199,7 +204,14 @@ class ActorInk {
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.flash.value = clamp(v.hitFlash, 0, 1);
-    this.wash.charge.value = v.anim === 'chargeWindup' ? v.charge : 0;
+    this.wash.charge.value =
+      v.anim === 'chargeWindup'
+        ? v.charge
+        : this.rig.guard && (v.anim === 'cast' || v.telegraph === 'fire')
+          ? v.anim === 'cast'
+            ? 1 - smoothstep(0.54, 1, v.animProgress)
+            : smoothstep(0.08, 0.83, Math.max(v.charge, v.animProgress))
+          : 0;
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
       .set(0, 0, this.kind === 'shogun' && (!this.variant || this.variant === 'shogun') ? -0.52 : -0.24)
@@ -207,6 +219,7 @@ class ActorInk {
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
     if (this.scarf.mesh.visible) {
+      this.scarf.turnLag = this.rig.guard?.active ? this.rig.guard.cloth : 0;
       const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
       this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane);

@@ -1,0 +1,593 @@
+import * as T from 'three';
+import type { CharacterView } from '../../core/contract';
+import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
+import type { Contacts } from './contacts';
+
+const up = new T.Vector3(0, 1, 0),
+  right = new T.Vector3(1, 0, 0);
+
+// Hold while the sole rolls off/on the floor. Between those holds, ramp
+// speed over the first/last 5% and keep the middle of the stride linear.
+function swingTravel(phase: number) {
+  const u = clamp((phase - 0.155) / 0.69, 0, 1);
+  const ramp = 0.05;
+  if (u < ramp) return (u * u) / (2 * ramp * (1 - ramp));
+  if (u > 1 - ramp) return 1 - ((1 - u) * (1 - u)) / (2 * ramp * (1 - ramp));
+  return (u - ramp / 2) / (1 - ramp);
+}
+
+class Plant {
+  toe = new T.Vector3();
+  from = new T.Vector3();
+  goal = new T.Vector3();
+  phase = 1;
+  angle = 0;
+  start = 0;
+  duration = 0;
+  coarse = false;
+  takeoff = 0;
+  landing = new T.Vector3();
+  displayed = new T.Vector3();
+  ankle = new T.Quaternion();
+  curl = new T.Quaternion();
+  source = new T.Quaternion();
+  sourceCurl = new T.Quaternion();
+  returning = false;
+  target = new T.Vector3();
+  rotation = new T.Quaternion();
+}
+
+// One stance, not eight looping walks. Blend the stride vector continuously in
+// the arena frame. A planted toe never inherits a yaw change or a new heading.
+export class Guard {
+  private boots = [new Plant(), new Plant()];
+  private last = new T.Vector3();
+  private ankle = new T.Vector3();
+  private temp = new T.Vector3();
+  private pole = new T.Vector3();
+  private rotation = new T.Quaternion();
+  private pitch = new T.Quaternion();
+  private readonly unscale = new T.Matrix4();
+  private readonly basis = new T.Matrix4();
+  private readonly origin = new T.Vector3();
+  private recorded = false;
+  private exitStart = 0;
+  private exit = 1;
+  private support = 0;
+  private recovery = 0;
+  private braced = false;
+  private closing = false;
+  private stepIn = 0;
+  private settle = 0;
+  private saluting = true;
+  private draw = 0;
+  get salute() {
+    return 1 - smoothstep(0, 1, this.draw);
+  }
+  get planting() {
+    return this.active || this.braced || this.exiting || this.recovery > 0;
+  }
+  private get exiting() {
+    return this.exit < 1;
+  }
+  get footFit() {
+    return this.active || this.braced ? 0 : smoothstep(0.48, 1, this.exit);
+  }
+  private prevYaw = 0;
+  private time = 0;
+  private vx = 0;
+  private vz = 0;
+  private driftX = 0;
+  private driftZ = 0;
+  private rate = 0;
+  private step = 0;
+  private prior?: CharacterView['anim'];
+  private transfer = 1;
+  private lastSword = new T.Matrix4();
+  private lastWrist = new T.Vector3();
+  private lastLeft = new T.Vector3();
+  private offGrip = new T.Vector3();
+  private fireLeft = new T.Vector3();
+  private fireRight = new T.Vector3();
+  private fireBlade = new T.Matrix4();
+  private fireTime = 1;
+  private fireEntry = false;
+  private switching = false;
+  private valid = false;
+  private grip = new T.Vector3();
+  private offset = new T.Vector3();
+  private edge = new T.Quaternion();
+  private size = new T.Vector3();
+  weight = 0;
+  private swing = 0;
+  private next = 0;
+  private lean = 0;
+  private load = 0;
+  active = false;
+  guarding = false;
+  breath = 0;
+  turn = 0;
+  lateral = 0;
+  forward = 0;
+  cloth = 0;
+
+  update(v: CharacterView, dt: number, scale: number) {
+    // A sprint in the motion viewer is a full run, not a fighting stance.
+    const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
+    const stance = v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && speedXZ < 5));
+    // The master can close over a metre during the chain tell. A static
+    // brace here would pull the pelvis underground over a locked rear leg.
+    if (v.anim === 'windup')
+      this.closing =
+        v.boss === 'shogun' && v.telegraph === 'slash' && (speedXZ > 0.4 || (this.closing && this.prior === 'windup'));
+    else if (v.anim !== 'attack' && v.anim !== 'recover') this.closing = false;
+    const active = stance || (this.closing && v.grounded);
+    // A dormant spawn reports idle → fall → idle before first contact.
+    // Don't spend the one-shot salute on that placement tick.
+    const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
+    if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
+    // The master's actual approach accelerates through 5 m/s mid-draw.
+    // Hand the legs to the running clip without dropping the sword guard.
+    const guarding = stance || (v.boss === 'shogun' && v.grounded && v.anim === 'run');
+    if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
+    const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
+    const entering = v.anim !== this.prior;
+    // A cast can start straight from the two-handed salute. Keep both
+    // wrists attached as the sword vanishes and as it returns on landing.
+    const fire = v.anim === 'levitate' && v.telegraph === 'fire';
+    if (entering && ((fire && this.valid) || (v.anim === 'recover' && this.prior === 'levitate'))) {
+      this.fireEntry = fire;
+      this.fireTime = 0;
+      this.fireRight.copy(this.lastWrist);
+      this.fireLeft.copy(this.lastLeft);
+      if (fire) this.fireBlade.copy(this.lastSword);
+    } else if (entering) this.fireTime = 1;
+    else this.fireTime = Math.min(1, this.fireTime + dt / 0.22);
+    this.switching =
+      this.valid &&
+      !this.saluting &&
+      ((guarding && !this.guarding) ||
+        (entering &&
+          (v.anim === 'windup' ||
+            v.anim === 'recover' ||
+            v.anim === 'dodge' ||
+            v.anim === 'shadowStep' ||
+            v.anim === 'slam' ||
+            v.anim === 'sweep')));
+    if (this.switching) this.transfer = 0;
+    else if (this.transfer < 1) {
+      const seconds = active ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
+      this.transfer = Math.min(1, this.transfer + dt / seconds);
+    }
+    const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
+    const carry = dt > 0 && this.recorded && this.origin.distanceToSquared(v.pos) <= 2.25;
+    const returning = active && !this.active && carry;
+    // A single idle tick between attacks may never reach the renderer.
+    // Begin from the last displayed boots on *any* grounded wind-up entry.
+    const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
+    if (leaving || returning) {
+      // With both boots gathered, plant the slam's left heel first. The
+      // right knee rises in the clip and cannot support the second step.
+      const slam =
+        leaving && v.telegraph === 'slam' && Math.max(this.boots[0].displayed.y, this.boots[1].displayed.y) < 0.048;
+      this.support = !slam && this.boots[0].displayed.y < this.boots[1].displayed.y ? 0 : 1;
+      for (let i = 0; i < 2; i++) {
+        const b = this.boots[i];
+        b.toe.copy(b.displayed);
+        b.toe.y -= scale * 0.0176;
+        b.source.copy(b.ankle);
+        b.sourceCurl.copy(b.curl);
+      }
+    }
+    // A grounded swing has no motor jump. Step out of guard one boot at
+    // a time and keep the authored airborne flourish in the upper body only.
+    if (leaving) {
+      this.braced = windup && (v.telegraph === 'slam' || v.telegraph === 'sweep' || v.telegraph === 'slash');
+      this.stepIn = 0;
+    } else if (
+      active ||
+      !carry ||
+      !v.grounded ||
+      (v.anim !== 'windup' && v.anim !== 'slam' && v.anim !== 'sweep' && v.anim !== 'attack' && v.anim !== 'recover')
+    )
+      this.braced = false;
+    else if (this.braced) this.stepIn = Math.min(1, this.stepIn + dt / 0.6);
+    this.settle = v.anim === 'recover' ? v.animProgress : 0;
+    if (leaving) {
+      this.exitStart = v.animProgress;
+      this.exit = 0;
+    } else if (!active && this.exiting && v.anim === 'windup' && v.grounded && carry) {
+      // Progress can already be nonzero at the first displayed windup.
+      const clip = (v.animProgress - this.exitStart) / Math.max(0.001, 1 - this.exitStart);
+      this.exit = Math.min(1, Math.max(this.exit + dt / 0.46, clip));
+    } else this.exit = 1;
+    // The attack finishes in a wide, sideways lunge. Get a foot under the
+    // hips while the motor is still stationary, not after it starts walking.
+    const gathered = this.recovery >= 0.92;
+    this.recovery = !active && v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
+    this.prior = v.anim;
+    this.active = active;
+    this.guarding = guarding;
+    if (!active) return;
+    if (reset) {
+      this.vx = this.vz = this.driftX = this.driftZ = this.rate = this.step = this.turn = this.weight = this.cloth = 0;
+      this.next = returning && !gathered ? 1 - this.support : 0;
+    }
+    const yaw = v.yaw,
+      sin = Math.sin(yaw),
+      cos = Math.cos(yaw);
+    const dx = reset ? 0 : v.pos.x - this.last.x,
+      dz = reset ? 0 : v.pos.z - this.last.z;
+    const delta = reset ? 0 : angleDiff(this.prevYaw, yaw);
+    this.last.copy(v.pos);
+    this.prevYaw = yaw;
+    this.time += dt;
+    this.breath = Math.sin(2.16 * this.time + 0.27 * Math.sin(1.14 * this.time));
+    // The motor reports intent immediately; interpolated displacement measures
+    // the actual support travel even when pushing into a wall or stopping.
+    const t = dt > 0 ? 1 / dt : 0;
+    this.vx = damp(this.vx, dx * t * 0.7 + v.vel.x * 0.3, 19, dt);
+    this.vz = damp(this.vz, dz * t * 0.7 + v.vel.z * 0.3, 19, dt);
+    this.rate = damp(this.rate, clamp(delta * t, -6, 6), 18, dt);
+    this.driftX = damp(this.driftX, this.vx, 5.5, dt);
+    this.driftZ = damp(this.driftZ, this.vz, 5.5, dt);
+    this.turn = clamp(this.rate * 0.065, -0.32, 0.32);
+    const speed = Math.hypot(this.vx, this.vz);
+    this.lateral = clamp((this.vx * cos - this.vz * sin) / 3, -1, 1);
+    this.forward = clamp((this.vz * cos + this.vx * sin) / 3, -1, 1);
+    const ax = this.vx - this.driftX,
+      az = this.vz - this.driftZ;
+    this.lean = clamp((ax * sin + az * cos) * 0.045, -0.105, 0.105);
+    this.load = clamp(Math.hypot(ax, az) * 0.019, 0, 0.05);
+    this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077, 8, dt);
+    this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * 0.22;
+    const stride = clamp((speed / scale) * 0.216, 0.265, 0.465);
+    const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
+    // Anticipate a hard start even while the torso eases into the new
+    // heading. Only the next takeoff samples this duration.
+    const travel = Math.max(speed, Math.hypot(dx, dz) * t);
+    // Touchdown rounds up to a display sample. Budget half a frame for
+    // that quantisation so the supporting knee stays in reach at 15 Hz.
+    const duration = clamp(
+      (0.94 * stride) / (travel / scale + 0.22 * Math.abs(this.rate) + 0.001) - dt * 0.5,
+      0.094,
+      0.305,
+    );
+    this.swing = 0;
+    // A short step at a dead stop brings the trailing foot under the weight.
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        side = i ? -1 : 1;
+      const lateral = side * (0.151 + 0.237 * this.salute - 0.035 * Math.abs(this.lateral));
+      const depth = 0.116 + side * (0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute);
+      b.goal.set(
+        v.pos.x + scale * (cos * lateral + sin * depth),
+        v.pos.y,
+        v.pos.z + scale * (cos * depth - sin * lateral),
+      );
+      if (reset) {
+        b.returning = returning;
+        if (!returning) b.toe.copy(b.goal);
+        b.angle = yaw + side * (0.12 + 0.38 * this.salute);
+        b.phase = 1;
+      }
+      if (b.phase === 1) {
+        if (!b.returning) b.toe.y = v.pos.y;
+        continue;
+      }
+      const elapsed = this.time - b.takeoff;
+      // Roundoff at a sample boundary must not add a frame to support.
+      const h = (b.phase = elapsed + 1e-8 >= b.duration ? 1 : elapsed / b.duration);
+      // At six samples or fewer the first and last interior samples are
+      // already off the floor. Use the whole arc rather than compressing
+      // horizontal travel into its middle sample.
+      const s = b.coarse ? h : swingTravel(h);
+      const ahead = (1 - h) * b.duration + Math.min(0.38 * b.duration, 0.09);
+      if (h < 0.845 || b.toe.y - v.pos.y > 0.046) {
+        b.landing.copy(b.goal);
+        b.landing.x += this.vx * ahead;
+        b.landing.z += this.vz * ahead;
+      }
+      b.toe.lerpVectors(b.from, b.landing, s);
+      b.angle = b.start + s * angleDiff(b.start, yaw + (i ? -0.12 : 0.12) + this.rate * 0.045);
+      const lift = Math.sin(Math.PI * h);
+      if (!b.returning) b.toe.y = v.pos.y;
+      b.toe.y += scale * (0.081 + 0.028 * Math.min(1, speed / 3)) * lift;
+      this.swing = (i ? 1 : -1) * lift;
+      if (h === 1) {
+        b.returning = false;
+        this.next = 1 - i;
+      }
+    }
+    // Advance the old swing first. Its landing sample can be the other
+    // shoe's takeoff, but never spends any of the new swing's time.
+    const pivot = this.boots[this.next];
+    const support = this.boots[1 - this.next];
+    if ((!reset || returning) && dt > 0 && pivot.phase === 1 && support.phase === 1) {
+      const a = pivot.toe.distanceTo(pivot.goal) / scale,
+        b = support.toe.distanceTo(support.goal) / scale;
+      if (
+        pivot.returning ||
+        this.step > stride ||
+        Math.max(a, b) > (moving ? 0.222 : 0.135) ||
+        Math.abs(angleDiff(pivot.angle, yaw)) > 0.6 ||
+        (moving && this.step > 0.047 && this.load > 0.01)
+      ) {
+        const lag = (pivot.toe.x - support.toe.x) * this.vx + (pivot.toe.z - support.toe.z) * this.vz;
+        // With both soles low after a deep lunge, collect the overextended
+        // leg first instead of keeping the hip over a distant rear boot.
+        const collect = returning && !gathered && support.toe.y - v.pos.y < 0.05 && b > a + 0.18;
+        if (collect || (!pivot.returning && (speed > 0.16 ? lag > 0.15 * speed * scale : b > a + 0.105)))
+          this.next = 1 - this.next;
+        const boot = this.boots[this.next];
+        boot.from.copy(boot.toe);
+        boot.landing.copy(boot.goal);
+        boot.start = boot.angle;
+        boot.phase = 0;
+        boot.takeoff = this.time;
+        // Re-entry can be a single idle sample before full travel resumes.
+        // Limit the first step by leg length, even with no velocity yet.
+        const seconds = boot.returning ? Math.min(0.135 * scale, duration) : duration;
+        // Budget whole samples at takeoff so we don't try to cover almost
+        // the entire stride in the middle sample of a three-frame step.
+        // The chain's short, fast closing steps must land before the
+        // supporting knee straightens, including at reduced display rates.
+        boot.duration = this.closing
+          ? Math.max(1, Math.round(0.067 / dt)) * dt
+          : Math.ceil(Math.max(0.13, seconds) / dt - 1e-8) * dt;
+        boot.coarse = boot.duration <= 6 * dt;
+        this.step = 0;
+      }
+    }
+    this.weight = damp(this.weight, this.swing, 17, dt);
+  }
+
+  // The clip mixer cannot see a procedurally aimed weapon. Transfer the
+  // last displayed grip and its blade offset together, never the tip alone.
+  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean) {
+    const blade = sword.matrixWorld;
+    if (this.switching && this.valid) {
+      this.grip.copy(this.lastWrist);
+      this.lastSword.decompose(this.offset, this.edge, this.size);
+      this.edge.normalize();
+      this.offset.sub(this.grip);
+    }
+    if (this.transfer < 1 && this.size.x) {
+      const t = smoothstep(0, 1, this.transfer);
+      const wrist = this.ankle.setFromMatrixPosition(hand.matrixWorld);
+      blade.decompose(this.temp, this.rotation, this.pole);
+      this.temp.sub(wrist).lerp(this.offset, 1 - t);
+      this.rotation.normalize().slerp(this.edge, 1 - t);
+      this.pole.lerp(this.size, 1 - t);
+      wrist.lerp(this.grip, 1 - t);
+      // Guard has already saved the arm on the contact restore stack.
+      if (solved) contacts.reachJoint(hand, wrist);
+      else contacts.solve(hand, wrist);
+      this.temp.add(wrist.setFromMatrixPosition(hand.matrixWorld));
+      blade.compose(this.temp, this.rotation, this.pole);
+    }
+  }
+  fireHands(right: T.Object3D, left: T.Object3D, sword: T.Object3D, contacts: Contacts) {
+    const t = smoothstep(0, 1, this.fireTime);
+    if (t < 1) {
+      // Reaching for a wrist refreshes its children, including the sword.
+      if (!this.fireEntry) this.fireBlade.copy(sword.matrixWorld);
+      contacts.reachJoint(left, this.temp.setFromMatrixPosition(left.matrixWorld).lerp(this.fireLeft, 1 - t));
+      this.offset.setFromMatrixPosition(right.matrixWorld);
+      contacts.reachJoint(right, this.temp.copy(this.offset).lerp(this.fireRight, 1 - t));
+      sword.matrixWorld.copy(this.fireBlade);
+      if (this.fireEntry) {
+        sword.matrixWorld.scale(this.temp.setScalar(1 - t));
+        this.offset.copy(this.fireRight);
+      }
+      sword.matrixWorld.setPosition(
+        this.temp
+          .setFromMatrixPosition(sword.matrixWorld)
+          .sub(this.offset)
+          .add(this.ankle.setFromMatrixPosition(right.matrixWorld)),
+      );
+    }
+    // The off-hand slides off the pommel on draw and returns from its
+    // counterbalance on recovery. Share the sword hand's transfer clock.
+    if (this.switching) this.offGrip.copy(this.lastLeft);
+    if (
+      !this.guarding &&
+      this.transfer < 1 &&
+      (this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')
+    ) {
+      this.lastLeft.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
+      contacts.reachJoint(left, this.lastLeft);
+    }
+    // While drawn, rememberSword owns the previous displayed grip. Don't
+    // overwrite it with the incoming clip before carry has consumed it.
+    if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
+  }
+  sheathe() {
+    this.valid = false;
+    this.transfer = 1;
+  }
+  rememberSword(hand: T.Object3D, sword: T.Object3D) {
+    // A blade still fully stowed has no rotation to decompose.
+    this.valid =
+      sword.matrixWorld.elements[0] !== 0 || sword.matrixWorld.elements[1] !== 0 || sword.matrixWorld.elements[2] !== 0;
+    this.lastSword.copy(sword.matrixWorld);
+    this.lastWrist.setFromMatrixPosition(hand.matrixWorld);
+    // At the boundary keep the exact post-fit grip and blade, even when
+    // the new clip's shoulder can't reach the outgoing wrist in one tick.
+    if (this.switching && this.size.x) {
+      hand.matrixWorld.setPosition(this.grip);
+      sword.matrixWorld.compose(this.temp.copy(this.grip).add(this.offset), this.edge, this.size);
+      this.lastSword.copy(sword.matrixWorld);
+      this.lastWrist.copy(this.grip);
+    }
+  }
+
+  // Work before the leg solve, so weight and breathing cannot move a plant.
+  body(scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number) {
+    const sway = Math.sin(1.52 * this.time + 0.42);
+    scene.position.x += scale * (0.036 * this.weight + 0.011 * sway - 0.024 * this.lateral);
+    scene.position.z += scale * (0.033 * this.forward + 0.025 * this.breath);
+    scene.position.y +=
+      scale *
+      (-0.024 +
+        0.012 * this.breath -
+        0.036 * Math.abs(this.lateral) -
+        0.072 * Math.abs(this.forward) -
+        // Load the supporting knee on a planted pivot, even at zero speed.
+        0.132 * Math.abs(this.turn) +
+        0.017 * Math.abs(this.swing) -
+        this.load);
+    scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight;
+    scene.updateMatrixWorld(true);
+    this.lead(nodes.spine_01, this.turn * 0.98 - 0.093 * this.weight + 0.021 * sway);
+    nodes.spine_01.rotateX(0.05 * this.forward + this.lean + 0.019 * this.breath);
+    nodes.spine_01.rotateZ(0.043 * this.lateral - 0.019 * this.weight);
+    nodes.spine_01.updateMatrixWorld(true);
+    this.lead(nodes.Head, this.turn * 0.6 + 0.038 * this.weight - 0.014 * sway);
+    nodes.Head.updateMatrixWorld(true);
+  }
+  private lead(joint: T.Object3D, angle: number) {
+    const axis = this.temp.copy(up).applyQuaternion(joint.parent!.getWorldQuaternion(this.rotation).invert());
+    joint.quaternion.premultiply(this.pitch.setFromAxisAngle(axis, angle));
+  }
+
+  private blendFoot(b: Plant, ball: T.Object3D, contacts: Contacts, yaw: number, hold: number) {
+    b.rotation.slerp(this.rotation.setFromAxisAngle(up, -yaw).multiply(b.source), hold);
+    contacts.blendToe(ball, b.sourceCurl, hold);
+  }
+
+  // Sample after reach fitting, not from the mixer or the planned landing.
+  // Strip the armour's anisotropic scale before recording ankle orientation.
+  remember(v: CharacterView, scene: T.Object3D, nodes: Record<string, T.Object3D>, yaw: number) {
+    if (v.boss === 'shogun') {
+      // fitReach compresses wrists near the cylinder rim. The outgoing
+      // position was already fitted: release that second compression as
+      // the elbow comes back into reach, then store the displayed wrist.
+      const left = nodes.hand_l.matrixWorld;
+      if (v.anim === 'recover' && this.transfer < 1) {
+        this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
+        left.setPosition(this.lastLeft);
+      } else this.lastLeft.setFromMatrixPosition(left);
+    }
+    this.recorded = v.grounded && v.anim !== 'dead';
+    if (!this.recorded) return;
+    this.origin.copy(v.pos);
+    this.unscale.copy(scene.matrixWorld).invert();
+    this.pitch.setFromAxisAngle(up, yaw).multiply(scene.quaternion);
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        ball = i ? nodes.ball_r : nodes.ball_l;
+      b.displayed.setFromMatrixPosition(ball.matrixWorld).applyAxisAngle(up, yaw).add(v.pos);
+      this.basis.multiplyMatrices(this.unscale, ball.parent!.matrixWorld).decompose(this.temp, b.ankle, this.pole);
+      b.ankle.premultiply(this.pitch).normalize();
+      b.curl.copy(ball.quaternion);
+    }
+  }
+
+  plant(v: CharacterView, scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number, contacts: Contacts) {
+    // The Shogun is slimmed in XZ. Solve in the unscaled skeleton and undo
+    // that compression on the goal, not by stretching a bone after the solve.
+    const sx = scene.scale.x / scale,
+      sz = scene.scale.z / scale,
+      twist = scene.rotation.y;
+    scene.scale.setScalar(scale);
+    scene.updateMatrixWorld(true);
+    let lower = 0;
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        foot = i ? nodes.foot_r : nodes.foot_l,
+        ball = i ? nodes.ball_r : nodes.ball_l;
+      const target = b.target;
+      if (this.braced) {
+        // Gather in the reverse order. Use the same final stance as a
+        // recovery sampled without its preceding telegraph.
+        const step = i === this.support ? smoothstep(0.46, 1, this.stepIn) : smoothstep(0, 0.46, this.stepIn);
+        const gather = i ? smoothstep(0.24, 0.54, this.settle) : smoothstep(0.54, 0.92, this.settle);
+        target.set(i ? -0.237 : 0.237, 0.0176, i ? 0.354 : -0.052).multiplyScalar(scale);
+        b.angle = v.yaw + (i ? -0.12 : 0.12);
+        target.lerp(
+          this.temp
+            .copy(b.toe)
+            .sub(v.pos)
+            .applyAxisAngle(up, -v.yaw)
+            .addScaledVector(up, 0.0176 * scale),
+          1 - step,
+        );
+        target.lerp(this.temp.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale), gather);
+        target.y += 0.084 * scale * (Math.sin(Math.PI * step) + Math.sin(Math.PI * gather));
+      } else if (this.recovery) {
+        // Set down the leading right boot before gathering the trailing
+        // left. Keep the split stance until the next actual step.
+        target.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale);
+        b.angle = v.yaw + (i ? -0.12 : 0.12);
+      } else {
+        target.set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z).applyAxisAngle(up, -v.yaw);
+      }
+      target.sub(scene.position).applyAxisAngle(up, -twist);
+      target.x /= sx;
+      target.z /= sz;
+      target.applyAxisAngle(up, twist).add(scene.position);
+      const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
+      // Keep the heel roll shallow: a steep pitch drives the skinned
+      // forefoot through the floor even with a stationary ball joint.
+      const roll = 0.075 * smoothstep(0.15, 0.48, -target.z / scale);
+      if (this.braced) {
+        const step = i === this.support ? smoothstep(0.46, 1, this.stepIn) : smoothstep(0, 0.46, this.stepIn);
+        b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106));
+        this.blendFoot(b, ball, contacts, v.yaw, 1 - step);
+      } else if (this.exiting) {
+        // The free shoe arrives first; only then release the supporting boot.
+        const phase = i === this.support ? smoothstep(0.46, 1, this.exit) : smoothstep(0, 0.46, this.exit);
+        target.lerp(this.temp.setFromMatrixPosition(ball.matrixWorld), phase);
+        target.y += 0.085 * scale * Math.sin(Math.PI * phase);
+        foot.getWorldQuaternion(b.rotation);
+        this.blendFoot(b, ball, contacts, v.yaw, 1 - phase);
+      } else {
+        b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
+        if (this.recovery) {
+          const phase = i ? smoothstep(0.24, 0.54, this.recovery) : smoothstep(0.54, 0.92, this.recovery);
+          target.lerp(this.temp.setFromMatrixPosition(ball.matrixWorld), 1 - phase);
+          // Seat the armoured sole out of the clip's 20 mm brace margin
+          // while the other foot steps. Fade the offset out with the clip.
+          target.y -= 0.016 * (1 - phase) * smoothstep(0.24, 0.31, this.recovery);
+          target.y += 0.081 * scale * Math.sin(Math.PI * phase);
+          b.rotation.slerp(foot.getWorldQuaternion(this.rotation), 1 - phase);
+        } else if (b.returning)
+          this.blendFoot(b, ball, contacts, v.yaw, b.phase === 1 ? 1 : 1 - smoothstep(0, 1, b.phase));
+      }
+      const k = this.temp.setFromMatrixColumn(foot.matrixWorld, 1).length();
+      target.sub(this.temp.copy(ball.position).multiplyScalar(k).applyQuaternion(b.rotation));
+      // Bend into a long plant instead of pulling the displayed shoe up to
+      // the new clip's pelvis. Both legs share the same vertical adjustment.
+      const calf = foot.parent!;
+      const hip = this.temp.setFromMatrixPosition(calf.parent!.matrixWorld);
+      const knee = this.pole.setFromMatrixPosition(calf.matrixWorld);
+      const reach = hip.distanceTo(knee) + knee.distanceTo(this.ankle.setFromMatrixPosition(foot.matrixWorld)) - 0.001;
+      hip.sub(target);
+      lower = Math.max(lower, hip.y - Math.sqrt(Math.max(0, reach * reach - hip.x * hip.x - hip.z * hip.z)));
+    }
+    if (lower > 0) {
+      scene.position.y -= Math.min(lower, (this.braced ? 0.78 : 0.28) * scale);
+      scene.updateMatrixWorld(true);
+    }
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i];
+      const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
+      this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, 0, 1);
+      const foot = i ? nodes.foot_r : nodes.foot_l;
+      if (!this.braced && (this.exiting || this.recovery)) {
+        const calf = foot.parent!;
+        const authored = this.temp
+          .setFromMatrixPosition(calf.matrixWorld)
+          .sub(this.ankle.setFromMatrixPosition(calf.parent!.matrixWorld));
+        this.pole.lerp(
+          authored.normalize(),
+          this.recovery ? 1 - smoothstep(0.24, 0.92, this.recovery) : smoothstep(0, 1, this.exit),
+        );
+      }
+      contacts.solve(foot, b.target, true, this.pole, b.rotation);
+    }
+    scene.scale.set(scale * sx, scale, scale * sz);
+    scene.updateMatrixWorld(true);
+  }
+}

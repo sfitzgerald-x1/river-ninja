@@ -786,7 +786,14 @@ export interface GameEvents {
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
-    startTime?: number };
+    startTime?: number;
+    /** fireRing only: the clear reach (m) from `a` along each of N rays, sampled once at release with the same
+     *  line-of-sight test the ring's damage uses. Ray i points along XZ (cos 2πi/N, 0, sin 2πi/N): angle 0 = +X, turning
+     *  toward +Z. A ring point at radius r on ray i is live (drawn and damaging) only while r <= reach[i]; each sample is
+     *  capped at `radius` (a clear ray carries exactly `radius`). Strictly between rays i and (i + 1) % N, draw the ring
+     *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
+     *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
+    reach?: number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */

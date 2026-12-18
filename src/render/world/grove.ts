@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
-import { CaneSpring } from './bamboo';
+import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { crownRange, Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
@@ -10,6 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
+import { frost } from './snow';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
 
@@ -36,6 +37,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
   return centers;
 }
 
+const maple = (kind: Plant): kind is 'maple' | 'summer' => kind==='maple' || kind==='summer';
 const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
 
 // Flat clumps (including elevated solids) can still share their template. Cover
@@ -141,6 +143,7 @@ export class Grove {
   readonly stems: Stem[] = [];
   readonly trees: Sapling[] = [];
   private forest?: Forest;
+  private readonly terrain: Heightfield;
   readonly canes: CaneSpring[] = [];
   private readonly bambooStands: Stand[] = [];
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
@@ -156,14 +159,14 @@ export class Grove {
 
   constructor(level: Level, paths = new WalkingPaths(level.paths)) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       if (small(kind)) {
         const radius = kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
-      let rigid = (kind === 'pine' || kind === 'cedar' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
+      let rigid = (kind === 'pine' || kind === 'cedar' || maple(kind) || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
       // An upright cedar is obstacle-sized. Never invent one from decor.
       if(kind==='cedar' && (!rigid || rigid.bamboo)) return;
       if (kind === 'bamboo' && !rigid) {
@@ -194,25 +197,29 @@ export class Grove {
         const dx=rake*Math.cos(yaw), dz=-rake*Math.sin(yaw);
         matrix.elements[4]=dx; matrix.elements[6]=dz;
         matrix.setPosition(p.x-4.1*dx,p.y,p.z-4.1*dz);
-        if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
+        if (hillside && !trunks.has(treeKey(p.x,p.z))) {
+          const normal=terrain.normal(p.x,p.z), lean=.056*height;
+          leanCane(rigid,matrix,normal.x*lean,normal.z*lean);
+        } else if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
       }
       if (rigid) {
         if(kind==='cedar') rigid.bark=3;
         this.crowns.push({ kind, stem: rigid, matrix });
       }
-      if (kind === 'pine' || kind === 'maple' || kind === 'blossom') {
+      if (kind === 'pine' || maple(kind) || kind === 'blossom') {
         const radius = .344 * scale;
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
           min: { x:p.x-radius, y:p.y-.6, z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
         } });
-        stem.bark=kind==='maple'?1:kind==='blossom'?2:0;
+        stem.bark=maple(kind)?1:kind==='blossom'?2:0;
+        if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
         if (!rigid) { stem.active = false; this.stems.push(stem); }
         this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
       }
     };
-    const terrain = new Heightfield(level.terrain);
+    const terrain = this.terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
@@ -222,9 +229,9 @@ export class Grove {
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        const plantKind = kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
+        const plantKind = kind==='maple' && d.tag?.split(' ').includes('summer') ? 'summer' : kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
           d.tag === 'fern' ? 'fern' : 'grass';
-        plant(plantKind, pos, scale, yaw, seed);
+        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
@@ -247,10 +254,11 @@ export class Grove {
     this.activeStands = Array.from(this.stands.values());
     for (const stand of this.activeStands) {
       if (stand.kind === 'bamboo') this.bambooStands.push(stand);
-      const blossom = stand.kind==='bamboo' ? 'bamboo' : stand.kind === 'blossom' || stand.kind === 'maple';
+      const blossom = stand.kind==='bamboo' ? 'bamboo' : stand.kind === 'blossom' || maple(stand.kind);
       if (!materials.has(blossom)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(blossom==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
+        if(blossom==='bamboo') frost(material,level.backdrop);
         const stamp = fanBrush(blossom===true);
         material.map = stamp;
         material.alphaTest = .15;
@@ -262,8 +270,9 @@ export class Grove {
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
-      const { map, alphaTest } = materials.get(kind==='bamboo'?'bamboo':kind === 'blossom' || kind === 'maple')!;
+      const { map, alphaTest } = materials.get(kind==='bamboo'?'bamboo':kind === 'blossom' || maple(kind))!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
+      if(kind==='bamboo') frost(wash,level.backdrop);
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
       mesh.frustumCulled = false; // CPU culling uses the combined bark + fan sphere.
@@ -282,10 +291,10 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit);
+    this.forest = new Forest(this.trees, kit, this.terrain);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
-      if (stand.kind === 'pine' || stand.kind === 'maple' || stand.kind === 'blossom') {
+      if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
         stand.hide(); this.stands.delete(key);
       }
     }

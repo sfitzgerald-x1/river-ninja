@@ -33,6 +33,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private rustle?: ReturnType<typeof ambushRustle>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
+  private formMaterial: T.ShaderMaterial | null = null;
   private gates = new Map<number, SlidingGate>();
   private rites?: FortRites;
   private unbindCaches?: () => void;
@@ -44,6 +45,9 @@ export class InkWorldRenderer implements WorldRenderer {
   private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
+  /** GPU warm-up waits for this level’s forest installation; rejects on streaming failure. */
+  ready: Promise<void> = Promise.resolve();
+  private forestLoad?: AbortController;
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>) {
     this.dispose();
@@ -95,10 +99,10 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
-    const portalSolids = walls.filter(isPortalPost);
+    const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for (const s of walls) if (!upright(s)) {
-      batch(s.box.min, f => f.solid(s));
+      batch(s.box.min, f => f.solid(s,terrain));
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
@@ -125,7 +129,7 @@ export class InkWorldRenderer implements WorldRenderer {
         continue;
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
-        batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
+        batch(d.pos, f => f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids), d.kind==='rock');
       }
     }
     if (hanging.length) {
@@ -154,8 +158,16 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
-    const formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
-    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events);
+    const formMaterial = this.formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    // Three caches the current instancing and instanceColor flags per
+    // material. Give each layout its own cache, sharing the live wash.
+    let plainInstances: T.ShaderMaterial | undefined, tintedInstances: T.ShaderMaterial | undefined;
+    const instanceWash = () => {
+      const variant = formMaterial!.clone();
+      variant.uniforms = formMaterial!.uniforms;
+      return variant;
+    };
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events);
     const forms = new Waymarks();
     for (const { id, gate } of level.forts) if (gate) {
@@ -181,6 +193,9 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (this.grove.stems.length) {
       this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
+        mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
+      }
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
@@ -192,14 +207,34 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     scene.add(this.root);
     const grove = this.grove;
-    if (grove.trees.length) void readForest().then(kit => {
-      if (this.grove !== grove) { kit.dispose(); return; }
+    if (!grove.trees.length) return;
+    const load = this.forestLoad = new AbortController();
+    const { signal } = load;
+    const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    // GLTFLoader may still deliver a decoded kit after the deadline. Never
+    // attach it to the fallback scene or to a subsequent level.
+    const installed = readForest(signal).then(kit => {
+      if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
-    }).catch(err => console.warn('Using fallback forest:', err));
+    });
+    this.ready = Promise.race([installed, cancelled]).finally(() => {
+      clearTimeout(deadline);
+      if (this.forestLoad === load) this.forestLoad = undefined;
+    });
+    // Keep fallback-only callers safe without swallowing errors for warm-up.
+    void this.ready.catch(err => {
+      if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
+    });
   }
+
+  /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
+  warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
   setGateClosed(fortId: number, closed: boolean) {
     const gate = this.gates.get(fortId);
@@ -239,6 +274,9 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.forestLoad?.abort();
+    this.forestLoad = undefined;
+    this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
@@ -250,6 +288,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.forest.dispose(); this.forest = undefined;
     }
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
+    // The original owns the inkMap lease even if only its clones were drawn.
+    if (this.formMaterial) resources.add(this.formMaterial);
+    this.formMaterial = null;
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);
       if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);
