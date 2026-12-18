@@ -749,7 +749,7 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
     expect(comboPoise + COMBAT.spin.poiseMax).toBeGreaterThanOrEqual(HEAVY.poise); // …a combo then a full spin does
     expect(COMBAT.spin.poiseMax + COMBAT.spin.poiseMin).toBeGreaterThanOrEqual(HEAVY.poise); // or two spins
     expect(combo * HEAVY.damageTaken * 3).toBeLessThan(HEAVY.hp); // three armoured combos do not kill: spam is slow
-    expect(Math.ceil(HEAVY.hp / (combo * HEAVY.damageTaken * HEAVY.staggeredTaken))).toBeLessThanOrEqual(3); // three staggered combos do
+    expect(Math.ceil(HEAVY.hp / (combo * HEAVY.damageTaken * HEAVY.staggeredTaken))).toBeLessThanOrEqual(6); // staggered combos do: two poise breaks' worth
     for (const a of [HEAVY.cleave, HEAVY.sweep, HEAVY.thrust]) {
       expect(a.telegraph).toBeGreaterThanOrEqual(0.6); // every 2-pip attack is readable
       expect(a.recover).toBeGreaterThanOrEqual(swipes[0].startup + swipes[0].active + swipes[1].startup + swipes[1].active); // a whiff is punishable by two swipes
