@@ -10,6 +10,15 @@ const bead=new T.IcosahedronGeometry(.5,0), silk=new T.SphereGeometry(.5,8,4);
 const clasp=new T.CylinderGeometry(.5,.5,1,8,1,true);
 const knocker=new T.TorusGeometry(.43,.07,6,16);
 
+// Mark the upper arris before bending the fascia. Interpolation down its
+// front face lets the snow curl over by a few cm, visible from the trail.
+export function markRim(g:T.BufferGeometry,cut=0) {
+  const p=g.attributes.position, rim=new Uint8Array(p.count);
+  for(let i=0;i<p.count;i++) if(p.getY(i)>cut) rim[i]=1;
+  g.setAttribute('rim',new T.BufferAttribute(rim,1));
+  return g;
+}
+
 /** One continuous hip from a swept drip edge to the ridge. The long slopes
  * and the triangular ends share the very same corner curve. */
 function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
@@ -38,13 +47,16 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
 /** Local-space kit. Forms bakes these into the same spatial ink batches as
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
+  constructor(protected readonly winter=false) {}
   protected yaw=0;
+  protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
   protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
   protected abstract add(g:T.BufferGeometry,c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
 
   // Bend a single fascia rather than overlapping coplanar box segments.
   private sweep(color:string,y:number,z:number,w:number,h:number,d:number,lift:number,curve=4) {
     const band=new T.BoxGeometry(w,h,d,12), p=band.attributes.position;
+    if(this.winter && (color===ink || color===lacquer)) markRim(band);
     for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+lift*(p.getX(i)*2/w)**curve);
     this.add(band,color,0,y,z,1,1,1); band.dispose();
   }
@@ -71,7 +83,7 @@ export abstract class Architecture {
     }
     this.yaw=yaw;
     const rw=Math.max(.24,(w-d)*.98);
-    this.box(ink,0,y+h,0,rw+.57,lip*1.55,.39);
+    this.capBox(ink,0,y+h,0,rw+.57,lip*1.55,.39);
     this.box(trim,0,y+h+lip*.8,0,rw+.71,lip*.26,.24);
     for(const side of [-1,1]) {
       const x=side*(rw/2+.31);
@@ -88,7 +100,7 @@ export abstract class Architecture {
     this.add(skin,slate,0,y+h*.16,0,1,1,1);
     skin.index!.array.reverse();
     this.add(skin,ink,0,y+h*.045,0,1,1,1); skin.dispose();
-    this.box('#516276',0,y+h*.90,0,w-.92*d,h*.20,d*.13);
+    this.capBox('#516276',0,y+h*.90,0,w-.92*d,h*.20,d*.13);
     const n=Math.max(4,Math.floor(w/.31));
     for(const side of [-1,1]) {
       this.sweep(lacquer,y+h*.091,side*d*.463,w,h*.18,d*.073,h*.159);
@@ -215,9 +227,43 @@ export abstract class Architecture {
     this.add(point,gold,0,y+2,0,.26,.84,.26);
   }
 
+  /** A timber bay between the gatehouse and the rock. Measure the iron
+   * straps down from the parapet so they line up across buried footings. */
+  private wing(span:number,h:number,depth:number,r:Rng) {
+    const n=Math.ceil(span/.37),pitch=span/n;
+    this.box(ink,0,(h-.36)/2,0,span,h-.36,depth*.76);
+    for(let i=0;i<n;i++) {
+      const x=(i+.5)*pitch-span/2;
+      this.box(r.pick(['#83604a','#4e3832','#823e28','#4e3832']),x,(h-.36)/2,0,pitch-.012,h-.36,depth*.9);
+    }
+    // A capped beam, fitted uprights and bronze dogs; no projecting steps.
+    this.capBox(ink,0,h-.18,0,span,.36,depth);
+    this.box(lacquer,0,h-.44,0,span,.15,depth*.97);
+    this.box(lacquer,-span/2+.13,(h-.36)/2,0,.24,h-.36,depth*.96);
+    for(let y=h-.77;y>.2;y-=2.85) {
+      this.box(ink,0,y,0,span,.235,depth);
+      for(const side of [-1,1]) for(const x of [-span/2+.13,.17]) {
+        this.add(bead,gold,x,y,side*depth/2,.108,.108,.036);
+      }
+    }
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
     switch(s.tag) {
+      case 'grate': {
+        // River bay: close iron lattice over the stream, panelled lintel above.
+        const lintel=Math.min(3.5,h*.47),bars=Math.ceil(w/.25);
+        this.box('#4e3832',0,h-lintel/2,0,w,lintel,d*.93);
+        for(let i=0;i<bars;i++) this.box(ink,w*((i+.5)/bars-.5),(h-lintel)/2,0,.092,h-lintel,d*.79);
+        for(let y=h-lintel;y>.12;y-=1.54) this.box(ink,0,y,0,w,.215,d);
+        for(const sign of [-1,1]) {
+          this.box('#823e28',0,h-lintel*.22,sign*d*.477,w,.28,d*.046);
+          this.box(lacquer,0,h-lintel*.91,sign*d*.477,w,.23,d*.046);
+          for(let i=-2;i<=2;i++)this.box(ink,i*w*.19,h-lintel*.56,sign*d*.477,.092,lintel*.64,d*.046);
+        }
+        break;
+      }
       case 'gatepost':
         this.box(lacquer,0,h*.5,0,w,h,d*.98);
         this.box(stone,0,h*.047,0,w+.014,h*.094,d);
@@ -325,8 +371,10 @@ export abstract class Architecture {
         if(s.tag==='temple-wall') {
           this.box('#6e7478',0,h*.22,0,span,h*.44,depth);
           this.box('#f4eadd',0,h*.69,0,span,h*.5,depth);
-          this.box(slate,0,h*.97,0,span,h*.06,depth+.16);
+          this.capBox(slate,0,h*.97,0,span,h*.06,depth+.16);
           for(let x=.21;x<span;x+=3.2) this.box(ink,x-span/2,h*.68,0,.16,h*.48,depth+.046);
+        } else if(s.tag==='palisade' && s.group===1300) {
+          this.wing(span,h,depth,r);
         } else if(s.tag==='palisade') {
           const n=Math.max(1,Math.round(span/.46)), pitch=span/n;
           this.box('#342b29',0,h*.39,0,span,h*.78,depth*.86);
@@ -385,6 +433,7 @@ export abstract class Architecture {
     // A player's 70 cm footprint can catch the centre even when their
     // feet are over the rim. Use a low lotus boss instead of a tall spire.
     const shade=new T.LatheGeometry([[.06,1.84],[.64,1.912],[.67,2.025],[.48,2.08],[.28,2.107],[.12,2.116],[0,2.116]].map(([x,y])=>new T.Vector2(x,y)),24);
+    if(this.winter) markRim(shade,2);
     const p=shade.attributes.position;
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i),z=p.getZ(i),rise=.072*Math.cos(3*Math.atan2(x,z))**6*(Math.hypot(x,z)/.67)**3;

@@ -17,9 +17,12 @@ import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra } from '../perf/warmup';
 import { components } from './registry';
-import { EndClock, RunTracker, formatRunTime } from './run';
+import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
+import { Pickups } from './pickups';
+import { ShrineBells, type BellPlayer } from './shrines';
 
+(window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
 const level = components.buildLevel();
 const sim = new Sim(level);
@@ -40,6 +43,11 @@ const gates = new GateController(sim); // fort gates close while a shogun is eng
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
+const pickups = Pickups.of(level);
+// shrine bells: each mini-boss's bell arms when it falls; ringing it unlocks that boss's ability and fully restores
+// the player. A practice start is granted the abilities of the bosses it skipped.
+const bells = new ShrineBells(level, sim.events);
+if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 prepareNav(sim.physics);
@@ -48,7 +56,8 @@ const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
-const GAME_URL = (import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname;
+// A scored ascent run links to the ascent (and its seed), so a reader plays the same level; practice params never travel.
+const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname, params);
 // Death beat (user: "you should watch your character fall / ragdoll from the final hit and then 'Fallen' comes over the
 // screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;
 // only then does the run end and the end screen fade in.
@@ -96,6 +105,7 @@ world.init(level, stage.scene, stage.renderer, sim.events);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
+chars.attach?.(sim.events); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
@@ -103,8 +113,24 @@ const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 };
-vfx?.setGroundSampler?.(groundSampler);
+// VFX samples the ground on hot frames (hit spills, charge scuffs, the Empress's charge mark): give it an allocation-free
+// sampler that REUSES its result object, valid until the next call (the VFX copies y / normal at once and keeps no
+// reference). Characters keep the plain sampler above.
+const vfxGround = { y: 0, normal: { x: 0, y: 1, z: 0 } };
+const vfxGroundHit: { y: number; solid: import('../core/contract').Solid | null } = { y: 0, solid: null };
+const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5, vfxGroundHit);
+  vfxGround.y = g.y;
+  if (g.solid) {
+    vfxGround.normal.x = 0;
+    vfxGround.normal.y = 1;
+    vfxGround.normal.z = 0;
+  } else sim.physics.terrain.normalInto(x, z, vfxGround.normal);
+  return vfxGround;
+};
+vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
+vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
@@ -136,9 +162,21 @@ sim.events.on('playerRespawn', () => (deathDir = undefined));
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
 const SPAWN_DURATION = 0.85;
 let spawnT = 0;
+function hideBootVeil(): void {
+  const v = document.getElementById('boot-veil');
+  if (!v) return;
+  v.style.opacity = '0';
+  v.style.pointerEvents = 'none';
+  setTimeout(() => v.remove(), 700);
+}
 let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
 function playerSpawn(reason: 'start' | 'respawn'): void {
-  if (reason === 'start') run.start(); // the run clock starts as the player steps out of the ink swipe
+  if (reason === 'start') {
+    // the run clock starts as the player steps out of the ink swipe; a practice start counts the bosses it skipped,
+    // so beating the next one (e.g. the Shogun from ?at=arena4) still reaches the victory screen
+    run.start(debugStart?.fortsBefore ?? 0);
+    hideBootVeil();
+  }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
@@ -209,6 +247,8 @@ const loop = new Loop({
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
     sim.step(si, FIXED_DT * scale);
+    pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
+    bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
     gates.step();
   },
