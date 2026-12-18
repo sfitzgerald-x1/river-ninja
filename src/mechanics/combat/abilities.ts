@@ -53,9 +53,11 @@ export class AbilityState {
 
   /** Advance every clock by `dt` (sim seconds). */
   tick(dt: number): void {
-    this.berserkLeft = Math.max(0, this.berserkLeft - dt);
-    if (this.berserkLeft <= EPS) this.berserkLeft = 0;
-    this.berserkCd = Math.max(0, this.berserkCd - dt);
+    // BERSERK: the cooldown starts when the effect ENDS (lead's ruling: a 35 s cycle — 5 s on, 30 s recharging)
+    if (this.berserkLeft > 0) {
+      this.berserkLeft = Math.max(0, this.berserkLeft - dt);
+      if (this.berserkLeft <= EPS) this.endBerserk();
+    } else this.berserkCd = Math.max(0, this.berserkCd - dt);
     this.fireCd = Math.max(0, this.fireCd - dt);
     if (this.fireCharges < ABILITY.fire.charges) {
       this.fireRecharge -= dt;
@@ -82,7 +84,14 @@ export class AbilityState {
   }
   startBerserk(): void {
     this.berserkLeft = ABILITY.berserk.duration;
-    this.berserkCd = ABILITY.berserk.cooldown; // from the press
+    this.berserkCd = 0; // (the cooldown starts when the effect ends)
+  }
+  /** The effect ends (its time, or cut short by death / respawn): the 30 s cooldown starts now. */
+  endBerserk(): void {
+    if (this.berserkLeft <= 0 && this.berserkCd > 0) return;
+    const was = this.berserkLeft > 0;
+    this.berserkLeft = 0;
+    if (was) this.berserkCd = ABILITY.berserk.cooldown;
   }
   fireReady(): boolean {
     return this.unlocked('fire') && this.fireCharges >= 1 && this.fireCd <= EPS;

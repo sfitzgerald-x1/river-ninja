@@ -80,8 +80,8 @@ describe('V3 BERSERK (X)', () => {
     expect(last(w).berserk).toBeFalsy();
     press(w, X); // on cooldown
     expect(ev(w, 'abilityUsed')).toHaveLength(1);
-    // the cooldown counts from the press: ≈ cooldown − duration left now
-    expect(views(w)[0].cooldown).toBeCloseTo(ABILITY.berserk.cooldown - ABILITY.berserk.duration, 0);
+    // the cooldown starts when the effect ENDS: ≈ the full cooldown left now
+    expect(views(w)[0].cooldown).toBeCloseTo(ABILITY.berserk.cooldown, 0);
     let n = 0;
     while (views(w)[0].cooldown > 0.1 && n++ < 2000) w.step();
     press(w, X); // 0.1 s before the cooldown ends: still refused

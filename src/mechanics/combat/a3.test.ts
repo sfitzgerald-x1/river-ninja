@@ -269,3 +269,51 @@ describe('A4: one Fire picker for the mark and the press; truthful cues after a 
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------- A5
+describe('A5: Berserk\'s 30 s cooldown starts when the effect ENDS (a 35 s cycle)', () => {
+  useDepth(ALL_ON);
+  const X = 'ability1' as Action;
+  it('during the effect the HUD shows `active` and no cooldown; at its end the full cooldown starts; ready again 30 s later', () => {
+    const w = arena();
+    w.step(w.input([], [X]));
+    expect(views(w)[0].active).toBeGreaterThan(0);
+    expect(views(w)[0].cooldown).toBe(0);
+    w.step(emptyInput(), stepAt(ABILITY.berserk.duration) + 1);
+    expect(views(w)[0].active).toBeUndefined();
+    expect(views(w)[0].cooldown).toBeGreaterThan(ABILITY.berserk.cooldown - 0.05);
+    w.step(emptyInput(), stepAt(ABILITY.berserk.cooldown) - 6);
+    w.step(w.input([], [X]));
+    expect(ev(w, 'abilityUsed').filter((e) => e.id === 'berserk')).toHaveLength(1); // 0.1 s early: refused
+    w.step(emptyInput(), 8);
+    w.step(w.input([], [X]));
+    expect(ev(w, 'abilityUsed').filter((e) => e.id === 'berserk')).toHaveLength(2);
+  });
+  it('cut short by death / respawn: the cooldown starts then', () => {
+    for (const reason of ['dead', 'respawn'] as const) {
+      const w = arena();
+      w.step(w.input([], [X]));
+      w.step(emptyInput(), 60);
+      w.kit.combat.interrupt(reason);
+      expect(views(w)[0].active, reason).toBeUndefined();
+      expect(views(w)[0].cooldown, reason).toBeCloseTo(ABILITY.berserk.cooldown, 6);
+    }
+  });
+  it('the cooldown keeps running while the player is hurt (the Player calls tickClocks on the steps combat sits out)', () => {
+    const w = arena();
+    w.step(w.input([], [X]));
+    w.step(emptyInput(), stepAt(ABILITY.berserk.duration) + 2);
+    const before = views(w)[0].cooldown;
+    deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 999, pos: AT(-20, 1) }, w.p, { kind: 'swipe', damage: 1, knockback: 4, heavy: true, poiseDamage: 50 }));
+    let hurtSteps = 0;
+    for (let k = 0; k < 20; k++) {
+      w.step();
+      if (w.m.mode === 'hurt') {
+        hurtSteps++;
+        // published DURING the hurt (not only caught up afterwards)
+        expect(views(w)[0].cooldown).toBeCloseTo(before - (k + 1) * FIXED_DT, 6);
+      }
+    }
+    expect(hurtSteps).toBeGreaterThan(0);
+  });
+});

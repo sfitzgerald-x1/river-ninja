@@ -534,7 +534,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if ((reason === 'hurt' || reason === 'hazard' || reason === 'dead' || reason === 'respawn') && this.ab.stillLeft > 0) this.ab.endStill();
     if (reason === 'dead' || reason === 'respawn') {
       this.ab.vanishLeft = 0;
-      this.ab.berserkLeft = 0;
+      this.ab.endBerserk(); // (cut short by death / respawn: its cooldown starts now)
       this.stepIframesUntil = -Infinity;
       this.dodgeBlockUntil = -Infinity;
       this.lockUntil = -Infinity;

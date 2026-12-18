@@ -980,6 +980,9 @@ export interface FightOpts {
   waveGap?: number;
   /** The squad's ring centre this far NORTH (+Z) of the player (an approach from range); default 0 = around him. */
   approach?: number;
+  /** The SEED drives the fight (the gauntlet must not alias): each enemy's start point within a 0.75 m disc around its
+   *  ring slot, the bot's reaction delay (0–3 frames for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
+  vary?: boolean;
 }
 
 export interface FightResult {
@@ -1020,6 +1023,11 @@ export function fight(o: FightOpts): FightResult {
   const px = cx + (o.offset ?? 0);
   if (o.pillar) level.solids.push({ id: 9990, box: box3(px - 0.7, 0, cz - 0.7, px + 0.7, o.pillar, cz + 0.7), material: 'stone' });
   const rng = new Rng(o.seed ?? 1);
+  // (vary: an independent stream, so the bot's own random draws are not shifted by the variation)
+  const vrng = new Rng((o.seed ?? 1) * 7919 + 17);
+  const reactFrames = o.vary ? Math.floor(vrng.next() * 4) : 0;
+  const nextGap = () => (o.vary ? 6 + 4 * vrng.next() : (o.waveGap ?? 0));
+  const queued: InputState[] = [];
   const sim = new Sim(level);
   const log: BenchEvent[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
@@ -1034,7 +1042,10 @@ export function fight(o: FightOpts): FightResult {
     wave = [];
     for (let k = 0; k < size; k++) {
       const a = (k * 2 * Math.PI) / size;
-      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius, y: 0, z: at.z + Math.cos(a) * radius }, yaw: a + Math.PI, groupId: 10 + w };
+      // (vary: a point in a 0.75 m disc around the ring slot, from the seed)
+      const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
+      const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: a + Math.PI, groupId: 10 + w };
       const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
       const e = make(spawn, level, { shuriken: kit.shuriken });
       enemies.push(e);
@@ -1051,7 +1062,7 @@ export function fight(o: FightOpts): FightResult {
   let waveNo = 0;
   let gapLeft = -1;
   const bot = o.bot(rng);
-  const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.waveGap ?? 0) * (waves - 1)) / FIXED_DT);
+  const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
   let seen = log.length;
@@ -1063,7 +1074,7 @@ export function fight(o: FightOpts): FightResult {
         break;
       }
       // between squads: walking time (no enemies); then the next squad around the player, alerted
-      if (gapLeft < 0) gapLeft = o.waveGap ?? 0;
+      if (gapLeft < 0) gapLeft = nextGap();
       gapLeft -= FIXED_DT;
       if (gapLeft <= 0) {
         waveNo++;
@@ -1103,7 +1114,9 @@ export function fight(o: FightOpts): FightResult {
         return inp;
       },
     };
-    sim.step(bot(sense), FIXED_DT);
+    // (vary: the bot's input reaches the player reactFrames frames late — a reaction delay for the whole fight)
+    queued.push(bot(sense));
+    sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
   const pid = player.id;
