@@ -136,7 +136,7 @@ class ActorInk {
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
     if (this.scarf.mesh.visible) {
-      const plane = fallen ? this.rig.fall?.plane : undefined;
+      const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
       this.scarf.update(v, this.neck, this.rig.yaw, dt, time, plane);
     }

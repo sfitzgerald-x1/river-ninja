@@ -2397,6 +2397,35 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('follows a lethal knockback off a 3 m ledge with the rendered skin, not the old roof', () => {
+    const r = new Rig(library, 'player');
+    const v = hero();
+    const p = new T.Vector3();
+    const vertices = [...new Set(r.body.geometry.index!.array)];
+    let calls = 0;
+    const sample = { y: 3, normal: T.Object3D.DEFAULT_UP };
+    r.groundSampler = () => {
+      calls++;
+      sample.y = calls === 1 ? 3 : 0;
+      return sample;
+    };
+    v.pos.y = 3;
+    r.pose(v, FIXED_DT);
+    v.anim = 'dead';
+    v.vel.x = 5;
+    for (let i = 0; i <= 48; i++) {
+      v.animTime = i * FIXED_DT;
+      v.grounded = i < 10 || i >= 47;
+      v.pos.x += v.vel.x * FIXED_DT;
+      v.pos.y = i < 10 ? 3 : i >= 47 ? 0 : 3 - 2.995 * ((i - 9) / 37) ** 2;
+      r.pose(v, FIXED_DT);
+      let low = Infinity;
+      for (const j of vertices) low = Math.min(low, v.pos.y + r.body.getVertexPosition(j, p).y);
+      expect(low, `tick ${i}`).toBeCloseTo(v.pos.y + 0.005, i < 9 ? 1 : 4);
+      expect(calls).toBe(i < 47 ? 1 : 2);
+    }
+    r.dispose();
+  });
   it.each([0, 20])('crumples along the fatal impulse, then holds ground contact on a %i° slope', (degrees) => {
     const g = model('player');
     const r = new Rig(library, 'player', undefined, g);

@@ -103,23 +103,23 @@ export class DeathFall {
   settle(v: CharacterView, rig: Rig) {
     const { scene, body, parts } = rig;
     const { x, y, z } = v.pos;
-    const n = this.plane.normal;
+    // A ledge ceases to support us the instant the motor loses contact.
+    // Project the airborne silhouette against the moving feet, not the
+    // last roof tangent. The landing sample supplies the new normal.
+    const n = v.grounded ? this.plane.normal : up;
     // Tangent per contact, not per metre of knockback. The host may reuse
     // its result, so copy into our plane before any more sampling occurs.
     if (!this.sampled || (v.grounded && !this.grounded)) {
       this.sampled = true;
       const ground = rig.groundSampler?.(x, z, y);
-      n.copy(ground?.normal ?? up).normalize();
-      this.plane.constant = -this.p.set(x, ground?.y ?? y, z).dot(n);
+      this.plane.normal.copy(ground?.normal ?? up).normalize();
+      this.plane.constant = -this.p.set(x, ground?.y ?? y, z).dot(this.plane.normal);
     }
     this.grounded = v.grounded;
     const w = this.weight;
-    const gap = this.plane.distanceToPoint(this.p.copy(v.pos));
+    const gap = v.grounded ? this.plane.distanceToPoint(this.p.copy(v.pos)) : 0;
     const local = this.local.copy(n).applyAxisAngle(up, -rig.yaw);
-    const contact = v.grounded ? 1 : 1 - smoothstep(0, 0.48, gap);
-    scene.quaternion
-      .setFromUnitVectors(up, local)
-      .slerp(this.q.identity(), 1 - contact * smoothstep(0, 0.45, this.age));
+    scene.quaternion.setFromUnitVectors(up, local).slerp(this.q.identity(), 1 - smoothstep(0, 0.45, this.age));
     // The chest carries on after the motor brakes. Let the belt swing past
     // the hips, then damp to zero before the last boot hits the ground.
     const overrun = (0.065 + 0.14 * this.impulse) * (1 - Math.exp(-4.5 * Math.min(1.23, this.age)));
@@ -144,7 +144,7 @@ export class DeathFall {
     }
     // A standing downhill foot may already be below the tangent. Inherit
     // that correction too; do not pop the whole actor up on the fatal tick.
-    const lift = (w * (0.005 - floor - (v.grounded ? gap : Math.min(0, gap)))) / Math.max(0.1, n.y);
+    const lift = (w * (0.005 - floor - gap)) / Math.max(0.1, n.y);
     scene.position.y += lift;
     scene.updateMatrixWorld(true);
     parts.sword.matrixWorld.makeScale(0, 0, 0);
