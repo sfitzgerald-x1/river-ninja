@@ -138,6 +138,7 @@ const loop = new Loop({
     vfx?.update(dt, views, t, projectiles);
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
+    hv.mouseLocked = input.locked();
     hud?.update(frameDt, hv);
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
