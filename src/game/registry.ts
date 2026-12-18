@@ -6,13 +6,13 @@ import type { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
+import { createCombatKit } from '../mechanics/combat';
 import { buildHudView, spawnEnemies } from '../mechanics/shared/enemy';
-import { stubShuriken } from '../mechanics/shared/testing/stubs';
+import { StubPlayer } from '../mechanics/shared/testing/stubs';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
 import { InkHud } from '../ui';
-import { DemoPlayer } from './demoPlayer';
 
 const landed: Record<string, boolean> = {
   'world layout': false,
@@ -20,21 +20,26 @@ const landed: Record<string, boolean> = {
   characters: true,
   'VFX & HUD': true,
   movement: false,
-  combat: false,
+  combat: true,
   enemies: false,
   boss: true,
 };
 
+// One combat kit per Sim: player combat + the shuriken factory share its registry.
+let kit = createCombatKit();
+
 export const components = {
   buildLevel: (): Level => makeTestLevel(),
   createPlayer(sim: Sim, level: Level): Actor {
-    const p = new DemoPlayer(level.spawns.player, level.spawns.playerYaw);
+    kit = createCombatKit();
+    // StubPlayer (shared reference motor) until rn/movement lands; then createPlayer({ spawn, yaw, combat: kit.combat }).
+    const p = new StubPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
     sim.add(p); // player first: enemies see this step's player state
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
-    // ninja: createNinja lands with rn/enemies; shuriken: kit.shuriken lands with rn/combat.
-    spawnEnemies(level, { shogun: createShogun }, { shuriken: stubShuriken }, (a) => sim.add(a));
+    // ninja: createNinja lands with rn/enemies.
+    spawnEnemies(level, { shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),
@@ -43,10 +48,7 @@ export const components = {
   createPost: (): PostProcessor | null => new InkPost(),
   hudView(sim: Sim, paused: boolean): HudView {
     const p = sim.player;
-    const hv = buildHudView(sim.actors, p, paused);
-    // DemoPlayer is not a PlayerActor (no hud()); fill the player part until rn/movement lands.
-    if (p && hv.maxHp === 0) return { ...hv, hp: p.hp(), maxHp: p.maxHp() };
-    return hv;
+    return buildHudView(sim.actors, p, paused);
   },
   status(): string[] {
     const pending = Object.entries(landed)
