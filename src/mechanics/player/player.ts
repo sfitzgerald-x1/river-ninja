@@ -1,7 +1,7 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { Awareness, CharacterView, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -30,6 +30,8 @@ export class Player implements PlayerActor {
   private inThicket = false;
   /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
   private cam: PlayerCamera | null = null;
+  /** The motor's control cues of the last step (HudView.affordances). */
+  private cues: ControlCue[] = [];
   /**
    * SPAWN-IN (GameEvents.playerSpawn, emitted by the game at start and on respawn): for `duration` s the body stands at
    * the spawn facing its yaw, presence ramps 0 → 1, all input is ignored (combat is not updated), hits evade, it is
@@ -95,7 +97,12 @@ export class Player implements PlayerActor {
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
   hud(): PlayerHud {
-    return { ...this.combat.hud(), hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive() };
+    const c = this.combat.hud();
+    // control cues: the motor's (this step) + combat's, deduplicated in a stable order; none while dead or spawning in
+    const live = this.alive() && !this.spawning;
+    const affordances: ControlCue[] = [];
+    if (live) for (const a of [...this.cues, ...(c.affordances ?? [])]) if (!affordances.includes(a)) affordances.push(a);
+    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive(), affordances };
   }
   /** The directive in force this step (debug HUD). */
   currentDirective(): Readonly<MotorDirective> {
@@ -240,6 +247,7 @@ export class Player implements PlayerActor {
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
     this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
+    this.cues = m.affordances(ctx.input, ctx);
   }
 
   /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */

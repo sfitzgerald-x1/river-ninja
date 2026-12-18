@@ -19,14 +19,14 @@
 //   - The body never rests overlapping a solid: mantles / vaults follow a pre-validated collision-free path.
 //   - Wall freshness (plan §2 R1): a wall run, a wall jump and the double-jump refill need a FRESH wall.
 //   - The air dash is restored only by standing on the ground or finishing a mantle (R2).
-import type { AnimState, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
+import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
-import { MOVE, PLAYER, STEEP } from '../shared/tuning';
+import { MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
@@ -108,6 +108,17 @@ export const LOCAL = {
   jumpRunUpApexWindow: 0.15,
   /** s after a wall jump during which air control does not steer the push-off away (unless steering back). */
   wallJumpCarry: 0.8,
+  // --- control cues (HudView.affordances) ---
+  /** m ahead the 'jump' cue looks for an obstacle, a ledge or a drop. */
+  cueAhead: 2,
+  /** s of running at run speed without sprinting before the 'sprint' cue. */
+  cueSprintAfter: 1.5,
+  /** m to the nearest grass / thicket for the 'sneak' cue. */
+  cueCoverRange: 3,
+  /** m to a climbable face on the ground for the 'climb' ("jump onto it") cue. */
+  cueClimbRange: 1.5,
+  /** m ahead the 'waterRun' cue looks for deep water while sprinting. */
+  cueWaterRange: 4,
   /** A mantle onto a top narrower than this (m) arrives standing (no exit speed): trunk perches, posts. */
   perchSize: 1.2,
 } as const;
@@ -322,6 +333,11 @@ export class Motor implements MotorView {
   /** Core blocked a grounded step at too-steep terrain: its horizontal normal and where (terrainBlockRadius). */
   /** Seconds left of the flow window (overspeed bleed paused). */
   flowT = 0;
+  /** Control-cue bookkeeping: first use of move / look, and how long the player has run without sprinting. */
+  private usedMove = false;
+  private usedLook = false;
+  private firstLookYaw: number | null = null;
+  private plainRunT = 0;
   /** Seconds left of the wall-jump carry (air control does not steer the push-off away). */
   private carryT = 0;
   /** The current run up a wall: its duration and initial vertical speed (ground run-ups vs. the post-jump run-up). */
@@ -2992,6 +3008,87 @@ export class Motor implements MotorView {
       this.animStart = this.time;
     }
     this.animTime = this.time - this.animStart;
+  }
+
+  /**
+   * CONTROL CUES (HudView.affordances): what the player can do RIGHT NOW with the movement keys — cheap probes only
+   * (a few box queries and height samples). Call once per step after step(); the HUD decides what to teach.
+   */
+  affordances(input: InputState, ctx: SimContext): ControlCue[] {
+    const out: ControlCue[] = [];
+    const ph = ctx.physics;
+    const dt = ctx.dt;
+    const m = this.mode;
+    const sp = this.speedXZ();
+    // move / look: until first used, then never again
+    if (lenXZ(moveDirWorld(input)) > 0.1) this.usedMove = true;
+    if (this.firstLookYaw === null) this.firstLookYaw = input.cameraYaw;
+    else if (Math.abs(angleDiff(this.firstLookYaw, input.cameraYaw)) > 0.05) this.usedLook = true;
+    if (!this.usedLook) out.push('look');
+    if (!this.usedMove) out.push('move');
+    if (m === 'dead' || m === 'hurt') return out.filter(() => false);
+    const f = forwardFromYaw(this.yaw);
+    const fwd = { x: f.x, y: 0, z: f.z };
+    const grounded = this.grounded && (m === 'ground' || m === 'slide');
+    const air = m === 'air' || m === 'airDash';
+    // jump: grounded with an obstacle, a ledge or a drop within cueAhead ahead
+    if (grounded && m === 'ground') {
+      const box: Box3 = {
+        min: { x: Math.min(this.pos.x, this.pos.x + fwd.x * LOCAL.cueAhead) - BODY_R, y: this.pos.y + MOVE.stepHeight + 0.05, z: Math.min(this.pos.z, this.pos.z + fwd.z * LOCAL.cueAhead) - BODY_R },
+        max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * LOCAL.cueAhead) + BODY_R, y: this.pos.y + 1.2, z: Math.max(this.pos.z, this.pos.z + fwd.z * LOCAL.cueAhead) + BODY_R },
+      };
+      const obstacle = ph.querySolids(box).some((o) => o.box.max.y - this.pos.y <= REACH.ledgeGrabStep && !o.climbable);
+      const g = ph.groundHeight(this.pos.x + fwd.x * LOCAL.cueAhead, this.pos.z + fwd.z * LOCAL.cueAhead, this.pos.y + 0.5).y;
+      if (obstacle || g < this.pos.y - 1) out.push('jump');
+    }
+    // doubleJump: falling with it unspent and real air below
+    if (air && this.vel.y <= 0 && this.airJumpAvailable && this.pos.y - ph.groundHeight(this.pos.x, this.pos.z, this.pos.y).y >= 2) out.push('doubleJump');
+    // sprint: running at run speed on the ground for a while without sprinting
+    this.plainRunT = grounded && !this.sprinting && sp >= MOVE.runSpeed * 0.95 ? this.plainRunT + dt : 0;
+    if (this.plainRunT > LOCAL.cueSprintAfter) out.push('sprint');
+    // slide: fast on the ground (C / Ctrl would slide); sneak: slow on the ground near cover (zone check only)
+    if (grounded && m === 'ground' && !this.crouched && sp >= MOVE.slideMinSpeed) out.push('slide');
+    if (grounded && m === 'ground' && !this.sneaking && sp <= MOVE.walkSpeed + 0.5) {
+      const b = this.bounds();
+      const r = LOCAL.cueCoverRange;
+      const near: Box3 = { min: { x: b.min.x - r, y: b.min.y, z: b.min.z - r }, max: { x: b.max.x + r, y: b.max.y, z: b.max.z + r } };
+      if (ph.inZone(near, 'grass') || ph.inZone(near, 'thicket')) out.push('sneak');
+    }
+    // climb: a climbable face ahead — airborne within reach, or on the ground within cueClimbRange ("jump onto it")
+    if (air || (grounded && m === 'ground')) {
+      const reach = air ? 0.6 : LOCAL.cueClimbRange;
+      const ahead: Box3 = {
+        min: { x: Math.min(this.pos.x, this.pos.x + fwd.x * reach) - 0.2, y: this.pos.y + 0.3, z: Math.min(this.pos.z, this.pos.z + fwd.z * reach) - 0.2 },
+        max: { x: Math.max(this.pos.x, this.pos.x + fwd.x * reach) + 0.2, y: this.pos.y + 1.5, z: Math.max(this.pos.z, this.pos.z + fwd.z * reach) + 0.2 },
+      };
+      const moving = air ? sp > 0.5 : true;
+      const face = ph.querySolids(ahead).some((o) => o.climbable && (o.tag !== 'trunk' || o.box.max.y - this.pos.y >= 6) && (o.box.max.y - this.pos.y >= 1.5));
+      if (face && moving) out.push('climb');
+    }
+    // wallRun: at speed (sprinting on the ground, or airborne) alongside a runnable plain wall within ≈ 1 m
+    if (((grounded && this.sprinting) || air) && sp >= MOVE.wallRunMinSpeed) {
+      const side = { x: -fwd.z, z: fwd.x };
+      for (const sgn of [1, -1]) {
+        const cx = this.pos.x + side.x * sgn * (BODY_R + 0.5);
+        const cz = this.pos.z + side.z * sgn * (BODY_R + 0.5);
+        const box: Box3 = { min: { x: cx - 0.5, y: this.pos.y + 0.3, z: cz - 0.5 }, max: { x: cx + 0.5, y: this.pos.y + 1.5, z: cz + 0.5 } };
+        const n = { x: -side.x * sgn, y: 0, z: -side.z * sgn };
+        if (ph.querySolids(box).some((o) => !o.climbable && o.box.max.y - this.pos.y >= MOVE.wallMinHeight && this.canRunOn(o, n))) {
+          out.push('wallRun');
+          break;
+        }
+      }
+    }
+    if (m === 'wallRun' || m === 'wallSlide' || m === 'climb') out.push('wallJump');
+    if (m === 'ledgeHang') out.push('ledge', 'mantle');
+    // water: run on it (sprinting toward water within cueWaterRange with the budget left, or skimming); swim
+    if (this.skimming) out.push('waterRun');
+    else if (grounded && this.sprinting && !this.skimSpent) {
+      const w = ph.waterAt(this.pos.x + fwd.x * LOCAL.cueWaterRange, this.pos.z + fwd.z * LOCAL.cueWaterRange);
+      if (w && w.depth >= MOVE.shallowDepth) out.push('waterRun');
+    }
+    if (m === 'swim') out.push('swim');
+    return out;
   }
 
   private computeAnim(): AnimState {
