@@ -14,7 +14,8 @@ import { NO_HIT } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { HEAVY } from '../shared/tuning';
 import { gateFightHash } from './gatehash';
-import { alertOn, at, flatLevel, setup, spawn, type World } from './testkit';
+import { alertOn, at, flatLevel, setup, solid, spawn, type World } from './testkit';
+import { box3 } from '../../core/math';
 
 const E = HEAVY.escort;
 const steps = (s: number) => Math.round(s / FIXED_DT);
@@ -224,6 +225,134 @@ describe('H-ESCORT: heavies beside a boss', () => {
     });
     console.log(`[escort] no stall: direction reversals ${jitter}, worst run of frames inside crowdMin ${worstStill}`);
     expect(jitter).toBeLessThanOrEqual(6);
+  });
+
+  it('B1 (H-ESCORT 2): a stalled approach gives its uncommitted token back — guards at z 12 and −9, a fire patch at z 8.8: both guards wind up', () => {
+    const w = setup([spawn(301, at(0, 0, 12), Math.PI), spawn(302, at(0, 0, -9), 0)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(6, 0, 4));
+    w.sim.add(boss);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    for (const h of w.heavies) alertOn(w, h as never);
+    const sq = squadFor(w.sim.physics, 1);
+    sq.join(boss as never);
+    sq.requestMelee(boss.id);
+    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 8.8), radius: 2, duration: 60, hitKind: 'enemyFire' });
+    const held = new Map<number, number>();
+    w.run(30, undefined, () => {
+      for (const h of w.heavies) if (sq.melee.has(h.id)) held.set(h.id, (held.get(h.id) ?? 0) + 1);
+    });
+    const tells = new Map<number, number>();
+    for (const e of w.events('enemyTelegraph')) tells.set(e.p.enemyId as number, (tells.get(e.p.enemyId as number) ?? 0) + 1);
+    console.log(`[escort] stalled approach: token frames ${[...held].map(([id, n]) => `${id}:${n}`).join(' ')} of 1800, wind-ups ${[...tells].map(([id, n]) => `${id}:${n}`).join(' ')}`);
+    expect(tells.get(302) ?? 0).toBeGreaterThan(0);
+    expect(held.get(301) ?? 0).toBeLessThan(1800 * 0.5);
+  });
+
+  it('B1: fire lit under the token holder: the token goes back (the other guard can ask)', () => {
+    const { w, sq } = escortWorld();
+    w.run(2);
+    const holder = w.heavies.find((h) => sq.melee.has(h.id) && h.view().anim !== 'windup' && h.view().anim !== 'recover');
+    if (!holder) return; // (both mid-action at this instant: nothing to test this seed)
+    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: { ...holder.pos }, radius: 2.2, duration: 30, hitKind: 'enemyFire' });
+    w.run(0.5);
+    expect(sq.melee.has(holder.id) && holder.view().anim !== 'windup').toBe(false);
+  });
+
+  it('B2: a fire patch halfway along the thrust lane — no thrust through it (selection and lunge stop at the boundary)', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(8, 0, 8));
+    w.sim.add(boss);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 2.5), radius: 0.8, duration: 60, hitKind: 'enemyFire' });
+    const real = w.player.receiveHit.bind(w.player);
+    (w.player as unknown as { receiveHit: (h: { kind: string }, c: SimContext) => unknown }).receiveHit = (h, c) => (h.kind === 'enemyFire' ? NO_HIT : real(h as never, c));
+    let inFire = 0;
+    w.run(6, undefined, () => {
+      if (fireField(w.sim.physics).burns(w.ctx(), w.heavies[0].pos, 'player')) inFire++;
+    });
+    const thrustHits = w.events('hit', (p) => p.targetId === w.player.id && (p.kind as string) === 'enemySlash');
+    console.log(`[escort] thrust vs fire: frames in fire ${inFire}, slashes landed ${thrustHits.length}`);
+    expect(inFire).toBe(0);
+  });
+
+  it('S1: a heavy in ANOTHER group of the same fort is not an escort', () => {
+    const w = setup([spawn(301, at(-3, 0, 7), Math.PI, 'heavy', { groupId: 2, fortId: 5 })], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 9));
+    (boss as unknown as { bossInfo: () => object }).bossInfo = () => ({ name: 's', fortId: 5, engaged: true, phase: 1, boss: 'dragonEmpress' });
+    w.sim.add(boss);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    w.run(0.5);
+    expect((w.heavies[0] as unknown as { escortBoss: unknown }).escortBoss).toBeNull();
+  });
+
+  it('S2: in a 1.7 m-wide corridor a token-less guard 2.35 m from a stationary player backs off to ≥ crowdMin along the corridor', () => {
+    const solids = [solid(box3(-0.85 - 1, 0, -20, -0.85, 3, 20)), solid(box3(0.85, 0, -20, 0.85 + 1, 3, 20))];
+    const w = setup([spawn(302, at(0, 0, 2.35), Math.PI)], at(0, 0, 0), flatLevel(solids), 0);
+    const boss = new StubBoss(900, at(0, 0, 12));
+    const other = new StubBoss(901, at(0, 0, -15));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    for (const b of [boss, other]) {
+      sq.join(b as never);
+      sq.requestMelee(b.id);
+    }
+    w.run(6);
+    const d = distXZ(w.heavies[0].pos, w.player.pos);
+    console.log(`[escort] corridor retreat: ${d.toFixed(2)} m after 6 s`);
+    expect(d).toBeGreaterThanOrEqual(E.crowdMin - 0.05);
+  });
+
+  it('S3: shove → thrust is ONE sequence — the token rest starts after the thrust\'s recovery, not between the two', () => {
+    // the player 4 m in front (thrust range) and untouchable: the forced shove whiffs, the follow-up thrust is in range
+    const w = setup([spawn(301, at(0, 0, 4), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(6, 0, 6));
+    w.sim.add(boss);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const h = w.heavies[0] as unknown as { debugStartAttack(k: string, c: SimContext): boolean; escortRestUntil: number };
+    w.run(0.2);
+    expect(h.debugStartAttack('shove', w.ctx())).toBe(true);
+    let thrustAt = -1;
+    let restAtThrust = Infinity;
+    let thrustRecoverEnd = -1;
+    let prev = '';
+    w.run(5, undefined, () => {
+      const tele = w.events('enemyTelegraph', (p) => p.kind === 'thrust').find((e) => e.time >= w.sim.time - 0.02);
+      if (thrustAt < 0 && tele) {
+        thrustAt = tele.time;
+        restAtThrust = h.escortRestUntil;
+      }
+      const a = w.heavies[0].view().anim;
+      if (thrustAt >= 0 && w.sim.time > thrustAt + HEAVY.thrust.telegraph + 0.05 && thrustRecoverEnd < 0 && prev === 'recover' && a !== 'recover') thrustRecoverEnd = w.sim.time;
+      prev = a;
+    });
+    console.log(`[escort] shove → thrust: thrust at ${thrustAt.toFixed(2)} s, rest at the thrust ${restAtThrust === -Infinity ? 'unset' : restAtThrust.toFixed(2)}, thrust recovery ended ${thrustRecoverEnd.toFixed(2)}, rest until ${h.escortRestUntil.toFixed(2)}`);
+    expect(thrustAt).toBeGreaterThan(0); // the follow-up thrust happened
+    expect(thrustAt).toBeLessThan(1.6); // straight out of the shove's recovery (not after a rest)
+    expect(restAtThrust).toBe(-Infinity); // no rest set between the shove and the thrust
+    expect(thrustRecoverEnd).toBeGreaterThan(0);
+    expect(h.escortRestUntil).toBeGreaterThanOrEqual(thrustRecoverEnd + HEAVY.escort.tokenRest - 0.05); // the rest starts after the thrust
+  });
+
+  it('S4: pushed toward a kill volume 0.5 m behind it, a heavy\'s footprint never enters it (it does not die)', () => {
+    const level = flatLevel();
+    level.zones.push({ id: 7001, kind: 'killVolume', box: box3(-4, -1, 2.51, 4, 3, 6) });
+    const w = setup([spawn(301, at(0, 0, 2.0), Math.PI)], at(0, 0, 0.5), level, 0);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    // shove it backwards repeatedly (a sprinting player's push, by separation)
+    w.run(2, undefined, () => {
+      w.player.pos.z = Math.min(w.heavies[0].pos.z - 0.6, w.player.pos.z + 0.05);
+    });
+    expect(w.heavies[0].alive()).toBe(true);
   });
 
   it('without a boss in the squad a heavy behaves EXACTLY as before (gate-fight hashes recorded before the change)', () => {
