@@ -26,6 +26,8 @@ export interface AscentStop {
   y: number;
   /** A flat pad at y ± 0.2 (the fight floor of an arena, the clearing of a camp). */
   pad?: Rect;
+  /** More flat ground at y beside the pad (a pavilion terrace, a cliff-top ledge, the grove floor). */
+  annex?: Rect[];
   boss?: BossId;
 }
 
@@ -73,7 +75,7 @@ export interface AscentLayout {
     /** x, surfaceY, z — from the spring to the south edge. */
     points: [number, number, number][];
     width: number;
-    /** Waterfalls: at points[at] the surface drops by `drop` to points[at + 1]. */
+    /** Waterfalls: a near-vertical step — points[at + 1] lies 1.5 m downstream of points[at], `drop` lower. */
     falls: { at: number; drop: number }[];
   };
   pond: {
@@ -97,16 +99,16 @@ const r = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x
 export const ASCENT: AscentLayout = {
   bounds: r(-150, -300, 150, 305),
   stops: [
-    { id: 'spawn', name: 'The spawn grove', kind: 'spawn', centre: [60, -250], y: 2, pad: r(57, -253, 63, -247) },
+    { id: 'spawn', name: 'The spawn grove', kind: 'spawn', centre: [60, -250], y: 2, pad: r(57, -253, 63, -247), annex: [r(34, -266, 74, -200)] },
     { id: 'camp', name: 'The sakura camp', kind: 'camp', centre: [40, -195], y: 3, pad: r(30, -205, 50, -185) },
     { id: 'A1', name: "The Bandit King's toll camp", kind: 'arena', centre: [0, -140], y: 6, pad: r(-16, -156, 16, -124), boss: 'banditKing' },
-    { id: 'stairs', name: 'The gate stairs and the shrine alley', kind: 'path', centre: [-38, -95], y: 14 },
-    { id: 'pond', name: 'The mirror pond', kind: 'pond', centre: [-30, -40], y: 21 },
-    { id: 'A2', name: "The Dragon Empress's lantern court", kind: 'arena', centre: [-20, 15], y: 24, pad: r(-37, 0, -3, 30), boss: 'dragonEmpress' },
-    { id: 'gates', name: 'The thousand gates', kind: 'path', centre: [20, 70], y: 32 },
-    { id: 'A3', name: "The Hollow Ronin's sunken shrine", kind: 'arena', centre: [60, 125], y: 46, pad: r(44, 109, 76, 141), boss: 'hollowRonin' },
-    { id: 'gate', name: 'The great stair and the temple gate', kind: 'gate', centre: [27, 212], y: 62, pad: r(18, 205, 36, 219) },
-    { id: 'A4', name: "The Shogun's hilltop temple", kind: 'temple', centre: [0, 256], y: 72, pad: r(-22, 228, 22, 284), boss: 'shogun' },
+    { id: 'stairs', name: 'The gate stairs and the shrine alley', kind: 'path', centre: [-38, -95], y: 14, pad: r(-41, -92, -35, -78) },
+    { id: 'pond', name: 'The mirror pond', kind: 'pond', centre: [-30, -38], y: 21 },
+    { id: 'A2', name: "The Dragon Empress's lantern court", kind: 'arena', centre: [-20, 15], y: 24, pad: r(-37, 0, -3, 30), annex: [r(-37, 30, -15, 42)], boss: 'dragonEmpress' },
+    { id: 'gates', name: 'The thousand gates', kind: 'path', centre: [12, 60], y: 30 },
+    { id: 'A3', name: "The Hollow Ronin's sunken shrine", kind: 'arena', centre: [46, 133], y: 46, pad: r(30, 117, 62, 149), boss: 'hollowRonin' },
+    { id: 'gate', name: 'The great stair and the temple gate', kind: 'gate', centre: [43, 216], y: 62, pad: r(34, 205, 52, 233) },
+    { id: 'A4', name: "The Shogun's hilltop temple", kind: 'temple', centre: [0, 244], y: 72, pad: r(-22, 216, 22, 272), annex: [r(22, 216, 30, 226)], boss: 'shogun' },
   ],
   paths: [
     {
@@ -128,7 +130,6 @@ export const ASCENT: AscentLayout = {
       id: 'toll-road',
       name: 'the toll road and its bridge',
       width: 3,
-      torii: 0,
       points: [
         [40, 3, -195],
         [42, 4, -172],
@@ -147,115 +148,124 @@ export const ASCENT: AscentLayout = {
       points: [
         [0, 6, -124],
         [-20, 6, -118],
-        [-38, 6, -112],
-        [-38, 14, -90],
+        [-38, 6, -114],
+        [-38, 14, -92],
       ],
     },
-    { id: 'alley', name: 'the shrine alley', width: 3, points: [[-38, 14, -90], [-38, 14, -76]] },
-    { id: 'pond-stairs', name: 'the stairs to the pond', width: 3, stairs: true, torii: 7, points: [[-38, 14, -76], [-44, 21, -62]] },
+    { id: 'alley', name: 'the shrine alley', width: 3, points: [[-38, 14, -92], [-38, 14, -78]] },
+    { id: 'pond-stairs', name: 'the stairs to the pond', width: 3, stairs: true, torii: 5, points: [[-38, 14, -78], [-38, 21, -62]] },
     {
       id: 'pond-crossing',
       name: 'the arched bridge, the island, the stepping stones',
       width: 2.4,
       points: [
-        [-44, 21, -62],
-        [-30, 21, -63],
-        [-30, 21.5, -49],
-        [-30, 22, -40],
-        [-30, 22, -31],
-        [-30, 20.35, -28],
-        [-30, 20.35, -25.5],
-        [-30, 20.35, -23],
-        [-30, 20.35, -20.5],
-        [-30, 21, -17],
+        [-38, 21, -62],
+        [-30, 21, -62],
+        [-30, 21.5, -47],
+        [-30, 22, -38],
+        [-30, 22, -29.5],
+        [-30, 20.35, -27],
+        [-30, 20.35, -24],
+        [-30, 20.35, -21],
+        [-30, 20.35, -18.5],
+        [-30, 21, -15],
       ],
     },
-    { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -17], [-22, 24, -1]] },
-    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: [[-22, 24, -1], [-20, 24, 15], [-20, 24, 30]] },
+    { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -15], [-30, 24, -2]] },
+    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: [[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]] },
     {
       id: 'thousand-gates',
       name: 'the thousand gates',
       width: 2.6,
-      stairs: true,
       torii: 3.5,
       points: [
-        [-20, 24, 30],
-        [-12, 26, 45],
+        [-11, 24, 30],
+        [-6, 26, 45],
         [5, 29, 58],
         [22, 32, 70],
-        [36, 36, 86],
+        [41, 36, 86],
       ],
     },
-    { id: 'ravine', name: 'the slot ravine', width: 3, points: [[36, 36, 86], [41, 38, 93], [46, 40, 100]] },
-    { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, torii: 0, points: [[46, 40, 100], [56, 46, 109]] },
-    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: [[56, 46, 109], [60, 46, 125], [60, 46, 141]] },
+    { id: 'ravine', name: 'the slot ravine', width: 3, points: [[41, 36, 86], [41, 40, 100]] },
+    { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, torii: 0, points: [[41, 40, 100], [41, 46, 117]] },
+    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: [[41, 46, 117], [46, 46, 133], [46, 46, 149]] },
     {
       id: 'great-stair',
       name: 'the great stair',
       width: 4,
       stairs: true,
       points: [
-        [60, 46, 141],
-        [48, 47, 157],
+        [46, 46, 149],
+        [40, 47, 160],
         [40, 47, 166],
-        [30, 62, 205],
+        [40, 62, 205],
       ],
     },
-    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[30, 62, 205], [27, 62, 212], [22, 62, 218]] },
-    { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[22, 62, 218], [8, 72, 232]] },
-    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[8, 72, 232], [0, 72, 245], [0, 72, 256], [0, 72, 268]] },
+    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[40, 62, 205], [40, 62, 214], [46, 62, 230]] },
+    { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[46, 62, 230], [24, 72, 230]] },
+    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[24, 72, 230], [0, 72, 230], [0, 72, 246], [0, 72, 258]] },
   ],
   river: {
     width: 10,
     points: [
       [70, 66, 236], // the spring below the hilltop
-      [80, 60, 200],
-      [86, 50, 162],
-      [84, 46, 132], // the cascade past the sunken shrine
-      [75, 38, 100],
-      [55, 30, 62],
-      [32, 25, 22],
-      [12, 20, -20],
+      [76, 60, 200],
+      [76.4, 52, 198.6], // fall 8
+      [80, 52, 165],
+      [80.3, 44, 163.5], // fall 8 (the great stair's lower band)
+      [84, 44, 132], // past the sunken shrine
+      [78, 43, 106],
+      [77.4, 34, 104.6], // fall 9 (A3 → A2 upper band)
+      [72, 33, 92],
+      [56, 32, 66],
+      [52, 31.5, 58],
+      [51.2, 23.5, 56.7], // fall 8 (A3 → A2 lower band)
+      [46, 23, 46],
+      [32, 22.5, 22],
+      [12, 20.5, -20],
       [-2, 20, -38], // into the mirror pond (still water, surface 20)
-      [-12, 20, -58], // the spill over the pond's lip
-      [0, 8, -75],
-      [15, 7, -105],
-      [26, 5, -140], // under the toll camp's bridge
+      [-12, 20, -56], // the spill over the pond's lip
+      [-11.4, 8, -57.4], // fall 12
+      [0, 7, -78],
+      [15, 6, -105],
+      [26, 4.5, -140], // under the toll camp's bridge (deck 6 + 0.4)
       [20, 3, -190],
       [12, 1.5, -240],
       [5, 0.5, -305],
     ],
     falls: [
-      { at: 1, drop: 6 },
-      { at: 2, drop: 3 },
-      { at: 9, drop: 12 },
+      { at: 1, drop: 8 },
+      { at: 3, drop: 8 },
+      { at: 6, drop: 9 },
+      { at: 10, drop: 8 },
+      { at: 16, drop: 12 },
     ],
   },
-  pond: { centre: [-30, -40], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -40], r: 9, topY: 22 }, spill: 9 },
+  pond: { centre: [-30, -38], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -38], r: 9, topY: 22 }, spill: 16 },
   groups: [
     { id: 1, stop: 'camp', name: 'round the fire', at: [40, -192], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
-    { id: 2, stop: 'A1', name: 'the bridge toll', at: [36, -150], members: ['bandit', 'bandit', 'archer'] },
+    { id: 2, stop: 'A1', name: 'the bridge toll', at: [38, -152], members: ['bandit', 'bandit', 'archer'] },
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
-    { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -83], members: ['bandit', 'bandit', 'bandit'] },
-    { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-30, -100], members: ['archer', 'archer'] },
+    { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
+    { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
     { id: 11, stop: 'A2', name: "the Empress's guard", at: [-20, 22], members: ['heavy', 'heavy'], arena: true },
     { id: 5, stop: 'gates', name: 'the avenue watch', at: [10, 60], members: ['blade', 'blade', 'blade', 'archer'] },
-    { id: 6, stop: 'gates', name: 'the ravine', at: [42, 95], members: ['phantom', 'blade', 'blade'] },
-    { id: 12, stop: 'A3', name: "the Ronin's hollow ones", at: [60, 125], members: ['phantom', 'phantom', 'phantom'], arena: true },
-    { id: 7, stop: 'gate', name: 'the great stair', at: [40, 180], members: ['blade', 'blade', 'blade'] },
-    { id: 8, stop: 'gate', name: 'the temple gate', at: [27, 212], members: ['heavy', 'heavy', 'archer'] },
+    { id: 6, stop: 'gates', name: 'the ravine', at: [41, 92], members: ['phantom', 'blade', 'blade'] },
+    { id: 12, stop: 'A3', name: "the Ronin's hollow ones", at: [46, 133], members: ['phantom', 'phantom', 'phantom'], arena: true },
+    { id: 7, stop: 'gate', name: 'the great stair', at: [40, 185], members: ['blade', 'blade', 'blade'] },
+    { id: 8, stop: 'gate', name: 'the temple gate', at: [42, 216], members: ['heavy', 'heavy', 'archer'] },
   ],
   closeQuarters: [
-    { name: 'the shrine alley', stop: 'stairs', lane: r(-39.5, -90, -36.5, -76), axis: 'z', wallHeight: 5 },
-    { name: 'the slot ravine', stop: 'gates', lane: r(39, 88, 43, 100), axis: 'z', wallHeight: 5.5 },
+    { name: 'the shrine alley', stop: 'stairs', lane: r(-39.5, -92, -36.5, -78), axis: 'z', wallHeight: 5 },
+    { name: 'the slot ravine', stop: 'gates', lane: r(39, 86, 43, 100), axis: 'z', wallHeight: 6 },
     { name: 'the toll camp crate wall', stop: 'A1', lane: r(-14, -153, -11, -141), axis: 'z', wallHeight: 4.5 },
     { name: 'the lantern court', stop: 'A2', lane: r(-34, 4, -31, 26), axis: 'z', wallHeight: 4.5 },
-    { name: 'the great hall pillars', stop: 'A4', lane: r(-12, 262, -9, 280), axis: 'z', wallHeight: 6 },
+    { name: 'the great hall pillars', stop: 'A4', lane: r(-12, 250, -9, 266), axis: 'z', wallHeight: 6 },
   ],
   bells: [
     { stop: 'A1', at: [0, -146] },
-    { stop: 'A2', at: [-20, 20] },
-    { stop: 'A3', at: [60, 130] },
+    { stop: 'A2', at: [-20, 22] },
+    { stop: 'A3', at: [46, 138] },
   ],
 };
 

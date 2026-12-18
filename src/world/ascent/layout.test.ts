@@ -15,6 +15,16 @@ describe('the ascent layout table', () => {
         if (p.id === 'pond-crossing') continue;
         expect(deg, `${p.id} leg ${k}`).toBeLessThanOrEqual(p.stairs ? 32 : 20.5);
       }
+    // stone stairs: every climbing leg of a stair path is axis-aligned (treads are boxes) and ≤ 25° (rise 0.18, run ≥ 0.385)
+    for (const p of P.filter((pp) => pp.stairs))
+      for (let k = 1; k < p.points.length; k++) {
+        const [ax, ay, az] = p.points[k - 1];
+        const [bx, by, bz] = p.points[k];
+        const len = Math.hypot(bx - ax, bz - az);
+        if (Math.abs(by - ay) / len <= Math.tan((5 * Math.PI) / 180)) continue;
+        expect(ax === bx || az === bz, `${p.id} leg ${k} is axis-aligned`).toBe(true);
+        expect(Math.abs(by - ay) / len, `${p.id} leg ${k}`).toBeLessThanOrEqual(0.18 / 0.385);
+      }
     const total = P.reduce((a, p) => a + pathLength(p).length, 0);
     expect(total).toBeGreaterThan(500);
     expect(stop('A4').y - stop('spawn').y).toBeGreaterThanOrEqual(65);
@@ -36,7 +46,16 @@ describe('the ascent layout table', () => {
     expect(R[R.length - 1][2]).toBeLessThanOrEqual(ASCENT.bounds.z0);
     const pond = R.filter((p) => p[1] === ASCENT.pond.surfaceY);
     expect(pond.length).toBeGreaterThanOrEqual(2);
-    for (const f of ASCENT.river.falls) expect(R[f.at][1] - R[f.at + 1][1]).toBeGreaterThanOrEqual(f.drop - 1e-9);
+    for (const f of ASCENT.river.falls) {
+      expect(R[f.at][1] - R[f.at + 1][1]).toBeGreaterThanOrEqual(f.drop - 1e-9);
+      // a near-vertical step: the next point lies ≈ 1.5 m downstream
+      expect(Math.hypot(R[f.at + 1][0] - R[f.at][0], R[f.at + 1][2] - R[f.at][2])).toBeLessThanOrEqual(2);
+    }
+    // no other leg is steeper than a cascade (≤ 1 m per 4 m): the river never makes a walkable gorge past a fall
+    for (let i = 0; i + 1 < R.length; i++) {
+      if (ASCENT.river.falls.some((f) => f.at === i)) continue;
+      expect((R[i][1] - R[i + 1][1]) / Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][2] - R[i][2]), `river leg ${i}`).toBeLessThanOrEqual(0.25);
+    }
     const isl = ASCENT.pond.island;
     expect(Math.hypot(isl.centre[0] - ASCENT.pond.centre[0], isl.centre[1] - ASCENT.pond.centre[1]) + isl.r).toBeLessThan(Math.min(ASCENT.pond.rx, ASCENT.pond.rz));
     expect(isl.topY).toBeGreaterThan(ASCENT.pond.surfaceY);
