@@ -1144,8 +1144,15 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
   // could close the step
   const { points, fallAfter } = layoutRiver(info.layout);
   const falls = [...fallAfter].map((k) => points[k]);
+  // and the cuts (lane, walls, ramps + 3 m): the pit filler would read a trench as a closed depression and fill it
+  const cutRects = info.cuts.map((c) => {
+    const [w0, , , w3] = c.wall;
+    const L = c.lane;
+    return c.axis === 'z' ? { x0: w0 - 3, z0: L.z0 - 13, x1: w3 + 3, z1: L.z1 + 13 } : { x0: L.x0 - 13, z0: w0 - 3, x1: L.x1 + 13, z1: w3 + 3 };
+  });
   return (x, z) => {
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
+    if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     const [xl, xr] = info.floorEdges(z);
     return x < xl - 2 || x > xr + 2;
@@ -1317,7 +1324,9 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       const scale = kind === 'bamboo' ? rng.range(0.9, 1.3) : kind === 'maple' ? rng.range(0.7, 1.05) : rng.range(0.9, 1.6);
       if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 38 : 44)) continue;
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
-      tree(b, kind, px, pz, scale, rng.range(0, Math.PI * 2));
+      // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
+      if (kind === 'bamboo') b.decorAt('bamboo', px, pz, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(px, pz) });
+      else tree(b, kind, px, pz, scale, rng.range(0, Math.PI * 2));
     }
 }
 
