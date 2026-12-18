@@ -35,6 +35,7 @@ export function terraceWash(plots:Set<River>,field:T.Texture,b:Backdrop) {
 
 export function plantRice(plots:Set<River>,level:Level,plant:(m:T.Matrix4)=>void) {
   const terrain=new Heightfield(level.terrain);
+  const cover=level.zones.filter(z=>z.kind==='grass'&&z.tag==='paddy');
   for(const r of plots) {
     const bounds=new T.Box2();
     for(const p of r.points) bounds.expandByPoint(p);
@@ -44,7 +45,12 @@ export function plantRice(plots:Set<River>,level:Level,plant:(m:T.Matrix4)=>void
       if(!hit||hit.dist>hit.halfWidth-.2) continue;
       const h=terrain.height(x,z),depth=hit.surfaceY-h;
       if(depth<.015||depth>.58) continue;
-      const t=Math.sin(33*x+41*z),height=depth+.34+.12*t;
+      const zone=cover.find(({leg,box:{min,max}})=>leg===r.leg && x>=min.x && x<=max.x &&
+        z>=min.z && z<=max.z && hit.surfaceY>=min.y && hit.surfaceY<max.y);
+      // Keep the short shoots outside the hiding volume. The tallest blade
+      // in a clump comes to approximately one template unit above its root.
+      const t=Math.sin(33*x+41*z);
+      const height=zone?(zone.box.max.y-h+.02)*(.955+.025*t):depth+.34+.12*t;
       plant(new T.Matrix4().makeRotationY(t).scale(new T.Vector3(.34,height,.34)).setPosition(x,h-.02,z));
     }
   }

@@ -335,6 +335,9 @@ export class Grove {
     // Thickets describe stealth, not extra stems. Leave walkways exactly
     // where World placed them; the authored trees supply all overhead cover.
     for (const zone of coverZones) {
+      // A paddy zone is stealth metadata for the instanced rice, not a
+      // second crop of dry grass. It still suppresses decorative tufts.
+      if(zone.tag==='paddy') continue;
       const { min, max } = zone.box, r = new Rng(zone.id);
       for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
         const px = x + r.range(0, Math.min(.55, max.x - x));

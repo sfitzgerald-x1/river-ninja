@@ -36,6 +36,7 @@ export function journeyStudy(winter=false) {
     const x=21+i*7,h=y+.18+i*.74;
     level.rivers.push({points:[{x,y:8},{x,y:20}],widths:[5.6,5.6],surfaceY:[h,h],flow:0});
     prop('reeds','paddy',x,14,0,1,h);
+    level.zones.push({kind:'grass',tag:'paddy',id:59000+i,leg,box:box3(x-2,h-.18,8,x+2,h+1,20)});
   }
   function house(tag:string,x:number,z:number,w:number,d:number,h:number,door:number) {
     const swap=!!door,dx=swap?d:w,dz=swap?w:d;

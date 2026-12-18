@@ -5,6 +5,7 @@ import { Heightfield } from '../../core/terrain';
 import { journeyStudy } from '../../poc/world-art/journey';
 import { campfires } from './campfire';
 import { homes } from './hamlet';
+import { Grove } from './grove';
 import { paddies, terraceWash } from './paddies';
 import { Village } from './village';
 
@@ -106,6 +107,25 @@ it('keeps a loaded leg below 25 draws and 300k triangles even before culling',()
   expect(kit.meshes.every(m=>!m.visible&&!m.count)).toBe(true);
   camera.position.x=0;kit.update(camera,3);
   expect(kit.lights[0]).toBe(lamps[0]);expect(lamps[0].intensity).toBeGreaterThan(0);
+});
+
+it('uses the rice itself for stealth cover, with no duplicate dry grass or reeds',()=>{
+  const {level,kit}=study();
+  const grove=new Grove(level);
+  expect(grove.meshes.some(m=>/^(cover|reeds)-/.test(m.name))).toBe(false);
+  const rice=kit.meshes.find(m=>m.name==='village-rice')!;
+  rice.geometry.computeBoundingBox();
+  const tip=rice.geometry.boundingBox!.max.y;
+  const m=new T.Matrix4(),p=new T.Vector3();
+  let n=0;
+  for(let i=0;i<rice.count;i++) {
+    rice.getMatrixAt(i,m);p.setFromMatrixPosition(m);
+    const zone=level.zones.find(({box:{min,max}})=>p.x>=min.x&&p.x<=max.x&&p.z>=min.z&&p.z<=max.z);
+    if(!zone) continue;
+    expect(Math.abs(p.y+tip*m.elements[5]-zone.box.max.y)).toBeLessThan(.09);
+    n++;
+  }
+  expect(n).toBeGreaterThan(200);
 });
 
 it('merges only marked terraces on their own leg, preserving the three receiving planes',()=>{
