@@ -171,8 +171,21 @@ describe('the rims beside the gate posts (seed 1, standing longJump / highJump)'
         const pc = { x: (post.box.min.x + post.box.max.x) / 2, z: (post.box.min.z + post.box.max.z) / 2 };
         const half = wide ? (seal.max.z - seal.min.z) / 2 : (seal.max.x - seal.min.x) / 2;
         const out = Math.sign(wide ? pc.x - (seal.min.x + seal.max.x) / 2 : pc.z - (seal.min.z + seal.max.z) / 2);
-        // the launch: 0.8 m in front of the gate on the arena side, just inside the post's inner face
-        const launch = wide ? { x: pc.x - out * 1.0, y: seal.min.y, z: mid + side * (half + 0.8) } : { x: mid + side * (half + 0.8), y: seal.min.y, z: pc.z - out * 1.0 };
+        // the launch: 0.8 m in front of the gate on the arena side, just inside the post's inner face — or, where the
+        // terrain coder carried the cut's rim up to the lintel beside the post (no inside corner left), the first
+        // standable spot toward the door's middle
+        const lsim = new Sim(lv);
+        let launch: P3 | null = null;
+        for (let k = 0; k <= 6 && !launch; k++) {
+          const inset = 1.0 + k * 0.5;
+          const q = wide ? { x: pc.x - out * inset, y: seal.min.y, z: mid + side * (half + 0.8) } : { x: mid + side * (half + 0.8), y: seal.min.y, z: pc.z - out * inset };
+          const gy = lsim.physics.groundHeight(q.x, q.z, q.y + 3).y;
+          if (Math.abs(gy - seal.min.y) < 0.6) launch = { x: q.x, y: gy, z: q.z };
+        }
+        if (!launch) {
+          console.log(`rim gate ${k + 1} post (${pc.x.toFixed(1)}, ${pc.z.toFixed(1)}): no standable floor beside it (the rim stands at the lintel)`);
+          continue;
+        }
         const targets: [number, number][] = [1, 2.5].flatMap((d) => (wide ? [[pc.x + out * d, mid], [pc.x + out * d, mid - side * 1.5]] : [[mid, pc.z + out * d], [mid - side * 1.5, pc.z + out * d]]) as [number, number][]);
         stands += rimRuns(`gate ${k + 1} post (${pc.x.toFixed(1)}, ${pc.z.toFixed(1)})`, launch, targets, seal.min.y + 5.5);
       }

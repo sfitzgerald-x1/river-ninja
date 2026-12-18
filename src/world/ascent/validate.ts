@@ -4,6 +4,7 @@
 // archers' watch points in range and in sight, a hidden spawn, budgets. `ascentSealProblems` (tests) floods the walkable
 // ground with the arena gates closed: nothing beyond an arena is reachable but through it.
 import type { EnemySpawn, Level, Solid } from '../../core/contract';
+import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
@@ -465,6 +466,121 @@ export function reliefShapeProblems(level: Level): string[] {
 
 /** NO ROAD UNDER WATER: every `Level.paths` point stands on ground (or a deck / stone) at least 0.1 m over any river
  *  surface there — except inside a declared ford (the paved crossing's ± 4 m) and still shallow water (A2's channel). */
+/** A bridge deck: the union of one group's contiguous 'bridge' solids, with its span axis and both ends. */
+export interface BridgeDeck { group: number | undefined; box: Box3; axis: 'x' | 'z'; ids: number[] }
+export function bridgeDecks(level: Level): BridgeDeck[] {
+  const out: BridgeDeck[] = [];
+  const pieces = level.solids.filter((s) => s.tag === 'bridge');
+  const used = new Set<number>();
+  for (const s of pieces) {
+    if (used.has(s.id)) continue;
+    used.add(s.id);
+    let box = s.box;
+    const ids = [s.id];
+    // gather the same group's pieces that touch the deck so far (an arched bridge is a run of short pieces)
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const q of pieces) {
+        if (used.has(q.id) || q.group !== s.group) continue;
+        const touch = q.box.min.x <= box.max.x + 0.01 && q.box.max.x >= box.min.x - 0.01 && q.box.min.z <= box.max.z + 0.01 && q.box.max.z >= box.min.z - 0.01;
+        if (!touch) continue;
+        used.add(q.id);
+        ids.push(q.id);
+        box = box3(Math.min(box.min.x, q.box.min.x), Math.min(box.min.y, q.box.min.y), Math.min(box.min.z, q.box.min.z), Math.max(box.max.x, q.box.max.x), Math.max(box.max.y, q.box.max.y), Math.max(box.max.z, q.box.max.z));
+        grew = true;
+      }
+    }
+    out.push({ group: s.group, box, axis: box.max.x - box.min.x >= box.max.z - box.min.z ? 'x' : 'z', ids });
+  }
+  return out;
+}
+
+/** One end of a bridge deck, measured: the dry bearing from the end inward (to the first water under any point across
+ *  the deck), whether water lies under the end itself, the deck top there and the bank just beyond. */
+export interface DeckEnd { at: number; bearing: number; topY: number; bankY: number; bankDry: boolean; bankSlope: number }
+export function deckEnds(level: Level, phys: PhysicsWorld, d: BridgeDeck): DeckEnd[] {
+  const bx = d.box;
+  const lo = d.axis === 'x' ? bx.min.x : bx.min.z;
+  const hi = d.axis === 'x' ? bx.max.x : bx.max.z;
+  const c0 = d.axis === 'x' ? bx.min.z : bx.min.x;
+  const c1 = d.axis === 'x' ? bx.max.z : bx.max.x;
+  const at = (a: number, c: number) => (d.axis === 'x' ? { x: a, z: c } : { x: c, z: a });
+  const pieces = level.solids.filter((s) => d.ids.includes(s.id));
+  const topAt = (a: number) => Math.max(...pieces.filter((s) => (d.axis === 'x' ? s.box.min.x - 1e-3 <= a && a <= s.box.max.x + 1e-3 : s.box.min.z - 1e-3 <= a && a <= s.box.max.z + 1e-3)).map((s) => s.box.max.y), -Infinity);
+  const out: DeckEnd[] = [];
+  for (const [end, dir] of [[lo, 1], [hi, -1]] as const) {
+    let bearing = hi - lo;
+    for (let k = 0; k * 0.05 <= hi - lo; k++) {
+      const a = end + dir * k * 0.05;
+      let wet = false;
+      for (let j = 0; j <= 6 && !wet; j++) {
+        const p = at(a, c0 + 0.05 + ((c1 - c0 - 0.1) * j) / 6);
+        if (phys.waterAt(p.x, p.z)) wet = true;
+      }
+      if (wet) {
+        bearing = k * 0.05;
+        break;
+      }
+    }
+    const topY = topAt(end + dir * 0.05);
+    const off = at(end - dir * 0.3, (c0 + c1) / 2);
+    const bankY = phys.groundHeight(off.x, off.z, topY + 0.5).y;
+    out.push({ at: end, bearing, topY, bankY, bankDry: !phys.waterAt(off.x, off.z), bankSlope: phys.terrain.slopeDeg(off.x, off.z) });
+  }
+  return out;
+}
+
+/** The user's bug ("the very first bridge over the river doesnt fully cross the river"): EVERY BRIDGE DECK SPANS THE
+ *  WHOLE WATER — at each end ≥ 0.75 m of bearing on dry bank plus 0.5 m clear of the water (the drawn river is the
+ *  physics water: the renderer's ribbon has the river's own widths at its surface, hidden wherever the ground stands
+ *  above it), and just beyond the end dry, standable ground within a step (0.34 m) of the deck's top. */
+export const DECK_BEARING = 0.75;
+export const DECK_CLEAR = 0.5;
+export function bridgeProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const d of bridgeDecks(level)) {
+    const name = `bridge deck ${d.ids[0]} (group ${d.group}, ${d.axis === 'x' ? 'x' : 'z'} ${(d.axis === 'x' ? d.box.min.x : d.box.min.z).toFixed(1)}…${(d.axis === 'x' ? d.box.max.x : d.box.max.z).toFixed(1)})`;
+    for (const e of deckEnds(level, phys, d)) {
+      if (e.bearing < DECK_BEARING + DECK_CLEAR - 1e-6) out.push(`${name}: its end at ${e.at.toFixed(2)} has ${e.bearing.toFixed(2)} m of dry deck before the water (needs ${DECK_BEARING} m of bearing + ${DECK_CLEAR} m clear)`);
+      if (!e.bankDry || e.bankSlope > MAX_WALK_SLOPE_DEG || Math.abs(e.topY - e.bankY) > 0.34 + 1e-6) out.push(`${name}: beyond its end at ${e.at.toFixed(2)} the bank is ${e.bankDry ? '' : 'in water, '}${e.bankSlope.toFixed(0)}°, ${(e.topY - e.bankY).toFixed(2)} m under the deck (dry, walkable, within 0.34 m)`);
+    }
+  }
+  return out;
+}
+
+/** The walk crossings: each stepping-stone crossing's first and last stone is no harder to reach from dry ground than
+ *  its own middle (the gap to dry ground ≤ its largest gap between stones, ≤ 2 m) and within a step (0.34 m) of the bank;
+ *  the ford's paving meets dry ground within 0.3 m of each end. */
+export function crossingProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const groups = new Map<number, Solid[]>();
+  for (const s of level.solids) if (s.tag === 'stepping-stone') groups.set(s.group ?? -1, [...(groups.get(s.group ?? -1) ?? []), s]);
+  for (const [g, st] of groups) {
+    const cs = st.map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2, top: s.box.max.y }));
+    const ax = Math.max(...cs.map((c) => c.x)) - Math.min(...cs.map((c) => c.x)) >= Math.max(...cs.map((c) => c.z)) - Math.min(...cs.map((c) => c.z)) ? 'x' : 'z';
+    cs.sort((a, b) => (ax === 'x' ? a.x - b.x : a.z - b.z));
+    let inner = 0;
+    for (let i = 1; i < cs.length; i++) inner = Math.max(inner, Math.hypot(cs[i].x - cs[i - 1].x, cs[i].z - cs[i - 1].z) - cs[i].r - cs[i - 1].r);
+    for (const [c, dir, which] of [[cs[0], -1, 'first'], [cs[cs.length - 1], 1, 'last']] as const) {
+      let d = 0;
+      for (; d <= 4 && phys.waterAt(ax === 'x' ? c.x + dir * (c.r + d) : c.x, ax === 'x' ? c.z : c.z + dir * (c.r + d)); d += 0.05);
+      const p = ax === 'x' ? { x: c.x + dir * (c.r + d + 0.2), z: c.z } : { x: c.x, z: c.z + dir * (c.r + d + 0.2) };
+      const step = phys.groundHeight(p.x, p.z, c.top + 0.5).y - c.top;
+      if (d > Math.min(2, Math.max(inner, 0.6)) + 1e-6 || step > 0.34 + 1e-6) out.push(`stepping stones (group ${g}): the ${which} stone at (${c.x.toFixed(1)}, ${c.z.toFixed(1)}) is ${d > 4 ? '> 4' : d.toFixed(2)} m from dry ground (≤ ${Math.min(2, Math.max(inner, 0.6)).toFixed(2)}) with a ${step.toFixed(2)} m step up (≤ 0.34)`);
+    }
+  }
+  for (const f of level.solids.filter((s) => s.tag === 'ford-paving')) {
+    const cx = (f.box.min.x + f.box.max.x) / 2;
+    const alongX = f.box.max.x - f.box.min.x > f.box.max.z - f.box.min.z;
+    for (const [e, dir] of alongX ? ([[f.box.min.x, -1], [f.box.max.x, 1]] as const) : ([[f.box.min.z, -1], [f.box.max.z, 1]] as const)) {
+      let d = 0;
+      for (; d <= 6 && phys.waterAt(alongX ? e + dir * d : cx, alongX ? (f.box.min.z + f.box.max.z) / 2 : e + dir * d); d += 0.1);
+      if (d > 0.3 + 1e-6) out.push(`the ford's paving ${f.id}: its end at ${e.toFixed(2)} stops ${d > 6 ? '> 6' : d.toFixed(1)} m short of dry ground (≤ 0.3)`);
+    }
+  }
+  return out;
+}
+
 export function pathWaterProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const ford = level.solids.filter((s) => s.tag === 'ford-paving');
@@ -774,13 +890,16 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   return out;
 }
 
-export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
+/** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
+ *  always-on test and the clean-validation test run it). */
+export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
+  const { order = true, ...opts } = options;
   // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
   const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...ascentOrder(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

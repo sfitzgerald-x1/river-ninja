@@ -276,7 +276,7 @@ export interface Leg {
 export const LEGS: Leg[] = [
   { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'bamboo', tag: 'young' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
   { id: 'leg 2: sakura into summer', season: 'spring-summer', paths: ['gate-stairs', 'alley', 'pond-stairs', 'pond-crossing', 'court-stairs', 'A2-floor'], trees: [{ kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }, { kind: 'maple', tag: 'summer' }, { kind: 'pine', tag: 'cedar' }] },
-  { id: 'leg 3: the turning maples', season: 'autumn', paths: ['thousand-gates', 'ravine', 'shrine-stairs', 'A3-floor'], trees: [{ kind: 'maple' }] },
+  { id: 'leg 3: the turning maples', season: 'autumn', paths: ['thousand-gates', 'ravine', 'shrine-stairs', 'A3-floor'], trees: [{ kind: 'maple' }, { kind: 'maple', tag: 'shrub' }] },
   { id: 'leg 4: bamboo in the snow', season: 'winter', paths: ['great-stair', 'temple-gate', 'upper-stair', 'A4-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }] },
 ];
 /** The snow (Backdrop.snow): it starts at the end of leg 3 (the sunken shrine's shelf) and is full on the great stair
@@ -436,12 +436,12 @@ export const ASCENT: AscentLayout = {
       [-11.4, 8, -57.4], // fall 12
       [0, 7, -78],
       [19, 6, -105],
-      [26, 4.5, -140], // under the toll camp's bridge (deck 6 + 0.4)
-      // (layout v0.8, the terrain coder's course: the river runs INSIDE the bamboo valley beside the road, 5 m wide,
-      // and crosses it three times)
-      [28, 4.4, -152], [32, 4.3, -166], [37, 4.15, -180], [45, 4.0, -193], [54, 3.8, -203],
-      [62.4, 3.5, -210.0], // (iii) the ford: the road dips over the paving
-      [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], // +X of the road, outside the glade
+      // (the terrain coder's wading reach, 590bc8b: after the A1 riffle the river runs 0.35 m deep along the camp pad's
+      // east edge — surface 3.4 under the floor at 6: a 2.6 m bank, no deep water — then down the bamboo valley)
+      [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
+      [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+      [62.4, 3.15, -210], // (iii) the ford: the road dips over the paving
+      [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], // +X of the road, outside the glade
       [69, 2.9, -275], [62, 2.8, -282],
       [53.35, 2.7, -277.8], // (ii) the stepping stones
       [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5], // (1A-2b, the terrain coder's course: it crosses the road square, west → east)

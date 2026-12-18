@@ -19,7 +19,7 @@ import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as s
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
-import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, plantSlopeForest, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
 export const ASCENT_NAME = 'The Ascent';
@@ -178,14 +178,15 @@ function pondCrossing(b: LevelBuilder): void {
   // an arch (rise ≤ 0.15 m per piece), two rails, piers into the water
   const x = pts[1][0];
   const dry = (z: number) => b.th(x, z) > water + 0.15;
-  // from 1 m before the south shore's water to 1 m onto the island's dry ground
+  // from 1.5 m before the south shore's water to 1.5 m onto the island's dry ground (each end bears ≥ 0.75 m on dry bank
+  // and stands 0.5 m clear of the water: the user's "the bridge doesnt fully cross the river")
   let wet = pts[1][2];
   while (dry(wet) && wet < pts[3][2]) wet += 0.25;
-  const z0 = Math.max(pts[1][2], wet - 1);
+  const z0 = wet - 1.5;
   let z1 = pts[3][2];
   for (let z = wet; z <= pts[3][2]; z += 0.25)
     if (dry(z)) {
-      z1 = z + 1;
+      z1 = z + 1.5;
       break;
     }
   const y0 = b.th(x, z0) + 0.05;
@@ -1184,6 +1185,45 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
   return out;
 }
 
+/** Thicket zones over the canes the undergrowth plants (the terrain coder's preview rule): 4 × 4 m cells holding a cane,
+ *  merged along x while the ground under the merged box spans ≤ 3 m; no zone over a solid, over ground steeper than
+ *  48° (the slopes' canes are decor only) or over water. */
+function undergrowthThickets(b: LevelBuilder, decor: { kind: string; tag?: string; pos: { x: number; z: number } }[]): void {
+  const cells = new Map<number, { x: number; z: number }>();
+  for (const d of decor) {
+    if (d.kind !== 'bamboo' || (d.tag ?? '').split(' ').includes('slope')) continue;
+    const cx = Math.floor(d.pos.x / 4);
+    const cz = Math.floor(d.pos.z / 4);
+    cells.set(cz * 10000 + cx, { x: cx, z: cz });
+  }
+  const byRow = new Map<number, number[]>();
+  for (const c of cells.values()) byRow.set(c.z, [...(byRow.get(c.z) ?? []), c.x]);
+  for (const [cz, xs] of byRow) {
+    xs.sort((p1, p2) => p1 - p2);
+    const bad = (cx: number) =>
+      b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0 ||
+      [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(cx * 4 + ox, cz * 4 + oz) > 48) ||
+      [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetAt(b, cx * 4 + ox, cz * 4 + oz, 0));
+    let k = 0;
+    while (k < xs.length) {
+      let r0 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[k] * 4 + 4, cz * 4 + 4));
+      if (r0.max - r0.min > 3 || bad(xs[k])) {
+        k++;
+        continue;
+      }
+      let e = k;
+      while (e + 1 < xs.length && xs[e + 1] === xs[e] + 1 && !bad(xs[e + 1])) {
+        const r1 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[e + 1] * 4 + 4, cz * 4 + 4));
+        if (r1.max - r1.min > 3) break;
+        r0 = r1;
+        e++;
+      }
+      b.zone('thicket', box3(xs[k] * 4 + 0.05, r3(r0.min - 0.3), cz * 4 + 0.05, xs[e] * 4 + 3.95, r3(r0.min + 4.9), cz * 4 + 3.95), 'bamboo');
+      k = e + 1;
+    }
+  }
+}
+
 /** (The valley's groves' 4 m-cell thicket patches; the ascent's road grove uses roadThickets.) */
 export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
   const canes = g.clumps.flatMap((c) => c.canes);
@@ -1273,6 +1313,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   for (const r of [...water.reaches, water.pond, channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
+  // the hilltop's edge behind the temple court: a kill volume under the drop (the terrain coder's templeEdge; tag
+  // 'hilltop edge' — World Art finds the open sky and the distant mists by it)
+  const te = templeEdge(info);
+  if (te) b.zone('killVolume', te.kill, 'hilltop edge');
   mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
@@ -1424,6 +1468,29 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
   dropCrowdedTrees(b);
   mark('landformRocks+round');
+  // the undergrowth (the terrain coder's coverage rule, T-ART 1), after every solid: in every walkable cell not
+  // designated open, within FOLIAGE_REACH of a path; by season — SASA above the snow line on leg 4 (bamboo and snow
+  // only), autumn maple scrub in leg 3's maple country
+  {
+    const gi = info.grid;
+    const vtx = (x: number, z: number) => Math.min(gi.rows - 1, Math.max(0, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.min(gi.cols - 1, Math.max(0, Math.round((x - gi.originX) / gi.cellSize)));
+    const n0 = b.decor.length;
+    plantUndergrowth(b, ascentBiome(b.terrain, info), designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[vtx(x, z)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z), SNOW.line);
+    // (the terrain reaches past the level's bounds: nothing is planted out there)
+    // (nor on a road: my paths are the wandered centrelines, the relief's open band the layout's — a plant within a
+    // path's half width + 0.3 m goes; its bamboo stays on leg 4 (leg 1's bamboo is the road grove's alone, to its density
+    // caps and its clearings); and the autumn maple scrub stays in
+    // leg 3: elsewhere it is a plain shrub)
+    for (let i = b.decor.length - 1; i >= n0; i--) {
+      const d = b.decor[i];
+      const p = d.pos;
+      const season = legAt(p.x, p.z)?.season;
+      if (p.x < bounds.min.x || p.x > bounds.max.x || p.z < bounds.min.z || p.z > bounds.max.z || onAnyPath(p.x, p.z, 0.3) || (d.kind === 'bamboo' && season !== 'winter')) b.decor.splice(i, 1);
+      else if (d.kind === 'maple' && d.tag === 'shrub' && legAt(p.x, p.z)?.season !== 'autumn') b.decor[i] = { ...d, kind: 'grass', scale: r3(Math.max(0.8, (d.scale ?? 1) * 3)) };
+    }
+    undergrowthThickets(b, b.decor.slice(n0));
+  }
+  mark('undergrowth');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
   for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');

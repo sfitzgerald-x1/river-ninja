@@ -664,7 +664,8 @@ function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = 
     if ((deg < 40 || inThicket) && slopeBad++ < 6) report(`slope decor ${d.id} (${d.kind}) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): ${inThicket ? 'inside a thicket zone' : `on ${deg.toFixed(0)}° ground (the slope forest stands on ≥ 40°)`}`);
   }
   for (const d of level.decor) {
-    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo' || d.tag?.startsWith('slope')) continue;
+    // (the undergrowth's scrub — a small autumn maple bush, tag 'shrub' — is no tree: no trunk)
+    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo' || d.tag?.startsWith('slope') || d.tag === 'shrub') continue;
     const scale = d.scale ?? 1;
     if (treeHeight(d.kind, scale) < TREE.saplingH) continue;
     const near: Solid[] = [];
