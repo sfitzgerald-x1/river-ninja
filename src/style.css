@@ -79,6 +79,7 @@ canvas#overlay {
   border: 2px solid #9b2a1c;
   border-radius: 3px;
   text-decoration: none;
+  white-space: nowrap;
   box-shadow: 0 2px 10px rgba(21, 21, 21, 0.35);
 }
 .rn-share:hover { background: #9b2a1c; }

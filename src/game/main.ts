@@ -43,16 +43,22 @@ document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
-let restartArmed = false; // a restart needs a NEW press after a short guard (the killing blow's own click must not restart)
+// A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
+// guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
+const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
 sim.events.on('runEnd', () => {
   runEnded = true;
-  setTimeout(() => (restartArmed = true), RESTART_GUARD_MS);
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();
   touch.dispose();
   // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
-  setTimeout(() => stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true }), RESTART_GUARD_MS);
+  setTimeout(() => {
+    stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true });
+    window.addEventListener('keydown', (e) => {
+      if (RESTART_KEYS.has(e.code) && !e.repeat) location.reload();
+    });
+  }, RESTART_GUARD_MS);
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -132,8 +138,7 @@ const loop = new Loop({
     const i = input.sample(dt);
     if (!run.running && !awaitingStart) {
       // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
-      // input keeps being sampled (and discarded) during the guard, so a press held from the fight never restarts
-      if (restartArmed && (i.pressed.throw || i.pressed.jump || i.pressed.attack)) location.reload();
+      // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
     if (i.pressed.pause) paused = !paused;
