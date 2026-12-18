@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, PLAYER, STROKES } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -223,6 +223,15 @@ export const decentBot =
  * right after its own dodge; presses combo steps in the rhythm window; ripostes after a perfect dodge; charge-spins when
  * ≥ 2 enemies are within reach and none is winding up.
  */
+/**
+ * When the SKILLED bot rolls through a blade's slash: the press leads the hit by the MIDDLE of the window in which the
+ * roll's i-frames cover it even with up to REACT_MAX frames of reaction delay — from the tuning (the dodge's i-frame
+ * window, the blade's slash telegraph), not a frame-tight 0.86 (which fails with 2–3 frames of delay).
+ */
+const REACT_MAX = 3;
+const DODGE_LEAD = (MOVE.dodgeIFrameStart + REACT_MAX * FIXED_DT + MOVE.dodgeIFrameEnd) / 2;
+const DODGE_AT = Math.max(0.5, 1 - DODGE_LEAD / NINJA.slashTelegraph);
+
 export const skilledBot =
   (hint: RhythmHint = NO_RHYTHM): BotMaker =>
   () => {
@@ -241,7 +250,7 @@ export const skilledBot =
       const near = nearest(s);
       if (!near) return charging ? ((charging = false), scriptedInput([], [], ['attack'])) : emptyInput();
       // 1. a telegraph about to land, or a projectile about to arrive → roll (toward the threat's side: forward/aside)
-      const threat = s.enemies.find((n) => n.anim === 'windup' && n.animProgress > 0.86 && s.dist(n) < 3.2 && !handled.has(`${n.id}:${Math.floor(s.t)}`));
+      const threat = s.enemies.find((n) => n.anim === 'windup' && n.animProgress > DODGE_AT && s.dist(n) < 3.2 && !handled.has(`${n.id}:${Math.floor(s.t)}`));
       const incoming = s.projectiles.find((p) => {
         const c = s.chest(s.me);
         const d = { x: c.x - p.pos.x, y: c.y - p.pos.y, z: c.z - p.pos.z };
@@ -981,8 +990,10 @@ export interface FightOpts {
   /** The squad's ring centre this far NORTH (+Z) of the player (an approach from range); default 0 = around him. */
   approach?: number;
   /** The SEED drives the fight (the gauntlet must not alias): each enemy's start point within a 0.75 m disc around its
-   *  ring slot, the bot's reaction delay (0–1 frame for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
+   *  ring slot, the bot's reaction delay (0–3 frames for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
   vary?: boolean;
+  /** With `vary`: the largest reaction delay in frames (default REACT_MAX = 3; the skilled bot leads its rolls for it). */
+  reactMax?: number;
 }
 
 export interface FightResult {
@@ -1025,7 +1036,7 @@ export function fight(o: FightOpts): FightResult {
   const rng = new Rng(o.seed ?? 1);
   // (vary: an independent stream, so the bot's own random draws are not shifted by the variation)
   const vrng = new Rng((o.seed ?? 1) * 7919 + 17);
-  const reactFrames = o.vary ? Math.floor(vrng.next() * 2) : 0; // (0–1 frame: the skilled bot's dodges are frame-tight)
+  const reactFrames = o.vary ? Math.floor(vrng.next() * ((o.reactMax ?? REACT_MAX) + 1)) : 0; // (0–reactMax frames, default REACT_MAX = 3)
   const nextGap = () => (o.vary ? 6 + 4 * vrng.next() : (o.waveGap ?? 0));
   const queued: InputState[] = [];
   const sim = new Sim(level);
