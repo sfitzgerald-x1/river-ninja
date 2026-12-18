@@ -117,13 +117,14 @@ export const MASTER_AI = {
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
   /** THE BLIND MASTER (the Lead's ruling on 15 s of Phase invisibility): after his first strike at the last known point
-   *  he HUNTS — every `gap` s a target-free action: a FIRE RING (his own cast and tell; its three bolts on floor points
-   *  `ringRadius` m round the last known point, rotated `ringRotDeg` per cast; `ringCooldown` s; under the cover cap and
-   *  the safe-path rule like every patch of his) or a BLIND CHAIN (he walks `chainStep` m toward the centre of the nearest
-   *  unburnt `sectorDeg` sector round the last known point and cuts toward it). He never reads the player's pose while
+   *  he HUNTS — every `gap` s a target-free action: a FIRE RING (his own cast and tell; one bolt per floor point of
+   *  `rings` round the last known point — 3 at 2.0 m and 7 at 5.0 m: one cast burns ≈ 91 % of the 7 m disk round it, two
+   *  ≈ 99 % — rotated `ringRotDeg` per cast; `ringCooldown` s; under the cover cap and the safe-path rule like every
+   *  patch of his) or, when a ring cannot be cast, a BLIND CHAIN (he walks `chainStep` m toward the centre of
+   *  the nearest unburnt `sectorDeg` sector of the outer ring and cuts toward it). He never reads the player's pose while
    *  lost: his targets are functions of the last known point, his own position and his seeded rng. Any evidence (a hit
    *  on the player, a thrown hit leaving him) ends the invisibility anyway. */
-  hunt: { gap: 2.5, ringRadius: 5, ringRotDeg: 40, ringCooldown: 5, sectorDeg: 40, chainStep: 3 },
+  hunt: { gap: 2.5, rings: [{ r: 2.0, n: 3 }, { r: 5.0, n: 7 }] as const, ringRotDeg: 30, ringCooldown: 2.5, boltSpacing: 0.06, sectorDeg: 40, chainStep: 3 },
   sidestepDist: 2.2,
   boltDodgeCooldown: 4,
   boltSpeed: 17,
@@ -251,6 +252,7 @@ export class ShogunMaster implements BossActor {
   private huntNext = 0;
   private huntRingNext = 0;
   private huntRot = 0;
+  private huntRings = 0;
   private huntAims: Vec3[] | null = null;
   private huntBurnt = new Set<number>();
   private huntWalk: { to: Vec3; heading: number } | null = null;
@@ -899,7 +901,10 @@ export class ShogunMaster implements BossActor {
     const wasLost = this.lost;
     this.lost = this.engaged && !!st.phased;
     if (this.lost) this.phasedUntil = ctx.time + MASTER_AI.shadowStrikeWindow;
-    if (wasLost && !this.lost) this.lostRushDone = false;
+    if (wasLost && !this.lost) {
+      this.lostRushDone = false;
+      this.huntReset(); // (the blind master) found: the hunt is over
+    }
     if (st.untargetable || st.phased) return;
     if (this.state === 'limbo') return; // no body: nothing engages him
     const s = canSee(ctx, this, p, MASTER_AI.vision);
@@ -1044,6 +1049,7 @@ export class ShogunMaster implements BossActor {
       case 'rushWindup': {
         const tgt = this.target(ctx);
         if (t < 0.4 && tgt) this.trackYaw(tgt.pos);
+        else if (t < 0.4 && this.lost && this.lastKnown) this.trackYaw(this.lastKnown); // (lost: the rush goes AT the last known point)
         else if (this.rushYaw === null) this.rushYaw = this.yaw;
         if (t >= M.rush.telegraph - 1e-9) {
           this.rushYaw ??= this.yaw;
@@ -1070,7 +1076,7 @@ export class ShogunMaster implements BossActor {
         this.pos.y = this.floorY + this.lift * clamp(t / MASTER_AI.riseTime, 0, 1);
         if (t >= M.fire.charge - 1e-9) {
           this.setState('cast');
-          this.boltsLeft = M.fire.bolts;
+          this.boltsLeft = this.huntAims?.length ?? M.fire.bolts; // (the blind master's ring: one bolt per floor point)
           this.boltT = 0;
         }
         return;
@@ -1079,9 +1085,9 @@ export class ShogunMaster implements BossActor {
         this.pos.y = this.floorY + this.lift;
         this.boltT -= ctx.dt;
         if (this.boltsLeft > 0 && this.boltT <= 1e-9) {
-          this.castBolt(ctx, M.fire.bolts - this.boltsLeft);
+          this.castBolt(ctx, (this.huntAims?.length ?? M.fire.bolts) - this.boltsLeft);
           this.boltsLeft--;
-          this.boltT = MASTER_AI.boltSpacing;
+          this.boltT = this.huntAims ? MASTER_AI.hunt.boltSpacing : MASTER_AI.boltSpacing;
         }
         if (this.boltsLeft === 0 && this.boltT <= 1e-9) this.setState('descend');
         return;
@@ -1749,9 +1755,10 @@ export class ShogunMaster implements BossActor {
   // ---------------------------------------------------------------- fire
   /** (the blind master) forget the hunt: a new loss, a reset, a found player. */
   private huntReset(): void {
+    // (a ring cast already under way keeps its floor points to the end: it never re-aims at a player found mid-cast)
     this.huntNext = 0;
     this.huntRingNext = 0;
-    this.huntAims = null;
+    this.huntRings = 0;
     this.huntBurnt.clear();
     this.huntWalk = null;
     this.huntFor = null;
@@ -1787,18 +1794,29 @@ export class ShogunMaster implements BossActor {
       const k = Math.floor((((a * 180) / Math.PI) % 360 + 360) % 360 / H.sectorDeg);
       return Math.min(n - 1, k);
     };
-    const onRing = (a: number) => ({ x: lk.x + Math.sin(a) * H.ringRadius, y: lk.y, z: lk.z + Math.cos(a) * H.ringRadius });
-    // a FIRE RING when its cooldown allows: three floor points round the last known point, rotated per cast
+    const outer = H.rings[H.rings.length - 1].r;
+    const onRing = (a: number, r: number = outer) => ({ x: lk.x + Math.sin(a) * r, y: lk.y, z: lk.z + Math.cos(a) * r });
+    // a FIRE RING when its cooldown allows: `ringBolts` floor points round the last known point, the radii in turn,
+    // rotated per cast
     if (now >= this.huntRingNext - 1e-9) {
       const base = this.huntRot;
-      this.huntRot += (H.ringRotDeg * Math.PI) / 180;
-      const angles = [0, 1, 2].map((k) => base + (k * 2 * Math.PI) / 3);
-      this.huntAims = angles.map(onRing);
-      for (const a of angles) this.huntBurnt.add(sector(a));
+      const outerAngles: number[] = [];
+      this.huntAims = [];
+      for (const ring of H.rings)
+        for (let k = 0; k < ring.n; k++) {
+          const a = base + (k * 2 * Math.PI) / ring.n;
+          this.huntAims.push(onRing(a, ring.r));
+          if (ring.r === outer) outerAngles.push(a);
+        }
       this.huntRingNext = now + H.ringCooldown;
       this.startFire(ctx);
-      if (this.state !== 'levitate') this.huntAims = null; // (no room to levitate: the ring waits for its next turn)
-      return;
+      if (this.state !== 'levitate') this.huntAims = null; // (no room to levitate: a blind chain this turn instead)
+      else {
+        this.huntRot += (H.ringRotDeg * Math.PI) / 180;
+        this.huntRings++;
+        for (const a of outerAngles) this.huntBurnt.add(sector(a));
+        return;
+      }
     }
     // a BLIND CHAIN toward the nearest unburnt sector (seen from where he stands)
     const n = Math.round(360 / H.sectorDeg);
@@ -1839,6 +1857,7 @@ export class ShogunMaster implements BossActor {
   private breakCast(ctx: SimContext): void {
     void ctx;
     this.attack = null;
+    this.huntAims = null;
     this.boltsLeft = 0;
     this.fireCd = M.fire.cooldown;
     this.vel = { x: this.vel.x, y: 0, z: this.vel.z };

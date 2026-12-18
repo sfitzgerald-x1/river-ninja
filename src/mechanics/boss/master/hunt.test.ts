@@ -1,0 +1,187 @@
+// THE BLIND MASTER (the Lead's ruling on Phase's 15 s of invisibility): after his one rush at the last known point he
+// HUNTS round it — fire rings on floor points 5 m round it (rotated 40° a cast, 5 s apart) and blind chains toward the
+// nearest unburnt sector — so a player who STANDS STILL invisible is found, and one who keeps MOVING and reads the floor
+// keeps his invisibility. Always-on, with the real player and combat kit.
+import { describe, expect, it } from 'vitest';
+import type { InputState, Level } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { GateController } from '../../../core/gates';
+import { emptyInput, scriptedInput } from '../../../core/input';
+import { distXZ, Rng } from '../../../core/math';
+import { yawToward } from '../../shared/targeting';
+import { Sim } from '../../../core/sim';
+import { createCombatKit } from '../../combat';
+import { createPlayer, type Player } from '../../player';
+import { fireField } from '../../shared/fire';
+import { FIRE } from '../../shared/tuning';
+import { aimedAt } from '../../ronin/bots';
+import type { ShogunMaster } from './master';
+import { createShogunMaster } from './index';
+import { at, masterSpawn, templeHall } from './testkit';
+
+const FORT = 7;
+type V = { x: number; y: number; z: number };
+
+function world(playerAt: V) {
+  const level: Level = templeHall();
+  const sim = new Sim(level);
+  const gates = new GateController(sim);
+  const kit = createCombatKit();
+  const player = createPlayer({ spawn: playerAt, yaw: 0, combat: kit.combat, autoRespawn: false }) as Player;
+  sim.add(player);
+  (player as unknown as { combat: { grantAbility(id: string): void } }).combat.grantAbility('phase');
+  const master = createShogunMaster(masterSpawn(), level, { shuriken: kit.shuriken }) as ShogunMaster;
+  sim.add(master);
+  const log: { type: string; t: number; p: Record<string, unknown> }[] = [];
+  sim.events.onAny((type, p) => log.push({ type: type as string, t: sim.time, p: p as Record<string, unknown> }));
+  const step = (i: InputState = emptyInput()) => {
+    sim.step(i, FIXED_DT);
+    gates.step();
+  };
+  const ctx = () => sim.context(emptyInput(), FIXED_DT);
+  return { sim, gates, player, master, log, step, ctx };
+}
+type W = ReturnType<typeof world>;
+const invisible = (w: W) => !!w.player.stealth().phased;
+const still = (w: W): InputState => scriptedInput([], [], [], yawToward(w.player.pos, w.master.pos));
+const walkTo = (w: W, to: V): InputState => scriptedInput(['forward'], [], [], yawToward(w.player.pos, to));
+/** Engage him, then go invisible where the player stands (the still Phase: ability 3 with the stick centred). */
+function goInvisible(w: W): number {
+  w.master.notice(w.ctx(), { ...w.player.pos }, 'boss');
+  for (let k = 0; k < 6; k++) w.step(still(w));
+  w.step(aimedAt(w.player, w.master, [], ['ability3']));
+  for (let k = 0; k < 3 && !invisible(w); k++) w.step(still(w));
+  expect(invisible(w)).toBe(true);
+  return w.sim.time;
+}
+const hitsOnPlayer = (w: W, after: number) => w.log.filter((e) => e.type === 'playerDamaged' && (e.p.amount as number) > 0 && e.t >= after);
+/** Seeded spots in the hall's open floor, 6–9 m from him. */
+function startSpot(seed: number): V {
+  const r = new Rng(0x5eed + seed * 7919);
+  for (;;) {
+    const a = r.range(0, Math.PI * 2);
+    const d = r.range(6, 9);
+    const p = at(Math.sin(a) * d, 0, 6 + Math.cos(a) * d);
+    if (Math.abs(p.x) < 15 && p.z > -10 && p.z < 10 && !(Math.abs(Math.abs(p.x) - 6) < 1.4 && Math.abs(Math.abs(p.z) - 2.5) < 1.4)) return p;
+  }
+}
+
+describe('the blind master: Phase invisibility is pressure, not a free rest', () => {
+  it('STANDING STILL within 7 m of the last known point: hit (and so revealed) within 8 s in ≥ 18 of 20 seeds', () => {
+    const found: number[] = [];
+    for (let s = 0; s < 20; s++) {
+      const w = world(startSpot(s));
+      const t0 = goInvisible(w);
+      const lk = { ...w.player.pos };
+      // walk (invisible) to a seeded spot 0–7 m from the last known point, then stand still
+      const r = new Rng(0xabc + s * 31);
+      const a = r.range(0, Math.PI * 2);
+      const d = r.range(0, 7);
+      const spot = at(Math.max(-15, Math.min(15, lk.x + Math.sin(a) * d)), 0, Math.max(-10, Math.min(10, lk.z + Math.cos(a) * d)));
+      let t = Infinity;
+      for (let k = 0; k < Math.round(10 / FIXED_DT) && t === Infinity; k++) {
+        w.step(distXZ(w.player.pos, spot) > 0.3 && invisible(w) ? walkTo(w, spot) : still(w));
+        if (hitsOnPlayer(w, t0).length > 0) t = w.sim.time - t0;
+      }
+      found.push(t);
+    }
+    const within = found.filter((t) => t <= 8).length;
+    console.log(`[hunt] master, standing still: found within 8 s in ${within} / 20 — times ${found.map((t) => (t === Infinity ? '∞' : t.toFixed(1))).join(' ')}`);
+    expect(within).toBeGreaterThanOrEqual(18);
+  });
+
+  it('MOVING (walks away from fresh tells and off burning ground): keeps the invisibility ≥ 12 s in ≥ 16 of 20 seeds', () => {
+    const kept: number[] = [];
+    for (let s = 0; s < 20; s++) {
+      const w = world(startSpot(s));
+      const t0 = goInvisible(w);
+      const lk = { ...w.player.pos };
+      const dir = new Rng(0x77 + s).chance(0.5) ? 1 : -1;
+      let t = Infinity;
+      for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
+        const p = w.player.pos;
+        const m = w.master.pos;
+        // the reader: off any patch within 2.6 m, away from him inside 4.5 m, else out to ≈ 9.5 m from the last known
+        // point and round it
+        const patch = fireField(w.sim.physics)
+          .views()
+          .find((v) => distXZ((v as unknown as { pos: V }).pos, p) < (v as unknown as { radius: number }).radius + 1.2);
+        let goal: V;
+        if (patch) {
+          const c = (patch as unknown as { pos: V }).pos;
+          goal = { x: p.x + (p.x - c.x) * 3, y: 0, z: p.z + (p.z - c.z) * 3 };
+        } else if (distXZ(p, m) < 4.5) goal = { x: p.x + (p.x - m.x) * 3, y: 0, z: p.z + (p.z - m.z) * 3 };
+        else {
+          const ang = Math.atan2(p.x - lk.x, p.z - lk.z) + dir * 0.35;
+          const R = 9.5;
+          goal = { x: lk.x + Math.sin(ang) * R, y: 0, z: lk.z + Math.cos(ang) * R };
+        }
+        goal = { x: Math.max(-16, Math.min(16, goal.x)), y: 0, z: Math.max(-10.5, Math.min(10.5, goal.z)) };
+        w.step(walkTo(w, goal));
+        if (!invisible(w) || hitsOnPlayer(w, t0).length > 0) {
+          t = w.sim.time - t0;
+          break;
+        }
+      }
+      kept.push(t === Infinity ? 15 : t);
+    }
+    const ok = kept.filter((t) => t >= 12).length;
+    console.log(`[hunt] master, moving: invisible ≥ 12 s in ${ok} / 20 — ${kept.map((t) => t.toFixed(1)).join(' ')}`);
+    expect(ok).toBeGreaterThanOrEqual(16);
+  });
+
+  it('he never reads the pose of a lost player: his hunt is the same wherever the invisible player stands; no reset, heal or gate change', () => {
+    const trace = (far: V) => {
+      const w = world(at(4, 0, -1));
+      const t0 = goInvisible(w);
+      const hp = w.master.hp();
+      const out: string[] = [];
+      for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
+        w.step(distXZ(w.player.pos, far) > 0.3 ? walkTo(w, far) : still(w));
+        const m = w.master as unknown as { huntAims: V[] | null; huntWalk: { to: V } | null };
+        out.push(`${w.master.debug().state} ${w.master.pos.x.toFixed(3)} ${w.master.pos.z.toFixed(3)} ${JSON.stringify(m.huntAims)} ${JSON.stringify(m.huntWalk?.to ?? null)}`);
+      }
+      expect(invisible(w)).toBe(true);
+      expect(hitsOnPlayer(w, t0).length).toBe(0);
+      expect(w.master.hp()).toBe(hp); // no heal (and no reset)
+      expect(w.log.filter((e) => e.type === 'bossDisengaged').length).toBe(0);
+      expect(w.gates.isClosed(FORT)).toBe(true);
+      return out;
+    };
+    // the invisible player walks to two different far corners of the hall
+    const a = trace(at(-16, 0, -10.5));
+    const b = trace(at(16, 0, -10.5));
+    const first = a.findIndex((x, k) => x !== b[k]);
+    console.log(`[hunt] master pose-independence: first difference at ${first}`);
+    expect(first).toBe(-1);
+  });
+
+  it('a ring patch lit under a now-visible player respects FIRE.graceFirst (no stale ring hits unfairly)', () => {
+    const w = world(at(4, 0, -1));
+    goInvisible(w);
+    const lk = { ...w.player.pos };
+    const away = at(lk.x > 0 ? -12 : 12, 0, -8); // out of the rush's line and beyond his rings
+    const m = w.master as unknown as { huntAims: V[] | null; boltsLeft: number };
+    for (let k = 0; k < Math.round(10 / FIXED_DT) && !m.huntAims; k++) w.step(distXZ(w.player.pos, away) > 0.3 ? walkTo(w, away) : still(w));
+    expect(m.huntAims).not.toBeNull();
+    // the LAST bolt's floor point (still to come): he shows himself and stands 1.2 m beside it — inside its patch, out of
+    // the bolt's line
+    const aim = { ...m.huntAims![m.huntAims!.length - 1] };
+    const side = yawToward(w.master.pos, aim) + Math.PI / 2;
+    const spot = at(aim.x + Math.sin(side) * 1.2, 0, aim.z + Math.cos(side) * 1.2);
+    w.step(aimedAt(w.player, w.master, [], ['attack']));
+    w.player.teleport(spot, w.ctx());
+    expect(invisible(w)).toBe(false);
+    const fire = fireField(w.sim.physics);
+    let lit = -1;
+    let firstTick = -1;
+    for (let k = 0; k < Math.round(5 / FIXED_DT) && firstTick < 0; k++) {
+      w.step(still(w));
+      if (lit < 0 && fire.views().some((v) => distXZ((v as unknown as { pos: V }).pos, w.player.pos) < (v as unknown as { radius: number }).radius)) lit = w.sim.time;
+      if (lit >= 0 && w.log.some((e) => e.type === 'playerDamaged' && e.t >= lit - 1e-9 && (e.p.amount as number) > 0)) firstTick = w.sim.time;
+    }
+    console.log(`[hunt] ring patch under the visible player: lit at ${lit.toFixed(2)} s, first tick ${firstTick < 0 ? 'none' : `+${(firstTick - lit).toFixed(3)} s`} (graceFirst ${FIRE.graceFirst} s)`);
+    expect(lit).toBeGreaterThan(0);
+    if (firstTick >= 0) expect(firstTick - lit).toBeGreaterThanOrEqual(FIRE.graceFirst - FIXED_DT - 1e-9);
+  });
+});
