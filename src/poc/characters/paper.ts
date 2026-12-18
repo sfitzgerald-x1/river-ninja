@@ -90,7 +90,7 @@ export function contactWall(scene: T.Scene) {
   const map = new T.CanvasTexture(tile);
   map.colorSpace = T.SRGBColorSpace;
   const shape = new T.BoxGeometry(1.19, 0.389, 0.22);
-  for (let row = -4; row <= 4; row++)
+  for (let row = -8; row <= 8; row++)
     for (let i = -2; i <= 2; i++) {
       const material = new T.MeshLambertMaterial({
         map,
@@ -101,6 +101,25 @@ export function contactWall(scene: T.Scene) {
       brick.position.set((i + (row % 2 ? 0.25 : -0.25)) * 1.2, row * 0.4, -0.11);
       wall.add(brick);
     }
+  // Two knotted vines provide fixed visual references for grip drift.
+  const stem = new T.MeshBasicMaterial({ color: 0x546046 });
+  for (const side of [-1, 1]) {
+    const curve = new T.CatmullRomCurve3(
+      Array.from(
+        { length: 33 },
+        (_, i) => new T.Vector3(side * 0.25 + 0.019 * Math.sin(i * 1.6 + side), i * 0.21 - 3.36, 0.012),
+      ),
+    );
+    wall.add(new T.Mesh(new T.TubeGeometry(curve, 80, 0.018, 5), stem));
+    for (let i = 0; i < 24; i++) {
+      const leaf = new T.Mesh(new T.OctahedronGeometry(1), stem);
+      leaf.position.copy(curve.getPoint(i / 24));
+      leaf.position.x += side * 0.067;
+      leaf.rotation.z = -side * 0.68;
+      leaf.scale.set(0.041, 0.112, 0.022);
+      wall.add(leaf);
+    }
+  }
   scene.add(wall);
   return wall;
 }

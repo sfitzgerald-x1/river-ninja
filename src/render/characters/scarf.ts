@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
-import { common, type Washes } from './paint';
+import { common, peel, type Washes } from './paint';
 
 const count = 27;
 const ribbonCount = 2 * count - 1;
@@ -45,8 +45,9 @@ export class Scarf {
         varying vec2 st;
         attribute vec3 along;
         uniform float width;
+        ${peel}
         void main(){
-          vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+          vec4 mvPosition=dissolve(modelViewMatrix*vec4(position,1.));
           vec3 tangent=mat3(modelViewMatrix)*along;
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
           float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
@@ -91,11 +92,12 @@ export class Scarf {
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
     const pts = this.points,
       prev = this.old;
-    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : 2.53;
+    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : v.ninjaClass === 'phantom' ? 3.37 : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
     const surface = v.anim === 'swim' ? v.pos.y + 0.45 : null;
+    const stream = v.kind !== 'shogun' && surface === null ? smoothstep(4, v.kind === 'player' ? 11 : 7.5, speed) : 0;
     // A cross-wind opens the fold to the chase camera at rest. Let the
     // apparent wind take over completely at running speed.
     const breeze = v.kind === 'player' && v.grounded && surface === null ? 1 - wind : 0;
@@ -154,10 +156,19 @@ export class Scarf {
             f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 + 0.4 * breeze - v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
+        if (stream) {
+          // Tie the fast ribbon to the apparent wind instead of dragging its
+          // idle folds forward. A short wave travels outwards from the knot.
+          const flap = Math.sin(time * 23 - f * 13 + v.id);
+          const trailing = len * f * 0.972;
+          this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * f * (0.24 + 0.14 * flap) - this.goal.x);
+          this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * f * (0.24 + 0.14 * flap) - this.goal.z);
+          this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
+        }
         if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
         this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
         prev[i].copy(p);
-        p.add(this.delta).lerp(this.goal, (56 + 92 * wind) * h * h);
+        p.add(this.delta).lerp(this.goal, (56 + 92 * wind + 380 * stream) * h * h);
         if (surface === null) p.y -= h * h * (8 + f * 30 * (1 - wind));
       }
       for (let pass = 0; pass < 5; pass++)
