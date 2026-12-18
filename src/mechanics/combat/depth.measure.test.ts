@@ -7,7 +7,7 @@ import { createArcher } from '../archer';
 import { HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { approachOpener, slideLinkLoopBot, sprintMashBot, fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 import type { EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -136,6 +136,56 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     console.log(lines.join('\n'));
     expect(true).toBe(true);
   }, 1_800_000);
+  it('OPENERS (lead ruling): the fair 12 m approach — run in / sprint opener / slide opener on 1, 2 and 4 blades; the loops; sprint-then-mash; the standard four; a slide loop on ONE blade (time down)', () => {
+    if (env.ONLY && !'OPENERS'.startsWith(env.ONLY)) return;
+    const OFF = { sprintChain: false, sprintKnockback: NaN, slideChain: false, downedBonus: 1 };
+    const lines: string[] = [];
+    for (const [title, cfg] of [
+      ['openers ON (shipped)', {}],
+      ['openers OFF (before)', OFF],
+    ] as [string, Partial<DepthConfig>][]) {
+      Object.assign(DEPTH, DEFAULTS, cfg);
+      lines.push(`── OPENERS · ${title} · squad ring centre 12 m north, flat ground · 15 layouts`, HEADER);
+      for (const size of [1, 2, 4])
+        for (const [name, bot] of [
+          ['run in (baseline)', approachOpener('run', skilledBot(hintFor()))],
+          ['sprint opener', approachOpener('sprint', skilledBot(hintFor()), true)],
+          ['slide opener', approachOpener('slide', skilledBot(hintFor()))],
+        ] as [string, BotMaker][])
+          lines.push(row(`${size} · ${name}`, runCohort({ ...base, bot, size, approach: 12, ground: 'flat' })));
+      lines.push(`── standard 4-squad · ${title}`, HEADER);
+      for (const [name, bot] of [
+        ['SPRINT LOOP', sprintLoopBot],
+        ['SLIDE LOOP', slideLoopBot],
+        ['SPRINT then MASH (12 m)', sprintMashBot],
+        ...bots(),
+      ] as [string, BotMaker][])
+        lines.push(row(name, runCohort({ ...base, bot, size: 4, ...(name.startsWith('SPRINT then') ? { approach: 12, ground: 'flat' as const } : {}) })));
+      lines.push(row('SPAM (12 m approach, reference)', runCohort({ ...base, bot: spamBot, size: 4, approach: 12, ground: 'flat' })));
+    }
+    Object.assign(DEPTH, DEFAULTS);
+    // knockdown immunity prevents a lock: the slide loop on ONE unkillable blade for 60 s — share of time down
+    let down = 0;
+    let steps = 0;
+    const tough: FightOpts['enemy'] = (spawn, level, deps) => {
+      const e = createNinja(spawn, level, deps);
+      const h = (e as unknown as { health: { hp: number; max: number } }).health;
+      h.hp = h.max = 99999;
+      const up = e.update.bind(e);
+      e.update = (ctx) => {
+        up(ctx);
+        steps++;
+        if (e.view().anim === 'knockdown' || e.view().anim === 'getUp') down++;
+      };
+      return e;
+    };
+    const rs = [0, 1, 2].map((k) => fight({ ...base, enemy: tough, bot: slideLinkLoopBot, size: 1, radius: 4, offset: 0, seed: 301 + k, maxTime: 60, approach: 12, ground: 'flat' }));
+    const cuts = 0;
+    void cuts;
+    lines.push(`── slide → light two → slide loop (slideLinkLoopBot) on ONE unkillable blade, 3 × 60 s: time down (knockdown + get-up) ${((100 * down) / Math.max(1, steps)).toFixed(1)} %; pips lost ${rs.map((r) => r.pipsLost).join(' / ')}; died ${rs.filter((r) => r.died).length} of 3`);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 3_600_000);
   it('STROKES (V1): heavy-mash / mixed-mash, SKILLED with strokes; two heavy samurai (pierce shim); the heavy\'s risk', () => {
     if (env.ONLY && !'STROKES'.startsWith(env.ONLY)) return;
     Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
