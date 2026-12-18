@@ -304,7 +304,7 @@ export const COMBAT = {
   throwAimStickyDeg: 1.2, // tier 1 stickiness deadband: added to both angles before the throwAutoSwitch ratio, so two enemies a degree apart do not trade the pick every frame
   throwAutoScreenDegX: 50.9, // tier 2 "on screen" when the view does not say how it projects: the HUD projector's own horizontal bound (± 1.2 NDC) at a 60° vertical FOV and 16:9…
   throwAutoScreenDegY: 34.7, // …and its vertical bound. With `fovY` / `aspect` on the view the picker uses the real bounds (a 4:3 window is 42.7° wide, 21:9 is 58.3°)
-  throwClearRadius: 0.35, // m: a target is REACHABLE only if no other hostile body stands within this of the straight line to it (Fire's bolt radius 0.3 + a margin)
+  throwClearRadius: 0.35, // m: a target is REACHABLE only if a straight projectile of this radius (Fire's bolt 0.3 + a margin) would touch no other hostile's body (its bounds, as a box) before the target's
   throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). A shuriken flies 60 m; Fire bursts at 26 m, so a led target at 24 m is still reached
   throwAutoConeDeg: 65, // tier 2: half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
