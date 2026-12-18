@@ -5,22 +5,18 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
-import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
+import { applyIntendedKing } from './bots';
 import { ascentCampLevel } from './ascent';
 import { KING_AI } from './king';
 import { at, flatLevel, setup } from './kingkit';
 
 const DT = FIXED_DT;
-const K = BANDIT_KING as unknown as { flurry: { range: number } };
-let saved = 0;
+let restore: () => void = () => {};
 beforeAll(() => {
-  saved = K.flurry.range;
-  K.flurry.range = 1.9;
+  restore = applyIntendedKing();
 });
-afterAll(() => {
-  K.flurry.range = saved;
-});
+afterAll(() => restore());
 
 describe('K8b: the flurry at blade reach, with footwork', () => {
   it('from 3.4 m: he steps in during the tell (≤ flurryStepIn per swing), is PLANTED in every swing\'s active frames, never inside body contact — and the standing player is hit', () => {

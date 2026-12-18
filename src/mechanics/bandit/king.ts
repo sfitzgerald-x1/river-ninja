@@ -82,6 +82,7 @@ export const KING_AI = {
   // charge
   chargeSubstep: 0.2,
   chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops at the lip and teeters: ledgeTeeter; only a SOLID gives the full stun)
+  chargeContactMargin: 0.1, // m beyond his body radius the charge connects (K8b.1: body contact, no phantom reach)
   ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s); both at × stunDamageMul (K8b)
   chargeKnockback: 14, // m/s down-range
   chargeLift: 0.3,
@@ -979,6 +980,10 @@ export class BanditKing implements BossActor {
     this.once = new HitOnce();
     this.atLastKnown = !this.perceived;
     this.wantYaw = yawToward(this.pos, at);
+    // the tell starts from a standstill: no approach velocity carries into it (the step-in is the only travel, K8b.1)
+    this.vel.x = 0;
+    this.vel.z = 0;
+    this.wish = { x: 0, z: 0 };
     this.setState('tell', tell);
     const kind = a === 'charge' ? 'rush' : a === 'flurry' ? 'slash' : a === 'chop' ? 'slam' : 'throw';
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: tell });
@@ -1137,10 +1142,16 @@ export class BanditKing implements BossActor {
     if (Number.isFinite(g.y) && Math.abs(g.y - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = g.y;
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
-    // the horns: his front sweeps the lane from where this step began to where it ended
+    // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
+    // his radius + its radius + chargeContactMargin of the segment he covered (a wall he reached first stopped the travel)
     const a = { x: start.x, y: start.y + 1.2, z: start.z };
-    const b = { x: this.pos.x + f.x * (KING_R + 0.2), y: this.pos.y + 1.2, z: this.pos.z + f.z * (KING_R + 0.2) };
-    for (const t of targetsInCapsule(ctx, a, b, K.charge.halfWidth, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
+    const b = { x: this.pos.x, y: this.pos.y + 1.2, z: this.pos.z };
+    const reach = KING_R + KING_AI.chargeContactMargin;
+    for (const t of targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
+      const tb = t.bounds();
+      const tr = Math.min(tb.max.x - tb.min.x, tb.max.z - tb.min.z) / 2;
+      if (segmentDistXZ(start, this.pos, t.pos) > reach + tr + 1e-6) continue;
+      if (tb.max.y < Math.min(start.y, this.pos.y) - 0.05 || tb.min.y > Math.max(start.y, this.pos.y) + KING_H) continue;
       if (!this.contact(ctx, t)) continue;
       const side = rightFromYaw(this.attackYaw);
       const s = (t.pos.x - this.pos.x) * side.x + (t.pos.z - this.pos.z) * side.z >= 0 ? 1 : -1;
@@ -1242,9 +1253,27 @@ export class BanditKing implements BossActor {
     const want = Math.min(speed * ctx.dt, d - stand, dg, this.stepInLeft);
     const f = { x: (goal.x - this.pos.x) / dg, y: 0, z: (goal.z - this.pos.z) / dg };
     const lim = this.travelLimit(ctx, this.pos, f, want, 1.5);
-    this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
+    // and never into a living body (the player or a henchman): stop at contact + 0.1 m (K8b.1)
+    let dist = lim.dist;
+    for (const o of ctx.actors) {
+      if (o === (this as unknown as Actor) || !o.alive() || (o as { noBodyContact?: boolean }).noBodyContact) continue;
+      const ob = o.bounds();
+      const or = Math.min(ob.max.x - ob.min.x, ob.max.z - ob.min.z) / 2;
+      if (!(or > 0) || ob.max.y < this.pos.y || ob.min.y > this.pos.y + KING_H) continue;
+      const clear = KING_R + or + 0.1;
+      // the largest s ≤ dist with |pos + f s − o| ≥ clear (only while approaching it)
+      const rx = o.pos.x - this.pos.x;
+      const rz = o.pos.z - this.pos.z;
+      const along = rx * f.x + rz * f.z;
+      if (along <= 0) continue;
+      const perp2 = rx * rx + rz * rz - along * along;
+      if (perp2 >= clear * clear) continue;
+      const sMax = Math.max(0, along - Math.sqrt(clear * clear - perp2));
+      if (sMax < dist) dist = sMax;
+    }
+    this.pos = { x: this.pos.x + f.x * dist, y: lim.y, z: this.pos.z + f.z * dist };
     this.stepInLeft -= want;
-    if (lim.why !== 'free') this.stepInLeft = 0;
+    if (lim.why !== 'free' || dist < lim.dist - 1e-9) this.stepInLeft = 0;
   }
   private strikeSwing(ctx: SimContext, first: boolean): void {
     const w = this.flurryWedge();
@@ -1783,7 +1812,7 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- POC / tests
   debugInfo(): KingDebug {
     let lane: KingDebug['lane'] = null;
-    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: K.charge.halfWidth, locked: this.state === 'charge' };
+    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: KING_R + KING_AI.chargeContactMargin, locked: this.state === 'charge' };
     let ring: KingDebug['ring'] = null;
     if (this.state === 'leap' && this.leapTo) ring = { center: this.leapTo, radius: K.chop.radius };
     else if (this.ringShow && this.state === 'recover') ring = { center: this.ringShow.center, radius: K.chop.radius };
@@ -1864,4 +1893,13 @@ export const createBanditKing: EnemyFactory = (spawn, level, deps) => makeBandit
  */
 export function withBanditKing(fallback: EnemyFactory, opts: KingOptions = {}): EnemyFactory {
   return (spawn, level, deps) => (spawn.boss === 'banditKing' ? makeBanditKing(spawn, level, deps, opts) : fallback(spawn, level, deps));
+}
+
+/** Horizontal distance from `p` to the segment a–b. */
+function segmentDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0;
+  return Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z);
 }
