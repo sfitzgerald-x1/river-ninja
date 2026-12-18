@@ -69,7 +69,7 @@ describe('collidable ink architecture', () => {
     expect(gaps[0]).toBeGreaterThan(0);
     expect(gaps[0]).toBeLessThan(gaps[1]);
     expect(gaps[1]).toBeLessThan(gaps[2]);
-    expect(gaps[2]).toBeLessThan(.0451);
+    expect(Math.max(...gaps)).toBeLessThan(.04);
     mesh.geometry.dispose();
   });
 

@@ -22,7 +22,7 @@ export function polygon(c: Ctx, points: Point[], color: Paint, opacity = 1) {
   c.globalAlpha = a;
 }
 
-export function dab(c: Ctx, x: number, y: number, rx: number, ry: number, color: Paint, opacity = 1, angle = 0) {
+export function dab(c: Ctx | OffscreenCanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, color: Paint, opacity = 1, angle = 0) {
   const a = c.globalAlpha;
   c.globalAlpha *= opacity;
   c.fillStyle = color;
@@ -33,7 +33,7 @@ export function dab(c: Ctx, x: number, y: number, rx: number, ry: number, color:
 }
 
 /** Two edges of the same curved, pressure-loaded stroke. Smaller end width = a lifted tip. */
-export function brush(c: Ctx, r: Rng, color: Paint, x: number, y: number, u: number, v: number,
+export function brush(c: Ctx | OffscreenCanvasRenderingContext2D, r: Rng, color: Paint, x: number, y: number, u: number, v: number,
   width: number, end = 0, bend = 0, opacity = 1) {
   const dx = u - x, dy = v - y, length = Math.hypot(dx, dy) || 1;
   const nx = -dy / length, ny = dx / length;
