@@ -155,6 +155,22 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          if(swatch.y>=30.){
+            float t=uv.y, wind=updraft.x, beat=updraft.y;
+            float wave=sin(beat*3.6-6.6*t+1.64*position.x);
+            float drift=sin(beat*2.8-4.3*t+2.*position.x);
+            if(swatch.y==30. || swatch.y==34.){
+              float loose=t*smoothstep(.1,.75,-position.z);
+              point.y+=loose*(.673*wind+.111*wave);
+              point.x+=loose*(.17*drift+.12*wind);
+            } else if(swatch.y==32.) {
+              point.z-=t*(.51*wind+.126*drift);
+              point.y+=t*t*(.72*wind+.079*wave);
+            } else {
+              point.x+=t*.11*drift;
+              point.y+=t*(.51*wind+.095*wave);
+            }
+          }
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
           if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
@@ -243,6 +259,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==12.) col=mix(vec3(.136,.137,.161),vec3(.525,.535,.55),v);
           if(k==13.) col=mix(vec3(.25,.236,.254),vec3(.827,.784,.68),v)+.16*fibre;
           if(k==15.) col=mix(vec3(.93,.188,.018),vec3(1.,.728,.18),v);
+          if(k==30.||k==34.) col=vec3(.041,.031,.043)+(k==34.?.276:.195)*vec3(v)+.24*fibre;
+          if(k==31. || k==32.) col=mix(vec3(.29,.008,.029),vec3(1.,.086,.048),v+.18*st.y);
+          if(k==33.) col=mix(vec3(.61,.26,.049),vec3(1.,.819,.355),v);
           if(k==16.) col=mix(vec3(.248,.012,.055),vec3(.777,.053,.12),v);
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);

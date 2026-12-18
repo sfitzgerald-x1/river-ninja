@@ -11,6 +11,7 @@ import {
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
+import { Silks } from './silks';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
@@ -160,6 +161,7 @@ export class Rig {
   private boss: boolean;
   private master: boolean;
   private disciplines?: Disciplines;
+  readonly silks?: Silks;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
@@ -284,6 +286,7 @@ export class Rig {
       this.parts[name] = o;
       return o;
     };
+    if (variant === 'dragonEmpress') this.silks = new Silks();
     const b = this.master;
     socket(
       'hood',
@@ -340,6 +343,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.silks && a !== 'dead') return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
@@ -878,6 +882,7 @@ export class Rig {
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    this.silks?.advance(this, v, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {

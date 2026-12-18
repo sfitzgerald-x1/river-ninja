@@ -45,7 +45,16 @@ const sequences: Beat[][] = [
     ['recover', 0.56],
     ['throw', 0.82],
   ],
-  [...fire, ...cut],
+  [
+    ['levitate', 1.6, 'fire'],
+    ['cast', 0.35],
+    ['levitate', 0.3],
+    ['recover', 1.2],
+    ...cut,
+    ['levitate', 1, 'fire'],
+    ['fall', 0.45],
+    ['stagger', 1.5],
+  ],
   [...blink, ...rush],
   [...rush, ...fire, ...blink, ...flurry],
   [...cut, ['hurt', 0.38]],
@@ -120,6 +129,12 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
         height *
         (a === 'jump' ? 1 - (1 - p) ** 2 : a === 'fall' ? 1 - p * p : a === 'levitate' ? smoothstep(0, 0.72, p) : 1);
       v.charge = a === 'levitate' ? p : 1;
+      if (role === 'dragonEmpress' && a === 'levitate') {
+        const rising = hint === 'fire';
+        v.pos.y = height * (rising ? 1 - (1 - Math.min(1, t / 0.4)) ** 2 : 1 - p * p);
+        v.charge = rising ? Math.max(0, (t - 0.4) / 1.2) : 0;
+        v.animProgress = rising ? (t < 0.4 ? t / 0.4 : v.charge) : p;
+      }
     }
     if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);
     if (a === 'portal') v.presence = smoothstep(0.02, 0.68, p);

@@ -103,7 +103,7 @@ export class Disciplines {
     const a = v.anim,
       p = v.animProgress;
     const king = v.boss === 'banditKing',
-      fan = v.boss === 'dragonEmpress';
+      empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
@@ -123,6 +123,39 @@ export class Disciplines {
       // Solving the arms refreshed both child prop matrices.
       sword.matrixWorld.makeScale(0, 0, 0);
       offhand.matrixWorld.makeScale(0, 0, 0);
+      return;
+    }
+    if (empress) {
+      const air = !v.grounded;
+      const { lift, sweep } = rig.silks!;
+      const arc = Math.sin(Math.PI * sweep);
+      const cut = a === 'attack' ? Math.sin(10 * v.animTime) : 0;
+      const wave = 0.035 * Math.sin(3 * v.animTime);
+      for (const s of sides) {
+        const right = s < 0,
+          hand = right ? handR : handL;
+        if (a !== 'dead') {
+          this.point.set(
+            s * (0.482 - 0.13 * lift - 0.18 * arc + 0.25 * cut),
+            (right ? 1.3 : 1.04) + (right ? 0.25 : 0.28) * lift - 0.23 * sweep + (1 - lift) * s * wave,
+            (right ? 0.255 : 0.08) + (right ? 0.095 : 0.146) * lift + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+          );
+          contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
+        }
+        if (air) {
+          const ankle = (right ? footR : footL).parent!;
+          this.point.set(s * 0.099, 0.11 + (right ? 0.132 : 0.357) * lift, (right ? -0.34 : 0.04) * lift);
+          contacts.solve(
+            ankle,
+            this.point,
+            false,
+            this.pole.set(0.21 * s, 0, 1),
+            this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
+          );
+        }
+        this.hold(hand, right ? sword : offhand, k, s * (0.78 - 0.48 * arc), right ? 0.035 : -0.19, 0.66 + 0.31 * arc);
+      }
+      rig.silks!.dress(rig, v);
       return;
     }
     if (!rig.drawn && a !== 'levitate' && a !== 'cast') {
@@ -204,10 +237,7 @@ export class Disciplines {
           this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
         );
       }
-      if (fan) {
-        this.hold(handR, sword, k * 0.813, -0.747, 0.55 - 0.47 * release, 0.35, 0.76);
-        this.hold(handL, offhand, k * 0.813, 0.747, 0.55 - 0.47 * release, 0.35, -0.76);
-      } else sword.matrixWorld.makeScale(0, 0, 0);
+      sword.matrixWorld.makeScale(0, 0, 0);
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;
@@ -236,18 +266,6 @@ export class Disciplines {
         -0.86 + 1.99 * draw,
         0.83,
       );
-    } else if (fan) {
-      if (a === 'idle') {
-        contacts.solve(
-          handR,
-          this.point.set(-0.36, 1.145, 0.273).multiplyScalar(k),
-          false,
-          this.pole.set(-1, -1, -0.3),
-        );
-        contacts.solve(handL, this.point.set(0.37, 1.016, 0.24).multiplyScalar(k), false, this.pole.set(1, -1, -0.3));
-      }
-      this.hold(handR, sword, k * 0.772, -0.84, 0.66, 0.094, 0.33);
-      this.hold(handL, offhand, k * 0.772, 0.84, 0.37, 0.15, -0.77);
     } else if (a === 'idle') {
       // A narrow, low guard, with a hand at the hip instead of a roar.
       const ronin = v.boss === 'hollowRonin';
