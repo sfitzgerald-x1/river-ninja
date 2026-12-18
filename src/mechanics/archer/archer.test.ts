@@ -1252,11 +1252,63 @@ describe('posted lookouts keep to their post surface (last re-review)', () => {
     expect(jumps).toBe(0);
   });
 
+  it.each([
+    ['a separate pad 0.1 m higher, 0.3 m away (a walkable route back)', 3.2, 0.3, true],
+    ['a separate pad at the same height, 0.6 m away (no walkable route: archers never jump gaps)', 3.1, 0.6, false],
+  ])('pushed onto %s: it is NOT on its post surface there — it walks back if it can, else holds there; never a new post, never a fall', (_name, padY, gap, walkable) => {
+    const level = flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20)), solid(box3(2 + gap, 0, 16, 6, padY, 20))]);
+    const w = arena([archerSpawn(978, at(1.2, 3.1, 18), PI)], at(-30, 0, -30), { level, player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(0, 0, 4)]);
+    w.run(0.3);
+    const home = { ...(a as unknown as { post: Vec3 }).post };
+    deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'sprintSlash', damage: 0, knockback: { x: 9, y: 1, z: 0 }, pos: { ...a.pos }, heavy: false });
+    w.run(0.8);
+    const pushedOnto = a.pos.x > 2 + gap;
+    if (!pushedOnto) a.pos = at(3.2 + gap, padY, 18); // the per-tick guard kept it on the post: put it on the pad as the push would
+    w.run(0.2);
+    const t0 = w.sim.time;
+    let back = -1;
+    w.run(15, () => w.input(), () => {
+      if (back < 0 && distXZ(a.pos, home) <= 0.25 && Math.abs(a.pos.y - home.y) < 0.2) back = w.sim.time - t0;
+      return back >= 0;
+    });
+    console.log(`pad ${padY} m / gap ${gap} m: pushed onto it by the push: ${pushedOnto}; ${back >= 0 ? `back within 0.25 m of its anchor after ${back.toFixed(2)} s` : `holds on the pad ${distXZ(a.pos, home).toFixed(2)} m from its anchor`}`);
+    const post = (a as unknown as { post: Vec3 }).post;
+    expect(distXZ(post, home)).toBeLessThan(1e-3); // never adopts a new post
+    expect(a.pos.y).toBeGreaterThan(3.0); // never falls into the gap
+    if (walkable) expect(back).toBeGreaterThanOrEqual(0);
+    else {
+      // it is off its post surface: alerted, it shoots from where it holds
+      (w.player as unknown as { pos: Vec3 }).pos = at(3.6, 0, 2);
+      w.alertAll();
+      w.run(6);
+      expect(w.releases(a.id).length).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('a watch-only spawn 2 m above its platform: the anchor is its landing point, and it holds that surface', () => {
+    const w = arena([archerSpawn(979, at(0, 5.1, 18), PI)], at(0, 0, 0), { level: flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20))]), player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6)]);
+    w.run(1.5);
+    const post = (a as unknown as { post: Vec3 }).post;
+    expect(post.y).toBeCloseTo(3.1, 1);
+    w.alertAll();
+    let minY = Infinity;
+    w.run(20, () => w.input(), () => {
+      minY = Math.min(minY, a.pos.y);
+    });
+    console.log(`airborne spawn: anchor (${post.x.toFixed(2)}, ${post.y.toFixed(2)}, ${post.z.toFixed(2)}); min height after landing ${minY.toFixed(2)}`);
+    expect(minY).toBeGreaterThanOrEqual(2.9);
+  });
+
   it('three blocked returns never move a posted archer\'s anchor (to 1 mm)', () => {
     // a post-sized block 0.78 m short of home: the walk back is blocked there
     const w = arena([archerSpawn(974, at(0, 0, 18), PI)], at(0, 0, -30), { level: flatLevel([solid(box3(-0.45, 0, 17.55, 0.45, 2, 18.45))]), player: 'stub' });
     const a = w.archers[0];
     a.setWatch([at(-6, 0, 6)]);
+    w.run(0.2); // its anchor: the first landing
     const anchor = { ...(a as unknown as { post: Vec3 }).post };
     for (let i = 0; i < 3; i++) {
       a.pos = at(4 + i, 0, 12);

@@ -66,6 +66,7 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
   postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
   flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
   flankMemoryCount: 4, // tried flank points remembered
@@ -271,10 +272,13 @@ export class ArcherActor implements EnemyActor {
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
     if (route.length === 1) {
-      this.post = route[0];
+      this.post = route[0]; // an explicit anchor wins
       this.route = null;
       this.returning = distXZ(this.pos, this.post) > 0.3;
-    } else this.route = route.length > 1 ? route : null;
+    } else {
+      this.route = route.length > 1 ? route : null;
+      this.anchorPending = !this.route; // the implicit anchor: its feet on the first landing
+    }
     this.rests = spawn.rest === 'sit' && !this.route;
     this.sitting = this.rests && !this.returning;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
@@ -515,6 +519,7 @@ export class ArcherActor implements EnemyActor {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
       this.supportY = this.pos.y;
+      this.phys = ctx.physics;
     }
     if (!this.dead && !this.unlisten) {
       this.unlisten = [
@@ -730,7 +735,7 @@ export class ArcherActor implements EnemyActor {
       const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
       const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
-      if (Math.abs(g - this.post.y) > ARCHER_AI.postSurfaceDy) {
+      if (Math.abs(g - this.post.y) > ARCHER_AI.postSurfaceDy || Math.hypot(ax - this.post.x, az - this.post.z) > ARCHER_AI.postRadius) {
         this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
         this.wish = { x: 0, z: 0 };
         this.postHeld = true;
@@ -868,7 +873,8 @@ export class ArcherActor implements EnemyActor {
       if (rise > MOVE.stepHeight && (!g.solid ? phys.terrain.normal(x, z).y < WALK_NORMAL_Y : rise > JUMP_CLEARANCE)) break;
       if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
-      if (keep && Math.abs(g.y - this.post.y) > ARCHER_AI.postSurfaceDy) break; // a posted lookout keeps to its post's surface
+      // a posted lookout keeps to its post's surface: the anchor's height band, within postRadius (connected by walking it)
+      if (keep && (Math.abs(g.y - this.post.y) > ARCHER_AI.postSurfaceDy || Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius)) break;
       prevY = g.y;
       ok = s;
     }
@@ -881,10 +887,34 @@ export class ArcherActor implements EnemyActor {
    * limited to it. Knocked off, it may walk back by any walkable route (the rule applies only while on the surface).
    */
   private keepsPost(at?: Vec3): boolean {
-    // "on its post surface" is decided from the LAST GROUNDED support height, never from airborne feet
-    const y = at ? at.y : this.supportY;
-    return this.watch.length > 0 && Math.abs(y - this.post.y) <= ARCHER_AI.postSurfaceDy;
+    if (!this.watch.length || !this.phys || this.anchorPending) return false;
+    // decided from the LAST GROUNDED support height, never from airborne feet
+    const p = at ?? { x: this.pos.x, y: this.supportY, z: this.pos.z };
+    return this.onPostSurface(this.phys, p);
   }
+  /**
+   * "On its post surface": within postSurfaceDy of the anchor's height AND within postRadius (horizontal) of it AND
+   * connected — a straight walk from the feet to the anchor, sampled every 0.25 m, has support the whole way with no
+   * step over postSurfaceDy. (Posts are authored LEVEL and ≥ 2 × 1.5 m: a world-validator rule.)
+   */
+  private onPostSurface(phys: PhysicsWorld, p: Vec3): boolean {
+    const a = this.post;
+    if (Math.abs(p.y - a.y) > ARCHER_AI.postSurfaceDy) return false;
+    const d = distXZ(p, a);
+    if (d > ARCHER_AI.postRadius) return false;
+    const n = Math.ceil(d / 0.25);
+    let prev = p.y;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const g = groundTop(phys, p.x + (a.x - p.x) * t, p.z + (a.z - p.z) * t, prev + ARCHER_AI.postSurfaceDy + 0.05).y;
+      if (Math.abs(g - prev) > ARCHER_AI.postSurfaceDy) return false;
+      prev = g;
+    }
+    return true;
+  }
+  private phys: PhysicsWorld | null = null;
+  /** The implicit anchor (no explicit one-point patrol) is set on the first landing: an airborne spawn's feet then. */
+  private anchorPending = false;
 
   private standY(phys: PhysicsWorld, x: number, z: number, nearY: number): number {
     return groundTop(phys, x, z, nearY + JUMP_CLEARANCE + 0.05).y;
@@ -1550,7 +1580,13 @@ export class ArcherActor implements EnemyActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    if (this.grounded) this.supportY = this.pos.y;
+    if (this.grounded) {
+      this.supportY = this.pos.y;
+      if (this.anchorPending) {
+        this.anchorPending = false;
+        this.post = { ...this.pos };
+      }
+    }
     this.steer.observeWalls(c.walls);
     if (this.dead) return;
     if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
