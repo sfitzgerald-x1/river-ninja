@@ -112,6 +112,41 @@ export function roundBoulder(radius:number,h:number,seed:number) {
   return g.setIndex(index);
 }
 
+/** Worn crossing discs. Carry the full contact rim through every notch;
+ * chip only below that ring. The slight crown separates overlapping tops. */
+export function steppingStone(radius:number,h:number,seed:number) {
+  const random=new Rng(seed),phase=random.range(0,2*Math.PI);
+  const n=Math.max(36,Math.ceil(Math.PI/Math.acos(radius/(radius+.003))));
+  const cap=radius/Math.cos(Math.PI/n),xyz:number[]=[],patina:number[]=[],idx:number[]=[];
+  const rows=7,peak=n*rows;
+  const lean=random.range(-.25,.25),facets=random.int(3,6);
+  const roll=Math.min(1,h/.55),cut=Math.min(.034,radius*.08);
+  for(let i=0;i<n;i++) {
+    const a=i*Math.PI*2/n+phase, x=Math.cos(a),z=Math.sin(a);
+    const chip=random.next(),fault=.5+.5*Math.cos(facets*a+phase);
+    const worn=T.MathUtils.clamp(Math.cos(a*3+phase)*.52+fault*.41+chip*.16,0,1);
+    const levels=[0,h*.58,h-roll*(.11+.082*fault),h,h,h-roll*.028*worn,h+.016*chip];
+    // Cut the cheeks and dip the inner shoulder, but leave the tangent
+    // rim itself dead level. Even a grazing toe lands at the physics height.
+    const cheek=radius-cut*(.7*fault+.3*chip);
+    const radii=[radius-cut*.7,radius-cut*chip,cheek,cap,radius*.986,cap*(.91-.22*worn),radius*(.43+.22*chip)];
+    const pressure=[.16,.15+.4*fault,.08+.16*chip,.06+.29*fault,.18+.49*fault,.89-.86*worn,1-.08*chip];
+    for(let j=0;j<rows;j++) {
+      const at=i*rows+j,next=((i+1)%n)*rows+j;
+      xyz.push(x*radii[j],levels[j],z*radii[j]);
+      patina.push(pressure[j],.5+.5*x*radii[j]/cap,.5+.5*z*radii[j]/cap);
+      if(j) idx.push(at-1,at,next-1,next-1,at,next);
+      if(j===rows-1) idx.push(at,peak,next);
+      if(!j) idx.push(at,next,peak+1);
+    }
+  }
+  xyz.push(radius*lean,h+.021,radius*.12,0,0,0); patina.push(1,.5+lean/2,.56,.12,.5,.5);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(idx);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {

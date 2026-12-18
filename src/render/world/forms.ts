@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, fracturedRock, roundBoulder } from './boulder';
+import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
 import { Architecture, markRim } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
@@ -235,6 +235,17 @@ export class Forms extends Architecture {
       return;
     }
     if (this.landmark(s,w,h,d)) return;
+    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group!==2003) {
+      const g=steppingStone(Math.min(w,d)/2,h,s.id);
+      this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+      return;
+    }
+    if(s.tag==='ford-paving') {
+      // No raised curb across the wading line. The water wash carries
+      // the joints where the entire top is below the opaque surface.
+      this.box('#7a837b',0,h/2,0,w,h,d);
+      return;
+    }
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
         const radius = Math.min(w, d) / 2;
@@ -790,6 +801,27 @@ export class Forms extends Architecture {
     this.yaw = max.x - min.x >= max.z - min.z ? 0 : Math.PI / 2; this.scale = 1;
     for (const side of [-1, 1]) this.box(timber, side * w / 2, h / 2, 0, .07, h, .07);
     for (let y = .18; y < h; y += .35) this.box('#96816a', 0, y, 0, w, .07, .07);
+  }
+
+  /** Low wet flakes; the bed, not the water plane, supports every vertex. */
+  shingle(chips:readonly {x:number;z:number;size:number}[],field:Heightfield) {
+    this.origin.set(0,0,0);this.scale=1;
+    for(const {x,z,size} of chips) {
+      if(field.normal(x,z).y<.81) continue;
+      this.yaw=x+z;
+      this.origin.set(x,0,z);
+      const start=this.points.length;
+      this.add(stone,size>.39?shale:'#545e54',0,0,0,size,size*.49,size*.76,.21);
+      for(let i=start;i<this.points.length;i+=3) {
+        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.11,this.points[i+1]);
+      }
+    }
+  }
+
+  litter(g:T.BufferGeometry) {
+    this.origin.set(0,0,0);this.yaw=0;this.scale=1;
+    this.add(g,ink,0,0,0,1,1,1);
+    g.dispose();
   }
 
   mesh(material: T.Material) { return new T.Mesh(this.geometry(), material); }
