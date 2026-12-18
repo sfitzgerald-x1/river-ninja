@@ -25,7 +25,7 @@ export class CoverReach {
   readonly sectors: number;
   readonly reach: Float64Array;
   private ax = 1; private az = 0; private bx = 0; private bz = 1; private det = 1; private margin = 0.01;
-  private cx = 0; private cy = 0; private cz = 0; private radius = 0;
+  private cx = 0; private cy = 0; private cz = 0; private radius = 0; private lo = 0.3; private hi = 1.8;
   private us = new Float64Array(4); private vs = new Float64Array(4);
   /** Scratch for `map`. */
   readonly uv = { u: 0, v: 0 };
@@ -40,8 +40,10 @@ export class CoverReach {
   /** How much the inverse map can stretch a world distance in the plane (1 on flat ground). */
   get stretch() { return 1 / Math.max(1e-3, Math.abs(this.det)); }
 
-  compute(level: Partial<Pick<Level, 'solids' | 'forts'>> | undefined, centre: Vec3, radius: number, axis: Vec3, cross: Vec3) {
-    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
+  /** `lo` / `hi`: the height band (m, relative to the centre) in which a box counts as cover: the body band by
+   * default (a ground blast); an air burst passes ±1.5 m. */
+  compute(level: Partial<Pick<Level, 'solids' | 'forts'>> | undefined, centre: Vec3, radius: number, axis: Vec3, cross: Vec3, lo = 0.3, hi = 1.8) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius; this.lo = lo; this.hi = hi;
     this.ax = axis.x; this.az = axis.z; this.bx = cross.x; this.bz = cross.z;
     this.det = this.ax * this.bz - this.bx * this.az;
     // The plane's normal is axis × cross; its horizontal part is how far a lift along it moves a stroke in XZ.
@@ -61,6 +63,14 @@ export class CoverReach {
     }
   }
 
+  /** Set the plane (centre, basis) and fill every sector to `radius`, for a caller that fills `reach` itself
+   * (e.g. from live line-of-sight rays). */
+  plane(centre: Vec3, radius: number, axis: Vec3, cross: Vec3) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
+    this.ax = axis.x; this.az = axis.z; this.bx = cross.x; this.bz = cross.z;
+    this.det = this.ax * this.bz - this.bx * this.az;
+    this.reach.fill(radius);
+  }
   /** Every sector clear to `radius`: no cover at all. */
   clear(radius: number) { this.radius = radius; this.reach.fill(radius); }
 
@@ -100,7 +110,7 @@ export class CoverReach {
   }
 
   private block(b: Box3) {
-    if (b.max.y <= this.cy + 0.3 || b.min.y >= this.cy + 1.8) return;
+    if (b.max.y <= this.cy + this.lo || b.min.y >= this.cy + this.hi) return;
     const us = this.us, vs = this.vs;
     for (let c = 0; c < 4; c++) {
       const m = this.margin, uv = this.map(c & 1 ? b.max.x + m : b.min.x - m, c & 2 ? b.max.z + m : b.min.z - m);
@@ -180,5 +190,78 @@ export class CoverReach {
       if (t >= 0 && q >= 0 && q <= 1) best = Math.min(best, t);
     }
     return best;
+  }
+}
+
+/**
+ * Where an Ink Fire burst can hurt, as a mask over (sector, radius): sector k spans plane angles [k·w, (k+1)·w]
+ * (angle θ along X·cosθ − Z·sinθ, the ribbons' basis for a flat ring), and radial step i spans [i·dr, (i+1)·dr].
+ * A cell is set only when a body standing anywhere in it would be hit, judged on the sector's two edge rays and
+ * its centre ray at both radial ends; so ink drawn inside set cells is always backed by a hit, and a gap in
+ * the middle (nothing near, then a terrace further out) stays a gap. Filled once per burst; no allocation.
+ */
+export class BurstMask {
+  readonly sectors: number;
+  readonly steps: number;
+  readonly radius: number;
+  readonly bits: Uint32Array;
+  /** Per ray (sector edges and centres, alternating): bit j = a body at radius j·dr is hit. */
+  readonly rays: Uint32Array;
+  /** The next radial sample to judge (0..steps); cells below `next − 1` are final. */
+  next = 0;
+  cx = 0; cy = 0; cz = 0;
+  /** Scratch for `map`. */
+  readonly uv = { u: 0, v: 0 };
+  constructor(sectors = 96, steps = 28, radius = 3.5) {
+    this.sectors = sectors; this.steps = steps; this.radius = radius;
+    this.bits = new Uint32Array(sectors);
+    this.rays = new Uint32Array(2 * sectors);
+  }
+  /** Centre it with every cell unknown (closed); the owner fills it outward with `next`. */
+  start(centre: Vec3) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z;
+    this.bits.fill(0); this.rays.fill(0); this.next = 0;
+  }
+  /** Recompute `bits` from the judged samples: a cell is set when all three of its rays hit at both its ends. */
+  settle() {
+    const n = this.sectors, known = Math.max(0, this.next - 1);
+    const cells = known >= this.steps ? (1 << this.steps) - 1 : (1 << known) - 1;
+    for (let k = 0; k < n; k++) {
+      const all = this.rays[2 * k] & this.rays[2 * k + 1] & this.rays[(2 * k + 2) % (2 * n)];
+      this.bits[k] = all & (all >> 1) & cells;
+    }
+  }
+  get width() { return tau / this.sectors; }
+  get dr() { return this.radius / this.steps; }
+  /** Centre it and open every cell (no cover: a study page without physics). */
+  open(centre: Vec3) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z;
+    this.bits.fill((1 << this.steps) - 1); this.next = this.steps + 1;
+  }
+  /** A world point's plane coordinates about the centre (flat ring: u = dx, v = −dz). */
+  map(x: number, z: number) { this.uv.u = x - this.cx; this.uv.v = -(z - this.cz); return this.uv; }
+  /** Every cell of sector k between radii r0 and r1 set (and r1 within the radius)? */
+  clear(k: number, r0: number, r1: number) {
+    if (r1 > this.radius + 1e-9 || r0 < 0) return false;
+    const n = this.sectors, row = this.bits[((k % n) + n) % n];
+    const i0 = Math.floor(r0 / this.dr), i1 = Math.min(this.steps - 1, Math.floor(r1 / this.dr - 1e-9));
+    for (let i = Math.max(0, i0); i <= i1; i++) if (!(row & (1 << i))) return false;
+    return true;
+  }
+  /** Every cell set in every sector that angles within `half` of `theta` touch, between radii r0 and r1? */
+  clearSpan(theta: number, half: number, r0: number, r1: number) {
+    if (half >= Math.PI) { for (let k = 0; k < this.sectors; k++) if (!this.clear(k, r0, r1)) return false; return true; }
+    const w = this.width, k0 = Math.floor((theta - half) / w), k1 = Math.floor((theta + half) / w);
+    for (let k = k0; k <= k1; k++) if (!this.clear(k, r0, r1)) return false;
+    return true;
+  }
+  /** The largest footprint radius ≤ `rho` (plane metres) a puff centred at plane radius `rc` along `theta` can
+   * take with every point of it in set cells, or 0. */
+  fit(theta: number, rc: number, rho: number) {
+    for (let k = 0; k < 6; k++, rho *= 0.75) {
+      const half = rho >= rc ? Math.PI : Math.asin(rho / rc);
+      if (this.clearSpan(theta, half, Math.max(0, rc - rho), rc + rho)) return rho;
+    }
+    return 0;
   }
 }
