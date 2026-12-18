@@ -1,7 +1,8 @@
 // Performance regression guard (CI-safe: no GPU, no browser). Every level the game ships (the valley; the ascent once
 // src/world/ascent exists on this branch) is checked for:
 //   1. decor / actor counts (what the renderer must instance, what the sim must step)           — always enforced
-//   2. draw calls along the route: the ink world renderer's real scene graph WITH THE SHIPPED FOREST
+//   2. draw calls along the route (main pass + the passes world.update issues itself: pond reflections): the ink world
+//      renderer's real scene graph WITH THE SHIPPED FOREST
 //      (public/nature/forest.glb served from disk; the test fails if it does not load — never the fallback), culled
 //      from a chase camera every 15 m of the route (main pass; characters / VFX / post / shadow excluded) — always
 //   3. allocation per fixed sim step (the real player + every enemy class + bosses, the player
@@ -88,7 +89,24 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     stubCanvas();
     const level = levelOf(c);
     const scene = new T.Scene();
-    const fake = { shadowMap: { enabled: false, type: 0 }, capabilities: { getMaxAnisotropy: () => 1 }, getContext: () => null } as unknown as T.WebGLRenderer;
+    // A renderer stand-in: no GL, but every render pass the world issues during update (a pond's mirror scene into its
+    // own target) is culled and COUNTED here as the extra pass it really is.
+    let target: unknown = null;
+    let extra = 0;
+    let extraPasses = 0;
+    const fake = {
+      shadowMap: { enabled: false, type: 0 },
+      capabilities: { getMaxAnisotropy: () => 1 },
+      getContext: () => null,
+      getRenderTarget: () => target,
+      setRenderTarget: (t: unknown) => void (target = t),
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      render: (sc: T.Object3D, camera: T.Camera) => {
+        extraPasses++;
+        extra += countDraws(sc, camera);
+      },
+    } as unknown as T.WebGLRenderer;
     const world = new InkWorldRenderer();
     const unserve = await serveShippedAssets(decodeURIComponent(new URL('../../public/', import.meta.url).pathname));
     let trees = 0;
@@ -105,9 +123,8 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     }
     const cam = new T.PerspectiveCamera(60, 16 / 9, 0.1, 4000);
     const rail = new Rail(c.route);
-    const frustum = new T.Frustum();
-    const m = new T.Matrix4();
     const draws: number[] = [];
+    const extras: number[] = [];
     let t = 0;
     let worst = { n: 0, at: '' };
     for (let s = 0; s <= rail.length; s += 15) {
@@ -118,23 +135,19 @@ describe.each(levelCases)('perf budget: $name', (c) => {
       cam.lookAt(p.x + Math.sin(p.yaw) * 6, y + 1.2, p.z + Math.cos(p.yaw) * 6);
       cam.updateMatrixWorld();
       t += 0.25;
+      extra = 0;
       world.update(cam, t, 1 / 60, []);
-      scene.updateMatrixWorld();
-      frustum.setFromProjectionMatrix(m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-      let n = 0;
-      scene.traverseVisible((o) => {
-        const r = o as T.Mesh & { isInstancedMesh?: boolean; count?: number; isPoints?: boolean; isLine?: boolean };
-        if (!(r.isMesh || r.isPoints || r.isLine)) return;
-        if (r.isInstancedMesh && !r.count) return;
-        if (r.frustumCulled && !frustum.intersectsObject(r)) return;
-        n += Array.isArray(r.material) ? Math.max(1, r.geometry.groups.length) : 1;
-      });
+      const n = countDraws(scene, cam) + extra;
       draws.push(n);
+      extras.push(extra);
       if (n > worst.n) worst = { n, at: `s=${s.toFixed(0)} m (${p.x.toFixed(0)}, ${p.z.toFixed(0)})` };
     }
     world.dispose?.();
     const mean = draws.reduce((a, b) => a + b, 0) / draws.length;
-    console.log(`[perf] ${c.name}: world draws along the route (shipped forest, ${trees} trees) mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views)`);
+    const extraMean = extras.reduce((a, b) => a + b, 0) / extras.length;
+    console.log(
+      `[perf] ${c.name}: world draws along the route (shipped forest, ${trees} trees; main pass + pond reflections) mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views; reflection passes ${extraPasses}, their draws mean ${extraMean.toFixed(1)}, max ${Math.max(0, ...extras)})`,
+    );
     expect(worst.n).toBeLessThanOrEqual(BUDGET.drawsMax);
     expect(mean).toBeLessThanOrEqual(BUDGET.drawsMean);
   }, 120_000);
@@ -179,6 +192,21 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     expect(perStep).toBeLessThanOrEqual(BUDGET.allocPerStep);
   }, 180_000);
 });
+
+/** Draw calls of one pass: visible renderables of `root` inside `camera`'s frustum (empty instance batches skipped). */
+function countDraws(root: T.Object3D, camera: T.Camera): number {
+  root.updateMatrixWorld();
+  const frustum = new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  let n = 0;
+  root.traverseVisible((o) => {
+    const r = o as T.Mesh & { isInstancedMesh?: boolean; count?: number; isPoints?: boolean; isLine?: boolean };
+    if (!(r.isMesh || r.isPoints || r.isLine)) return;
+    if (r.isInstancedMesh && !r.count) return;
+    if (r.frustumCulled && !frustum.intersectsObject(r)) return;
+    n += Array.isArray(r.material) ? Math.max(1, r.geometry.groups.length) : 1;
+  });
+  return n;
+}
 
 function terrainY(level: Level, x: number, z: number): number {
   const t = level.terrain;

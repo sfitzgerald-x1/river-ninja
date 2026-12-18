@@ -748,7 +748,7 @@ export const BANDIT = {
   chaseSpeed: 7.0, // slower than a blade (8.5+): a runner out-paces them
   visionRange: 18,
   hearingMul: 0.8,
-  swing: { telegraph: 0.55, active: 0.12, recover: 0.7, range: 2.3, arcDeg: 150, damage: 1, cooldown: 1.4 },
+  swing: { telegraph: 0.55, active: 0.12, recover: 0.7, bladeReach: 1.6, arcDeg: 150, damage: 1, cooldown: 1.4 }, // bladeReach = the wedge's radius from the bandit's centre: the cleaver's measured tip (Characters: 1.485–1.605 m over the active frames); the target's body radius adds to it (≈ 1.95 m centre to centre on the player; 2.10 m on the box diagonal)
   maxWindups: 2, // per squad at once = the squad's melee tokens (NINJA.meleeTokens); their sloppiness is the long tell, wide swing and flinching, not a third attacker. Spaced by the squad's slash spacing (0.25 s)
   noShuriken: true,
   sitStandUp: 0.8,

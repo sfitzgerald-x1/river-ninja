@@ -76,19 +76,19 @@ export function butcher(b: Brush, held = false) {
 export function mantle(b: Brush) {
   b.joint = 'chest';
   const k = 0.49;
-  b.oval(pelt, 0, 0.341, -0.109, 0.579 * k, 0.193 * k, 0.378 * k);
+  b.oval(22, 0, 0.362, -0.09, 0.54 * k, 0.159 * k, 0.343 * k, 0.003);
   const count = 21;
   for (let i = 0; i < count; i++) {
     const a = (2 * PI * i) / count,
       c = cos(a),
       s = sin(a),
       d = 0.07 * sin(i * 29),
-      len = 1 + 0.14 * cos(17 * i),
+      len = 1 + 0.17 * cos(17 * i) - 0.28 * Math.min(s, 0),
       x = k * c,
       z = k * s;
     const y = 0.375 + k * (0.19 - 0.215 * s + 0.04 * sin(28 * i));
     b.loft(
-      i % 4 === 0 ? 23 : pelt,
+      i % 4 === 0 ? 23 : i % 3 === 0 ? 22 : pelt,
       [
         [x * 0.22, y - 0.09 * k, z * 0.18, 0.02],
         [x * 0.38, y, z * 0.31, 0.146 * k, 0.103 * k],
@@ -97,9 +97,48 @@ export function mantle(b: Brush) {
         [x * (0.708 + d), y - 0.388 * k * len, z * 0.46 - 0.087 * k, 0.047 * k, 0.035 * k],
         [x * (0.684 + d), y - 0.525 * k * len, z * 0.43 - 0.193 * k, 0.001],
       ],
-      7,
+      6,
       0.002,
       [-s, 0, c],
+    );
+  }
+}
+
+// Hitch the front over the raised knee of the slash. Tie the short ends
+// behind the opposite hip, out of the path of either trouser leg.
+export function campCord(b: Brush) {
+  b.joint = 'sash';
+  const count = 20;
+  for (let i = 0; i < count; i++) {
+    const a = (2 * PI * i) / count,
+      x = cos(a),
+      z = sin(a),
+      y = 0.099;
+    b.loft(
+      rope,
+      [
+        [0.228 * x - 0.032 * z, y - 0.041, 0.2 * z + 0.032 * x, 0.024],
+        [0.242 * x, y, 0.213 * z, 0.044],
+        [0.228 * x + 0.032 * z, y + 0.041, 0.2 * z - 0.032 * x, 0.024],
+      ],
+      6,
+      0.002,
+      [-z, 0, x],
+    );
+  }
+  for (const s of sides) {
+    b.loft(
+      rope,
+      [
+        [-0.225, 0.12, -0.062, 0.019],
+        [-0.254, 0.082, -0.07 + s * 0.022, 0.043],
+        [-0.252, 0.039, -0.073 + s * 0.024, 0.021],
+        [-0.259, -0.011 + s * 0.015, -0.091 + s * 0.033, 0.018],
+        [-0.269, -0.044 + s * 0.015, -0.106 + s * 0.041, 0.031],
+      ],
+      6,
+      0.003,
+      [0, 0, 1],
     );
   }
 }

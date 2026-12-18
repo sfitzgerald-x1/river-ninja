@@ -1,0 +1,346 @@
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { Object3D, Vector3 } from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { FIXED_DT } from '../../core/contract';
+import { harness } from '../../mechanics/boss/testing';
+import { at, setup } from '../../mechanics/boss/master/testkit';
+import { Library } from '../../render/characters/library';
+import { Rig } from '../../render/characters/pose';
+import { Scarf } from '../../render/characters/scarf';
+import { brushTexture, washes } from '../../render/characters/paint';
+
+// Replay actual views (including progress resets and the one-tick idle).
+let library: Library;
+beforeAll(async () => {
+  const fs = await import('node:' + 'fs/promises');
+  const load = async (name: string) => {
+    const bytes: Uint8Array = await fs.readFile(`public/models/ual-${name}.glb`);
+    return new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+  };
+  library = new Library(await load('body'), await load('moves'));
+});
+afterAll(() => library.dispose());
+
+it.each(['approach', 'chain', 'rush', 'step'] as const)(
+  'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
+  (mode) => {
+    const w = setup(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { sword, handL, handR, footL, footR } = rig.parts;
+    const tip = new Vector3(),
+      left = new Vector3(),
+      right = new Vector3();
+    const prevTip = new Vector3(),
+      prevL = new Vector3(),
+      prevR = new Vector3();
+    const grip = new Vector3();
+    let held = 0,
+      ran = false;
+    for (let tick = -150; tick < 24; tick++) {
+      if (tick === 0) {
+        w.player.pos.z = mode === 'chain' ? 4 : -3;
+        if (mode !== 'approach') expect(w.master.debugStartAttack(mode, w.ctx())).toBe(true);
+      }
+      // Include the ungrounded first view and the single fall tick.
+      if (tick !== -150) w.step();
+      const view = w.master.view();
+      rig.pose(view, FIXED_DT);
+      tip.set(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld);
+      left.setFromMatrixPosition(handL.matrixWorld);
+      right.setFromMatrixPosition(handR.matrixWorld);
+      if (tick < 0 && view.grounded) {
+        held++;
+        grip.setFromMatrixPosition(sword.matrixWorld);
+        expect(Math.hypot(tip.x, tip.y, tip.z - grip.z, grip.x)).toBeLessThan(0.002);
+        expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.7);
+        for (const hand of [left, right]) {
+          expect(Math.hypot(hand.x, hand.z - grip.z)).toBeLessThan(0.082);
+          expect(hand.y - grip.y).toBeGreaterThan(0);
+          expect(hand.y - grip.y).toBeLessThan(0.156);
+        }
+        expect(left.y - right.y).toBeGreaterThan(0.045);
+      }
+      if (tick >= 0) {
+        ran ||= view.anim === 'run';
+        if (mode === 'chain') {
+          // Close over a metre during the tell without folding over a
+          // pinned rear boot or suspending both boots above the floor.
+          expect(rig.scene.position.y).toBeGreaterThan(-0.24);
+          expect(Math.min(footL.matrixWorld.elements[13], footR.matrixWorld.elements[13])).toBeLessThan(0.025);
+        }
+        expect(left.distanceTo(prevL)).toBeLessThan(0.07);
+        expect(right.distanceTo(prevR)).toBeLessThan(0.07);
+        expect(tip.distanceTo(prevTip)).toBeLessThan(0.32);
+      }
+      prevTip.copy(tip);
+      prevL.copy(left);
+      prevR.copy(right);
+    }
+    expect(held).toBeGreaterThan(140);
+    if (mode === 'approach') expect(ran).toBe(true);
+    expect(tip.y).toBeGreaterThan(0.37);
+    rig.dispose();
+  },
+);
+
+it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the swipe tick during %s', (kind) => {
+  const w = setup(at(0, 0, kind === 'step' ? -3 : 4));
+  const r = new Rig(library, 'shogun', 'shogun');
+  const prior = new Vector3();
+  let hits = 0;
+  let max = 0;
+  for (let tick = -60; tick <= 170; tick++) {
+    if (tick === 0) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+    if (tick >= 0) w.step();
+    const v = w.master.view();
+    if (tick < 0) {
+      v.anim = 'idle';
+      v.grounded = true;
+      v.animTime = (tick + 60) / 60;
+    }
+    r.pose(v, FIXED_DT);
+    const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld);
+    if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
+    prior.copy(tip);
+    const count = w.events('swipe').length;
+    if (count > hits) {
+      expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
+      expect(tip.y).toBeLessThan(1.5);
+      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      hits = count;
+    }
+    if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
+  }
+  expect(max).toBeLessThan(0.48);
+  expect(hits).toBe(kind === 'chain' ? 3 : 1);
+  r.dispose();
+});
+
+// Compare the final displayed wrists in actor space, excluding rush travel.
+function checkWrists(rig: Rig) {
+  const previous = { handL: new Vector3(), handR: new Vector3() };
+  const point = new Vector3();
+  return (tick: number, firstRecovery: boolean) => {
+    for (const hand of ['handL', 'handR'] as const) {
+      point.setFromMatrixPosition(rig.parts[hand].matrixWorld);
+      if (tick >= 0) {
+        const limit = firstRecovery ? 0.001 : 0.05;
+        expect(point.distanceTo(previous[hand]), `${hand} tick ${tick}`).toBeLessThan(limit);
+      }
+      previous[hand].copy(point);
+    }
+  };
+}
+
+it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (interval) => {
+  const w = setup(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const tip = new Vector3(),
+    prev = new Vector3();
+  const wrists = checkWrists(rig);
+  let strikes = 0,
+    recovered = false;
+  for (let tick = -60; tick < 70; tick++) {
+    if (tick === 0) {
+      // Falling target: feet at 2.19 m on the swipe tick.
+      Object.assign(w.player.pos, at(0, 5.72, 5));
+      w.player.grounded = false;
+      expect(w.master.debugStartAttack('antiAir', w.ctx())).toBe(true);
+    }
+    w.step();
+    if ((tick + 1) % interval !== 0) continue;
+    const v = w.master.view();
+    rig.pose(v, interval * FIXED_DT);
+    const blade = rig.parts.sword.matrixWorld;
+    tip.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
+    if (interval === 1) wrists(tick, !recovered && v.anim === 'recover');
+    recovered ||= v.anim === 'recover';
+    if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    const swipe = w.events('swipe')[strikes];
+    if (swipe) {
+      strikes++;
+      const centre = swipe.p.pos as { y: number };
+      expect(w.events('hit', (p) => p.kind === 'enemySlash' && Number(p.damage) > 0)).toHaveLength(1);
+      expect(w.player.pos.y).toBeGreaterThan(2);
+      expect(Math.abs(tip.y + v.pos.y - centre.y)).toBeLessThan(0.12);
+      expect(tip.y).toBeGreaterThan(blade.elements[13] + 0.8);
+      expect(tip.y).toBeGreaterThan(prev.y);
+      expect(Math.abs(tip.x)).toBeLessThan(0.25);
+      expect(tip.z).toBeGreaterThan(0.6);
+    }
+    prev.copy(tip);
+    if (tick > 0 && v.anim === 'idle') break;
+  }
+  expect(strikes).toBe(1);
+  expect(recovered).toBe(true);
+  rig.dispose();
+});
+
+it.each([6, 10])('presents the point before launch and through the enemyRush hit at %i m', (distance) => {
+  const w = setup(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const tip = new Vector3(),
+    prev = new Vector3();
+  const wrists = checkWrists(rig);
+  const onLine = (p: Vector3) => {
+    expect(Math.abs(p.x)).toBeLessThan(0.1);
+    expect(p.z).toBeGreaterThan(1.3);
+    expect(p.y).toBeGreaterThan(0.8);
+    expect(p.y).toBeLessThan(1.3);
+  };
+  let launched = false,
+    recovered = false,
+    hits = 0;
+  for (let tick = -60; tick < 110; tick++) {
+    if (tick === 0) {
+      w.player.pos.z = 6 - distance;
+      expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+    }
+    w.step();
+    const v = w.master.view();
+    rig.pose(v, FIXED_DT);
+    tip.set(0, 0, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
+    if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    wrists(tick, !recovered && v.anim === 'recover');
+    recovered ||= v.anim === 'recover';
+    if (v.anim === 'rush') {
+      if (!launched) onLine(prev);
+      launched = true;
+      onLine(tip);
+    }
+    const dealt = w.events('hit', (p) => p.kind === 'enemyRush' && Number(p.damage) > 0);
+    if (dealt.length > hits) {
+      expect(v.anim).toBe('rush');
+      onLine(tip);
+      hits = dealt.length;
+    }
+    prev.copy(tip);
+    if (tick > 0 && v.anim === 'idle') break;
+  }
+  expect(launched).toBe(true);
+  expect(recovered).toBe(true);
+  expect(hits).toBe(1);
+  rig.dispose();
+});
+
+it.each(['chain', 'counter', 'antiAir', 'rush', 'step', 'fire'] as const)(
+  'keeps the mantle behind the torso and sword through %s and braking',
+  (kind) => {
+    const w = setup(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const map = brushTexture(),
+      cape = new Scarf(washes(map), false, true, true);
+    const up = Object3D.DEFAULT_UP,
+      neck = new Vector3(),
+      point = new Vector3();
+    const spline = cape.mesh.geometry.attributes.position;
+    for (let tick = -30; tick < 145; tick++) {
+      if (tick === 0) {
+        w.player.pos.z = kind === 'rush' ? 0 : kind === 'step' || kind === 'fire' ? -3 : 4;
+        expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+      }
+      w.step();
+      const v = w.master.view();
+      rig.pose(v, FIXED_DT);
+      neck.set(0, 0, -0.52).applyMatrix4(rig.parts.neck.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
+      cape.turnLag = rig.guard?.active ? rig.guard.cloth : 0;
+      cape.update(v, neck, rig.yaw, FIXED_DT, w.sim.time);
+      // Shader expansion is vertical in world space. Probe the torso
+      // cylinder and separate the entire sheet from the blade in actor Z.
+      const chest = rig.parts.chest.matrixWorld.elements;
+      let front = -Infinity,
+        radius = Infinity;
+      for (let i = 0; i < spline.count; i++) {
+        point.fromBufferAttribute(spline, i).add(cape.mesh.position).sub(v.pos).applyAxisAngle(up, -rig.yaw);
+        radius = Math.min(radius, Math.hypot(point.x - chest[12], point.z - chest[14]));
+        front = Math.max(front, point.z);
+      }
+      expect(radius).toBeGreaterThan(0.26);
+      expect(front).toBeLessThan(chest[14]);
+      const blade = rig.parts.sword.matrixWorld;
+      if (blade.determinant()) {
+        const tip = point.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
+        expect(Math.min(blade.elements[14], tip.z) - front).toBeGreaterThan(0.1);
+      }
+      if (tick > 5 && v.anim === 'idle') break;
+    }
+    cape.dispose();
+    map.dispose();
+    rig.dispose();
+  },
+);
+
+it('eases both hands through the three discrete fire bolt counts, including lift and landing', () => {
+  const w = setup(at(0, 0, -3));
+  const r = new Rig(library, 'shogun', 'shogun');
+  const hands = [r.parts.handL, r.parts.handR];
+  const previous = [new Vector3(), new Vector3()];
+  const bolts = new Set<number>();
+  let landed = false;
+  for (let tick = -60; tick < 150; tick++) {
+    if (tick === 0) expect(w.master.debugStartAttack('fire', w.ctx())).toBe(true);
+    if (tick >= 0) w.step();
+    const v = w.master.view();
+    if (tick < 0) {
+      v.anim = 'idle';
+      v.grounded = true;
+      v.animTime = (tick + 60) / 60;
+    }
+    r.pose(v, FIXED_DT);
+    if (v.anim === 'cast') bolts.add(v.animProgress);
+    for (const [i, hand] of hands.entries()) {
+      const atHand = new Vector3().setFromMatrixPosition(hand.matrixWorld);
+      if (tick >= 0) expect(previous[i].distanceTo(atHand), `hand ${i} tick ${tick}`).toBeLessThan(0.07);
+      previous[i].copy(atHand);
+    }
+    if (v.anim === 'recover' && !landed) {
+      landed = true;
+      expect(r.parts.sword.matrixWorld.determinant()).toBe(0);
+    }
+  }
+  expect(landed).toBe(true);
+  expect(bolts.size).toBe(4);
+  expect(r.parts.sword.matrixWorld.determinant()).toBeGreaterThan(0.1);
+  r.dispose();
+});
+
+it.each([
+  [1, 0],
+  [4, 0],
+  [4, 1],
+  [4, 2],
+  [4, 3],
+])('keeps one support and carries the blade from sweep into slam at interval %i offset %i', (interval, offset) => {
+  const w = harness({ player: at(3, 0, 0.5) });
+  const r = new Rig(library, 'shogun');
+  let moved = false,
+    checked = 0;
+  const left = new Vector3(),
+    right = new Vector3(),
+    tip = new Vector3();
+  for (let tick = 0; tick < 199; tick++) {
+    w.step();
+    const v = w.boss.view();
+    if (!moved && v.anim === 'recover' && v.animProgress >= 0.4) {
+      w.player.pos.x = v.pos.x + 2 * Math.sin(v.yaw);
+      w.player.pos.z = v.pos.z + 2 * Math.cos(v.yaw);
+      moved = true;
+    }
+    if (tick % interval !== offset) continue;
+    r.pose(v, FIXED_DT * interval);
+    const world = (point: Vector3) => point.applyAxisAngle(Object3D.DEFAULT_UP, r.yaw).add(v.pos);
+    const a = world(new Vector3().setFromMatrixPosition(r.parts.footL.matrixWorld));
+    const b = world(new Vector3().setFromMatrixPosition(r.parts.footR.matrixWorld));
+    const blade = world(new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld));
+    if (tick >= 187) {
+      expect(Math.min(a.distanceTo(left), b.distanceTo(right))).toBeLessThan(0.003);
+      expect(blade.distanceTo(tip)).toBeLessThan(0.18);
+      if (v.telegraph === 'slam') checked++;
+    }
+    left.copy(a);
+    right.copy(b);
+    tip.copy(blade);
+  }
+  expect(checked).toBeGreaterThan(0);
+  r.dispose();
+});

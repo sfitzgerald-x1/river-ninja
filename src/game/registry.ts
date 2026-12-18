@@ -12,6 +12,7 @@ import { createNinja } from '../mechanics/enemies';
 import { createHeavy } from '../mechanics/heavy';
 import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
+import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
@@ -55,7 +56,7 @@ export const components = {
   spawnEnemies(sim: Sim, level: Level): void {
     // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
     const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
-    const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing }, createShogun);
+    const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
     spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
