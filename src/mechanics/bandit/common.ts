@@ -1,0 +1,200 @@
+// Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
+// footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
+import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import type { Squad } from '../enemies';
+import { steepDescentBottom } from '../enemies/steer';
+import { MOVE } from '../shared/tuning';
+
+// ------------------------------------------------------------------ contract seams
+/** The slide attack's leg cut (plan §11.7; HitKind 'legSweep'). */
+export const isLegSweep = (hit: HitInfo): boolean => hit.kind === 'legSweep';
+
+/** The knockdown anim states (plan §11.7). */
+export const ANIM_KNOCKDOWN: AnimState = 'knockdown';
+export const ANIM_GET_UP: AnimState = 'getUp';
+
+
+// ------------------------------------------------------------------ footing
+const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
+
+/** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
+export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
+  const b = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: radius + margin, height: height + 0.5 });
+  for (const k of HAZARDS) if (phys.inZone(b, k)) return true;
+  return false;
+}
+
+/**
+ * THE footing rule of every voluntary move (walk, lunge, charge, separation push): the ground under the proposed
+ * CENTRE is at most `maxDrop` below the current feet, and the body there is not in a hazard.
+ */
+export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number, radius: number, height: number, maxDrop: number): boolean {
+  const g = phys.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
+  const tol = 0.02; // the feet rest a hair above their support: a drop of exactly maxDrop stays allowed
+  if (!Number.isFinite(g.y) || from.y - g.y > maxDrop + tol) return false;
+  // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
+  const l = Math.hypot(x - from.x, z - from.z);
+  if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
+    const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
+    if (from.y - bottom > maxDrop + tol) return false;
+  }
+  return !hazardFor(phys, { x, y: g.y, z }, radius, height);
+}
+
+/** Free standing spot for a body at x/z near height `nearY`: the ground there, or null (solid / hazard / no room). */
+export function standable(phys: PhysicsWorld, x: number, z: number, nearY: number, radius: number, height: number): Vec3 | null {
+  const g = phys.groundHeight(x, z, nearY + 1.5);
+  if (!Number.isFinite(g.y) || Math.abs(g.y - nearY) > 1.6) return null;
+  const feet = { x, y: g.y, z };
+  if (hazardFor(phys, feet, radius, height, 0.1)) return null;
+  if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.02, z }, radius, height: height - 0.05 }))) return null;
+  // support under the corners too (no overhang over a drop)
+  for (const [sx, sz] of [
+    [-radius, -radius],
+    [radius, -radius],
+    [-radius, radius],
+    [radius, radius],
+  ]) {
+    const c = phys.groundHeight(x + sx * 0.8, z + sz * 0.8, g.y + 0.3);
+    if (g.y - c.y > MOVE.stepHeight) return null;
+  }
+  return feet;
+}
+
+// ------------------------------------------------------------------ squad: extra slash reservations
+/**
+ * The squad keeps ONE landing time per member. A multi-strike attack (the King's flurry, a charge's run) reserves its
+ * later strikes through "echo" members: synthetic squad members that are alive while the owner's attack holds them, so
+ * every squad-mate's `canSlash` sees all of the attack's landing times. Echo ids are negative (never an actor id).
+ */
+/** One simulation frame (s). */
+const FRAME = 1 / 60;
+
+export class SlashEchoes {
+  private readonly ids: number[];
+  private held = false;
+  constructor(
+    private readonly ownerId: number,
+    count: number,
+  ) {
+    this.ids = Array.from({ length: count }, (_, k) => -(ownerId * 16 + k + 1));
+  }
+  /** May the owner's strikes land at all of `times` (each clear of every OTHER member's reservation)? Call it with no
+   *  attack held (its own echoes released: they are no squad members then, so canSlash ignores them). */
+  canAll(sq: Squad, times: readonly number[]): boolean {
+    // ± one frame: a scheduled landing happens on the first FRAME at or after its time (and so does a mate's), so two
+    // reservations exactly the spacing apart can land a frame closer — keep a frame of slack either way
+    for (const t of times) for (const e of [-FRAME, 0, FRAME]) if (!sq.canSlash(this.ownerId, t + e)) return false;
+    return true;
+  }
+  /** Reserve `times` (first under the owner's id, the rest under echoes). */
+  reserve(sq: Squad, times: readonly number[]): void {
+    this.release(sq);
+    this.held = true;
+    sq.reserveSlash(this.ownerId, times[0]);
+    for (let k = 1; k < times.length && k - 1 < this.ids.length; k++) {
+      const id = this.ids[k - 1];
+      sq.join({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held });
+      sq.reserveSlash(id, times[k]);
+    }
+  }
+  release(sq: Squad | null): void {
+    this.held = false;
+    if (!sq) return;
+    sq.cancelSlash(this.ownerId);
+    for (const id of this.ids) {
+      sq.cancelSlash(id);
+      sq.members.delete(id);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ adding actors mid-simulation
+/**
+ * Add an actor to the running simulation (`SimContext.spawnActor`): it joins AFTER this step's actor loop — visible to
+ * this step's projectiles and to the next step's bodies — and gets its first update on the next step. So an actor
+ * spawned mid-step must already stand in a valid pose (a vaulter at its vault start, invulnerable).
+ */
+export function addActor(ctx: SimContext, a: Actor): void {
+  ctx.spawnActor(a);
+}
+
+// ------------------------------------------------------------------ the squad's CONTACT gate (K2 S2)
+/**
+ * Slash reservations protect scheduled starts; a target that walks into a wedge late can still take two strikes from two
+ * squad members closer than the spacing. At CONTACT (before the victim's mercy frames), a strike on the player is
+ * WITHHELD when another member's strike reached him within CONTACT_SPACING. One record per squad.
+ */
+export const CONTACT_SPACING = 0.25;
+const lastContact = new WeakMap<Squad, { t: number; by: number }>();
+/** Bench counters (tests read and reset them). */
+export const CONTACT_STATS = { strikes: 0, withheld: 0 };
+export function contactAllowed(sq: Squad, by: number, time: number): boolean {
+  CONTACT_STATS.strikes++;
+  const c = lastContact.get(sq);
+  if (c && c.by !== by && time - c.t < CONTACT_SPACING - 1e-9) {
+    CONTACT_STATS.withheld++;
+    return false;
+  }
+  return true;
+}
+export function noteContact(sq: Squad, by: number, time: number): void {
+  lastContact.set(sq, { t: time, by });
+}
+
+// ------------------------------------------------------------------ the henchman's vault (one arc for the hop and its check)
+export const VAULT_LIFT = 1.2;
+/** Where a vaulting body is at fraction f of its hop from `a` to `b` (a straight line plus a 1.2 m parabolic lift). */
+export function vaultPoint(a: Vec3, b: Vec3, f: number, lift: number = VAULT_LIFT): Vec3 {
+  const arc = 4 * lift * f * (1 - f);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
+}
+
+/**
+ * Is a vault from `from` to `to` (the vaultPoint arc) clear of solids at every frame of `duration`, for a body of
+ * radius `r`, height `h`? The King's entry check and a henchman's mid-vault retarget use this same sweep.
+ */
+export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, duration: number, dt: number, r: number, h: number, lift: number = VAULT_LIFT): boolean {
+  const n = Math.max(1, Math.ceil(duration / dt) + 1);
+  for (let k = 0; k <= n; k++) {
+    const q = vaultPoint(from, to, k / n, lift);
+    if (!physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: r - 0.01, height: h - 0.04 }))) return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ the contact gate for THROWN things (K3 S1)
+/**
+ * A projectile whose hits on the player go through the squad's contact gate: at contact (before the hit is delivered)
+ * a cleaver checks the gate and records its contact under its thrower's id. A WITHHELD cleaver passes through the
+ * player harmlessly (delivered as evaded — the kit flies it on, exactly as through a dodge). Everything else of the
+ * projectile (view, cut(), flight preview, radius) is the kit's own.
+ */
+export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): ProjectileLike {
+  const update = (ctx: SimContext): void => {
+    const player = ctx.player;
+    if (!player) return p.update(ctx);
+    const gated = new Proxy(player, {
+      get(t, k) {
+        if (k === 'receiveHit')
+          return (hit: HitInfo, c: SimContext) => {
+            if (!contactAllowed(sq, ownerId, c.time)) return { applied: false, evaded: true, killed: false, damage: 0 };
+            noteContact(sq, ownerId, c.time);
+            return t.receiveHit(hit, c);
+          };
+        const v = Reflect.get(t, k, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    p.update({ ...ctx, player: gated, actors: ctx.actors.map((a) => (a === player ? gated : a)) });
+  };
+  return new Proxy(p, {
+    get(t, k) {
+      if (k === 'update') return update;
+      const v = Reflect.get(t, k, t);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+}
