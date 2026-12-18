@@ -232,6 +232,31 @@ it('leaves sky between bamboo blades and tapers the last metre of both LODs',()=
   }
 });
 
+it('separates autumn, summer and cherry washes even before the forest kit loads',()=>{
+  const level=makeTestLevel();level.zones=[];level.solids=[];
+  level.decor=(['maple','summer','blossom'] as const).map((season,id)=>({
+    id,kind:season==='blossom'?'blossom':'maple',tag:season==='summer'?season:undefined,
+    pos:{x:id*6,y:0,z:0},scale:1,yaw:0,seed:42,
+  }));
+  const grove=new Grove(level);
+  expect(new Set(grove.meshes.map(m=>m.material)).size).toBe(1);
+  for(const tier of ['near','far']) {
+    const hue=(kind:string)=>{
+      const m=grove.meshes.find(m=>m.name.startsWith(kind+'-')&&m.name.endsWith(tier))!;
+      const wash=m.geometry.attributes.fanWash;
+      expect(new Set(wash.array)).toEqual(new Set([kind==='blossom'?1:kind==='maple'?2:0]));
+      const {color,uv}=m.geometry.attributes, sum=new T.Color(0);
+      for(let i=0;i<color.count;i++) if(uv.getX(i)>.15) sum.add(new T.Color().fromBufferAttribute(color,i));
+      return sum.multiplyScalar(1/Math.max(sum.r,sum.g,sum.b)).getHSL({h:0,s:0,l:0},T.SRGBColorSpace).h;
+    };
+    const autumn=hue('maple');
+    expect(autumn).toBeGreaterThan(hue('blossom')+.015);
+    expect(autumn).toBeLessThan(.13);
+    expect(hue('summer')).toBeGreaterThan(.15);
+  }
+  release(grove);
+});
+
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {
   for (const kind of ['pine', 'blossom', 'bamboo', 'grass', 'reeds', 'bush'] as const) {
     const near = plantGeometry(kind, 0, true), far = plantGeometry(kind, 0, false);
