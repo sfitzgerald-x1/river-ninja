@@ -4026,10 +4026,14 @@ describe('3D character renderer', () => {
     expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
     expect(tip().y).toBeGreaterThan(0);
     expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
-    v.anim = 'thrust';
-    v.animProgress = 0;
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    v.animProgress = 0.65;
     rig.pose(v, FIXED_DT);
     const atHip = tip();
+    expect(sword.matrixWorld.determinant()).toBe(0);
+    v.anim = 'thrust';
+    v.telegraph = undefined;
     v.animProgress = 0.71;
     rig.pose(v, FIXED_DT);
     expect(tip().distanceTo(atHip)).toBeGreaterThan(1);

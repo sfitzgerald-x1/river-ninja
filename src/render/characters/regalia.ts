@@ -485,8 +485,8 @@ export function ronin(b: Brush) {
       0.002,
       [0, 1, 0],
     );
-  // Bone fabric over a torn black kimono.
-  b.joint = 'chest';
+  // The spare bow socket follows the chest with a delayed shoulder hinge.
+  b.joint = 'bow';
   for (let i = 0; i < 21; i++) {
     const a = PI * (0.32 + i * 0.09),
       x = cos(a),
