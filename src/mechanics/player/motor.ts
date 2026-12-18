@@ -223,6 +223,8 @@ export const SPEED_CAP = Math.max(MOVE.sprintSpeed + 1.5, MOVE.slideMaxSpeed);
 const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 /** cos(climbHeadOnDeg), with a 1e-9 tolerance so an exact 30° approach is head-on in every orientation (float rounding). */
+/** The slide attack's anim (shared seam canSlideAttack). */
+const isSlideAttack = (d: MotorDirective): boolean => d.anim?.anim === 'slideAttack';
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
@@ -328,6 +330,11 @@ export class Motor implements MotorView {
   private standTicks = 0;
   /** This grounded stretch has STOOD (standTicks reached 2): walking off its edge keeps coyote time. Reset on landing. */
   private stood = false;
+  /** This step's directive drives the body (an attack: setVelXZ, or an anim with moveScale ≤ 0): no sprint, no skim start,
+   *  no slide / vault / wall run entered from the forced velocity. */
+  private driven = false;
+  /** The SLIDE ATTACK holds the slide's low profile (crouched, no jump) until its directive ends. */
+  private slideAtk = false;
   airJumpAvailable = true;
   airDashAvailable = true;
   private jumpCutArmed = false;
@@ -441,6 +448,8 @@ export class Motor implements MotorView {
   /** MotorView.moveIntent: the world-space unit direction the motor propels toward this step from the keys / stick held
    *  NOW (zero when none) — combat's directional lights read it. */
   moveIntent: { x: number; z: number } = { x: 0, z: 0 };
+  /** MotorView.snapResult: what became of this step's snapTo — 'applied' / 'blocked'; undefined when none was asked. */
+  snapResult: 'applied' | 'blocked' | undefined = undefined;
   /** The facing the release grace holds this step (world yaw), else null. */
   private kbFaceYaw: number | null = null;
   /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
@@ -455,6 +464,10 @@ export class Motor implements MotorView {
   /** (debug / tests) this airtime's wall history: fresh on every grounded step. */
   get wallHistory(): { runUpUsed: boolean; kicks: number; kickLog: number; baseY: number; standTicks: number } {
     return { runUpUsed: this.jumpRunUpUsed, kicks: this.kicks, kickLog: this.kickLog.length, baseY: this.kickBaseY, standTicks: this.standTicks };
+  }
+  /** MotorView.steepContact: the feet rest on a non-walkable slope this step (the body is about to slide). */
+  get steepContact(): boolean {
+    return !!this.steepN || this.steepSliding;
   }
   get kickCount(): number {
     return this.kicks;
@@ -611,6 +624,7 @@ export class Motor implements MotorView {
     this.freshReset();
     this.standTicks = 0; // (the reset itself refreshed; standing is then counted by groundTick)
     this.stood = true;
+    this.slideAtk = false;
     this.runUp = false;
     this.runSpeed = 0;
     this.climbZone = false;
@@ -717,6 +731,11 @@ export class Motor implements MotorView {
 
   // ------------------------------------------------------------------ step
   step(ctx: SimContext, input: InputState, d: MotorDirective = FREE): MotorStepResult {
+    // dodgeNow: dodge this step exactly as if the dodge key had just been pressed (same eligibility, same i-frames)
+    if (d.dodgeNow && !input.pressed.dodge) input = { ...input, pressed: { ...input.pressed, dodge: true } };
+    // an attack drives the body this step: its forced velocity starts no slide / vault / wall run / skim
+    this.driven = !!d.setVelXZ || (!!d.anim && d.moveScale <= 0);
+    if (this.driven && d.allowParkour && this.mode === 'ground') d = { ...d, allowParkour: false };
     this.ctx = ctx;
     this.d = d;
     const dt = ctx.dt;
@@ -763,13 +782,35 @@ export class Motor implements MotorView {
     //   mantle / vault / air dash    | aborts the move → air     | queued, applied on exit    | queued, applied on exit     | never affects
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
+    this.snapResult = undefined;
     if (d.snapTo) {
       const to = { x: d.snapTo.x, y: d.snapTo.y + 0.02, z: d.snapTo.z };
-      if (ctx.physics.isFree(this.bounds(this.height, to))) {
-        if (scripted || ATTACHED.includes(this.mode)) this.detachScripted();
+      if (!ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
+      else {
+        this.snapResult = 'applied';
+        if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
+        else if (ATTACHED.includes(this.mode)) {
+          // ends climb / hang / wall run into 'air' (no re-grab for ledgeRegrabDelay); the velocity is KEPT
+          const v = { ...this.vel };
+          this.detachScripted();
+          this.vel.x = v.x;
+          this.vel.y = v.y;
+          this.vel.z = v.z;
+        }
+        const tx = to.x - this.pos.x;
+        const tz = to.z - this.pos.z;
+        const travel = Math.hypot(tx, tz);
         this.pos.x = to.x;
         this.pos.y = to.y;
         this.pos.z = to.z;
+        // a relocation is not a landing: standing is counted afresh (no wall-budget / double-jump refresh from it)
+        this.standTicks = 0;
+        if (travel >= 1) {
+          // a TELEPORT (the PHASE step): carry on along the travel direction at no more than run speed
+          const sp = Math.min(this.speedXZ(), MOVE.runSpeed);
+          this.vel.x = (tx / travel) * sp;
+          this.vel.z = (tz / travel) * sp;
+        }
         if (this.skimming) {
           // an assassination snap ends a water run (no instant re-skim)
           this.skimming = false;
@@ -838,8 +879,8 @@ export class Motor implements MotorView {
     this.updateSprint(k);
     // a STEP directive (a maxSpeed at or below walk speed — the charge pose): the sprint keys do nothing
     const stepMode = d.maxSpeed !== undefined && d.maxSpeed <= MOVE.walkSpeed + 1e-9;
-    if (stepMode) {
-      this.sprintHeld = false;
+    if (stepMode || this.driven) {
+      this.sprintHeld = false; // (a sprint attack ends the sprint: the lunge is combat's)
       this.sprintBrake = false;
     }
     this.dodgeInvulnerable = false;
@@ -993,6 +1034,12 @@ export class Motor implements MotorView {
     const { input, d } = k;
     if (this.skimming) return this.skimStep(k);
     this.qualifyStanding();
+    if (this.slideAtk) {
+      if (isSlideAttack(d)) return this.slideAttackStep(k);
+      // the attack is over: stand up if there is headroom (else stay crouched — sneaking — until there is)
+      this.slideAtk = false;
+      if (!input.down.sneak) this.tryStand();
+    }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
@@ -1017,6 +1064,35 @@ export class Motor implements MotorView {
       return;
     }
     if (d.allowParkour && !this.crouched && this.groundParkour(k)) return;
+    if (this.groundWater()) return;
+    this.groundTick(c);
+  }
+
+  /**
+   * One step of a SLIDE ATTACK (combat drives it): the slide's low profile (crouch height — it still passes under what
+   * the slide passes under), no jump / long jump / slide restart / parkour, and the slide's momentum — combat's setVelXZ
+   * when it sends one (already applied this step), else the slide's own friction along the current direction.
+   */
+  private slideAttackStep(k: Ctl): void {
+    const { d } = k;
+    const dt = this.ctx.dt;
+    this.jumpPending = false;
+    this.crouch();
+    if (!d.setVelXZ) {
+      const sp = this.speedXZ();
+      if (sp > 1e-6) {
+        const f = Math.max(0, sp - MOVE.slideFriction * dt) / sp;
+        this.vel.x *= f;
+        this.vel.z *= f;
+      }
+    }
+    if (d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = yawOf(this.vel);
+    this.vel.y = applyGravity(this.vel.y, dt, false, d.gravityScale);
+    const c = this.move(true);
+    if (!this.grounded) {
+      this.leaveGround();
+      return;
+    }
     if (this.groundWater()) return;
     this.groundTick(c);
   }
@@ -1067,6 +1143,8 @@ export class Motor implements MotorView {
    * at the surface plus the vertical path up to it free of solids.
    */
   private canSkim(surfaceY: number): boolean {
+    // a water run starts only from the player's own speed — never from an attack's forced velocity (a running one is kept)
+    if (this.driven) return false;
     if (this.speedXZ() < MOVE.skimMinSpeed || this.skimSpent) return false;
     if (this.skimRun && this.skimT >= MOVE.skimTime - EPS) return false;
     if (this.pos.y < surfaceY - MOVE.skimSurfaceTol) return false;
@@ -1575,6 +1653,14 @@ export class Motor implements MotorView {
   private slideStep(k: Ctl): void {
     const { input, d } = k;
     const dt = this.ctx.dt;
+    // SLIDE ATTACK (canSlideAttack): combat's 'slideAttack' anim ends the slide on this step and hands the body over —
+    // ground mode (an attack mode: no interrupt), still crouched; groundStep keeps the low profile while it lasts
+    if (isSlideAttack(d)) {
+      this.crawling = false;
+      this.slideAtk = true;
+      this.setMode('ground');
+      return this.groundStep(k);
+    }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.crawling = false;
       this.jump(MOVE.slideJumpSpeed, 'ground', true); // long jump: horizontal speed kept
