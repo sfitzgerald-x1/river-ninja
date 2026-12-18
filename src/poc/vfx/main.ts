@@ -15,23 +15,24 @@ const controls = new AbortController(), listeners = { signal: controls.signal };
 const stage = createStage(document.body, controls.signal), { scene, camera, canvas } = stage;
 const post = new InkPost();
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
-const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
+const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud('river-ninja.sandbox.lessons.v1');
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 const characters = new InkCharacterRenderer();
 characters.init(scene);
 pocOverlay('Ink & shadow', [
-  '<b>F</b> Swipe · hold to spin', '<b>R</b> Throw at center',
+  '<b>F</b> Swipe on gold · hold to spin', '<b>R</b> Throw at center',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
-  '<b>Space</b> Jump · F in air', '<b>G</b> Hit · Z deflect',
+  '<b>Space twice</b> F on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>X</b> Take damage',
-  '<b>1–3</b> Awareness', '<b>T</b> Telegraph',
+  '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
-  '<b>5</b> Phantom', '<b>6</b> Rear portal',
+  '<b>5</b> Phantom · repeat to cancel', '<b>6</b> Rear portal',
   '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
   '<b>A</b> Arrow · stick', '<b>A then Z</b> Cut arrow',
-  '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
-], 'right', controls.signal);
+  '<b>Tab / P</b> Pause · Z lessons', '<b>Mouse</b> Orbit · zoom',
+  '<b>4</b> Restore health', '<b>W</b> Show movement',
+], 'right', controls.signal).classList.add('hidden');
 
 function actor(id: number, x: number, z: number): CharacterView {
   return {
@@ -62,6 +63,8 @@ const windupDuration = 0.87, spawnDuration = 0.85;
 let spawnTime = -1, heavyTime = -1;
 function stopWindup(a: CharacterView) {
   if (a.anim !== 'windup' && a.anim !== 'bowDraw') return;
+  if (a.anim === 'windup' && a.ninjaClass !== 'heavy') a.telegraph = undefined;
+  a.telegraphCommitted = undefined;
   a.anim = 'idle'; a.animTime = a.animProgress = 0;
 }
 const shadows = contactShadows(scene, cast);
@@ -73,7 +76,7 @@ function faceOff() {
 faceOff();
 const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
-  hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
+  hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player, affordances: [],
 };
 const aim = new T.Vector3(), lock = new T.Vector3(), focus = new T.Vector3();
 const normal = new T.Vector3(0, 1, 0), across = v3(1, 0, 0);
@@ -81,7 +84,7 @@ const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos
 const target = () => view.boss ? guard : enemy;
 let yaw = 0.23, pitch = 0.235, distance = 5.45;
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
-let serial = 10, framing = 0;
+let serial = 10, framing = 0, aerial = 0, walkingUntil = 0, sprintUntil = 0;
 const visibleShots: ProjectileView[] = [];
 const shots = Array.from({ length: 5 }, () => ({ id: 0, kind: 'shuriken' as const, owner: 'player' as const,
   pos: new T.Vector3(), vel: new T.Vector3(), life: 0, spin: 0, stuck: false }));
@@ -94,7 +97,11 @@ function launch() {
   view.shuriken--; lastThrow = time;
 }
 function teleport(behind: boolean) {
-  if (vanish >= 0 || appear >= 0) return;
+  if (vanish >= 0 || appear >= 0) {
+    events.emit('teleportCancelled', { actorId: enemy.id, pos: enemy.pos, reason: 'interrupted' });
+    vanish = appear = -1; enemy.telegraph = enemy.presence = undefined;
+    enemy.pos.y = 0; enemy.anim = 'idle'; faceOff(); return;
+  }
   stopWindup(enemy); enemy.ninjaClass = 'phantom';
   vanish = time;
   if (behind) {
@@ -161,7 +168,7 @@ function arrowStep(dt: number) {
 }
 function strike(a: CharacterView, heavy = false, killed = false, damage = 1) {
   const hurt = a === player; a.hitFlash = 1;
-  if (a.kind === 'ninja' || killed) stopWindup(a);
+  if (killed || (a.kind === 'ninja' && (heavy || !a.telegraphCommitted))) stopWindup(a);
   events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage,
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
@@ -187,12 +194,34 @@ function cancelAttack() {
   held = -1; player.charge = view.charge = 0;
   if (player.anim === 'chargeWindup') player.anim = 'idle';
 }
+// Scripted opportunities only; the game uses the combat motor's timings and geometry.
+const windowLength = 0.15, diveTime = 0.36, diveRadius = 2.12;
+let windowAt = -1, boosted = false, takeoff = 0, diveAt = -1, recoveryUntil = -1;
+const diveFrom = new T.Vector3(), diveTo = new T.Vector3();
+const canDive = () => boosted && jump >= 0 && time - jump >= 0.61 && player.pos.y >= 2.5;
+function startDive() {
+  cancelAttack(); jump = dodge = windowAt = -1; diveAt = time;
+  diveFrom.copy(player.pos); diveTo.copy(player.pos).setY(0);
+  if (view.lockOn) diveTo.lerp(view.lockOn, 0.64).setY(0);
+  events.emit('dropStart', { ownerId: player.id, from: diveFrom, to: diveTo, duration: diveTime, radius: diveRadius });
+}
+function diveStep() {
+  const t = clamp((time - diveAt) / diveTime, 0, 1);
+  player.anim = 'dropAttack'; player.animTime = time - diveAt; player.animProgress = t;
+  Object.assign(player.pos, aim.lerpVectors(diveFrom, diveTo, t * (0.36 + 0.64 * t)));
+  if (t < 1) return;
+  const foe = target(), hit = diveTo.distanceTo(foe.pos) <= diveRadius;
+  if (hit) strike(foe, true);
+  events.emit('dropImpact', { ownerId: player.id, pos: player.pos, radius: diveRadius, height: diveFrom.y, hit });
+  player.grounded = true; player.anim = 'dropLand'; player.animTime = player.animProgress = 0;
+  recoveryUntil = time + (hit ? 0.25 : 0.55); diveAt = -1;
+}
 function release() {
   if (held < 0 || view.paused || view.dead) return;
   const ownerId = player.id;
   if (player.anim === 'chargeWindup') {
     events.emit('chargeRelease', { pos: player.pos, ownerId, radius: 2.28 + 0.94 * player.charge, charge: player.charge });
-    player.anim = 'chargeSpin';
+    windowAt = -1; player.anim = 'chargeSpin';
   } else {
     combo = time - swingTime < 0.64 ? (combo + 1) % 3 : 0;
     const air = jump >= 0;
@@ -201,7 +230,8 @@ function release() {
     const lean = air ? -0.92 : combo === 1 ? -0.44 : 0.56;
     const planeNormal = new T.Vector3(-dir.z * lean, air ? 0.39 : 1, dir.x * lean).normalize();
     events.emit('swipe', { ownerId, pos: chest(player), dir, planeNormal, radius: 2.14,
-      arc: air ? 3.92 : 2.98, comboIndex: combo, air });
+      arc: air ? 3.92 : 2.98, comboIndex: combo, air, timed: windowAt >= 0 && held >= windowAt && held < windowAt + windowLength });
+    windowAt = air || combo === 2 ? -1 : time + 0.23;
     player.anim = air ? 'airSwipe' : 'swipe'; player.comboIndex = combo;
   }
   held = -1; swingTime = time; player.charge = view.charge = 0; player.animTime = player.animProgress = 0;
@@ -215,8 +245,10 @@ function reset() {
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
   guard.kind = 'ninja'; guard.height = 1.7;
   for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
-  cancelAttack(); framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
-  jump = dodge = swingTime = -1; player.pos.x = -0.54; player.pos.y = 0; player.grounded = true;
+  cancelAttack(); aerial = framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
+  walkingUntil = sprintUntil = 0;
+  diveAt = recoveryUntil = windowAt = jump = dodge = swingTime = -1; boosted = false;
+  player.pos.x = -0.54; player.pos.y = 0; player.pos.z = 1.34; player.grounded = true;
   faceOff(); player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
   for (const s of shots) s.life = 0;
   events.emit('playerRespawn', { pos: player.pos });
@@ -238,20 +270,20 @@ function action(code: string) {
     const respawn = view.dead || code === 'Digit7';
     reset(); if (respawn) entrance('respawn'); return;
   }
-  if (code === 'Tab') {
+  if (code === 'Tab' || code === 'KeyP') {
     view.paused = !view.paused;
     if (view.paused) cancelAttack();
     return;
   }
-  if (view.paused || heavyTime >= 0) return;
+  if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
-    case 'KeyF': if (held < 0) held = time; break;
+    case 'KeyF': if (canDive()) startDive(); else if (held < 0) held = time; break;
     case 'KeyR': launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
-    case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
+    case 'KeyW': walkingUntil = time + 0.8; events.emit('splash', { pos, size: 1.3 }); break;
     case 'KeyS': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
     case 'KeyD': events.emit('wallContact', { id, pos: chest(player), normal: across }); break;
     case 'KeyZ':
@@ -260,17 +292,20 @@ function action(code: string) {
       break;
     case 'KeyV':
     case 'ShiftLeft':
-      if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
       events.emit('dodge', { id, pos, dir: across, air: jump >= 0 });
-      dodge = time; break;
+      if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
+      else sprintUntil = time + 1.4;
+      windowAt = -1; dodge = time; break;
     case 'Space':
+      if (jump >= 0 && boosted) break;
+      boosted = jump >= 0; takeoff = player.pos.y; windowAt = -1;
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
       jump = time; player.grounded = false; break;
-    case 'KeyG': strike(a, true); break;
+    case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
     case 'KeyX': takeHit(1); break;
     case 'KeyE':
       events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
-      strike(enemy, true, true); break;
+      strike(enemy, true, true); view.prompt = null; break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
       view.prompt = view.hidden ? 'Assassinate' : null; break;
@@ -280,9 +315,14 @@ function action(code: string) {
     case 'Digit1': case 'Digit2': case 'Digit3':
       a.awareness = code === 'Digit1' ? 'suspicious' : code === 'Digit2' ? 'alert' : 'unaware';
       events.emit('awareness', { enemyId: a.id, pos: a.pos, level: a.awareness }); break;
-    case 'KeyT':
-      a.anim = 'windup'; a.animTime = a.animProgress = 0;
-      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: windupDuration, kind: view.boss ? 'slam' : 'slash' }); break;
+    case 'KeyT': {
+      if (vanish >= 0 || appear >= 0) break;
+      const foe = !view.boss && a.anim === 'windup' ? guard : a;
+      if (foe === guard && (drawing || flight >= 0)) break;
+      foe.ninjaClass = undefined; foe.telegraph = view.boss ? 'slam' : 'slash';
+      foe.anim = 'windup'; foe.animTime = foe.animProgress = 0; foe.telegraphCommitted = false;
+      events.emit('enemyTelegraph', { enemyId: foe.id, pos: chest(foe), duration: windupDuration, kind: foe.telegraph }); break;
+    }
     case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
   }
 }
@@ -313,7 +353,10 @@ function step(dt: number) {
     a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
     if (a.anim === 'windup' || a.anim === 'bowDraw') {
       if (a.animTime >= windupDuration) stopWindup(a);
-      else a.animProgress = a.animTime / windupDuration;
+      else {
+        a.animProgress = a.animTime / windupDuration;
+        a.telegraphCommitted = a.kind === 'ninja' && !a.ninjaClass && a.telegraph === 'slash' && a.animProgress >= 0.25;
+      }
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
   if (spawnTime >= 0) {
@@ -330,8 +373,8 @@ function step(dt: number) {
   }
   phantomStep(); arrowStep(dt);
   if (jump >= 0) {
-    const t = clamp((time - jump) / 0.74, 0, 1);
-    player.pos.y = 4 * t * (1 - t) * 1.64;
+    const t = clamp((time - jump) / (boosted ? 1.3 : 0.74), 0, 1);
+    player.pos.y = (1 - t) * (takeoff + (boosted ? 17.8 : 6.56) * t);
     if (t === 1) {
       player.grounded = true;
       events.emit('land', { id: 1, pos: player.pos, impact: 12.8 });
@@ -343,7 +386,12 @@ function step(dt: number) {
     player.pos.x = -0.54 + 2.28 * Math.sin(Math.PI * t);
     if (t === 1) dodge = -1;
   }
-  if (held >= 0 && time - held > 0.23) {
+  if (windowAt >= 0 && time >= windowAt && time - dt < windowAt) {
+    events.emit('swipeWindow', { ownerId: player.id, duration: windowLength });
+  }
+  if (diveAt >= 0) diveStep();
+  else if (time < recoveryUntil) player.animProgress = player.animTime / (player.animTime + recoveryUntil - time);
+  else if (held >= 0 && time - held > 0.23) {
     if (player.anim !== 'chargeWindup') events.emit('chargeStart', { ownerId: 1, pos: player.pos });
     player.anim = 'chargeWindup';
     player.charge = view.charge = clamp((time - held - 0.23) / 0.71, 0, 1);
@@ -352,7 +400,7 @@ function step(dt: number) {
     const duration = player.anim === 'chargeSpin' ? 0.48 : 0.3;
     player.animProgress = clamp((time - swingTime) / duration, 0, 1);
     if (player.animProgress === 1) {
-      player.anim = dodge >= 0 ? 'dodge' : jump >= 0 ? (time - jump < 0.37 ? 'jump' : 'fall') : player.hidden ? 'crouch' : 'idle';
+      player.anim = dodge >= 0 ? 'dodge' : jump >= 0 ? (time - jump < (boosted ? 0.61 : 0.37) ? 'jump' : 'fall') : player.hidden ? 'crouch' : time < sprintUntil ? 'sprint' : time < walkingUntil ? 'run' : 'idle';
       player.animProgress = dodge >= 0 ? (time - dodge) / 0.62 : 0;
     }
   }
@@ -376,7 +424,7 @@ function clearOrbit(radius: number) {
   const x = aim.x + Math.sin(yaw) * radius * Math.cos(pitch) - player.pos.x;
   const z = aim.z + Math.cos(yaw) * radius * Math.cos(pitch) - player.pos.z;
   const len = Math.max(0.001, Math.hypot(x, z));
-  let elevation = Math.max(pitch, 0.01);
+  let elevation = Math.max(pitch, 0.01 + 0.89 * aerial);
   for (let i = 1; i < cast.length; i++) {
     const foe = cast[i], dx = foe.pos.x - player.pos.x, dz = foe.pos.z - player.pos.z;
     const along = (x * dx + z * dz) / len;
@@ -390,13 +438,31 @@ function clearOrbit(radius: number) {
 }
 function render(alpha: number, dt: number) {
   const delta = view.paused || view.dead ? 0 : dt;
+  // Rehearse learning with mock opportunities; sandbox progress never retires game lessons.
+  view.mouseLocked = document.pointerLockElement === canvas;
+  const cues = view.affordances!; cues.length = 0;
+  if (spawnTime < 0 && diveAt < 0 && time >= recoveryUntil) {
+    if (player.grounded) cues.push('move', 'jump', 'sprint', 'sneak');
+    if (view.prompt) cues.push('assassinate');
+    if (canDive()) cues.push('dropAttack');
+    if (target().awareness === 'alert' || view.boss || view.lockOn) {
+      cues.push('attack', 'charge');
+      if (!view.lockOn) cues.push('lockOn');
+      if (view.shuriken) cues.push('throw');
+    }
+    if (target().anim === 'windup') cues.push('dodge');
+    if (flight >= 0 && !arrow.stuck) cues.push('cutArrow');
+  }
   hud.update(delta, view);
   document.body.classList.toggle('interlude', view.paused || view.dead);
   // Follow the player's shoulder; orbit freely without changing the event planes.
   // Ease back during windup to keep the whole shock front in frame at steep angles.
-  const wide = player.anim === 'chargeSpin' ? 1 : player.charge;
+  // Rise above the trees on a boosted jump; hold both feet and landing ring in frame.
+  const overhead = (boosted && jump >= 0) || diveAt >= 0 || time < recoveryUntil;
+  aerial += (Number(overhead) - aerial) * (1 - Math.exp(-delta * 6));
+  const wide = player.anim === 'chargeSpin' ? 1 : Math.max(aerial, player.charge);
   framing += (wide - framing) * (1 - Math.exp(-delta * 10));
-  const radius = distance + framing * 1.24;
+  const radius = distance + framing * 1.24 + aerial * 1.5;
   aim.copy(player.pos); aim.x += 0.58 * (1 - framing); aim.y = 1.04 + player.pos.y * 0.56 - 0.32 * framing;
   aim.z -= 0.89 * (1 - framing);
   clearOrbit(radius);
@@ -416,11 +482,11 @@ function render(alpha: number, dt: number) {
 }
 const loop = new Loop({ step, render });
 // Let the rig finish loading before the first brush stroke.
-void Promise.resolve(characters.ready).then(() => {
+void Promise.resolve(characters.ready).catch(() => undefined).then(() => {
   if (!controls.signal.aborted) { entrance('start'); loop.start(); }
 });
 if (import.meta.hot) import.meta.hot.dispose(() => {
-  loop.stop(); controls.abort(); events.clear();
+  loop.stop(); controls.abort(); hud.dispose(); events.clear();
   vfx.dispose(); characters.dispose?.(); post.dispose();
   scene.traverse(node => {
     if (node instanceof T.DirectionalLight) node.shadow.dispose();

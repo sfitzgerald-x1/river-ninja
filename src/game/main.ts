@@ -11,6 +11,7 @@ import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
+import { createTouchControls } from '../ui/touch';
 import { components } from './registry';
 
 const stage = createStage();
@@ -19,6 +20,8 @@ const sim = new Sim(level);
 const gates = new GateController(sim); // fort gates close while a shogun is engaged
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
+// phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
+const touch = createTouchControls(input, stage.canvas);
 input.camera = cam;
 
 // --- mechanics ---------------------------------------------------------------------------------
@@ -66,7 +69,9 @@ sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
-pocOverlay('River Ninja — integrated build', [
+// The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
+// top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
+if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
   'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · X: sprint (while held) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
@@ -88,7 +93,7 @@ function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
   const heading = yawOf({ x: p.vel.x, y: 0, z: p.vel.z });
   if (Math.abs(angleDiff(cam.yaw, heading)) > 1.3) return null; // strafing / running at the camera
   const idleMs = performance.now() - input.lastLookAt;
-  const locked = input.locked();
+  const locked = input.locked() || touch.active; // touch look-drag counts as an active camera like a captured mouse
   if (locked && idleMs < 700) return null; // the player is steering the camera right now
   const w = (locked ? 1.6 : 3.2) * Math.min(1, speed / 8);
   return { yaw: heading, weight: w };
@@ -138,7 +143,9 @@ const loop = new Loop({
     vfx?.update(dt, views, t, projectiles);
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
-    hv.mouseLocked = input.locked();
+    hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
+    if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
+    touch.update(hv);
     if (pv) hv.player = pv;
     hud?.update(frameDt, hv);
 
@@ -146,7 +153,7 @@ const loop = new Loop({
     else stage.renderer.render(stage.scene, stage.camera);
 
     const ctx = stage.beginOverlay();
-    if (!input.locked() && !paused) {
+    if (!hud && !input.locked() && !paused) {
       ctx.save();
       ctx.font = '15px Georgia, serif';
       ctx.textAlign = 'center';

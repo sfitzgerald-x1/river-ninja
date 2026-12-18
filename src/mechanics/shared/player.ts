@@ -22,7 +22,8 @@
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS (still held ≥ MOVE.sprintHold → sprint), sprint = X,
 // sneak / slide = C or Ctrl, attack = LMB / F, throw = RMB / R, interact (assassinate) = E, lock = Q / MMB.
-import type { Actor, AnimState, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, AnimState, ControlCue, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
 import type { PlayerCamera, StealthProfile } from './perception';
@@ -100,6 +101,11 @@ export interface AnimOverride {
   comboIndex?: number;
   charge?: number;
   aim?: Vec3 | null;
+  /**
+   * `progress` at which this attack's forward step is complete and the feet are planted (it varies with rhythm and
+   * whiffs). The Player copies it into CharacterView.plantAt for the character renderer. Absent = no step.
+   */
+  plantAt?: number;
 }
 
 /**
@@ -243,6 +249,11 @@ export interface PlayerActor extends Actor {
   respawn(pos: Vec3, ctx: SimContext): void;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
+  /**
+   * Optional: subscribe to game events (`playerSpawn`) NOW. The game calls it right after `sim.add(player)`, so a
+   * spawn event emitted before the first fixed step is not lost; idempotent per bus.
+   */
+  bindEvents?(events: EventBus<GameEvents>): void;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>

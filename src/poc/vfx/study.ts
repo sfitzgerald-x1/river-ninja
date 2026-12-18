@@ -90,7 +90,8 @@ export function rehearsal({ scene, renderer }: Stage) {
   for (let i = 0; i < 12; i++) {
     const t = tau * (i + 0.5) / 12, x = 9.4 * Math.sin(t), z = -9.4 * Math.cos(t);
     if (z < 0 && Math.abs(x) < 3) continue;
-    const s = range(0.83, 1.16);
+    // A boosted jump lifts the orbit through the near crowns. Keep these low.
+    const s = range(0.83, 1.16) * (z > 0 ? 0.72 : 1);
     place(pines[i === 1 || i === 7 || i === 10 ? 2 : i % 2], 0xffffff, x, -0.32, z, s, s, s, t + 0.72);
   }
   // Vermilion shrine gate, cut stone approach and two lanterns.

@@ -16,6 +16,11 @@ export const TACTICS = {
   ringBearingStepDeg: 5, // a repair moves a slot ≈ 0.4 m at the ring radius, not a jump
   /** A repair looks this far round from the slot's bearing (inner, then outer ring) before crossing the circle. */
   ringRepairArcDeg: 45,
+  /** S36: a member whose full repair search found no legal slot holds its footing this long before searching again. */
+  ringFailCache: 0.25,
+  /** S36: at most this many full repair searches per assignment pass (the others hold until a later pass). */
+  ringRepairBudget: 2,
+  ringCheckBudget: 3000, // candidate CHECKS per squad per step (≈ one full search); members past it hold this step
   /** Two ring destinations (or a destination and an attacker) are never closer than this (S32). */
   slotMinDist: 0.7,
   /** 2. PINCER: the second melee token attacks from the opposite side, timed to the player's commitment. */
@@ -23,6 +28,8 @@ export const TACTICS = {
   pincerMinDeg: 120, // min angle (around the player) between the two melee attackers before the second may strike
   pincerHoldMargin: 0.2, // m: the pincer attacker waits this far beyond the first swipe's reach
   pincerMaxWait: 0.6, // s in position without seeing a commitment cue before it attacks anyway
+  /** S37: with no flank point on the attacker's surface it holds this long, then gives the secondary token back. */
+  pincerNoSpotWait: 1.5,
   /** The lead attacker starts its telegraph from the edge of its slash reach (lunge in) instead of NINJA.meleeRange. */
   longWindup: true,
   /** Fairness: no two slashes from different squad members land within this many seconds. */
@@ -33,7 +40,7 @@ export const TACTICS = {
   /** Hop length with no living squad-mate within backstepSupportRadius: short, so the full combo still lands. */
   backstepDistIsolated: 1.25,
   /** With a squad-mate near: the ninja hops out of swipe 2, the finisher's step still catches it. */
-  backstepDistSupported: 1.75, // ruling after the v2.1 review: focused continuation 21 → 54 %, swipe 3 still catches
+  backstepDistSupported: 1.75, // ruling after the v2.1 review (exactly 1.75 m: focused continuation 46.3 %; swipe 3 still catches)
   backstepSupportRadius: 8,
   /** A squad-mate within this height counts as support (not one on another floor). */
   backstepSupportDy: 2.5,
@@ -43,6 +50,24 @@ export const TACTICS = {
    */
   defensiveMaxDrop: MOVE.stepHeight + 0.15,
   backstepCooldown: 2,
+  /**
+   * 5. COMMITTED STRIKES (plan §10.3): past `commitFrac` of NINJA.slashTelegraph a slash wind-up is committed — LIGHT
+   * hits deal damage but no longer interrupt it (no flinch, no back-step) and the strike comes out; heavy hits (timed
+   * finisher, charge spin, riposte) and assassinations still interrupt. Renderers: anim 'windup' with telegraph 'slash'
+   * and animProgress ≥ commitFrac is the committed (unstoppable) part.
+   */
+  committed: true,
+  commitFrac: 0.25, // measured (plan §10.3 bots): 0.25 vs 0.5 — win rates unchanged for good / decent (pips lost 1 vs 0 and 2 vs 1), mashers lose more
+  /**
+   * 6. PUNISH RECOVERY: a melee-token holder within its slash reach that SEES the player in a swipe's / air swipe's
+   * recovery (animTime past that step's startup + active) or a charge spin's recovery starts its wind-up at once
+   * (subject to slashSpacing and the telegraph rule).
+   */
+  punishRecovery: true,
+  /** 7. ATTACK ROTATION: seconds before a ninja that just attacked may take a melee token again (NINJA.meleeRearm). */
+  meleeRearm: 0.5, // measured: 0.5 (vs NINJA.meleeRearm 0.8) with committed + punish — proposed for NINJA
+  /** S39: a cornered thrower never starts or releases a throw closer than this (it gives the token back instead). */
+  cornerThrowMin: 2,
   /** 4. TURTLING: no damage dealt and the player stays inside a small circle → throw cooldowns run twice as fast. */
   turtle: true,
   turtleRadius: 3,

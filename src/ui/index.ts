@@ -3,6 +3,9 @@ import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
+import { CueQueue } from './cues';
+import { drawCues, pauseSheet } from './controls';
+import { Danger } from './danger';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -112,18 +115,18 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.restore();
 }
 
-function interlude(c: Ctx, width: number, height: number, dead: boolean) {
+function defeated(c: Ctx, width: number, height: number) {
   c.save(); c.globalAlpha = 0.85; c.fillStyle = P.paper; c.fillRect(0, 0, width, height);
   c.globalAlpha = 1; c.translate(width / 2, height / 2);
   const scale = Math.min(1, width / 440, height / 330); c.scale(scale, scale);
   c.globalAlpha = 0.16;
-  crescent(c, 128, 0.8, 6.18, 30, dead ? P.enemyRed : P.washDeep, 96);
+  crescent(c, 128, 0.8, 6.18, 30, P.enemyRed, 96);
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center';
   c.font = 'italic bold 82px "Iowan Old Style", Georgia, serif';
-  c.fillText(dead ? 'Defeated' : 'Paused', 0, 9);
-  c.save(); c.translate(-172, 25); streak(c, 349, 6, dead ? P.scarfRed : P.ink, 56); c.restore();
+  c.fillText('Defeated', 0, 9);
+  c.save(); c.translate(-172, 25); streak(c, 349, 6, P.scarfRed, 56); c.restore();
   c.font = '18px Georgia, serif';
-  c.fillText(dead ? 'Press to respawn' : 'Press Tab to resume', 0, 64);
+  c.fillText('Press to respawn', 0, 64);
   c.restore();
 }
 
@@ -134,15 +137,23 @@ export class InkHud implements Hud {
   private focus = 0;
   private conceal = 0;
   private wash?: CanvasGradient;
-  private prompt: string | null = null;
-  private label = '';
+  private danger = new Danger();
+  private cues: CueQueue;
+  constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
 
-  attach(bus: EventBus<GameEvents>) {
+  dispose() {
     for (const unsubscribe of this.off) unsubscribe();
+    this.off = [];
+  }
+
+  attach(bus: EventBus<GameEvents>) {
+    this.dispose(); this.danger.clear();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
+      ...this.cues.attach(bus),
       bus.on('playerDamaged', e => {
+        this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
         this.flash = this.pair ? 0 : 1;
       }),
@@ -157,17 +168,17 @@ export class InkHud implements Hud {
     this.flash = Math.max(0, this.flash - dt * 4);
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
-    if (hud.prompt !== this.prompt) {
-      this.prompt = hud.prompt;
-      this.label = hud.prompt && !/^\[?E\b/i.test(hud.prompt) ? `E — ${hud.prompt}` : hud.prompt ?? '';
-    }
+    this.danger.update(dt, hud);
+    this.cues.update(dt, hud);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.dead || v.paused) { interlude(c, width, height, v.dead); return; }
+    if (v.dead) return defeated(c, width, height);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown);
     c.save();
+    this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
       // Paint under the HUD. A cool, diffuse wash rather than the red hit flash.
       c.save(); c.translate(width * 0.5, height * 0.5); c.scale(width * 0.5, height * 0.5);
@@ -212,14 +223,7 @@ export class InkHud implements Hud {
       }
     }
     if (v.boss) bossBar(c, width, height, v.boss);
-    if (v.prompt) {
-      const span = Math.min(width * 0.49, 172);
-      c.translate(width / 2, height - (v.boss ? 124 : 60));
-      c.save(); c.translate(-span * 0.75, 6); streak(c, span * 1.6, 31, P.ink, 490);
-      c.translate(span * 1.5, -2); c.scale(-1, 1); streak(c, span * 1.6, 29, P.ink, 724); c.restore();
-      c.textAlign = 'center'; c.font = smallFace; c.fillStyle = P.paper;
-      c.fillText(this.label, 0, 5, span * 0.79);
-    }
+    drawCues(c, width, height, this.cues, v);
     c.restore();
   }
 }
