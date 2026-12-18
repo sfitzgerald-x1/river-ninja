@@ -111,6 +111,8 @@ export interface RingEffect {
   start: number;
   hitIds: Set<number>;
   done: boolean;
+  /** E13: the reach published at its release (groundTell.reach): its damage never exceeds that footprint. */
+  reach: number[];
 }
 export type Effect = LineEffect | RingEffect;
 
@@ -393,7 +395,6 @@ export class EmpressActor implements BossActor {
     this.pendingRelease = null;
     this.staggerOnLanding = false;
     this.stunOnLanding = false;
-    this.relaxedLanding = false;
     this.airStun = false;
     this.dropDrift = null;
     this.shurikenHits = 0;
@@ -694,7 +695,6 @@ export class EmpressActor implements BossActor {
     if (isCast) this.stats.breaks++;
     this.dropDrift = null;
     this.airStun = false;
-    this.relaxedLanding = false;
     this.staggerOnLanding = false;
     this.castQueue = [];
     this.pendingRelease = null;
@@ -852,7 +852,7 @@ export class EmpressActor implements BossActor {
           kinematic = true;
           const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y;
           const want = g + 1.0;
-          const ny = this.pos.y + clamp(want - this.pos.y, -3 * ctx.dt, 3 * ctx.dt);
+          const ny = this.pos.y + clamp(want - this.pos.y, -6 * ctx.dt, 6 * ctx.dt);
           const next = { x: this.pos.x, y: ny, z: this.pos.z };
           if (ctx.physics.isFree(this.standBox(next)) && !this.selfBlocked(ctx, next)) this.pos.y = ny;
           this.vel = { x: 0, y: 0, z: 0 };
@@ -945,9 +945,8 @@ export class EmpressActor implements BossActor {
   }
   /** E12: time spent waiting on a body under a COMMITTED column (re-plans after committedWait s). */
   private bodyWaitT = 0;
-  /** E12: when the broken cast's stun became owed (the recovery's bound runs from it); the relaxed landing after it. */
+  /** E12: when the broken cast's stun became owed (the recovery's bound runs from it). */
   private stunOwedAt = 0;
-  private relaxedLanding = false;
   private airStun = false;
   /** E9 (b): past airRecastAt she glides toward her post at hover height and re-casts from the air. */
   private airGlide = false;
@@ -1036,28 +1035,13 @@ export class EmpressActor implements BossActor {
    */
   private descendStep(ctx: SimContext): void {
     this.descAge += ctx.dt;
-    // E12: the recovery with the stun owed is bounded — 2 × descent.deadline after the break she comes down on the nearest
-    // column valid by the broken-cast rule (radii + bodyMargin from bodies), or serves the stun hovering at 1 m
-    if (this.stunOnLanding && !this.relaxedLanding && ctx.time - this.stunOwedAt >= 2 * EMPRESS.descent.deadline - 1e-9) {
-      this.relaxedLanding = true;
-      const c = this.nearestDropColumn(ctx);
-      if (c) {
-        this.col = null;
-        this.committed = true;
-        if (distXZ(c, this.pos) < 1e-6) {
-          this.glideTo = null;
-          this.col = c;
-          this.descY0 = this.pos.y;
-          this.descT = 0;
-          this.finalChecked = true;
-        } else this.glideTo = c;
-      } else {
-        this.startAirStun(ctx);
-        return;
-      }
+    // E12 / E13: the recovery with the stun owed is bounded — THE DEADLINE STARTS THE STUN: 2 × descent.deadline after it
+    // became owed, not yet down, she serves it in the air where she is (eased to 1 m above the ground under her — or, over
+    // a body, held at contact + bodyMargin above it), then descends normally; a blocked route can never defer it
+    if (this.stunOnLanding && ctx.time - this.stunOwedAt >= 2 * EMPRESS.descent.deadline - 1e-9) {
+      this.startAirStun(ctx);
+      return;
     }
-    // E9 (b): she never has to land — not down airRecastAt s after the descent began, she glides toward her post at hover
-    // height and casts again from the air (a full charge and tell); after that cast she tries to come down again
     if (!this.airGlide && !this.stunOnLanding && this.descAge >= EMPRESS.air.recastAt - 1e-9) {
       this.airGlide = true;
       this.airGlideT = 0;
@@ -1145,7 +1129,7 @@ export class EmpressActor implements BossActor {
     // E9 (a): the column is validated ON THE STEP SHE WOULD TOUCH DOWN, on every attempt (after a retry, after the
     // deadline): ≥ glideClear m from every living body, dry, unburnt, in her court, standable — else she rises back to her
     // hover height and re-plans (she never accepts a known-bad floor)
-    if (t >= 1 - 1e-9 && !(this.relaxedLanding ? !!this.dropColumnOk(ctx, col.x, col.z, this.pos.y) : this.touchOk(ctx, col))) {
+    if (t >= 1 - 1e-9 && !this.touchOk(ctx, col)) {
       this.stats.touchdownsRefused++;
       this.col = null;
       this.finalChecked = false;
@@ -1171,8 +1155,7 @@ export class EmpressActor implements BossActor {
       if (this.stunOnLanding) {
         // E10: a broken cast that fell into deep water recovered to hover; the stun starts at this landing
         this.stunOnLanding = false;
-        this.relaxedLanding = false;
-        this.setAct('drop');
+            this.setAct('drop');
         this.dropLandedAt = ctx.time + ctx.dt; // as a direct broken-cast landing: 91 grounded frames
       } else if (this.staggerOnLanding) {
         this.staggerOnLanding = false;
@@ -1296,29 +1279,9 @@ export class EmpressActor implements BossActor {
     this.stats.touchdownsRefused++;
     this.dropRecover(ctx, ground);
   }
-  /** E12: the nearest column in her court valid by the broken-cast rule (dropColumnOk), reachable at her height. */
-  private nearestDropColumn(ctx: SimContext): Vec3 | null {
-    const here = this.dropColumnOk(ctx, this.pos.x, this.pos.z, this.pos.y);
-    if (here && this.columnClear(ctx, here, this.pos.y)) return here;
-    let best: Vec3 | null = null;
-    let bd = Infinity;
-    const r = this.courtRect;
-    for (let x = r.x0 + 0.5; x < r.x1; x += 0.5)
-      for (let z = r.z0 + 0.5; z < r.z1; z += 0.5) {
-        const d = Math.hypot(x - this.pos.x, z - this.pos.z);
-        if (d >= bd) continue;
-        const c = this.dropColumnOk(ctx, x, z, this.pos.y);
-        if (c && this.columnClear(ctx, c, this.pos.y) && this.pathClear(ctx, c, this.pos.y)) {
-          bd = d;
-          best = c;
-        }
-      }
-    return best;
-  }
-  /** E12: nowhere to come down — the stun is served in the air, a 'stagger' hover at 1 m (hittable by a standing swipe). */
+  /** E12 / E13: the stun served in the air where she is — a 'stagger' hover eased to 1 m (hittable by a standing swipe). */
   private startAirStun(ctx: SimContext): void {
     this.stunOnLanding = false;
-    this.relaxedLanding = false;
     this.airStun = true;
     this.glideTo = null;
     this.col = null;
@@ -2345,11 +2308,12 @@ export class EmpressActor implements BossActor {
       this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
-      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false };
+      const published = this.ringReach(ctx, P);
+      const ring: RingEffect = { kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false, reach: published };
       this.effects.push(ring);
       // groundTell: startTime + duration = the ignition at its centre; enemyTelegraph: the time until the closing flame
       // reaches a player standing where it was cast (its contact band: thickness / 2 + 0.3 m)
-      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime, reach: this.ringReach(ctx, P) });
+      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime, reach: published });
       const reach = EMPRESS.ring.thickness / 2 + 0.3;
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: Math.max(0, EMPRESS.ring.closeTime * (1 - reach / EMPRESS.ring.outer)) });
     }
@@ -2439,7 +2403,10 @@ export class EmpressActor implements BossActor {
         const d = Math.hypot(feet.x - e.centre.x, feet.z - e.centre.z);
         // E7: the closing flame reaches him only unobstructed — a sight line at chest height from its centre (cover shelters)
         const clear = () => ctx.physics.lineOfSight({ x: e.centre.x, y: e.centre.y + 1.0, z: e.centre.z }, { x: feet.x, y: feet.y + 1.0, z: feet.z });
-        if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && clear()) {
+        // E13: the flame where he stands is live only inside the footprint it PUBLISHED at its release (the contract's rule:
+        // between rays i and i + 1, r ≤ min of the two samples) AND with a live sight line (cover closed since shelters;
+        // cover opened since never widens a live tell)
+        if (Math.abs(d - r) <= EMPRESS.ring.thickness / 2 + 0.3 && r <= this.reachAt(e, feet) + 1e-6 && clear()) {
           e.hitIds.add(a.id);
           deliverHit(ctx, a, makeHit({ id: this.id, pos: e.centre }, a, { kind: 'enemyFire', damage: EMPRESS.ring.damage, knockback: 2, from: e.centre }));
           if (this.silenced) return;
@@ -2722,6 +2689,18 @@ export class EmpressActor implements BossActor {
       out.push(lo);
     }
     return out;
+  }
+
+  /** E13: a ring's published reach toward `p` — between rays i and i + 1 the smaller of the two samples (the contract's rule). */
+  private reachAt(e: RingEffect, p: Vec3): number {
+    const N = e.reach.length;
+    if (!N) return EMPRESS.ring.outer;
+    let th = Math.atan2(p.z - e.centre.z, p.x - e.centre.x);
+    if (th < 0) th += 2 * Math.PI;
+    const f = (th * N) / (2 * Math.PI);
+    const i = Math.floor(f) % N;
+    if (Math.abs(f - Math.round(f)) < 1e-9) return e.reach[Math.round(f) % N]; // exactly on a ray
+    return Math.min(e.reach[i], e.reach[(i + 1) % N]);
   }
 
   private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[] }): void {

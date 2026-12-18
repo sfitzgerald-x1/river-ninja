@@ -204,7 +204,7 @@ describe('E6 B2: ONE admission gate — no two deliveries of her encounter withi
     until(v, () => act(v, 'cutTell'));
     const rel = frame(v.events('enemyTelegraph', (p) => p.kind === 'slash')[0].time);
     while (frame(v.sim.time) < rel + 30) v.step();
-    (v.empress.effects as unknown[]).push({ kind: 'ring', centre: { ...v.player.pos }, start: v.sim.time - 1.5, hitIds: new Set(), done: false });
+    (v.empress.effects as unknown[]).push({ kind: 'ring', centre: { ...v.player.pos }, start: v.sim.time - 1.5, hitIds: new Set(), done: false, reach: new Array(96).fill(EMPRESS.ring.outer) });
     v.run(0.3);
     const ts = admitted(v);
     console.log(`B2 ring + cut: admitted at ${ts.map((t) => frame(t)).join(', ')}`);
