@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SCRIPTABLE_KEYS, codeHeldAt, keyGroups, keyHeldAt, readRunParams, runDeadline } from './params';
+import { SCRIPTABLE_KEYS, SCRIPT_ACTIONS, codeHeldAt, keyGroups, keyHeldAt, readRunParams, runDeadline } from './params';
 
 const read = (s: string) => readRunParams(new URLSearchParams(s));
 
@@ -54,18 +54,27 @@ describe('scripted key presses', () => {
 describe('key script codes and overlaps', () => {
   const src = Object.values(import.meta.glob('../core/input.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
   const block = (name: string) => src.slice(src.indexOf(`const ${name}`), src.indexOf('};', src.indexOf(`const ${name}`)));
-  it('every scriptable code is a held game binding (not pause / debug / a toggle)', () => {
+  it('every scriptable code is a held game binding (not pause / debug / a toggle) with the action the game gives it', () => {
     const keymap = block('KEYMAP');
     for (const code of SCRIPTABLE_KEYS) {
       const m = new RegExp(`\\b${code}: '([a-z0-9]+)'`).exec(keymap);
       expect(m, code).not.toBeNull();
       expect(['pause', 'debug']).not.toContain(m![1]);
+      expect(SCRIPT_ACTIONS[code], code).toBe(m![1]);
       expect(block('TOGGLES')).not.toContain(code);
     }
+  });
+  it('aliases of one action (KeyW + ArrowUp → forward) merge into one key state: no early release', () => {
+    const g = keyGroups([{ code: 'KeyW', at: 0, every: null }, { code: 'ArrowUp', at: 0.1, every: null }]);
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ action: 'forward', code: 'KeyW' });
+    // KeyW alone would release at 0.15; ArrowUp holds forward to 0.25
+    expect([0, 0.14, 0.16, 0.24, 0.26].map((t) => codeHeldAt(g[0], t))).toEqual([true, true, true, true, false]);
   });
   it('entries for the same code merge into one key state (no early release, one count per rising edge)', () => {
     const g = keyGroups([{ code: 'KeyR', at: 1, every: null }, { code: 'KeyR', at: 1.1, every: null }, { code: 'KeyX', at: 1, every: null }]);
     expect(g.map((x) => x.code)).toEqual(['KeyR', 'KeyX']);
+    expect(g.map((x) => x.action)).toEqual(['ability2', 'ability1']);
     const r = g[0];
     // held 1.0 … 1.25 continuously (the first entry's release at 1.15 does not cut the second's hold)
     const states = [0.95, 1, 1.1, 1.16, 1.2, 1.26].map((t) => codeHeldAt(r, t));

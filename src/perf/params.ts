@@ -31,7 +31,25 @@ export interface KeyPress {
  * Codes a key script may press: the game's held bindings (src/core/input.ts KEYMAP) except pause / debug (they would
  * stop the run) and toggles (KeyC: a toggle has no hold). A test checks each is still bound there.
  */
-export const SCRIPTABLE_KEYS: readonly string[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'KeyE', 'ControlLeft', 'KeyQ', 'KeyX', 'KeyR', 'KeyF'];
+export const SCRIPT_ACTIONS: Readonly<Record<string, string>> = {
+  KeyW: 'forward',
+  ArrowUp: 'forward',
+  KeyS: 'back',
+  ArrowDown: 'back',
+  KeyA: 'left',
+  ArrowLeft: 'left',
+  KeyD: 'right',
+  ArrowRight: 'right',
+  Space: 'jump',
+  ShiftLeft: 'dodge',
+  KeyE: 'throw',
+  ControlLeft: 'sneak',
+  KeyQ: 'lock',
+  KeyX: 'ability1',
+  KeyR: 'ability2',
+  KeyF: 'ability3',
+};
+export const SCRIPTABLE_KEYS: readonly string[] = Object.keys(SCRIPT_ACTIONS);
 
 /** `KeyR@2/3,KeyX@5` → presses. Every bad item is an error: empty entries, codes the game does not bind (or that
  *  would pause it), bad times. Times count from when gameplay accepts input (after the spawn-in), not from the window. */
@@ -67,16 +85,19 @@ export function keyHeldAt(k: KeyPress, t: number): boolean {
   return local < 0.15;
 }
 
-/** One key state per code: entries for the same code MERGE (held while any of them is), so an overlapping entry's
- *  release can never cut another's hold short, and a press is counted once per rising edge. */
-export function keyGroups(keys: readonly KeyPress[]): { code: string; presses: KeyPress[] }[] {
-  const by = new Map<string, KeyPress[]>();
+/** One key state per game ACTION: entries for the same action MERGE — the same code twice, or aliases such as KeyW and
+ *  ArrowUp, which the game folds into one `forward` flag — held while any of them is, and sent as one canonical code (the
+ *  first used). So an overlapping entry's release can never cut another's hold short, and a press is counted once per
+ *  rising edge. */
+export function keyGroups(keys: readonly KeyPress[]): { action: string; code: string; presses: KeyPress[] }[] {
+  const by = new Map<string, { action: string; code: string; presses: KeyPress[] }>();
   for (const k of keys) {
-    const g = by.get(k.code);
-    if (g) g.push(k);
-    else by.set(k.code, [k]);
+    const action = SCRIPT_ACTIONS[k.code] ?? k.code;
+    const g = by.get(action);
+    if (g) g.presses.push(k);
+    else by.set(action, { action, code: k.code, presses: [k] });
   }
-  return [...by].map(([code, presses]) => ({ code, presses }));
+  return [...by.values()];
 }
 
 export function codeHeldAt(g: { presses: readonly KeyPress[] }, t: number): boolean {

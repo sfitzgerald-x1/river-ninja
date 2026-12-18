@@ -264,7 +264,12 @@ void (async () => {
           px = p.x;
           pz = p.z;
           py = p.y;
-        } else fight.standFallbacks++;
+        } else {
+          // no safe point round him: the spawn, if IT is safe — else the workload fails (a hazard with no return pose
+          // could kill the player outside any hit, and refill only helps the living)
+          fight.standFallbacks++;
+          if (!stand.safe(startPos.x, startPos.z, startPos.y)) throw new Error(`perf: engage: no safe stand point near ${arenaBoss.id} or at the spawn`);
+        }
       }
       player.pos.x = px;
       player.pos.z = pz;
@@ -332,6 +337,13 @@ void (async () => {
   } catch (e) {
     // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
     throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
+  } finally {
+    // release every scripted key still held (the window closed mid-press): nothing stays pressed after the run
+    for (let i = 0; i < groups.length; i++)
+      if (keyDown[i]) {
+        keyDown[i] = false;
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: groups[i].code, bubbles: true }));
+      }
   }
   const end = probe.frame;
   const where = (f: number) => {

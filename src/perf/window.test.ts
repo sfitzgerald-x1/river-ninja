@@ -213,3 +213,48 @@ describe('the attack workload (cap.invulnerable)', () => {
     expect(r.killed).toBe(true);
   });
 });
+
+describe('the attack workload and REAL hazards (the test range deep-water pool)', () => {
+  it('a hazard costs a pip and returns the player to safe ground; refill restores HP; the stand point never picks the pool', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const { StandPoint } = await import('./engage');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    cap.player = null; // (this file's earlier test instrumented another player: instrument THIS one, as the page does)
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const damaged: number[] = [];
+    sim.events.on('playerDamaged', (e) => damaged.push(e.hp));
+    // into the pool (zone x −24…−12, z 44…56, y −4…−0.4)
+    const body = player as unknown as { pos: { x: number; y: number; z: number } };
+    body.pos.x = -18;
+    body.pos.z = 50;
+    body.pos.y = -1.5;
+    cap.invulnerable = true;
+    try {
+      for (let i = 0; i < 3; i++) sim.step(emptyInput(), FIXED_DT);
+      // the real hazard path ran (not an hp assignment): −1 pip, alive, returned to safe ground (the return pose there
+      // is by a checkpoint, which itself heals — the game's own rule)
+      expect(damaged).toEqual([player.maxHp() - 1]);
+      expect(player.alive()).toBe(true);
+      expect(sim.physics.inZone(player.bounds(), 'deepWater')).toBe(false);
+      // the workload's per-step refill tops up whatever a hazard took
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // the stand point: never in the pool, and the pool itself is not a safe fallback
+    const stand = new StandPoint(sim.physics, level);
+    const floor = sim.physics.groundHeight(-18, 50).y;
+    expect(stand.safe(-18, 50, floor)).toBe(false);
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const p = stand.near({ x: -18, y: floor, z: 50 }, yaw);
+      if (!p) continue;
+      const b = { min: { x: p.x - 0.35, y: p.y + 0.05, z: p.z - 0.35 }, max: { x: p.x + 0.35, y: p.y + 1.7, z: p.z + 0.35 } };
+      expect(sim.physics.inZone(b, 'deepWater') || sim.physics.inZone(b, 'killVolume')).toBe(false);
+    }
+  });
+});
