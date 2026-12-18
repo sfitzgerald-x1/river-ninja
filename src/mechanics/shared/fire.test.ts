@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import type { GameEvents, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { makeTestLevel } from '../../core/testLevel';
+import { fireField } from './fire';
+import { leadPoint, pickThrowTarget, throwAim } from './targeting';
+import { StubPlayer, TrainingDummy } from './testing/stubs';
+import { COMBAT, FIRE, PLAYER } from './tuning';
+
+const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
+
+function world() {
+  const sim = new Sim(makeTestLevel());
+  const log: [keyof GameEvents, unknown][] = [];
+  sim.events.onAny((t, p) => log.push([t, p]));
+  const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
+  const fire = fireField(sim.physics);
+  /** One fixed step of the Sim, then the fire registry (as a fire-using actor would call it). */
+  const run = (seconds: number) => {
+    for (let i = 0; i < Math.round(seconds * 60); i++) {
+      sim.step(emptyInput(), FIXED_DT);
+      fire.update(ctx());
+    }
+  };
+  const count = (t: keyof GameEvents) => log.filter(([k]) => k === t).length;
+  return { sim, log, ctx, fire, run, count };
+}
+
+describe('fire field (shared/fire.ts)', () => {
+  it('one registry per Sim; a patch lives exactly its duration and brackets it with fireZone / fireZoneEnd', () => {
+    const w = world();
+    expect(fireField(w.sim.physics)).toBe(w.fire);
+    expect(fireField(new Sim(makeTestLevel()).physics)).not.toBe(w.fire);
+    const id = w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'enemy', pos: AT(-15, 5), radius: 2, duration: 1.5, hitKind: 'enemyFire' });
+    expect(id).not.toBeNull();
+    expect(w.count('fireZone')).toBe(1);
+    expect(w.fire.views()).toMatchObject([{ id, radius: 2, duration: 1.5, faction: 'enemy' }]);
+    w.run(1.4);
+    expect(w.fire.views()).toHaveLength(1);
+    expect(w.fire.views()[0].age).toBeCloseTo(1.4, 2);
+    w.run(0.15);
+    expect(w.fire.views()).toHaveLength(0);
+    expect(w.log.filter(([k]) => k === 'fireZoneEnd').map(([, p]) => (p as { id: number }).id)).toEqual([id]);
+  });
+
+  it('update is idempotent per step (several fire users may call it)', () => {
+    const w = world();
+    w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'enemy', pos: AT(-15, 5), radius: 2, duration: 5, hitKind: 'enemyFire' });
+    w.sim.step(emptyInput(), FIXED_DT);
+    const c = w.ctx();
+    w.fire.update(c);
+    w.fire.update(c);
+    w.fire.update(w.ctx());
+    expect(w.fire.views()[0].age).toBeCloseTo(FIXED_DT, 6);
+  });
+
+  it("hostile fire costs the player 1 pip per second after a grace; his own fire never burns him", () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.5);
+    w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'player', pos: { ...p.pos }, radius: 3, duration: 6, hitKind: 'fire' });
+    w.run(2);
+    expect(p.hp()).toBe(PLAYER.maxHp);
+    w.fire.clear(w.ctx());
+    w.fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: { ...p.pos }, radius: 3, duration: 6, hitKind: 'enemyFire' });
+    w.run(FIRE.graceFirst - 0.05);
+    expect(p.hp()).toBe(PLAYER.maxHp); // the grace: time to step out of a fresh patch
+    w.run(0.1);
+    expect(p.hp()).toBe(PLAYER.maxHp - 1);
+    w.run(2);
+    expect(p.hp()).toBe(PLAYER.maxHp - 3); // ticks at ≈ 0.35, 1.35, 2.35 s
+    expect(w.fire.burns(w.ctx(), p.pos, 'player')).toBe(true);
+    expect(w.fire.burns(w.ctx(), p.pos, 'enemy')).toBe(false);
+  });
+
+  it("the player's fire burns enemies at FIRE.playerTick; overlapping patches do not stack; leaving resets the grace", () => {
+    const w = world();
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 5), hp: 100 });
+    const far = new TrainingDummy({ id: 51, pos: AT(-15, 12), hp: 100 });
+    w.sim.add(d);
+    w.sim.add(far);
+    w.run(0.2);
+    for (const dx of [0, 0.5]) w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'player', pos: AT(-15 + dx, 5, d.pos.y), radius: 2.5, duration: 2, hitKind: 'fire' });
+    w.run(2.2);
+    // ticks at ≈ 0.35, 0.85, 1.35, 1.85 s → 4 × 3 (one burn clock per body, however many patches)
+    expect(100 - d.hp()).toBe(4 * FIRE.playerTick.damage);
+    expect(far.hp()).toBe(100);
+    expect(w.fire.views()).toHaveLength(0);
+    expect(w.count('fireZoneEnd')).toBe(2);
+  });
+
+  it('fire never lights on water, and coverage reports the burning share of a floor', () => {
+    const w = world();
+    let wet: Vec3 | null = null;
+    for (let x = -60; x <= 60 && !wet; x += 1)
+      for (let z = -20; z <= 160 && !wet; z += 1) {
+        const q = w.sim.physics.waterAt(x, z);
+        if (q && q.depth > 0.2) wet = { x, y: q.surfaceY - q.depth, z };
+      }
+    expect(wet, 'the test range has water').not.toBeNull();
+    expect(w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'enemy', pos: wet!, radius: 3, duration: 4, hitKind: 'enemyFire' })).toBeNull();
+    expect(w.count('fireZone')).toBe(0);
+    w.fire.ignite(w.ctx(), { ownerId: 1, faction: 'enemy', pos: AT(-15, 5), radius: 3, duration: 4, hitKind: 'enemyFire' });
+    const cov = w.fire.coverage({ x0: -20, z0: 0, x1: -10, z1: 10 }, 'enemy');
+    expect(cov).toBeGreaterThan(0.22);
+    expect(cov).toBeLessThan(0.34); // π·3² / 100 ≈ 0.28
+    expect(w.fire.coverage({ x0: -20, z0: 0, x1: -10, z1: 10 }, 'player')).toBe(0);
+  });
+});
+
+describe('auto-target for throws (targeting.ts)', () => {
+  const view = (yaw: number) => ({ cameraPos: AT(-15, -4, 2), aimDir: { x: Math.sin(yaw), y: -0.2, z: Math.cos(yaw) } });
+  it('picks the nearest hostile in the forward cone, prefers the screen centre, never one behind, and is sticky', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const near = new TrainingDummy({ id: 50, pos: AT(-15, 8) }); // dead ahead, 8 m
+    const side = new TrainingDummy({ id: 51, pos: AT(-9.5, 5) }); // ≈ 48° off, 7.4 m: nearer but off-centre
+    const behind = new TrainingDummy({ id: 52, pos: AT(-15, -3) });
+    const far = new TrainingDummy({ id: 53, pos: AT(-15, COMBAT.throwAutoRange + 4) });
+    for (const a of [p, near, side, behind, far]) w.sim.add(a);
+    w.run(0.3);
+    const origin = p.motor.center();
+    expect(pickThrowTarget(w.ctx(), p, origin, view(0))?.id).toBe(50); // centre beats slightly-nearer-but-off-axis
+    expect(pickThrowTarget(w.ctx(), p, origin, view(Math.PI))?.id).toBe(52); // facing back: only the one behind
+    expect(pickThrowTarget(w.ctx(), p, origin, view(Math.PI / 2))?.id).toBe(51);
+    // sticky: looking 30° toward `side`, `side` now scores a little better — the previous pick holds…
+    const yaw = (30 * Math.PI) / 180;
+    expect(pickThrowTarget(w.ctx(), p, origin, view(yaw), near)?.id).toBe(50);
+    // …until the rival is clearly better (looking straight at it)
+    expect(pickThrowTarget(w.ctx(), p, origin, view((48 * Math.PI) / 180), near)?.id).toBe(51);
+    // nobody eligible → null → throwAim falls back to the aim ray
+    near.pos = AT(-15, 60);
+    side.pos = AT(40, 5);
+    expect(pickThrowTarget(w.ctx(), p, origin, view(0))).toBeNull();
+    const d = throwAim(w.ctx(), origin, view(0), null, null);
+    expect(d.z).toBeGreaterThan(0.9);
+  });
+
+  it('leads a moving target (capped) and a lock-on target overrides the auto-target', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const a = new TrainingDummy({ id: 50, pos: AT(-15, 12) });
+    const b = new TrainingDummy({ id: 51, pos: AT(-12, 6) });
+    for (const x of [p, a, b]) w.sim.add(x);
+    w.run(0.3);
+    const origin = p.motor.center();
+    a.vel = { x: 4, y: 0, z: 0 };
+    const lp = leadPoint(origin, a);
+    const t = Math.hypot(lp.x - origin.x, lp.y - origin.y, lp.z - origin.z) / COMBAT.shurikenSpeed;
+    expect(lp.x - a.pos.x).toBeCloseTo(4 * t, 2);
+    a.vel = { x: 30, y: 0, z: 0 };
+    expect(leadPoint(origin, a).x - a.pos.x).toBeLessThan(COMBAT.throwLeadSpeedCap * 0.4);
+    a.vel = { x: 0, y: 0, z: 0 };
+    const toA = throwAim(w.ctx(), origin, view(0), a, b);
+    expect(Math.abs(toA.x)).toBeLessThan(0.02); // the lock (a, dead ahead) wins over the auto pick (b)
+    const toB = throwAim(w.ctx(), origin, view(0), null, b);
+    expect(toB.x).toBeGreaterThan(0.3);
+  });
+});
