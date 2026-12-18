@@ -10,6 +10,8 @@ const STEP = 0.5;
 const MAX_RISE: Record<RouteMove, number> = { walk: ENVELOPE.autoStep, bridge: ENVELOPE.autoStep, slide: ENVELOPE.autoStep, gap: ENVELOPE.autoStep, vault: ENVELOPE.vault, jumpUp: ENVELOPE.ledgeGrabStep, climb: Infinity };
 const GAP_MAX: Record<GapMove, number> = { run: ENVELOPE.safeRunGap, sprint: ENVELOPE.safeSprintGap, wallRun: ENVELOPE.safeWallRunGap, sprintDouble: ENVELOPE.safeDoubleGap };
 const f1 = (v: number) => v.toFixed(1);
+/** A running jump over a gap may land up to this much higher than it took off (jump apex 2.2 m). */
+const GAP_LAND_RISE = 1;
 
 /** Walk one route; returns problems (empty = the envelope covers every leg). */
 export function checkRoute(level: Level, route: RoutePoint[], label: string, phys = new PhysicsWorld(level)): string[] {
@@ -32,7 +34,7 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
     for (let k = 1; k <= n && !fail; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      const fromY = move === 'gap' ? startY + ENVELOPE.autoStep + 0.01 : prev + MAX_RISE[move] + 0.01;
+      const fromY = move === 'gap' ? startY + GAP_LAND_RISE + 0.01 : prev + MAX_RISE[move] + 0.01;
       const g = phys.groundHeight(x, z, fromY);
       const rise = g.y - prev;
       const at = `(${f1(x)}, ${f1(z)})`;
@@ -46,7 +48,7 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
         } else if (inGap) {
           inGap = false;
           gapDone = true;
-          if (Math.abs(g.y - startY) > ENVELOPE.autoStep) fail = `lands ${(g.y - startY).toFixed(2)} m off the take-off height at ${at}`;
+          if (g.y - startY < -ENVELOPE.autoStep || g.y - startY > GAP_LAND_RISE) fail = `lands ${(g.y - startY).toFixed(2)} m off the take-off height at ${at}`;
         }
       } else if (rise > ENVELOPE.autoStep + 0.01) {
         bigRises++;

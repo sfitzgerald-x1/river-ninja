@@ -1,0 +1,257 @@
+// Level health of the river valley with the REAL mechanics: ninja squads, both shoguns, the player motor driving the
+// declared main route, the ambush perches, and the fort gates. In-memory (no browser).
+import { describe, expect, it } from 'vitest';
+import type { Actor, EnemySpawn, Fort, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import { box3, boxContainsXZ, type Box3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { createShogun, type Shogun } from '../../mechanics/boss';
+import { createCombatKit } from '../../mechanics/combat';
+import { createNinja } from '../../mechanics/enemies';
+import { createPlayer, type Player } from '../../mechanics/player';
+import { spawnEnemies } from '../../mechanics/shared/enemy';
+import { findAssassinationTarget } from '../../mechanics/shared/perception';
+import { SHOGUN } from '../../mechanics/shared/tuning';
+import { AMBUSH_PERCHES, buildRiverValley, MAIN_ROUTE, polyDist, type RoutePoint } from '../../world';
+import { driveRoute } from './routeDriver';
+
+const level = buildRiverValley();
+
+function world(opts: { enemies?: 'all' | 'shoguns' | 'none'; player?: boolean } = {}) {
+  const lv = structuredClone(level);
+  const sim = new Sim(lv);
+  const kit = createCombatKit();
+  let player: Player | null = null;
+  if (opts.player) {
+    player = createPlayer({ spawn: lv.spawns.player, yaw: lv.spawns.playerYaw, combat: kit.combat });
+    sim.add(player);
+  }
+  const mode = opts.enemies ?? 'none';
+  if (mode !== 'none') spawnEnemies(lv, { ninja: mode === 'all' ? createNinja : undefined, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+  return { sim, player, level: lv };
+}
+const settle = (sim: Sim, n = 30) => {
+  for (let k = 0; k < n; k++) sim.step(emptyInput(), FIXED_DT);
+};
+const loopOf = (s: EnemySpawn): [number, number][] => {
+  const pts = (s.patrol ?? [s.pos]).map((p) => [p.x, p.z] as [number, number]);
+  return pts.length > 2 ? [...pts, pts[0]] : pts.length === 1 ? [pts[0], [pts[0][0] + 0.01, pts[0][1]]] : pts;
+};
+
+describe('level health with real actors', () => {
+  it('every ninja patrols without straying > 3 m, touching hazards or solids, or getting stuck; every loop completes', () => {
+    const { sim } = world({ enemies: 'all' });
+    sim.player = null;
+    const ninjas = sim.actors.filter((a) => a.kind === 'ninja');
+    const spawns = new Map(level.spawns.enemies.map((s) => [s.id, s]));
+    const phys = sim.physics;
+    const track = new Map<number, { maxStray: number; hazard: number; inSolid: number; hist: Vec3[]; visits: number[]; lastPt: number }>();
+    for (const n of ninjas) track.set(n.id, { maxStray: 0, hazard: 0, inSolid: 0, hist: [], visits: [], lastPt: -1 });
+    // long enough for the longest loop (length / patrol speed + pauses), at least 20 s
+    const loopTime = (s: EnemySpawn) => {
+      const l = loopOf(s);
+      let len = 0;
+      for (let i = 0; i < l.length - 1; i++) len += Math.hypot(l[i + 1][0] - l[i][0], l[i + 1][1] - l[i][1]);
+      if ((s.patrol?.length ?? 0) === 2) len *= 2;
+      return len / 2.2 + (s.patrol?.length ?? 1) * 1.5 * 2 + 6;
+    };
+    const T = Math.min(150, Math.max(20, ...[...spawns.values()].filter((s) => s.kind === 'ninja').map(loopTime)));
+    const steps = Math.round(T / FIXED_DT);
+    for (let k = 0; k < steps; k++) {
+      sim.step(emptyInput(), FIXED_DT);
+      for (const n of ninjas) {
+        const s = spawns.get(n.id)!;
+        const tr = track.get(n.id)!;
+        tr.maxStray = Math.max(tr.maxStray, polyDist(loopOf(s), n.pos.x, n.pos.z));
+        const b = n.bounds();
+        if (phys.inZone(b, 'deepWater') || phys.inZone(b, 'killVolume')) tr.hazard++;
+        if (phys.querySolids(box3(b.min.x + 0.05, b.min.y + 0.05, b.min.z + 0.05, b.max.x - 0.05, b.max.y - 0.05, b.max.z - 0.05)).length) tr.inSolid++;
+        if (k % 30 === 0) tr.hist.push({ ...n.pos });
+        if (s.patrol) {
+          const pi = s.patrol.findIndex((p) => Math.hypot(p.x - n.pos.x, p.z - n.pos.z) < 1.2);
+          if (pi >= 0 && pi !== tr.lastPt) {
+            tr.visits.push(pi);
+            tr.lastPt = pi;
+          }
+        }
+      }
+    }
+    const problems: string[] = [];
+    for (const n of ninjas) {
+      const s = spawns.get(n.id)!;
+      const tr = track.get(n.id)!;
+      if (tr.maxStray > 3) problems.push(`ninja ${n.id}: strays ${tr.maxStray.toFixed(1)} m from its patrol`);
+      if (tr.hazard) problems.push(`ninja ${n.id}: ${tr.hazard} steps in a hazard zone`);
+      if (tr.inSolid) problems.push(`ninja ${n.id}: ${tr.inSolid} steps inside a solid`);
+      if (s.patrol) {
+        // stuck: an 8 s window (16 samples of 0.5 s) in which it walked < 0.5 m in total
+        for (let i = 16; i < tr.hist.length; i++) {
+          let walked = 0;
+          for (let k = i - 15; k <= i; k++) walked += Math.hypot(tr.hist[k].x - tr.hist[k - 1].x, tr.hist[k].z - tr.hist[k - 1].z);
+          const b = tr.hist[i];
+          if (walked < 0.5) {
+            problems.push(`ninja ${n.id}: stuck near (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) for 8 s`);
+            break;
+          }
+        }
+        const need = s.patrol.length;
+        const seen = new Set(tr.visits);
+        const back = tr.visits.lastIndexOf(0) > tr.visits.findIndex((v) => v === need - 1) && tr.visits.includes(need - 1);
+        if (seen.size < need || !back) problems.push(`ninja ${n.id}: patrol loop not completed in ${T.toFixed(0)} s (visits ${tr.visits.join(',')})`);
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(ninjas.length).toBeGreaterThanOrEqual(20);
+  }, 120000);
+
+  it('both shoguns: courtyard = fortInterior, flat and clear round his post; thrusts along each axis stay inside', () => {
+    const { sim } = world({ enemies: 'shoguns' });
+    sim.player = null;
+    const shoguns = sim.actors.filter((a) => a.kind === 'shogun') as Shogun[];
+    expect(shoguns.length).toBe(2);
+    const reach = SHOGUN.thrust.dashSpeed * SHOGUN.thrust.dashTime + SHOGUN.thrust.reach;
+    const notes: string[] = [];
+    for (const sh of shoguns) {
+      const f = level.forts.find((ff) => ff.bossSpawnId === sh.id)!;
+      expect(sh.courtyard).toEqual(f.courtyard);
+      const zone = level.zones.find((z) => z.kind === 'fortInterior' && boxContainsXZ(z.box, sh.pos.x, sh.pos.z))!;
+      expect(zone.box).toEqual(f.courtyard);
+      // walking area: 12 m round the post free of solids at body height, except at most two pillars
+      const p = sh.pos;
+      const area = box3(p.x - 12, p.y + 0.05, p.z - 12, p.x + 12, p.y + 2.9, p.z + 12);
+      const inArea = sim.physics.querySolids(area);
+      expect(inArea.filter((s) => s.tag !== 'pillar').map((s) => `${s.id} ${s.tag}`)).toEqual([]);
+      expect(inArea.length).toBeLessThanOrEqual(2);
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const end = { x: p.x + dx * reach, z: p.z + dz * reach };
+        const c = f.courtyard;
+        expect(end.x - 0.85 >= c.min.x && end.x + 0.85 <= c.max.x && end.z - 0.85 >= c.min.z && end.z + 0.85 <= c.max.z, `fort ${f.id} thrust ${dx},${dz}`).toBe(true);
+        const hit = sim.physics.raycast({ x: p.x, y: p.y + 1, z: p.z }, { x: end.x, y: p.y + 1, z: end.z });
+        if (hit?.solid) notes.push(`fort ${f.id}: thrust ${dx},${dz} meets ${hit.solid.tag} ${hit.solid.id} after ${(hit.t * reach).toFixed(1)} m`);
+      }
+      const start = { ...sh.pos };
+      settle(sim, 600);
+      expect(Math.hypot(sh.pos.x - start.x, sh.pos.z - start.z), `shogun ${sh.id} stays at his post`).toBeLessThan(0.5);
+    }
+    console.log(`thrust lanes blocked by a perch pillar (a stun feature): ${notes.length ? notes.join('; ') : 'none'}`);
+    expect(notes.length).toBeLessThanOrEqual(2);
+  });
+
+  it('the real player drives the whole main route (no enemies): every leg, every checkpoint, no damage', () => {
+    const { sim, player } = world({ player: true });
+    settle(sim);
+    const r = driveRoute(sim, player!, MAIN_ROUTE);
+    console.log(`main route, no enemies: ${r.legs}/${MAIN_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    expect(r.failure).toBeNull();
+    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
+    expect(r.damage).toBe(0);
+  }, 60000);
+
+  it('… and with every enemy present while the player is ghosted', () => {
+    const { sim, player } = world({ player: true, enemies: 'all' });
+    sim.player = null;
+    settle(sim);
+    const r = driveRoute(sim, player!, MAIN_ROUTE);
+    console.log(`main route, enemies present (ghost): ${r.legs}/${MAIN_ROUTE.length - 1} legs, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    expect(r.failure).toBeNull();
+    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
+  }, 60000);
+
+  for (const fortId of [1, 2])
+    it(`ambush perch, fort ${fortId}: from outside the walls to the beam end unseen, then a plunge target ('above')`, () => {
+      const { sim, player, level: lv } = world({ player: true, enemies: 'shoguns' });
+      const f = lv.forts.find((ff) => ff.id === fortId)!;
+      const sh = sim.actors.find((a) => a.id === f.bossSpawnId) as Shogun;
+      const perch = AMBUSH_PERCHES[fortId];
+      const route = ambushRoute(f, sh, perch);
+      player!.teleport({ x: route[0].x, y: sim.physics.groundHeight(route[0].x, route[0].z).y + 0.02, z: route[0].z }, sim.context(emptyInput(), FIXED_DT));
+      settle(sim, 10);
+      const r = driveRoute(sim, player!, route, { sneak: 3, arrive: 0.2, onStep: () => (sh.engaged ? 'the shogun engaged' : null) });
+      expect(r.failure).toBeNull();
+      const p = player!.motor.pos;
+      expect(Math.hypot(p.x - perch.x, p.z - perch.z)).toBeLessThan(0.3);
+      const target = findAssassinationTarget(sim.context(emptyInput(), FIXED_DT), player as Actor);
+      expect(target?.target.id).toBe(sh.id);
+      expect(target?.kind).toBe('above');
+    }, 60000);
+
+  it('fort gates: closed, they seal the courtyard (walls are the only way out); open, the route passes through', () => {
+    for (const f of level.forts) {
+      expect(f.gate, `fort ${f.id} gate`).toBeTruthy();
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
+      expect(escapes(level, f, boss.pos, true), `fort ${f.id} closed`).toBe(false);
+      expect(escapes(level, f, boss.pos, false), `fort ${f.id} open`).toBe(true);
+    }
+  });
+});
+
+/** From outside the wall behind the shogun: climb the wall, walk the beam to its end. */
+function ambushRoute(f: Fort, sh: Actor, perch: Vec3): RoutePoint[] {
+  const dx = perch.x - sh.pos.x;
+  const dz = perch.z - sh.pos.z;
+  const b = f.bounds;
+  if (Math.abs(dz) > Math.abs(dx)) {
+    // beam along z (behind = +z or −z)
+    const out = dz > 0 ? b.max.z : b.min.z;
+    const wallMid = dz > 0 ? f.courtyard.max.z + 0.75 : f.courtyard.min.z - 0.75;
+    const roof = wallMid - Math.sign(dz) * 3; // down onto the gallery roof, then sneak along the beam
+    return [
+      { x: perch.x, z: out + 4 * Math.sign(dz) },
+      { x: perch.x, z: wallMid, move: 'climb' },
+      { x: perch.x, z: roof },
+      { x: perch.x, z: perch.z },
+    ];
+  }
+  const out = dx > 0 ? b.max.x : b.min.x;
+  const wallMid = dx > 0 ? f.courtyard.max.x + 0.75 : f.courtyard.min.x - 0.75;
+  const roof = wallMid - Math.sign(dx) * 3;
+  return [
+    { x: out + 4 * Math.sign(dx), z: perch.z },
+    { x: wallMid, z: perch.z, move: 'climb' },
+    { x: roof, z: perch.z },
+    { x: perch.x, z: perch.z },
+  ];
+}
+
+/** Flood fill on a 0.5 m grid from `start` over standable ground (steps ≤ 0.4 m): does it leave the fort's bounds? */
+function escapes(lv: Level, f: Fort, start: Vec3, gateClosed: boolean): boolean {
+  const solids = gateClosed && f.gate ? [...lv.solids, { id: 999999, box: f.gate, material: 'wood' as const, tag: 'gate' }] : lv.solids;
+  const phys = new PhysicsWorld({ ...lv, solids });
+  const B: Box3 = f.bounds;
+  const step = 0.5;
+  const key = (i: number, j: number) => `${i},${j}`;
+  const seen = new Set<string>();
+  const q: [number, number, number][] = [[0, 0, start.y - 0.02]];
+  seen.add(key(0, 0));
+  while (q.length) {
+    const [i, j, y] = q.shift()!;
+    const x = start.x + i * step;
+    const z = start.z + j * step;
+    if (x < B.min.x || x > B.max.x || z < B.min.z || z > B.max.z) return true;
+    for (const [di, dj] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const k = key(i + di, j + dj);
+      if (seen.has(k)) continue;
+      const nx = x + di * step;
+      const nz = z + dj * step;
+      const g = phys.groundHeight(nx, nz, y + 0.41).y;
+      if (g > y + 0.41 || g < y - 1) continue;
+      if (phys.querySolids(box3(nx - 0.3, g + 0.41, nz - 0.3, nx + 0.3, g + 1.7, nz + 0.3)).length) continue;
+      seen.add(k);
+      q.push([i + di, j + dj, g]);
+    }
+    if (seen.size > 60000) return true;
+  }
+  return false;
+}

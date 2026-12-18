@@ -14,7 +14,7 @@ import type { Backdrop, Level, River } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { LevelBuilder } from './builder';
 import { jitterGrid, nearSolid, tree } from './forest';
-import { fort, fortPadRect, type FortOpts } from './fort';
+import { fort, fortPadRect, type FortOpts, type FortResult } from './fort';
 import { fbm, ridged } from './noise';
 import { bridge, crate, house, lowWall } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
@@ -120,8 +120,8 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
   { id: 4, name: 'West bamboo cliffs', focus: { x: 60, z: 35 }, rect: rectXZ(15, -35, 105, 100) },
   { id: 5, name: 'Heron Gate', focus: { x: 122, z: 112 }, rect: rectXZ(86, 60, 158, 148) },
   { id: 6, name: 'North gorge & waterfall', focus: { x: 0, z: 185 }, rect: rectXZ(-40, 145, 40, 224) },
-  { id: 7, name: 'High plateau (v2)', focus: { x: -130, z: 236 }, rect: rectXZ(-110, 224, 110, 292) },
-  { id: 8, name: 'Kurokawa Keep (v2)', focus: { x: 95, z: 268 }, rect: rectXZ(20, 236, 100, 292) },
+  { id: 7, name: 'High plateau', focus: { x: -55, z: 246 }, rect: rectXZ(-110, 222, 20, 292) },
+  { id: 8, name: 'Kurokawa Keep', focus: { x: 76, z: 256 }, rect: rectXZ(20, 218, 114, 294) },
 ];
 
 /**
@@ -141,7 +141,10 @@ export interface RoutePoint {
 }
 const P = (x: number, z: number, move: RouteMove = 'walk', note?: string, gap?: GapMove): RoutePoint => ({ x, z, move, ...(note ? { note } : {}), ...(gap ? { gap } : {}) });
 
-/** Main route from the spawn to the Heron Gate courtyard (checked by `checkMainRoute`). Kept free of trees; painted as path. */
+/**
+ * Main route from the spawn through every region to the Heron Gate courtyard and on to the Kurokawa Keep courtyard
+ * (checked by `checkMainRoute`). Kept free of trees; painted as path.
+ */
 export const MAIN_ROUTE: RoutePoint[] = [
   P(-55, -268, 'walk', 'start'),
   P(-55, -252, 'vault', 'village vault wall (1 m)'),
@@ -169,7 +172,38 @@ export const MAIN_ROUTE: RoutePoint[] = [
   P(104, 58),
   P(122, 78),
   P(122, 90, 'walk', 'Heron Gate (under the lintel)'),
-  P(122, 104, 'walk', 'courtyard'),
+  P(122, 104, 'walk', 'Heron Gate courtyard (shogun 1)'),
+  // --- on to the north: back out of the gate, across the bench, drop off the cliff band, cross the river
+  P(122, 90, 'walk', 'out through the Heron Gate'),
+  P(122, 78),
+  P(92, 80),
+  P(78, 126, 'walk', 'north end of the bench'),
+  P(58, 130, 'walk', 'drop 12 m off the cliff band (no fall damage)'),
+  P(30, 138),
+  P(23, 140, 'walk', 'bridge 3 abutment'),
+  P(-14, 140, 'bridge', 'bridge 3'),
+  // --- region 6: the gorge, east bank
+  P(-16, 152, 'walk', 'gorge mouth (checkpoint)'),
+  P(-16, 166),
+  P(-16, 175, 'vault', 'boulder bar (1 m)'),
+  P(-16, 179),
+  P(-16, 190, 'gap', 'side chasm: sprint jump', 'sprint'),
+  P(-17, 196),
+  P(-17, 202, 'jumpUp', 'rock shelf (≈ 2.6 m)'),
+  P(-17, 210, 'walk', 'drop to the plunge-pool bank'),
+  P(-16, 225, 'climb', 'climb beside the falls (≈ 23 m, climbable)'),
+  // --- region 7: the high plateau
+  P(-20, 230, 'walk', 'top of the falls (checkpoint)'),
+  P(-45, 240, 'walk', 'tall grass, plateau squad'),
+  P(-68, 247, 'walk', 'shrine and torii'),
+  P(-45, 257),
+  P(-16, 254, 'walk', 'last chance (checkpoint)'),
+  P(15, 254, 'bridge', 'bridge 4 over the upper river'),
+  P(26, 256, 'walk', 'ramp up to the keep'),
+  // --- region 8: Kurokawa Keep
+  P(40, 256, 'walk', 'outside the gate (checkpoint)'),
+  P(47.25, 256, 'walk', 'Kurokawa gate (under the lintel)'),
+  P(64, 256, 'walk', 'Kurokawa courtyard (shogun 2)'),
 ];
 
 /** The optional wall-run gallery through the cliff band (checked by `checkMainRoute` as a declared feature). */
@@ -186,6 +220,10 @@ export const CHECKPOINTS: [number, number][] = [
   [22, -5],
   [80, -7],
   [104, 57],
+  [-16, 152], // gorge mouth
+  [-20, 230], // top of the falls
+  [-16, 254], // last chance, before the upper bridge
+  [40, 256], // outside the Kurokawa gate
 ];
 const START: [number, number] = [-55, -268];
 /** Every checkpoint lies within this distance of the main route (activation radius 3 m). */
@@ -258,7 +296,39 @@ export const SHAFTS = [
 const BRIDGES = [
   { z: -215, from: 29, to: 56, deckY: 1.25 },
   { z: -5, from: -17, to: 12, deckY: 4.55 },
+  { z: 140, from: -13, to: 22, deckY: 8.95 },
+  { z: 254, from: -13, to: 14, deckY: 38.3 },
 ];
+/** Region 6 set pieces (east bank of the gorge, x < 0). */
+const GORGE = {
+  vault: rectXZ(-21, 169.6, -10, 170.4),
+  pit: rectXZ(-26, 181.5, -9, 186.5),
+  pitExit: rectXZ(-24, 186.6, -9.5, 188.4),
+  shelf: rectXZ(-24, 198, -12, 205),
+  shelfRise: 2.9,
+  climb: rectXZ(-22, 213.5, -9.5, 221),
+  /** Wall-run walls standing in the river (optional line over the water). */
+  walls: [rectXZ(-0.4, 158, 0.4, 170), rectXZ(1.6, 174, 2.4, 186)],
+};
+/** fort.ts gallery: 4 m deep, roof slab g + 4.6 … g + 5.05. */
+const GALLERY_DEPTH = 4;
+const GALLERY_ROOF_TOP = 5.05;
+const KEEP: FortOpts = {
+  id: 2,
+  name: 'Kurokawa',
+  centre: { x: 76, z: 256 },
+  size: { x: 59, z: 59 },
+  groundY: 42,
+  wallHeight: 9,
+  towers: { size: 7, extra: 5 },
+  towerRoof: 'walkable',
+  gate: { side: '-x', width: 5, height: 4.5 },
+  wallWalks: ['+z', '-z'],
+  gallery: '+x',
+  boss: { id: 901, groupId: 51, yaw: -Math.PI / 2 },
+};
+/** Stretches where deep water is a hazard (costs a pip): the gorge, the plunge pool and both river mouths. Elsewhere deep water is swum. */
+export const RIVER_HAZARD = (_x: number, z: number): boolean => (z > 140 && z < 224) || Math.abs(z) > 262;
 const HERON: FortOpts = {
   id: 1,
   name: 'Heron Gate',
@@ -326,13 +396,16 @@ function composeTerrain(seed: number): { tc: TerrainComposer; river: River; dept
   tc.pad(rectXZ(SLOT.x0, SLOT.z0, SLOT.x1, SLOT.z1), SLOT.floor, { nx: 4 });
   tc.pad(rectXZ(SLOT.pit[0], SLOT.z0, SLOT.pit[1], SLOT.z1), SLOT.pitY, 0);
   for (const s of SHAFTS) tc.pad(rectXZ(60, s.z0, 68, s.z1), FLOOR_Y((s.z0 + s.z1) / 2) + 0.2, { nx: 4 });
-  // --- fort pad (already on the bench; keeps it exact if the bench moves)
+  // --- fort pads (Heron Gate already sits on the bench; Kurokawa on a raised shelf of the plateau, ramp to the river)
   tc.pad(fortPadRect(HERON), HERON.groundY, 6);
+  tc.pad(fortPadRect(KEEP, 4), KEEP.groundY, { nx: 20, px: 8, pz: 6, nz: 8 });
+  // --- gorge: a chasm across the east bank (sprint jump, climbable north lip)
+  tc.pad(GORGE.pit, FLOOR_Y(184) - 3, 0);
   // --- bridge abutments
   const { river, depths } = riverLine();
   for (const b of BRIDGES) {
-    tc.pad(rectXZ(b.from - 7, b.z - 3, b.from + 1, b.z + 3), b.deckY - 0.3, 5);
-    tc.pad(rectXZ(b.to - 1, b.z - 3, b.to + 7, b.z + 3), b.deckY - 0.3, 5);
+    tc.pad(rectXZ(b.from - 7, b.z - 3, b.from + 1, b.z + 3), b.deckY + 0.02, 5);
+    tc.pad(rectXZ(b.to - 1, b.z - 3, b.to + 7, b.z + 3), b.deckY + 0.02, 5);
   }
   // --- flat spots under the start and the checkpoints
   for (const [x, z] of [START, ...CHECKPOINTS]) tc.pad(rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), Math.round(tc.sample(x, z) * 100) / 100, 3);
@@ -365,7 +438,7 @@ function paintTerrain(tc: TerrainComposer, river: River): void {
       if (polyDist(leg, x, z) < 1.8 && tc.slopeAt(i) < 35) tc.paint[i] = PAINT.path;
     });
   }
-  for (const rect of [VILLAGE.rect, fortPadRect(HERON, 2)]) tc.forEachIn(rect, (i) => (tc.paint[i] = PAINT.earth));
+  for (const rect of [VILLAGE.rect, fortPadRect(HERON, 2), fortPadRect(KEEP, 2)]) tc.forEachIn(rect, (i) => (tc.paint[i] = PAINT.earth));
 }
 
 // ---------------------------------------------------------------------------------------------- build
@@ -383,6 +456,10 @@ export function buildRiverValley(seed = 1): Level {
   westCliffs(b);
   const heron = fort(b, HERON);
   heronGateSurroundings(b, heron.gateOutside);
+  gorge(b, river);
+  plateau(b);
+  const keep = fort(b, KEEP);
+  keepSurroundings(b, keep);
   b.playerStart(START[0], START[1], 0);
   for (const [x, z] of CHECKPOINTS) b.checkpoint(x, z);
   forests(b, tc, river, rng);
@@ -403,7 +480,7 @@ export function buildRiverValley(seed = 1): Level {
 
 /** 'deepWater' hazard volumes following the local water surface (see water.ts `deepWaterBoxes`). */
 function deepPools(b: LevelBuilder, river: River, bounds: Box3): void {
-  for (const box of deepWaterBoxes(river, b.hf, bounds)) b.zone('deepWater', box, 'pool');
+  for (const box of deepWaterBoxes(river, b.hf, bounds, RIVER_HAZARD)) b.zone('deepWater', box, (box.min.z + box.max.z) / 2 > 200 && (box.min.z + box.max.z) / 2 < 224 ? 'plunge-pool' : 'rapids');
 }
 
 // ---------------------------------------------------------------------------------------------- region 1
@@ -565,7 +642,32 @@ function westCliffs(b: LevelBuilder): void {
 }
 
 // ---------------------------------------------------------------------------------------------- region 5
+/**
+ * The shogun's ambush perch: a 1 m beam at gallery-roof height (≈ 5 m over his feet) running from the roofed gallery
+ * BEHIND his post to `endGap` m short of it, with one pillar under it. The player climbs the outer wall, drops onto the
+ * gallery roof and walks the beam; from its end the plunge line to him clears the beam (head line ≥ 0.5 m from the
+ * edge while the player stands within ≈ 0.6 m of it). Returns the standing spot (feet) 0.3 m back from the beam's end.
+ */
+export function ambushBeam(b: LevelBuilder, fortId: number, post: { x: number; z: number }, from: number, axis: 'x' | 'z', dir: 1 | -1, topY: number, endGap = 1.5): { x: number; y: number; z: number } {
+  const end = (axis === 'x' ? post.x : post.z) + dir * endGap;
+  const lo = Math.min(end, from);
+  const hi = Math.max(end, from);
+  const across = axis === 'x' ? post.z : post.x;
+  const box = axis === 'x' ? box3(lo, topY - 0.25, across - 0.5, hi, topY, across + 0.5) : box3(across - 0.5, topY - 0.25, lo, across + 0.5, topY, hi);
+  b.solid(box, 'wood', { tag: 'beam', group: fortId });
+  const pz = end + dir * 3;
+  const pr = axis === 'x' ? rectXZ(pz - 0.3, across - 0.3, pz + 0.3, across + 0.3) : rectXZ(across - 0.3, pz - 0.3, across + 0.3, pz + 0.3);
+  b.grounded(pr, topY - 0.25, 'wood', { tag: 'pillar', group: fortId }, 0.6);
+  const stand = end + dir * 0.3;
+  return axis === 'x' ? { x: stand, y: topY + 0.02, z: across } : { x: across, y: topY + 0.02, z: stand };
+}
+
+/** Where the player stands to plunge on each fort's shogun (filled by buildRiverValley; read by the level-health tests). */
+export const AMBUSH_PERCHES: Record<number, { x: number; y: number; z: number }> = {};
+
 function heronGateSurroundings(b: LevelBuilder, gate: { x: number; z: number }): void {
+  // ambush perch: a beam from the north gallery roof (behind him — he faces the gate in the south) to just behind his post
+  AMBUSH_PERCHES[HERON.id] = ambushBeam(b, HERON.id, HERON.centre, HERON.centre.z + HERON.size.z / 2 - 1.5 - GALLERY_DEPTH, 'z', 1, HERON.groundY + GALLERY_ROOF_TOP);
   // two gate guards (the wall top 8 m above is a perch) and a pair walking the approach
   b.squad(4, [
     { x: gate.x - 4.5, z: gate.z - 2, yaw: Math.PI },
@@ -588,6 +690,98 @@ function heronGateSurroundings(b: LevelBuilder, gate: { x: number; z: number }):
     b.decorAt('stoneLantern', HERON.centre.x + dx, HERON.centre.z + dz, {});
 }
 
+// ---------------------------------------------------------------------------------------------- region 6
+function gorge(b: LevelBuilder, river: River): void {
+  const G = GORGE;
+  // boulder bar to vault, the chasm's climbable north lip, the rock shelf (a perch over the pool-bank patrol)
+  b.grounded(G.vault, b.th(-16, 170) + 1, 'rock', { tag: 'rock' });
+  b.grounded(G.pitExit, b.th(-16, 188.9), 'rock', { tag: 'ledge', climbable: true });
+  b.grounded(G.shelf, FLOOR_Y((G.shelf.z0 + G.shelf.z1) / 2) + G.shelfRise, 'rock', { tag: 'ledge', climbable: true });
+  // the climb beside the falls: one climbable face from the pool bank to the plateau
+  const top = b.terrainRange(rectXZ(G.climb.x0, G.climb.z1, G.climb.x1, G.climb.z1 + 1)).max;
+  b.grounded(G.climb, top, 'rock', { tag: 'cliff', climbable: true });
+  // wall-run walls standing in the river (optional fast line over the rapids)
+  for (const w of G.walls) {
+    const sY = Math.max(...[w.z0, w.z1].map((z) => FLOOR_Y(z) - 1));
+    b.grounded(w, sY + 2.6, 'rock', { tag: 'wall' });
+  }
+  b.grass(rectXZ(-23, 194.5, -13, 197.5), 1.2, 'gorge');
+  b.grass(rectXZ(-24, 155, -14, 163), 1.2, 'gorge');
+  // group 6: a patrol on the pool bank under the shelf, one between the boulders and the chasm, a post below the shelf
+  b.squad(6, [
+    { x: -21, z: 207.4, yaw: Math.PI / 2, patrol: [[-21, 207.4], [-15, 207.4]] },
+    { x: -20, z: 177, yaw: -Math.PI / 2, patrol: [[-20, 177], [-11, 177]] },
+    { x: -13, z: 193.5, yaw: Math.PI },
+  ]);
+  b.decorAt('mist', 0, 214, { scale: 1.6, y: FLOOR_Y(214) + 2, yaw: 0 });
+  b.decorAt('mist', 2, 196, { scale: 1.2, y: FLOOR_Y(196) + 1, yaw: 1.2 });
+  b.decorAt('stoneLantern', -20, 150, {});
+  void river;
+}
+
+// ---------------------------------------------------------------------------------------------- region 7
+function plateau(b: LevelBuilder): void {
+  // shrine with a veranda (shadow), torii on the ridge path, lanterns and banners: the landmark seen from the falls
+  house(b, { cx: -82, cz: 262, w: 7, d: 6, veranda: '-z', group: 1100 });
+  b.decorAt('torii', -70, 252, { yaw: 0, scale: 1.2 });
+  b.decorAt('stoneLantern', -74, 256, {});
+  b.decorAt('stoneLantern', -66, 256, {});
+  b.decorAt('banner', -86, 256, { yaw: 0.3 });
+  b.decorAt('pagoda', -120, 285, { yaw: 0.6, scale: 1.1 });
+  // tall grass across the ridge path (the plateau squad walks through it)
+  b.grass(rectXZ(-62, 236, -36, 252), 1.2, 'plateau');
+  b.grass(rectXZ(-34, 258, -22, 266), 1.2, 'plateau');
+  // group 5: two crossing patrols in the grass, a shrine guard, a patrol on the far side of the path
+  b.squad(5, [
+    { x: -60, z: 238, yaw: 0.8, patrol: [[-60, 238], [-40, 250]] },
+    { x: -40, z: 238, yaw: -0.8, patrol: [[-40, 238], [-60, 250]] },
+    { x: -72, z: 249, yaw: Math.PI },
+    { x: -48, z: 262, yaw: Math.PI / 2, patrol: [[-48, 262], [-28, 262]] },
+  ]);
+}
+
+// ---------------------------------------------------------------------------------------------- region 8
+function keepSurroundings(b: LevelBuilder, k: FortResult): void {
+  const g = KEEP.groundY;
+  const H = g + KEEP.wallHeight;
+  const c = k.inner;
+  // ambush perch: a beam from the +x gallery roof (behind him — he faces the gate on the −x side) to just behind his post
+  AMBUSH_PERCHES[KEEP.id] = ambushBeam(b, KEEP.id, KEEP.centre, c.x1 - GALLERY_DEPTH, 'x', 1, g + GALLERY_ROOF_TOP);
+  // inner dais at the far (+x) end: two 0.35 m steps; cover crates near the corners
+  const dx = c.x1 - 16;
+  b.grounded(rectXZ(dx, 250, dx + 9, 262), g + 0.35, 'stone', { tag: 'ledge', group: KEEP.id });
+  b.grounded(rectXZ(dx + 2.5, 252.5, dx + 8, 259.5), g + 0.7, 'stone', { tag: 'ledge', group: KEEP.id });
+  for (const [x, z] of [
+    [c.x0 + 6, c.z0 + 6],
+    [c.x0 + 6, c.z1 - 6],
+    [c.x1 - 18, c.z0 + 6],
+    [c.x1 - 18, c.z1 - 6],
+  ]) {
+    const top = crate(b, x, z);
+    if (x < 60) crate(b, x, z, 1, top);
+  }
+  b.decorAt('banner', k.gateOutside.x - 1, k.gateOutside.z - 4, { yaw: -Math.PI / 2 });
+  b.decorAt('banner', k.gateOutside.x - 1, k.gateOutside.z + 4, { yaw: -Math.PI / 2 });
+  b.decorAt('stoneLantern', k.gateOutside.x - 6, k.gateOutside.z - 6, {});
+  b.decorAt('stoneLantern', k.gateOutside.x - 6, k.gateOutside.z + 6, {});
+  b.decorAt('torii', 30, 256, { yaw: Math.PI / 2, scale: 1.2 });
+  // group 7: the wall garrison on the wall-walks (tower tops above their turning points are perches)
+  const walkY = H - 1.1;
+  const top = (x: number, z: number) => ({ x, z, y: walkY });
+  void top;
+  b.squad(7, [
+    { x: c.x0 + 4, z: c.z1 - 1, yaw: Math.PI / 2, patrol: [[c.x0 + 4, c.z1 - 1], [c.x1 - 12, c.z1 - 1]] },
+    { x: c.x1 - 4, z: c.z0 + 1, yaw: -Math.PI / 2, patrol: [[c.x1 - 4, c.z0 + 1], [c.x0 + 4, c.z0 + 1]] },
+    { x: c.x1 - 5, z: c.z1 - 1, yaw: Math.PI },
+  ]);
+  // group 8: the courtyard watch along the walls (the wall-walks 7.9 m above are perches) and a post inside the gate
+  b.squad(8, [
+    { x: c.x0 + 8, z: c.z0 + 4.5, yaw: Math.PI / 2, patrol: [[c.x0 + 8, c.z0 + 4.5], [c.x1 - 20, c.z0 + 4.5]] },
+    { x: c.x1 - 20, z: c.z1 - 4.5, yaw: -Math.PI / 2, patrol: [[c.x1 - 20, c.z1 - 4.5], [c.x0 + 8, c.z1 - 4.5]] },
+    { x: c.x0 + 6, z: 256, yaw: Math.PI / 2 },
+  ]);
+}
+
 // ---------------------------------------------------------------------------------------------- forests
 function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): void {
   const hwMax = Math.max(...river.widths) / 2;
@@ -595,11 +789,13 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   const keepOut: RectXZ[] = [
     rectXZ(VILLAGE.rect.x0 - 2, VILLAGE.rect.z0 - 2, VILLAGE.rect.x1 + 2, VILLAGE.rect.z1 + 2),
     fortR,
+    fortPadRect(KEEP, 1),
     rectXZ(58, -32, 102, 167), // cliff band + slot
+    rectXZ(GORGE.climb.x0 - 2, GORGE.climb.z0 - 3, GORGE.climb.x1 + 2, GORGE.climb.z1 + 3),
     ...BRIDGES.flatMap((br) => [rectXZ(br.from - 9, br.z - 5, br.to + 9, br.z + 5)]),
   ];
   const inKeepOut = (x: number, z: number) => keepOut.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
-  const playRects: RectXZ[] = [rectXZ(-112, -152, -43, -28), rectXZ(15, -35, 64, 100), rectXZ(72, -30, 178, 165), rectXZ(-110, -300, 0, -175)];
+  const playRects: RectXZ[] = [rectXZ(-112, -152, -43, -28), rectXZ(15, -35, 64, 100), rectXZ(72, -30, 178, 165), rectXZ(-110, -300, 0, -175), rectXZ(-30, 145, 0, 212), rectXZ(-100, 224, 20, 275)];
   const inPlay = (x: number, z: number) => playRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
   const vidx = (x: number, z: number) => Math.round((z - tc.originZ) / tc.cellSize) * tc.cols + Math.round((x - tc.originX) / tc.cellSize);
   const inside = (x: number, z: number) => Math.abs(x) < 292 && Math.abs(z) < 292;

@@ -58,7 +58,7 @@ function mini(): Level {
 const broken = (fn: (l: Level) => void): string[] => {
   const l = structuredClone(mini());
   fn(l);
-  return validateLevel(l);
+  return validateLevel(l, { fine: true, hazardStretch: () => true });
 };
 const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
   const p = broken(fn);
@@ -68,6 +68,21 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
 describe('validateLevel', () => {
   it('accepts a well-formed level', () => {
     expect(validateLevel(mini())).toEqual([]);
+    expect(validateLevel(mini(), { fine: true, hazardStretch: () => true })).toEqual([]);
+  });
+
+  it('forts: every ground-level gate opening has a Fort.gate box that plugs it', () => {
+    expectProblem((l) => delete l.forts[0].gate, /gate opening but no Fort\.gate/);
+    expectProblem((l) => (l.forts[0].gate!.max.y -= 1), /gap next to the gate/);
+    expectProblem((l) => (l.forts[0].gate!.max.y += 0.5), /gate overlaps solid .* \(gate\)/);
+  });
+
+  it('deep water is a hazard only where the level says so (swimmable elsewhere)', () => {
+    const l = structuredClone(mini());
+    const t = l.terrain;
+    for (let r = 0; r < t.rows; r++) for (let c = 13; c <= 17; c++) t.heights[r * t.cols + c] = -3;
+    expect(validateLevel(l, { fine: true }).some((p) => /touches no deepWater/.test(p))).toBe(false);
+    expect(validateLevel(l, { fine: true, hazardStretch: () => true }).some((p) => /touches no deepWater/.test(p))).toBe(true);
   });
 
   it('terrain: heights length, bounds inside, killVolume', () => {
@@ -182,7 +197,7 @@ describe('validateLevel', () => {
       l.zones = l.zones.filter((zz) => zz.kind !== 'deepWater');
       if (zones === 'auto') deepWaterBoxes(l.rivers[0], new Heightfield(t), l.bounds).forEach((b, i) => l.zones.push({ id: 5000 + i, kind: 'deepWater', box: b }));
       if (zones === 'slab') l.zones.push({ id: 6000, kind: 'deepWater', box: box3(-76, -6, -40, -64, -0.85, 40) });
-      return validateLevel(l);
+      return validateLevel(l, { fine: true, hazardStretch: () => true });
     };
     expect(make('auto')).toEqual([]);
     expect(make('none').some((p) => /standing .* deep .* touches no deepWater zone/.test(p))).toBe(true);

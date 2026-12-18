@@ -8,7 +8,8 @@ import type { RectXZ } from './terrain';
 export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom'>;
 
 /**
- * A tree: decor entry plus, when `trunk`, a 0.6 × 0.6 m trunk solid at the same x/z (tag 'trunk').
+ * A tree: decor entry plus, when `trunk`, a square stem solid at the same x/z (tag 'trunk'; half-width 0.30 × scale,
+ * bamboo 0.23 × scale).
  * Trees ≥ 6 m tall get a climbable trunk 85 % of their height; smaller ones a 2.5 m stump.
  * Returns false (and adds nothing) when a trunk was requested but would crowd another solid.
  */
@@ -16,7 +17,9 @@ export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scal
   scale = Math.round(scale * 1000) / 1000; // the stored precision: decide climbability on the value the renderer sees
   const h = (DECOR_SIZE[kind]?.h ?? 8) * scale;
   if (trunk) {
-    const rect = { x0: x - 0.3, z0: z - 0.3, x1: x + 0.3, z1: z + 0.3 };
+    // stem half-width as drawn by world-art: 0.30 × scale (pine, blossom), 0.23 × scale (bamboo)
+    const hw = Math.round((kind === 'bamboo' ? 0.23 : 0.3) * scale * 1000) / 1000;
+    const rect = { x0: x - hw, z0: z - hw, x1: x + hw, z1: z + hw };
     const base = b.terrainRange(rect);
     const top = h >= 6 ? base.min + h * 0.85 : base.min + 2.5;
     const probe = box3(rect.x0, base.min - 1, rect.z0, rect.x1, top + 1, rect.z1);

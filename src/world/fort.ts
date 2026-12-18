@@ -21,6 +21,11 @@ export interface FortOpts {
   wallThickness?: number;
   /** Corner towers (size, extra height above the wall). */
   towers?: { size: number; extra: number } | false;
+  /**
+   * Tower roofs: 'eaves' = a 0.6 m slab overhanging every face by 0.6 m (default); 'walkable' = a 0.4 m slab inset 1 m
+   * from every face, leaving a 1 m walkway round the tower top that a climber mantles onto (then steps onto the roof).
+   */
+  towerRoof?: 'eaves' | 'walkable';
   /** Gate side, width and height. */
   gate: { side: Side; width?: number; height?: number };
   /** Inner wall-walks on these sides (top 1.1 m below the wall top: the wall becomes a parapet). */
@@ -110,7 +115,9 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
     ]) {
       const tr = rectXZ(cx - h, cz - h, cx + h, cz + h);
       b.grounded(tr, H + towers.extra, 'plaster', { tag: 'tower', climbable: true, group: grp });
-      b.solid(box3(tr.x0 - 0.6, H + towers.extra, tr.z0 - 0.6, tr.x1 + 0.6, H + towers.extra + 0.6, tr.z1 + 0.6), 'roof', { tag: 'roof', group: grp });
+      const top = H + towers.extra;
+      if (o.towerRoof === 'walkable') b.solid(box3(tr.x0 + 1, top, tr.z0 + 1, tr.x1 - 1, top + 0.4, tr.z1 - 1), 'roof', { tag: 'roof', group: grp });
+      else b.solid(box3(tr.x0 - 0.6, top, tr.z0 - 0.6, tr.x1 + 0.6, top + 0.6, tr.z1 + 0.6), 'roof', { tag: 'roof', group: grp });
     }
   }
   const tIn = towers ? towers.size / 2 + 1 : 0; // keep inner structures clear of towers + their roofs
@@ -175,7 +182,8 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       bounds.max[k] = Math.max(bounds.max[k], s.box.max[k]);
     }
   }
-  const f: Fort = { id: o.id, name: o.name, bounds, courtyard, entrances, bossSpawnId: boss.id };
+  // the door box: exactly the gate opening (full width, threshold to lintel, the wall's thickness)
+  const f: Fort = { id: o.id, name: o.name, bounds, courtyard, entrances, bossSpawnId: boss.id, gate: box3(gateBox.min.x, gateBox.min.y, gateBox.min.z, gateBox.max.x, gateBox.max.y, gateBox.max.z) };
   b.forts.push(f);
   return { fort: f, outer: rectXZ(x0, z0, x1, z1), inner, gateOutside, wallTop: H };
 }
