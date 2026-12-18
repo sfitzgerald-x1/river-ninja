@@ -32,7 +32,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
+import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
 
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
@@ -553,7 +553,8 @@ export class EmpressActor implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.poiseIdle = 0;
-    // a levitation is BROKEN by 4 of HIS hits (a shuriken counts 1; a DIRECT hit of his thrown Fire counts 2 — its burst's
+    // a levitation is BROKEN by 4 of HIS hits (a shuriken counts 1; a DIRECT hit of his thrown Fire counts
+    // ABILITY.fire.castBreakWeight (2) — its burst's
     // splash and any burn tick count none) or a drop attack of his — while she rises or charges, which includes the step
     // on which her release is DECIDED (E8: the release is STAGED — nothing of it exists until it is committed at the start
     // of her next update; from that commit step on, the cast HAS HAPPENED and hits are ordinary hits)
@@ -561,7 +562,7 @@ export class EmpressActor implements BossActor {
     if (this.breakable(ctx) && his) {
       const m = hit as MechanicsHitInfo;
       if (hit.kind === 'shuriken') this.shurikenHits++;
-      else if (hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true) this.shurikenHits += 2;
+      else if (hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true) this.shurikenHits += ABILITY.fire.castBreakWeight;
       if (this.shurikenHits >= TUNE.breakShurikens || (hit.kind === 'drop' && hit.heavy)) {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };

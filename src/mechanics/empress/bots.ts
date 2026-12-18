@@ -1,12 +1,26 @@
-// Scripted player bots for the Dragon Empress fairness bench (test-only). REAL player + REAL combat kit, base kit only;
-// one cohort adds a stand-in BERSERK (5 s invincible, 30 s cooldown) since the player module has no abilities yet.
+// Scripted player bots for the Dragon Empress fairness bench (test-only). REAL player + REAL combat kit, base kit; the
+// `berserk` cohort gets the PRODUCTION Berserk (the Bandit King's bell: the only ability a run has at her fight), pressed
+// with X (ability1) through the same reaction timer as everything else.
+// THE BENCH STANDARD (the honesty audit). perceive() runs every step BEFORE any branch, so no early return can delay or
+// skip a roll, and a cue's roll is cleared when the cue ends (also while a higher-priority action was running).
+//  (1) TELLS — what he cannot predict: her levitation starting, the pattern she chose (a line / ring drawn, fan bolts in
+//      the air), fire lighting under him, a guard's or her own wind-up: ONE roll per occurrence from its first visible
+//      frame — decent 0.25 ± 0.04 s + a seeded 0–3 frames, 20 % missed; skilled a seeded 0–3 frames, none missed.
+//  (2) WHAT FOLLOWS A RECOGNISED ATTACK — her landing after a descent he saw begin, her broken-cast stun / poise break /
+//      flinch (he caused them), the end of her two-cut or a guard's swing: ANTICIPATED at the predictable moment with a
+//      timing error — decent a seeded ± 0.08 s, skilled 0–3 frames late — and only if he did not miss that attack's tell.
+//      (2b) an anticipated punish never enters a hit area still drawn (her line / ring tells; a ring still closing): he
+//      waits outside its edge and goes in once it has resolved — with a drawn area the timing error is lateness only.
+//  (3) REACH — he commits to a punish only if his timing + closing at sprint + one swipe's start-up fits the window with
+//      ≥ 0.1 s to spare, decided once per opening; otherwise he holds his spacing.
+//  (4) No hidden state: his own hits on her levitation are counted from what he saw land, windows from what he saw start.
 //   spam    — mashes the sword at the nearest enemy (the Empress first), walks in, never dodges
 //   skilled — frame-exact answers: fan → a sideways roll as the bolts arrive, then out of the burning band; line → steps
 //             off it during the tell; ring → rolls outward through the thin flame; burning ground → walks out; heavy
 //             tells as the heavy bench (cleave: sidestep; sweep / shove / two-cut: roll through; thrust: roll sideways);
-//             breaks a levitation with 3 shurikens when it has them; punishes every landing (combo; a charge spin into a
+//             breaks a levitation with shurikens when it has enough (EMPRESS.levitate.breakShurikens); punishes every landing (combo; a charge spin into a
 //             broken cast) — and the heavies' recoveries when she is out of reach
-//   decent  — skilled with 0.25 s ± 0.04 reactions and 20 % of the tells missed
+//   decent  — skilled with 0.25 s ± 0.04 reactions and 20 % of the cues missed (every cue, offence included)
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT, moveDirWorld } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -16,7 +30,7 @@ import type { Player } from '../player';
 import { Health } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
+import { ABILITY, COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
 import type { EmpressActor, LineEffect, RingEffect } from './empress';
 import { court, type Court } from './testkit';
 
@@ -44,6 +58,8 @@ export interface FightResult {
   empressHp: number;
   heaviesKilled: number;
   casts: number;
+  /** Levitations STARTED (each rise; casts = patterns completed, breaks = casts broken). */
+  started: number;
   breaks: number;
   shurikensThrown: number;
   shurikenHitsOnHer: number;
@@ -82,6 +98,10 @@ export interface FightOptions {
   trace?: (line: string) => void;
   /** Called after every sim step (diagnostics). */
   onStep?: (w: Court) => void;
+  /** Bench probes: called once before the first step; with every input the bot sends; when a cue is first NOTICED. */
+  setup?: (w: Court) => void;
+  onInput?: (w: Court, i: InputState) => void;
+  onNotice?: (cue: string, startedAt: number, noticedAt: number) => void;
 }
 
 /** One fight in the POC court. Win = the Empress defeated; loss = the player died (or maxTime). */
@@ -111,20 +131,21 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   w.run(0.05);
   w.engage();
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
-  // ---- the stand-in berserk: invincible for 5 s, 30 s cooldown (the hits return not-applied, as the shared rule says)
-  let berserkUntil = -1;
-  let berserkReady = 0;
+  // ---- the PRODUCTION Berserk (X / ability1): invincible ABILITY.berserk.duration, the cooldown from the press
   let berserks = 0;
   let deflected = 0;
+  const berserkView = () => ((p.hud() as { abilities?: { id: string; unlocked: boolean; cooldown: number; active?: number }[] }).abilities ?? []).find((a) => a.id === 'berserk');
   if (o.berserk) {
-    const pl = p as unknown as { receiveHit(h: unknown, c: unknown): unknown };
+    w.kit.combat.grantAbility!('berserk');
+    w.sim.events.on('abilityUsed', (e) => {
+      if (e.ownerId === p.id && e.id === 'berserk') berserks++;
+    });
+    const pl = p as unknown as { receiveHit(h: { damage: number }, c: unknown): { applied: boolean } };
     const orig = pl.receiveHit.bind(pl);
     pl.receiveHit = (h, c) => {
-      if (w.sim.time < berserkUntil) {
-        deflected++;
-        return { applied: false, damage: 0, killed: false };
-      }
-      return orig(h, c);
+      const r = orig(h, c);
+      if (!r.applied && h.damage > 0 && (berserkView()?.active ?? 0) > 0) deflected++;
+      return r;
     };
   }
   // ---- what the bot perceives: tells (with reaction delay / misses for the decent bot)
@@ -156,15 +177,148 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       punished++;
     }
   });
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: slow && rng.next() < 0.2, react: slow ? 0.25 + rng.range(-0.04, 0.04) : 0 }));
-  /** Effects (line / ring) the bot noticed: missed ones are ignored, noticed ones only after the reaction delay. */
-  const noticed = new Map<object, { at: number; miss: boolean }>();
-  const sees = (e: object): boolean => {
-    let n = noticed.get(e);
-    if (!n) noticed.set(e, (n = { at: w.sim.time + (slow ? 0.25 + rng.range(-0.04, 0.04) : 0), miss: slow && rng.next() < 0.2 }));
-    return !n.miss && w.sim.time >= n.at;
+  /** (1) a tell's reaction delay: decent 0.25 s ± 0.04 + 0–3 frames; skilled 0–3 frames. One roll per occurrence. */
+  const frames03 = () => Math.floor(rng.range(0, 4)) * DT;
+  const reactDelay = () => (slow ? 0.25 + rng.range(-0.04, 0.04) + frames03() : frames03());
+  const missRoll = () => slow && rng.next() < 0.2;
+  /** (2) an anticipated moment's timing error: decent ± 0.08 s; skilled 0–3 frames late. */
+  const anticipate = () => (slow ? rng.range(-0.08, 0.08) : frames03());
+  w.sim.events.on('enemyTelegraph', (e) => {
+    const tell = { t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: missRoll(), react: reactDelay() };
+    tells.push(tell);
+    if (e.enemyId === E.id && e.kind === 'slash') herCutMissed = tell.miss;
+    const h = heavies.find((x) => x.id === e.enemyId);
+    if (h) guardTell.set(h, { kind: e.kind, miss: tell.miss });
+  });
+  // (4) his own hits on her levitation, as he saw them land
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.targetId === E.id && levWas) levHits += e.kind === 'fire' ? ABILITY.fire.castBreakWeight : e.kind === 'shuriken' ? 1 : 0;
+  });
+  /** Every cue the bot reacts to: noticed once per occurrence from its first frame; cleared when it ends. */
+  const cues = new Map<unknown, { at: number; miss: boolean; from: number; told: boolean }>();
+  const cueName = (key: unknown): string => (typeof key === 'string' ? key.replace(/^bolt\d+$/, 'bolt') : (key as { kind?: string }).kind === 'line' || (key as { kind?: string }).kind === 'ring' ? (key as { kind: string }).kind : 'guardOpen');
+  const cueNow = new Map<unknown, boolean>();
+  const track = (key: unknown, active: boolean): void => {
+    if (!active) {
+      cues.delete(key);
+      cueNow.set(key, false);
+      return;
+    }
+    let c = cues.get(key);
+    if (!c) cues.set(key, (c = { at: w.sim.time + reactDelay(), miss: missRoll(), from: w.sim.time, told: false }));
+    const on = !c.miss && w.sim.time >= c.at - 1e-9;
+    if (on && !c.told) {
+      c.told = true;
+      o.onNotice?.(cueName(key), c.from, w.sim.time);
+    }
+    cueNow.set(key, on);
   };
-  const boltNotice = new Map<number, { at: number; miss: boolean }>();
+  /** Has the bot reacted to this cue yet (false for a missed one)? perceive() must have tracked it this step. */
+  const sees = (key: unknown): boolean => cueNow.get(key) === true;
+  /** Track every cue on every step, BEFORE the policy's branches (so no early return can delay or skip a roll). */
+  const perceive = () => {
+    const d = E.debug();
+    const live = new Set<unknown>();
+    for (const e of E.effects) {
+      live.add(e);
+      track(e, true);
+    }
+    for (const id of E.boltIds()) {
+      const key = `bolt${id}`;
+      live.add(key);
+      track(key, true);
+    }
+    for (const k of [...cues.keys()]) if ((typeof k === 'object' || (typeof k === 'string' && k.startsWith('bolt'))) && !live.has(k)) track(k, false);
+    track('burn', burningAt(p.pos));
+    const levNow = d.act === 'rise' || d.act === 'charge';
+    if (levNow && !levWas) {
+      levHits = 0;
+      levMissed = false;
+    }
+    track('levitate', levNow);
+    if (levNow && cues.get('levitate')?.miss) levMissed = true;
+    levWas = levNow;
+    // (2) her openings, anticipated from what he recognised
+    const now = w.sim.time;
+    const actNow = d.act;
+    if (actNow !== herActWas) {
+      const window = (end: number) => ({ end, commit: null as boolean | null });
+      if (actNow === 'descend' && !levMissed) {
+        const err = anticipate();
+        herOpening = { ...window(now + EMPRESS.timing.descend + EMPRESS.levitate.landRecover), go: now + EMPRESS.timing.descend + (drawnArea() ? Math.abs(err) : err), kind: 'land' };
+      }
+      else if (actNow === 'drop') herOpening = { ...window(Infinity), go: now + Math.max(DT, anticipate()), kind: 'drop' }; // he broke it: the stun runs from her landing
+      else if (actNow === 'stagger') herOpening = { ...window(now + EMPRESS.staggerTime), go: now + Math.max(DT, anticipate()), kind: 'stagger' };
+      else if (actNow === 'flinch') herOpening = { ...window(now + 0.2), go: now + Math.max(DT, anticipate()), kind: 'flinch' };
+      else if (actNow === 'cutRecover' && !herCutMissed) herOpening = { ...window(now + EMPRESS.twoCut.recover), go: now + Math.max(DT, anticipate()), kind: 'cut' };
+      else if (actNow === 'recover' && herOpening?.kind === 'land') herOpening.end = now + EMPRESS.levitate.landRecover; // touchdown seen: the window from it
+      else if (actNow === 'recover' && herOpening?.kind === 'drop') herOpening.end = Infinity;
+      else if (actNow !== 'recover' && actNow !== 'descend') herOpening = null;
+      herActWas = actNow;
+    }
+    if (herOpening && !herOpening.told) {
+      herOpening.told = true;
+      o.onNotice?.(`open:${herOpening.kind}`, now, herOpening.go);
+    }
+    if (herOpening?.kind === 'drop' && (E.view() as { grounded?: boolean }).grounded && herOpening.end === Infinity) herOpening.end = now + EMPRESS.levitate.breakStun; // she landed: the stun from here
+    // the guards' openings: a recovery after a strike whose tell he saw (anticipated), a stagger he caused
+    for (const h of heavies) {
+      const anim: string = h.alive() ? h.view().anim : '';
+      const was = guardAnimWas.get(h) ?? '';
+      if (anim !== was) {
+        if (anim === 'recover' && guardTell.get(h) && !guardTell.get(h)!.miss) {
+          const k = guardTell.get(h)!.kind;
+          guardOpening.set(h, { go: now + Math.max(DT, anticipate()), end: now + (k === 'slam' ? HEAVY.cleave.recover : k === 'thrust' ? HEAVY.thrust.recover : k === 'shove' ? HEAVY.shove.recover : HEAVY.sweep.recover), commit: null, kind: k });
+        } else if (anim === 'stagger') guardOpening.set(h, { go: now + Math.max(DT, anticipate()), end: now + HEAVY.staggerTime, commit: null, kind: 'stagger' });
+        else if (anim !== 'recover' && anim !== 'stagger') guardOpening.delete(h);
+        guardAnimWas.set(h, anim);
+      }
+    }
+  };
+  /** (2b) a hit area she has DRAWN that has not resolved (an unlit line's tell, a ring still closing) — at `q`, or any. */
+  const drawnArea = (q?: Vec3): boolean => {
+    for (const e of E.effects) {
+      if (e.kind === 'line') {
+        const L = e as LineEffect;
+        if (L.lit) continue;
+        if (!q) return true;
+        const dx = L.b.x - L.a.x;
+        const dz = L.b.z - L.a.z;
+        const l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((q.x - L.a.x) * dx + (q.z - L.a.z) * dz) / l2));
+        if (Math.hypot(q.x - (L.a.x + dx * t), q.z - (L.a.z + dz * t)) <= EMPRESS.line.halfWidth + 0.5) return true;
+      } else {
+        const R = e as RingEffect;
+        if (R.done) continue;
+        if (!q) return true;
+        const r = E.ringRadius(R, w.sim.time);
+        if (Math.abs(distXZ(q, R.centre) - r) <= EMPRESS.ring.thickness / 2 + 0.5 || distXZ(q, R.centre) < r) return true;
+      }
+    }
+    return false;
+  };
+  type Opening = { go: number; end: number; commit: boolean | null; kind: string; told?: boolean };
+  let herOpening: (Opening & { kind: string }) | null = null;
+  let herActWas = '';
+  let herCutMissed = false;
+  let levWas = false;
+  let levMissed = false;
+  let levHits = 0;
+  const guardAnimWas = new Map<unknown, string>();
+  const guardTell = new Map<unknown, { kind: string; miss: boolean }>();
+  const guardOpening = new Map<unknown, Opening>();
+  /** (3) commit to an opening once, at its go time: timing + closing at sprint + a swipe's start-up fits with 0.1 s spare. */
+  const commits = (op: Opening | null | undefined, target: Vec3): boolean => {
+    if (!op) return false;
+    const now = w.sim.time;
+    if (now < op.go - 1e-9) return false;
+    if (op.commit === null) {
+      const close = Math.max(0, distXZ(p.pos, target) - 1.9) / MOVE.sprintSpeed;
+      const need = close + COMBAT.swipes[0].startup + 0.1;
+      op.commit = op.end === Infinity ? true : op.end - now >= need;
+    }
+    return op.commit;
+  };
   let pips = 0;
   const pipsBy: Record<string, number> = {};
   w.sim.events.on('hit', (e) => {
@@ -198,6 +352,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     if (e.attackerId === p.id && e.targetId === E.id && e.kind === 'shuriken') herHits++;
   });
   let n = 0;
+  let pressBerserk = false;
   let lastAtk = -99;
   let lastThrow = -99;
   let holdCharge = 0;
@@ -258,19 +413,17 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     n++;
     const now = w.sim.time;
     if (kind === 'spam') return spamPolicy();
+    perceive();
     const d = E.debug();
     // 0. finishing a dodge roll: keep the direction for a few frames
     if (dodgeHold > 0) {
       dodgeHold--;
       return at(E.pos, dodgeDir);
     }
-    // the stand-in berserk: pressed as she lands (the punish window) when it is ready
-    if (o.berserk && now >= berserkReady && (d.act === 'recover' || d.act === 'drop' || d.act === 'stagger') && distXZ(p.pos, E.pos) < 6) {
-      berserkUntil = now + 5;
-      berserkReady = now + 5 + 30;
-      berserks++;
-    }
-    const invincible = now < berserkUntil;
+    // Berserk (production): pressed once the bot has NOTICED her opening (the punish window), when it is ready
+    const bv = berserkView();
+    pressBerserk = !!o.berserk && !!bv && bv.unlocked && bv.cooldown <= 0 && !bv.active && (herOpening?.kind === 'land' || herOpening?.kind === 'drop' || herOpening?.kind === 'stagger') && commits(herOpening, E.pos) && distXZ(p.pos, E.pos) < 6;
+    const invincible = (bv?.active ?? 0) > 0;
     // 1. THREATS (skipped while invincible: berserk lets him stand in it)
     if (!invincible) {
       // 1a. the ring closing on him: roll outward through the flame when it is about to reach him
@@ -311,9 +464,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       }
       // 1c. fan bolts coming at him: a sideways roll as they arrive
       for (const id of E.boltIds()) {
-        let bn = boltNotice.get(id);
-        if (!bn) boltNotice.set(id, (bn = { at: now + (slow ? 0.25 + rng.range(-0.04, 0.04) : 0), miss: slow && rng.next() < 0.2 }));
-        if (bn.miss || now < bn.at) continue;
+        if (!sees(`bolt${id}`)) continue;
         const pr = w.sim.projectiles.find((q) => q.id === id);
         if (!pr) continue;
         const v = pr.view();
@@ -333,7 +484,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       }
       // 1e. standing in burning ground: walk out first (unless a strike lands within 0.3 s — answered below)
       const imminent = tells.some((t) => !t.miss && t.kind !== 'fire' && now - t.t >= t.react && t.dur - (now - t.t) < 0.3 && t.dur - (now - t.t) > -0.1);
-      if (burningAt(p.pos) && !imminent) {
+      if (burningAt(p.pos) && sees('burn') && !imminent) {
         const s = safeSpot();
         if (s) return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
       }
@@ -376,8 +527,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2. OFFENCE
     const dE = distXZ(p.pos, E.pos);
     const cooled = now - lastThrow >= COMBAT.throwCooldown + 0.02;
-    // 2a. break a levitation with three shurikens (lock-on first so the auto-target does not pick a heavy)
-    if ((d.act === 'rise' || d.act === 'charge') && p.hud().shuriken >= 3 - d.shurikenHits && dE <= 19 && cooled) {
+    // 2a. break a levitation with shurikens (lock-on first so the auto-target does not pick a heavy) — once NOTICED
+    if ((d.act === 'rise' || d.act === 'charge') && sees('levitate') && p.hud().shuriken >= EMPRESS.levitate.breakShurikens - levHits && dE <= 19 && cooled) {
       const lockOnHer = (p.hud() as { lockOn?: Vec3 | null }).lockOn;
       if (!lockOnHer || distXZ(lockOnHer, E.pos) > 1) {
         lastThrow = now - COMBAT.throwCooldown + 2 * DT;
@@ -387,11 +538,19 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return aimedAt(p, E.pos, herChest(), [], ['throw']);
     }
     // 2b. punish her when she is open
+    // (an anticipated opening: he may start closing at the predicted moment even a little before it opens; he swings
+    // only once it is open)
     const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
     const guarded = heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger');
-    if (open && E.alive() && !guarded) {
-      if (dE > 1.9) return at(E.pos, ['forward', 'sprint']);
-      const left = d.act === 'drop' ? EMPRESS.levitate.breakStun - d.actT : d.act === 'stagger' ? EMPRESS.staggerTime - d.actT : 0.6;
+    if ((open || d.act === 'descend') && herOpening && E.alive() && !guarded && commits(herOpening, E.pos)) {
+      if (dE > 1.9) {
+        // (2b) never INTO a drawn hit area that has not resolved: wait at its edge
+        const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dE) * 1.2, y: 0, z: p.pos.z + ((E.pos.z - p.pos.z) / dE) * 1.2 };
+        if (drawnArea(step)) return at(E.pos, []);
+        return at(E.pos, ['forward', 'sprint']);
+      }
+      if (!open) return at(E.pos, []);
+      const left = herOpening.end === Infinity ? EMPRESS.levitate.breakStun : herOpening.end - now;
       if (holdCharge > 0) {
         holdCharge += DT;
         if (holdCharge >= 0.95 || left < 0.25) {
@@ -420,11 +579,11 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2c. HEAVIES FIRST (the heavy bench's way): punish an open heavy — a charge spin into a long recovery, else the
     // combo — and otherwise hold 2.4–3.0 m from the nearest one, waiting for its strike to answer and punish
     const liveH = heavies.filter((h) => h.alive());
-    const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && commits(guardOpening.get(h), h.pos) && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (hOpen && ((o.guardPlay ?? 'escort') === 'hunt' || distXZ(hOpen.pos, p.pos) < 4.5)) {
       if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
-      const hd = hOpen.debug();
-      const left = hd.action === 'stagger' ? HEAVY.staggerTime - hd.actionT : (hd.attack === 'cleave' ? HEAVY.cleave.recover : hd.attack === 'thrust' ? HEAVY.thrust.recover : HEAVY.sweep.recover) - hd.actionT;
+      const hop = guardOpening.get(hOpen)!;
+      const left = hop.end - now;
       if (holdCharge > 0) {
         holdCharge += DT;
         if (holdCharge >= 0.95 || left < 0.25) {
@@ -433,7 +592,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         }
         return at(hOpen.pos, ['attack']);
       }
-      if (hd.action === 'recover' && hd.poise <= 40 && left >= 1.1) {
+      if (hop.kind !== 'stagger' && left >= 1.1) {
         holdCharge = DT;
         return at(hOpen.pos, ['attack'], ['attack']);
       }
@@ -477,6 +636,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   /** Never walk INTO burning ground (a roll through it is fine: i-frames; standing in it the policy walks out). */
   let lastWhy = '';
   const guarded = (i: InputState): InputState => {
+    if (pressBerserk) i.pressed.ability1 = true;
+    pressBerserk = false;
     lastWhy = Object.keys(i.down).filter((k) => i.down[k as Action]).join('+') + '|' + Object.keys(i.pressed).filter((k) => i.pressed[k as Action]).join('+');
     if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge' || burningAt(p.pos)) return i;
     const d = moveDirWorld(i);
@@ -491,15 +652,19 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let distSum = 0;
   let distN = 0;
   let lastAct = '';
+  let started = 0;
   let lastTrace = '';
   const maxT = o.maxTime ?? 180;
+  o.setup?.(w);
   for (let k = 0; k < Math.round(maxT / DT) && E.alive() && p.alive(); k++) {
     if (reserve && E.bossInfo().phase === 2) {
       w.sim.actors.push(reserve);
       reserve.notice(w.ctx(), { ...p.pos }, 'boss');
       reserve = null;
     }
-    w.step(guarded(policy()));
+    const input = guarded(policy());
+    o.onInput?.(w, input);
+    w.step(input);
     o.onStep?.(w);
     t += DT;
     if (E.alive()) {
@@ -507,6 +672,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       distN++;
       const a = E.debug().act;
       if (a === 'recover' && lastAct !== 'recover') punishedThis = false;
+      if (a === 'rise' && lastAct !== 'rise') started++;
       lastAct = a;
     }
     if (o.trace) {
@@ -525,6 +691,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     empressHp: E.hp(),
     heaviesKilled: heavies.filter((h) => !h.alive()).length,
     casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
+    started,
     breaks: E.stats.breaks,
     shurikensThrown: thrown,
     shurikenHitsOnHer: herHits,
