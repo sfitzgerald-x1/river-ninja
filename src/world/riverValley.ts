@@ -41,8 +41,8 @@ const FLOOR: Knots = [
   [0, 4],
   [120, 7],
   [150, 9],
-  [214, 13.5],
-  [222, 36],
+  [216, 13.6], // plunge pool: the surface is nearly flat up to the foot of the falls (on a terrain vertex row) …
+  [220, 36], // … then rises 22 m in 4 m: the falls face is far too steep to stand on
   [300, 40],
 ];
 /** Half-width of the flat floor around the valley axis. */
@@ -84,7 +84,9 @@ const RIVER_CTRL: [number, number, number, number][] = [
   [-2, 268, 11, 0.9],
   [2, 245, 11, 0.9],
   [0, 226, 10, 0.8],
-  [0, 212, 13, 2.6], // plunge pool under the falls
+  [0, 220, 10, 0.9], // lip of the falls
+  [0, 216, 12, 2.2], // foot of the falls
+  [0, 212, 13, 2.6], // plunge pool
   [-4, 198, 12, 2.3],
   [3, 180, 11, 1],
   [-3, 160, 11, 0.9],
@@ -346,16 +348,22 @@ function paintTerrain(tc: TerrainComposer, river: River): void {
   const hwMax = Math.max(...river.widths) / 2;
   for (let i = 0; i < tc.heights.length; i++) {
     const c = i % tc.cols;
-    const r = (i - c) / tc.cols;
-    const x = tc.vx(c);
-    const z = tc.vz(r);
+    const z = tc.vz((i - c) / tc.cols);
     const slope = tc.slopeAt(i);
     let p: number = PAINT.grass;
     if (slope > 35) p = PAINT.rock;
     else if (slope > 22) p = PAINT.earth;
     if (tc.riverDist[i] < hwMax + 2 && tc.heights[i] < FLOOR_Y(z) + 0.2) p = PAINT.shore;
-    if (polyDist(MAIN_LINE, x, z) < 1.8 && slope < 35) p = PAINT.path;
     tc.paint[i] = p;
+  }
+  // the main route as path: only vertices near each route leg
+  for (let k = 0; k < MAIN_LINE.length - 1; k++) {
+    const [ax, az] = MAIN_LINE[k];
+    const [bx, bz] = MAIN_LINE[k + 1];
+    const leg: [number, number][] = [MAIN_LINE[k], MAIN_LINE[k + 1]];
+    tc.forEachIn(rectXZ(Math.min(ax, bx) - 2, Math.min(az, bz) - 2, Math.max(ax, bx) + 2, Math.max(az, bz) + 2), (i, x, z) => {
+      if (polyDist(leg, x, z) < 1.8 && tc.slopeAt(i) < 35) tc.paint[i] = PAINT.path;
+    });
   }
   for (const rect of [VILLAGE.rect, fortPadRect(HERON, 2)]) tc.forEachIn(rect, (i) => (tc.paint[i] = PAINT.earth));
 }

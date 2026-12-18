@@ -12,6 +12,7 @@ import { dirFromYawPitch, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createStage } from '../../core/three';
 import { DemoPlayer } from '../../game/demoPlayer';
+import { terrainMax as terrainMaxAt, walkerSpot as placeWalker } from './placement';
 import { buildRiverValley, REGIONS, validateLevel } from '../../world';
 
 const params = new URLSearchParams(location.search);
@@ -67,9 +68,7 @@ function ground(x: number, z: number): number {
 }
 /** Highest terrain within `r` m of x/z. */
 function terrainMax(x: number, z: number, r = 4): number {
-  let h = -Infinity;
-  for (let dx = -r; dx <= r; dx += r / 2) for (let dz = -r; dz <= r; dz += r / 2) h = Math.max(h, sim.physics.terrainHeight(x + dx, z + dz));
-  return h;
+  return terrainMaxAt(sim.physics, x, z, r);
 }
 function lookAt(pos: Vec3, target: Vec3): void {
   // never start a view inside the hillside
@@ -120,47 +119,8 @@ function toggleWalk(): void {
   overview = false;
 }
 
-/**
- * Where Tab drops the walker: the ground the fly camera looks at (or under it), searched outward for a spot inside the
- * bounds with slope ≤ 35°, a free body, no hazard / deep water, and a clear third-person camera line; else the level start.
- */
 function walkerSpot(): { pos: Vec3; yaw: number } {
-  const f = dirFromYawPitch(fly.yaw, fly.pitch);
-  const far = { x: fly.position.x + f.x * 400, y: fly.position.y + f.y * 400, z: fly.position.z + f.z * 400 };
-  const hit = sim.physics.raycast(fly.position, far);
-  const c = hit ? hit.point : fly.position;
-  const B = level.bounds;
-  const hazards = level.zones.filter((zn) => zn.kind === 'deepWater' || zn.kind === 'killVolume');
-  const cam = new ThirdPersonCamera();
-  for (let ring = 0; ring <= 40; ring++) {
-    const n = ring === 0 ? 1 : 8 + ring * 2;
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2;
-      const x = c.x + Math.cos(a) * ring * 1.5;
-      const z = c.z + Math.sin(a) * ring * 1.5;
-      if (x < B.min.x + 3 || x > B.max.x - 3 || z < B.min.z + 3 || z > B.max.z - 3) continue;
-      const g = sim.physics.groundHeight(x, z, (hit ? hit.point.y : terrainMax(x, z, 0)) + 2);
-      if (!g.solid && sim.physics.terrain.slopeDeg(x, z) > 35) continue;
-      const pos = { x, y: g.y + 0.02, z };
-      const r = 0.35 * 0.9;
-      const foot = Math.max(...[[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]].map(([dx, dz]) => sim.physics.groundHeight(x + dx, z + dz, g.y + 0.3).y));
-      pos.y = foot + 0.02;
-      const body = { min: { x: x - 0.35, y: pos.y, z: z - 0.35 }, max: { x: x + 0.35, y: pos.y + 1.9, z: z + 0.35 } };
-      if (!sim.physics.isFree(body)) continue;
-      if (hazards.some((zn) => zn.box.min.x < body.max.x && zn.box.max.x > body.min.x && zn.box.min.y < body.max.y && zn.box.max.y > body.min.y && zn.box.min.z < body.max.z && zn.box.max.z > body.min.z)) continue;
-      const w = sim.physics.waterAt(x, z);
-      if (w && w.surfaceY - pos.y > 0.8) continue;
-      // a yaw whose chase camera is not blocked
-      for (let yi = 0; yi < 8; yi++) {
-        const yaw = fly.yaw + (yi % 2 ? -1 : 1) * Math.ceil(yi / 2) * (Math.PI / 4);
-        cam.snap(pos, yaw);
-        const t = { x, y: pos.y + 1.5, z };
-        const ideal = cam.position;
-        if (!sim.physics.raycast(t, { x: ideal.x + (ideal.x - t.x) * 0.15, y: ideal.y + (ideal.y - t.y) * 0.15, z: ideal.z + (ideal.z - t.z) * 0.15 })) return { pos, yaw };
-      }
-    }
-  }
-  return { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
+  return placeWalker(level, sim.physics, fly);
 }
 
 const regionKeys: Record<string, number> = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6, Digit7: 7, Digit8: 8 };

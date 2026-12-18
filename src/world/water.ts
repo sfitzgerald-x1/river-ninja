@@ -73,6 +73,11 @@ export const WADE_MAX = 0.8;
 export const DEEP_MIN = 1.5;
 /** Hazard ceiling below the local water surface: bodies with feet deeper than this touch the zone. Between the bands. */
 export const HAZARD_CEILING = 1.05;
+/** Body half-width (BODY_SIZE.player.radius). */
+const BODY_RADIUS = 0.35;
+/** Surface spread within a cell (m) above which the cell is split into SUB_CELL squares. */
+const SURFACE_STEP = 0.4; // < 1.5 − HAZARD_CEILING = 0.45: deep bodies stay under the ceiling
+const SUB_CELL = 0.5;
 
 /**
  * Deep-water hazard volumes for one river: one box per terrain cell (merged into runs along each grid row) whose top
@@ -99,7 +104,25 @@ export function deepWaterBoxes(river: River, hf: Heightfield, bounds: Box3): Box
   const c1 = Math.min(d.cols - 1, Math.ceil((Math.min(maxX, bounds.max.x) - d.originX) / d.cellSize));
   const r0 = Math.max(0, Math.floor((Math.max(minZ, bounds.min.z) - d.originZ) / d.cellSize));
   const r1 = Math.min(d.rows - 1, Math.ceil((Math.min(maxZ, bounds.max.z) - d.originZ) / d.cellSize));
-  const offs = [-half, 0, half];
+  const pad = BODY_RADIUS + 0.05; // a body centred up to this far outside a cell still overlaps it
+  /** Surface / terrain extremes over a rectangle grown by the body radius. */
+  const probe = (x: number, z: number, hx: number, hz: number) => {
+    let sMin = Infinity;
+    let sMax = -Infinity;
+    let hMin = Infinity;
+    const ox = [-hx - pad, -hx, 0, hx, hx + pad];
+    const oz = [-hz - pad, -hz, 0, hz, hz + pad];
+    for (const dx of ox)
+      for (const dz of oz) {
+        const s = idx.surfaceAt(x + dx, z + dz);
+        if (s !== null) {
+          sMin = Math.min(sMin, s);
+          sMax = Math.max(sMax, s);
+        }
+        if (Math.abs(dx) <= hx && Math.abs(dz) <= hz) hMin = Math.min(hMin, hf.height(x + dx, z + dz));
+      }
+    return { sMin, sMax, hMin };
+  };
   for (let r = r0; r <= r1; r++) {
     let run: { x0: number; x1: number; top: number; bottom: number } | null = null;
     const z = d.originZ + r * d.cellSize;
@@ -109,20 +132,30 @@ export function deepWaterBoxes(river: River, hf: Heightfield, bounds: Box3): Box
     };
     for (let c = c0; c <= c1; c++) {
       const x = d.originX + c * d.cellSize;
-      let sMin = Infinity;
-      let hMin = Infinity;
-      for (const ox of offs)
-        for (const oz of offs) {
-          const s = idx.surfaceAt(x + ox, z + oz);
-          if (s !== null) sMin = Math.min(sMin, s);
-          hMin = Math.min(hMin, hf.height(x + ox, z + oz));
-        }
-      if (!(sMin < Infinity) || sMin - hMin <= HAZARD_CEILING + 0.02) {
+      const near = idx.sample(x, z);
+      if (!near || near.dist > near.halfWidth + d.cellSize + pad) {
         flush();
         continue;
       }
-      const top = Math.round((sMin - HAZARD_CEILING) * 1000) / 1000;
-      const bottom = Math.floor(hMin - 1);
+      const p = probe(x, z, half, half);
+      if (!(p.sMin < Infinity) || p.sMin - p.hMin <= HAZARD_CEILING + 0.02) {
+        flush();
+        continue;
+      }
+      if (p.sMax - p.sMin > SURFACE_STEP) {
+        // the surface changes fast here (the foot of a fall): 0.5 m sub-cells, each with its own ceiling
+        flush();
+        const sub = SUB_CELL / 2;
+        for (let sx = x - half + sub; sx < x + half; sx += SUB_CELL)
+          for (let sz = z - half + sub; sz < z + half; sz += SUB_CELL) {
+            const q = probe(sx, sz, sub, sub);
+            if (!(q.sMin < Infinity) || q.sMin - q.hMin <= HAZARD_CEILING + 0.02) continue;
+            out.push(box3(sx - sub, Math.floor(q.hMin - 1), sz - sub, sx + sub, Math.round((q.sMin - HAZARD_CEILING) * 1000) / 1000, sz + sub));
+          }
+        continue;
+      }
+      const top = Math.round((p.sMin - HAZARD_CEILING) * 1000) / 1000;
+      const bottom = Math.floor(p.hMin - 1);
       if (run && Math.abs((run as { top: number }).top - top) <= 0.03) {
         const rr = run as { x0: number; x1: number; top: number; bottom: number };
         rr.x1 = x + half;

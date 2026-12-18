@@ -7,6 +7,8 @@ import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP } fro
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
 const MAX_GRID = 4096;
+/** Surface gradient (m/m) above which the deep-water check also runs on a 0.125 m grid. */
+const FINE_GRADIENT = 0.2;
 const fmt = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 const sizeOk = (b: Box3) => b.max.x > b.min.x && b.max.y > b.min.y && b.max.z > b.min.z && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].every(Number.isFinite);
 const insideBox = (outer: Box3, inner: Box3, eps = 1e-3) =>
@@ -351,15 +353,44 @@ function waterHazardProblems(ri: number, r: River, level: Level, phys: PhysicsWo
   const rad = BODY.player.radius;
   let shallowBad = 0;
   let deepBad = 0;
-  for (let z = Math.ceil(z0); z <= z1; z += 1)
-    for (let x = Math.ceil(x0); x <= x1; x += 1) {
-      const s = idx.sample(x, z);
-      if (!s || s.dist > s.halfWidth) continue;
-      const res = bodyInWater(phys, deep, x, z, s.surfaceY, rad);
-      if (!res) continue;
-      if (res.depth < WADE_MAX && res.zone && shallowBad++ < 3) out.push(`river ${ri}: a body wading ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches deepWater zone ${res.zone}`);
-      if (res.depth >= DEEP_MIN && !res.zone && deepBad++ < 3) out.push(`river ${ri}: a body standing ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches no deepWater zone`);
-    }
+  // bucket the hazard boxes on a 4 m grid (a body only meets boxes in its own bucket)
+  const G = 4;
+  const buckets = new Map<number, { id: number; box: Box3 }[]>();
+  const key = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
+  for (const d of deep)
+    for (let cx = Math.floor((d.box.min.x - rad) / G); cx <= Math.floor((d.box.max.x + rad) / G); cx++)
+      for (let cz = Math.floor((d.box.min.z - rad) / G); cz <= Math.floor((d.box.max.z + rad) / G); cz++) {
+        const k = key(cx, cz);
+        let a = buckets.get(k);
+        if (!a) buckets.set(k, (a = []));
+        a.push(d);
+      }
+  const probe = (x: number, z: number) => {
+    const s = idx.sample(x, z);
+    if (!s || s.dist > s.halfWidth) return;
+    const res = bodyInWater(phys, buckets.get(key(Math.floor(x / G), Math.floor(z / G))) ?? [], x, z, s.surfaceY, rad);
+    if (!res) return;
+    if (res.depth < WADE_MAX && res.zone && shallowBad++ < 3) out.push(`river ${ri}: a body wading ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches deepWater zone ${res.zone}`);
+    if (res.depth >= DEEP_MIN && !res.zone && deepBad++ < 3) out.push(`river ${ri}: a body standing ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches no deepWater zone`);
+  };
+  // coarse pass: 1 m grid over the whole channel
+  for (let z = Math.ceil(z0); z <= z1; z += 1) for (let x = Math.ceil(x0); x <= x1; x += 1) probe(x, z);
+  // fine pass: 0.125 m grid where the surface changes fast (falls and their feet), ± one segment
+  const steep = new Set<number>();
+  for (let i = 0; i < r.points.length - 1; i++) {
+    const len = Math.hypot(r.points[i + 1].x - r.points[i].x, r.points[i + 1].y - r.points[i].y) || 1;
+    if (Math.abs(r.surfaceY[i + 1] - r.surfaceY[i]) / len > FINE_GRADIENT) for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < r.points.length - 1) steep.add(j);
+  }
+  for (const i of steep) {
+    const a = r.points[i];
+    const b = r.points[i + 1];
+    const m = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 1;
+    const fx0 = Math.max(Math.min(a.x, b.x) - m, B.min.x + 1);
+    const fx1 = Math.min(Math.max(a.x, b.x) + m, B.max.x - 1);
+    const fz0 = Math.max(Math.min(a.y, b.y) - m, B.min.z + 1);
+    const fz1 = Math.min(Math.max(a.y, b.y) + m, B.max.z - 1);
+    for (let z = Math.ceil(fz0 * 8) / 8; z <= fz1; z += 0.125) for (let x = Math.ceil(fx0 * 8) / 8; x <= fx1; x += 0.125) probe(x, z);
+  }
   return out;
 }
 

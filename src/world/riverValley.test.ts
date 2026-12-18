@@ -60,6 +60,47 @@ describe('buildRiverValley', () => {
     expect(r.zone, '(0, 201) deep').not.toBeNull();
   });
 
+  it('B2: waterfall — reviewer repro coordinates (shallow → no hazard, deep → hazard)', () => {
+    const phys = new PhysicsWorld(level);
+    const idx = new RiverIndex(level.rivers[0]);
+    const deep = level.zones.filter((z) => z.kind === 'deepWater');
+    const at = (x: number, z: number) => {
+      const s = idx.sample(x, z);
+      return s && s.dist <= s.halfWidth ? bodyInWater(phys, deep, x, z, s.surfaceY) : null;
+    };
+    for (const [x, z] of [
+      [-4.387, 212.66],
+      [-4.245, 212.72],
+      [1.5, 212.625],
+      [2.625, 212.25],
+    ]) {
+      const r = at(x, z);
+      if (!r) continue; // not a standable spot any more (e.g. on the face of the falls)
+      if (r.depth < 0.8) expect(r.zone, `(${x}, ${z}) wading ${r.depth.toFixed(3)} m`).toBeNull();
+      if (r.depth >= 1.5) expect(r.zone, `(${x}, ${z}) standing ${r.depth.toFixed(3)} m deep`).not.toBeNull();
+    }
+  });
+
+  it('B2: waterfall — 0.125 m sweep of z 211–224 bank to bank with standing-footprint depths', () => {
+    const phys = new PhysicsWorld(level);
+    const idx = new RiverIndex(level.rivers[0]);
+    const deep = level.zones.filter((z) => z.kind === 'deepWater');
+    let n = 0;
+    const bad: string[] = [];
+    for (let z = 211; z <= 224; z += 0.125)
+      for (let x = -16; x <= 16; x += 0.125) {
+        const s = idx.sample(x, z);
+        if (!s || s.dist > s.halfWidth) continue;
+        const r = bodyInWater(phys, deep, x, z, s.surfaceY);
+        if (!r) continue;
+        n++;
+        if (r.depth < 0.8 && r.zone !== null) bad.push(`shallow ${r.depth.toFixed(3)} at (${x}, ${z}) touches ${r.zone}`);
+        if (r.depth >= 1.5 && r.zone === null) bad.push(`deep ${r.depth.toFixed(3)} at (${x}, ${z}) touches nothing`);
+      }
+    expect(n).toBeGreaterThan(2000);
+    expect(bad.slice(0, 10)).toEqual([]);
+  });
+
   it('S2: the walkable ground from the start never comes within 4 m of the level bounds', () => {
     const r = walkableReach(level);
     expect(r.reached).toBeGreaterThan(10000);
