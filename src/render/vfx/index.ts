@@ -30,7 +30,7 @@ const ghostPose = [
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
-  color = ink; tile = Stamp.Bead;
+  color = ink; tile = Stamp.Bead; portal = false;
 }
 
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
@@ -54,6 +54,8 @@ export class InkVfx implements VfxSystem {
   private player?: CharacterView;
   private dropped = new Stroke();
   private camera?: T.PerspectiveCamera;
+  private towardEye = new T.Vector3();
+  private portalZoom = 1;
   private views: readonly CharacterView[] = [];
   private projectiles?: readonly ProjectileView[];
   private off: (() => void)[] = [];
@@ -103,13 +105,15 @@ export class InkVfx implements VfxSystem {
     for (const s of this.strokes) if (s.type === type && s.id === id) s.life = 0;
   }
   private stroke(type: Type, pos: Vec3, life: number, id = -1) {
-    // Prefer a free slot, then the oldest cosmetic. Never erase a live charge or warning.
-    let slot = -1;
+    // A fresh attack warning outranks an awareness mark, but prefer cosmetics first.
+    let slot = -1, markSlot = -1;
     for (let i = 0; i < this.strokes.length; i++) {
       const j = (this.next + i) % this.strokes.length, old = this.strokes[j];
       if (!old.life) { slot = j; break; }
+      if (markSlot < 0 && old.type === 'mark') markSlot = j;
       if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark' && old.type !== 'appear') slot = j;
     }
+    if (slot < 0 && type === 'appear') slot = markSlot;
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
@@ -119,13 +123,14 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.portal = false;
     return f;
   }
-  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead) {
+  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead, portal = false) {
     const rand = this.rand;
     for (let i = 0; i < count; i++) {
       const f = this.particle(pos, tile, color, size * (0.19 + rand.next() ** 2), rand.range(0.21, 0.56));
+      f.portal = portal;
       f.vel.set(rand.range(-1, 1), rand.range(-0.42, 1.1), rand.range(-1, 1)).addScaledVector(dir, rand.range(0.2, 1.8));
       f.vel.multiplyScalar(speed * rand.range(0.26, 1));
       f.stretch = tile === Stamp.Mist ? 1.4 : tile === Stamp.Spark ? 9 : rand.range(1.15, 3.52);
@@ -441,31 +446,42 @@ export class InkVfx implements VfxSystem {
     this.m.setPosition(s.pos.x + s.normal.x * y, s.pos.y + s.normal.y * y, s.pos.z + s.normal.z * y);
     this.ribbons!.add(this.m, color, alpha, start, sweep, wet ? -width : width);
   }
+  // The chase camera may be inside a portal. Use eye depth, not radial distance:
+  // a particle at the near plane can cover the frame even far off-axis.
+  private depth(pos: T.Vector3) {
+    return this.towardEye.dot(this.camera!.position) - this.towardEye.dot(pos);
+  }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
     // The seam faces the camera, the whirl at its foot stays in the world. Even a steep
     // overhead view sees the full cut. Draw from the crown down, then snap the exit shut.
     const reach = 1 - (1 - unit(t * (opening ? 5 : 2.6))) ** 3;
     const pressure = opening ? 0.36 + 0.67 * t ** 2 : unit((1 - t) * 4) * (0.38 + 0.5 * reach);
-    const len = 2.93 * reach, width = 1.67 * pressure;
     const p = this.p.copy(s.pos);
     p.y += (1 - reach) * 1.26;
     p.addScaledVector(this.horizontal, (1 - reach) * 0.43);
-    this.billboard(p, Stamp.Mist, width * 1.93, len * 1.23, -0.24, ink, 0.61);
-    this.billboard(p, Stamp.Rift, width * 1.13, len * 1.025, -0.24, paper, 0.87);
-    this.billboard(p, Stamp.Rift, width, len, -0.24, ink, 1);
-    this.billboard(p, Stamp.Brush, len * 0.91, width * 0.53, 1.29, ink, 1);
+    const depth = this.depth(p), alpha = T.MathUtils.smoothstep(depth, 0.65, 4.2);
+    // Limit the cut to half the shorter viewport dimension. The 2D eye stays legible
+    // independently of this fade; don't stack six layers of paint over the player.
+    const scale = unit(depth / (2.93 * this.portalZoom));
+    const len = 2.93 * reach * scale, width = 1.67 * pressure * scale;
+    this.billboard(p, Stamp.Mist, width * 1.93, len * 1.23, -0.24, ink, 0.61 * alpha);
+    this.billboard(p, Stamp.Rift, width * 1.13, len * 1.025, -0.24, paper, 0.87 * alpha);
+    this.billboard(p, Stamp.Rift, width, len, -0.24, ink, alpha);
+    this.billboard(p, Stamp.Brush, len * 0.91, width * 0.53, 1.29, ink, alpha);
     if (opening) {
-      this.billboard(p, Stamp.Rift, width * 0.31, len * 0.87, -0.25, pink, 1);
-      this.billboard(p, Stamp.Brush, len * 0.72, width * 0.07, 1.31, paper, 1);
+      this.billboard(p, Stamp.Rift, width * 0.31, len * 0.87, -0.25, pink, alpha);
+      this.billboard(p, Stamp.Brush, len * 0.72, width * 0.07, 1.31, paper, alpha);
     }
-    this.arc(s, 0.19 + pressure * 0.74, t * 5, tau * reach, 0.39, 0.16, pressure, ink, -1);
-    this.arc(s, 0.22 + pressure * 0.84, t * 6 + 2, 4.5 * reach, 0.11, 0.14, pressure, ink, -0.95);
+    const ring = pressure * T.MathUtils.smoothstep(this.depth(s.pos), 1.45, 3.6);
+    this.arc(s, 0.19 + pressure * 0.74, t * 5, tau * reach, 0.39, 0.16, ring, ink, -1);
+    this.arc(s, 0.22 + pressure * 0.84, t * 6 + 2, 4.5 * reach, 0.11, 0.14, ring, ink, -0.95);
     // Pull in flecks on disappearance; spit them out of the growing tear on return.
     while (s.count < t * 63) {
       const i = s.count++, side = i % 2 ? -1 : 1;
       const f = this.particle(p, i % 4 ? Stamp.Bead : Stamp.Brush, opening && i % 5 === 0 ? red : ink,
         this.rand.range(0.028, 0.085), this.rand.range(0.14, 0.32));
+      f.portal = true;
       f.pos.addScaledVector(this.horizontal, side * (opening ? 0.14 : this.rand.range(0.45, 0.95)));
       f.pos.y += this.rand.range(-0.95, 0.98) * reach;
       f.vel.copy(this.horizontal).multiplyScalar(side * (opening ? 1 : -1) * this.rand.range(1.35, 3.8));
@@ -474,13 +490,13 @@ export class InkVfx implements VfxSystem {
   }
   private portalBurst(s: Stroke) {
     if (s.type === 'vanish') {
-      this.scatter(s.pos, up, 26, 1.46, 0.082, ink);
+      this.scatter(s.pos, up, 26, 1.46, 0.082, ink, Stamp.Bead, true);
     } else {
       const dir = this.v.copy(front);
       if (this.player) dir.subVectors(this.player.pos, s.pos).setY(0).normalize();
-      this.scatter(s.pos, dir, 39, 5.16, 0.19, ink, Stamp.Brush);
-      this.scatter(s.pos, dir, 16, 4.8, 0.085, red);
-      this.scatter(s.pos, dir, 11, 1.45, 0.96, ink, Stamp.Mist);
+      this.scatter(s.pos, dir, 39, 5.16, 0.19, ink, Stamp.Brush, true);
+      this.scatter(s.pos, dir, 16, 4.8, 0.085, red, Stamp.Bead, true);
+      this.scatter(s.pos, dir, 11, 1.45, 0.96, ink, Stamp.Mist, true);
     }
   }
   private portalCue(c: CanvasRenderingContext2D, w: number, h: number, s: Stroke) {
@@ -493,16 +509,27 @@ export class InkVfx implements VfxSystem {
     const x = p.x * camera.projectionMatrix.elements[0], y = -p.y * camera.projectionMatrix.elements[5];
     if (p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
       // The small eye shines even through occluding foliage. The cut itself is depth-tested.
-      glint(c, w * (1 - x / p.z) * 0.5, h * (1 - y / p.z) * 0.5, scale * (11 + 11 * t * t), P.scarfRed);
+      const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
+      glint(c, w * (1 - x / p.z) * 0.5, h * (1 - y / p.z) * 0.5, eye, P.scarfRed);
       return;
     }
-    const dx = x * w;
-    const dy = p.z >= 0 ? Math.max(0.01, p.z, y) * h : y * h;
-    const inset = 27 * scale;
-    const d = Math.max(0.001, Math.abs(dx) / (w / 2 - inset), Math.abs(dy) / (h / 2 - inset));
-    const px = w / 2 + dx / d, py = h / 2 + dy / d;
-    // Keep the tip below the health wash when the portal is in the upper left.
-    portalFlick(c, px, px < 290 * scale ? Math.max(111 * scale, py) : py, Math.atan2(dy, dx), t, scale);
+    // Preserve elevation across the camera plane. Only turn down once the
+    // distance behind the eye dominates the target's vertical displacement.
+    const dx = x * w, elevation = Math.max(0.001, Math.abs(p.y));
+    const rear = T.MathUtils.smoothstep(p.z, elevation, 2 * elevation);
+    let dy = (y * (1 - rear) + p.z * rear) * h;
+    if (Math.abs(dx) + Math.abs(dy) < 1e-5) dy = 1; // at the eye: use rear, never the centre
+    const inset = Math.min(27 * scale, w / 4, h / 4);
+    const d = Math.max(Math.abs(dx) / (w / 2 - inset), Math.abs(dy) / (h / 2 - inset));
+    const px = w / 2 + dx / d;
+    let py = h / 2 + dy / d;
+    if (px < 290 * scale) py = Math.max(111 * scale, py);
+    // InkHud draws after us. Reserve the boss + prompt stack and the rotated
+    // flick's wings without changing the bearing or taking a HUD dependency.
+    const offset = Math.abs(px - w / 2) - 70 * scale;
+    const reserve = offset < Math.min(w * 0.49, 172) ? 160 : offset < Math.min(365, w * 0.43) ? 90 : 0;
+    if (reserve) py = Math.min(py, h - Math.min(0.46 * h, reserve + 12 * scale));
+    portalFlick(c, px, py, Math.atan2(dy, dx), t, scale);
   }
   private drawStroke(s: Stroke, time: number, dt: number) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
@@ -583,7 +610,7 @@ export class InkVfx implements VfxSystem {
           }
           if (!shot || shot.stuck) { s.life = 0; break; }
           s.power = Number(shot.kind === 'arrow');
-          if (s.power) s.life = 1.6;
+          if (!s.power && s.age >= s.life) { s.life = 0; break; }
           s.dir.copy(shot.vel);
         }
         const tail = Math.min(s.power ? Math.min(0.085, 1.45 / Math.max(1, s.dir.length())) : 0.048, s.age * 0.5);
@@ -595,9 +622,11 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'tell': {
-        const draw = s.power && this.actor(s.id)?.ninjaClass === 'archer';
+        const kind = this.actor(s.id)?.ninjaClass;
+        const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
-        this.glint(s.pos, size * (0.59 + t * t + Math.sin(15 * t) * 0.08), s.color);
+        const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
+        this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
         if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
         break;
       }
@@ -663,13 +692,18 @@ export class InkVfx implements VfxSystem {
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
+    this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
+    const projection = this.camera.projectionMatrix.elements;
+    this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
       s.age += s.type === 'trail' || s.type === 'tell' || portal ? simDt : dt;
-      if (s.age >= s.life) {
+      // Resolve live shots against snapshots before applying any event-only timeout:
+      // even a throw without a kind can turn out to be a long-flying arrow.
+      if (s.age >= s.life && !(s.type === 'trail' && projectiles)) {
         if (portal) this.portalBurst(s);
         s.life = 0; continue;
       }
@@ -706,16 +740,21 @@ export class InkVfx implements VfxSystem {
         continue;
       }
       f.pos.addScaledVector(f.vel, dt); f.pos.y -= f.gravity * dt * dt * 0.5; f.vel.y -= f.gravity * dt;
+      // Re-evaluate each fragment after integration; a leap burst can cross the eye.
+      const depth = f.portal ? this.depth(f.pos) : Infinity;
+      if (depth <= 0.65) continue;
+      const visibility = f.portal ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
+      const limit = f.portal ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
       if (f.tile === Stamp.Mist) {
-        const size = f.size * (1.72 - fade);
-        this.billboard(f.pos, f.tile, size * f.stretch, size, f.rotation, f.color, 0.49 * fade);
+        const size = Math.min(f.size * (1.72 - fade), limit * 2);
+        this.billboard(f.pos, f.tile, size * f.stretch, size, f.rotation, f.color, 0.49 * fade * visibility);
         continue;
       }
-      const size = f.size * (0.52 + fade * 0.48);
+      const size = Math.min(f.size * (0.52 + fade * 0.48), limit);
       this.v.copy(f.vel).normalize();
       this.q.setFromUnitVectors(right, this.v).multiply(this.roll.setFromAxisAngle(right, f.rotation + f.age * 11));
       this.m.compose(f.pos, this.q, this.scale.set(size * f.stretch, size, size * (f.tile === Stamp.Shard ? 0.46 : 1)));
-      const alpha = unit(1.79 * fade);
+      const alpha = unit(1.79 * fade) * visibility;
       this.drops.add(this.m, f.color, f.color === blue || f.color === mist ? 0.72 * alpha : alpha, f.tile, f.rotation);
       if (f.tile === Stamp.Brush) {
         this.tangent.subVectors(this.camera.position, f.pos).cross(this.v).normalize();

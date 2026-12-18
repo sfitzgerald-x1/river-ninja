@@ -48,7 +48,8 @@ let vanish = -1, appear = -1, drawing = false, parry = false;
 const arrow = { id: 0, kind: 'arrow', owner: 'enemy', pos: new T.Vector3(), vel: new T.Vector3(), spin: 0, stuck: false as boolean } satisfies ProjectileView;
 let flight = -1;
 // Sandbox shaft: the current shared character renderer treats arrows as shuriken.
-const shaft = new T.Group();
+const shaft = new T.Group(), arrowAxis = new T.Vector3();
+const gravity = 12, flightTime = 0.55;
 const wood = new T.MeshBasicMaterial({ color: 0x161317 });
 const fletching = new T.MeshBasicMaterial({ color: 0xb62114 });
 const rod = new T.Mesh(new T.CylinderGeometry(0.014, 0.014, 0.84, 6), wood);
@@ -137,14 +138,17 @@ function arrowStep(dt: number) {
     flight = time; arrow.id = ++serial; arrow.stuck = false;
     arrow.pos.copy(guard.pos); arrow.pos.y += 1.31;
     // Slow the shot for inspection, without changing the game's projectile tuning.
-    arrow.vel.set(-2.1, parry ? 0.87 : 0, 2.05).sub(arrow.pos).multiplyScalar(1 / 0.55);
-    shaft.quaternion.setFromUnitVectors(normal, new T.Vector3().copy(arrow.vel).normalize());
+    arrow.vel.set(-2.1, parry ? 0.87 : 0, 2.05).sub(arrow.pos).multiplyScalar(1 / flightTime);
+    arrow.vel.y += 0.5 * gravity * flightTime;
     events.emit('throw', { kind: 'arrow', projectileId: arrow.id, ownerId: guard.id, pos: arrow.pos, vel: arrow.vel });
   }
   if (flight < 0) return;
   if (arrow.stuck) { if (time - flight > 1.8) flight = -1; return; }
   if (time - flight < 0.22) { guard.anim = 'bowRelease'; guard.animProgress = (time - flight) / 0.22; }
   arrow.pos.addScaledVector(arrow.vel, dt);
+  arrow.pos.y -= 0.5 * gravity * dt * dt;
+  arrow.vel.y -= gravity * dt;
+  shaft.quaternion.setFromUnitVectors(normal, arrowAxis.copy(arrow.vel).normalize());
   if (parry && time - flight >= 0.27) {
     events.emit('deflect', { attackerId: player.id, targetId: arrow.id, pos: arrow.pos }); flight = -1;
     if (held < 0) { player.anim = 'swipe'; player.animTime = 0; swingTime = time - 0.08; }
