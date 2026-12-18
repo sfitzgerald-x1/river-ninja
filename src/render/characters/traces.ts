@@ -103,7 +103,13 @@ export class Traces {
   }
   update(v: CharacterView, rig: Rig, root: T.Group, time: number) {
     const a = v.anim,
-      slash = a === 'swipe' || a === 'airSwipe' || a === 'chargeSpin' || a === 'sweep' || a === 'slam';
+      slash =
+        a === 'swipe' ||
+        a === 'airSwipe' ||
+        a === 'chargeSpin' ||
+        (a === 'rush' && v.boss !== 'banditKing') ||
+        a === 'sweep' ||
+        a === 'slam';
     const fast = rig.motion?.intensity ?? 0;
     this.mesh.visible = !v.hidden && (slash || fast > 0.18 || a === 'dodge');
     if (!this.mesh.visible) {
@@ -134,7 +140,7 @@ export class Traces {
         if (reset) tangent.array.fill(0, first * 6, (first + samples) * 6);
         continue;
       }
-      const extent = blade ? (v.kind === 'shogun' ? 1.85 : 1) : 0;
+      const extent = blade ? (v.kind === 'shogun' && (!v.boss || v.boss === 'shogun') ? 1.85 : 1) : 0;
       this.now
         .set(0, 0.122 * extent, 1.059 * extent)
         .applyMatrix4(rig.parts[joint].matrixWorld)

@@ -11,10 +11,12 @@ import { createStage } from '../../core/three';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
+import { ascent, ascentViews } from './ascent';
 
 const controller = new AbortController(), { signal } = controller;
-const query = new URLSearchParams(location.search), valley = query.get('valley');
-const stage = createStage(document.body, signal), level = valley ? buildRiverValley() : makeTestLevel();
+const query = new URLSearchParams(location.search), kit = query.get('kit');
+const valley = kit || query.get('valley');
+const stage = createStage(document.body, signal), level = kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -169,7 +171,7 @@ world.init(level, stage.scene, stage.renderer);
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(kit ? ['G / V previous / next landmark · Q summit · R reset'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -238,6 +240,14 @@ const physics = valley ? new PhysicsWorld(level) : null;
 let stop = 0;
 function visit(name: string) {
   overlay.classList.add('hidden');
+  if (kit) {
+    const names=Object.keys(ascentViews);
+    stop=names.indexOf(name);
+    if(stop<0) stop=names.indexOf('temple');
+    const [x,dy,z,yaw,pitch,fov]=ascentViews[names[stop]];
+    const deck=name==='crossing' ? level.solids.find(s=>s.tag==='bridge') : undefined;
+    return frame(x,(deck?.box.max.y ?? terrain.height(x,z))+dy,z,yaw,pitch,fov);
+  }
   if (fire) {
     const {x,y,z}=fire.pos;
     if(name==='clearing') return frame(x-4.2,y+1.6,z-16.3,.14,.316,69);
@@ -299,13 +309,13 @@ window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   if (valley) {
-    const names = Object.keys(stops);
+    const names = Object.keys(kit ? ascentViews : stops);
     switch (e.code) {
       case 'Tab':
         e.preventDefault(); closed = !closed;
         for (const fort of level.forts) world.setGateClosed(fort.id, closed);
         return;
-      case 'KeyQ': case 'KeyP': return visit('vista');
+      case 'KeyQ': case 'KeyP': return visit(kit?'summit':'vista');
       case 'KeyF': return visit('fort');
       case 'KeyV': return visit(names[(stop + 1) % names.length]);
       case 'KeyG': return visit(names[(stop + names.length - 1) % names.length]);

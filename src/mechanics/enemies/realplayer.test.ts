@@ -5,7 +5,7 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { dist3 } from '../../core/math';
 import { chestOf } from '../shared/targeting';
 import { NINJA } from '../shared/tuning';
-import { at, setup, setupReal, spawn } from './testkit';
+import { at, perchLevel, setup, setupReal, spawn } from './testkit';
 
 const PI = Math.PI;
 type Kind = 'stub' | 'real';
@@ -80,7 +80,7 @@ describe.each(['stub', 'real'] as Kind[])('player seam with the %s player', (kin
   });
 
   it('a thrown shuriken dodged with a roll does not hit', () => {
-    const w = make(kind)([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    const w = make(kind)([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel());
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
     let rolled = -1;
@@ -109,7 +109,7 @@ describe('real player only', () => {
   });
 
   it('a ninja shuriken cut out of the air by a swipe (real combat kit)', () => {
-    const w = setupReal([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), undefined, 0);
+    const w = setupReal([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel(), 0);
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
     let swung = -1;

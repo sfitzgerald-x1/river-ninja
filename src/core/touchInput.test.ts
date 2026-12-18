@@ -58,13 +58,15 @@ describe('Input virtual (touch) controls', () => {
     const inp = new Input();
     inp.setVirtual({ attack: true }, { x: 0, y: 0 });
     expect(inp.sample().pressed.attack).toBe(true);
-    fire('keydown', 'KeyF'); // F = attack while the touch button already holds it
+    inp.setVirtual({ jump: true }, { x: 0, y: 0 });
+    expect(inp.sample().pressed.jump).toBe(true);
+    fire('keydown', 'Space'); // Space = jump while the touch button already holds it
     const a = inp.sample();
-    expect(a.pressed.attack).toBe(false);
-    fire('keyup', 'KeyF'); // releasing the key must not release the touch hold
+    expect(a.pressed.jump).toBe(false);
+    fire('keyup', 'Space'); // releasing the key must not release the touch hold
     const b = inp.sample();
-    expect(b.released.attack).toBe(false);
-    expect(b.down.attack).toBe(true);
+    expect(b.released.jump).toBe(false);
+    expect(b.down.jump).toBe(true);
   });
 
   it('window blur releases virtual controls', () => {
@@ -105,13 +107,26 @@ describe('Input virtual (touch) controls', () => {
     };
     mouse('mousedown', 0); // left click = attack
     expect(inp.sample().pressed.attack).toBe(true);
-    fire('keydown', 'KeyF'); // F while the mouse already holds attack: no second press
+    inp.setVirtual({ attack: true }, { x: 0, y: 0 }); // touch strike while the mouse already holds attack: no second press
     expect(inp.sample().pressed.attack).toBe(false);
-    fire('keyup', 'KeyF'); // releasing F must not release the held mouse button
+    inp.setVirtual({}, { x: 0, y: 0 }); // lifting the touch must not release the held mouse button
     const a = inp.sample();
     expect(a.released.attack).toBe(false);
     expect(a.down.attack).toBe(true);
     mouse('mouseup', 0);
     expect(inp.sample().released.attack).toBe(true);
+  });
+
+  it('X / R / F press only the abilities (Berserk / Fire / Phase); E throws (user design)', () => {
+    listeners.clear();
+    const inp = new Input();
+    for (const [code, action] of [['KeyX', 'ability1'], ['KeyR', 'ability2'], ['KeyF', 'ability3'], ['KeyE', 'throw']] as const) {
+      fire('keydown', code);
+      const s = inp.sample();
+      const pressed = Object.entries(s.pressed).filter(([, v]) => v).map(([k]) => k);
+      expect(pressed).toEqual([action]);
+      fire('keyup', code);
+      inp.sample();
+    }
   });
 });

@@ -5,6 +5,7 @@ import { distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { COMBAT } from '../shared/tuning';
 import { squadFor } from './index';
+import { PURSUIT } from './nav';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 const PI = Math.PI;
@@ -45,7 +46,7 @@ describe('climbing pursuers', () => {
     expect(r.maxY).toBeLessThan(1);
   });
 
-  it('a hit while climbing knocks it off: it falls, is hurt, and recovers on the ground', () => {
+  it('a hit while climbing knocks it off: it falls, staggers on landing (PURSUIT.knockStagger), and recovers', () => {
     const w = setup([spawn(900, at(12, 0, 74), 0)], at(12, 12, 86));
     w.run(0.1);
     const n = w.ninjas[0];
@@ -54,13 +55,16 @@ describe('climbing pursuers', () => {
     expect(n.view().anim).toBe('climb');
     const y0 = n.pos.y;
     deliverHit(w.ctx(), n, makeHit({ id: 77, pos: at(12, y0, 70) }, n, { kind: 'shuriken', damage: 8, knockback: 2.5 }));
-    expect(n.view().anim === 'hurt' || n.debug().action === 'hurt').toBe(true);
+    expect(n.debug().action).toBe('fall');
     expect(n.debug().holdsClimb).toBe(false);
     let landed = false;
+    let staggered = 0;
     w.run(2.5, emptyInput(), () => {
       if (n.pos.y < 0.5 && n.view().grounded) landed = true;
+      if (n.debug().action === 'stagger') staggered++;
     });
     expect(landed).toBe(true);
+    expect(Math.abs(staggered - Math.round(PURSUIT.knockStagger * 60))).toBeLessThanOrEqual(1);
     expect(n.alive()).toBe(true);
     expect(n.debug().action === 'none' || n.debug().action === 'climb').toBe(true); // recovered (and may climb again)
   });
@@ -83,14 +87,14 @@ describe('climbing pursuers', () => {
     expect(anims2.has('climb')).toBe(false);
   });
 
-  it('only one climber per squad at a time; the others hold and throw', () => {
+  it('at most PURSUIT.maxInTransit pursuers per squad at a time', () => {
     const w = setup([spawn(900, at(12, 0, 74), 0), spawn(901, at(14, 0, 74), 0), spawn(902, at(10, 0, 74), 0)], at(12, 12, 86));
     w.run(0.1);
     for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
     const sq = squadFor(w.sim.physics, 1);
     w.run(5, emptyInput(), () => {
-      expect(sq.climbers.size).toBeLessThanOrEqual(1);
-      expect(w.ninjas.filter((n) => n.view().anim === 'climb').length).toBeLessThanOrEqual(1);
+      expect(sq.climbers.size).toBeLessThanOrEqual(PURSUIT.maxInTransit);
+      expect(w.ninjas.filter((n) => n.view().anim === 'climb').length).toBeLessThanOrEqual(PURSUIT.maxInTransit);
     });
   });
 });
