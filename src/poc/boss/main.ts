@@ -17,6 +17,7 @@ import { createStage } from '../../core/three';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { buildHudView, isBossActor, spawnEnemies } from '../../mechanics/shared/enemy';
 import { stubShuriken, StubPlayer } from '../../mechanics/shared/testing/stubs';
+import { PLAYER_START, TELEPORTS } from './teleports';
 import { createTestCombat } from './testCombat';
 
 const stage = createStage();
@@ -27,14 +28,6 @@ const world = new GreyboxWorld();
 const chars = new GreyboxCharacters();
 chars.init(stage.scene);
 
-const PLAYER_START: Vec3 = { x: 0, y: 0, z: 138 }; // outside the gate, facing the fort
-/** T cycles these (the StubPlayer cannot climb): wall top → courtyard → plunge over his head → outside the gate. */
-const TELEPORTS: { name: string; pos: Vec3; yaw: number }[] = [
-  { name: 'south wall top', pos: { x: -8, y: 8.02, z: 150.75 }, yaw: 0 },
-  { name: 'courtyard', pos: { x: 0, y: 0.02, z: 158 }, yaw: 0 },
-  { name: 'plunge (falling over his head — press E)', pos: { x: 0, y: 8.5, z: 176.2 }, yaw: Math.PI },
-  { name: 'outside the gate', pos: { ...PLAYER_START }, yaw: 0 },
-];
 
 let level: Level;
 let sim: Sim;
@@ -136,6 +129,9 @@ window.addEventListener('keydown', (e) => {
       say(`teleport: ${tp.name}`);
       break;
     }
+    case 'KeyQ': // left-hand alternative to F1 (this POC has no lock-on)
+      debug = !debug;
+      break;
     case 'KeyV':
       boss.debugStartAttack('slam', ctx);
       say('demo: slam now');
@@ -150,11 +146,11 @@ window.addEventListener('keydown', (e) => {
 pocOverlay('Shogun Boss', [
   'Click the view to capture the mouse (look around); Esc releases it.',
   'W A S D move · Space jump (jump the sweep and the shockwave ring)',
-  'Shift tap: dodge roll (i-frames pass through attacks) · Shift hold: sprint',
+  'Shift tap: dodge roll (i-frames pass through attacks) · Shift hold or X: sprint',
   'Left click or F: attack (hold ≥ 0.6 s + release = heavy)',
   'C or Ctrl: sneak, then E behind him — or from the wall top / a plunge — before he notices = ambush (30 %)',
-  'T: teleport (wall top → courtyard → plunge over his head → outside) · 1 / 2 / 3: force phase · G: ghost · V: make him slam now · Z: reset',
-  'Red outline = telegraph (wind-up), filled = active; dark ring = shockwave. F1: debug text',
+  'T: teleport (wall top → plunge over his head, still unaware: press E while falling → courtyard → outside) · 1 / 2 / 3: force phase · G: ghost · V: make him slam now · Z: reset',
+  'Red outline = telegraph (wind-up), filled = active; dark ring = shockwave. F1 or Q: debug text',
 ]);
 
 // ---------------------------------------------------------------- telegraph volumes in the scene

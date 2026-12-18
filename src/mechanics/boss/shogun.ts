@@ -4,15 +4,18 @@
 //   approach (walk SHOGUN.walkSpeed, turn SHOGUN.turnRate) ─in range & in his cone→ telegraph
 //   telegraph ('windup', enemyTelegraph with the real duration, yaw tracks at windupTurnRate) → active (yaw locked) → recover → approach
 //   any ─poise ≤ 0→ stagger (SHOGUN.staggerTime, damage × staggerDamageMul) → approach (poise refilled). His ONLY stagger.
-//   phase change (HP ≤ 60 % / 30 %) → roar (1 s, cannot be staggered, shake) as soon as the current action ends
-//   player dead / ignored / outside the courtyard for SHOGUN.leashTime → return to his post (poise refilled) → waiting (alert)
+//   phase change (HP ≤ 60 % / 30 %) → one 1 s roar per phase crossed (cannot be staggered, shake), after the current action
+//   CANCEL (checked first every step, before shockwaves move and before any engaged state runs):
+//     player dead or ghosted → at once;  living player outside the courtyard for SHOGUN.leashTime → at once
+//     → attack, shockwaves, queued follow-up and target dropped, poise refilled → return to his post → waiting (alert)
 //   hp ≤ 0 → dead (bossDefeated once)
 //
 // He senses only through shared/perception (canSee / canHear) and hits only through deliverHit (wall checks on).
+// Every attack owns ONE HitOnce shared by all of its volumes (sweep wedge / slam impact + every ring it releases).
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxContainsXZ, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox } from '../../core/physics';
+import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, type AlertReason, type BossActor } from '../shared/enemy';
 import { HitOnce, hostileTo, swipePlaneNormal, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -20,26 +23,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { COMBAT, SHOGUN } from '../shared/tuning';
-import {
-  AMBUSH_STAGGER,
-  ATTACKS,
-  BOSS_HEIGHT,
-  BOSS_RADIUS,
-  BOSS_VISION,
-  CHEST_HEIGHT,
-  REACH_UP,
-  ROAR_TIME,
-  ROAR_TRAUMA,
-  SECOND_RING_DELAY,
-  SLAM_TRAUMA,
-  slamCenter,
-  STOP_DISTANCE,
-  sweepWedge,
-  telegraphFor,
-  WALK_CONE,
-  type AttackDef,
-  type AttackId,
-} from './attacks';
+import { ATTACKS, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHEST_HEIGHT, reachableSlamCenter, slamCenter, sweepWedge, telegraphFor, WALK_CONE, type AttackDef, type AttackId } from './attacks';
 
 export type ShogunState = 'dormant' | 'approach' | 'telegraph' | 'active' | 'recover' | 'stagger' | 'roar' | 'return' | 'waiting' | 'dead';
 
@@ -49,7 +33,17 @@ interface Ring {
   radius: number;
   /** Seconds before it starts expanding (phase-3 second ring). */
   delay: number;
+  /** The HitOnce of the attack that released it (shared with the impact and its sibling ring). */
   once: HitOnce;
+}
+
+/** The attack in progress: its definition, the phase it was started in (everything it does uses that phase), its hits. */
+interface AttackRun {
+  def: AttackDef;
+  phase: 1 | 2 | 3;
+  telegraph: number;
+  once: HitOnce;
+  landed: boolean;
 }
 
 /** Snapshot for the POC's debug drawing and for tests (not part of the contract). */
@@ -62,12 +56,15 @@ export interface ShogunDebug {
   /** The current attack's volume: drawn as an outline during the telegraph, filled while active. */
   attack: { id: AttackId; active: boolean; progress: number; wedge?: Wedge; sphere?: { center: Vec3; radius: number } } | null;
   rings: { center: Vec3; radius: number; thickness: number }[];
+  /** Queued follow-up (a whiffed sweep queues a slam). */
+  forceNext: AttackId | null;
+  pendingRoars: number;
   outside: number;
   courtyard: Box3;
 }
 
 const EPS = 1e-6;
-/** Horizontal friction on knockback / sliding (m/s²). */
+/** Deceleration of a received knockback impulse (m/s²). */
 const FRICTION = 30;
 /** Arrival tolerance at his post (m). */
 const ARRIVE = 0.15;
@@ -91,14 +88,11 @@ export class Shogun implements BossActor {
 
   private state: ShogunState = 'dormant';
   private stateTime = 0;
-  private attack: AttackDef | null = null;
-  private attackTelegraph = 0;
-  private readonly once = new HitOnce();
-  private attackLanded = false;
+  private attack: AttackRun | null = null;
   private forceNext: AttackId | null = null;
   private rings: Ring[] = [];
   private phase: 1 | 2 | 3 = 1;
-  private pendingRoar = false;
+  private pendingRoars = 0;
   private engagedEmitted = false;
   private defeatedEmitted = false;
   private aware: Awareness = 'unaware';
@@ -109,11 +103,14 @@ export class Shogun implements BossActor {
   private deadTime = 0;
   private grounded = false;
   private placed = false;
+  /** Received knockback (already resisted), decaying; composed with his walking velocity every step. */
+  private push = { x: 0, z: 0 };
   /** Dormant: yaw he turns toward after hearing something (he still has to SEE the player to engage). */
   private lookYaw: number | null = null;
   private targetId: number | null = null;
   /** Sign of his last engaged turn: kept while the player is behind his shoulders so he commits to one direction. */
   private turnDir: -1 | 0 | 1 = 0;
+  private physics: PhysicsWorld | null = null;
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
 
@@ -181,7 +178,8 @@ export class Shogun implements BossActor {
         this.die(ctx);
         return { applied: true, damage: r.damage, killed: true };
       }
-      this.enterStagger(AMBUSH_STAGGER);
+      this.poiseIdle = 0;
+      this.enterStagger(SHOGUN.ambushStagger);
       this.updatePhase(ctx);
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
@@ -191,18 +189,19 @@ export class Shogun implements BossActor {
     const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : SHOGUN.damageTakenMul;
     const staggerMul = this.state === 'stagger' ? SHOGUN.staggerDamageMul : 1;
     const r = this.health.damage(raw * armour * staggerMul);
-    this.vel.x += hit.knockback.x * SHOGUN.knockbackTakenMul;
-    this.vel.z += hit.knockback.z * SHOGUN.knockbackTakenMul;
+    this.push.x += hit.knockback.x * SHOGUN.knockbackTakenMul;
+    this.push.z += hit.knockback.z * SHOGUN.knockbackTakenMul;
     this.engage(ctx);
     if (r.killed) {
       this.die(ctx);
       return { applied: true, damage: r.damage, killed: true };
     }
+    // Every applied hit restarts the poise-regen delay — also during a roar or a stagger.
+    this.poiseIdle = 0;
     // Hits never interrupt him (`heavy` included). Only a poise break does — poise is never scaled by his armour.
     let staggered = false;
     if (this.state !== 'stagger' && this.state !== 'roar') {
       this.poise -= asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
-      this.poiseIdle = 0;
       if (this.poise <= 0) {
         this.poise = 0;
         this.enterStagger(SHOGUN.staggerTime);
@@ -216,25 +215,32 @@ export class Shogun implements BossActor {
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
     const dt = ctx.dt;
+    this.physics = ctx.physics;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, BOSS_RADIUS);
     }
     this.health.tick(dt);
     this.stateTime += dt;
-    this.updateRings(ctx);
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.move(ctx, 0);
       return;
     }
+    // 1. Target validity and leash FIRST: nothing of an abandoned fight (attack, shockwave) may act this step.
+    const target = this.target(ctx);
+    const inYard = !!target && boxContains(this.courtyard, target.pos);
+    if (this.engaged) {
+      this.outside = inYard ? 0 : this.outside + dt;
+      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight();
+    }
+    // 2. Shockwaves of the fight in progress.
+    this.updateRings(ctx);
+    // 3. Poise regeneration.
     if (this.state !== 'stagger') {
       this.poiseIdle += dt;
       if (this.poiseIdle >= SHOGUN.poiseRegenDelay) this.poise = Math.min(SHOGUN.poise, this.poise + SHOGUN.poiseRegen * dt);
     }
-    const target = this.target(ctx);
-    const inYard = !!target && boxContains(this.courtyard, target.pos);
-    if (this.engaged) this.outside = inYard ? 0 : this.outside + dt;
 
     let speed = 0; // forward walking speed this step
     switch (this.state) {
@@ -250,30 +256,27 @@ export class Shogun implements BossActor {
         break;
       }
       case 'approach': {
-        if (this.pendingRoar) {
+        if (this.pendingRoars > 0) {
           this.startRoar(ctx);
           break;
         }
-        if (!target || this.outside >= SHOGUN.leashTime) {
-          this.beginReturn();
-          break;
-        }
-        speed = this.think(ctx, target, inYard);
+        if (target) speed = this.think(ctx, target, inYard);
         break;
       }
       case 'telegraph': {
         if (target) this.turnToward(yawToward(this.pos, target.pos), SHOGUN.windupTurnRate, dt);
-        if (this.stateTime >= this.attackTelegraph - EPS) this.beginActive(ctx);
+        if (this.attack && this.stateTime >= this.attack.telegraph - EPS) this.beginActive(ctx);
         break;
       }
       case 'active': {
-        if (this.attack && this.stateTime < this.attack.active - EPS) this.activeFrame(ctx);
+        if (this.attack && this.stateTime < this.attack.def.active - EPS) this.activeFrame(ctx);
         else this.enter('recover');
         break;
       }
       case 'recover': {
-        if (this.attack && this.stateTime >= this.attack.recover - EPS) {
-          if (this.attack.id === 'sweep' && !this.attackLanded) this.forceNext = 'slam'; // a whiffed sweep → slam
+        const a = this.attack;
+        if (!a || this.stateTime >= a.def.recover - EPS) {
+          if (a && a.def.id === 'sweep' && !a.landed) this.forceNext = 'slam'; // a whiffed sweep → slam
           this.attack = null;
           this.afterAction(ctx);
         }
@@ -288,7 +291,7 @@ export class Shogun implements BossActor {
         break;
       }
       case 'roar': {
-        if (this.stateTime >= ROAR_TIME - EPS) this.enter('approach');
+        if (this.stateTime >= SHOGUN.roarTime - EPS) this.afterAction(ctx); // a second pending roar follows at once
         break;
       }
       case 'return': {
@@ -326,31 +329,30 @@ export class Shogun implements BossActor {
     this.yaw = wrapAngle(this.yaw + step);
     const ang = Math.abs(angleDiff(this.yaw, want));
     const dist = distXZ(this.pos, target.pos);
-    if (target.pos.y - this.pos.y <= REACH_UP) {
+    if (target.pos.y - this.pos.y <= SHOGUN.maxTargetHeight) {
       const id = this.chooseAttack(dist, ang);
       if (id) {
         this.startAttack(ctx, id);
         return 0;
       }
     }
+    // A queued slam closes in to its own range even inside the usual stop distance.
+    const stop = this.forceNext ? Math.min(SHOGUN.stopDistance, ATTACKS[this.forceNext].range * 0.9) : SHOGUN.stopDistance;
     // He holds the courtyard: no chasing a player who left it, and never a step out of it.
-    if (!inYard || ang >= WALK_CONE || dist <= STOP_DISTANCE) return 0;
+    if (!inYard || ang >= WALK_CONE || dist <= stop) return 0;
     const f = forwardFromYaw(this.yaw);
     const ahead = SHOGUN.walkSpeed * ctx.dt + BOSS_RADIUS;
-    const next = { x: this.pos.x + f.x * ahead, y: this.pos.y, z: this.pos.z + f.z * ahead };
-    return boxContainsXZ(this.courtyard, next.x, next.z) ? SHOGUN.walkSpeed : 0;
+    return boxContainsXZ(this.courtyard, this.pos.x + f.x * ahead, this.pos.z + f.z * ahead) ? SHOGUN.walkSpeed : 0;
   }
 
   private chooseAttack(dist: number, ang: number): AttackId | null {
     const fits = (a: AttackDef) => dist <= a.range && ang <= a.cone;
     if (this.forceNext) {
+      // the queued follow-up stays pending until it fits (he closes in for it); nothing else is chosen meanwhile
       const f = ATTACKS[this.forceNext];
-      if (fits(f)) {
-        this.forceNext = null;
-        return f.id;
-      }
-      if (!fits(ATTACKS.sweep)) return null; // keep the follow-up while he closes in
+      if (!fits(f)) return null;
       this.forceNext = null;
+      return f.id;
     }
     if (fits(ATTACKS.slam)) return this.rng.chance(0.5) ? 'sweep' : 'slam';
     if (fits(ATTACKS.sweep)) return 'sweep';
@@ -358,26 +360,28 @@ export class Shogun implements BossActor {
   }
 
   private startAttack(ctx: SimContext, id: AttackId): void {
-    this.attack = ATTACKS[id];
-    this.attackTelegraph = telegraphFor(this.attack, this.phase);
+    const def = ATTACKS[id];
+    // the phase is snapshotted here: a threshold crossed mid-attack changes nothing about this attack
+    this.attack = { def, phase: this.phase, telegraph: telegraphFor(def, this.phase), once: new HitOnce(), landed: false };
     this.enter('telegraph');
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: this.attack.telegraphKind, duration: this.attackTelegraph });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: def.telegraphKind, duration: this.attack.telegraph });
   }
 
   private beginActive(ctx: SimContext): void {
     const a = this.attack;
     this.enter('active');
-    this.attackLanded = false;
-    this.once.reset();
     if (!a) return;
-    if (a.id === 'sweep') {
+    if (a.def.id === 'sweep') {
       const w = sweepWedge(this.pos, this.yaw);
       ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 0), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
     } else {
-      ctx.events.emit('shake', { trauma: SLAM_TRAUMA });
-      const center = slamCenter(this.pos, this.yaw);
-      this.rings.push({ center, radius: 0, delay: 0, once: new HitOnce() });
-      if (this.phase === 3) this.rings.push({ center: { ...center }, radius: 0, delay: SECOND_RING_DELAY, once: new HitOnce() });
+      ctx.events.emit('shake', { trauma: slam.trauma });
+      // shockwaves only start from a point he can reach (never beyond a wall), and share the attack's HitOnce
+      const center = reachableSlamCenter(ctx.physics, this.pos, this.yaw);
+      if (center) {
+        this.rings.push({ center, radius: 0, delay: 0, once: a.once });
+        if (a.phase === 3) this.rings.push({ center: { ...center }, radius: 0, delay: slam.secondRingDelay, once: a.once });
+      }
     }
     this.activeFrame(ctx);
   }
@@ -386,11 +390,16 @@ export class Shogun implements BossActor {
     const a = this.attack;
     if (!a) return;
     const hostile = hostileTo(this.faction);
-    const targets = a.id === 'sweep' ? targetsInWedge(ctx, sweepWedge(this.pos, this.yaw), hostile) : targetsInSphere(ctx, slamCenter(this.pos, this.yaw), slam.radius, hostile, { origin: this.chest() });
+    let targets: Actor[];
+    if (a.def.id === 'sweep') targets = targetsInWedge(ctx, sweepWedge(this.pos, this.yaw), hostile);
+    else {
+      const c = reachableSlamCenter(ctx.physics, this.pos, this.yaw) ?? { ...this.pos };
+      targets = targetsInSphere(ctx, c, slam.radius, hostile, { origin: this.chest() });
+    }
     for (const t of targets) {
-      if (!this.once.first(t.id)) continue; // a dodged contact also uses up the swing for that target
-      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: a.damage, knockback: a.knockback }));
-      if (res.applied) this.attackLanded = true;
+      if (!a.once.first(t.id)) continue; // a dodged contact also uses up the attack for that target
+      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: a.def.damage, knockback: a.def.knockback }));
+      if (res.applied) a.landed = true;
     }
   }
 
@@ -416,16 +425,14 @@ export class Shogun implements BossActor {
 
   private move(ctx: SimContext, speed: number): void {
     const dt = ctx.dt;
-    if (speed > 0) {
-      const f = forwardFromYaw(this.yaw);
-      this.vel.x = f.x * speed;
-      this.vel.z = f.z * speed;
-    } else {
-      const h = Math.hypot(this.vel.x, this.vel.z);
-      const k = h > 1e-9 ? Math.max(0, h - FRICTION * dt) / h : 0;
-      this.vel.x *= k;
-      this.vel.z *= k;
-    }
+    // received knockback decays on its own; walking never overwrites it
+    const h = Math.hypot(this.push.x, this.push.z);
+    const k = h > 1e-9 ? Math.max(0, h - FRICTION * dt) / h : 0;
+    this.push.x *= k;
+    this.push.z *= k;
+    const f = forwardFromYaw(this.yaw);
+    this.vel.x = f.x * speed + this.push.x;
+    this.vel.z = f.z * speed + this.push.z;
     this.vel.y = applyGravity(this.vel.y, dt); // semi-implicit Euler: gravity first, then move
     const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT }, dt, { wasGrounded: this.grounded });
     this.grounded = c.grounded;
@@ -472,10 +479,15 @@ export class Shogun implements BossActor {
     }
   }
 
-  private beginReturn(): void {
-    this.poise = SHOGUN.poise;
-    this.forceNext = null;
+  /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. */
+  private cancelFight(): void {
     this.attack = null;
+    this.rings = [];
+    this.forceNext = null;
+    this.targetId = null;
+    this.outside = 0;
+    this.poise = SHOGUN.poise;
+    this.poiseIdle = Infinity;
     this.enter('return');
   }
 
@@ -486,31 +498,33 @@ export class Shogun implements BossActor {
   }
 
   private afterAction(ctx: SimContext): void {
-    if (this.pendingRoar) this.startRoar(ctx);
+    if (this.pendingRoars > 0) this.startRoar(ctx);
     else this.enter('approach');
   }
 
   private startRoar(ctx: SimContext): void {
-    this.pendingRoar = false;
+    this.pendingRoars--;
     this.attack = null;
     this.enter('roar');
-    ctx.events.emit('shake', { trauma: ROAR_TRAUMA });
+    ctx.events.emit('shake', { trauma: SHOGUN.roarTrauma });
   }
 
   private updatePhase(ctx: SimContext): void {
     const f = this.health.hp / this.health.max;
     const p: 1 | 2 | 3 = f <= SHOGUN.phase3At ? 3 : f <= SHOGUN.phase2At ? 2 : 1;
     if (p <= this.phase) return;
+    this.pendingRoars += p - this.phase; // one roar per threshold crossed
     this.phase = p;
-    this.pendingRoar = true;
-    // roar now unless he is mid-action (telegraph / active / recover / stagger finish first)
+    // roar now unless he is mid-action (telegraph / active / recover / stagger / roar finish first)
     if (this.state === 'approach' || this.state === 'return' || this.state === 'waiting') this.startRoar(ctx);
   }
 
   private die(ctx: SimContext): void {
     this.attack = null;
     this.rings = [];
+    this.forceNext = null;
     this.targetId = null;
+    this.pendingRoars = 0;
     this.enter('dead');
     if (!this.defeatedEmitted) {
       this.defeatedEmitted = true;
@@ -526,7 +540,7 @@ export class Shogun implements BossActor {
     this.engage(ctx);
     if (p !== this.phase) {
       this.phase = p;
-      this.pendingRoar = true;
+      this.pendingRoars = 1;
       if (this.state === 'approach') this.startRoar(ctx);
     }
   }
@@ -542,9 +556,9 @@ export class Shogun implements BossActor {
     const a = this.attack;
     let attack: ShogunDebug['attack'] = null;
     if (a && (this.state === 'telegraph' || this.state === 'active')) {
-      attack = { id: a.id, active: this.state === 'active', progress: this.animProgress() };
-      if (a.id === 'sweep') attack.wedge = sweepWedge(this.pos, this.yaw);
-      else attack.sphere = { center: slamCenter(this.pos, this.yaw), radius: slam.radius };
+      attack = { id: a.def.id, active: this.state === 'active', progress: this.animProgress() };
+      if (a.def.id === 'sweep') attack.wedge = sweepWedge(this.pos, this.yaw);
+      else attack.sphere = { center: (this.physics && reachableSlamCenter(this.physics, this.pos, this.yaw)) || slamCenter(this.pos, this.yaw), radius: slam.radius };
     }
     return {
       state: this.state,
@@ -554,6 +568,8 @@ export class Shogun implements BossActor {
       phase: this.phase,
       attack,
       rings: this.rings.filter((r) => r.delay <= 0).map((r) => ({ center: { ...r.center }, radius: r.radius, thickness: slam.waveThickness })),
+      forceNext: this.forceNext,
+      pendingRoars: this.pendingRoars,
       outside: this.outside,
       courtyard: this.courtyard,
     };
@@ -564,15 +580,15 @@ export class Shogun implements BossActor {
     const t = this.stateTime;
     switch (this.state) {
       case 'telegraph':
-        return clamp(t / this.attackTelegraph, 0, 1);
+        return clamp(t / (this.attack?.telegraph ?? 1), 0, 1);
       case 'active':
-        return clamp(t / (this.attack?.active ?? 1), 0, 1);
+        return clamp(t / (this.attack?.def.active ?? 1), 0, 1);
       case 'recover':
-        return clamp(t / (this.attack?.recover ?? 1), 0, 1);
+        return clamp(t / (this.attack?.def.recover ?? 1), 0, 1);
       case 'stagger':
         return clamp(t / this.staggerFor, 0, 1);
       case 'roar':
-        return clamp(t / ROAR_TIME, 0, 1);
+        return clamp(t / SHOGUN.roarTime, 0, 1);
       default:
         return 0;
     }
@@ -585,11 +601,11 @@ export class Shogun implements BossActor {
         return 'idle';
       case 'approach':
       case 'return':
-        return Math.hypot(this.vel.x, this.vel.z) > 0.2 ? 'walk' : 'idle';
+        return Math.hypot(this.vel.x - this.push.x, this.vel.z - this.push.z) > 0.2 ? 'walk' : 'idle';
       case 'telegraph':
         return 'windup';
       case 'active':
-        return this.attack?.anim ?? 'attack';
+        return this.attack?.def.anim ?? 'attack';
       case 'recover':
         return 'recover';
       case 'stagger':

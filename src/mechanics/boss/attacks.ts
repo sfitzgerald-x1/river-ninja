@@ -3,6 +3,7 @@
 import { BODY_SIZE } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { forwardFromYaw } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
 import { facingWedge, type Wedge } from '../shared/hitbox';
 import type { VisionParams } from '../shared/perception';
 import { SHOGUN } from '../shared/tuning';
@@ -35,8 +36,6 @@ export interface AttackDef {
 
 const { sweep, slam } = SHOGUN;
 const DEG = Math.PI / 180;
-/** Slam is chosen only when the player is within this half-angle of his facing: the sphere sits in front of him. */
-const SLAM_CONE_DEG = 60;
 
 export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
   sweep: {
@@ -61,7 +60,7 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     damage: slam.damage,
     knockback: slam.knockback,
     range: slam.range,
-    cone: SLAM_CONE_DEG * DEG,
+    cone: slam.halfAngleDeg * DEG,
   },
 };
 
@@ -71,30 +70,39 @@ export function sweepWedge(feet: Vec3, yaw: number): Wedge {
   return { ...facingWedge(chest, yaw, sweep.radius, sweep.arcDeg, 0), yMin: feet.y, yMax: feet.y + sweep.bandHeight };
 }
 
-/** Slam impact point: `slam.reach` m in front of him at his feet height (centre of the impact sphere and of the ring). */
+/** Nominal slam impact point: `slam.reach` m in front of him at his feet height. */
 export function slamCenter(feet: Vec3, yaw: number): Vec3 {
   const f = forwardFromYaw(yaw);
   return { x: feet.x + f.x * slam.reach, y: feet.y, z: feet.z + f.z * slam.reach };
 }
 
+/** Height above the ground at which the impact point's reachability is tested (and the ring's wall checks start). */
+export const IMPACT_PROBE = 0.5;
+/** An impact pulled back by a wall stops this far short of it. */
+const WALL_MARGIN = 0.3;
+
+/**
+ * The slam impact point he can actually reach: the nominal point, pulled back along his facing to just before the
+ * first solid / terrain between his body and it (probed 0.5 m above the ground, and visible from his chest).
+ * Null when not even the point at his feet is reachable — then no shockwave is released.
+ */
+export function reachableSlamCenter(physics: PhysicsWorld, feet: Vec3, yaw: number, chestHeight = CHEST_HEIGHT): Vec3 | null {
+  const f = forwardFromYaw(yaw);
+  const at = (d: number): Vec3 => ({ x: feet.x + f.x * d, y: feet.y, z: feet.z + f.z * d });
+  const up = (p: Vec3): Vec3 => ({ x: p.x, y: p.y + IMPACT_PROBE, z: p.z });
+  const chest = { x: feet.x, y: feet.y + chestHeight, z: feet.z };
+  let d: number = slam.reach;
+  const hit = physics.raycast(up(feet), up(at(d)));
+  if (hit) d = Math.max(0, hit.t * d - WALL_MARGIN);
+  const p = at(d);
+  if (!physics.lineOfSight(chest, up(p)) || !physics.lineOfSight(up(feet), up(p))) return null;
+  return p;
+}
+
 /** Telegraph seconds for an attack in a phase (the real duration sent in enemyTelegraph). */
 export const telegraphFor = (a: AttackDef, phase: 1 | 2 | 3): number => a.telegraph * (phase === 3 ? SHOGUN.enrageTelegraphMul : 1);
 
-/** Engage vision: range = SHOGUN.engageRange; cone / vertical limits / eye height per the boss brief (not in tuning yet). */
-export const BOSS_VISION: VisionParams = { range: SHOGUN.engageRange, halfAngleDeg: 70, upDeg: 45, downDeg: 60, eyeHeight: 2.5 };
-
-/** Seconds of the phase-change roar (cannot be staggered). */
-export const ROAR_TIME = 1;
-/** Shake trauma of the roar / of the slam impact. */
-export const ROAR_TRAUMA = 0.6;
-export const SLAM_TRAUMA = 0.55;
-/** Seconds of stagger after a successful ambush. */
-export const AMBUSH_STAGGER = 1;
-/** Phase 3: a second ring follows the first after this many seconds. */
-export const SECOND_RING_DELAY = 0.4;
-/** He stops walking when the player is this close (m, centre to centre) and waits for an opening in his cones. */
-export const STOP_DISTANCE = slam.range * 0.75;
+/** Engage vision (SHOGUN). */
+export const BOSS_VISION: VisionParams = { range: SHOGUN.engageRange, halfAngleDeg: SHOGUN.visionHalfAngleDeg, upDeg: SHOGUN.visionUpDeg, downDeg: SHOGUN.visionDownDeg, eyeHeight: SHOGUN.eyeHeight };
 /** He walks only while the player is within this angle of his facing; otherwise he turns in place. */
-export const WALK_CONE = 60 * DEG;
-/** Feet this far above his feet are out of reach of sweep / slam (v2: the anti-air answers it). */
-export const REACH_UP = 2;
+export const WALK_CONE = SHOGUN.walkHalfAngleDeg * DEG;

@@ -167,7 +167,7 @@ describe('shogun: slam and shockwave', () => {
     expect(h.events('enemyTelegraph').at(-1)).toMatchObject({ kind: 'slam', duration: SHOGUN.slam.telegraph });
     const tele = countAnim(h, 'windup');
     expect(tele).toBe(steps(SHOGUN.slam.telegraph));
-    expect(h.events('shake').length).toBeGreaterThanOrEqual(1);
+    expect(h.events('shake')[0]).toEqual({ trauma: SHOGUN.slam.trauma }); // the impact shake, before the hit's own
     const active = countAnim(h, 'slam');
     expect(Math.abs(active * DT - SHOGUN.slam.active)).toBeLessThanOrEqual(DT);
     expect(h.player.hp()).toBe(PLAYER.maxHp - SHOGUN.slam.damage);
@@ -292,7 +292,7 @@ describe('shogun: animation sync (plan §1.6)', () => {
   it('stagger and roar report progress 0 → 1 over staggerTime / 1 s', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
     for (let i = 0; i < 13; i++) swipe(h);
-    pure(h, 260); // crosses 60 %: the roar follows the stagger
+    pure(h, 100); // staggered (× 0.75): 255 → 180 hp crosses 60 % only: one roar follows the stagger
     checkStates(trace(h), ['stagger', 'alerted']);
   });
 });
@@ -306,9 +306,9 @@ describe('shogun: defence, poise, phases', () => {
     expect(s.damage).toBe(2);
     expect(h.boss.hp()).toBe(313);
     const h2 = harness();
-    const before = h2.boss.vel.z;
-    hit(h2, { damage: 10, knockback: 10, lift: 0 });
-    expect(Math.abs(h2.boss.vel.z - before)).toBeCloseTo(10 * SHOGUN.knockbackTakenMul, 6);
+    hit(h2, { damage: 10, knockback: 10, lift: 0 }); // player outside at z −25: pushes him +Z; he stands (holds the courtyard)
+    h2.step(1);
+    expect(h2.boss.vel.z).toBeCloseTo(10 * SHOGUN.knockbackTakenMul - 30 * DT, 6); // resisted impulse, decaying 30 m/s²
   });
 
   it('poise breaks on the 13th swipe (8 poise each), staggers 1.8 s with × 1.5 damage, then refills', () => {
@@ -351,10 +351,11 @@ describe('shogun: defence, poise, phases', () => {
     expect(h.boss.hp()).toBe(192);
     expect(h.boss.bossInfo().phase).toBe(2);
     expect(h.boss.view().anim).toBe('alerted');
-    expect(h.events('shake').length).toBeGreaterThanOrEqual(1);
+    expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(1);
     expect(countAnim(h, 'alerted')).toBe(steps(1));
     pure(h, 2 * 96); // hp 96 = 30 %
     expect(h.boss.bossInfo().phase).toBe(3);
+    expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(2);
   });
 
   it('the roar waits for the current attack to finish and cannot be staggered', () => {
@@ -472,7 +473,8 @@ describe('shogun: turning, speed, leash, death, HUD', () => {
     h.step(2);
     h.player.health.damage(5);
     h.step(1);
-    expect(h.boss.currentState()).toBe('return');
+    expect(['return', 'waiting']).toContain(h.boss.currentState());
+    expect(h.boss.bossInfo().engaged).toBe(false);
   });
 
   it('bossDefeated exactly once; the boss bar shows only while engaged and alive', () => {

@@ -6,4 +6,4 @@ import { makeShogun } from './shogun';
 export const createShogun: EnemyFactory = (spawn, level) => makeShogun(spawn, level);
 
 export { Shogun, makeShogun, type ShogunDebug, type ShogunState } from './shogun';
-export { ATTACKS, BOSS_VISION, CHEST_HEIGHT, ROAR_TIME, slamCenter, sweepWedge, telegraphFor, type AttackDef, type AttackId } from './attacks';
+export { ATTACKS, BOSS_VISION, CHEST_HEIGHT, reachableSlamCenter, slamCenter, sweepWedge, telegraphFor, type AttackDef, type AttackId } from './attacks';
