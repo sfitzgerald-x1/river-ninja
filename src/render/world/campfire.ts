@@ -7,6 +7,11 @@ import type { Vec3 } from '../../core/math';
 export function campfires(decor: Decor[], field: T.Texture) {
   const sites = decor.filter(d => d.kind === 'campfire');
   if (!sites.length) return;
+  // The great sakura marks the clearing. Only its signal fire sends a
+  // column above the grove; smaller hearths and braziers stay local.
+  const heights=sites.map(site=>site.tag==='brazier' ? 4.2 : decor.some(tree=>
+    tree.kind==='blossom' && tree.scale>=1.65 &&
+    (tree.pos.x-site.pos.x)**2+(tree.pos.z-site.pos.z)**2<16**2) ? 33 : 10.7);
   const points: number[] = [], strokes: number[] = [], index: number[] = [];
   // Wash and bristles first, then the outer flame and the hotter core.
   for (let k = -8; k < 15; k++) {
@@ -43,12 +48,16 @@ export function campfires(decor: Decor[], field: T.Texture) {
           float wave=15.*t-clock*1.47;
           float curl=sin(wave)+.42*sin(2.27*wave+1.3);
           float strand=sin(5.*k+wave*.36)+.53*cos(2.*k-wave);
-          float w=(.21+1.06*t)*(1.-smoothstep(.63,1.,t));
-          p=vec3(3.9*t*t+(.054+t*.63)*curl, .69+instanceMatrix[1].y*t,
-            .69*t+(.045+.45*t)*sin(wave*1.23));
+          float beacon=step(15.,instanceMatrix[1].y);
+          float w=(.21+(1.06+1.49*beacon)*t)*(1.-smoothstep(.68,1.,t));
+          p=vec3((3.9-1.7*beacon)*t*t+(.054+t*(.63+.7*beacon))*curl, .69+instanceMatrix[1].y*t,
+            .69*t+5.7*beacon*t*t+(.045+.45*t)*sin(wave*1.23));
           float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
-          fade=(1.-smoothstep(65.,142.,d))*smoothstep(.0,.08,t)*(1.-smoothstep(.32,1.,t));
+          // Hold the broad wash and dark key line at the far overlook;
+          // ordinary cooking fires and braziers still fade locally.
+          fade=(1.-smoothstep(65.+85.*beacon,142.+48.*beacon,d))*smoothstep(.0,.08-.05*beacon,t)
+            *(1.-smoothstep(.32+.28*beacon,1.,t))*(1.+.76*beacon);
         }else{
           float phase=clock*(5.1+1.8*sin(4.*k))+k*2.39;
           float core=step(9.5,k);
@@ -76,7 +85,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
           float dry=smoothstep(.12,.64,tooth.r*.61+tooth.g*.56-.29*t);
           float wet=k< -7.5?.55:(k< -5.5?.51:.94);
           vec3 tone=k< -7.5||k== -4.?vec3(.76,.72,.67):vec3(.012,.016,.028);
-          gl_FragColor=vec4(tone,fade*edge*dry*wet);
+          gl_FragColor=vec4(tone,min(.95,fade*edge*dry*wet));
         }else{
           float heat=clamp(1.-t+.3*step(9.5,k)+.19*tooth.g-.28*abs(x),0.,1.);
           vec3 ink=mix(vec3(.57,.024,.008),vec3(1.,.26,.021),smoothstep(.12,.58,heat));
@@ -103,7 +112,8 @@ export function campfires(decor: Decor[], field: T.Texture) {
       for(let i=0;i<sites.length;i++) {
         const site=sites[i], d=eye.distanceToSquared(site.pos);
         if (d<best) { best=d; nearest=site; }
-        if (d>145*145) continue;
+        const range=heights[i]>15 ? 193 : 145;
+        if (d>range*range) continue;
         let slot=count;
         if (count===distance.length) {
           slot=0;
@@ -113,7 +123,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
         distance[slot]=d;
         matrix.makeScale(site.scale,1,1).setPosition(site.pos.x,site.pos.y,site.pos.z);
         matrix.elements[4]=(site.seed%373)*.017;
-        matrix.elements[5]=site.tag==='brazier'?4.2:10.7;
+        matrix.elements[5]=heights[i];
         mesh.setMatrixAt(slot,matrix);
       }
       mesh.count=count; mesh.visible=count>0;

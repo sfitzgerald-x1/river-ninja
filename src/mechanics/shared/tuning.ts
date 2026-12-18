@@ -249,13 +249,12 @@ export const COMBAT = {
   // --- circular charge attack: keep attack held ---
   chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD
   chargeFull: 1.0, // s held for charge = 1
-  chargeMoveScale: 0.45, // (old rule: input authority at up to run speed — superseded by chargeMoveSpeed; removed once combat reads the new key)
   chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
-  softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
+  softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.
@@ -488,6 +487,7 @@ export const ARCHER = {
   // run-up ≈ 73 % and lets a sneak timed to the turn through (12 of 12 at 5.5 / 12). Only posts with `watch` scan.
   watchDwell: 12, // s facing its watched route
   postDwell: 6, // s facing its post yaw (looking away from the route): the sneak window
+  distractDwell: 6, // s a POSTED lookout keeps looking at a distraction (a thrown shuriken's impact) without walking; measured: at 3.5 s the route is unwatched 3.6 s and a far-side throw opens 0 of 3 routes, at 6 s it is 6.1 s and 2 of 3. A second distraction restarts it once; then one full scan before the next.
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,
@@ -569,7 +569,7 @@ export const HEAVY = {
    * stats or a late second guard are measured fallbacks, not applied. A heavy with no boss in its squad (the
    * temple gate) behaves as before.
    */
-  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 1.5, fireClear: 2 },
+  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 2.5, fireClear: 2 }, // tokenRest 1.5 → 2.5: measured with the Empress (20 seeds: skilled 55 % → 85–90 %); 3.5 and 5 were no better
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -769,12 +769,12 @@ export const BANDIT_KING = {
   walkSpeed: 3.4,
   turnRate: 3.2,
   charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
-  flurry: { telegraph: 0.5, gap: 0.35, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
-  enrageTellMul: 0.85,
+  enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
 } as const;
 
@@ -782,14 +782,14 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 360,
+  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
   runSpeed: 9,
   dash: { distance: 9, time: 0.3, cooldown: 2.2 },
   levitate: { height: 2.5, rise: 0.4, charge: 1.2, breakShurikens: 4, breakStun: 1.5, landRecover: 1.2 }, // 4 (was 3): at 3 a shuriken thrower broke every cast she started (8 / min)
-  fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.8 },
+  fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.2 }, // 1.8 made a band ≈ 3.6 m deep: a sideways roll ended inside it (burn was the skilled bot's biggest loss); at 1.2 a roll clears it
   line: { length: 26, halfWidth: 1.4, telegraph: 0.5, damage: 1 }, // the tell is drawn on the ground before it lights
   ring: { outer: 8, closeTime: 1.6, thickness: 1.6, damage: 1 },
   burn: 4, // s every cast leaves burning ground
@@ -896,7 +896,7 @@ export const STROKES = {
    * Light enemies on the ground are LAUNCHED (LAUNCH below); a heavy samurai and bosses take the poise only
    * (8 + 8 + 45 = 61 ≥ HEAVY.poise: the full string breaks a fresh heavy samurai).
    */
-  launcher: { startup: 0.16, active: 0.1, recovery: 0.36, radius: 2.5, arcDeg: 100, halfHeight: 1.6, tiltDeg: 85, damage: 14, poise: 45, knockback: 1.5, lungeMax: 1.2, stepFree: 0.5 },
+  launcher: { startup: 0.16, active: 0.1, recovery: 0.36, radius: 2.5, arcDeg: 100, halfHeight: 1.6, tiltDeg: 85, damage: 8, /* measured at 14: L, L, launcher, jump-cancel, two air swipes = 56.5 vs 40 for the plain timed combo (+41 %); 8 → ≈ +26 % (target +20–30 %) */ poise: 45, knockback: 1.5, lungeMax: 1.2, stepFree: 0.5 },
   /**
    * LINK (H → L): only when the heavy HIT, a light press from `from` s into its recovery cancels the rest and starts
    * the light combo at step 2 (so H, L, L-finisher or H, L, H). A whiffed heavy has no link.
@@ -932,8 +932,8 @@ export const STROKES = {
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
 export const LAUNCH = {
-  vy: 9.5, // m/s up: apex ≈ 1.4 m, ≈ 0.6 s of air
-  juggleVy: 5, // the first air hit lifts by this …
+  vy: 11.5, // m/s up: apex ≈ 2.1 m, ≈ 0.72 s of air (at 9.5 only one follow-up hit landed before the body came down)
+  juggleVy: 6, // the first air hit lifts by this …
   juggleFalloff: 0.6, // … each later one by × this
   juggleMax: 3, // air hits that still lift; later hits only damage
   landGetUp: 0.4, // s of 'getUp' on landing (then KNOCKDOWN.immunity runs)

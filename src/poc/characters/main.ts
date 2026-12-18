@@ -1,13 +1,14 @@
 import * as T from 'three';
 import { pocOverlay } from '../../core/canvas';
 import { BODY_SIZE, CROUCH_HEIGHT, type AnimState, type CharacterKind, type CharacterView } from '../../core/contract';
-import { clamp, forwardFromYaw, rightFromYaw, yawOf } from '../../core/math';
+import { clamp, forwardFromYaw, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
 import { InkPost } from '../../render/ink';
 import { InkCharacterRenderer } from '../../render/characters';
 import { contactWall, paper, shadows } from './paper';
 import { ascent, titles, studyHeight } from './ascent';
 import { momentum } from './momentum';
+import { strokes } from './strokes';
 import './style.css';
 
 const stage = createStage(),
@@ -18,6 +19,18 @@ const cast = new InkCharacterRenderer();
 cast.init(scene);
 const shade = shadows(scene);
 const wall = contactWall(scene);
+const ramp = new T.Mesh(
+  new T.BoxGeometry(12, 0.1, 3.8).translate(0, -0.05, 0),
+  new T.MeshBasicMaterial({ color: 0xc8c4b6 }),
+);
+scene.add(ramp);
+let grade = 0;
+const floorSample = { y: 0, normal: new T.Vector3() };
+cast.setGroundSampler((x) => {
+  floorSample.y = grade * x;
+  floorSample.normal.set(-grade, 1, 0).normalize();
+  return floorSample;
+});
 // ?contact: compare the costumes at exact body contact, independent of zoom.
 const fitting = new URLSearchParams(location.search).has('contact');
 const gap = BODY_SIZE.player.radius + BODY_SIZE.shogun.radius;
@@ -41,8 +54,8 @@ scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
-  'G climb · J wall kick + dive · B archer · P phantom',
-  'H heavy · I ink entry · K camp · L momentum',
+  'G climb · J wall kick + dive · B archer · P phantom · D fall',
+  'H heavy · I ink entry · K camp · L momentum · M strokes',
   '4–7 bosses · 8 bandit · 9 abilities · T turntable · U slow charge',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
@@ -134,14 +147,22 @@ function showcase(n: number, rotating = false) {
   zoom = 1;
   pitch = 0.114;
 }
-function momentumStudy() {
+function momentumStudy(mode: 'momentum' | 'strokes' = 'momentum') {
   change(0);
-  study = 'momentum';
+  study = mode;
   focus = 0;
   orbit = -1.09;
   flip = 0;
   zoom = 1;
   pitch = 0.105;
+}
+function deathStudy() {
+  change(0);
+  study = 'death';
+  focus = 0;
+  orbit = 0.19;
+  pitch = 0.17;
+  zoom = 0.89;
 }
 function holdStudy() {
   change(0);
@@ -194,6 +215,12 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyT':
       showcase(role, study !== 'ascent' || !turn);
+      break;
+    case 'KeyD':
+      deathStudy();
+      break;
+    case 'KeyM':
+      momentumStudy('strokes');
       break;
     case 'KeyL':
       momentumStudy();
@@ -384,6 +411,26 @@ function view(kind: CharacterKind, i: number): CharacterView {
     aim: f,
     targetId: null,
   };
+  if (study === 'death') {
+    // Front/back, then repeat on the incline. Keep the first 0.6 s at
+    // 0.4x, matching the game's hit beat, then let the dead pose hold.
+    const phase = (t % 3) - 0.55;
+    const sign = Math.floor(t / 3) % 2 ? 1 : -1;
+    grade = t % 12 >= 6 ? Math.tan(Math.PI / 9) : 0;
+    const age = Math.max(0, phase - Math.min(phase, 0.6) * 0.6);
+    const drift = Math.min(0.18, age);
+    v.yaw = Math.PI / 2;
+    v.pos.x = sign * (4.5 * drift - 12.5 * drift * drift);
+    v.pos.y = v.pos.x * grade;
+    if (phase >= 0) {
+      v.hp = 0;
+      v.anim = 'dead';
+      v.animTime = age;
+      v.vel.x = sign * (4.5 - 25 * drift);
+      v.hitFlash = Math.max(0, 1 - age * 12);
+    }
+    return v;
+  }
   if (anim === 'climb') {
     const u = t % 4;
     const rise = Math.min(1.5, u) - clamp(u - 2, 0, 1.5);
@@ -483,6 +530,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     if (spin) v.pos.z += v.aim.z * 0.63 * (1 - (1 - Math.min(1, v.animTime / 0.1)) ** 2);
   }
   if (study === 'momentum') momentum(v, t);
+  if (study === 'strokes') strokes(v, t);
   return v;
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
@@ -498,7 +546,10 @@ function frame(now: number) {
   time += dt;
   const paired = fitting && !running && focus < 0;
   const indices = running ? solo[0] : paired ? pair : focus >= 0 ? solo[focus] : lineup;
+  grade = 0;
   const views = indices.map((i) => view(kinds[i], i));
+  ramp.visible = study === 'death';
+  ramp.rotation.z = Math.atan(grade);
   const selected = indices.length === 1 ? views[0] : undefined;
   for (const ring of rings) ring.visible = paired;
   const contact =
@@ -521,22 +572,31 @@ function frame(now: number) {
     s.visible = !contact && (v.presence ?? 1) === 1 && (study !== 'kick' || v.pos.y < 0.4);
     s.position.set(v.pos.x, 0, v.pos.z);
   }
-  if (study === 'momentum') cast.sync(views, dt / 2, time / 2);
+  if (study === 'momentum' || study === 'strokes') cast.sync(views, dt / 2, time / 2);
   else cast.sync(views, dt, time);
-  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0.25 : v.kind === 'player' ? 0.1 / 0.45 : 0);
+  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0 : v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
     .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
       const archer = v.anim === 'bowRelease';
       const f = archer ? v.aim! : forwardFromYaw(v.yaw),
-        d = archer ? 0.91 + v.animTime * 12 : 0.74 + (v.animProgress - release(v)) * 4;
+        d =
+          v.boss === 'banditKing'
+            ? 0.9 + v.animTime * 15
+            : archer
+              ? 0.91 + v.animTime * 12
+              : 0.74 + (v.animProgress - release(v)) * 4;
       return {
         id: v.id,
         kind: v.boss === 'banditKing' ? ('cleaver' as const) : archer ? ('arrow' as const) : ('shuriken' as const),
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
-        pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
+        pos: {
+          x: v.pos.x + d * f.x,
+          y: v.boss === 'banditKing' ? 2 : archer ? 1.32 + d * f.y : 1,
+          z: v.pos.z + d * f.z,
+        },
         vel: f,
-        spin: archer ? 0 : time * 23,
+        spin: archer || v.boss === 'banditKing' ? 0 : time * 23,
         stuck: v.animProgress === 1,
       };
     });
@@ -551,7 +611,16 @@ function frame(now: number) {
         : 1.241,
     selected?.pos.z ?? 0,
   );
+  const side = Math.floor((time - start) / 3) % 2 ? 1 : -1;
+  if (ramp.visible) {
+    const down = views[0].anim === 'dead' ? smoothstep(0.22, 1, views[0].animTime) : 0;
+    target.x += side * down * 0.59;
+    target.y = target.x * grade + 0.8 - 0.4 * down;
+    shade[0].position.set(target.x, target.x * grade + 0.006, 0);
+    shade[0].scale.x = 0.82 + down * 0.92;
+  } else shade[0].scale.x = 1;
   if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
+  if (study === 'strokes') target.y = 1.23 + views[0].pos.y * 0.65;
   const exhibit = study === 'ascent';
   if (exhibit) target.y = 0.49 * studyHeight[role] + views[0].pos.y;
   camera.fov = 33;
@@ -583,11 +652,20 @@ function frame(now: number) {
         : 0);
   camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, angle).add(target);
   camera.lookAt(target);
-  shade.forEach((s) => (s.rotation.y = angle));
+  shade.forEach((s) => s.rotation.set(0, ramp.visible ? 0 : angle, ramp.rotation.z));
   if (composite) post.render(renderer, scene, camera, time);
   else renderer.render(scene, camera);
   const c = stage.beginOverlay();
   c.textAlign = 'center';
+  if (ramp.visible) {
+    c.font = '17px Georgia';
+    c.fillStyle = '#312828';
+    c.fillText(
+      `${side > 0 ? 'Back hit' : 'Front hit'}   /   ${grade ? '20° grade' : 'Flat'}`,
+      stage.width / 2,
+      stage.height * 0.84,
+    );
+  }
   if (paired) {
     c.fillStyle = '#201e21';
     c.font = '20px Georgia';
@@ -670,7 +748,9 @@ function frame(now: number) {
 function openStudy() {
   const query = new URLSearchParams(location.search);
   const key = query.get('study');
-  if (key?.toUpperCase() === 'L') momentumStudy();
+  if (key?.toUpperCase() === 'D') deathStudy();
+  else if (key?.toUpperCase() === 'M') momentumStudy('strokes');
+  else if (key?.toUpperCase() === 'L') momentumStudy();
   else if (key?.toUpperCase() === 'U') holdStudy();
   else if (key && /^[4-9]$/.test(key)) showcase(Number(key) - 4, query.has('turn'));
   else return;
@@ -678,7 +758,7 @@ function openStudy() {
   if (!query.has('tick') || !Number.isInteger(tick) || tick < 0 || tick > 900) return;
   for (let i = 0; i <= tick; i++) {
     time = i / 60;
-    const rate = study === 'momentum' ? 0.5 : 1;
+    const rate = study === 'momentum' || study === 'strokes' ? 0.5 : 1;
     cast.sync([view(kinds[focus], focus)], rate / 60, time * rate);
   }
   pause();

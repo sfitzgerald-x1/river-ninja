@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
 import { CaneSpring } from './bamboo';
-import { Forest, type Sapling, type readForest } from './nature';
+import { WalkingPaths } from './paths';
+import { crownRange, Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -35,7 +36,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
   return centers;
 }
 
-const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds';
+const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
 
 // Flat clumps (including elevated solids) can still share their template. Cover
 // spreads at most (.19 + .49) * 1.3 * 1.2 m. Check every touched bilinear cell.
@@ -140,7 +141,7 @@ export class Grove {
   readonly stems: Stem[] = [];
   readonly trees: Sapling[] = [];
   private forest?: Forest;
-  private readonly canes: CaneSpring[] = [];
+  readonly canes: CaneSpring[] = [];
   private readonly bambooStands: Stand[] = [];
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
   private projection = new T.Matrix4();
@@ -153,9 +154,15 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths)) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
+      // Include the outer blades, not just the root. Cull after drawing
+      // placement randomness so nearby cover keeps its original seed.
+      if (small(kind)) {
+        const radius = kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
+        if (paths.overlaps(p.x, p.z, scale*radius)) return;
+      }
       let rigid = (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
       if (kind === 'bamboo' && !rigid) {
         // Decor-only on the ascent. Give each authored cane one render stem
@@ -205,7 +212,7 @@ export class Grove {
       const { kind, pos, scale, yaw, seed } = d;
       if (kind === 'reeds' && terrain.normal(pos.x, pos.z).y < .66) continue;
       // The draped cover below supersedes decorative tufts in the same volume.
-      if (kind === 'grass' && d.tag !== 'bush' && coverZones.some(({ box: { min, max } }) =>
+      if (kind === 'grass' && d.tag !== 'bush' && d.tag !== 'shrub' && coverZones.some(({ box: { min, max } }) =>
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
@@ -282,10 +289,10 @@ export class Grove {
 
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
-  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors) {
+  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
     let bending = false;
     if (dt > 0) for (let i=0; i<this.canes.length; i++) {
-      if (this.canes[i].update(actors,dt)) bending = true;
+      if (this.canes[i].update(actors,dt,simDt)) bending = true;
     }
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
@@ -313,7 +320,8 @@ export class Grove {
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= horizonDistance ** 2) continue;
+      const range=this.forest ? crownRange(kind,matrix,horizonDistance) : horizonDistance;
+      if (d2 <= range ** 2) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

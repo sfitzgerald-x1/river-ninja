@@ -16,6 +16,13 @@ export interface EnemyActor extends Actor {
    * 'group' / 'hit' / 'boss' → alert immediately; 'noise' / 'body' → suspicious, investigate `at`.
    */
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void;
+  /**
+   * Optional (the LAUNCHER, plan §11.10): can a launch hit throw this enemy into the air RIGHT NOW? True only when
+   * it is a light class, grounded, has a body, and is outside its knockdown / launch immunity. Enemies that cannot
+   * be launched at all (majors; classes without a 'launched' reaction) do not implement it — combat shows the
+   * launcher cue only when this exists and returns true.
+   */
+  launchable?(): boolean;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
@@ -42,8 +49,9 @@ export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && type
 // Projectiles: combat owns the shuriken implementation; ninjas receive it as a dependency.
 // ---------------------------------------------------------------------------
 export interface ShurikenSpec {
-  /** What flies: a shuriken (default) or an archer's arrow — same rules (dodgeable, cut by a sword swipe), other look. */
-  kind?: Extract<ProjectileView['kind'], 'shuriken' | 'arrow'>;
+  /** What flies: a shuriken (default), an archer's arrow, the Bandit King's cleaver or a fire bolt — same rules
+   *  (dodgeable, cut by a sword swipe, sticks in solids), other look; the thrower passes radius, speed and hit kind. */
+  kind?: ProjectileView['kind'];
   /** Collision radius; defaults from COMBAT (shuriken) — archers pass ARCHER.arrowRadius. */
   radius?: number;
   ownerId: number;

@@ -15,11 +15,14 @@
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
+import { restoreStep, snapStep } from '../boss/shared/stepguard';
+import { armourMul } from '../shared/damage';
 import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
-import { classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
@@ -122,6 +125,22 @@ export class HeavyActor implements EnemyActor {
   private readonly variance: { speed: number; cooldown: number };
   private readonly post: Vec3;
   private readonly postYaw: number;
+  // ESCORT (a living, engaged boss in its squad / fort): hold footwork, token rest, fire discipline (HEAVY.escort)
+  private escortBoss: Actor | null = null;
+  private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
+  private stoodDown = false;
+  private fireWaitSince = -1; // a stood-down guard held at a fire's edge since
+  private homeDetour: Vec3 | null = null; // its fire-safe sidestep on the way home // its boss was DEFEATED: weapon lowered, never attacks again this encounter
+  private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
+  private unlistenBoss: (() => void)[] = [];
+  private escortRestUntil = -Infinity;
+  private holdGoal: Vec3 | null = null;
+  private holdGoalAt = -Infinity;
+  private approachBest = Infinity; // escort: progress of an approach with a token (a stalled one gives it back)
+  private approachSince = 0;
+  private fireBlocked = false; // escort: integrate refused this step's move because of fire
+  private admissionSince = -1; // escort: in range with a token since (no wind-up admitted yet)
+  private holdTight = false; // escort: the hold goal is a near-crowdMin retreat (stop close to it)
 
   private placed = false;
   private grounded = false;
@@ -332,7 +351,7 @@ export class HeavyActor implements EnemyActor {
     if (ambush) this.ambushUsed = true;
     // projectile armour keyed explicitly on the thrown kinds; every other hit (swipe, spin, drop, …) takes the melee value
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || hit.kind === 'enemyArrow';
-    const armour = projectile ? HEAVY.shurikenTaken : HEAVY.damageTaken;
+    const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken); // the heavy stroke / launcher pierce it
     const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
     const r = this.health.damage(hit.damage * armour * open * (ambush ? AMBUSH.damageMul : 1));
     this.poiseIdle = 0;
@@ -425,6 +444,12 @@ export class HeavyActor implements EnemyActor {
       this.unlistenDrop = ctx.events.on('dropStart', (e) => {
         if (e.ownerId !== this.id) this.pendingDrop = { ownerId: e.ownerId, from: { ...e.from }, to: { ...e.to }, radius: e.radius, duration: e.duration };
       });
+    if (!this.dead && !this.unlistenBoss.length) {
+      // its boss's end: on bossDefeated it stands down AT ONCE (inside the event: no strike is delivered on or after that
+      // frame); on bossDisengaged it resets to its post on its next step
+      this.unlistenBoss.push(ctx.events.on('bossDefeated', (e) => e.enemyId === this.groupBossId && this.lowerWeapon()));
+      this.unlistenBoss.push(ctx.events.on('bossDisengaged', (e) => e.enemyId === this.groupBossId && (this.resetDue = true)));
+    }
     this.now = ctx.time;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
@@ -434,6 +459,26 @@ export class HeavyActor implements EnemyActor {
     this.wish = { x: 0, z: 0 };
     if (this.dead) {
       this.deadTime += dt;
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
+    if (this.resetDue) this.resetPost(ctx);
+    if (this.stoodDown) {
+      // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
+      // fire's edge for more than 3 s, it tries a fire-safe waypoint 1.5 m to either side before retrying (job 3.3)
+      this.escortBoss = null;
+      if (this.fireBlocked) {
+        if (this.fireWaitSince < 0) this.fireWaitSince = ctx.time;
+      } else if (!this.homeDetour) this.fireWaitSince = -1;
+      if (!this.homeDetour && this.fireWaitSince >= 0 && ctx.time - this.fireWaitSince > 3) this.homeDetour = this.fireSidestep(ctx);
+      if (this.homeDetour) {
+        if (distXZ(this.pos, this.homeDetour) <= 0.3 || this.moveTo(ctx, this.homeDetour, 0.25) !== 'moving') {
+          this.homeDetour = null;
+          this.fireWaitSince = -1;
+        }
+      } else if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -452,6 +497,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
+    this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
@@ -674,6 +720,8 @@ export class HeavyActor implements EnemyActor {
       this.wantYaw = want;
       return;
     }
+    // ESCORT footwork (a boss fights beside it): hold the band without a token, rest after a strike, respect fire
+    if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= HEAVY.shove.radius + 0.6 && this.startAttack(ctx, 'shove', p)) return;
     const pick = this.cooldown <= 0 && this.grounded ? this.choose(ctx, p, dxz, off) : null;
@@ -682,6 +730,302 @@ export class HeavyActor implements EnemyActor {
     const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
     const stop = tokens ? HEAVY_AI.engageDistance : HEAVY_AI.holdDistance;
     if (dxz > stop + 0.2 && off < 60) this.moveTo(ctx, this.leashed(tp), stop);
+  }
+
+  // ---------------------------------------------------------------- escort
+  /** A living, ENGAGED boss in its own squad (same group): then it fights as the boss's escort. */
+  /** The boss of its own group (any boss actor sharing its groupId), alive or not. */
+  private findGroupBossId(ctx: SimContext): number | null {
+    for (const a of ctx.actors) if (a !== this && a.kind === 'shogun' && isBossActor(a) && a.groupId === this.groupId && a.bossInfo().boss) return a.id;
+    return null;
+  }
+  /**
+   * THE BOSS'S HOOK (the Dragon Empress calls it for each living guard of her group BEFORE emitting `bossDefeated`, and
+   * with `restore: true` on an encounter reset): any wind-up or strike in progress is cancelled at once — nothing is
+   * delivered on or after this step — its melee token and reservations go back, and it stands down (weapon lowered,
+   * back to its post, no further attacks in this encounter). With `restore: true` it returns to its post with full HP
+   * and poise, unaware, ready to escort again when the boss re-engages. (The same happens on its own when it sees
+   * `bossDefeated` / `bossDisengaged` for its group's boss — idempotent.)
+   */
+  standDown(ctx: SimContext, opts?: { restore?: boolean }): void {
+    if (opts?.restore) this.resetPost(ctx);
+    else this.lowerWeapon();
+  }
+  private lowerWeapon(): void {
+    if (this.dead) return;
+    this.shoveUntil = -Infinity;
+    this.abortAttack();
+    if (this.action === 'stagger') this.endAction();
+    this.escortBoss = null;
+    this.flourish = 0; // (job 3.2 B3) no rooting state survives a stand-down
+    this.cooldown = 0;
+    this.stoodDown = true;
+  }
+  /**
+   * Its boss DISENGAGED (an encounter reset): full HP and poise, unaware, walking back to its post; a stand-down is
+   * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
+   */
+  /** One sidestep sample each way, 1.5 m across its way home: supported, not burning (either side of it). */
+  private fireSidestep(ctx: SimContext): Vec3 | null {
+    const dx = this.post.x - this.pos.x;
+    const dz = this.post.z - this.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    for (const s of [1, -1]) {
+      const q = { x: this.pos.x + (-dz / l) * s * 1.5, y: this.pos.y, z: this.pos.z + (dx / l) * s * 1.5 };
+      const mid = { x: (this.pos.x + q.x) / 2, y: this.pos.y, z: (this.pos.z + q.z) / 2 };
+      if (this.supported(ctx, this.pos, q.x, q.z) && !this.burnsPlayerSide(ctx, q) && !this.burnsPlayerSide(ctx, mid)) return q;
+    }
+    return null;
+  }
+  private resetPost(ctx: SimContext): void {
+    this.resetDue = false;
+    if (this.dead) return;
+    this.abortAttack();
+    if (this.action === 'stagger') this.endAction();
+    this.health.hp = this.health.max;
+    this.poise = HEAVY.poise;
+    this.poiseIdle = 0;
+    this.stoodDown = false;
+    this.homeDetour = null;
+    this.fireWaitSince = -1;
+    this.escortBoss = null;
+    this.flourish = 0; // (job 3.2 B3)
+    this.lastKnown = null;
+    this.evadeTo = null;
+    this.becomeUnaware(ctx);
+  }
+  private findEscortBoss(ctx: SimContext): Actor | null {
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || a.kind !== 'shogun' || !isBossActor(a)) continue;
+      const info = a.bossInfo();
+      if (!info.boss || !info.engaged) continue;
+      if (a.groupId === this.groupId) return a; // the boss's OWN squad (one melee pool): fort membership alone is not enough
+    }
+    return null;
+  }
+  /** Does fire at `q` burn the PLAYER's side (the boss's fire — it does not hurt the escort, but it keeps out of it)? */
+  private burnsPlayerSide(ctx: SimContext, q: Vec3): boolean {
+    return fireField(ctx.physics).burns(ctx, q, 'player');
+  }
+  private playerInFire(ctx: SimContext, p: Actor): boolean {
+    return this.burnsPlayerSide(ctx, p.pos);
+  }
+  /**
+   * One escort step (true = handled): lit under it → walk out; the player in fire → no token, hold ≥ the band (≥
+   * fireClear); no token (or resting after its strike) → hold `holdMin`–`holdMax` m, never inside `crowdMin`; with a
+   * token → the ordinary approach and strike (false).
+   */
+  private escort(ctx: SimContext, p: Actor, boss: Actor, want: number): boolean {
+    const E = HEAVY.escort;
+    const sq = this.squad!;
+    if (this.burnsPlayerSide(ctx, this.pos)) {
+      this.giveBackToken(ctx); // an uncommitted token goes back while it evacuates
+      const out = this.clearOfFire(ctx);
+      if (out) this.moveTo(ctx, out, 0.1);
+      this.wantYaw = want;
+      return true;
+    }
+    if (this.playerInFire(ctx, p)) {
+      this.releaseMelee();
+      this.holdBand(ctx, p, boss);
+      this.wantYaw = want;
+      return true;
+    }
+    let hasToken = sq.melee.has(this.id);
+    // a STALLED approach (no progress toward the player for 0.6 s, or its step refused by fire) gives an uncommitted token
+    // back, with a back-off of tokenRest — the other guard asks at once
+    if (hasToken) {
+      const d = distXZ(this.pos, p.pos);
+      if (d > HEAVY_AI.engageDistance + 0.5) {
+        if (d < this.approachBest - 0.25) {
+          this.approachBest = d;
+          this.approachSince = ctx.time;
+        } else if (ctx.time - this.approachSince > 0.6 || this.fireBlocked) {
+          this.giveBackToken(ctx);
+          hasToken = false;
+        }
+      } else {
+        this.approachBest = d;
+        this.approachSince = ctx.time;
+        // in range with the token: a strike must be ADMITTED within 0.6 s (a squad reservation may keep denying it)
+        if (this.admissionSince < 0) this.admissionSince = ctx.time;
+        else if (ctx.time - this.admissionSince > 0.6) {
+          this.giveBackToken(ctx);
+          hasToken = false;
+        }
+      }
+      if (d > HEAVY_AI.engageDistance + 0.5) this.admissionSince = -1;
+    }
+    if (!hasToken && (ctx.time < this.escortRestUntil || !sq.requestMelee(this.id))) {
+      this.holdBand(ctx, p, boss);
+      this.wantYaw = want;
+      return true;
+    }
+    if (!hasToken) {
+      // just took it: the approach clock starts now
+      this.approachBest = distXZ(this.pos, p.pos);
+      this.approachSince = ctx.time;
+    }
+    void E;
+    return false;
+  }
+  /** An uncommitted token (no wind-up started) goes back; it may not ask again for tokenRest. */
+  private giveBackToken(ctx: SimContext): void {
+    if (this.action !== 'none' || !this.squad?.melee.has(this.id)) return;
+    this.releaseMelee();
+    this.escortRestUntil = ctx.time + HEAVY.escort.tokenRest;
+    this.approachBest = Infinity;
+    this.admissionSince = -1;
+  }
+  /** The nearest point out of player-burning ground (16 bearings × 0.6–4 m), supported and free. */
+  private clearOfFire(ctx: SimContext): Vec3 | null {
+    for (const r of [0.6, 1.2, 2, 3, 4]) {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const q = { x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r };
+        if (this.holdPointOk(ctx, q, false)) return q;
+      }
+    }
+    return null;
+  }
+  private holdPointOk(ctx: SimContext, q: Vec3, inLeash = true): boolean {
+    const g = ctx.physics.groundHeight(q.x, q.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
+    const at = { x: q.x, y: g.y, z: q.z };
+    if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
+    if (inLeash && distXZ(at, this.post) > HEAVY.guardLeash) return false;
+    return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
+  }
+  /**
+   * HOLD: a point `holdMin`–`holdMax` m from the player, preferring the side between the player and the boss, nearest
+   * to where it stands (no long walks round the player); kept for 0.6 s while it stays valid (no jitter). With no
+   * valid point it stands where it is if that is legal; it never walks closer than `crowdMin`.
+   */
+  private holdBand(ctx: SimContext, p: Actor, boss: Actor): void {
+    const E = HEAVY.escort;
+    const tp = p.pos;
+    const valid = (q: Vec3) => {
+      const d = distXZ(q, tp);
+      return d >= E.holdMin - 0.05 && d <= E.holdMax + 0.05 && this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp);
+    };
+    // a TIGHT retreat goal (a refined corridor point) is kept while its point and route stay valid: the periodic band
+    // search must not discard it and restart the samples from the current radius
+    const keepTight = this.holdTight && !!this.holdGoal && distXZ(this.pos, tp) < E.crowdMin && this.holdPointOk(ctx, this.holdGoal) && this.routeOk(ctx, this.holdGoal, tp);
+    if (!keepTight && (!this.holdGoal || ctx.time - this.holdGoalAt > 0.6 || !valid(this.holdGoal))) {
+      const base = Math.atan2(boss.pos.x - tp.x, boss.pos.z - tp.z);
+      const cur = clamp(distXZ(this.pos, tp), E.holdMin, E.holdMax);
+      let best: Vec3 | null = null;
+      let bestScore = Infinity;
+      for (let k = 0; k < 24; k++) {
+        const a = base + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 12;
+        const dev = (Math.ceil(k / 2) * Math.PI) / 12;
+        for (const r of [cur, (E.holdMin + E.holdMax) / 2, E.holdMin, E.holdMax]) {
+          const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
+          if (!valid(q)) continue;
+          const score = distXZ(this.pos, q) + dev * 1.5;
+          if (score < bestScore) {
+            bestScore = score;
+            best = q;
+          }
+        }
+      }
+      this.holdGoal = best;
+      this.holdGoalAt = ctx.time;
+      this.holdTight = false;
+    }
+    const d = distXZ(this.pos, tp);
+    if (!keepTight && !this.holdGoal && d < E.crowdMin) {
+      // no band point (a corridor, a corner): the nearest point at least crowdMin away — shorter and angled retreats —
+      // whose ROUTE is clear and never brings it closer to him
+      let best: Vec3 | null = null;
+      let bestD = Infinity;
+      const away = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
+      for (const r of [E.crowdMin, E.crowdMin + 0.2, (E.crowdMin + E.holdMin) / 2, E.holdMin]) {
+        for (let k = 0; k < 16; k++) {
+          const a = away + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 8;
+          const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
+          if (!this.holdPointOk(ctx, q) || !this.routeOk(ctx, q, tp)) continue;
+          const dd = distXZ(this.pos, q);
+          if (dd < bestD) {
+            bestD = dd;
+            best = q;
+          }
+        }
+      }
+      if (!best) {
+        // nothing reaches crowdMin: the safest reachable point farther from him than now
+        let far = d;
+        let farA = 0;
+        for (let r = d + 0.25; r < E.crowdMin - 1e-6; r += 0.25) {
+          for (let k = 0; k < 16; k++) {
+            const a = away + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 8;
+            const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
+            if (r > far && this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
+              far = r;
+              farA = a;
+              best = q;
+            }
+          }
+        }
+        // no coarse sample survives (the space ends within 0.25 m): bisect from the CURRENT radius straight away from him
+        if (!best) {
+          far = d;
+          farA = away;
+          let lo = d;
+          let hi = Math.min(d + 0.25, E.crowdMin);
+          for (let it = 0; it < 6; it++) {
+            const mid = (lo + hi) / 2;
+            const q = { x: tp.x + Math.sin(away) * mid, y: this.pos.y, z: tp.z + Math.cos(away) * mid };
+            if (this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
+              lo = mid;
+              best = q;
+            } else hi = mid;
+          }
+          if (best && lo - d < 0.02) best = null; // nothing worth a step
+        }
+        // refine the LAST sample on its bearing: bisect between the farthest valid radius and the next 0.25 m step
+        // (capped at crowdMin), so the retreat ends as far out as the space really allows
+        else {
+          let lo = far;
+          let hi = Math.min(far + 0.25, E.crowdMin);
+          for (let it = 0; it < 5; it++) {
+            const mid = (lo + hi) / 2;
+            const q = { x: tp.x + Math.sin(farA) * mid, y: this.pos.y, z: tp.z + Math.cos(farA) * mid };
+            if (this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
+              lo = mid;
+              best = q;
+            } else hi = mid;
+          }
+        }
+      }
+      this.holdGoal = best;
+      this.holdGoalAt = ctx.time;
+      this.holdTight = !!best;
+    }
+    const tol = this.holdTight ? 0.05 : 0.5;
+    const gd = this.holdGoal ? distXZ(this.pos, this.holdGoal) : 0;
+    if (this.holdGoal && gd > tol) {
+      if (this.holdTight) {
+        // a short retreat whose straight ROUTE is already validated (routeOk): walk straight at it — the steering's
+        // look-ahead would shy away from the wall just behind the point
+        const sp = Math.min(HEAVY.walkSpeed * this.variance.speed, gd / 0.25);
+        this.wish = { x: ((this.holdGoal.x - this.pos.x) / gd) * sp, z: ((this.holdGoal.z - this.pos.z) / gd) * sp };
+      } else this.moveTo(ctx, this.holdGoal, 0.4);
+    }
+  }
+  /** The straight route to `q`: supported, free and unburnt every 0.4 m, and never closer to the player than now (−0.3). */
+  private routeOk(ctx: SimContext, q: Vec3, tp: Vec3): boolean {
+    const len = distXZ(this.pos, q);
+    const now = distXZ(this.pos, tp);
+    const n = Math.max(1, Math.ceil(len / 0.4));
+    let from = this.pos;
+    for (let i = 1; i <= n; i++) {
+      const s = { x: this.pos.x + ((q.x - this.pos.x) * i) / n, y: this.pos.y, z: this.pos.z + ((q.z - this.pos.z) * i) / n };
+      if (distXZ(s, tp) < Math.min(now, HEAVY.escort.crowdMin) - 0.3) return false;
+      if (!this.holdPointOk(ctx, s, false) || !this.supported(ctx, from, s.x, s.z)) return false;
+      from = s;
+    }
+    return true;
   }
 
   /** Range + where the player stands; never the same attack three times running. */
@@ -708,9 +1052,11 @@ export class HeavyActor implements EnemyActor {
     const def = HEAVY_ATTACKS[id];
     const landAt = ctx.time + def.telegraph;
     const sq = this.squad!;
+    if (this.escortBoss && this.playerInFire(ctx, p)) return false; // an escort never STARTS a strike on a player in fire
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
     sq.reserveSlash(this.id, landAt);
+    this.admissionSince = -1;
     this.endAction();
     if (id === 'shove') {
       this.shoveUntil = -Infinity;
@@ -763,11 +1109,14 @@ export class HeavyActor implements EnemyActor {
           const wasShove = a.id === 'shove';
           this.endAction();
           this.cooldown = wasShove ? 0 : HEAVY.attackCooldown * this.variance.cooldown;
-          // after the shove: follow with a thrust if the range fits (and the squad admits it)
+          // after the shove: follow with a thrust if the range fits (and the squad admits it). Shove → thrust is ONE
+          // sequence: an escort's token rest starts after the thrust's recovery, not between the two
+          let followed = false;
           if (wasShove && p) {
             const d = distXZ(this.pos, p.pos);
-            if (d >= HEAVY.thrust.minRange && d <= HEAVY.thrust.maxRange && this.thrustReaches(ctx, p)) this.startAttack(ctx, 'thrust', p);
+            if (d >= HEAVY.thrust.minRange && d <= HEAVY.thrust.maxRange && this.thrustReaches(ctx, p)) followed = this.startAttack(ctx, 'thrust', p);
           }
+          if (this.escortBoss && !followed) this.escortRestUntil = ctx.time + HEAVY.escort.tokenRest; // back to the band before asking again
         }
         break;
       }
@@ -822,6 +1171,7 @@ export class HeavyActor implements EnemyActor {
   }
   private releaseMelee(): void {
     this.squad?.releaseMelee(this.id);
+    this.admissionSince = -1; // a released token ends any admission wait (the next one starts its own clock)
   }
 
   private chest(): Vec3 {
@@ -856,6 +1206,9 @@ export class HeavyActor implements EnemyActor {
   /** Can the lunge step from `from` to `next`? Leash, bodies (a dodging player passes), support under the CENTRE, hazards. */
   private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true): boolean {
     if (distXZ(next, this.post) > HEAVY.guardLeash + HEAVY.thrust.lunge + 1e-6) return false;
+    // an escort's thrust stops at the boss's fire (selection and every lunge substep; a committed tell may then whiff)
+    // (also when it already stands in fire — a patch lit under an active lunge stops it at once)
+    if (this.escortBoss && this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z })) return false;
     if (bodies) {
       for (const o of ctx.actors) {
         if (o === this || !o.alive() || passesThroughBodies(o)) continue;
@@ -874,7 +1227,20 @@ export class HeavyActor implements EnemyActor {
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
     const g = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
     if (!Number.isFinite(g.y) || from.y - g.y > STEP_DOWN) return false;
-    return !hazardAt(ctx.physics, { x, y: g.y, z });
+    if (hazardAt(ctx.physics, { x, y: g.y, z })) return false;
+    // its FOOTPRINT, not only its centre: never into a hazard zone its body was not already in
+    const next = bodyBox({ pos: { x, y: g.y, z }, radius: R, height: H });
+    const now = bodyBox({ pos: from, radius: R, height: H });
+    for (const k of ['killVolume', 'deepWater'] as const) if (ctx.physics.inZone(next, k) && !ctx.physics.inZone(now, k)) return false;
+    return true;
+  }
+
+  /** Is its body (at its current pose) now in a kill volume / deep water that it was not in at `before`? */
+  private enteredHazard(ctx: SimContext, before: Vec3): boolean {
+    const now = this.bounds();
+    const was = bodyBox({ pos: before, radius: R, height: H });
+    for (const k of ['killVolume', 'deepWater'] as const) if (ctx.physics.inZone(now, k) && !ctx.physics.inZone(was, k)) return true;
+    return false;
   }
 
   /** Would a thrust from here reach `p` along a supported path (the same predicate as the lunge)? */
@@ -928,6 +1294,14 @@ export class HeavyActor implements EnemyActor {
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: R, height: H };
       const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
+      if (this.enteredHazard(ctx, before)) {
+        // the RESOLVED pose (after wall resolution) must not enter a hazard its body was not in: roll the substep back
+        this.pos.x = before.x;
+        this.pos.y = before.y;
+        this.pos.z = before.z;
+        this.lungeStopped = true;
+        break;
+      }
       const moved = distXZ(before, this.pos);
       this.lunged += moved;
       if (c.walls.length || moved < s * 0.5) {
@@ -1076,12 +1450,19 @@ export class HeavyActor implements EnemyActor {
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.supported(ctx, before, this.pos.x, this.pos.z) && this.supported(ctx, before, before.x, before.z)) this.pos = before;
     }
     // never a voluntary step into a hazard / off a drop (the same centre-support rule as the lunge)
+    this.fireBlocked = false;
     if (!this.dead && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
         this.vel.x = 0;
         this.vel.z = 0;
+      } else if ((this.escortBoss || this.stoodDown || this.groupBossId !== null) && this.burnsPlayerSide(ctx, { x: nx, y: this.pos.y, z: nz }) && !this.burnsPlayerSide(ctx, this.pos)) {
+        // a boss's guard (escorting, stood down or walking home) waits at the fire's edge — independent of whether its
+        // boss is still engaged (job 3.2 S1)
+        this.vel.x = 0;
+        this.vel.z = 0;
+        this.fireBlocked = true;
       }
     }
     if (!this.dead && this.action !== 'stagger' && this.action !== 'active') {
@@ -1090,9 +1471,23 @@ export class HeavyActor implements EnemyActor {
       this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
     }
     this.vel.y = applyGravity(this.vel.y, dt);
+    const beforeMove = { ...this.pos };
+    const snap = snapStep(this.pos, this.vel, this.grounded);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    if (!this.dead && this.enteredHazard(ctx, beforeMove)) {
+      // the collision-RESOLVED pose (judged at its resolved height) never enters a hazard zone its body was not already
+      // in. A rejected GROUNDED step (a step-up included) puts the whole pose back — x, y, z, vertical velocity,
+      // grounded (shared rule with the Shogun master: boss/shared/stepguard.ts); an airborne fall keeps only x / z back
+      if (snap.grounded) this.grounded = restoreStep(this.pos, this.vel, snap);
+      else {
+        this.pos.x = beforeMove.x;
+        this.pos.z = beforeMove.z;
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
     this.steer.observeWalls(c.walls);
     if (this.dead) return;
     if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {

@@ -1,0 +1,391 @@
+// Scripted player bots for the Bandit King fight (test-only; imported by *.test.ts). REAL player + REAL combat kit in
+// the toll camp; the bots read only what a player sees: CharacterViews (anim, telegraph, attackPhase, animProgress),
+// projectile views, and GameEvents (enemyTelegraph, dropStart = the landing ring).
+//   spam    — attacks the nearest living enemy every 7 frames, walks in, never dodges
+//   panic   — rolls (seeded direction) the instant ANY tell appears; otherwise mashes like spam
+//   skilled — answers every tell: CHARGE → sidestep out of the lane (and keeps its back to walls so he stuns himself);
+//             FLURRY → roll back before the first swing; LEAP → run out of the ring; THROW → strafe; a bandit's swing →
+//             roll away. Punishes wall stuns / staggers / recoveries, clears henchmen when the King is not threatening,
+//             otherwise kites at 6–8 m.
+//   decent  — skilled with a 0.25 s ± 0.04 reaction and 20 % of the tells missed
+import type { Action, Actor, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { distXZ, Rng } from '../../core/math';
+import type { Player } from '../player';
+import { MOVE } from '../shared/tuning';
+import { campLevel, kingSpawn, PLATFORM } from './arena';
+import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
+import { ROAD, roadAmbushers, roadLevel } from './road';
+import { isBandit } from './bandit';
+import { isKing, type BanditKing } from './king';
+import { at, setupReal } from './kingkit';
+
+const DT = FIXED_DT;
+
+import { aimedAt as aimed, alongYaw as along } from './botkit';
+
+/** camper: a DECENT player who starts on the watch platform and stays up there throwing shurikens at the King while he
+ *  is below (dodging his cleavers like a decent player); knocked off, or with the King on the perch, it fights as decent. */
+/**
+ * The sword's RHYTHM (combat depth, DEPTH.rhythm): a press 0.10–0.26 s after the current swipe's active frames is TIMED
+ * (faster, harder; only a timed third swipe is the heavy finisher); earlier is a slower MASH. The reading players
+ * (skilled, decent, camper) press in rhythm — every 18 frames (0.30 s) — the spammer mashes every 7.
+ */
+const RHYTHM = 18;
+
+export type BotKind = 'spam' | 'panic' | 'skilled' | 'decent' | 'camper';
+
+export interface FightResult {
+  won: boolean;
+  died: boolean;
+  t: number;
+  pipsLost: number;
+  kingHp: number;
+  wallStuns: number;
+  /** Pairs of strikes (any two enemies' landing instants) closer than the squad spacing. */
+  spacingViolations: number;
+  /** Pairs of hits on the player closer than 0.25 s. */
+  hitPairs: number;
+  henchmenKilled: number;
+  /** Damage dealt to the King by his state (after the hit) and hit kind. */
+  dmgByState: Record<string, number>;
+  /** Damage taken by the player, by source (bandit / king + attack). */
+  pipsBy: Record<string, number>;
+  /** The killing blow when the player died: its source (king/charge|flurry|chop|cleaver, or bandit), how many
+   *  henchmen were alive, the King's phase and the fight time. */
+  deathBy: { src: string; henchAlive: number; phase: number; t: number } | null;
+}
+
+interface Tell {
+  t: number;
+  kind: string;
+  dur: number;
+  enemy: number;
+  miss: boolean;
+  react: number;
+  answered: boolean;
+}
+
+/** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number } = {}): FightResult {
+  const rng = new Rng(0xba7 + seed * 977);
+  const ascent = (opts.camp ?? 'toll') === 'ascent';
+  const deck = ascent ? ASCENT.deck : PLATFORM;
+  const start = kind === 'camper' ? at((deck.min.x + deck.max.x) / 2 + rng.range(-0.4, 0.4), deck.top + 0.001, (deck.min.z + deck.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
+  const road = !!opts.ambush;
+  const w = road
+    ? setupReal(roadAmbushers(opts.ambush!), { x: rng.range(-0.8, 0.8), y: 0, z: ROAD.start.z + rng.range(-1, 1) }, roadLevel(), 0, { check: true })
+    : ascent
+    ? setupReal(ascentSpawns(), start, ascentCampLevel(), 0, { henchmen: opts.henchmen ?? true, check: true })
+    : setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
+  const p = w.player as unknown as Player;
+  const decent = kind === 'decent' || kind === 'camper';
+  const tells: Tell[] = [];
+  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : 0, answered: false }));
+  const rings: { t: number; to: { x: number; y: number; z: number }; dur: number; radius: number; miss: boolean; react: number }[] = [];
+  w.sim.events.on('dropStart', (e) => {
+    if (e.ownerId !== p.id) rings.push({ t: w.sim.time, to: { ...e.to }, dur: e.duration, radius: e.radius, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : 0 });
+  });
+  let pips = 0;
+  w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
+  // strike instants by owner (swing active frames begin = 'swipe'; leap landing = 'land' by the King; cleaver = its hit)
+  const strikes: { t: number; owner: number; what?: string }[] = [];
+  w.sim.events.on('swipe', (e) => {
+    if (e.ownerId !== p.id) strikes.push({ t: w.sim.time, owner: e.ownerId, what: king && e.ownerId === king.id ? `swing${e.comboIndex} ${king.currentState()}` : 'bandit' });
+  });
+  const playerHits: number[] = [];
+  const dmgByState: Record<string, number> = {};
+  const pipsBy: Record<string, number> = {};
+  let lastBlow: { src: string; henchAlive: number; phase: number; t: number } | null = null;
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId === p.id) {
+      const atk = king && e.attackerId === king.id ? (e.kind === 'enemyRush' ? 'charge' : e.kind === 'enemyShuriken' ? 'cleaver' : e.heavy ? 'chop' : `flurry#${king.debugInfo().swing + 1}`) : null;
+      lastBlow = { src: atk ? `king/${atk}` : 'bandit', henchAlive: living().filter(isBandit).length, phase: king ? king.bossInfo().phase : 0, t: w.sim.time };
+      playerHits.push(w.sim.time);
+      let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
+      if (src === 'king/charge') {
+        // was the charge's tell one this player missed (decent: 20 % of tells), or answered too late?
+        const tell = [...tells].reverse().find((t) => t.enemy === king!.id && t.kind === 'rush');
+        src += tell?.miss ? ' (tell missed)' : ' (tell seen)';
+      }
+      pipsBy[src] = (pipsBy[src] ?? 0) + e.damage;
+    }
+    if (king && e.targetId === king.id) {
+      const key = `${king.currentState()}/${e.kind}`;
+      dmgByState[key] = (dmgByState[key] ?? 0) + e.damage;
+    }
+  });
+  let king: BanditKing | null = null;
+  w.sim.events.on('land', (e) => {
+    if (king && e.id === king.id) strikes.push({ t: w.sim.time, owner: e.id, what: 'land' });
+  });
+  let wallStuns = 0;
+  let prevKingAnim = '';
+  let n = 0;
+  let lastAtk = -99;
+  let sideUntil = -1;
+  let sideYaw = 0;
+  let panicUntil = -1;
+  let panicDir: Action = 'left';
+  let lastRoll = -99;
+  const maxT = opts.maxTime ?? 150;
+  const living = () => w.sim.actors.filter((a) => a.faction === 'enemy' && a.alive());
+  const nearest = () => living().sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+  const roll = (yaw: number, look: Actor | null): InputState => {
+    lastRoll = n;
+    return along(p, yaw, look, ['forward'], ['dodge']);
+  };
+  const canRoll = () => p.motor.mode !== 'dodge' && n - lastRoll >= Math.ceil(MOVE.dodgeCooldown / DT) + 1;
+  const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 2;
+  const yard = w.sim.level.forts[0]?.courtyard ?? null;
+  /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
+  const space = (yaw: number): number => {
+    let d = 0;
+    for (let s = 0.5; s <= 4; s += 0.5) {
+      const x = p.pos.x + Math.sin(yaw) * s;
+      const z = p.pos.z + Math.cos(yaw) * s;
+      if (yard && (x < yard.min.x + 0.5 || x > yard.max.x - 0.5 || z < yard.min.z + 0.5 || z > yard.max.z - 0.5)) break;
+      if (!w.sim.physics.isFree({ min: { x: x - 0.35, y: p.pos.y + 0.3, z: z - 0.35 }, max: { x: x + 0.35, y: p.pos.y + 1.6, z: z + 0.35 } })) break;
+      d = s;
+    }
+    return d;
+  };
+  /** The freest direction among `offsets` (radians) from `base`; earlier offsets win ties. */
+  const freest = (base: number, offsets: number[]): number => {
+    let best = base + offsets[0];
+    let bestD = -1;
+    for (const o of offsets) {
+      const d = space(base + o);
+      if (d > bestD + 0.25) {
+        bestD = d;
+        best = base + o;
+      }
+    }
+    return best;
+  };
+  /**
+   * BAIT (skilled play: "bait him into a wall"): a backing-off direction near `away` with a SOLID wall 2.5–8 m behind
+   * the player (his charge will end in it) and room to back off first; null when none.
+   */
+  const baitYaw = (away: number): number | null => {
+    for (const o of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+      const yaw = away + o;
+      if (space(yaw) < 1.5) continue;
+      const a = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
+      const hit = w.sim.physics.raycast(a, { x: a.x + Math.sin(yaw) * 8, y: a.y, z: a.z + Math.cos(yaw) * 8 });
+      if (hit && hit.solid && hit.t * 8 >= 2.5) return yaw;
+    }
+    return null;
+  };
+  /** Yaw from `q` toward the player (the "away from q" direction). */
+  const awayYaw = (q: { x: number; z: number }) => Math.atan2(p.pos.x - q.x, p.pos.z - q.z);
+  const D90 = Math.PI / 2;
+  const D45 = Math.PI / 4;
+  /** Escape directions from `away`, in preference order: straight back, the diagonals, the sides — and, last, the
+   *  back diagonals (± 135°: out of a corner along a wall, past his flank), so a bot backed into a corner gets out. */
+  const ESCAPE = [0, D45, -D45, D90, -D90, 3 * D45, -3 * D45];
+  const mash = (): InputState => {
+    const t = nearest();
+    if (!t) return scriptedInput([]);
+    const go: Action[] = distXZ(p.pos, t.pos) > (isKing(t) ? 2.6 : 1.9) ? ['forward'] : [];
+    return n % 7 === 0 ? aimed(p, t, go, ['attack']) : aimed(p, t, go);
+  };
+  const policy = (): InputState => {
+    n++;
+    const now = w.sim.time;
+    if (kind === 'spam') return mash();
+    if (kind === 'panic') {
+      const fresh = tells.find((t) => !t.answered && now - t.t < t.dur);
+      if (fresh) {
+        fresh.answered = true;
+        panicDir = (['left', 'right', 'back', 'forward'] as Action[])[Math.floor(rng.next() * 4)];
+        panicUntil = now + 0.05;
+        const t = nearest();
+        return t ? aimed(p, t, [panicDir], ['dodge']) : scriptedInput([panicDir], ['dodge']);
+      }
+      if (now < panicUntil) {
+        const t = nearest();
+        return t ? aimed(p, t, [panicDir]) : scriptedInput([panicDir]);
+      }
+      return mash();
+    }
+    // ---------------- skilled / decent
+    const k = king && king.alive() ? king : null;
+    const kd = k ? distXZ(p.pos, k.pos) : Infinity;
+    if (now < sideUntil) return along(p, sideYaw, k ?? nearest() ?? null);
+    // THE ROAD: walk it until the ambush springs (nobody fights a bamboo grove it has not seen)
+    if (road && living().every((a) => isBandit(a) && a.isLurking())) return along(p, 0, null, ['forward']);
+    // knocked down the river bank (the ascent camp's east side): back to the bank and up its climbable face
+    if (ascent && p.pos.y < -1) return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
+    // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
+    if (yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
+      // on the perch with the King below: answer his cleaver tells (a step along the platform), else throw at him
+      const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
+      if (tell && tell.dur - (now - tell.t) <= 0.2 + kd / 20) {
+        // the platform is small: step toward its roomier side, across the cleaver's line
+        const cx = (deck.min.x + deck.max.x) / 2 - p.pos.x;
+        const cz = (deck.min.z + deck.max.z) / 2 - p.pos.z;
+        const away = awayYaw(k.pos);
+        const a = Math.sin(away + D90) * cx + Math.cos(away + D90) * cz >= 0 ? away + D90 : away - D90;
+        sideYaw = a;
+        sideUntil = now + 0.35;
+        return along(p, a, k);
+      }
+      if (n - lastAtk >= 24) {
+        lastAtk = n;
+        return aimed(p, k, [], ['throw']);
+      }
+      return aimed(p, k, []);
+    }
+    // 1. a landing ring we are in: run out of it (roll at the last moment if still inside)
+    const ring = rings.find((r) => !r.miss && now - r.t >= r.react && now - r.t < r.dur + 0.05);
+    if (ring) {
+      const d = distXZ(p.pos, ring.to);
+      const left = ring.dur - (now - ring.t);
+      if (d < ring.radius + 1.0) {
+        const yaw = freest(awayYaw(ring.to), ESCAPE);
+        if (left <= LEAD * DT + DT && d < ring.radius + 0.5 && canRoll()) return roll(yaw, k);
+        return along(p, yaw, k);
+      }
+    }
+    // 2. the most urgent noticed tell of a living enemy
+    const urgent = tells
+      .filter((t) => {
+        const e = w.sim.actors.find((x) => x.id === t.enemy);
+        return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.2;
+      })
+      .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+    if (urgent) {
+      const owner = w.sim.actors.find((x) => x.id === urgent.enemy)!;
+      const left = urgent.dur - (now - urgent.t);
+      const d = distXZ(p.pos, owner.pos);
+      const away = awayYaw(owner.pos);
+      if (isKing(owner)) {
+        if (urgent.kind === 'rush' || urgent.kind === 'throw') {
+          // step out of the lane / the cleaver's line as the lock comes (he never tracks after it): the freer side
+          const lead = urgent.kind === 'rush' ? Math.min(0.45, 0.2 + 2.2 / Math.max(d, 1)) : 0.2;
+          if (left <= lead) {
+            sideYaw = freest(away, [D90, -D90, D90 + 0.4, -D90 - 0.4]);
+            sideUntil = now + left + (urgent.kind === 'rush' ? 0.45 : 0.6);
+            return along(p, sideYaw, owner);
+          }
+          return aimed(p, owner, []); // hold: let him commit (toward the wall behind us)
+        }
+        if (urgent.kind === 'slash') {
+          if (d < 4.6) {
+            const yaw = freest(away, ESCAPE);
+            if (left <= LEAD * DT && left > -DT && canRoll()) return roll(yaw, owner);
+            return along(p, yaw, owner);
+          }
+        }
+        if (urgent.kind === 'slam' && left > 0) return aimed(p, owner, []);
+      }
+    }
+    // 2b. a bandit winding up next to us: it flinches on every hit — cut it out of its swing; roll if too late
+    const threat = tells
+      .filter((t) => {
+        const e = w.sim.actors.find((x) => x.id === t.enemy);
+        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < 2.9;
+      })
+      .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+    if (threat) {
+      const owner = w.sim.actors.find((x) => x.id === threat.enemy)!;
+      const left = threat.dur - (now - threat.t);
+      const d = distXZ(p.pos, owner.pos);
+      if (d <= 2.3 && left > 0.12 && n - lastAtk >= RHYTHM) {
+        lastAtk = n;
+        return aimed(p, owner, [], ['attack']);
+      }
+      if (left <= LEAD * DT && canRoll()) return roll(freest(awayYaw(owner.pos), ESCAPE), owner);
+      if (d > 2.3 && left > 0.2) return aimed(p, owner, ['forward']);
+    }
+    // 3. punish: the King stunned / staggered / recovering (a charge spin into a long opening)
+    if (k) {
+      const v = k.view();
+      const open = v.anim === 'stagger' || ((v.anim === 'recover' || v.anim === 'throw') && v.animProgress < 0.6);
+      if (open) {
+        if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
+        if (n - lastAtk >= RHYTHM) {
+          lastAtk = n;
+          return aimed(p, k, [], ['attack']);
+        }
+        return aimed(p, k, []);
+      }
+    }
+    // 4. henchmen: clear the nearest one while the King is not on top of us
+    const bandit = living()
+      .filter((a) => isBandit(a))
+      .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (bandit && distXZ(bandit.pos, p.pos) < 5 && kd > 4.5) {
+      const bd = distXZ(bandit.pos, p.pos);
+      if (bd > 1.8) return aimed(p, bandit, ['forward']);
+      if (n - lastAtk >= RHYTHM) {
+        lastAtk = n;
+        return aimed(p, bandit, [], ['attack']);
+      }
+      return aimed(p, bandit, []);
+    }
+    // 5. kite the King at 6–8 m (backing off into free ground; walls behind make his charges stun him)
+    if (k) {
+      if (kd < 6) return along(p, baitYaw(awayYaw(k.pos)) ?? freest(awayYaw(k.pos), ESCAPE), k);
+      if (kd > 8.5) return aimed(p, k, ['forward']);
+      return aimed(p, k, []);
+    }
+    const t = nearest();
+    if (!t) return scriptedInput([]);
+    if (distXZ(t.pos, p.pos) > 1.8) return aimed(p, t, ['forward']);
+    if (n - lastAtk >= RHYTHM) {
+      lastAtk = n;
+      return aimed(p, t, [], ['attack']);
+    }
+    return aimed(p, t, []);
+  };
+  let t = 0;
+  for (let i = 0; i < Math.round(maxT / DT) && p.alive(); i++) {
+    if (!king) king = (w.sim.actors.find(isKing) as BanditKing | undefined) ?? null;
+    if (king && !king.alive()) break;
+    if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
+    const inp = policy();
+    w.step(inp);
+    if (king) {
+      const a = king.view().anim;
+      if (a === 'stagger' && prevKingAnim !== 'stagger') wallStuns++;
+      prevKingAnim = a;
+    }
+    if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
+      const kk = king as BanditKing | null;
+      const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
+      const pr = (Object.keys(inp.pressed) as Action[]).filter((x) => inp.pressed[x]).join('+');
+      opts.trace(`${w.sim.time.toFixed(2)} p(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) hp ${p.hp()} ${p.motor.mode} in[${dn}|${pr}] K ${kk ? `${kk.currentState()}/${kk.debugInfo().attack ?? '-'} d ${distXZ(kk.pos, p.pos).toFixed(1)} hp ${kk.hp().toFixed(0)} (${kk.pos.x.toFixed(1)},${kk.pos.z.toFixed(1)})` : '-'} B ${living().filter(isBandit).map((b) => `${(b as unknown as { debug(): { action: string } }).debug().action}@${distXZ(b.pos, p.pos).toFixed(1)}`).join(' ')}`);
+    }
+    t += DT;
+  }
+  // spacing: strike instants of DIFFERENT owners closer than 0.25 s
+  let spacingViolations = 0;
+  strikes.sort((a, b) => a.t - b.t);
+  for (let a = 0; a < strikes.length; a++)
+    for (let b = a + 1; b < strikes.length && strikes[b].t - strikes[a].t < 0.25 - 1e-6; b++)
+      if (strikes[b].owner !== strikes[a].owner) {
+        spacingViolations++;
+        opts.trace?.(`VIOLATION ${strikes[a].owner}@${strikes[a].t.toFixed(3)} ${strikes[a].what ?? ''} vs ${strikes[b].owner}@${strikes[b].t.toFixed(3)} ${strikes[b].what ?? ''}`);
+      }
+  let hitPairs = 0;
+  for (let a = 1; a < playerHits.length; a++) if (playerHits[a] - playerHits[a - 1] < 0.25 - 1e-6) hitPairs++;
+  const kk = king as BanditKing | null;
+  return {
+    won: road ? !living().length : !!kk && !kk.alive(),
+    died: !p.alive(),
+    t,
+    pipsLost: pips,
+    kingHp: kk ? kk.hp() : -1,
+    wallStuns,
+    spacingViolations,
+    hitPairs,
+    dmgByState,
+    pipsBy,
+    deathBy: p.alive() ? null : lastBlow,
+    henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
+  };
+}

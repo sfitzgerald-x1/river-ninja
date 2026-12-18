@@ -4,6 +4,7 @@
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { CharacterView, GameEvents, GroundSampler, HudView } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { Input, emptyInput } from '../core/input';
@@ -15,17 +16,26 @@ import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { components } from './registry';
-import { RunTracker, formatRunTime } from './run';
+import { EndClock, RunTracker, formatRunTime } from './run';
+import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 
 const stage = createStage();
 const level = components.buildLevel();
 const sim = new Sim(level);
-const gates = new GateController(sim); // fort gates close while a shogun is engaged
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
 input.camera = cam;
+
+// Debug starts (user: "test the other sections without having to play linearly while debugging locally"): ?at=<section>
+// moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
+const params = new URLSearchParams(location.search);
+const DEBUG_UI = import.meta.env.DEV || params.has('debug');
+const debugStart = resolveDebugStart(params, level, sim.physics);
+if (debugStart) applyDebugStart(level, debugStart);
+// after the debug start: the controller snapshots the arena seals into solids at construction
+const gates = new GateController(sim); // fort gates close while a shogun is engaged
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -38,12 +48,19 @@ const fire = fireField(sim.physics);
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
 const GAME_URL = (import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname;
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL);
+// Death beat (user: "you should watch your character fall / ragdoll from the final hit and then 'Fallen' comes over the
+// screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;
+// only then does the run end and the end screen fade in.
+const FALL_BEAT = 2.2;
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT);
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
 shareLink.rel = 'noopener noreferrer';
-shareLink.textContent = 'Share your run on X';
+// X logo (inline SVG, no external asset) + label
+shareLink.innerHTML =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.9-6.4L6.3 22H3.2l7.3-8.3L1 2h6.4l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span>Share your run</span>';
+shareLink.setAttribute('aria-label', 'Share your run on X');
 shareLink.hidden = true;
 document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
@@ -53,8 +70,12 @@ let runEnded = false;
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
 const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
+const endClock = new EndClock();
+// the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
+// Same clock as the HUD's fade (the render frame deltas), so a stalled frame can't show the link before the score.
 sim.events.on('runEnd', () => {
   runEnded = true;
+  input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();
   touch.dispose();
@@ -82,6 +103,7 @@ const groundSampler: GroundSampler = (x, z, nearY) => {
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 };
 vfx?.setGroundSampler?.(groundSampler);
+vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
@@ -91,9 +113,23 @@ stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 let slowT = 0;
 let slowScale = 1;
 sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
+  if (run.falling || deathSlowT > 0) return; // the death beat owns time
   slowScale = e.scale;
   slowT = e.duration;
 });
+// the killing blow lands in slow motion so the fall reads (real seconds at 0.4×), then the beat plays at full speed.
+// Its own timer: combat's hit-stop `timeScale` for the same lethal hit is emitted AFTER playerDied and must not replace it.
+let deathSlowT = 0;
+sim.events.on('playerDied', () => {
+  deathSlowT = 0.6;
+  slowT = 0;
+});
+// the killing blow's direction, so the body falls away from it (CharacterView.deathDir)
+let deathDir: Vec3 | undefined;
+sim.events.on('hit', (e) => {
+  if (e.killed && e.targetId === player.id) deathDir = { ...e.dir };
+});
+sim.events.on('playerRespawn', () => (deathDir = undefined));
 
 // Ink-swipe entrance (user: "When you spawn in, you spawn in via an ink swipe"): at game start and after every
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
@@ -149,17 +185,20 @@ const loop = new Loop({
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
       return;
     }
-    if (i.pressed.pause) paused = !paused;
+    if (i.pressed.pause && !run.falling) paused = !paused; // no pause sheet over the fall
     if (paused) return;
     let scale = 1;
-    if (slowT > 0) {
+    if (deathSlowT > 0) {
+      deathSlowT -= dt;
+      scale = 0.4;
+    } else if (slowT > 0) {
       slowT -= dt;
       scale = slowScale;
     }
     prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     let si = i;
-    if (spawnT > 0 || awaitingStart) {
+    if (spawnT > 0 || awaitingStart || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
@@ -183,6 +222,7 @@ const loop = new Loop({
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
+    if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
     if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
@@ -201,9 +241,10 @@ const loop = new Loop({
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
-    if (hv.run.shareUrl) {
+    if (runEnded) endClock.tick(frameDt);
+    if (hv.run.shareUrl && !debugStart) { // a practice (debug) start is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
-      shareLink.hidden = false;
+      if (endClock.shareVisible) shareLink.hidden = false;
     }
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
@@ -235,6 +276,7 @@ const loop = new Loop({
   },
 });
 loop.start();
+if (debugStart || DEBUG_UI) mountDebugMenu();
 // step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
@@ -259,4 +301,47 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run'
   ctx.fillStyle = '#151515';
   ctx.fillText('R · Space · click — run again', w / 2, h * 0.9, w - 32);
   ctx.restore();
+}
+
+/** Debug section menu: backquote (`) toggles a list of jump targets; picking one reloads the page with ?at=<id>.
+ *  Also shows a small "practice start" tag while a debug start is active. Dev server, or any build with ?debug. */
+function mountDebugMenu(): void {
+  if (debugStart) {
+    const tag = document.createElement('div');
+    tag.className = 'rn-debug-tag';
+    tag.textContent = `Practice start: ${debugStart.name} — not a scored run (\` for sections)`;
+    tag.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);font:12px Georgia,serif;color:rgba(21,21,21,.7);background:rgba(242,238,228,.7);padding:2px 10px;border-radius:3px;pointer-events:none;z-index:20';
+    document.body.appendChild(tag);
+  }
+  if (!DEBUG_UI) return;
+  const panel = document.createElement('div');
+  panel.className = 'rn-debug-menu';
+  panel.hidden = true;
+  panel.style.cssText = 'position:fixed;top:12px;left:12px;max-height:80vh;overflow:auto;z-index:30;background:rgba(242,238,228,.96);border:1px solid #151515;padding:10px 12px;font:14px Georgia,serif;color:#151515;min-width:260px';
+  const title = document.createElement('div');
+  title.textContent = 'Jump to section ( ` closes )';
+  title.style.cssText = 'font-weight:bold;margin-bottom:6px';
+  panel.appendChild(title);
+  // probe the pristine level: a debug start has already moved the spawn, so read the sections from the URL-less level
+  for (const s of debugSections(level, sim.physics)) {
+    const a = document.createElement('a');
+    const q = new URLSearchParams(location.search);
+    if (s.id === 'start') q.delete('at');
+    else q.set('at', s.id);
+    q.delete('yaw');
+    a.href = `${location.pathname}?${q.toString()}`;
+    a.textContent = `${s.id} — ${s.name}`;
+    a.style.cssText = 'display:block;padding:3px 0;color:#151515;text-decoration:none' + (debugStart?.id === s.id ? ';font-weight:bold' : '');
+    panel.appendChild(a);
+  }
+  const hint = document.createElement('div');
+  hint.textContent = 'Or type ?at=x,z (world metres) in the URL.';
+  hint.style.cssText = 'margin-top:6px;font-size:12px;opacity:.7';
+  panel.appendChild(hint);
+  document.body.appendChild(panel);
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Backquote' || e.repeat) return;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden && document.pointerLockElement) document.exitPointerLock();
+  });
 }

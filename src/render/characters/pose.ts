@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GroundFit } from './ground';
+import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
   BODY_SIZE,
@@ -11,8 +12,9 @@ import {
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
+import { KingStep } from './kingStep';
 import type { Library } from './library';
-import { enemyTime, swipeTime } from './strikes';
+import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
@@ -34,6 +36,7 @@ const actions: Partial<Record<AnimState, string>> = {
   sprintAttack: 'Sword_Dash',
   slideAttack: 'Slide_Exit',
   knockdown: 'Hit_Knockback',
+  launched: 'Hit_Knockback',
   getUp: 'KipUp',
   berserk: 'Idle_Loop',
   wallRunUp: 'Climb_Up_Loop',
@@ -76,6 +79,7 @@ const timed = new Set<AnimState>([
   'sprintAttack',
   'slideAttack',
   'knockdown',
+  'launched',
   'getUp',
   'swipe',
   'airSwipe',
@@ -136,9 +140,10 @@ export class Rig {
   readonly body: T.SkinnedMesh;
   readonly mixer: T.AnimationMixer;
   private active?: T.AnimationAction;
-  private pitch?: T.AnimationAction;
+  private secondary?: T.AnimationAction;
   private bow?: Bow;
   private heavy?: Heavy;
+  readonly king?: KingStep;
   private contacts = new Contacts();
   groundSampler?: GroundSampler;
   private ground?: GroundFit;
@@ -157,6 +162,7 @@ export class Rig {
   private clock = 0;
   private boss: boolean;
   private master: boolean;
+  readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
@@ -259,7 +265,11 @@ export class Rig {
               ? 0.934
               : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
-    if (kind === 'player') this.upper = new UpperBlend(this.nodes.spine_01);
+    if (kind === 'player') {
+      this.upper = new UpperBlend(this.nodes.spine_01);
+      this.fall = new DeathFall(body.geometry, geometry);
+    }
+    if (variant === 'banditKing') this.king = new KingStep();
     if (variant === 'heavy') {
       this.scale = 1.099;
       this.heavy = new Heavy(this.nodes);
@@ -306,7 +316,12 @@ export class Rig {
       socket(`shin${side}`, `calf_${s}`);
       this.parts[`foot${side}`] = this.nodes['ball_' + s];
       this.parts[`hand${side}`] = this.nodes['hand_' + s];
-      if (variant === 'banditKing') this.nodes['upperarm_' + s].scale.set(1.15, 1, 1.15);
+      if (this.king) {
+        this.nodes['upperarm_' + s].scale.setScalar(1.16);
+        this.parts.hood.scale.setScalar(0.49);
+        this.nodes['thigh_' + s].scale.setScalar(1.095);
+        this.parts[`boot${side}`].rotation.x = -0.535;
+      }
       if (b) this.parts[`upper${side}`].scale.set(0.86, 1, 0.86);
     }
     if (b) {
@@ -338,20 +353,20 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.fall?.active) return this.fall.clip;
     if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
-    if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
-      return this.variant === 'banditKing' ? (a === 'rush' ? 'Sprint_Loop' : 'Crouch_Idle_Loop') : 'Sword_Dash';
+    if (this.king && a !== 'dead') return 'Idle_Loop';
+    if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush')) return 'Sword_Dash';
     if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
     if (a === 'shadowStep') return 'Sword_Aerial_B';
     if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
-    if (this.variant === 'banditKing' && (a === 'windup' || a === 'attack') && v.telegraph !== 'slam')
-      return (this.strike = 'Sword_Heavy_A');
     if (a === 'slideAttack' && v.animProgress >= 0.72) return 'Idle_Loop';
     if (a === 'sit') return 'GroundSit_Idle_Loop';
     if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
+    if (stroke(a)) return 'Sword_Idle';
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallJump' && this.clingYaw !== undefined) return 'NinjaJump_Idle_Loop';
     if (a === 'wallRun' || a === 'wallJump')
@@ -393,6 +408,11 @@ export class Rig {
     if (a === 'idle' && v.height < 1.3) return 'Crouch_Idle_Loop';
     return actions[a] ?? (this.boss ? 'Sword_Idle' : 'Idle_Loop');
   }
+  private strokeY = 0;
+  private strokeZ = 0;
+  private flight = 0;
+  private landing = 0;
+  private closing = 0;
   private animate(v: CharacterView, dt: number, right: boolean) {
     const a = v.anim,
       name = this.choose(v, right),
@@ -408,7 +428,20 @@ export class Rig {
       a === 'thrust' ||
       a === 'bowRelease' ||
       (a === 'throw' && !layer);
-    if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    // A juggle changes vertical speed, not the launch clock. Recoil into a
+    // tighter tuck with each impulse, then open out into KipUp's first pose.
+    if (a === 'launched') {
+      const tuck = 0.17 + 0.11 * smoothstep(0, 0.21, v.animTime) - 0.09 * smoothstep(0, 6, v.vel.y);
+      this.flight += clamp(tuck - this.flight, -dt * 0.78, Math.min(0.055, dt * 1.33));
+      // Do not replay the knockback clip's ground bounce in mid-air. Blend
+      // into the first frame of the actual rise as the fall accelerates.
+      const limit = Math.min(0.38, dt * 7.5);
+      this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
+      this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
+    } else this.flight = this.landing = 0;
+    if (this.fall?.active) seconds = this.fall.seconds;
+    else if (stroke(a)) seconds = 0.15;
+    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
     // leave it early and rise onto the same two world-space plants instead.
@@ -416,7 +449,8 @@ export class Rig {
     else if (a === 'sprintAttack') {
       const dash = 0.11 + 0.1 * smoothstep(0.035, 0.25, p);
       seconds = (dash + 0.79 * smoothstep(0.26, 1, p)) * clip.duration;
-    } else if (a === 'knockdown') {
+    } else if (a === 'launched') seconds = this.flight * clip.duration;
+    else if (a === 'knockdown') {
       // The opening tumble has both boots above the hips. Cut the secondary
       // bounce short and hold the final supine pose until mechanics says rise.
       seconds = (0.045 + 0.38 * smoothstep(0, 0.48, p) + 0.575 * smoothstep(0.48, 0.75, p)) * clip.duration;
@@ -458,7 +492,7 @@ export class Rig {
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
-        if (changed) {
+        if (changed && !this.fall?.active) {
           from.copy(bone.quaternion);
           pos.copy(bone.position);
         }
@@ -473,8 +507,8 @@ export class Rig {
       // not a transition: never blend a right-hand plant into a left one.
       const swapped = a === 'wallRun' && this.active?.getClip().name.startsWith('WallRun_');
       this.fade = this.active && dt > 0 && !striking && !swapped && a !== 'wallCling' && a !== 'dropLand' ? 0 : 1;
-      this.pitch?.stop();
-      this.pitch = undefined;
+      this.secondary?.stop();
+      this.secondary = undefined;
       this.active?.stop();
       this.active = this.mixer.clipAction(clip).reset().play();
       this.active.paused = true;
@@ -495,25 +529,27 @@ export class Rig {
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
+    if (this.fall?.active) this.fade = this.fall.weight;
     const act = this.active!;
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
-    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'bowRelease')) {
+    if (a === 'launched' || name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'bowRelease')) {
       const pitch = v.aim?.y ?? 0;
-      const target = this.lib.clips.get(pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
-      if (this.pitch?.getClip() !== target) {
-        this.pitch?.stop();
-        this.pitch = this.mixer.clipAction(target).reset().play();
-        this.pitch.paused = true;
+      const target = this.lib.clips.get(a === 'launched' ? 'KipUp' : pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
+      if (this.secondary?.getClip() !== target) {
+        this.secondary?.stop();
+        this.secondary = this.mixer.clipAction(target).reset().play();
+        this.secondary.paused = true;
       }
-      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
+      const w =
+        a === 'launched' ? this.landing : clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
       act.weight = 1 - w;
-      this.pitch.weight = w;
-    } else if (this.pitch) {
-      this.pitch.stop();
-      this.pitch = undefined;
+      this.secondary.weight = w;
+    } else if (this.secondary) {
+      this.secondary.stop();
+      this.secondary = undefined;
       act.weight = 1;
     }
     this.mixer.update(0);
@@ -543,6 +579,16 @@ export class Rig {
       furthest = Math.max(furthest, this.point.dot(normal));
     }
     return furthest;
+  }
+  skinFloor(normal: T.Vector3) {
+    const axis = this.wallAxis.copy(normal).negate(),
+      c = this.lib.contacts;
+    return -Math.max(
+      this.support(c.foot_l, axis),
+      this.support(c.foot_r, axis),
+      this.support(c.hand_l, axis),
+      this.support(c.hand_r, axis),
+    );
   }
   private moveBone(bone: T.Object3D, axis: T.Vector3, dist: number) {
     const saved = this.restore.get(bone) ?? new T.Vector3();
@@ -745,7 +791,16 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     // A repeated hit-stop sample must not spend another frame of catch-up.
-    if (dt === 0 && this.upper?.held(v)) return;
+    if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
+    // Snapshot *before* undoing the previous frame's IK, parkour bank,
+    // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
+    if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
+      this.fall.capture(this, v.animTime);
+      for (const { bone, from, pos } of this.blend) {
+        from.copy(bone.quaternion);
+        pos.copy(bone.position);
+      }
+    }
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
@@ -772,7 +827,11 @@ export class Rig {
     const run = a === 'wallRun',
       climb = cling || a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang' || a === 'shimmy';
     const right = !!n && n.x * Math.cos(v.yaw) - n.z * Math.sin(v.yaw) > 0;
-    this.yaw = v.yaw;
+    if (this.fall?.active) {
+      this.scene.quaternion.identity();
+      this.parts.hips.rotation.y = 0;
+    }
+    this.yaw = this.fall?.update(v) ?? v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (cling) this.launchYaw = this.clingYaw = this.yaw;
     else if (a !== 'wallJump') this.clingYaw = undefined;
@@ -790,10 +849,12 @@ export class Rig {
     if (this.ground) this.scene.quaternion.identity();
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
-    const swept = a === 'knockdown' || a === 'getUp';
+    const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
+    const technique = stroke(a);
     this.drawn =
       v.ninjaClass !== 'archer' &&
-      (armed.has(a) ||
+      (technique ||
+        armed.has(a) ||
         this.boss ||
         !!this.heavy ||
         (this.variant === 'bandit' && !swept) ||
@@ -803,8 +864,8 @@ export class Rig {
         a === 'shadowStep') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
-      !(a === 'windup' && v.telegraph === 'throw');
-    const momentumCut = a === 'sprintAttack' || a === 'slideAttack';
+      !(a === 'windup' && v.telegraph === 'throw' && !this.king);
+    const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
@@ -814,6 +875,22 @@ export class Rig {
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
     if (v.grounded) this.scene.position.y -= this.contacts.sink;
+    if (technique) {
+      const p = v.animProgress,
+        s = swing(v);
+      const weight = this.fade * (1 - smoothstep(0.59, 1, p));
+      const dip = a === 'heavyAttack' ? 0.19 * s : a === 'launcher' ? 0.18 * (1 - s) : a === 'lunge' ? 0.15 * s : 0.07;
+      const lift = a === 'backSlash' ? 0.17 * Math.sin(Math.PI * hop(v)) : 0;
+      this.strokeY = lift - weight * dip;
+      this.strokeZ = weight * (a === 'lunge' ? 0.22 * s : a === 'heavyAttack' ? 0.115 * s : 0);
+      this.tilt(weight * (dip * 2.1 - 0.06), -weight * dip);
+      if (a === 'wideSlash' || a === 'backSlash') this.nodes.spine_01.rotateY((s - 0.5) * weight * 1.65);
+    } else if (this.fade === 1) this.strokeY = this.strokeZ = 0;
+    // Carry the last procedural pelvis through the clip crossfade. The
+    // raw mixer knows nothing about an interrupted bound or impact dip.
+    const retain = technique ? 1 : 1 - this.fade;
+    this.scene.position.y += retain * this.strokeY;
+    this.scene.position.z += retain * this.strokeZ;
     if (a === 'sit' || a === 'standUp')
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
     if (this.master) {
@@ -827,7 +904,8 @@ export class Rig {
       this.heavy.pose(v, this, this.contacts, this.fade);
       return;
     }
-    if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
+    if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -842,9 +920,9 @@ export class Rig {
     }
     // Crouched throws and silent kills can start under a low ceiling.
     // Solve the legs before applying non-uniform vertical compression.
-    const lowPlayer = v.kind === 'player' && v.height < 1.35;
+    const lowPlayer = v.kind === 'player' && v.height < 1.35 && !this.fall?.active;
     if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
-    if (v.height < 1.35 && !swept) {
+    if (v.height < 1.35 && !swept && !this.fall?.active) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
       const sole = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
@@ -899,10 +977,11 @@ export class Rig {
       pivot.setPosition(this.diff.copy(wrist).applyMatrix4(pivot).negate().add(wrist));
       sword.premultiply(pivot);
     }
+    const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!swept || !this.ground) this.bow.pose(v, this.parts);
+      if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (
       (this.boss && this.variant) ||
@@ -915,8 +994,17 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
+    if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
-    this.upper?.finish(this, this.contacts);
+    if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    if (this.fall?.active) {
+      this.chestRest.copy(this.nodes.spine_01.quaternion);
+      this.headRest.copy(this.nodes.Head.quaternion);
+      this.restoreTorso = true;
+      this.fall.recoil(this.nodes.spine_01, this.yaw, false);
+      this.fall.recoil(this.nodes.Head, this.yaw, true);
+      this.fall.settle(v, this);
+    }
     // Arm IK refreshes the forearm children. Ease out of the last displayed
     // reveal, even when a hit interrupts the slide before stand-up starts.
     const sliding = a === 'slide' || a === 'slideAttack';
@@ -936,8 +1024,8 @@ export class Rig {
       this.point.setScalar(this.trim);
       for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point);
     }
-    if (swept) this.ground?.fit(v, this, this.groundSampler, this.bow);
-    else this.ground?.reset();
+    if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
+    else if (a !== 'launched') this.ground?.reset();
   }
   dispose() {
     this.mixer.stopAllAction();

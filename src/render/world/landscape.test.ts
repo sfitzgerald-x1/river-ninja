@@ -1,12 +1,116 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { box3 } from '../../core/math';
-import { solidOverlaps } from '../../core/physics';
+import { PhysicsWorld, solidOverlaps } from '../../core/physics';
+import { walkStudy } from '../../poc/world-art/walk';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
 import { buildRiverValley } from '../../world';
 import { surveyDensity, surveyFog } from './sky';
 import { vineRoutes, vines } from './vines';
+
+it('supports the entire physics shoulder of the jumpable 1.16 m outcrop in the walking study',()=>{
+  const level=walkStudy(false), physics=new PhysicsWorld(level);
+  const rock=level.solids.find(s=>s.tag==='outcrop')!, {min,max}=rock.box;
+  const f=new Forms(); f.solid(rock);
+  const mesh=f.mesh(new T.MeshBasicMaterial()), ray=new T.Raycaster(new T.Vector3(), new T.Vector3(0,-1,0));
+  for(const u of [.001,.12,.23,.5,.77,.88,.999]) for(const v of [.001,.12,.23,.5,.77,.88,.999]) {
+    const x=min.x+u*(max.x-min.x), z=min.z+v*(max.z-min.z);
+    const support=physics.raycast(ray.ray.origin.set(x,max.y+1,z),{x,y:min.y,z});
+    expect(support?.solid).toBe(rock);
+    expect(ray.intersectObject(mesh)[0]?.point.y).toBeCloseTo(support!.point.y,5);
+  }
+  mesh.geometry.dispose(); mesh.material.dispose();
+});
+
+it('chips the four bank corners below foot level and anchors root and fern sprays in the soil',()=>{
+  const level=walkStudy(false), field=new Heightfield(level.terrain);
+  const f=new Forms();
+  for(const rock of level.solids.filter(s=>s.tag==='outcrop'||s.tag==='rock')) {
+    const {min,max}=rock.box;
+    f.solid(rock);
+    const g=f.geometry(), p=g.attributes.position;
+    for(const x of [min.x,max.x]) for(const z of [min.z,max.z]) {
+      let recessed=false;
+      for(let i=0;i<p.count;i++) {
+        const dx=(p.getX(i)-x)*(x===min.x ? 1:-1), dz=(p.getZ(i)-z)*(z===min.z ? 1:-1);
+        if(dx>.01 && dx<.04 && dz>.01 && dz<.04 && p.getY(i)<max.y-.1) recessed=true;
+      }
+      expect(recessed).toBe(true);
+    }
+    f.moss(rock,field);
+    const detail=f.geometry(), {position:q,color}=detail.attributes;
+    let root=false,fern=false;
+    for(let i=0;i<q.count;i++) {
+      const y=q.getY(i)-field.height(q.getX(i),q.getZ(i));
+      if(y<0 && Math.round(color.getW(i)*255)===3) root=true;
+      if(y>.2 && y<.52 && Math.round(color.getW(i)*255)===10) fern=true;
+    }
+    expect(root && fern).toBe(true);
+    g.dispose();detail.dispose();
+  }
+});
+
+it.each(['runnable','grab'])('keeps both %s planes flush and selects the cliff bedding wash',tag=>{
+  for(const [w,d] of [[9,1.2],[1.2,9]]) {
+    const f=new Forms();
+    f.solid({id:10,box:box3(0,-.6,0,w,3.2,d),material:'rock',tag});
+    const g=f.geometry(), {position:p,color:c}=g.attributes;
+    expect(p.count).toBe(8);
+    for(let i=0;i<p.count;i++) {
+      expect(Math.round(c.getW(i)*255)).toBe(11);
+      expect(Math.abs(p.getX(i)-w/2)).toBeCloseTo(w/2,5);
+      expect(Math.abs(p.getZ(i)-d/2)).toBeCloseTo(d/2,5);
+      expect(Math.abs(p.getY(i)-1.3)).toBeCloseTo(1.9,5);
+    }
+    g.dispose();
+  }
+});
+
+it.each(['rock','cliff','cut-wall'])('gives %s a fractured, patinated crown without a box cap', tag=>{
+  const f=new Forms();
+  f.solid({id:10,box:box3(0,-.6,0,3,3.2,2),material:'rock',tag});
+  const g=f.geometry(), {position:p,color:c}=g.attributes;
+  const rim=new Set<number>();
+  for(let i=0;i<p.count;i++) {
+    expect(Math.round(c.getW(i)*255)).toBe(9);
+    if(Math.abs(p.getY(i)-3.2)<.001 && p.getZ(i)<.01) rim.add(Math.round(p.getZ(i)*1000));
+  }
+  expect(rim.size).toBeGreaterThan(3);
+  g.dispose();
+});
+
+it('keeps shoulder moss off the landing centre and off pond stones',()=>{
+  const f=new Forms(), rock={id:77,tag:'rock',box:box3(-1,0,-1,1,2,1),material:'rock' as const};
+  f.moss(rock);
+  const g=f.geometry(), p=g.attributes.position;
+  expect(p.count).toBeGreaterThan(40);
+  for(let i=0;i<p.count;i++) {
+    const outside=Math.max(Math.abs(p.getX(i)),Math.abs(p.getZ(i)));
+    expect(outside).toBeGreaterThan(.76); expect(outside).toBeLessThan(1.53);
+    expect(p.getY(i)).toBeLessThan(2.38);
+  }
+  f.moss({...rock,group:2003});
+  const pond=f.geometry(); expect(pond.attributes.position.count).toBe(0);
+  pond.dispose(); g.dispose();
+});
+
+it('drapes the ends of run walls, never the central banner or landing',()=>{
+  for(const alongX of [true,false]) {
+    const w=alongX ? 4 : .7, d=alongX ? .7 : 4;
+    const forms=new Forms();
+    forms.moss({id:135,material:'rock',tag:'runnable',box:box3(-w,0,-d,w,4,d)});
+    const g=forms.geometry(), p=g.attributes.position;
+    const draped=new Set<number>();
+    for(let i=0;i<p.count;i++) {
+      const along=alongX?p.getX(i):p.getZ(i);
+      expect(Math.abs(along)).toBeGreaterThan(1);
+      if(p.getY(i)<3) draped.add(Math.sign(along));
+    }
+    expect(draped.size).toBe(2);
+    g.dispose();
+  }
+});
 
 it('keeps playable boulder tops flush, including the four collision corners', () => {
   const mat = new T.MeshBasicMaterial();
@@ -82,6 +186,44 @@ it('keeps loose stones below 14 cm on valley hillsides, including the reported 2
   }
   expect(highest).toBeGreaterThan(.01);
   expect(highest).toBeLessThan(.14);
+  g.dispose();
+});
+
+it('buries the outer shard at the gorge vault on the original valley grade',()=>{
+  const level=buildRiverValley(), field=new Heightfield(level.terrain);
+  const rock=level.solids.find(s=>s.tag==='rock' && s.box.min.x===-21 && Math.abs(s.box.min.z-169.6)<.01)!;
+  const f=new Forms(); f.scree(rock,field);
+  const g=f.geometry(), p=g.attributes.position;
+  let worst=-Infinity, checked=0;
+  for(const x of [rock.box.min.x,rock.box.max.x]) for(const z of [rock.box.min.z,rock.box.max.z]) {
+    const y=field.height(x,z);
+    if(y>rock.box.max.y-.2 || y<rock.box.min.y-.12) continue;
+    const base=(checked++*4+3)*34;
+    const offsets=Array.from({length:34},(_,j)=>p.getY(base+j)-field.height(p.getX(base+j),p.getZ(base+j)));
+    worst=Math.max(worst,Math.min(...offsets));
+  }
+  expect(checked).toBeGreaterThan(0);
+  expect(worst).toBeLessThan(-.118);
+  g.dispose();
+});
+
+it.each(['rock','outcrop'])('embeds each %s corner shard on its own downhill footprint',tag=>{
+  const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.48*x-.27*z+.05*x*z));
+  const f=new Forms();
+  f.scree({id:160,box:box3(-1,-2,-1,1,2,1),material:'rock',tag},field);
+  const g=f.geometry(), p=g.attributes.position;
+  // Four fans of four loose, 34-vertex shale pieces precede the side chips.
+  // Check each piece independently: a buried neighbour can mask a floater.
+  expect(p.count).toBeGreaterThanOrEqual(16*34);
+  for(let j=0;j<16;j++) {
+    const offsets=Array.from({length:34},(_,k)=>{
+      const i=j*34+k;
+      return p.getY(i)-field.height(p.getX(i),p.getZ(i));
+    });
+    expect(Math.min(...offsets),`shard ${j}`).toBeLessThan(-.05);
+    expect(Math.max(...offsets)).toBeGreaterThan(.035);
+    expect(Math.max(...offsets)).toBeLessThanOrEqual(.13501);
+  }
   g.dispose();
 });
 

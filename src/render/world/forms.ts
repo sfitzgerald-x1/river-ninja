@@ -1,18 +1,28 @@
 import * as T from 'three';
-import type { Decor, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder } from './boulder';
+import { boulder, roundBoulder } from './boulder';
 import { Architecture } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
+/** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
+export function stoneLedge(height: number, tag: Solid['tag']) {
+  return {
+    cap: Math.min(height * .45, tag === 'fort-wall' ? .45 : .07),
+    halfTrim: .05,
+    end: { cap: .04, trim: .08 },
+    broad: { cap: .06, trim: .09 },
+  };
+}
+
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390';
+const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -41,8 +51,8 @@ export class Forms extends Architecture {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
-  private origin = new T.Vector3();
-  private scale = 1;
+  protected origin = new T.Vector3();
+  protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
@@ -133,9 +143,10 @@ export class Forms extends Architecture {
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
     const sides = cane ? 16 : 12, base = this.points.length / 3;
-    // The 6 m cane template has a ring at the soil (0.6 m) and seven
-    // more along its arc. The leader translates as a single section.
-    const rings = cane ? [0, .1*h, .14*h, .19*h, .25*h, .31*h, .38*h, .45*h, .51*h, h] : [0, Math.min(1.16, .48 * h), h];
+    // caneProfile maps .10 to soil and .51 to the first fork. Sample more
+    // densely as the shaft straightens into the overlapping crown.
+    const rings = cane ? [0,.10,.14,.19,.25,.31,.36,.41,.45,.48,.51,.75,1].map(t => h*t)
+      : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
@@ -173,9 +184,16 @@ export class Forms extends Architecture {
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
-    else if (s.material === 'rock' && s.tag === 'rock') {
-      this.add(boulder(w, h, d, s.id, true), shale, 0, 0, 0, 1, 1, 1);
-    } else if (s.material === 'rock' || s.material === 'earth') {
+    else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
+      // World sinks the back into the slope. Keep flat kick planes, even
+      // at the arrises: bedding and joints continue in world-space ink.
+      this.box(strata,0,h*.5,0,w,h,d);
+    } else if (s.material === 'rock') {
+      // A high outcrop can still be reached from a neighbouring ledge.
+      // Bevel only below the contact plane, never the landing itself.
+      const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
+      this.add(g,s.shape==='cylinder'?basalt:shale,0,0,0,1,1,1);g.dispose();
+    } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
@@ -190,34 +208,10 @@ export class Forms extends Architecture {
         const lift = Math.abs(corner) < .01 && y < h * .49 ? noise * rim * .28 : 0;
         p.setXYZ(i, x + Math.sign(x) * relief, Math.min(y + lift, h / 2 - inset), z + Math.sign(z) * relief);
       }
-      this.add(g, s.material === 'earth' ? '#b1aa95' : '#77889b', 0, h / 2, 0, 1, 1, 1);
+      this.add(g, '#b1aa95', 0, h / 2, 0, 1, 1, 1);
       this.box('#d4d3c6', 0, h - .03, 0, w, .06, d);
-      // Project each rotated accent onto X/Y before placing it. Shorten it for
-      // small blocks, then inset the centre so neither tip sticks out at the ends.
-      const vein = (color: string, x: number, y: number, side: number, width: number, height: number, thickness: number, angle: number) => {
-        const c = Math.abs(Math.cos(angle)), sn = Math.abs(Math.sin(angle));
-        const ex = width * c + height * sn, ey = height * c + width * sn;
-        const k = Math.min(1, w / ex, h / ey);
-        const limit = (w - k * ex) * .5, ry = ey * k * .5;
-        const depth = Math.min(thickness, d * .5);
-        this.add(stone, color, T.MathUtils.clamp(x, -limit, limit), T.MathUtils.clamp(y, ry, h - ry),
-          side * (d / 2 - depth * .5 + .092), width * k, height * k, depth, angle);
-      };
-      // Mineral splinters on rock only. On low earth shelves their clipped
-      // profiles repeat like a row of teeth; let the slope wash carry the edge.
-      if (s.material === 'rock') for (const side of [-1, 1]) {
-        for (let i = -w / 2; i < w / 2; i += r.range(.42, 1.24)) {
-          const size = Math.min(h, r.range(.85, 3.7));
-          vein(r.pick(['#141e25', '#283949', '#7590a0']), i, h - size * .51, side, .37, size, .22, r.range(-.16, .16));
-          if (h > 4 && r.chance(.6)) {
-            const length = r.range(1.4, 4.1), angle = r.range(.08, .59);
-            vein('#182328', i, h - length, side, .59, length * 1.71, .24, angle);
-            vein('#c5cbd0', i + .11, h - length, side, .19, length * 1.58, .12, angle);
-          }
-        }
-      }
     } else if (s.material === 'stone') {
-      const cap = Math.min(h * .45, s.tag === 'fort-wall' ? .45 : .07);
+      const { cap, halfTrim, end, broad } = stoneLedge(h, s.tag);
       this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
       if (w < d) this.yaw = Math.PI / 2;
       const width = Math.max(w, d), depth = Math.min(w, d);
@@ -228,8 +222,8 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.box(tile, 0, h - cap / 2, 0, width + .08, cap, depth + .12);
-      this.box(ink, 0, h - cap, 0, width + .16, .10, depth + .18);
+      this.box(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
+      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
@@ -268,7 +262,7 @@ export class Forms extends Architecture {
         if (s.tag === 'crate') for (const side of [-1, 1]) this.box(timber, 0, h / 2, side * d / 2, Math.hypot(w, h) * .9, .18, .1, Math.atan2(h, w));
       }
     }
-    if (s.climbable) {
+    if (s.climbable && s.shape!=='cylinder') {
       this.yaw = 0;
       for (const side of [-1, 1]) {
         for (let y = .62; y < h - .17; y += .89) {
@@ -276,6 +270,237 @@ export class Forms extends Architecture {
           for (let z = -d / 2 + .36; z < d / 2 - .16; z += 3.7) this.box('#e1ded2', side * (w / 2 + .058), y, z, .04, .05, .48);
         }
       }
+    }
+  }
+
+  /** Soft growth, not extra stone. Wrap little pads over the shoulders,
+   * leaving the centre, chalked ledges and pond crossings entirely free. */
+  moss(s: Solid, field?: Heightfield) {
+    const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
+    if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(s.shape==='cylinder') return this.roundMoss(s,field);
+    const bank=s.tag==='outcrop'||s.tag==='rock';
+    if(bank && field) this.bank(s,field);
+    const r=new Rng(s.id*313+11);
+    this.origin.set((min.x+max.x)*.5,max.y,(min.z+max.z)*.5); this.scale=1;
+    for(let j=0;j<4;j++) {
+      this.yaw=j*Math.PI*.5;
+      const span=(j%2?d:w), edge=(j%2?w:d)*.5;
+      const reach=r.range(.22,.65)*Math.min(4,span), depth=r.range(.14,.36);
+      // A tuft of bent blades at the wet end, not a level green border.
+      // Blades are attached to the stone and grow away from the landing.
+      const fronds=new Strokes(false,r);
+      const end=(s.tag==='runnable'||s.tag==='grab') && span<2*edge;
+      // Long run-ups are seen end-on from camp. Drape the short ends
+      // only; the two broad faces carry their own banners and grips.
+      const clumps=end ? 5 : bank ? r.int(1,3) : 1;
+      for(let k=0;k<clumps;k++) {
+        const size=end ? r.range(1.1,2.2) : bank ? r.range(.57,1) : 1;
+        const along=bank ? (k ? span*r.range(.14,.85) : r.range(.04,.19)) : span*k/clumps+.13;
+        const root=new T.Vector3(span*.5-along,0,edge-.016);
+        if(bank) {
+          // Interlocking wet pads on the inside rim, then a broken fringe
+          // trailing down the exposed corner. Keep the middle bare slate.
+          const tall=max.y-min.y>3 && span>2;
+          const trail=Math.min((max.y-min.y)*.67,r.range(.41,2.2)*(k ? .4 : 1));
+          if(tall && !k) {
+            // Sweeping fans and pendant stems break the longer uninterrupted
+            // edges of high banks without adding any walkable overhang.
+            const drop=Math.min((max.y-min.y)*.79,r.range(1.2,3.24));
+            let last=root;
+            for(let n=1;n<=15;n++) {
+              const a=n/15, side=.21*Math.sin(a*7), extent=(1.15-a)*.41;
+              const p=root.clone().add(new T.Vector3(side,-a*drop,.19+.1*Math.sin(a*5)));
+              fronds.stem(last,p,.033,.018);
+              for(const sign of [-1,1]) {
+                const tip=p.clone().add(new T.Vector3(sign*extent,r.range(-.27,.04),extent*.68));
+                fronds.ivy(p,tip,sign*.71,extent*.36,moss);
+              }
+              last=p;
+            }
+            for(let n=0;n<12;n++) {
+              const tip=root.clone().add(new T.Vector3(r.range(-.62,.62),r.range(-.19,.45),r.range(.09,.48)));
+              fronds.blade(root,tip,n,.074,moss);
+            }
+          }
+          for(let y=0;y<trail;y+=.115) {
+            const a=.16*(1-y/trail)*r.range(.59,1.12);
+            const at=root.clone().add(new T.Vector3(.13*Math.sin(y*8),-y,.068));
+            fronds.pad(at,a*1.56,a*.72+.025,a*.9,moss,7);
+            for(const sign of [-1,1]) {
+              const tip=at.clone().add(new T.Vector3(sign*(a+.06),-.17,a*.9));
+              fronds.blade(at,tip,sign*.85,.057,moss);
+            }
+          }
+          const patch=Math.min(span-along,r.range(.29,1.23));
+          for(let u=0;u<patch;u+=r.range(.063,.148)) {
+            const size=r.range(.023,.097)*(1-.5*u/patch);
+            fronds.pad(new T.Vector3(root.x-u,0,edge-.032),.154,size,.112,moss,6);
+          }
+        }
+        for(let i=0;i<9;i++) {
+          const side=r.range(-.88,.88), len=r.range(.18,.52)*size;
+          const tip=root.clone().add(new T.Vector3(side*len,r.range(-.16,.37)*size,len*(1-Math.abs(side)*.75)));
+          fronds.blade(root,tip,Math.atan2(tip.z-root.z,tip.x-root.x),size*r.range(.025,.062),moss);
+        }
+        if(end) {
+          const drop=Math.min((max.y-min.y)*.65,r.range(.4,2.1));
+          for(let y=0;y<drop;y+=.17) {
+            const at=root.clone().add(new T.Vector3(.11*Math.sin(4*y),-y,.057));
+            const radius=.34*(1-.68*y/drop);
+            fronds.pad(at,radius,.23,radius,moss,6);
+          }
+        }
+      }
+      const blades=fronds.finish();
+      this.add(blades,moss,0,0,0,1,1,1); blades.dispose();
+      for(let u=0;u<reach;u+=r.range(.075,.16)) {
+        const x=span*.5-.09-u, radius=r.range(.18,.45)*(1-.46*u/reach);
+        const pad=depth*(1-.8*u/reach)*r.range(.38,1.14);
+        this.add(stone,moss,x,-.015,edge-.064,radius,pad,.25,r.range(-.38,.38));
+        this.add(stone,moss,x,-pad*.58,edge-.014,radius*.72,pad*1.88,.21,r.range(-.4,.4));
+        if(u<reach*.44 && r.chance(.72)) {
+          const trail=Math.min(max.y-min.y-.14,r.range(.17,.91));
+          this.add(stone,moss,x,-trail*.48,edge+.006,radius*.61,trail*1.23,.22,r.range(-.2,.2));
+        }
+      }
+    }
+    this.yaw=0;
+  }
+
+  private roundMoss(s:Solid,field?:Heightfield) {
+    const {min,max}=s.box, r=new Rng(s.id*3769);
+    const radius=Math.min(max.x-min.x,max.z-min.z)*.5;
+    const cx=(min.x+max.x)*.5,cz=(min.z+max.z)*.5;
+    const f=new Strokes(false,r);
+    this.origin.set(0,0,0);this.yaw=0;this.scale=1;
+    const phase=r.range(0,6.28);
+    // Two thin colonies on the stone, not a raised ring. pad() varies its
+    // radial tips by up to 1.2x. Reserve that whole footprint plus a rim.
+    for(const offset of [0,r.range(1.7,3.9)]) {
+      const width=Math.min(.18,radius*.14)*(offset ? .64 : 1);
+      for(let i=-2;i<=2;i++) {
+        const a=phase+offset+i*width*.92/radius;
+        const q=width*r.range(.57,1)*(1-.21*Math.abs(i));
+        const d=radius-1.2*q-r.range(.021,.05);
+        f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
+      }
+      // Strands start in a side crack below the support plane. Keep their
+      // silhouette fine, and leave the actual top edge bare all the way round.
+      const run=Math.min((max.y-min.y)*.68,r.range(.43,1.19));
+      for(let i=0;i<4;i++) {
+        const a=phase+offset+i*.078/radius;
+        const x=Math.sin(a),z=Math.cos(a);
+        for(let u=.14;u<run*(1-.22*i);u+=.089) {
+          const q=.059*(1-.61*u/run), wave=.08*Math.sin(u*5);
+          const p=new T.Vector3(cx+x*(radius-.012)+z*wave,max.y-u,cz+z*(radius-.012)-x*wave);
+          f.pad(p,q,.072,q,moss,6);
+          f.ivy(p,p.clone().add(new T.Vector3(.078*x,-.16,.078*z)),a,.034,moss);
+        }
+      }
+    }
+    // A few long, trailing sprays curl across the bare flanks. They hang
+    // down from crevices, never upward or outward from the landing edge.
+    for(let i=0;i<4;i++) {
+      const angle=phase+1.21+i*1.67, drift=r.range(-.64,.64);
+      const length=Math.min(max.y-min.y-.18,r.range(.44,1.32));
+      const start=r.range(.12,.32);
+      let p=new T.Vector3(cx+(radius-.05)*Math.sin(angle),max.y-start,cz+(radius-.05)*Math.cos(angle));
+      for(let u=.08;u<length;u+=.08) {
+        const a=angle+(u*drift+.06*Math.sin(u*8))/radius;
+        const x=Math.sin(a),z=Math.cos(a),d=radius+.036;
+        const next=new T.Vector3(cx+d*x,max.y-start-u,cz+d*z);
+        f.stem(p,next,.014,.012,moss);
+        const width=r.range(.07,.19)*(1-.52*u/length);
+        for(const sign of [-1,1]) {
+          const tip=next.clone().add(new T.Vector3(.047*x+sign*width*z,-.14,.047*z-sign*width*x));
+          f.ivy(next,tip,-a+sign*.46,.05,moss);
+          if(r.chance(.57)) f.pad(tip.clone().lerp(next,.56),.062,.061,.068,moss,5);
+        }
+        p=next;
+      }
+    }
+    if(field) for(let i=0;i<7;i++) {
+      const a=phase+i*2.4, x=Math.sin(a),z=Math.cos(a);
+      const foot=new T.Vector3(cx+x*(radius+.09),0,cz+z*(radius+.09));
+      foot.y=field.height(foot.x,foot.z);
+      if(foot.y<min.y-.1 || foot.y>max.y-.4) continue;
+      for(let k=-4;k<=4;k++) {
+        const b=a+.29*k, len=r.range(.24,.62);
+        const tip=foot.clone().add(new T.Vector3(len*Math.sin(b),.37*len,len*Math.cos(b)));
+        f.blade(foot,tip,1.57-b,.058,moss);
+      }
+    }
+    const g=f.finish();this.add(g,moss,0,0,0,1,1,1);g.dispose();
+  }
+
+  /** Slate flakes, moss and wind-blown reeds on the shoulders of a spill.
+   * Follow the bank instead of constructing a false ledge over the plunge. */
+  spillBanks({lip,dir,halfWidth}:Fall,field:Heightfield) {
+    const r=new Rng(Math.floor(lip.x*971+lip.z*173));
+    this.origin.set(0,0,0); this.scale=1;this.yaw=0;
+    const blades=new Strokes(false,r);
+    for(const sign of [-1,1]) for(let i=0;i<36;i++) {
+      const s=r.range(-halfWidth,1.1),u=sign*halfWidth*r.range(.73,1.21);
+      const x=lip.x+s*dir.x-u*dir.z,z=lip.z+s*dir.z+u*dir.x;
+      const y=field.height(x,z);
+      if(y<lip.y-.18 || y>lip.y+1.3 || field.normal(x,z).y<.81) continue;
+      const size=r.range(.24,.88);
+      const start=this.points.length;
+      this.add(stone,i%3 ? shale : moss,x,y,z,size,.31,size*.83);
+      for(let j=start;j<this.points.length;j+=3) {
+        this.points[j+1]=field.height(this.points[j],this.points[j+2])+Math.min(.13,this.points[j+1]-y);
+      }
+      const at=new T.Vector3(x,y,z);
+      for(let k=0;k<6;k++) {
+        const a=r.range(-1,1);
+        blades.blade(at,new T.Vector3(x+.41*a,y+r.range(.14,.81),z+.43*r.next()),a,.052,moss);
+      }
+    }
+    const g=blades.finish(); this.add(g,moss,0,0,0,1,1,1);g.dispose();
+  }
+
+  /** Soft growth breaks the hard stone outline. Root and fern sprays are
+   * baked with nearby detail, not extra objects or solid stepping surfaces. */
+  private bank(s:Solid, field:Heightfield) {
+    const {min,max}=s.box, r=new Rng(9811+s.id);
+    const leaves=new Strokes(false,r), roots=new Strokes(false,r);
+    for(const x of [min.x,max.x]) for(const z of [min.z,max.z]) {
+      const sx=x===min.x ? -1 : 1, sz=z===min.z ? -1 : 1;
+      const y=field.height(x,z);
+      if(y>max.y-.32 || y<min.y-.12) continue;
+      const foot=new T.Vector3(x,y,z);
+      const spread=r.range(.71,1.32);
+      for(const side of [-1,1]) {
+        // A gnarled root follows one face, forks and vanishes into the soil.
+        const start=foot.clone().add(new T.Vector3(-sx*.04,Math.min(max.y-y-.04,r.range(.28,.91)),-sz*.04));
+        const knee=foot.clone().add(new T.Vector3(sx*r.range(.04,.15),.11,sz*r.range(.06,.13)));
+        const bend=start.clone().lerp(knee,.56).add(new T.Vector3(.07*side,0,.04*side));
+        roots.stem(start,bend,.046,.039); roots.stem(bend,knee,.038,.033);
+        const end=foot.clone().add(new T.Vector3(sx*(side<0?-.84:.37),0,sz*(side<0?.37:-.94)));
+        end.y=field.height(end.x,end.z)-.04;
+        roots.stem(knee,end,.035,.009);
+        const at=knee.clone().lerp(end,r.next()); at.y=field.height(at.x,at.z)+.012;
+        for(let j=0;j<5;j++) {
+          const a=r.range(0,6.28), length=spread*r.range(.43,.89);
+          const dx=Math.cos(a)*length,dz=Math.sin(a)*length;
+          let prev=at;
+          for(let k=1;k<=5;k++) {
+            const t=k/5, rise=length*t*(2.04-1.55*t);
+            const p=at.clone().add(new T.Vector3(dx*t,rise,dz*t));
+            leaves.blade(prev,p,a,.015,moss);
+            for(const sign of [-1,1]) {
+              const d=sign*(.38-.29*t), tip=p.clone().add(new T.Vector3(dx*.21-dz*d,-.047, dz*.21+dx*d));
+              leaves.blade(p,tip,a+sign*.9,.046*(1-.53*t),moss);
+            }
+            prev=p;
+          }
+        }
+      }
+    }
+    this.origin.set(0,0,0); this.yaw=0; this.scale=1;
+    for(const strokes of [leaves,roots]) {
+      const g=strokes.finish(); this.add(g,strokes===leaves ? moss : timber,0,0,0,1,1,1);g.dispose();
     }
   }
 
@@ -287,19 +512,47 @@ export class Forms extends Architecture {
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
     // No tall spalls in physics-clear space. Follow the actual grade at
     // every vertex (the downhill edge can be well below its centre).
-    const start = this.points.length;
-    if (s.tag==='rock') {
+    const drape=(first:number,base:number)=>{
+      for(let i=first;i<this.points.length;i+=3) {
+        const support=field.height(this.points[i],this.points[i+2]);
+        this.points[i+1]=support+Math.min(.135,this.points[i+1]-base);
+      }
+    };
+    if(s.shape==='cylinder') {
+      const radius=Math.min(w,d)*.5;
+      for(let j=0;j<6;j++) {
+        const a=r.range(0,6.28);
+        for(let k=0;k<6;k++) {
+          const angle=a+r.range(-.4,.4), range=radius+r.next()**2*.77;
+          const x=min.x+w*.5+Math.sin(angle)*range,z=min.z+d*.5+Math.cos(angle)*range;
+          const y=field.height(x,z);
+          if(y<min.y-.1 || y>max.y-.24) continue;
+          const size=r.range(.15,.69), first=this.points.length;
+          this.add(stone,shale,x,y,z,size,size*.48,size*.72,r.range(-.34,.34));
+          drape(first,y);
+          // Even a flake rooted uphill must stay clear of the landing.
+          for(let i=first+1;i<this.points.length;i+=3) this.points[i]=Math.min(max.y-.09,this.points[i]);
+        }
+      }
+      return;
+    }
+    if (s.tag==='rock' || s.tag==='outcrop') {
       for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
         const y=field.height(x,z);
         if (y>max.y-.2 || y<min.y-.12) continue;
         this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
-        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),false),shale,0,-.08,0,1,1,1);
+        const span=r.range(.66,1.02);
+        for(let i=0;i<4;i++) {
+          const size=span*(1-.2*i), first=this.points.length;
+          const shard=boulder(size,.19,size*r.range(.56,.96),r.int(1,999999),'loose');
+          this.add(shard,shale,i*.217,-.08-i*.013,r.range(-.34,.34),1,1,1);
+          shard.dispose();
+          // Replace the corner datum after yaw and translation; preserve
+          // negative offsets so even the outer shard cuts into the bank.
+          drape(first,y);
+        }
       }
       this.origin.set(0,0,0); this.yaw=0;
-      for(let i=start;i<this.points.length;i+=3) {
-        const support=field.height(this.points[i],this.points[i+2]);
-        this.points[i+1]=Math.min(this.points[i+1],support+.135);
-      }
     }
     for (let j = 0; j < 4; j++) {
       const alongX = j % 2 === 0, side = j < 2 ? 1 : -1;
@@ -316,10 +569,7 @@ export class Forms extends Architecture {
           const size = (.45-.29*out)*r.range(.29,1.17);
           const first = this.points.length;
           this.add(stone, shale, x, y, z, size*1.38, size*.54, size, r.range(-.24,.24));
-          for (let i=first; i<this.points.length; i+=3) {
-            const support = field.height(this.points[i],this.points[i+2]);
-            this.points[i+1] = support + Math.min(.135, this.points[i+1] - y);
-          }
+          drape(first,y);
         }
       }
     }
@@ -377,7 +627,10 @@ export class Forms extends Architecture {
         // Non-solid stones never create a knee-high obstacle. Fit a low
         // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        this.scale=Math.min(.4,d.scale*.29);
+        // Path-edge scale is the long diameter in metres. Ordinary scatter
+        // retains its historical scale and footprint.
+        const edging=d.tag==='path-edge';
+        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -394,10 +647,10 @@ export class Forms extends Architecture {
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),1.18,d.seed,false),shale,0,-.29,0,1,1,1);
+        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
         }
         break;
       }

@@ -33,9 +33,11 @@ export class Squad {
   }
   /** Ids holding a melee token (≤ NINJA.meleeTokens). */
   readonly melee = new Set<number>();
+  /** EnemySpawn.ambush: sim time the squad's ambush sprang (once; null = not yet) and where the player stood then. */
+  ambushAt: number | null = null;
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
-  /** Id climbing toward the player (at most NINJA_AI-wide one per squad: the third token type). */
+  /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
   readonly climbers = new Set<number>();
   /** Ids currently circling the player on the ring. */
   readonly ringers = new Set<number>();
@@ -77,7 +79,7 @@ export class Squad {
     return true;
   }
 
-  /** Take (or keep) the squad's single climb token. Exclusive with the attack tokens. */
+  /** Take (or keep) one of the squad's two climb tokens (PURSUIT.maxInTransit). Exclusive with the attack tokens. */
   requestClimb(id: number): boolean {
     if (this.climbers.has(id)) return true;
     this.prune(this.climbers);
@@ -95,6 +97,59 @@ export class Squad {
   pursuersFull(id: number): boolean {
     this.prune(this.climbers);
     return !this.climbers.has(id) && this.climbers.size >= PURSUIT.maxInTransit;
+  }
+  /**
+   * S55: who may APPROACH an up-link take-off this tick — one snapshot per tick, built at the first request from the
+   * members' reports of the PREVIOUS tick (`upD` distance to their take-off, `upAt` report time), ranked by distance
+   * then id, the top (PURSUIT.maxInTransit − committed climbers). A member not reporting last tick waits one tick.
+   */
+  private upSnap: { t: number; allowed: Set<number> } = { t: NaN, allowed: new Set() };
+  /**
+   * DOUBLE-BUFFERED reports (v4.2 S2): writes of tick T go to `cur`; the first access of a new tick (a read OR a write)
+   * rotates cur → prev BEFORE anything is written, so this tick's snapshot always reads the frozen previous tick —
+   * whatever the update order of the members.
+   */
+  private reports = { t: NaN, prevT: NaN, cur: { up: new Map<number, number>(), held: new Set<number>() }, prev: { up: new Map<number, number>(), held: new Set<number>() } };
+  private rotate(time: number): void {
+    const r = this.reports;
+    if (r.t === time) return;
+    r.prev = r.cur;
+    r.prevT = r.t;
+    r.cur = { up: new Map(), held: new Set() };
+    r.t = time;
+  }
+  /** This tick: member `id` approaches an up-link take-off `d` m away. */
+  reportApproach(id: number, d: number, time: number): void {
+    this.rotate(time);
+    this.reports.cur.up.set(id, d);
+  }
+  /** This tick: member `id` holds a climb token. */
+  reportClimbHeld(id: number, time: number): void {
+    this.rotate(time);
+    this.reports.cur.held.add(id);
+  }
+  approachAllowed(id: number, time: number, dt: number): boolean {
+    this.rotate(time);
+    if (this.upSnap.t !== time) {
+      // everything from the SAME frozen tick (the previous one): the approach reports AND who held a climb token then —
+      // never the live token set (the live token check at commit time stays)
+      const r = this.reports;
+      const fresh = time - r.prevT <= 1.5 * dt + 1e-9;
+      const cands: { id: number; d: number }[] = [];
+      let busy = 0;
+      if (fresh) {
+        for (const hid of r.prev.held) if (this.members.get(hid)?.alive()) busy++;
+        for (const [mid, d] of r.prev.up) if (!r.prev.held.has(mid) && this.members.get(mid)?.alive()) cands.push({ id: mid, d });
+      }
+      cands.sort((a, b) => a.d - b.d || a.id - b.id);
+      const free = Math.max(0, PURSUIT.maxInTransit - busy);
+      this.upSnap = { t: time, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
+    }
+    return this.upSnap.allowed.has(id);
+  }
+  /** Climb-token holders of the last frozen tick (tests). */
+  heldLastTick(): ReadonlySet<number> {
+    return this.reports.prev.held;
   }
   /** First arrival time of a squad member on each raised surface (the PURSUIT.surfaceDelay timer). */
   readonly surfaceArrival = new Map<number, number>();
@@ -425,13 +480,64 @@ export class Squad {
   /** Scheduled landing time of each member's slash (wind-up start + NINJA.slashTelegraph). */
   private readonly slashAt = new Map<number, number>();
 
-  /** May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash. */
-  canSlash(id: number, landAt: number): boolean {
+  /**
+   * KEYED INTERVAL RESERVATIONS (E5): a ranged attacker reserves future landings without fake members. Each key holds
+   * one interval [from, to] (sim-time seconds) owned by `ownerId`; it blocks other attackers' slashes landing within
+   * TACTICS.slashSpacing of it (from − spacing … to + spacing). Expired entries (to + spacing < now) and those of a
+   * member whose alive() is false are dropped lazily by tickIntervals(now) (every ninja calls it each step).
+   */
+  private readonly intervals = new Map<string, { owner: number; from: number; to: number }>();
+  /** Reserve (or replace) the interval under `key`; `now` (optional) also drops expired / dead-owner entries. */
+  reserveInterval(key: string, ownerId: number, from: number, to: number, now?: number): void {
+    this.pruneIntervals(now);
+    this.intervals.set(key, { owner: ownerId, from: Math.min(from, to), to: Math.max(from, to) });
+  }
+  /**
+   * Lazy, self-contained expiry (v4.1 S6): drop the intervals of members whose alive() is false and, given `now`,
+   * those that ended (to + slashSpacing < now). Called by canSlash / reserveInterval / intervalCount — no class has
+   * to tick the squad.
+   */
+  private pruneIntervals(now?: number): void {
+    for (const [k, v] of this.intervals) {
+      const m = this.members.get(v.owner);
+      if ((m && !m.alive()) || (now !== undefined && v.to + TACTICS.slashSpacing < now)) this.intervals.delete(k);
+    }
+  }
+  releaseInterval(key: string): void {
+    this.intervals.delete(key);
+  }
+  releaseIntervalsOf(ownerId: number): void {
+    for (const [k, v] of this.intervals) if (v.owner === ownerId) this.intervals.delete(k);
+  }
+  /**
+   * Optional helper: drop expired intervals and those of dead members. Every query (canSlash / reserveInterval /
+   * intervalCount) prunes dead owners itself; time-based EXPIRY needs a caller that supplies sim time (`now`) — callers
+   * that pass no `now` stay compatible but only prune dead owners.
+   */
+  tickIntervals(now: number): void {
+    this.pruneIntervals(now);
+  }
+  /** Live interval entries (tests: no leaks); `now` (optional) prunes first. */
+  intervalCount(now?: number): number {
+    this.pruneIntervals(now);
+    return this.intervals.size;
+  }
+
+  /**
+   * May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash, nor of
+   * any live interval owned by another attacker.
+   */
+  canSlash(id: number, landAt: number, now?: number): boolean {
+    this.pruneIntervals(now);
     for (const [m, t] of this.slashAt) {
       // a reservation is authoritative until cancelled (cancelSlash: the owner was interrupted or died) or past —
       // whatever the owner's alive() reports meanwhile (a phantom is "absent" during its portal tell)
       if (m === id || !this.members.has(m)) continue;
       if (Math.abs(t - landAt) < TACTICS.slashSpacing) return false;
+    }
+    for (const v of this.intervals.values()) {
+      if (v.owner === id) continue;
+      if (landAt > v.from - TACTICS.slashSpacing && landAt < v.to + TACTICS.slashSpacing) return false;
     }
     return true;
   }

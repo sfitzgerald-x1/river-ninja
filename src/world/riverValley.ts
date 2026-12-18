@@ -20,6 +20,7 @@ import { fbm, ridged } from './noise';
 import { bridge, crate, house, lowWall, VINE_WIDTH, vinedBlock } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
 import { deepWaterBoxes } from './water';
+import { splitAtFalls } from './riverFalls';
 import type { RoofRow } from './roofs';
 import { SITES, type LandformCtx, type LandformHook, type Site } from './sites';
 
@@ -481,7 +482,9 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   const { tc, river, ctx } = composeTerrain(seed, hook);
   paintTerrain(tc, river);
   const b = new LevelBuilder(VALLEY_NAME, tc.toData());
-  b.river(river);
+  // the river as reaches split at its falls (no surface down a fall's face), the falls as their own records
+  const water = splitAtFalls(river, 10);
+  for (const rv of water.reaches) b.river(rv);
   const rng = new Rng(seed * 7919 + 17);
 
   deepPools(b, river, BOUNDS);
@@ -520,6 +523,7 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
     seed,
   };
   const level = b.build(BOUNDS, backdrop);
+  level.falls = water.falls;
   GROVES.set(level, GROVES_OF.get(b) ?? []);
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   return level;

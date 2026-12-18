@@ -7,6 +7,14 @@ const R = BODY_SIZE.ninja.radius;
 
 /** Mutable on purpose (measurement variants flip the switches); game code never writes it. */
 export const TACTICS = {
+  /**
+   * SPRINT ATTACK reaction ('sprintSlash'): the hit's horizontal knockback becomes a PUSH of |knockback| × pushPerSpeed
+   * metres (9 m/s → 1.8 m) over pushTime, decelerating to rest; it collides with solids and stops at an edge into a
+   * hazard or a drop deeper than pushMaxDrop (no free ring-outs). A light hit otherwise (flinch / committed rules).
+   */
+  pushPerSpeed: 0.2,
+  pushTime: 0.3,
+  pushMaxDrop: 1.5,
   /** 1. EXPOSURE: ringers wait outside the player's reach, angularly separated (one swipe wedge never catches two). */
   exposure: true,
   exposureMargin: 0.5, // m beyond COMBAT.softRange (+ body radius)

@@ -24,14 +24,14 @@ import type { Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
-import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ARCHER, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
@@ -66,6 +66,10 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  watchNear: 1.5, // m: a watch point this close to the lookout keeps the authored anchor → point facing
+  turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
+  returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
+  noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
   postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
   postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
   flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
@@ -96,7 +100,7 @@ const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
-type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp';
+type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
 
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
 
@@ -195,10 +199,23 @@ export class ArcherActor implements EnemyActor {
   private distraction: Vec3 | null = null;
   /** Investigations from an elevated post only look (never leave the post). */
   private lookOnly = false;
+  /** A posted lookout's distraction dwell: until when it looks, how often it restarted, when it may be distracted again. */
+  private distractUntil = -Infinity;
+  private distractRestarts = 0;
+  /** Seconds of actual scanning still owed before a new look episode is accepted. */
+  private scanOwed = 0;
+  /** Way home blocked: it scans where it holds; it retries the way home once per scan cycle. */
+  private holdingAway = false;
+  private retryReturnIn = 0;
+  private returnBest = Infinity;
+  private returnStallT = 0;
+  private lookKind: 'impact' | 'noise' = 'impact';
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
   private watchT = 0;
   private watchDirs: number[] | null = null;
+  /** Each scan direction's watch points (same order as watchDirs): its live facing is computed from where it stands. */
+  private watchPts: Vec3[][] = [];
   /** The player was seen on a watched route this step (a lookout spotting what it watches is ready: no flourish). */
   private onRoute = false;
   /** Lookout numbers (ARCHER.watchRange / watchRadius / watchDwell / postDwell); tests may override them to measure. */
@@ -255,6 +272,10 @@ export class ArcherActor implements EnemyActor {
   // reactions / death
   private react: React = 'none';
   private reactT = 0;
+  /** Air hits that lifted it during the current launch (≤ LAUNCH.juggleMax). */
+  private juggles = 0;
+  /** The current getUp follows a launch (LAUNCH.landGetUp) rather than a knockdown (KNOCKDOWN.getUp). */
+  private launchedLanding = false;
   private dead = false;
   private assassinated = false;
   private deadTime = 0;
@@ -298,7 +319,7 @@ export class ArcherActor implements EnemyActor {
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
   private scanDirs(): number[] {
     if (this.watchDirs) return this.watchDirs;
-    const dirs: { yaw: number; n: number }[] = [];
+    const dirs: { yaw: number; n: number; pts: Vec3[] }[] = [];
     const tol = deg(ARCHER_AI.watchClusterDeg);
     for (const w of this.watch) {
       const y = yawToward(this.post, w);
@@ -306,8 +327,10 @@ export class ArcherActor implements EnemyActor {
       if (d) {
         d.yaw = wrapAngle(d.yaw + wrapAngle(y - d.yaw) / (d.n + 1));
         d.n++;
-      } else dirs.push({ yaw: y, n: 1 });
+        d.pts.push(w);
+      } else dirs.push({ yaw: y, n: 1, pts: [w] });
     }
+    this.watchPts = dirs.map((d) => d.pts);
     return (this.watchDirs = dirs.map((d) => d.yaw));
   }
   /** The lookout scan's real cycle (s): postDwell + watchDwell × clustered directions; 0 without watch points. */
@@ -319,7 +342,9 @@ export class ArcherActor implements EnemyActor {
   scanDirections(): number[] {
     return [...this.scanDirs()];
   }
-  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). Exposed for tests / the POC. */
+  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and dwell order are
+   *  kept, but the active direction is aimed FROM WHERE IT STANDS at the cluster's watch points (a displaced lookout
+   *  still faces its lane); points nearer than `watchNear` keep the authored anchor → point facing. Exposed for tests. */
   scanYaw(t = this.watchT): number | null {
     const dirs = this.scanDirs();
     if (!dirs.length) return null;
@@ -327,7 +352,11 @@ export class ArcherActor implements EnemyActor {
     const cycle = L.postDwell + L.watchDwell * dirs.length;
     const u = ((t % cycle) + cycle) % cycle;
     if (u < L.postDwell) return null;
-    return dirs[Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell))];
+    const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
+    const pts = this.watchPts[i] ?? [];
+    if (!pts.length) return dirs[i];
+    const c = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: 0, z: pts.reduce((a, q) => a + q.z, 0) / pts.length };
+    return distXZ(this.pos, c) < ARCHER_AI.watchNear ? dirs[i] : yawToward(this.pos, c);
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -403,7 +432,43 @@ export class ArcherActor implements EnemyActor {
   private elevated(ctx: SimContext): boolean {
     return this.supportY - ctx.physics.terrainHeight(this.pos.x, this.pos.z) >= ARCHER_AI.elevatedAbove;
   }
-  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+  /** End a posted lookout's distraction dwell when its time is up: back to its scan, the immunity armed (one full scan). */
+  private expireDistraction(ctx: SimContext): void {
+    if (this.distractUntil === -Infinity || ctx.time < this.distractUntil) return;
+    this.distractUntil = -Infinity;
+    this.scanOwed = this.scanCycle(); // measured in scan PROGRESS, not wall time
+    if (this.aware === 'suspicious') this.becomeUnaware(ctx);
+  }
+  /** `impact`: the noise is a thrown projectile's landing (a distraction); footsteps / sprint / landings are not. */
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason, impact = false): void {
+    // a POSTED lookout and a DISTRACTION (a thrown projectile's impact only): it turns and LOOKS at it for distractDwell,
+    // without walking; a second one during the dwell restarts it at most once; then a full scan sweep before another.
+    // Other noise (footsteps, a sprint, a landing) makes it suspicious the usual way: it looks toward the sound's source.
+    if (this.watch.length && reason === 'noise') {
+      this.expireDistraction(ctx); // noise can arrive outside update (notice): a look that is over arms its scan first
+      // ONE bounded look per episode; a new episode only after a full scan has actually been PERFORMED (scan progress)
+      const active = this.aware === 'suspicious' && this.distractUntil > ctx.time;
+      if (!impact) {
+        // ordinary noise (footsteps, a sprint, a landing): one bounded look toward the sound — never over an active look
+        if (active || this.scanOwed > 0) return;
+        this.lookKind = 'noise';
+        this.distractRestarts = 1; // a noise look never restarts
+        this.distractUntil = ctx.time + ARCHER_AI.noiseLook;
+      } else {
+        if (this.scanOwed > 0) return;
+        if (active && this.lookKind === 'impact') {
+          if (this.distractRestarts >= 1) return;
+          this.distractRestarts++;
+        } else this.distractRestarts = 0;
+        this.lookKind = 'impact';
+        this.distractUntil = ctx.time + ARCHER.distractDwell;
+      }
+      this.stim = { ...at };
+      this.wantYaw = yawToward(this.pos, at);
+      this.returning = false;
+      if (this.aware !== 'suspicious') this.setAwareness(ctx, 'suspicious', reason);
+      return;
+    }
     this.stim = { ...at };
     this.suspTime = 0;
     this.arrived = false;
@@ -416,6 +481,7 @@ export class ArcherActor implements EnemyActor {
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, vel: Vec3 | null = null, time = ctx.time): void {
     if (at) this.know(at, vel, time);
+    this.distractUntil = -Infinity;
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
@@ -429,6 +495,7 @@ export class ArcherActor implements EnemyActor {
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
   private becomeSearching(ctx: SimContext): void {
+    this.distractUntil = -Infinity;
     this.abortShot('lost');
     this.fleeing = false;
     this.meter = 0.5;
@@ -436,11 +503,17 @@ export class ArcherActor implements EnemyActor {
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
+  /** Walk home (its progress is watched: a stalled posted lookout scans where it holds). */
+  private startReturn(): void {
+    this.returning = true;
+    this.returnBest = Infinity;
+    this.returnStallT = 0;
+  }
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
-    this.returning = true;
+    this.startReturn();
     this.routePause = 0;
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -471,11 +544,29 @@ export class ArcherActor implements EnemyActor {
       this.die(ctx, silent);
       return { applied: true, damage: r.damage, killed: true };
     }
+    if (this.react === 'launched') {
+      // a JUGGLE: the first LAUNCH.juggleMax air hits lift it again (juggleVy, × juggleFalloff each), later ones only damage
+      if (this.juggles < LAUNCH.juggleMax) {
+        this.vel.y = LAUNCH.juggleVy * LAUNCH.juggleFalloff ** this.juggles; // kept aloft: its rise restarts at this speed
+        this.juggles++;
+      }
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
     if (this.react === 'down' || this.react === 'getUp') {
       // downed: normal damage, never a longer down time (KNOCKDOWN.noExtend)
       return { applied: true, damage: r.damage, killed: false };
     }
-    if (hit.kind === 'legSweep' && this.downImmune <= 0) {
+    if (launchOf(hit) > 0 && this.downImmune <= 0 && this.grounded) {
+      // the LAUNCHER (L, L, H): thrown up — cannot act, its draw aborted (above), token and jab reservation released;
+      // lands into 'getUp'; launch and knockdown share one immunity clock (KNOCKDOWN.immunity after getting up)
+      this.react = 'launched';
+      this.reactT = 0;
+      this.juggles = 0;
+      this.launchedLanding = true;
+      this.releaseMelee();
+      this.unland('jab');
+      this.vel = { x: hit.knockback.x * 0.2, y: launchOf(hit), z: hit.knockback.z * 0.2 };
+    } else if (hit.kind === 'legSweep' && this.downImmune <= 0 && this.grounded) {
       // the slide attack's leg cut: KNOCKED DOWN — on the ground, then getting up; cannot act; pending attacks and
       // tokens released (arrows already loosed keep their landing reservations)
       this.react = 'down';
@@ -489,7 +580,8 @@ export class ArcherActor implements EnemyActor {
       const heavy = hit.heavy || this.react === 'stagger';
       this.react = heavy ? 'stagger' : 'hurt';
       this.reactT = this.react === 'stagger' && !hit.heavy ? this.reactT : 0;
-      this.vel = { ...hit.knockback };
+      // a hit never reverses a fall (an airborne body keeps its downward speed)
+      this.vel = { ...hit.knockback, y: this.grounded ? hit.knockback.y : Math.min(this.vel.y, hit.knockback.y) };
     }
     this.grounded = false;
     this.flourish = 0;
@@ -498,7 +590,7 @@ export class ArcherActor implements EnemyActor {
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= ARCHER_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
-    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' };
+    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' || this.react === 'launched' };
   }
 
   private die(ctx: SimContext, silent: boolean): void {
@@ -566,20 +658,28 @@ export class ArcherActor implements EnemyActor {
     this.flourish = Math.max(0, this.flourish - dt);
     this.standT = Math.max(0, this.standT - dt);
     if (this.shot === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    this.expireDistraction(ctx); // FIRST: a dwell that ends this step arms its immunity before any noise is processed
     this.perceive(ctx);
     if (this.distraction) {
       // a player's shuriken striking a solid nearby: unaware / suspicious guards react to the sound
-      if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.distraction, 'noise');
+      if (this.aware === 'unaware' || this.aware === 'suspicious') this.becomeSuspicious(ctx, this.distraction, 'noise', true);
       this.distraction = null;
     }
     // the group shout waits while it is knocked down (a killed archer never shouts: die() clears it)
-    if (this.shoutIn !== null && this.react !== 'down' && this.react !== 'getUp') {
+    if (this.shoutIn !== null && this.react !== 'down' && this.react !== 'getUp' && this.react !== 'launched') {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
     }
 
     this.downImmune = Math.max(0, this.downImmune - dt);
-    if (this.react !== 'none') {
+    if (this.react === 'launched') {
+      // in the air until it lands, then it gets up
+      this.reactT += dt;
+      if (this.grounded && this.reactT > 0.1) {
+        this.react = 'getUp';
+        this.reactT = 0;
+      }
+    } else if (this.react !== 'none') {
       this.reactT += dt;
       if (this.reactT >= this.reactLength() - 1e-9) {
         if (this.react === 'down') {
@@ -587,6 +687,7 @@ export class ArcherActor implements EnemyActor {
           this.reactT = 0;
         } else {
           if (this.react === 'getUp') this.downImmune = KNOCKDOWN.immunity;
+          this.launchedLanding = false;
           this.react = 'none';
         }
       }
@@ -752,6 +853,19 @@ export class ArcherActor implements EnemyActor {
       this.role = 'return';
       if (this.route) this.returning = false;
       else {
+        // a POSTED lookout whose way home makes no progress for returnStall s SCANS FROM WHERE IT SAFELY HOLDS (its
+        // anchor unchanged); it tries the way home again once per scan cycle
+        const d = distXZ(this.pos, this.post);
+        if (d < this.returnBest - 0.1) {
+          this.returnBest = d;
+          this.returnStallT = 0;
+        } else this.returnStallT += ctx.dt;
+        if (this.watch.length && d > 1 && this.returnStallT >= ARCHER_AI.returnStall) {
+          this.returning = false;
+          this.holdingAway = true;
+          this.retryReturnIn = this.scanCycle();
+          return;
+        }
         const r = this.moveTo(ctx, this.post, NINJA.patrolSpeed * v, 0.25);
         if (r !== 'moving') {
           // a POSTED lookout keeps its ORIGINAL anchor: blocked within 1 m it stands there; further away it holds and keeps
@@ -768,19 +882,36 @@ export class ArcherActor implements EnemyActor {
     if (!this.route) {
       this.role = this.sitting ? 'sit' : 'guard';
       this.wantYaw = this.postYaw;
-      if (!this.sitting && this.watch.length) {
-        // lookout scan: its post yaw (postDwell), then each watched direction (watchDwell), in turn
+      if (this.watch.length) {
+        // lookout scan (a sitter too: it turns in place): its post yaw (postDwell), then each watched direction
+        // (watchDwell), in turn — from its post, or from where it holds when its way home is blocked
         this.watchT += ctx.dt;
+        this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
         const y = this.scanYaw();
         if (y !== null) this.wantYaw = y;
+        if (this.holdingAway) {
+          this.retryReturnIn -= ctx.dt;
+          if (distXZ(this.pos, this.post) <= 1) this.holdingAway = false;
+          else if (this.retryReturnIn <= 0) this.startReturn(); // a route may have appeared
+        }
       }
       return;
     }
     this.role = 'patrol';
+    // a PATROLLING lookout pays its scan down as it walks, and at each patrol end it faces its scan direction
+    if (this.watch.length) {
+      this.watchT += ctx.dt;
+      this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
+    }
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
       if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
-      else this.wantYaw = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+      else {
+        // the patrol's turnaround check first (it looks back along the way it goes next), then the scan for the rest
+        const next = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+        const paused = ARCHER_AI.patrolPause - this.routePause;
+        this.wantYaw = (this.watch.length && paused >= ARCHER_AI.turnaroundLook ? this.scanYaw() : null) ?? next;
+      }
       return;
     }
     const r = this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed * v, 0.2);
@@ -805,6 +936,12 @@ export class ArcherActor implements EnemyActor {
   private investigate(ctx: SimContext): void {
     this.role = 'investigate';
     const stim = this.stim ?? this.pos;
+    if (this.distractUntil > -Infinity) {
+      // a posted lookout's distraction dwell: it faces the spot, no sweep, no walking; then back to its scan where it was
+      this.wantYaw = yawToward(this.pos, stim);
+      this.expireDistraction(ctx);
+      return;
+    }
     if (this.suspPause > 0) {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
@@ -1563,7 +1700,10 @@ export class ArcherActor implements EnemyActor {
     }
     if (!this.dead) {
       const before = { ...this.pos };
+      const wasInHazard = hazardAt(ctx.physics, before);
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      // the forced-move rule for separation pushes too (airborne or not): never into a hazard it was not already in
+      if (!wasInHazard && (this.pos.x !== before.x || this.pos.z !== before.z || this.pos.y !== before.y) && hazardAt(ctx.physics, this.pos)) this.pos = before;
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.footingOk(ctx.physics, this.pos.x, this.pos.z) && this.footingOk(ctx.physics, before.x, before.z)) this.pos = before;
       // never off its surface: not by steering, not by a knockback, not by a push
       if (this.vel.x !== 0 || this.vel.z !== 0) {
@@ -1577,6 +1717,17 @@ export class ArcherActor implements EnemyActor {
       if (!reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
     }
     this.vel.y = applyGravity(this.vel.y, dt);
+    // airborne (a launch, a fall): never INTO a hazard it is not already in — the rise stops under a kill volume, a
+    // horizontal carry stops at its edge
+    if (!this.grounded && !this.dead && !hazardAt(ctx.physics, this.pos)) {
+      const up = { x: this.pos.x, y: this.pos.y + Math.max(0, this.vel.y) * dt, z: this.pos.z };
+      if (this.vel.y > 0 && hazardAt(ctx.physics, up)) this.vel.y = 0;
+      const side = { x: this.pos.x + this.vel.x * dt, y: this.pos.y + this.vel.y * dt, z: this.pos.z + this.vel.z * dt };
+      if ((this.vel.x || this.vel.z) && hazardAt(ctx.physics, side)) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
@@ -1605,7 +1756,9 @@ export class ArcherActor implements EnemyActor {
       case 'down':
         return KNOCKDOWN.down;
       case 'getUp':
-        return KNOCKDOWN.getUp;
+        return this.launchedLanding ? LAUNCH.landGetUp : KNOCKDOWN.getUp;
+      case 'launched':
+        return 0.6; // ≈ its airtime (for animProgress only; it ends on landing)
       default:
         return 0;
     }
@@ -1640,6 +1793,7 @@ export class ArcherActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
+    if (this.react === 'launched') return 'launched';
     if (this.react === 'down') return 'knockdown';
     if (this.react === 'getUp') return 'getUp';
     switch (this.shot) {
