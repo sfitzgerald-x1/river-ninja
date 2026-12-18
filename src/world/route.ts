@@ -83,7 +83,10 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
       }
       if (!fail) {
         const need = move === 'slide' ? ENVELOPE.slideClearance : ENVELOPE.standClearance;
-        const col = phys.querySolids(box3(x - 0.01, g.y + 0.05, z - 0.01, x + 0.01, g.y + need, z + 0.01));
+        // (a round solid only over its circle: the corners of its box are open)
+        const col = phys
+          .querySolids(box3(x - 0.01, g.y + 0.05, z - 0.01, x + 0.01, g.y + need, z + 0.01))
+          .filter((s) => s.shape !== 'cylinder' || Math.hypot(x - (s.box.min.x + s.box.max.x) / 2, z - (s.box.min.z + s.box.max.z) / 2) <= Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2);
         if (col.length) fail = `headroom under solid ${col[0].id}${col[0].tag ? ` (${col[0].tag})` : ''} is ${(col[0].box.min.y - g.y).toFixed(2)} m at ${at} (needs ${need})`;
       }
       if (!fail) {

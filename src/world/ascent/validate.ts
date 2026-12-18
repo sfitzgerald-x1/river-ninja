@@ -8,9 +8,10 @@ import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
-import { GROVES } from './build';
+import { GROVES, RELIEF_OF } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, stop } from './layout';
 import { inCorridor } from './relief';
+import { reliefFeatures, sheerFaces } from '../relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
 import { validateWater, withFalls } from '../water';
@@ -253,6 +254,7 @@ function watchProblems(level: Level, phys: PhysicsWorld): string[] {
 
 /** The declared building sites (builder group ids): every built structure belongs to one of them. */
 export const STRUCTURE_SITES: Record<number, string> = {
+  1320: 'the river crossings of the bamboo road (the plank bridge, the stepping stones, the ford)',
   101: "the Bandit King's toll camp",
   102: "the Dragon Empress's lantern court",
   103: "the Hollow Ronin's sunken shrine (ruins)",
@@ -445,6 +447,18 @@ export function sectionProblems(level: Level): string[] {
   for (const groupId of new Set(level.spawns.enemies.filter((e) => (e as { ambush?: unknown }).ambush).map((e) => e.groupId))) want.push(`ambush-${groupId}`);
   for (const id of want) if (!ids.has(id)) out.push(`section '${id}': missing (a debug start for every beat)`);
   return out;
+}
+
+/** THE CARVED VALLEY (the terrain coder's rule): no face steeper than 70° and taller than 4 m outside its declared
+ *  features (the falls, the slot ravine, the river's gorge at the gate, the temple rock). */
+export function reliefShapeProblems(level: Level): string[] {
+  const info = RELIEF_OF.get(level);
+  if (!info) return [];
+  // (cut 1A-2: checked on leg 1, where the carved valley is built; the later legs follow cut by cut. Faces within 4 m of
+  // the level's bounds — the culvert behind the gate — are outside the playable world.)
+  const B = level.bounds;
+  const faces = sheerFaces(level, reliefFeatures(info).inFeature).filter((f) => legAt(f.x, f.z) === LEGS[0] && f.x > B.min.x + 4 && f.x < B.max.x - 4 && f.z > B.min.z + 4 && f.z < B.max.z - 4);
+  return faces.slice(0, 6).map((f) => `relief: a sheer face ${f.h.toFixed(1)} m tall at (${f.x.toFixed(1)}, ${f.z.toFixed(1)}) outside the declared cliffs (> 70°, > 4 m)`).concat(faces.length > 6 ? [`relief: … ${faces.length - 6} more sheer faces`] : []);
 }
 
 /** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
@@ -656,7 +670,7 @@ export function validateAscent(level: Level, opts: ValidateOptions = {}): string
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

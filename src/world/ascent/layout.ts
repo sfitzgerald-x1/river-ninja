@@ -113,9 +113,10 @@ export const CROSSINGS = {
 /** ROUNDED PATHS (the user: "the paths … are too angular on the turns"): a path's centreline is a Catmull-Rom spline
  *  through its control points, sampled ≤ 2 m along curves (≤ 6 m on straights), so no turn shows a corner; heights are
  *  interpolated linearly per control segment. The ends are the control ends (paths still chain). */
-export function spline(ctrl: [number, number, number][]): [number, number, number][] {
+export function spline(ctrl: [number, number, number][], before?: [number, number, number], after?: [number, number, number]): [number, number, number][] {
   const q = (v: number) => Math.round(v * 100) / 100;
-  const P = (i: number) => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))];
+  // `before`: the previous path's second-to-last control, so a path that continues another starts on its tangent
+  const P = (i: number) => (i < 0 && before ? before : i >= ctrl.length && after ? after : ctrl[Math.max(0, Math.min(ctrl.length - 1, i))]);
   const out: [number, number, number][] = [];
   for (let i = 0; i < ctrl.length - 1; i++) {
     const p0 = P(i - 1);
@@ -130,7 +131,7 @@ export function spline(ctrl: [number, number, number][]): [number, number, numbe
       const d = Math.abs(h2 - h1);
       return Math.min(d, 2 * Math.PI - d);
     };
-    const straight = (i === 0 || turn(p0, p1, p2) < 0.01) && (i + 2 >= ctrl.length || turn(p1, p2, p3) < 0.01);
+    const straight = ((i === 0 && !before) || turn(p0, p1, p2) < 0.01) && ((i + 2 >= ctrl.length && !after) || turn(p1, p2, p3) < 0.01);
     const n = Math.max(1, Math.ceil(L / (straight ? 5.5 : 1.6)));
     for (let s = 0; s < n; s++) {
       const t = s / n;
@@ -212,10 +213,11 @@ const GROVE_CTRL: [number, number, number][] = [
   [58.9, 3.07, -350.5], [62, 3.1, -344.5], [63.6, 3.12, -338.5], [62.6, 3.15, -332.5], [59.5, 3.18, -327], [55, 3.2, -321.5],
   [50.6, 3.24, -315.5], [47.6, 3.27, -309], [46.6, 3.3, -302], [47.4, 3.33, -295.5], [49.4, 3.36, -289], [51.6, 3.39, -283],
   [53.6, 3.41, -277], [56.6, 3.45, -269.5], [58.2, 3.48, -261.5], [58.4, 3.53, -253.5], [59.6, 3.71, -240], [62.6, 3.96, -226],
-  [62.4, 4.2, -210], [57.4, 4.42, -196], [49.6, 4.63, -182], [44, 4.7, -171], [42, 4.8, -163],
+  [62.4, 4.2, -210], [57.4, 4.42, -196], [49.6, 4.63, -182], [43.6, 4.7, -171.5], [42, 4.8, -163],
 ];
 function grovePath(): [number, number, number][] {
-  const sp = spline(GROVE_CTRL);
+  // (its end runs on into the toll road's first control: one tangent across the join)
+  const sp = spline(GROVE_CTRL, undefined, [42.6, 5.1, -157.5]);
   // fixed: the plank bridge's straight deck (the road over it, z −370 … −357) and the stepping stones' and the ford's
   // crossing points (± 3 m): the wander fades out before them
   const arc: number[] = [0];
@@ -230,7 +232,9 @@ function grovePath(): [number, number, number][] {
   return meander('grove', sp, 8, fixed);
 }
 const GROVE_END = grovePath()[grovePath().length - 1];
-const TOLL_BASE = spline([GROVE_END, [39.6, 5, -156.5], [36.6, 5.6, -150.4], [32.4, 6, -146.4], [26, 6, -145], [16, 6, -145]]);
+// the toll road continues the grove road's tangent and swings west onto the toll bridge's axis (z −145) by its end at
+// x 35.5 (radius ≥ 8.7 m)
+const TOLL_BASE = spline([GROVE_END, [42.6, 5.1, -157.5], [41.6, 5.5, -151.8], [38.5, 5.85, -147.2], [33.5, 6, -145], [26, 6, -145], [16, 6, -145]], GROVE_CTRL[GROVE_CTRL.length - 2]);
 /** Arc length along a sampled path where it first reaches x ≤ `x`. */
 function arcAtX(pts: [number, number, number][], x: number): number {
   let s = 0;
@@ -265,7 +269,7 @@ export const LEGS: Leg[] = [
 ];
 /** The snow (Backdrop.snow): it starts at the end of leg 3 (the sunken shrine's shelf) and is full on the great stair
  *  before the temple forecourt (world heights, m). */
-export const SNOW = { line: 47, full: 58 } as const;
+export const SNOW = { line: 47, full: 61 } as const; // (the terrain coder's heights: the shrine at 46, the gate plaza at 62)
 /** The leg a point belongs to: the leg of the nearest layout path. */
 export function legAt(x: number, z: number): Leg | null {
   let best: { d: number; leg: Leg | null } = { d: Infinity, leg: null };
@@ -325,7 +329,7 @@ export const ASCENT: AscentLayout = {
       name: 'the toll road and its bridge',
       width: 3.6,
       // (the wander fades out on the bridge deck: x 16 … 34)
-      points: meander('toll-road', TOLL_BASE, 8, [[arcAtX(TOLL_BASE, 34), Infinity]]),
+      points: meander('toll-road', TOLL_BASE, 8, [[arcAtX(TOLL_BASE, 37), Infinity]]),
     },
     { id: 'A1-floor', name: 'through the toll camp', width: 3, points: meander('A1-floor', spline([[16, 6, -145], [8, 6, -144], [2.5, 6, -140], [0.3, 6, -134], [0, 6, -124]]), 5) },
     {
@@ -422,12 +426,12 @@ export const ASCENT: AscentLayout = {
       // (layout v0.8, the terrain coder's course: the river runs INSIDE the bamboo valley beside the road, 5 m wide,
       // and crosses it three times)
       [28, 4.4, -152], [32, 4.3, -166], [37, 4.15, -180], [45, 4.0, -193], [54, 3.8, -203],
-      [63.47, 3.5, -210.63], // (iii) the ford: the road dips over the paving
-      [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [69, 3.0, -266], // +X of the road, outside the glade
-      [66, 2.9, -272], [62, 2.8, -279],
-      [52.67, 2.7, -277.8], // (ii) the stepping stones
+      [62.4, 3.5, -210.0], // (iii) the ford: the road dips over the paving
+      [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], // +X of the road, outside the glade
+      [69, 2.9, -275], [62, 2.8, -282],
+      [53.35, 2.7, -277.8], // (ii) the stepping stones
       [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
-      [59.19, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
+      [58.23, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
       [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
       [69.5, 0.6, -434], // the gate's grated water arch (x 68…71)
       [69.5, 0.4, -447], [69.5, 0.3, -460], // a closed culvert to the level's edge
