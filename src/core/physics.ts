@@ -221,7 +221,11 @@ export class PhysicsWorld {
     const t = this.terrain;
     const th = Math.max(t.height(body.pos.x, body.pos.z), t.height(body.pos.x - r, body.pos.z - r), t.height(body.pos.x + r, body.pos.z - r), t.height(body.pos.x - r, body.pos.z + r), t.height(body.pos.x + r, body.pos.z + r));
     best = th; // terrain has no underside: always a ground candidate, even above the feet (walking uphill, spawns)
-    const probe: Box3 = { min: { x: body.pos.x - r, y: fromY - 50, z: body.pos.z - r }, max: { x: body.pos.x + r, y: fromY + EPS, z: body.pos.z + r } };
+    // Solids are probed with the FULL collision radius (terrain keeps the 0.9 corner sampling): horizontal collision
+    // uses the full box, so a narrower support probe left a body that had just stepped up onto a lip — or was
+    // leaving a box edge — unsupported while still overlapping the edge (wide bodies never got up a 0.3 m step).
+    const rs = body.radius;
+    const probe: Box3 = { min: { x: body.pos.x - rs, y: fromY - 50, z: body.pos.z - rs }, max: { x: body.pos.x + rs, y: fromY + EPS, z: body.pos.z + rs } };
     for (const s of this.querySolids(probe)) {
       const top = s.box.max.y;
       if (top <= fromY + EPS && top > best) {
