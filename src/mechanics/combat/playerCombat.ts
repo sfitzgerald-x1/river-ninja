@@ -128,6 +128,8 @@ export interface PlayerCombatDeps {
 }
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
+/** A ground swipe may be cancelled by a jump from the combo chain point (never inside its active frames). */
+const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
 /** Charge 0..1 for a press held `holdT` seconds: 0 at COMBAT.chargeHold, 1 at COMBAT.chargeFull. */
@@ -283,6 +285,11 @@ export class PlayerCombat implements PlayerCombatModule {
             this.lastIndex = a.index;
             this.sinceSwipe = 0;
           }
+          this.action = null;
+        } else if (!a.air && motor.grounded && ctx.input.pressed.jump && a.t >= jumpCancelFrom(a.spec) - EPS) {
+          // jump-cancel (like the dodge): from the chain point the jump ends a ground swipe — the combo index survives
+          this.lastIndex = a.index;
+          this.sinceSwipe = 0;
           this.action = null;
         }
         return;
@@ -597,7 +604,7 @@ export class PlayerCombat implements PlayerCombatModule {
           gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
           allowDodge: true,
-          allowJump: recovering,
+          allowJump: a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS, // ground: the jump-cancel point; air: double jump in recovery
           allowParkour: recovering,
           anim: { anim: (a.air ? 'airSwipe' : 'swipe') as AnimState, time: a.t, progress: clamp(a.t / swipeTotal(s), 0, 1), comboIndex: a.index },
         };

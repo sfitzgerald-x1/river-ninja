@@ -19,6 +19,29 @@ const PLAYERS: [string, (o: PlayerOptions) => PlayerActor][] = [
   ['real', (o) => createPlayer(o)],
 ];
 
+type Arena = ReturnType<typeof makeArena>;
+/**
+ * Get onto a climbable face the way the player must (user rule: a climb starts only from the AIR): walk toward the face
+ * (+Z) without touching it until ≈ 1 m before it, jump, hold toward it until the climb attaches.
+ */
+function jumpOnto(w: Arena, faceZ: number): void {
+  const walk = (i: ReturnType<Arena['input']>) => {
+    i.move = { x: 0, y: 0.3 }; // a slow approach: no run-up, so no wall run — a plain jump-attach
+    return i;
+  };
+  let n = 0;
+  while (faceZ - (w.p.pos.z + 0.35) > 0.8 && n++ < 240) w.step(walk(w.input()));
+  w.step(w.input(['forward', 'jump'], ['jump']));
+  n = 0;
+  let airborne = false;
+  while (w.m.mode !== 'climb' && n++ < 90) {
+    airborne = !w.m.grounded;
+    w.step(w.input(['forward', 'jump']));
+  }
+  expect(w.m.mode).toBe('climb');
+  expect(airborne).toBe(true); // attached from the air
+}
+
 describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
   const real = name === 'real';
 
@@ -177,31 +200,54 @@ describe('combat on the real parkour player', () => {
     expect(w.events('chargeRelease')[0].charge).toBeGreaterThan(0.5);
   });
 
-  it('a charge blocks wall runs / climbing (allowParkour false) instead of being cancelled by them', () => {
-    // run at the climbable cliff (z 80) while charging: no climb, the charge survives
-    const w = makeArena(real, AT(15, 74), 0);
+  it('charging while jumping INTO a climbable face: the climb attaches only on the way down and cancels the charge', () => {
+    const w = makeArena(real, AT(15, 78.4), 0); // the climbable cliff face is at z 80
     w.settle();
     w.step(w.input([], ['attack']));
     w.step(w.input(['attack']), 25);
     expect(w.kit.combat.phase()).toBe('windup');
-    w.step(w.input(['attack', 'forward']), 120);
-    expect(w.m.mode).toBe('ground');
-    expect(w.p.pos.z).toBeGreaterThan(79);
-    expect(w.kit.combat.phase()).toBe('windup');
-    // released, the same press into the wall climbs it
+    w.clear();
+    w.step(w.input(['attack', 'forward', 'jump'], ['jump']));
+    let rising = 0;
+    let attachedVy: number | null = null;
+    for (let n = 0; n < 90 && attachedVy === null; n++) {
+      const vy = w.p.vel.y;
+      w.step(w.input(['attack', 'forward', 'jump']));
+      if (w.m.mode === 'climb') attachedVy = vy;
+      else if (w.p.vel.y > 0) rising++;
+    }
+    expect(rising).toBeGreaterThan(5); // it really jumped
+    expect(attachedVy).not.toBeNull();
+    expect(attachedVy!).toBeLessThan(0); // attached on the descending part only (wind-up allows parkour only then)
+    expect(w.kit.combat.phase()).toBe('idle'); // interrupt('parkour'): the charge is gone
     w.step(w.input([], [], ['attack']));
-    w.step(emptyInput(), 40);
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 120) w.step(w.input(['forward']));
+    w.step(w.input(['forward']), 20);
+    expect(w.events('chargeRelease')).toHaveLength(0);
     expect(w.m.mode).toBe('climb');
+  });
+
+  it('an air swipe while jumping onto the face: the attach (in its recovery) interrupts it — no late hit, idle', () => {
+    const w = makeArena(real, AT(15, 78.4), 0, [dummy(50, AT(14, 77.0))]);
+    w.settle();
+    w.clear();
+    w.step(w.input(['forward', 'jump'], ['jump']));
+    w.step(w.input(['forward', 'jump']), 3);
+    w.step(w.input(['forward', 'jump'], ['attack']));
+    expect(w.events('swipe')[0]).toMatchObject({ air: true });
+    let n = 0;
+    while (w.m.mode !== 'climb' && n++ < 90) w.step(w.input(['forward', 'jump']));
+    expect(w.m.mode).toBe('climb');
+    const hitsAtAttach = w.events('hit').length;
+    expect(w.kit.combat.phase()).toBe('idle');
+    w.step(w.input(['forward']), 30);
+    expect(w.events('hit').length).toBe(hitsAtAttach);
+    expect(w.kit.combat.phase()).toBe('idle');
   });
 
   it('no new attack while climbing (attached modes do not start swipes)', () => {
     const w = makeArena(real, AT(15, 78), 0);
     w.settle();
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 120) w.step(w.input(['forward']));
-    expect(w.m.mode).toBe('climb');
+    jumpOnto(w, 80);
     w.clear();
     w.tap('attack', ['forward']); // attached: attacks do not start on a wall
     w.step(w.input(['forward']), 5);
@@ -209,19 +255,25 @@ describe('combat on the real parkour player', () => {
     expect(w.kit.combat.phase()).toBe('idle');
   });
 
-  it("entering a parkour mode cancels a running swipe (interrupt('parkour')): idle, no later wind-up or spin", () => {
-    const w = makeArena(real, AT(15, 78.8), 0); // the climbable cliff face is at z 80
+  it('a jump onto the cliff mid-swipe: the jump cancels the swipe (from the chain point), the climb attaches, nothing comes back', () => {
+    // far enough from the face (z 80) that the swipe's lunge cannot reach it before the cancel point
+    const w = makeArena(real, AT(15, 77.4), 0);
     w.settle();
     w.clear();
     w.step(w.input(['forward'], ['attack']));
     expect(w.events('swipe')).toHaveLength(1);
     expect(w.kit.combat.phase()).toBe('swipe');
+    const s0 = COMBAT.swipes[0];
+    const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
     w.step(w.input(['forward'], [], ['attack']));
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 60) w.step(w.input(['forward']));
-    expect(w.m.mode).toBe('climb');
-    expect(n).toBeLessThan(stepAt(COMBAT.swipes[0].startup + COMBAT.swipes[0].active + COMBAT.swipes[0].recovery)); // mid-swipe
+    w.step(w.input(['forward']), from - 2);
+    expect(w.kit.combat.phase()).toBe('swipe'); // still mid-swipe at the cancel point
+    w.step(w.input(['forward', 'jump'], ['jump']));
     expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.events('jump')).toHaveLength(1);
+    let n = 0;
+    while (w.m.mode !== 'climb' && n++ < 90) w.step(w.input(['forward', 'jump']));
+    expect(w.m.mode).toBe('climb');
     w.step(w.input(['forward']), 60);
     expect(w.kit.combat.phase()).toBe('idle');
     expect(w.events('chargeStart')).toHaveLength(0);
@@ -287,8 +339,7 @@ describe('combat on the real parkour player', () => {
   it('no throw while climbing', () => {
     const w = makeArena(real, AT(15, 78), 0);
     w.settle();
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 120) w.step(w.input(['forward']));
+    jumpOnto(w, 80);
     w.tap('throw', ['forward']);
     w.step(w.input(['forward']), 10);
     expect(w.m.mode).toBe('climb');
@@ -300,10 +351,8 @@ describe('combat on the real parkour player', () => {
     // climbing, the feet are at z ≈ 79.65: the target stands 2.25 m out from the wall (within assassinAboveRadius)
     const w = makeArena(real, AT(15, 78.4), 0, [dummy(50, AT(15, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
+    jumpOnto(w, 80); // a jump-attach: the prompt may already be valid on the attach
     let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 120) w.step(w.input(['forward']));
-    expect(w.m.mode).toBe('climb');
-    n = 0;
     while (w.kit.combat.hud().prompt === null && n++ < 200) w.step(w.input(['forward']));
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     expect(w.m.mode).toBe('climb');
@@ -319,9 +368,8 @@ describe('combat on the real parkour player', () => {
   it('from a ledge hang under the 6.4 m ledge: E lets go and plunges to the kill', () => {
     const w = makeArena(real, AT(0, 78.4), 0, [dummy(50, AT(0, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
+    jumpOnto(w, 80);
     let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 120) w.step(w.input(['forward']));
-    n = 0;
     while (w.p.pos.y <= 3.3 && n++ < 200) w.step(w.input(['forward']));
     w.step(emptyInput(), 2);
     w.step(w.input(['jump'], ['jump']));

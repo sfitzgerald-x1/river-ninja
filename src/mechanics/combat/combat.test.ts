@@ -185,7 +185,11 @@ describe('shadow swipe', () => {
     expect(d[act - 1].noise).toBeUndefined();
     expect(d[act].noise).toBe(STEALTH.noiseAttack);
     expect(d[rec].noise).toBeUndefined();
-    expect(d[rec]).toMatchObject({ allowJump: true, allowParkour: true }); // recovery
+    expect(d[rec]).toMatchObject({ allowParkour: true }); // recovery
+    // a jump may cancel the ground swipe from the chain point on (like the dodge), never inside the active frames
+    const jumpFrom = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    expect(d.slice(0, jumpFrom).every((x) => x.allowJump === false)).toBe(true);
+    expect(d[jumpFrom].allowJump).toBe(true);
     // progress spans startup + active + recovery
     expect(d[0].anim!.progress).toBe(0);
     expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / (s0.startup + s0.active + s0.recovery), 5);
@@ -1423,5 +1427,26 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
     while (!w.m.grounded && n++ < 60) w.step();
     w.step(w.input(['forward']), 20);
     expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running again: audible
+  });
+});
+
+describe('jump-cancel of a ground swipe', () => {
+  it('a jump pressed before the chain point does nothing; from it the swipe ends and the player jumps (combo kept)', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.clear();
+    const s0 = COMBAT.swipes[0];
+    const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    w.step(w.input([], ['attack']));
+    w.step(w.input([], [], ['attack']), 2);
+    w.step(w.input(['jump'], ['jump'])); // tick 3: inside the swipe, before the cancel point
+    expect(w.kit.combat.phase()).toBe('swipe');
+    expect(w.events('jump')).toHaveLength(0);
+    w.step(emptyInput(), from - 4);
+    w.step(w.input(['jump'], ['jump'])); // tick `from`
+    expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.events('jump')).toHaveLength(1);
+    expect(w.m.grounded).toBe(false);
+    expect(w.kit.combat.comboIndex()).toBe(1); // the next press continues the combo
   });
 });
