@@ -46,17 +46,17 @@ export class LockOn {
   }
 
   update(ctx: SimContext, self: Actor): void {
+    // an unlock decided outside update() (death / respawn) goes out first, even if Q relocks on this same step
+    if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
       if (this.target) this.set(ctx, null);
       else this.set(ctx, pickLockTarget(ctx, self, ctx.input));
       return;
     }
     const t = this.target;
-    if (!t) {
-      if (this.pendingEvent) this.set(ctx, null);
-      return;
-    }
-    if (!t.alive()) {
+    if (!t) return;
+    // dead, or removed from the world (despawned without dying): the target is lost
+    if (!t.alive() || !ctx.actors.includes(t)) {
       this.set(ctx, this.retarget(ctx, self, t));
       return;
     }

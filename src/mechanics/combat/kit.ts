@@ -12,17 +12,17 @@ export interface CombatKitEx extends CombatKit {
 
 export function createCombatKit(): CombatKitEx {
   const live: ProjectileLike[] = [];
-  const projectiles = (): readonly ProjectileLike[] => {
+  /** Pruned once per combat update (PlayerCombat.update → prune). */
+  const prune = (): void => {
     let n = 0;
     for (const p of live) if (p.alive()) live[n++] = p;
     live.length = n;
-    return live;
   };
+  const projectiles = (): readonly ProjectileLike[] => live;
   const shuriken: ShurikenFactory = (ctx, spec) => {
     const p = createShuriken(ctx, spec);
-    projectiles(); // prune while we are here
     live.push(p);
     return p;
   };
-  return { combat: createPlayerCombat({ shuriken, projectiles }), shuriken, projectiles };
+  return { combat: createPlayerCombat({ shuriken, projectiles, prune }), shuriken, projectiles };
 }

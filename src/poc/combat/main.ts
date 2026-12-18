@@ -21,6 +21,12 @@ import { chestOf } from '../../mechanics/shared/targeting';
 import { StubPlayer, TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { NINJA } from '../../mechanics/shared/tuning';
 
+// core Input calls canvas.requestPointerLock() without handling its promise; where pointer lock is refused (headless
+// browsers, sandboxed frames) that rejection must not count as a page error. Reported to the captain via the lead.
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason as { name?: string; message?: string } | undefined;
+  if (r && (r.name === 'WrongDocumentError' || /pointer lock/i.test(r.message ?? ''))) e.preventDefault();
+});
 const stage = createStage();
 const level: Level = makeTestLevel();
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
@@ -428,9 +434,12 @@ const loop = new Loop({
     const pv = views.find((v) => v.id === W.player.id)!;
     trauma = Math.max(0, trauma - frameDt * 1.6);
     const k = trauma * trauma * 0.35;
-    cam.shake = { x: (Math.random() * 2 - 1) * k, y: (Math.random() * 2 - 1) * k, z: (Math.random() * 2 - 1) * k };
     cam.follow(pv.pos, frameDt, W.sim.physics);
     stage.applyCamera(cam);
+    // shake only the rendered THREE camera: the gameplay rig (which Input samples for aim) stays steady
+    stage.camera.position.x += (Math.random() * 2 - 1) * k;
+    stage.camera.position.y += (Math.random() * 2 - 1) * k;
+    stage.camera.position.z += (Math.random() * 2 - 1) * k;
     chars.sync(views);
     chars.syncProjectiles(W.sim.projectiles.map((p) => p.view()));
     updateTrails(frameDt);
