@@ -355,6 +355,24 @@ describe('a gate guarded by two heavies and two blades', () => {
   });
 });
 
+describe('body weight (shared bodyWeightOf: the heavy declares bodyWeight 3)', () => {
+  it('a sprinting player pushes a heavy at most a third as far as he pushes a blade', () => {
+    const shove = (cls: 'heavy' | 'blade') => {
+      // the enemy stands just ahead, facing away (it keeps still for the measured 0.6 s), the real player sprints into it
+      const w = setupReal([spawn(301, at(0, 0, 1.3), 0, cls)], at(0, 0, 0), flatLevel(), 0);
+      const e = w.enemies[0];
+      const from = { ...e.pos };
+      w.run(0.6, scriptedInput(['forward', 'sprint']));
+      return distXZ(e.pos, from);
+    };
+    const heavy = shove('heavy');
+    const blade = shove('blade');
+    console.log(`[heavy] a 0.6 s sprint into it moves a blade ${blade.toFixed(2)} m, a heavy ${heavy.toFixed(2)} m`);
+    expect(blade).toBeGreaterThan(0.05); // bodies are solid: the sprinting player mostly stops at it; what moves is the shared push
+    expect(heavy).toBeLessThanOrEqual(blade / 3 + 0.02);
+  });
+});
+
 describe('determinism, variance, cost', () => {
   it('two runs produce identical event logs', () => {
     const run = () => {

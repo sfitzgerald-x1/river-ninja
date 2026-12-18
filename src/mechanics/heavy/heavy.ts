@@ -48,7 +48,6 @@ export const HEAVY_AI = {
   overhead: 1.4, // m the player's feet above its own: out of reach (a roof / ledge)
   armourBreakPoise: 25, // poise of a single hit from which hyper-armour no longer absorbs it (combo finisher 16 < 25 ≤ a drop's 30)
   plungeClear: 3.0, // m it keeps from a player standing above it (out of plunge range)
-  thrustReach: 1.2, // m the nōdachi reaches ahead of its body during the lunge (proposed: HEAVY.thrust.reach)
 } as const;
 
 export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
@@ -92,6 +91,8 @@ const deg = (d: number) => (d * Math.PI) / 180;
 export class HeavyActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
+  /** Separation weight (shared bodyWeightOf): a blade or the player push it a third as far as one another. */
+  readonly bodyWeight = 3;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   readonly health = new Health(HEAVY.hp);
@@ -307,7 +308,7 @@ export class HeavyActor implements EnemyActor {
     // A BIG blow always counts (poise ≥ armourBreakPoise: a drop attack's direct hit, which arrives as 'swipe' until
     // the contract has 'drop'; a full spin).
     const committed = this.action === 'windup' || this.action === 'active';
-    const big = poiseOf(hit) >= HEAVY_AI.armourBreakPoise;
+    const big = hit.kind === 'drop' || poiseOf(hit) >= HEAVY_AI.armourBreakPoise;
     if (this.action !== 'stagger' && (!committed || hit.kind !== 'swipe' || big)) {
       this.poise -= poiseOf(hit);
       if (this.poise <= 0) {
@@ -733,7 +734,7 @@ export class HeavyActor implements EnemyActor {
     const c = this.chest();
     if (id === 'thrust') {
       // during the wind-up: the whole lane; while lunging: the blade ahead of the body
-      const len = this.action === 'active' ? HEAVY_AI.thrustReach : HEAVY.thrust.lunge + HEAVY_AI.thrustReach;
+      const len = this.action === 'active' ? HEAVY.thrust.reach : HEAVY.thrust.lunge + HEAVY.thrust.reach;
       return { a: c, b: { x: c.x + f.x * len, y: c.y, z: c.z + f.z * len }, radius: HEAVY.thrust.halfWidth };
     }
     // cleave: a narrow line from the body to `length` ahead, chest height down to the ground (radius covers it)
