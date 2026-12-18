@@ -3331,7 +3331,7 @@ export class Motor implements MotorView {
    * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
-  safeReturn(ph: SimContext['physics'], capY = Infinity): Vec3 | null {
+  safeReturn(ph: SimContext['physics'], capY = Infinity, anchorsIgnoreBodies = false): Vec3 | null {
     // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
     // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
     // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
@@ -3340,33 +3340,44 @@ export class Motor implements MotorView {
     //  supporting its CENTRE, so the rise cap is measured from there. One search — no refinement, no retry: a level
     //  whose spawn / checkpoints are valid standing poses always validates here)
     this.returnSearches++;
-    const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }];
-    if (this.checkpoint) bases.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
+    const anchors: Vec3[] = [];
+    if (this.checkpoint) anchors.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
     const sp = ph.level.spawns.player;
-    bases.push({ ...sp, y: this.centreGround(sp, ph) });
+    anchors.push({ ...sp, y: this.centreGround(sp, ph) });
+    const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }, ...anchors];
     // (M-RETURN 5: never a pose at or under the level's kill cutoff — the same `bounds.min.y + 2` the Player kills at)
     const floor = ph.level.bounds.min.y + 2;
+    let bodies = true;
     const tryAt = (c: Vec3, maxY: number): Vec3 | null => {
       const placed = this.placedSafe(c, ph);
       // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
-      return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !this.occupied(placed, STAND_HEIGHT) ? placed : null;
+      return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !(bodies && this.occupied(placed, STAND_HEIGHT)) ? placed : null;
     };
-    for (const base of bases) {
-      const maxY = base.y + LOCAL.returnMaxRise;
-      const hit = tryAt({ ...base }, maxY);
-      if (hit) return hit;
-      for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
-        const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          const x = base.x + Math.cos(a) * r;
-          const z = base.z + Math.sin(a) * r;
-          const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
-          if (h) return h;
+    const search = (list: Vec3[]): Vec3 | null => {
+      for (const base of list) {
+        const maxY = base.y + LOCAL.returnMaxRise;
+        const hit = tryAt({ ...base }, maxY);
+        if (hit) return hit;
+        for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+          const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2;
+            const x = base.x + Math.cos(a) * r;
+            const z = base.z + Math.sin(a) * r;
+            const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
+            if (h) return h;
+          }
         }
       }
-    }
-    return null;
+      return null;
+    };
+    const free = search(bases);
+    if (free || !anchorsIgnoreBodies) return free;
+    // M-RETURN 6: occupancy by a living body never invalidates an AUTHORED anchor (checkpoint, spawn) — with no free pose
+    // anywhere, the anchors (and their rings) are taken ignoring bodies; ordinary separation parts them (the player is in
+    // his hurt-invulnerability window). Lethal only when no pose is valid ignoring bodies.
+    bodies = false;
+    return search(anchors);
   }
 
   /** How many safe-return searches this motor has run (tests: a failed return searches once, never every tick). */

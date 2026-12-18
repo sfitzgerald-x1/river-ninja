@@ -270,16 +270,18 @@ export class Player implements PlayerActor {
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
-      if (this.health.invuln <= 0) {
+      // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
+      // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death
+      const pip = this.health.invuln <= 0;
+      if (pip && this.health.hp <= PLAYER.hazardDamage) return this.hazardDeath(ctx, false);
+      const safe = this.findReturn(ctx);
+      if (!safe) return this.hazardDeath(ctx, true);
+      if (pip) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
-        if (r.killed) {
-          this.die(ctx);
-          return;
-        }
       }
-      if (!this.returnToSafeGround(ctx)) return; // (M-RETURN 5: no valid return pose anywhere → he died)
+      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
@@ -360,15 +362,16 @@ export class Player implements PlayerActor {
    * not valid standing poses) the hazard is LETHAL: the ordinary death path (`playerDied`), whatever Berserk says (it
    * is not a hit); no hazard is ever switched off and nothing is searched again while dead.
    */
-  private returnToSafeGround(ctx: SimContext): boolean {
+  private findReturn(ctx: SimContext): Vec3 | null {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
-    const safe = m.safeReturn(ctx.physics);
-    if (safe) {
-      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
-      return true;
-    }
-    if (!this.warnedUnsafeSpawn) {
+    // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
+    return m.safeReturn(ctx.physics, Infinity, true);
+  }
+
+  /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
+  private hazardDeath(ctx: SimContext, noPose: boolean): void {
+    if (noPose && !this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
       const sp = ctx.level.spawns.player;
       const cp = this.respawnPoint;
@@ -381,7 +384,6 @@ export class Player implements PlayerActor {
     this.regenT = 0;
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     this.die(ctx);
-    return false;
   }
 
   private moveNoise(landImpact: number): number {
