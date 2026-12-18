@@ -2,9 +2,10 @@
 // Squads are looked up through the simulation's PhysicsWorld (one per Sim), so two Sims — or two tests — never share
 // token state, even when they run the same Level object.
 import type { Vec3 } from '../../core/math';
-import { forwardFromYaw, yawOf } from '../../core/math';
+import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
+import { ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
 export interface SquadMember {
@@ -133,18 +134,98 @@ export class Squad {
     for (const id of this.slots.keys()) if (!this.ringers.has(id)) this.slots.delete(id);
     const center = this.center!;
     const bearing = (p: Vec3) => yawOf({ x: p.x - center.x, y: 0, z: p.z - center.z });
-    const att = [...this.melee].sort((a, b) => a - b).map((m) => this.members.get(m)).find((m) => m?.alive());
+    const atts = [...this.melee].map((m) => this.members.get(m)).filter((m): m is SquadMember => !!m?.alive());
     const ids = [...this.ringers].sort((a, b) => a - b);
     if (ids.length === 0) return;
-    const first = this.members.get(ids[0])!;
-    const base = att ? bearing(att.pos) : bearing(first.pos) - Math.PI / (ids.length + 1);
-    const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU; // (0, 2π]
+    const radius = ringRadius();
+    if (!TACTICS.exposure) {
+      // v2: evenly spread round the centre, leaving a gap where the first melee attacker stands
+      const first = this.members.get(ids[0])!;
+      const base = atts[0] ? bearing(atts[0].pos) : bearing(first.pos) - Math.PI / (ids.length + 1);
+      const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU;
+      const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
+      order.forEach((m, i) => {
+        const f = forwardFromYaw(base + ((i + 1) * TAU) / (order.length + 1));
+        this.slots.set(m, { x: center.x + f.x * radius, y: center.y, z: center.z + f.z * radius });
+      });
+      return;
+    }
+    // EXPOSURE: attackers and ringers share evenly spaced bearings (≥ TACTICS.ringMinSepDeg apart); the slots nearest
+    // the attackers are theirs, ringers take the rest in bearing order; ringers beyond the inner ring's capacity wait on
+    // an outer ring (+ TACTICS.outerRingStep), interleaved
+    const cap = Math.max(1, Math.floor(360 / TACTICS.ringMinSepDeg));
+    const base = atts[0] ? bearing(atts[0].pos) : bearing(this.members.get(ids[0])!.pos);
+    const inner = Math.min(cap, ids.length + atts.length);
+    const free: number[] = [];
+    for (let k = 0; k < inner; k++) free.push(base + (k * TAU) / inner);
+    for (const a of atts) {
+      if (!free.length) break;
+      const b = bearing(a.pos);
+      let bi = 0;
+      for (let i = 1; i < free.length; i++) if (Math.abs(angleDiff(free[i], b)) < Math.abs(angleDiff(free[bi], b))) bi = i;
+      free.splice(bi, 1);
+    }
+    const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU;
     const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
-    const n = order.length;
+    const innerSlots = free.sort((a, b) => ((((a - base) % TAU) + TAU) % TAU) - ((((b - base) % TAU) + TAU) % TAU));
+    const rest = order.length - innerSlots.length;
     order.forEach((m, i) => {
-      const f = forwardFromYaw(base + ((i + 1) * TAU) / (n + 1));
-      this.slots.set(m, { x: center.x + f.x * NINJA.ringRadius, y: center.y, z: center.z + f.z * NINJA.ringRadius });
+      const inRing = i < innerSlots.length;
+      const yaw = inRing ? innerSlots[i] : base + ((i - innerSlots.length + 0.5) * TAU) / Math.max(1, rest);
+      const r = inRing ? radius : radius + TACTICS.outerRingStep;
+      const f = forwardFromYaw(yaw);
+      this.slots.set(m, { x: center.x + f.x * r, y: center.y, z: center.z + f.z * r });
     });
+  }
+
+  // ------------------------------------------------------------ fairness + turtling
+  /** Scheduled landing time of each member's slash (wind-up start + NINJA.slashTelegraph). */
+  private readonly slashAt = new Map<number, number>();
+
+  /** May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash. */
+  canSlash(id: number, landAt: number): boolean {
+    for (const [m, t] of this.slashAt) {
+      if (m === id || !this.members.get(m)?.alive()) continue;
+      if (Math.abs(t - landAt) < TACTICS.slashSpacing) return false;
+    }
+    return true;
+  }
+  reserveSlash(id: number, landAt: number): void {
+    this.slashAt.set(id, landAt);
+  }
+  cancelSlash(id: number): void {
+    this.slashAt.delete(id);
+  }
+
+  /** The first (longest-held) living melee attacker: the pincer's partner. */
+  leadAttacker(): SquadMember | null {
+    for (const m of this.melee) {
+      const a = this.members.get(m);
+      if (a?.alive()) return a;
+    }
+    return null;
+  }
+
+  private anchor: Vec3 | null = null;
+  private anchorSince = 0;
+  private lastHurt = -Infinity;
+  private trackedAt = NaN;
+  /** A member saw the player at `pos` (once per step is enough). */
+  trackPlayer(pos: Vec3, time: number): void {
+    if (this.trackedAt === time) return;
+    this.trackedAt = time;
+    if (!this.anchor || Math.hypot(pos.x - this.anchor.x, pos.z - this.anchor.z) > TACTICS.turtleRadius) {
+      this.anchor = { ...pos };
+      this.anchorSince = time;
+    }
+  }
+  /** A member was damaged by the player. */
+  noteHurt(time: number): void {
+    this.lastHurt = time;
+  }
+  /** The player has dealt no damage and stayed inside TACTICS.turtleRadius for TACTICS.turtleTime. */
+  turtling(time: number): boolean {
+    return TACTICS.turtle && !!this.anchor && time - this.anchorSince >= TACTICS.turtleTime && time - this.lastHurt >= TACTICS.turtleTime;
   }
 }
 

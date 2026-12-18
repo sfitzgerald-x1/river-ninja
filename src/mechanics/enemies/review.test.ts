@@ -10,6 +10,7 @@ import { stubShuriken } from '../shared/testing/stubs';
 import { chestOf } from '../shared/targeting';
 import { NINJA, PLAYER } from '../shared/tuning';
 import { createNinja, JUMP_CLEARANCE, NINJA_AI, NinjaActor, squadFor } from './index';
+import { ringRadius, TACTICS } from './tactics';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
 
 const PI = Math.PI;
@@ -388,10 +389,10 @@ describe('S6 — live ring spread and the pool detour', () => {
       stable++;
       const c = w.player.pos;
       const slots = ringers.map((id) => sq.slots.get(id)!);
-      for (const sl of slots) expect(Math.abs(distXZ(sl, c) - NINJA.ringRadius)).toBeLessThan(0.05);
+      for (const sl of slots) expect(Math.abs(distXZ(sl, c) - ringRadius())).toBeLessThan(0.05);
       const b = slots.map((sl) => yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }));
       for (let i = 0; i < b.length; i++)
-        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThan((2 * PI) / (ringers.length + 1) - 1e-6);
+        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThan((2 * PI) / Math.min(ringers.length + sq.melee.size, Math.floor(360 / TACTICS.ringMinSepDeg)) - 1e-6); // attackers share the spacing (TACTICS.exposure)
     });
     expect(stable).toBeGreaterThan(60);
   });
