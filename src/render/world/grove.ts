@@ -7,7 +7,23 @@ import { createInkMaterial } from '../ink/material';
 import { plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
 
-export const treeKey = (x: number, z: number) => `${Math.round(x * 100)}:${Math.round(z * 100)}`;
+export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
+
+// World rounds decor and both collider faces separately to millimetres. A
+// reconstructed centre can differ by half a millimetre on either axis.
+export function trunkCenters(level: Level) {
+  const centers = new Set<string>();
+  for (const { tag, box: { min, max } } of level.solids) {
+    if (tag !== 'trunk' || max.y - min.y <= Math.max(max.x - min.x, max.z - min.z)) continue;
+    // In integer millimetres, accept either neighbour of a half-mm centre.
+    const x = (Math.round(min.x * 1000) + Math.round(max.x * 1000)) / 2;
+    const z = (Math.round(min.z * 1000) + Math.round(max.z * 1000)) / 2;
+    for (const a of [Math.floor(x), Math.ceil(x)]) for (const b of [Math.floor(z), Math.ceil(z)]) {
+      centers.add(`${a}:${b}`);
+    }
+  }
+  return centers;
+}
 
 const small = (kind: Plant) => kind === 'grass' || kind === 'cover' || kind === 'reeds';
 
@@ -109,23 +125,30 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, trunks = new Set<string>()) {
+  constructor(level: Level) {
+    const trunks = trunkCenters(level);
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
       const rigid = (kind === 'pine' || kind === 'blossom' || kind === 'bamboo') && trunks.has(treeKey(p.x, p.z));
       const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
-      const span = slope ? 8 : small(kind) ? 16 : 40;
+      const span = slope ? 8 : small(kind) ? 24 : 60;
       const key = `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
       this.stands.get(key)!.place(p, scale, yaw);
     };
+    const terrain = new Heightfield(level.terrain);
+    const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
+      if (kind === 'reeds' && terrain.normal(pos.x, pos.z).y < .66) continue;
+      // The draped cover below supersedes decorative tufts in the same volume.
+      if (kind === 'grass' && d.tag !== 'bush' && coverZones.some(({ box: { min, max } }) =>
+        pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
+        pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
         plant(kind === 'grass' && d.tag === 'bush' ? 'bush' : kind, pos, scale, yaw, seed);
       }
     }
-    const terrain = new Heightfield(level.terrain);
-    for (const zone of level.zones) if (zone.kind === 'grass') {
+    for (const zone of coverZones) {
       const { min, max } = zone.box, r = new Rng(zone.id);
       for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
         const px = x + r.range(0, Math.min(.55, max.x - x));
@@ -139,14 +162,20 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-    const stamp = fanBrush();
-    material.map = stamp;
-    material.alphaTest = .15;
-    material.addEventListener('dispose', () => stamp.dispose());
-    material.shadowSide = T.DoubleSide;
-    const templates = new Map<string, T.BufferGeometry>();
-    for (const stand of this.stands.values()) this.meshes.push(...stand.build(material, templates, terrain));
+    const materials = new Map<boolean, T.Material>(), templates = new Map<string, T.BufferGeometry>();
+    for (const stand of this.stands.values()) {
+      const blossom = stand.kind === 'blossom';
+      if (!materials.has(blossom)) {
+        const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
+        const stamp = fanBrush(blossom);
+        material.map = stamp;
+        material.alphaTest = .15;
+        material.addEventListener('dispose', () => stamp.dispose());
+        material.shadowSide = T.DoubleSide;
+        materials.set(blossom, material);
+      }
+      this.meshes.push(...stand.build(materials.get(blossom)!, templates, terrain));
+    }
   }
 
   update(eye: T.Vector3) {
