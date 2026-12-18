@@ -30,9 +30,7 @@ describe('the ascent relief', () => {
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
       // the level is valid
-      // (bamboo is decor only now — the user's ruling; the world validator on this branch still wants a trunk under every
-      // cane until the structures coder's update lands: that one stale rule is set aside here, remove after merging it)
-      expect(validateLevel(lv).filter((f) => !/\(bamboo\) at .*trunk solids centred on it/.test(f) && !/more tree problems/.test(f))).toEqual([]);
+      expect(validateLevel(lv)).toEqual([]);
       // pads flat at their y (± 0.2 m) off any path at another height (the toll road climbs 0.43 m inside the camp pad)
       const pads = padErrors(lv, ASCENT, p.info);
       for (const e of pads) expect(e.err, `${e.id} pad`).toBeLessThanOrEqual(0.2);
@@ -146,7 +144,14 @@ describe('the ascent relief', () => {
         zone?.set(b.kind, (zone.get(b.kind) ?? 0) + 1);
         // thick right up to the path edges: 2–6 m off a path
         const pd = p.info.pathD[Math.round((z - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((x - p.info.grid.originX) / 2)];
-        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow') {
+        // (off the sight corridors to the hilltop, where the trees are thinned on purpose)
+        const inSight = sightTargets(ASCENT).some((st) => {
+          const dx = st.to[0] - st.from[0];
+          const dz = st.to[2] - st.from[2];
+          const t = Math.max(0, Math.min(1, ((x - st.from[0]) * dx + (z - st.from[2]) * dz) / (dx * dx + dz * dz)));
+          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 14;
+        });
+        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow' && !inSight) {
           near++;
           if (b.density >= 0.4) dense++;
         }

@@ -278,8 +278,13 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   const vidx = (x: number, z: number) => clamp(Math.round((z - tc.originZ) / cs0), 0, tc.rows - 1) * cols0 + clamp(Math.round((x - tc.originX) / cs0), 0, cols0 - 1);
   const dist = Array.from({ length: G }, () => new Float32Array(N).fill(1e6));
   const srcY = Array.from({ length: G }, () => new Float32Array(N));
-  const seed1 = (x: number, z: number, y: number) => {
-    const g = groupOf(y);
+  /** CEIL grouping: the lowest group whose top is ≥ y − 0.3 (a climbing stair belongs to the shelf it climbs to). */
+  const groupCeil = (y: number) => {
+    for (let g = 0; g < groups.length; g++) if (groups[g].hi >= y - 0.3) return g;
+    return groups.length - 1;
+  };
+  const seed1 = (x: number, z: number, y: number, ceil = false) => {
+    const g = ceil ? groupCeil(y) : groupOf(y);
     const i = vidx(x, z);
     if (dist[g][i] > 0) {
       dist[g][i] = 0;
@@ -301,7 +306,26 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       for (let j = 0; j <= n; j++) {
         const x = a.x + ((b.x - a.x) * j) / n;
         const z = a.z + ((b.z - a.z) * j) / n;
-        if (!inPond(x, z, -1)) seed1(x, z, a.y + ((b.y - a.y) * j) / n);
+        // paths seed with CEIL grouping: a stair climbing between two shelves belongs to the upper one, so the step line
+        // falls at the stair's FOOT and the stair climbs in a cut as deep as the whole step at its mouth (a seal there
+        // stands at the foot of an 8–11 m cut: nothing beside it is within a jump chain of the top)
+        const y = a.y + ((b.y - a.y) * j) / n;
+        if (inPond(x, z, -1)) continue;
+        seed1(x, z, y, true);
+        // a climbing leg above its foot shelf: its upper shelf is seeded in strips on both sides too (the cut's walls), so
+        // the low shelf cannot wrap round the stair — the mouth is a clean line across the foot
+        if (Math.abs(b.y - a.y) > 0.3 && groupCeil(y) > groupCeil(Math.min(a.y, b.y))) {
+          const L = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+          const nx = -(b.z - a.z) / L;
+          const nz = (b.x - a.x) / L;
+          const gy = groups[groupCeil(y)];
+          for (const off of [q.p.width / 2 + 2.5, q.p.width / 2 + 5, q.p.width / 2 + 8])
+            for (const sd of [-1, 1]) {
+              const sx = x + nx * off * sd;
+              const sz = z + nz * off * sd;
+              if (!inPond(sx, sz, 1) && pathDist(sx, sz) > q.p.width / 2 + 1.5) seed1(sx, sz, gy.lo === gy.hi ? gy.lo : Math.max(gy.lo, y));
+            }
+        }
       }
     }
   for (let k = 0; k + 1 < river.length; k++) {
@@ -395,6 +419,103 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const gr = groups[g0];
       shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[g0][i], gr.lo, gr.hi);
     }
+  // slivers: a cell (not a seed) with ≤ 2 of its 8 neighbours in its own group takes their most common group (two
+  // passes) — a 1–2 cell tongue of a lower shelf poking into a higher one is a slot nobody can stand in or leave
+  for (let pass = 0; pass < 2; pass++) {
+    const cnt = new Int32Array(G);
+    for (let r = 1; r < tc.rows - 1; r++)
+      for (let c = 1; c < cols0 - 1; c++) {
+        const i = r * cols0 + c;
+        const g0 = label[i];
+        if (dist[g0][i] === 0) continue;
+        cnt.fill(0);
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) cnt[label[i + dr * cols0 + dc]]++;
+        if (cnt[g0] > 2) continue;
+        let best = g0;
+        for (let g = 0; g < G; g++) if (cnt[g] > cnt[best]) best = g;
+        if (best === g0) continue;
+        label[i] = best;
+        const gr = groups[best];
+        shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[best][i], gr.lo, gr.hi);
+      }
+  }
+  // thin tongues (an opening): a cell stays in its group only within 4 m of a CORE cell of that group (its whole ± 4 m
+  // square in the group, or a seed); thinner parts — 2–3 cell channels poking into a higher shelf, walled slots with a
+  // dead end — take their most common neighbouring group
+  {
+    const core = new Uint8Array(N);
+    for (let r = 0; r < tc.rows; r++)
+      for (let c = 0; c < cols0; c++) {
+        const i = r * cols0 + c;
+        const g0 = label[i];
+        if (dist[g0][i] === 0) {
+          core[i] = 1;
+          continue;
+        }
+        let ok = true;
+        for (let dr = -2; dr <= 2 && ok; dr++)
+          for (let dc = -2; dc <= 2 && ok; dc++) {
+            const rr = r + dr;
+            const cc = c + dc;
+            if (rr >= 0 && rr < tc.rows && cc >= 0 && cc < cols0 && label[rr * cols0 + cc] !== g0) ok = false;
+          }
+        if (ok) core[i] = 1;
+      }
+    const relabel: [number, number][] = [];
+    const cnt = new Int32Array(G);
+    for (let r = 1; r < tc.rows - 1; r++)
+      for (let c = 1; c < cols0 - 1; c++) {
+        const i = r * cols0 + c;
+        if (core[i]) continue;
+        const g0 = label[i];
+        let kept = false;
+        for (let dr = -2; dr <= 2 && !kept; dr++)
+          for (let dc = -2; dc <= 2 && !kept; dc++) {
+            const rr = r + dr;
+            const cc = c + dc;
+            if (rr >= 0 && rr < tc.rows && cc >= 0 && cc < cols0) {
+              const j = rr * cols0 + cc;
+              if (core[j] && label[j] === g0) kept = true;
+            }
+          }
+        if (kept) continue;
+        cnt.fill(0);
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) cnt[label[i + dr * cols0 + dc]]++;
+        let best = -1;
+        for (let g = 0; g < G; g++) if (g !== g0 && (best < 0 || cnt[g] > cnt[best])) best = g;
+        if (best >= 0 && cnt[best] > 0) relabel.push([i, best]);
+      }
+    for (const [i, gb] of relabel) {
+      label[i] = gb;
+      const gr = groups[gb];
+      shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[gb][i], gr.lo, gr.hi);
+    }
+  }
+  // the sight lines to the hilltop: under each line (± 10 m, off pads and paths) the shelf is capped at the highest
+  // level ≥ 3 m below the line (only ever lowered: a stepped notch, never a ramp)
+  const sightCaps = sightTargets(layout).map((st) => ({ st, L: Math.hypot(st.to[0] - st.from[0], st.to[2] - st.from[2]) }));
+  const onPadOrPath = (x: number, z: number) =>
+    padsAndAnnexes.some((p) => x >= p.x0 - 2 && x <= p.x1 + 2 && z >= p.z0 - 2 && z <= p.z1 + 2) || pathDist(x, z) < 4;
+  for (const { st, L } of sightCaps) {
+    const [fx, fy, fz] = st.from;
+    const [tx, ty, tz] = st.to;
+    tc.forEachIn(rectXZ(Math.min(fx, tx) - 10, Math.min(fz, tz) - 10, Math.max(fx, tx) + 10, Math.max(fz, tz) + 10), (i, x, z) => {
+      const sn = segNear(fx, fz, tx, tz, x, z);
+      if (sn.d > 10 || sn.t * L > L - 26) return;
+      // the margin under the line grows from 0.5 m at the eye (it stands on that ground) to 3 m 50 m out
+      const cap = fy + (ty - fy) * sn.t - Math.min(3, 0.5 + sn.t * L * 0.05);
+      if (shelfY[i] <= cap || onPadOrPath(x, z)) return;
+      let g2 = -1;
+      for (let g = G - 1; g >= 0; g--)
+        if (groups[g].lo <= cap) {
+          g2 = g;
+          break;
+        }
+      if (g2 < 0) return;
+      label[i] = g2;
+      shelfY[i] = groups[g2].lo === groups[g2].hi ? groups[g2].lo : Math.min(cap, groups[g2].hi);
+    });
+  }
   // islands: a connected patch of a group holding none of that group's seeds (a pit or a mesa the wobble cut off) takes
   // its most common neighbouring group
   {
@@ -438,50 +559,61 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       }
     }
   }
-  // slivers: a cell (not a seed) with ≤ 2 of its 8 neighbours in its own group takes their most common group (two
-  // passes) — a 1–2 cell tongue of a lower shelf poking into a higher one is a slot nobody can stand in or leave
-  for (let pass = 0; pass < 2; pass++) {
-    const cnt = new Int32Array(G);
-    for (let r = 1; r < tc.rows - 1; r++)
-      for (let c = 1; c < cols0 - 1; c++) {
-        const i = r * cols0 + c;
-        const g0 = label[i];
-        if (dist[g0][i] === 0) continue;
-        cnt.fill(0);
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) cnt[label[i + dr * cols0 + dc]]++;
-        if (cnt[g0] > 2) continue;
-        let best = g0;
-        for (let g = 0; g < G; g++) if (cnt[g] > cnt[best]) best = g;
-        if (best === g0) continue;
-        label[i] = best;
-        const gr = groups[best];
-        shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[best][i], gr.lo, gr.hi);
+  // floor pits: a connected patch of FLOOR cells (≤ 2 m beyond the floor edge: the side ribs cut connections along the
+  // valley sides) holding none of its group's seeds, whose floor neighbours are all of higher groups, is a walled pit —
+  // it takes the lowest neighbouring group (raised)
+  {
+    const onFloor = new Uint8Array(N);
+    for (let r = 0; r < tc.rows; r++) {
+      const z = tc.vz(r);
+      const [xl, xr] = floorEdges(z);
+      for (let c = 0; c < cols0; c++) {
+        const x = tc.vx(c);
+        if (Math.max(xl - x, x - xr) <= 2) onFloor[r * cols0 + c] = 1;
       }
-  }
-  // the sight lines to the hilltop: under each line (± 10 m, off pads and paths) the shelf is capped at the highest
-  // level ≥ 3 m below the line (only ever lowered: a stepped notch, never a ramp)
-  const sightCaps = sightTargets(layout).map((st) => ({ st, L: Math.hypot(st.to[0] - st.from[0], st.to[2] - st.from[2]) }));
-  const onPadOrPath = (x: number, z: number) =>
-    padsAndAnnexes.some((p) => x >= p.x0 - 2 && x <= p.x1 + 2 && z >= p.z0 - 2 && z <= p.z1 + 2) || pathDist(x, z) < 4;
-  for (const { st, L } of sightCaps) {
-    const [fx, fy, fz] = st.from;
-    const [tx, ty, tz] = st.to;
-    tc.forEachIn(rectXZ(Math.min(fx, tx) - 10, Math.min(fz, tz) - 10, Math.max(fx, tx) + 10, Math.max(fz, tz) + 10), (i, x, z) => {
-      const sn = segNear(fx, fz, tx, tz, x, z);
-      if (sn.d > 10 || sn.t * L > L - 26) return;
-      // the margin under the line grows from 0.5 m at the eye (it stands on that ground) to 3 m 50 m out
-      const cap = fy + (ty - fy) * sn.t - Math.min(3, 0.5 + sn.t * L * 0.05);
-      if (shelfY[i] <= cap || onPadOrPath(x, z)) return;
-      let g2 = -1;
-      for (let g = G - 1; g >= 0; g--)
-        if (groups[g].lo <= cap) {
-          g2 = g;
-          break;
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      const comp = new Int32Array(N).fill(-1);
+      let changed = false;
+      let nc = 0;
+      for (let s0 = 0; s0 < N; s0++) {
+        if (comp[s0] >= 0 || !onFloor[s0]) continue;
+        const g0 = label[s0];
+        const cells: number[] = [];
+        const stack = [s0];
+        comp[s0] = nc;
+        let seeded = false;
+        let lowestNb = Infinity;
+        let lowerNb = false;
+        while (stack.length) {
+          const i = stack.pop()!;
+          cells.push(i);
+          if (dist[g0][i] === 0) seeded = true;
+          const c = i % cols0;
+          for (const j of [c > 0 ? i - 1 : -1, c < cols0 - 1 ? i + 1 : -1, i - cols0, i + cols0]) {
+            if (j < 0 || j >= N || !onFloor[j]) continue;
+            if (label[j] !== g0) {
+              if (label[j] < g0) lowerNb = true;
+              lowestNb = Math.min(lowestNb, label[j]);
+              continue;
+            }
+            if (comp[j] < 0) {
+              comp[j] = nc;
+              stack.push(j);
+            }
+          }
         }
-      if (g2 < 0) return;
-      label[i] = g2;
-      shelfY[i] = groups[g2].lo === groups[g2].hi ? groups[g2].lo : Math.min(cap, groups[g2].hi);
-    });
+        nc++;
+        if (seeded || lowerNb || !(lowestNb < Infinity)) continue;
+        const gr = groups[lowestNb];
+        for (const i of cells) {
+          label[i] = lowestNb;
+          shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[lowestNb][i], gr.lo, gr.hi);
+        }
+        changed = true;
+      }
+      if (!changed) break;
+    }
   }
   // smooth the ranged groups within their own label (two passes of a separable 9-tap box, same-label taps only)
   {
@@ -1314,6 +1446,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
 /** A forest planted from the biome (stand-in for the structures coder's forest pass): cedar is drawn as pine. */
 function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Biome, info: ReliefInfo, rng: Rng): void {
   const B = info.layout.bounds;
+  const bamboo = new Map<number, [number, number][]>();
   for (let z = B.z0 + 4; z < B.z1 - 4; z += 6)
     for (let x = B.x0 + 4; x < B.x1 - 4; x += 6) {
       const px = x + rng.range(0, 6);
@@ -1325,7 +1458,17 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 38 : 44)) continue;
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
       // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
-      if (kind === 'bamboo') b.decorAt('bamboo', px, pz, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(px, pz) });
+      if (kind === 'bamboo') {
+        // clump centres ≥ 1.6 m apart (the world's density rule: ≥ 1.4)
+        const key = Math.floor(px / 4) * 1000 + Math.floor(pz / 4);
+        let near = false;
+        for (let dx = -1; dx <= 1 && !near; dx++) for (let dz = -1; dz <= 1 && !near; dz++) near = (bamboo.get(key + dx * 1000 + dz) ?? []).some(([qx, qz]) => Math.hypot(qx - px, qz - pz) < 1.6);
+        if (near) continue;
+        const arr = bamboo.get(key) ?? [];
+        arr.push([px, pz]);
+        bamboo.set(key, arr);
+        b.decorAt('bamboo', px, pz, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(px, pz) });
+      }
       else tree(b, kind, px, pz, scale, rng.range(0, Math.PI * 2));
     }
 }
@@ -1716,3 +1859,194 @@ export const arenaOrder = (layout: AscentLayout): AscentStop[] => layout.stops.f
 /** Re-export for the POC. */
 export { siteField };
 export type { AscentPath };
+
+// ---------------------------------------------------------------------------------------------- containment (v3)
+/** The real motor's reach budget (captain's rule): from the last STANDABLE surface no jump / double jump / air dash /
+ *  run-up / kick chain tops more than CAP m; horizontally a sprint + double jump + air dash carries ≤ REACH_H m. */
+export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12 } as const;
+
+export interface ContainmentResult {
+  arena: string;
+  /** The flood reached ground beyond the arena's containment line (a bypass). */
+  crossed: boolean;
+  crossAt: [number, number] | null;
+  /** Least (line top − highest reached standable within CONTAIN.near m on the low side), and where. */
+  margin: number;
+  lineAt: [number, number];
+  lowAt: [number, number];
+  /** The launch point there: terrain / rock / tree perch / seal. */
+  lowKind: string;
+  reached: number;
+  mask: Uint8Array;
+}
+
+/**
+ * Containment with the real motor's reach, per arena but the last: flood from the arena's pad over the level with every
+ * solid as it stands (seal stand-ins closed, rocks, tors, logs, climbable tree trunks as perches), moves = any chain to a
+ * cell ≤ CONTAIN.reachH m away whose top is ≤ CONTAIN.cap m above the launch surface (nothing higher on the way), climbing
+ * a climbable solid from beside it, swimming (surface as floor, ≤ 0.6 m up a cell, out onto a bank ≤ 1.2 m). `crossed`
+ * when it reaches a cell of a higher shelf than the arena's (off the path floor beyond the seal). `margin`: the rule's
+ * number — the least (top of a cell beyond the line − a reached standable within CONTAIN.near m of it).
+ */
+export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo): ContainmentResult[] {
+  const t = level.terrain;
+  const C = t.cols;
+  const R = t.rows;
+  const n = C * R;
+  const cs = t.cellSize;
+  const hf = new Heightfield(t);
+  const g = new Float64Array(t.heights);
+  const stand = new Uint8Array(n);
+  const climb = new Uint8Array(n);
+  const kind = new Uint8Array(n); // 0 terrain, 1 rock / solid, 2 tree perch, 3 seal
+  const water = new Float64Array(n).fill(NaN);
+  const rivers = level.rivers.map((r) => new RiverIndex(r));
+  const vx = (i: number) => t.originX + (i % C) * cs;
+  const vz = (i: number) => t.originZ + Math.floor(i / C) * cs;
+  for (let i = 0; i < n; i++) {
+    const x = vx(i);
+    const z = vz(i);
+    if (hf.slopeDeg(x, z) <= 50) stand[i] = 1;
+    for (const ri of rivers) {
+      const s = ri.surfaceAt(x, z);
+      if (s !== null && s - g[i] > 0.8) water[i] = s;
+    }
+  }
+  // solids: every vertex under a solid takes its top (a solid thinner than a cell takes its nearest vertex row)
+  for (const s of level.solids) {
+    const b = s.box;
+    if (b.max.y - b.min.y < 0.3) continue;
+    if (s.tag === 'trunk' && !s.climbable) continue; // a trunk you cannot climb is an obstacle, not a launch point
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
+    const hz = Math.max((b.max.z - b.min.z) / 2, cs / 2 + 0.01);
+    const c0 = Math.max(0, Math.ceil((cx - hx - t.originX) / cs));
+    const c1 = Math.min(C - 1, Math.floor((cx + hx - t.originX) / cs));
+    const r0 = Math.max(0, Math.ceil((cz - hz - t.originZ) / cs));
+    const r1 = Math.min(R - 1, Math.floor((cz + hz - t.originZ) / cs));
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const i = r * C + c;
+        if (b.max.y <= g[i] - 0.05 && !Number.isNaN(water[i]) === false) continue;
+        if (b.max.y > g[i]) {
+          g[i] = b.max.y;
+          stand[i] = 1;
+          climb[i] = s.climbable ? 1 : 0;
+          kind[i] = s.tag === 'trunk' ? 2 : s.tag === 'seal' ? 3 : 1;
+          water[i] = NaN;
+        }
+      }
+  }
+  const pathFloor = (i: number) => info.pathD[i] <= 1;
+  const arenas = layout.stops.filter((s) => s.boss);
+  const out: ContainmentResult[] = [];
+  const RC = Math.ceil(CONTAIN.reachH / cs);
+  const disk: [number, number][] = [];
+  for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= CONTAIN.reachH) disk.push([dr, dc]);
+  const NC = Math.ceil(CONTAIN.near / cs);
+  const near: [number, number][] = [];
+  for (let dr = -NC; dr <= NC; dr++) for (let dc = -NC; dc <= NC; dc++) if (Math.hypot(dr, dc) * cs <= CONTAIN.near) near.push([dr, dc]);
+  for (const A of arenas.slice(0, -1)) {
+    const p = A.pad!;
+    const ga = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
+    const beyond = (i: number) => info.shelfIndex(vx(i), vz(i)) > ga;
+    const seen = new Uint8Array(n);
+    const q: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const x = vx(i);
+      const z = vz(i);
+      if (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) {
+        seen[i] = 1;
+        q.push(i);
+      }
+    }
+    let crossAt: [number, number] | null = null;
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      if (!crossAt && beyond(i) && !pathFloor(i)) crossAt = [vx(i), vz(i)];
+      const c = i % C;
+      const r = (i - c) / C;
+      const wi = !Number.isNaN(water[i]);
+      if (wi) {
+        for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+          const j = rr * C + cc;
+          if (seen[j]) continue;
+          const ok = !Number.isNaN(water[j]) ? water[j] - water[i] <= 0.6 : (stand[j] && g[j] - water[i] <= 1.2) || climb[j];
+          if (ok) {
+            seen[j] = 1;
+            q.push(j);
+          }
+        }
+        continue;
+      }
+      if (!stand[i]) {
+        // a steep cell: you slide down to a lower neighbour
+        for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+          const j = rr * C + cc;
+          if (!seen[j] && g[j] <= g[i]) {
+            seen[j] = 1;
+            q.push(j);
+          }
+        }
+        continue;
+      }
+      const top = g[i] + CONTAIN.cap;
+      for (const [dr, dc] of disk) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const j = rr * C + cc;
+        if (seen[j]) continue;
+        const near1 = Math.abs(dr) <= 1 && Math.abs(dc) <= 1;
+        const hj = Number.isNaN(water[j]) ? g[j] : water[j];
+        if (!(hj <= top || (near1 && climb[j]))) continue;
+        if (!stand[j] && Number.isNaN(water[j]) && hj > g[i]) continue; // a steep face above you is no landing
+        // nothing higher than the chain's top on the way
+        const steps = Math.max(Math.abs(dr), Math.abs(dc));
+        let clear = true;
+        for (let m = 1; m < steps && clear; m++) {
+          const mr = r + Math.round((dr * m) / steps);
+          const mc = c + Math.round((dc * m) / steps);
+          if (g[mr * C + mc] > top) clear = false;
+        }
+        if (!clear) continue;
+        seen[j] = 1;
+        q.push(j);
+      }
+    }
+    // the rule's margin: beyond-line cells (off the path floor) vs reached standables of the low side within 12 m
+    let margin = Infinity;
+    let lineAt: [number, number] = [0, 0];
+    let lowAt: [number, number] = [0, 0];
+    let lowKind = 'terrain';
+    for (let i = 0; i < n; i++) {
+      if (!beyond(i) || pathFloor(i)) continue;
+      const c = i % C;
+      const r = (i - c) / C;
+      // only line cells: a beyond cell with a low-side neighbour within near
+      for (const [dr, dc] of near) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const j = rr * C + cc;
+        if (!seen[j] || beyond(j) || !stand[j] || !Number.isNaN(water[j])) continue;
+        const m = g[i] - g[j];
+        if (m < margin) {
+          margin = m;
+          lineAt = [vx(i), vz(i)];
+          lowAt = [vx(j), vz(j)];
+          lowKind = ['terrain', 'rock', 'tree perch', 'seal'][kind[j]];
+        }
+      }
+    }
+    out.push({ arena: A.id, crossed: !!crossAt, crossAt, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen });
+  }
+  return out;
+}
