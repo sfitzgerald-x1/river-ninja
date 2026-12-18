@@ -782,7 +782,7 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 330, // PROVISIONAL (360 measured: decent 5/10, skilled 90 s; 300: decent 55 %, skilled 85 % in 74 s — under the 80–110 s band); confirm at 330
+  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
