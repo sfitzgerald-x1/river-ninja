@@ -4462,7 +4462,15 @@ export function plantUndergrowth(
         const up = rise ? rise(x, z) : 0;
         const cl = valueNoise(x / 5, z / 5, 707);
         const want = up <= 12 ? (cl > 0.2 ? 4 : cl > -0.3 ? 3 : 2) : rng.chance(0.8) ? 1 : 0;
-        for (let q = 0; q < want; q++) add('grass', x + rng.range(-0.9, 0.9), z + rng.range(-0.9, 0.9), rng.chance(0.55) ? 'shrub' : 'fern', rng.range(0.8, 1.4));
+        // (in the snow — leg 4: bamboo and snow only — sasa; leg 3's maple country: autumn maple scrub)
+        const snowy = snowLine !== undefined && b.th(x, z) > snowLine;
+        for (let q = 0; q < want; q++) {
+          const px = x + rng.range(-0.9, 0.9);
+          const pz = z + rng.range(-0.9, 0.9);
+          if (snowy) add('grass', px, pz, 'sasa', rng.range(0.7, 1.1));
+          else if (bmS.kind === 'maple' && rng.chance(0.65)) add('maple', px, pz, 'shrub', rng.range(0.28, 0.45));
+          else add('grass', px, pz, rng.chance(0.55) ? 'shrub' : 'fern', rng.range(0.8, 1.4));
+        }
         if (sl <= 50 && rng.chance(0.18)) add('rock', x + rng.range(-0.8, 0.8), z + rng.range(-0.8, 0.8), 'moss', rng.range(0.3, 0.42));
         continue;
       }
