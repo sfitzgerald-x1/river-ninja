@@ -13,7 +13,8 @@ export type SiteKind =
   | 'post' // an enemy post / spawn
   | 'vine' // the foot of a vine climb
   | 'roof-access' // where the player gets onto the roofs (crates, gable ends)
-  | 'crossing'; // a river crossing (bridge, ford, stepping rocks)
+  | 'crossing' // a river crossing (bridge, ford, stepping rocks), the moat
+  | 'view'; // a sight corridor (the approach to the fort): terrain there may not rise into the line of sight
 
 /** A keep-out shape: an x/z rectangle or a polyline, grown by `margin`. */
 export interface Site {

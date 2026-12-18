@@ -4,7 +4,7 @@ export { fort, fortPadRect, type FortOpts, type FortResult } from './fort';
 export { jitterGrid, tree, type TreeKind } from './forest';
 export { BODY, DECOR_SIZE, ENVELOPE, STEALTH_LAYOUT } from './metrics';
 export { fbm, ridged, valueNoise } from './noise';
-export { AMBUSH_PERCHES, ambushBeam, BAMBOO_GROVES, bambooGroves, buildRiverValley, BLIND_VINES, GROVES, GUARDED_VINES, ROOF_ROWS, VALLEY_NAME, valleySites, type ValleyOptions, RIVER_HAZARD, CHECKPOINT_ROUTE_RADIUS, CHECKPOINTS, FLOOR_Y, GALLERY_ROUTE, MAIN_ROUTE, polyDist, REGIONS, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
+export { AMBUSH_PERCHES, ambushBeam, BAMBOO_GROVES, bambooGroves, buildRiverValley, BLIND_VINES, GROVES, GUARDED_VINES, ROOF_ROWS, VALLEY_NAME, valleySites, type ValleyOptions, RIVER_HAZARD, CHECKPOINT_ROUTE_RADIUS, CHECKPOINTS, FLOOR_Y, GALLERY_ROUTE, MAIN_ROUTE, STEALTH_ROUTE, EXPLORE_ROUTE, CRITICAL_ID0, GATEHOUSE_ARCHER, polyDist, REGIONS, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
 export { checkMainRoute, checkRoute, walkableReach } from './route';
 export { bodyInWater } from './validate';
 export { DEEP_MIN, deepWaterBoxes, HAZARD_CEILING, RiverIndex, WADE_MAX } from './water';
@@ -15,3 +15,5 @@ export { NINJA_LINKS, roofGraph, roofProblems, type RoofRow, type GroundAccess, 
 export { SITES, SITE_HEIGHT_TOLERANCE, segRectDist, siteAt, siteDistance, siteRectDistance, siteTouching, type LandformCtx, type LandformHook, type Site, type SiteKind } from './sites';
 export { bambooGrove, type BambooGrove, type Cane, type GroveSpec } from './forest';
 export { BAMBOO, DECOR_ROCK_MAX_H } from './metrics';
+export * from './criticalPath';
+export { DESIGNED } from './designed';

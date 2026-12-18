@@ -27,6 +27,11 @@ export interface FortOpts {
    * top is out of reach from the tower face — the rooftop rules reject it).
    */
   towerRoof?: 'eaves' | 'walkable';
+  /**
+   * SHEER walls: dressed stone that cannot be climbed (the declared vine routes are the only way up from outside). Default:
+   * rough, climbable stone.
+   */
+  sheer?: boolean;
   /** Gate side, width and height. */
   gate: { side: Side; width?: number; height?: number };
   /** Inner wall-walks on these sides (top 1.1 m below the wall top: the wall becomes a parapet). */
@@ -39,7 +44,7 @@ export interface FortOpts {
    * Designed vine routes: ONE flush vine strand (VINE_WIDTH) up the middle of a tower's outer face — the only way up
    * that sheer plaster face. Towers without one are not climbable at all.
    */
-  towerVines?: { corner: ['x0' | 'x1', 'z0' | 'z1']; side: Side }[];
+  towerVines?: { corner: ['x0' | 'x1', 'z0' | 'z1']; side: Side; /** Along the face (z for ±x faces, x for ±z): default mid-face. */ at?: number }[];
   /** Extra entrance boxes (e.g. a roof hatch) beyond the gate and wall tops. */
   extraEntrances?: Box3[];
 }
@@ -73,7 +78,7 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
   const z1 = o.centre.z + o.size.z / 2;
   const grp = o.id;
   const firstSolid = b.solids.length;
-  const wallOpts = { tag: 'fort-wall', climbable: true, group: grp } as const;
+  const wallOpts = { tag: 'fort-wall', climbable: !o.sheer, group: grp } as const;
   const gw = o.gate.width ?? 4.5;
   const gh = o.gate.height ?? 4.2;
 
@@ -127,7 +132,7 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       const vines = (o.towerVines ?? [])
         .filter((v) => v.corner.join() === key)
         .map((v) => {
-          const mid = v.side === '-x' || v.side === '+x' ? cz : cx;
+          const mid = v.at ?? (v.side === '-x' || v.side === '+x' ? cz : cx);
           return { side: v.side, a0: mid - VINE_WIDTH / 2, a1: mid + VINE_WIDTH / 2 };
         });
       vinedBlock(b, tr, top, 'plaster', { tag: 'tower', climbable: false, group: grp }, vines);

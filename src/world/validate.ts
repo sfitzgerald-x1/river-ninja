@@ -3,10 +3,11 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
-import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
-import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
+import { ARCHER_WATCH, BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { GUARDED_VINES, groveOf, GROVES, buildRiverValley, ROOF_ROWS, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
+import { segRectDist, SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
+import { CLOSE_QUARTERS, SAKURA, type CloseQuarters } from './criticalPath';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
@@ -118,6 +119,9 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys));
   out.push(...rockDecorProblems(level, phys));
+  out.push(...grovePathProblems(level));
+  out.push(...watchProblems(level, phys));
+  if (level.name === VALLEY_NAME) out.push(...closeQuartersProblems(level, phys, CLOSE_QUARTERS));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
   const fortIds = new Set(level.forts.map((f) => f.id));
@@ -210,6 +214,13 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     )
       out.push(`fort ${f.id}: courtyard (floor ${floorY.toFixed(2)}) is not covered in 3D by a fortInterior zone (x/z over the courtyard, floor … floor + 3 m)`);
     out.push(...enclosureProblems(f, floorY, phys));
+    // a SHEER fort (dressed-stone walls that cannot be climbed): its only climbable faces are its declared vine strands
+    // (and at most one 'ruin-wall' section) — no other wall, tower or piece of it may be scaled
+    const mine = level.solids.filter((sd) => sd.group === f.id);
+    if (mine.some((sd) => sd.tag === 'fort-wall' && !sd.climbable)) {
+      for (const sd of mine) if (sd.climbable && sd.material !== 'vine' && sd.tag !== 'ruin-wall') out.push(`fort ${f.id}: solid ${sd.id} (${sd.tag}) is climbable on a sheer fort — only its declared vines (and ≤ 1 'ruin-wall') climb`);
+      if (mine.filter((sd) => sd.tag === 'ruin-wall').length > 1) out.push(`fort ${f.id}: more than one 'ruin-wall' section`);
+    }
     if (boss && !(boxContainsXZ(c, boss.pos.x, boss.pos.z) && boss.pos.y >= c.min.y && boss.pos.y <= c.max.y)) out.push(`fort ${f.id}: shogun ${boss.id} stands outside the courtyard`);
     if (!f.entrances.length) out.push(`fort ${f.id}: no entrances`);
     out.push(...gateProblems(f, floorY, phys, level));
@@ -358,7 +369,6 @@ function enclosureProblems(f: Fort, floorY: number, phys: PhysicsWorld): string[
         if (f.entrances.some((e) => p.x >= e.min.x && p.x <= e.max.x && p.y >= e.min.y && p.y <= e.max.y && p.z >= e.min.z && p.z <= e.max.z)) continue;
         const wall = phys.querySolids(box3(x - 0.01, p.y - 0.01, z - 0.01, x + 0.01, p.y + 0.01, z + 0.01)).find((s) => s.box.max.y >= floorY + 3.5);
         if (!wall) open = 'open';
-        else if (!wall.climbable) open = `solid ${wall.id} is not climbable`;
         if (open) break;
       }
       if (open) {
@@ -550,15 +560,18 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     const s = near[0];
     owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
-    const hw = trunkHalfWidth(d.kind, scale);
+    // the big sakura (criticalPath SAKURA): a thick trunk to its fork, whatever its scale
+    const sak = d.tag === 'sakura';
+    const hw = sak ? SAKURA.half : trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
     if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
     const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
     if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
-    if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
-    const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
-    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
+    if (!!s.climbable !== (sak || trunkClimbable(d.kind, scale))) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
+    const rise = sak ? SAKURA.fork : trunkRise(d.kind, scale);
+    const top = phys.terrain.height(d.pos.x, d.pos.z) + rise;
+    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${rise.toFixed(3)} = ${top.toFixed(3)}`);
   }
   for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
   // clearance: other solids, lanes, spawns, checkpoints
@@ -593,7 +606,8 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const s of trunks) {
     const b = s.box;
     // canes of one clump stand together; canes of two clumps keep BAMBOO.clumpGap clear; everything else TREE.minGap
-    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && !(cane(s) && cane(o) && s.group !== undefined && o.group === s.group));
+    // (a tree's own branch — tag 'branch' — grows out of it)
+    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && o.tag !== 'branch' && !(cane(s) && cane(o) && s.group !== undefined && o.group === s.group));
     for (const o of others) {
       if (cane(s) && cane(o)) {
         const d = Math.hypot(cx(s) - cx(o), cz(s) - cz(o)) - (b.max.x - b.min.x) / 2 - (o.box.max.x - o.box.min.x) / 2;
@@ -633,38 +647,27 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
 function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const zones = level.zones.filter((z) => z.kind === 'thicket');
-  const canes = level.solids.filter((s) => s.tag === 'trunk' && s.material === 'bamboo').map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2 }));
+  const canes = level.solids.filter((s) => s.tag === 'trunk' && s.material === 'bamboo').map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2, grove: groveOf(s.group) }));
   const area = (x0: number, z0: number, x1: number, z1: number) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
   const legs = level.spawns.enemies.filter((e) => e.patrol && e.patrol.length > 1).map((e) => ({ id: e.id, line: [...e.patrol!, e.patrol![0]].map((p) => [p.x, p.z] as [number, number]) }));
   const valley = level.name === VALLEY_NAME;
-  const route = valley ? routeLine(MAIN_ROUTE) : [];
   /** Distance from a polyline to a rectangle (0 when they touch), exact per segment. */
+  /** Exact distance from a polyline to a rectangle (0 when they touch). */
   const rectDist = (line: [number, number][], x0: number, z0: number, x1: number, z1: number) => {
     let best = Infinity;
-    for (let i = 0; i + 1 < line.length; i++) {
-      const [ax, az] = line[i];
-      const [bx, bz] = line[i + 1];
-      // quick reject: the segment's box is farther than the current best
-      if (Math.max(Math.min(ax, bx) - x1, x0 - Math.max(ax, bx), Math.min(az, bz) - z1, z0 - Math.max(az, bz)) > Math.min(best, 3)) continue;
-      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
-      for (let k = 0; k <= n; k++) {
-        const x = ax + ((bx - ax) * k) / n;
-        const z = az + ((bz - az) * k) / n;
-        best = Math.min(best, Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)));
-      }
-    }
+    for (let i = 0; i + 1 < line.length; i++) best = Math.min(best, segRectDist(line[i][0], line[i][1], line[i + 1][0], line[i + 1][1], { x0, z0, x1, z1 }));
     return best;
   };
   for (const z of zones) {
     const b = z.box;
     const a = area(b.min.x, b.min.z, b.max.x, b.max.z);
-    const n = canes.filter((c) => c.x >= b.min.x && c.x <= b.max.x && c.z >= b.min.z && c.z <= b.max.z).length;
-    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
+    // cane-supported: one cane per zoneArea m² in the patch or within 2 m of it (a path cell between clumps counts)
+    const n = canes.filter((c) => c.x >= b.min.x - 2 && c.x <= b.max.x + 2 && c.z >= b.min.z - 2 && c.z <= b.max.z + 2).length;
+    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in or round ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
     if (b.max.y - b.min.y < 3) out.push(`thicket ${z.id}: only ${(b.max.y - b.min.y).toFixed(1)} m tall`);
     const g = terrainRangeExact(phys.terrain, level.terrain, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z });
     if (b.max.y - g.min > BAMBOO.zoneMaxAboveGround + 0.31) out.push(`thicket ${z.id}: top ${(b.max.y - g.min).toFixed(1)} m above the lowest ground under it (≤ ${BAMBOO.zoneMaxAboveGround}: patches follow the ground)`);
     for (const l of legs) if (rectDist(l.line, b.min.x, b.min.z, b.max.x, b.max.z) < 1 - 1e-6) out.push(`thicket ${z.id}: within 1 m of the patrol of ${l.id}`);
-    if (valley && rectDist(route, b.min.x, b.min.z, b.max.x, b.max.z) < 1.5 - 1e-6) out.push(`thicket ${z.id}: within 1.5 m of the main route`);
     const hit = phys.querySolids(box3(b.min.x, -1e5, b.min.z, b.max.x, 1e5, b.max.z)).find((s) => !(s.tag === 'trunk' && s.material === 'bamboo'));
     if (hit) out.push(`thicket ${z.id}: over solid ${hit.id}${hit.tag ? ` (${hit.tag})` : ''} (thickets are bamboo only)`);
     const w = phys.waterAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
@@ -676,17 +679,21 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
       }
   }
   const inZone = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
-  for (const g of bambooGroves(level.decor)) {
+  // per AUTHORED grove (the canes' clump groups — riverValley groveOf), never a re-clustering of the decor
+  const byGrove = new Map<number, typeof canes>();
+  for (const c of canes) byGrove.set(c.grove, [...(byGrove.get(c.grove) ?? []), c]);
+  for (const [gi, mine] of byGrove) {
+    const g = { x0: Math.min(...mine.map((c) => c.x)), z0: Math.min(...mine.map((c) => c.z)), x1: Math.max(...mine.map((c) => c.x)), z1: Math.max(...mine.map((c) => c.z)), n: mine.length };
     if (!isThicketGrove(g)) continue;
-    const at = `bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
-    const covered = g.canes.filter((c) => inZone(c.x, c.z)).length;
-    if (covered < BAMBOO.zoneCover * g.canes.length) out.push(`${at}: thicket zones cover ${covered} of its ${g.canes.length} canes (needs ≥ ${BAMBOO.zoneCover * 100} %)`);
-    const mine = canes.filter((c) => c.x >= g.x0 - 0.01 && c.x <= g.x1 + 0.01 && c.z >= g.z0 - 0.01 && c.z <= g.z1 + 0.01);
+    const at = `bamboo grove ${gi} at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m`;
+    const covered = mine.filter((c) => inZone(c.x, c.z)).length;
+    if (covered < BAMBOO.zoneCover * mine.length) out.push(`${at}: thicket zones cover ${covered} of its ${mine.length} canes (needs ≥ ${BAMBOO.zoneCover * 100} %)`);
     const through = groveCorridors(mine, { x0: g.x0, z0: g.z0, x1: g.x1, z1: g.z1 });
     for (const axis of ['x', 'z'] as const) if (!through[axis]) out.push(`${at}: no ${BAMBOO.pathWidth} m corridor through it along ${axis}`);
   }
   if (valley) {
-    const pads = valleySites().filter((st) => st.kind === 'pad' && st.name !== 'bench' && st.name !== 'terraces');
+    // structural pads only (the clearings' pads are square round a round clearing; the bench and terraces are terrain)
+    const pads = valleySites().filter((st) => st.kind === 'pad' && !['bench', 'terraces', 'spawn clearing', 'sakura camp', 'start'].includes(st.name));
     let n = 0;
     for (const c of canes) {
       const st = pads.find((p) => siteDistance(p, c.x, c.z) <= c.r);
@@ -906,5 +913,113 @@ export function vineProblems(level: Level, phys: PhysicsWorld): string[] {
     if (host.box.max.y > b.max.y + 0.05) out.push(`vine ${v.id}: ends ${(host.box.max.y - b.max.y).toFixed(2)} m below the top of its host (solid ${host.id}) — a climb must end at the top edge`);
     else if (host.box.max.y < b.max.y - 0.05) out.push(`vine ${v.id}: rises ${(b.max.y - host.box.max.y).toFixed(2)} m above its host (solid ${host.id})`);
   }
+  return out;
+}
+
+/**
+ * Close quarters (criticalPath CLOSE_QUARTERS): along the lane, every metre, two PLAIN faces 2.5–4 m apart (one each
+ * side, non-climbable, nothing projecting into the lane), the lower side's top ≤ 6.5 m over the floor (the kick-up
+ * height) and ≥ 4 m (a wall worth kicking), its top ≥ 0.8 m deep (a high line to walk); the floor clear to 1.9 m; both
+ * ends open; someone stands in the lane to drop on.
+ */
+export function closeQuartersProblems(level: Level, phys: PhysicsWorld, list: readonly CloseQuarters[]): string[] {
+  const out: string[] = [];
+  for (const cq of list) {
+    const L = cq.lane;
+    const at = `close quarters '${cq.name}'`;
+    const floor = phys.terrain.height((L.x0 + L.x1) / 2, (L.z0 + L.z1) / 2);
+    const len = cq.axis === 'x' ? L.x1 - L.x0 : L.z1 - L.z0;
+    let bad = 0;
+    for (let t = 0.5; t <= len - 0.5 + 1e-6; t += 1) {
+      const c = cq.axis === 'x' ? { x: L.x0 + t, z: (L.z0 + L.z1) / 2 } : { x: (L.x0 + L.x1) / 2, z: L.z0 + t };
+      const y = floor + 2;
+      const half = (cq.axis === 'x' ? L.z1 - L.z0 : L.x1 - L.x0) / 2 + 2;
+      const d = cq.axis === 'x' ? { x: 0, z: 1 } : { x: 1, z: 0 };
+      const hitA = phys.raycast({ x: c.x, y, z: c.z }, { x: c.x - d.x * half, y, z: c.z - d.z * half });
+      const hitB = phys.raycast({ x: c.x, y, z: c.z }, { x: c.x + d.x * half, y, z: c.z + d.z * half });
+      let why: string | null = null;
+      if (!hitA?.solid || !hitB?.solid) why = 'a side has no wall';
+      else {
+        const w = Math.hypot(hitB.point.x - hitA.point.x, hitB.point.z - hitA.point.z);
+        const low = hitA.solid.box.max.y <= hitB.solid.box.max.y ? hitA.solid : hitB.solid;
+        const deep = cq.axis === 'x' ? low.box.max.z - low.box.min.z : low.box.max.x - low.box.min.x;
+        if (w < 2.5 - 1e-6 || w > 4 + 1e-6) why = `faces ${w.toFixed(2)} m apart (2.5–4)`;
+        else if (hitA.solid.climbable || hitB.solid.climbable) why = `a climbable face (solid ${(hitA.solid.climbable ? hitA : hitB).solid!.id}) — close-quarters walls are plain`;
+        else if (low.box.max.y - floor > 6.5 + 1e-6 || low.box.max.y - floor < 4 - 1e-6) why = `the high line is ${(low.box.max.y - floor).toFixed(2)} m up (4–6.5)`;
+        else if (deep < 0.8) why = `the high line (solid ${low.id}) is ${deep.toFixed(2)} m deep (≥ 0.8)`;
+      }
+      if (!why && phys.querySolids(box3(c.x - 0.35, floor + 0.1, c.z - 0.35, c.x + 0.35, floor + 1.9, c.z + 0.35)).length) why = 'the floor is blocked';
+      if (why && bad++ < 3) out.push(`${at} at (${c.x.toFixed(1)}, ${c.z.toFixed(1)}): ${why}`);
+    }
+    // both ends open: a body passes 1 m beyond each end of the lane
+    for (const e of [0, 1]) {
+      const c = cq.axis === 'x' ? { x: e ? L.x1 + 1 : L.x0 - 1, z: (L.z0 + L.z1) / 2 } : { x: (L.x0 + L.x1) / 2, z: e ? L.z1 + 1 : L.z0 - 1 };
+      const g = phys.terrain.height(c.x, c.z);
+      if (phys.querySolids(box3(c.x - 0.35, g + 0.45, c.z - 0.35, c.x + 0.35, g + 1.9, c.z + 0.35)).length) out.push(`${at}: its ${e ? 'far' : 'near'} end is closed`);
+    }
+    const below = level.spawns.enemies.filter((en) => en.pos.x >= L.x0 && en.pos.x <= L.x1 && en.pos.z >= L.z0 && en.pos.z <= L.z1);
+    if (!below.length) out.push(`${at}: nobody stands in it (a drop needs a target)`);
+  }
+  return out;
+}
+
+/**
+ * Inside a grove its carved PATHS are concealed too (S3): sampling each path every 0.25 m inside the grove's ellipse
+ * (85 % of its radii), outside its clearings, the longest stretch not inside a 'thicket' zone is ≤ 2.5 m. Needs the
+ * grove data of a built valley (riverValley GROVES); other levels pass.
+ */
+export function grovePathProblems(level: Level): string[] {
+  const out: string[] = [];
+  const zones = level.zones.filter((z) => z.kind === 'thicket');
+  const hidden = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
+  for (const g of GROVES.get(level) ?? []) {
+    const { cx, cz, rx, rz } = g.spec;
+    for (const [pi, path] of g.paths.entries()) {
+      let run = 0;
+      let worst = 0;
+      let at: [number, number] = [0, 0];
+      for (let i = 0; i + 1 < path.length; i++) {
+        const [ax, az] = path[i];
+        const [bx, bz] = path[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
+        for (let k = 0; k < n; k++) {
+          const x = ax + ((bx - ax) * k) / n;
+          const z = az + ((bz - az) * k) / n;
+          const inside = ((x - cx) / (rx * 0.85)) ** 2 + ((z - cz) / (rz * 0.85)) ** 2 <= 1;
+          const open = g.clearings.some((c) => c.r >= 1.5 && Math.hypot(x - c.x, z - c.z) <= c.r + 0.5);
+          if (inside && !open && !hidden(x, z)) {
+            run += Math.hypot(bx - ax, bz - az) / n;
+            if (run > worst) (worst = run), (at = [x, z]);
+          } else run = 0;
+        }
+      }
+      if (worst > 2.5 + 1e-6) out.push(`grove '${g.spec.name}' path ${pi}: exposed for ${worst.toFixed(1)} m near (${at[0].toFixed(1)}, ${at[1].toFixed(1)}) outside a clearing (≤ 2.5)`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Archer lookouts (EnemySpawn.watch): ≤ ARCHER_WATCH.maxPoints points, each within maxRange (3D) of the archer's chest
+ * with a clear line; in the valley every declared guarded vine is watched by its archer (a point within the watch
+ * radius of the strand's foot).
+ */
+export function watchProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const e of level.spawns.enemies) {
+    if (!e.watch) continue;
+    if (e.watch.length > ARCHER_WATCH.maxPoints) out.push(`enemy ${e.id}: ${e.watch.length} watch points (≤ ${ARCHER_WATCH.maxPoints})`);
+    const chest = { x: e.pos.x, y: e.pos.y + ARCHER_WATCH.chest, z: e.pos.z };
+    for (const w of e.watch) {
+      const d = Math.hypot(w.x - chest.x, w.y - chest.y, w.z - chest.z);
+      if (d > ARCHER_WATCH.maxRange) out.push(`enemy ${e.id}: watch point (${w.x.toFixed(1)}, ${w.y.toFixed(1)}, ${w.z.toFixed(1)}) ${d.toFixed(1)} m away (≤ ${ARCHER_WATCH.maxRange})`);
+      else if (!phys.lineOfSight(chest, w)) out.push(`enemy ${e.id}: no clear line to its watch point (${w.x.toFixed(1)}, ${w.y.toFixed(1)}, ${w.z.toFixed(1)})`);
+    }
+  }
+  if (level.name === VALLEY_NAME)
+    for (const gv of GUARDED_VINES) {
+      const a = level.spawns.enemies.find((e) => e.id === gv.archerId);
+      if (!a?.watch?.some((w) => Math.hypot(w.x - gv.at.x, w.z - gv.at.z) <= ARCHER_WATCH.radius)) out.push(`guarded vine at (${gv.at.x}, ${gv.at.z}): archer ${gv.archerId} does not watch it`);
+    }
   return out;
 }
