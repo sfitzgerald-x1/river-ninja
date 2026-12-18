@@ -1367,6 +1367,47 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
  * floor and walkable side slopes; not the wall's faces and ledges); raised where it does not. Run after the relief and
  * again after the water carve (the carve makes new line cells beside a channel).
  */
+/**
+ * THE SPAWN FRAME'S GORGE LIP (the lead / the structures coder, from the user's opening shot): along the first leg the
+ * lip of the river's gorge under the spawn rise ran ruler-straight from the frame's corner to the vanishing point, its
+ * face one smooth slab. Within the declared gorge, off the road's bench + 1.5 m of verge and clear of the gate, the
+ * ground only comes DOWN: (a) the lip WANDERS — it stands back 0.5–3 m from the water's edge by two noises of different
+ * wavelength; (b) the face's pitch rolls 60–78° along the gorge (no single plane); (c) in three places the lip comes down
+ * up to 3.5 m in a rounded dip — a view down to the water. Returns the vertices lowered.
+ */
+export function spawnGorgeLip(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): number {
+  const f = reliefFeatures(info).list.find((q) => q.name === "the river's gorge under the spawn rise");
+  const tv = info.tight;
+  if (!f || !tv) return 0;
+  const idx = water.map((w) => new RiverIndex(w, 12));
+  const H = tc.heights;
+  const r = f.rect;
+  const notches = [0.22, 0.5, 0.78].map((t, k) => r.z0 + 6 + (r.z1 - r.z0 - 12) * t + 3 * valueNoise(k * 3.7, 0.5, 821));
+  let n = 0;
+  tc.forEachIn(r, (i, x, z) => {
+    if (z < tv.gateZ + 3 || info.pathD[i] <= PATH_SHOULDER + 1.5) return;
+    let k: ReturnType<RiverIndex['sample']> = null;
+    for (const ri of idx) {
+      const h = ri.sample(x, z);
+      if (h && (!k || h.dist - h.halfWidth < k.dist - k.halfWidth)) k = h;
+    }
+    if (!k) return;
+    const e = k.dist - k.halfWidth; // (m from the water's edge)
+    if (e < 0 || e > 9 || H[i] < k.surfaceY + 2) return;
+    const back = 1.75 + 1.25 * clamp(0.65 * valueNoise(3.1, z / 9, 811) + 0.45 * valueNoise(7.7, z / 3.5, 812), -1, 1);
+    const pitch = ((69 + 9 * clamp(valueNoise(1.3, z / 5, 813), -1, 1)) * Math.PI) / 180;
+    let cap = k.surfaceY + 0.25 + Math.max(0, e - back) * Math.tan(pitch);
+    // (the notches: a rounded dip in the lip, ≤ 3.5 m, its own sides at ≈ 40°)
+    const bump = Math.max(...notches.map((zn) => Math.max(0, 1 - Math.abs(z - zn) / 5) ** 2));
+    if (bump > 0) cap = Math.min(cap, Math.max(H[i] - 3.5 * bump, k.surfaceY + 0.25 + Math.max(0, e - back) * Math.tan((40 * Math.PI) / 180)));
+    if (cap < H[i]) {
+      H[i] = cap;
+      n++;
+    }
+  });
+  return n;
+}
+
 /** The structures coder's gate tops (the lintel's top, m) on each hard line — the seal stand-ins stop lower. */
 export const GATE_LINTEL_TOP: Record<string, number> = { A1: 19.0, A2: 36.0, A3: 58.0 };
 /**
@@ -1989,6 +2030,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (the roughening is withdrawn — the lead's ruling replaced it by the carved slopes and the escarpments)
   const rough: CliffRoughening = { skyline: 0, buttress: 0, painted: 0, maxRaise: 0 };
   benchRoads(tc, info, [...reaches, pondRec]);
+  // the spawn frame's gorge lip (the user's opening shot): no ruler-straight edge, no slab face
+  spawnGorgeLip(tc, info, [...reaches, pondRec]);
   paintSlopes(tc);
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
@@ -4514,6 +4557,7 @@ export function plantUndergrowth(
 ): Record<string, number> {
   const t = b.terrain;
   const cs = 2;
+  const riverIx = b.rivers.map((rv) => new RiverIndex(rv, 8));
   const C = Math.floor((t.cols - 1) * (t.cellSize / cs));
   const R = Math.floor((t.rows - 1) * (t.cellSize / cs));
   const key = (x: number, z: number) => Math.floor((z - t.originZ) / cs) * C + Math.floor((x - t.originX) / cs);
@@ -4596,6 +4640,13 @@ export function plantUndergrowth(
       }
       const o = open(x, z);
       if (o === 'bank') {
+        // (a HIGH bank — a gorge's lip, ≥ 2 m over the water — is a planted verge, not a reed bed: ferns, shrubs, grass,
+        // walk-through; the spawn frame's lip read as a bare straight edge)
+        const wS = riverIx.map((ri) => ri.sample(x, z)).find((h) => !!h && h.dist <= h.halfWidth + 6);
+        if (wS && b.th(x, z) - wS.surfaceY >= 2) {
+          for (let q = 0; q < 2; q++) add('grass', x + rng.range(-0.8, 0.8), z + rng.range(-0.8, 0.8), rng.chance(0.5) ? 'fern' : rng.chance(0.5) ? 'shrub' : undefined, rng.range(0.7, 1.2));
+          continue;
+        }
         if ((r + c) % 2 === 0) add('reeds', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), undefined, rng.range(0.8, 1.2));
         continue;
       }
