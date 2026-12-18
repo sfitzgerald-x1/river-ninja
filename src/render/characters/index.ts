@@ -8,7 +8,8 @@ import type {
 } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
-import { cleaver } from './regalia';
+import { butcher } from './brute';
+import { Pelt } from './pelt';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
@@ -24,6 +25,7 @@ class ActorInk {
   scarf: Scarf;
   private traces: Traces;
   private toes?: ToeInk;
+  private pelt?: Pelt;
   private wash;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
@@ -44,6 +46,15 @@ class ActorInk {
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     this.root.add(...this.coats.map((mat) => new T.Mesh(g, mat)));
+    if (variant === 'banditKing') {
+      this.pelt = new Pelt();
+      const fur = paint(this.wash, this.rig.matrices, false);
+      fur.defines.PELT = 1;
+      fur.uniforms.bases = { value: this.pelt.bases };
+      fur.uniforms.axes = { value: this.pelt.axes };
+      this.coats.push(fur);
+      this.root.add(new T.Mesh(this.pelt.geometry, fur));
+    }
     const skin = this.rig.body;
     const line = new T.SkinnedMesh(skin.geometry, this.coats[1]);
     line.bindMode = T.DetachedBindMode;
@@ -105,6 +116,8 @@ class ActorInk {
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
+    this.wash.fury.value =
+      this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.updraft.value.set(
       floating && v.anim === 'levitate'
         ? smoothstep(0.02, 0.62, v.animProgress)
@@ -123,6 +136,7 @@ class ActorInk {
       this.variant !== 'bandit';
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
+    this.pelt?.update(this.rig, v, dt, time);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
@@ -150,6 +164,7 @@ class ActorInk {
   dispose() {
     this.root.removeFromParent();
     this.rig.dispose();
+    this.pelt?.geometry.dispose();
     this.scarf.dispose();
     this.traces.dispose();
     this.toes?.dispose();
@@ -190,11 +205,15 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private star = throwingStar();
   private arrow = arrowGeometry();
   private axe?: T.BufferGeometry;
+  private releaseTime = -Infinity;
+  private releaseRotation = new T.Quaternion();
+  private releaseBasis = new T.Matrix4();
+  private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
   private thrownCleaver() {
     if (!this.axe) {
       const b = new Brush();
-      cleaver(b);
+      butcher(b);
       const g = b.geometry().translate(0, -0.068, -0.54);
       const dyes = g.getAttribute('swatch');
       const colors = new T.BufferAttribute(new Float32Array(dyes.count * 3), 3);
@@ -244,6 +263,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       actor.rig.groundSampler = this.sample;
       actor.update(v, dt, time);
+      if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
+        this.releaseTime = time;
+        this.releaseRotation
+          .setFromRotationMatrix(this.releaseBasis.extractRotation(actor.rig.parts.sword.matrixWorld))
+          .premultiply(actor.root.quaternion);
+      }
     }
     for (const [id, a] of this.actors)
       if (!seen.has(id)) {
@@ -277,8 +302,18 @@ export class InkCharacterRenderer implements CharacterRenderer {
         // The projectile factory only advances spin for shuriken. Bank the
         // tumbling plane toward the target so even the end-on view shows
         // the broad edge, not a stationary sliver. Use simulation time.
-        const turn = p.spin || (p.stuck ? 0 : time * 19);
+        if (!g.userData.launch && time - this.releaseTime < 0.1 && time >= this.releaseTime) {
+          g.userData.launch = this.releaseRotation.clone();
+          g.userData.start = time;
+          this.releaseTime = -Infinity;
+        }
+        const age = time - (g.userData.start ?? 0);
+        const turn = p.spin || (p.stuck ? 0 : age * 19);
         body.rotation.set(turn, 0.78, 0.35, 'ZYX');
+        if (g.userData.launch && age < 0.105 && !p.stuck) {
+          this.localRotation.copy(g.quaternion).invert().multiply(g.userData.launch);
+          body.quaternion.slerp(this.localRotation, 1 - smoothstep(0, 0.105, age));
+        }
         g.children[1].visible = false;
         continue;
       }
