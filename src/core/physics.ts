@@ -115,7 +115,10 @@ export interface RayHit {
   t: number;
 }
 
-const CELL = 16;
+/** Broad-phase grid cell (m). 4 m (was 16): dense groves put hundreds of thin trunks in one 16 m cell; measured on the
+ *  valley (seed 1): densest-forest moveAndCollide 12.77 → 1.71 ms / 1,000 steps (same 452 contacts), 20k mixed 3–30 m
+ *  raycasts 64.2 → 59.5 ms (same 7,715 hits), world build ≈ 0.4 ms either way. */
+const CELL = 4;
 const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
