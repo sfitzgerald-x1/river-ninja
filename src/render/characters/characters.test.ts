@@ -3513,6 +3513,86 @@ describe('3D character renderer', () => {
     expect(silk.wind).toBeGreaterThan(0);
     rig.dispose();
   });
+  it.each([30, 60, 144])(
+    'keeps the Empress offering palm fixed, then folds through a refused landing at %i Hz',
+    (hz) => {
+      const r = new Rig(library, 'shogun', 'dragonEmpress');
+      const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8, grounded: false };
+      const mark = new T.Vector3(-0.407, 1.549, 0.368),
+        last = new T.Vector3();
+      let peak = 0,
+        low = Infinity,
+        high = -Infinity,
+        bowed = Infinity;
+      // The court refused the first touchdown at the water's edge. The next
+      // view freezes, rises at dash speed with progress zero, then moves across.
+      for (let f = 0; f <= hz * 4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const held = tick < 90,
+          drop = tick < 110,
+          retry = tick < 137;
+        v.anim = held ? 'levitate' : drop ? 'fall' : retry ? 'levitate' : 'stagger';
+        v.animTime = (tick - (held ? 0 : drop ? 90 : retry ? 110 : 137)) / 60;
+        v.telegraph = held ? 'fire' : undefined;
+        v.animProgress = held ? tick / 90 : retry ? 0 : Math.min(1, v.animTime / 1.5);
+        v.grounded = !retry;
+        v.vel.y = held || v.grounded ? 0 : drop ? -14 : tick === 110 ? 0 : tick < 116 ? 30 : tick < 120 ? 0 : -8;
+        r.pose(v, 1 / hz);
+        const y = r.parts.hood.matrixWorld.elements[13];
+        if (held) {
+          const palm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld);
+          expect(palm.distanceTo(mark)).toBeLessThan(0.01);
+          low = Math.min(low, y);
+          high = Math.max(high, y);
+        }
+        if (v.grounded) bowed = Math.min(bowed, y);
+        const free = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.offhand.matrixWorld);
+        if (f) peak = Math.max(peak, free.distanceTo(last));
+        last.copy(free);
+      }
+      expect(peak).toBeLessThan(0.065 * Math.max(1, 60 / hz));
+      expect(high - low).toBeGreaterThan(0.08);
+      expect(bowed).toBeLessThan(1.12);
+      expect(r.parts.hood.matrixWorld.elements[13]).toBeGreaterThan(1.4);
+      r.dispose();
+    },
+  );
+  it.each([30, 60, 144])('carries the Empress silks beyond a grounded dash and pillar hop at %i Hz', (hz) => {
+    const r = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    for (const anim of ['dodge', 'jump'] as const) {
+      const duration = anim === 'jump' ? 33 : 18;
+      let reach = 0,
+        dip = Infinity,
+        stream = 0,
+        tail = 0;
+      for (let f = 0; f < hz * 1.4; f++) {
+        const tick = Math.floor((60 * f) / hz);
+        const moving = tick < duration;
+        v.anim = moving ? anim : 'idle';
+        v.animTime = (moving ? tick : tick - duration) / 60;
+        v.animProgress = moving ? tick / duration : 0;
+        v.vel.x = moving && anim === 'jump' ? 7 : 0;
+        v.vel.z = moving && anim === 'dodge' ? 30 : 0;
+        r.pose(v, 1 / hz);
+        if (moving) {
+          reach = Math.max(reach, r.parts.hood.matrixWorld.elements[14]);
+          stream = Math.max(stream, Math.abs(r.parts.sash.matrixWorld.elements[8]));
+        } else {
+          if (tick < duration + 5) tail = Math.max(tail, r.silks!.wind);
+          dip = Math.min(dip, r.parts.hips.matrixWorld.elements[13]);
+          expect(r.parts.bootL.matrixWorld.elements[13]).toBeCloseTo(0.012, 3);
+        }
+      }
+      if (anim === 'dodge') expect(reach).toBeGreaterThan(0.2);
+      else expect(stream).toBeGreaterThan(0.38);
+      expect(dip).toBeLessThan(anim === 'jump' ? 0.8 : 0.85);
+      expect(tail).toBeGreaterThan(0.33);
+      expect(r.silks!.wind).toBeLessThan(0.01);
+      expect(r.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.86);
+    }
+    r.dispose();
+  });
   it.each(['glide', 'break'])('settles Empress sleeves across a short capped %s', (mode) => {
     const rig = new Rig(library, 'shogun', 'dragonEmpress');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };

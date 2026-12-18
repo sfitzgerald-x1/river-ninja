@@ -189,9 +189,14 @@ export class Disciplines {
         if (a !== 'dead') {
           this.point.set(
             s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
-            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
-            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+            (right ? 1.55 : 1.32) - (right ? 0.371 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
+            (right ? 0.35 : 0.226) -
+              (right ? 0.035 : 0.427) * (1 - lift) +
+              (right ? 0.38 : 0.226) * arc +
+              0.18 * sweep +
+              0.34 * s * cut,
           );
+          rig.silks!.gesture(this.point, right);
           contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
         }
         if (air) {
