@@ -24,8 +24,8 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, duplicateFound, KING_OF_SQUAD, purgeStale, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -405,7 +405,7 @@ export class BanditActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
-    if (this.dead) return;
+    if (!this.admit(ctx) || this.dead) return;
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
@@ -448,7 +448,7 @@ export class BanditActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (this.dead) return NO_HIT;
+    if (!this.admit(ctx) || this.dead) return NO_HIT;
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
@@ -503,7 +503,7 @@ export class BanditActor implements EnemyActor {
 
   private die(silent: boolean, hit: HitInfo | null): void {
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
+    this.mine()?.cancelSlash(this.id);
     this.endAction();
     this.dead = true;
     this.assassinated = silent;
@@ -685,10 +685,11 @@ export class BanditActor implements EnemyActor {
    * before ambushNoStrike after it.
    */
   springGroup(ctx: SimContext, struck: BanditActor | null = null): void {
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.admit(ctx) || !this.squad) return;
     if (sprungGroups.has(this.squad)) return;
     sprungGroups.add(this.squad);
-    const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead);
+    // only ADMITTED members spring (a same-id duplicate added this step is inert: it never rises, never emits)
+    const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead && a.admit(ctx));
     const c = { x: 0, y: 0, z: 0 };
     for (const m of members) {
       c.x += m.ambushHome.x / members.length;
@@ -752,9 +753,9 @@ export class BanditActor implements EnemyActor {
     if (this.dead) return;
     this.fleeTo = null;
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
-    this.squad?.release(this.id);
-    this.squad?.members.delete(this.id); // S4: a body that left is no squad member
+    this.mine()?.cancelSlash(this.id);
+    this.mine()?.release(this.id);
+    this.mine()?.members.delete(this.id); // S4: a body that left is no squad member
     this.endAction();
     this.dead = true;
     this.left = true;
@@ -785,11 +786,45 @@ export class BanditActor implements EnemyActor {
   regroup(groupId: number): void {
     if (groupId === this.groupId) return;
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
-    this.squad?.release(this.id);
-    this.squad?.members.delete(this.id);
+    this.mine()?.cancelSlash(this.id);
+    this.mine()?.release(this.id);
+    this.mine()?.members.delete(this.id);
     this.squad = null;
     this.groupId = groupId;
+  }
+  /**
+   * K9.3 / K9.4 ADMISSION (idempotent), at the start of every entry point that can engage, hurt, alert or spring it
+   * (update, receiveHit, notice, springGroup): one owner per id — a later one while the owner is LIVE IN THE SIM is a
+   * duplicate, inert in every build (no damage, no event, no squad, no tell); a predecessor no longer in the sim is
+   * purged (its roster entry, reservation, tokens, wind-up) and replaced silently. Nothing assigns its squad but this.
+   */
+  private admitted = false;
+  private admit(ctx: SimContext): boolean {
+    if (this.left) return false;
+    if (this.admitted && this.squad) return true;
+    if (!this.admitted && !admitId(ctx, this)) {
+      this.dead = true;
+      this.left = true;
+      duplicateFound('bandit', this.id, this.groupId);
+      return false;
+    }
+    const sq = squadFor(ctx.physics, this.groupId);
+    purgeStale(sq, ctx.actors);
+    const w = windupsOf(sq);
+    for (const id of [...w]) if (!sq.members.has(id) && id !== this.id) w.delete(id);
+    w.delete(this.id);
+    this.squad = sq;
+    sq.join(this);
+    this.admitted = true;
+    return true;
+  }
+  /** Its squad, for a RELEASE — only while the roster entry under its id is this object (OBJECT-IDENTITY-safe: a late
+   *  clean-up of an old instance strips nothing a fresh same-id one holds). */
+  private mine(): Squad | null {
+    const s = this.squad;
+    if (!s) return null;
+    const m = s.members.get(this.id);
+    return !m || m === this ? s : null;
   }
 
   // ---------------------------------------------------------------- update
@@ -802,9 +837,8 @@ export class BanditActor implements EnemyActor {
     this.now = ctx.time;
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
-    if (this.left) return;
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    this.squad.join(this);
+    if (!this.admit(ctx)) return;
+    this.squad!.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
@@ -1342,12 +1376,16 @@ export class BanditActor implements EnemyActor {
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
   private startSwing(ctx: SimContext, at: Vec3): boolean {
     const sq = this.squad!;
+    // K9.4: nothing of a mate REMOVED from the sim (without retire, and with no same-id successor to purge it) holds a
+    // token, a wind-up, a reservation or a slash echo any more
+    purgeStale(sq, ctx.actors);
     const landAt = ctx.time + SWING.telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
     if (ctx.time < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike STARTS ≥ ambushNoStrike after the spring
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
+    if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
     if (w.size >= BANDIT.maxWindups) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
@@ -1389,7 +1427,7 @@ export class BanditActor implements EnemyActor {
           // the swing is over: its slot (S1), token and place in the squad's swinging set go back
           // TODO(S5): reserve the swing's whole active interval once Squad.reserveInterval is on main
           this.windupDone();
-          this.squad?.cancelSlash(this.id);
+          this.mine()?.cancelSlash(this.id);
           this.releaseMelee();
           this.rearmAt = ctx.time + BANDIT_AI.rearm;
           this.setAction('recover', SWING.recover);
@@ -1497,12 +1535,13 @@ export class BanditActor implements EnemyActor {
     this.actionLen = 0;
   }
   private windupDone(): void {
-    if (this.squad) windupsOf(this.squad).delete(this.id);
+    const own = this.mine();
+    if (own) windupsOf(own).delete(this.id);
   }
   /** Its swing is cut short (hit, death, lost target): the slot, the token and the wind-up count go back. */
   private abortSwing(endIt = false): void {
     if (this.action === 'windup' || this.action === 'active') {
-      this.squad?.cancelSlash(this.id);
+      this.mine()?.cancelSlash(this.id);
       this.windupDone();
       this.rearmAt = this.now + BANDIT_AI.rearm;
       if (endIt) this.endAction();
@@ -1510,7 +1549,7 @@ export class BanditActor implements EnemyActor {
     this.releaseMelee();
   }
   private releaseMelee(): void {
-    this.squad?.releaseMelee(this.id);
+    this.mine()?.releaseMelee(this.id);
   }
   private standUp(time: number): void {
     if (!this.seated) return;
