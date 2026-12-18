@@ -248,9 +248,60 @@ export abstract class Architecture {
     }
   }
 
+  // These uprights flank the removable leaves. Recess the wood *into*
+  // the footprint for the iron straps rather than adding climbable steps.
+  private sealPost(w:number,h:number,d:number) {
+    this.box('#773b2f',0,h*.5,0,w-.046,h-.16,d-.046);
+    for(const sign of [-1,1]) {
+      this.box(lacquer,sign*(w/2-.094),h*.5,0,.14,h-.16,d-.037);
+      this.box(lacquer,0,h*.5,sign*(d/2-.094),w-.037,h-.16,.14);
+    }
+    this.box(slate,0,.44,0,w,.88,d);
+    this.box(lacquer,0,h-.46,0,w-.02,.54,d-.02);
+    for(const y of [1,h*.36,h*.68,h-1.05,h-.29]) {
+      this.box(ink,0,y,0,w-.012,.26,d-.012);
+      if(y<h-.5) this.box(ink,0,y+.23,0,w,.068,d);
+      for(let side=0;side<4;side++) {
+        const span=side%2?d:w,depth=side%2?w:d;
+        for(const off of [-1,1]) this.add(bead,gold,off*(span*.5-.16),y,depth/2-.01,.11,.11,.02);
+        this.yaw+=Math.PI/2;
+      }
+    }
+    this.box(gold,0,h-.1,0,w,.05,d);
+    this.capBox(ink,0,h-.035,0,w,.07,d);
+  }
+
+  // The hard-line roof doubles as a landing. Sweep the *underside* of
+  // the tiled course and keep its crown flush across the whole lintel.
+  private sealRoof(w:number,h:number,d:number) {
+    if(d>w) this.yaw=Math.PI/2;
+    const span=Math.max(w,d),depth=Math.min(w,d);
+    this.box(lacquer,0,h*.48,0,span-.05,h*.96,depth-.16);
+    // Recess the bed; flush rows below run right to both drip edges.
+    this.box(ink,0,h*.90,0,span,.048*h,depth);
+    const n=Math.ceil(span/.32),pitch=span/n;
+    for(let j=0;j<n;j++) {
+      const x=(j+.5)*pitch-span/2, lift=.25*(x*2/span)**4;
+      this.capBox(j%3===0?'#36414a':slate,x,h*.962,0,pitch,.076*h,depth);
+      const tileHeight=(.57-lift)*h;
+      this.box(j%2?'#455362':'#586473',x,.876*h-tileHeight/2,0,pitch-.008,tileHeight,depth-.06);
+      this.box('#283341',x,.876*h-tileHeight/2,0,.08,tileHeight,depth-.012);
+      for(const side of [-1,1]) {
+        this.box(ink,x,.124*h,side*(depth*.5-.08),pitch*.56,.24*h,.12);
+        this.add(bead,j%4===0?gold:slate,x,(.305+lift)*h,side*(depth*.5-.012),.126,.126,.024);
+      }
+    }
+    for(const side of [-1,1]) {
+      this.sweep(ink,.307*h,side*(depth/2-.046),span,.168*h,.077,.25*h);
+      this.sweep('#aa773c',.212*h,side*(depth/2-.036),span,.036*h,.068,.25*h);
+    }
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
     switch(s.tag) {
+      case 'seal-post': this.sealPost(w,h,d); break;
+      case 'seal-lintel': this.sealRoof(w,h,d); break;
       case 'grate': {
         // River bay: close iron lattice over the stream, panelled lintel above.
         const lintel=Math.min(3.5,h*.47),bars=Math.ceil(w/.25);
@@ -336,7 +387,8 @@ export abstract class Architecture {
           this.yaw=yaw;
           for(const k of [.15,.65,.90,.974]) band(k===.90?ink:gold,h*k,.066,.045);
         } else {
-          band(c,h*.5,h,0);
+          // At both ends of the hall the beams end flush with square posts.
+          band(c,h*.5,h,roundPost?0:.024);
           band(ink,h*.056,h*.111,.055);
           for(const k of [.125,.15,.805,.853]) band(gold,h*k,.08,.045);
           if(h>4) for(const side of [-1,1]) this.box(ink,0,h*.924,0,w*1.45,.18,d*1.05,side*.29);
@@ -350,7 +402,7 @@ export abstract class Architecture {
         this.box(lacquer,0,h*.42,0,span,h*.84,depth);
         this.box('#c68c51',0,h*.92,0,span,h*.16,depth);
         for(const side of [-1,1]) {
-          this.box(gold,0,h*.8,side*depth/2,span,.041,.018);
+          this.box(gold,0,h*.8,side*depth/2,Math.max(span*.9,span-.04),.041,.018);
           for(let x=1.25;x<span;x+=3.25) this.box(ink,x-span/2,h*.42,side*depth/2,.16,h*.82,.022);
         }
         break;
@@ -369,10 +421,15 @@ export abstract class Architecture {
         if(d>w) this.yaw=Math.PI/2;
         const span=Math.max(w,d), depth=Math.min(w,d);
         if(s.tag==='temple-wall') {
-          this.box('#6e7478',0,h*.22,0,span,h*.44,depth);
-          this.box('#f4eadd',0,h*.69,0,span,h*.5,depth);
-          this.capBox(slate,0,h*.97,0,span,h*.06,depth+.16);
-          for(let x=.21;x<span;x+=3.2) this.box(ink,x-span/2,h*.68,0,.16,h*.48,depth+.046);
+          // Lap the long faces over the returns, including the underside of
+          // the eave. Keep the pilasters inside their bay at either end.
+          const lap=Math.min(.006,h*.01)*(d>w ? 1 : -1);
+          const width=span+.024;
+          this.box('#6e7478',0,h*.22-lap/2,0,width,h*.44-lap,depth+.012);
+          this.box('#f4eadd',0,h*.69-lap,0,width,h*.5,depth+.012);
+          const top=d>w ? .006 : .012;
+          this.capBox(slate,0,h*.97+(top-lap)/2,0,width,h*.06+lap+top,depth+.16);
+          for(let x=.21;x<span-.09;x+=3.2) this.box(ink,x-span/2,h*.68,0,.16,h*.48,depth+.046);
         } else if(s.tag==='palisade' && s.group===1300) {
           this.wing(span,h,depth,r);
         } else if(s.tag==='palisade') {

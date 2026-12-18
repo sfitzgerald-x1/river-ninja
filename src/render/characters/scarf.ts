@@ -12,6 +12,9 @@ const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 export class Scarf {
   // Offset apparent wind for a turn without rotating the actor root.
   turnLag = 0;
+  still = false;
+  private quietTime = 0;
+  private lastYaw = 0;
   readonly points = nodes();
   private old = nodes();
   private delta = new T.Vector3();
@@ -161,7 +164,15 @@ export class Scarf {
       Math.abs(p.z * this.wall.x - p.x * this.wall.z - this.wallAlong) <= this.wallExtent
     );
   }
-  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+  update(
+    v: CharacterView,
+    neck: T.Vector3,
+    yaw: number,
+    dt: number,
+    time: number,
+    floor?: T.Plane,
+    roarAge = Infinity,
+  ) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
     if (this.cape && v.boss === 'shogun') {
@@ -204,6 +215,13 @@ export class Scarf {
     const halfWidth = this.mesh.material.uniforms.width.value;
     const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
     const step = clamp(dt, 0, 0.067);
+    // Park the actual settled ribbon, not a canned pose. Keep its local
+    // vertices on the GPU; move the knot and history together so walking
+    // and waking never yank the tail back to an old world position.
+    if (!this.still || reset || Math.abs(angleDiff(yaw, this.lastYaw)) > 0.04) this.quietTime = 0;
+    if (this.quietTime >= 0.32) return this.park(neck);
+    this.lastYaw = yaw;
+    if (this.still) this.quietTime += step;
     const player = v.kind === 'player';
     const n = v.wallNormal;
     // The feet leave first. Keep the last wall fixed in world space while
@@ -284,6 +302,8 @@ export class Scarf {
     for (let j = 1; j <= iterations && step > 0; j++) {
       pts[0].lerpVectors(this.start, neck, j / iterations);
       const drag = Math.exp(-h * 14);
+      const age = roarAge - (iterations - j) * h;
+      const whip = berserk && age >= 0 && age < 0.3;
       // Integrate rather than multiplying global time by a changing speed.
       if (berserk) this.rage = damp(this.rage, 1, 15, h);
       this.gustPhase += (wind * 4.8 + this.rage * 14) * h;
@@ -337,6 +357,15 @@ export class Scarf {
           this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
         }
+        // A single travelling gust: throw the knot out ahead of the
+        // +150 ms hit and let the loose end crack back under inertia.
+        if (whip) {
+          const t = age - (0.02 + 0.044 * wind) * f;
+          const pulse = smoothstep(0, 0.045, t) * (1 - smoothstep(0.072, 0.158, t));
+          const kick = pulse * f * (1.18 + 4.6 * (1 - wind));
+          this.goal.addScaledVector(right, this.sweep * kick);
+          this.goal.y += kick * (1.24 - 0.9 * f);
+        }
         if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
         this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
         prev[i].copy(p);
@@ -347,6 +376,11 @@ export class Scarf {
     }
     this.mesh.position.copy(neck);
     this.writeSpline();
+  }
+  private park(neck: T.Vector3) {
+    this.delta.subVectors(neck, this.points[0]);
+    for (let i = 0; i < count; i++) this.old[i].copy(this.points[i].add(this.delta));
+    this.mesh.position.copy(neck);
   }
   // Keep the hot constraint loop separate from wind and spline work so V8
   // can inline the vector operations without boxing their numeric results.

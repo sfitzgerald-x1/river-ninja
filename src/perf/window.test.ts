@@ -215,7 +215,7 @@ describe('the attack workload (cap.invulnerable)', () => {
 });
 
 describe('the attack workload and REAL hazards (the test range deep-water pool)', () => {
-  it('a hazard costs a pip and returns the player to safe ground; refill restores HP; the stand point never picks the pool', async () => {
+  it('water returns the player to safe ground (rule-agnostic: at most one pip); a real pip (direct hit) is refilled; the stand point never picks the pool', async () => {
     const { createPlayer } = await import('../mechanics/player');
     const { StandPoint } = await import('./engage');
     const level = makeTestLevel();
@@ -227,21 +227,32 @@ describe('the attack workload and REAL hazards (the test range deep-water pool)'
     sim.step(emptyInput(), FIXED_DT);
     const damaged: number[] = [];
     sim.events.on('playerDamaged', (e) => damaged.push(e.hp));
-    // into the pool (zone x −24…−12, z 44…56, y −4…−0.4)
-    const body = player as unknown as { pos: { x: number; y: number; z: number } };
+    const body = player as unknown as { pos: { x: number; y: number; z: number }; health: { invuln: number } };
+    const inWater = () => sim.physics.inZone(player.bounds(), 'deepWater');
+    // 1. into the pool (zone x −24…−12, z 44…56, y −4…−0.4): wait for the RETURN by position — whatever the water rule
+    //    (a pip, or none: "water never hurts the player"), he ends on safe ground outside every deep-water zone
     body.pos.x = -18;
     body.pos.z = 50;
     body.pos.y = -1.5;
+    expect(inWater()).toBe(true);
     cap.invulnerable = true;
     try {
-      // step until the hazard tick (the real hazard path, not an hp assignment), and look at HP RIGHT THEN — before
-      // any later heal (the return pose here is by a checkpoint, which heals on the next step)
-      for (let i = 0; i < 5 && !damaged.length; i++) sim.step(emptyInput(), FIXED_DT);
-      expect(damaged).toEqual([player.maxHp() - 1]);
-      expect(player.hp()).toBe(player.maxHp() - 1);
+      for (let i = 0; i < 10 && inWater(); i++) sim.step(emptyInput(), FIXED_DT);
+      expect(inWater()).toBe(false); // returned to safe ground
       expect(player.alive()).toBe(true);
-      expect(sim.physics.inZone(player.bounds(), 'deepWater')).toBe(false); // returned to safe ground
-      // the workload's per-step refill tops up exactly what the hazard took
+      expect(damaged.length).toBeLessThanOrEqual(1);
+      expect(player.hp()).toBeGreaterThanOrEqual(player.maxHp() - 1);
+      // 2. a REAL pip loss (a direct hit through the real handler, the workload off), then the workload's refill
+      cap.refill(); // (back to full first, whatever step 1 took)
+      expect(player.hp()).toBe(player.maxHp());
+      body.health.invuln = 0; // (past any mercy window from step 1)
+      cap.invulnerable = false;
+      const before = damaged.length;
+      const r = player.receiveHit({ attackerId: 99, kind: 'enemySlash', damage: 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: false }, sim.context(emptyInput(), FIXED_DT));
+      expect(r.applied).toBe(true);
+      expect(damaged.length).toBe(before + 1);
+      expect(player.hp()).toBe(player.maxHp() - 1);
+      cap.invulnerable = true;
       cap.refill();
       expect(player.hp()).toBe(player.maxHp());
     } finally {

@@ -97,12 +97,20 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
     const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
+    const fan=foliage?'varying float vFanWash;':'';
     shader.vertexShader = `${bloom}
+      ${fan}
+      #ifdef INK_GROVE
+        attribute float fanWash;
+      #endif
       #ifdef INK_CROWN_END
         attribute vec3 crownTarget;
       #endif
       varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
+      #ifdef INK_GROVE
+        vFanWash=fanWash;
+      #endif
       #ifdef INK_BLOOM
         bloomTier=0.;
         #ifdef USE_INSTANCING
@@ -118,6 +126,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
       #endif`);
     shader.fragmentShader = `${inkWash}
+      ${fan}
       ${bloom}
       varying vec3 inkPos;
       uniform vec3 inkShade;
@@ -178,9 +187,13 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           vec3 wet = diffuseColor.rgb*(.26+.84*bloom);
           outgoingLight=mix(wet,outgoingLight,.25);
           #ifdef USE_COLOR
-          if (vColor.r > vColor.g * 1.25) {
+          if(vFanWash>.5 && vFanWash<1.5) {
             vec3 rose=mix(vec3(.49,.055,.045),vec3(1.,.71,.61),clamp(diffuseColor.g*1.22+bloom*.48,.0,1.));
             outgoingLight=mix(rose,diffuseColor.rgb,.18);
+          } else if(vFanWash>1.5) {
+            // Red ochre in the hollow of the spray, gold along sunlit tips.
+            vec3 autumn=mix(vec3(.21,.013,.004),vColor.rgb,clamp(.24+diffuseColor.r*.66+bloom*.57,0.,1.));
+            outgoingLight=mix(autumn,outgoingLight,.23);
           }
           #endif
           outgoingLight+=vec3(.031,.036,.041)*pow(1.-diffuseColor.a,2.);
