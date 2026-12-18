@@ -1,6 +1,8 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as T from 'three';
 import { Pollen, POLLEN_CAP, Snow, SNOW_CAP } from './snow';
+import type { Solid } from '../../core/contract';
+import type { Box3 } from '../../core/math';
 
 const scene = new T.Scene(), camera = new T.PerspectiveCamera();
 scene.fog = new T.FogExp2('#f3f1eb', 0.006);
@@ -44,4 +46,63 @@ it('hovers pollen in its own single draw, scaled and hidden the same way, at the
   console.log(`pollen.update: ${micro.toFixed(3)} µs per frame (${POLLEN_CAP} motes)`);
   expect(micro).toBeLessThan(50);
   pollen.dispose(); expect(scene.getObjectByName('Ink pollen')).toBeUndefined();
+});
+
+describe('snow under a roof', () => {
+  // A roofed hall: a 10 × 10 m roof slab whose underside is 6 m up, on open ground; a world that answers like PhysicsWorld.
+  const roof = { id: 1, box: { min: { x: -5, y: 6, z: -5 }, max: { x: 5, y: 6.4, z: 5 } }, material: 'wood' } as Solid;
+  const wall = { id: 2, box: { min: { x: -5, y: 0, z: 4.8 }, max: { x: 5, y: 6, z: 5 } }, material: 'wood' } as Solid;
+  const solids = [roof, wall];
+  const world = { querySolids: (b: Box3) => solids.filter(s => s.box.min.x <= b.max.x && s.box.max.x >= b.min.x
+    && s.box.min.y <= b.max.y && s.box.max.y >= b.min.y && s.box.min.z <= b.max.z && s.box.max.z >= b.min.z) };
+  /** The vertex shader's own placement of flake `i` at `time` round the eye (snow's motion). */
+  const flake = (seeds: ArrayLike<number>, i: number, time: number, eye: T.Vector3, wind: T.Vector2, box: T.Vector3) => {
+    const s = seeds[4 * i + 3], fall = 0.55 + 0.6 * ((s * 7.13) % 1);
+    const p = new T.Vector3(seeds[4 * i] * box.x + wind.x * time, seeds[4 * i + 1] * box.y - fall * time, seeds[4 * i + 2] * box.z + wind.y * time);
+    p.x += 0.34 * Math.sin(time * (0.7 + 0.5 * s) + s * 40); p.z += 0.26 * Math.cos(time * (0.6 + 0.4 * s) + s * 23);
+    const mod = (a: number, n: number) => a - n * Math.floor(a / n);
+    return new T.Vector3(mod(p.x - eye.x + box.x / 2, box.x) - box.x / 2, mod(p.y - eye.y + box.y / 2, box.y) - box.y / 2,
+      mod(p.z - eye.z + box.z / 2, box.z) - box.z / 2).add(eye);
+  };
+  it('never draws a flake inside the hall, leaves the open sky and the roof top alone, and fades at the eave', () => {
+    const snow = new Snow(scene), mask = snow.roof!;
+    const seeds = snow.mesh.geometry.getAttribute('seed').array;
+    const u = (snow as unknown as { uniforms: { wind: { value: T.Vector2 }; box: { value: T.Vector3 } } }).uniforms;
+    let inside = 0, outside = 0, above = 0;
+    // The camera walks in from the open, through the hall and out; every flake every 0.2 s is checked.
+    for (let step = 0; step <= 60; step++) {
+      const time = step * 0.2;
+      camera.position.set(-14 + step * 0.5, 2.5, 1); camera.updateMatrixWorld();
+      snow.update(1, time, camera, scene.fog, world);
+      const eye = camera.position;
+      for (let i = 0; i < SNOW_CAP; i++) {
+        const p = flake(seeds, i, time, eye, u.wind.value, u.box.value), cover = mask.covered(p.x, p.y, p.z);
+        const inHall = Math.abs(p.x) < 5 && Math.abs(p.z) < 5 && p.y < 6;
+        const clear = Math.abs(p.x) > 5.6 || Math.abs(p.z) > 5.6 || p.y > 6.4;
+        if (inHall && Math.abs(p.x) < 4.5 && Math.abs(p.z) < 4.5) { inside++; expect(cover, `flake ${i} at ${time}`).toBe(1); }
+        if (clear) { outside++; expect(cover).toBe(0); }
+        if (p.y > 6.4 && Math.abs(p.x) < 5 && Math.abs(p.z) < 5) above++;
+      }
+    }
+    expect(inside).toBeGreaterThan(1000); expect(outside).toBeGreaterThan(10000); expect(above).toBeGreaterThan(500);
+    // At the eave the cover blends over half a metre instead of switching.
+    const edge = [4.6, 4.8, 5.0, 5.2, 5.4].map(x => mask.covered(x, 3, 0));
+    expect(edge[0]).toBe(1); expect(edge[4]).toBe(0); expect(edge.some(c => c > 0 && c < 1)).toBe(true);
+    for (let i = 1; i < edge.length; i++) expect(edge[i]).toBeLessThanOrEqual(edge[i - 1]);
+    snow.dispose();
+  });
+  it('rebuilds its columns only when the camera moves on or the mask is stale, never per frame', () => {
+    const snow = new Snow(scene), mask = snow.roof!;
+    camera.position.set(0, 2.5, 0); camera.updateMatrixWorld();
+    for (let i = 0; i < 60; i++) snow.update(1, i / 60, camera, scene.fog, world);
+    expect(mask.builds).toBe(1);
+    camera.position.set(2.5, 2.5, 0); camera.updateMatrixWorld();
+    snow.update(1, 61 / 60, camera, scene.fog, world); expect(mask.builds).toBe(2);
+    for (let i = 62; i < 160; i++) snow.update(1, i / 60, camera, scene.fog, world);
+    expect(mask.builds).toBe(3); // the 1.5 s refresh, for gates
+    // No world (a study page): the open sky everywhere.
+    const bare = new Snow(scene); bare.update(1, 0, camera, scene.fog);
+    expect(bare.roof!.covered(0, 2, 0)).toBe(0);
+    snow.dispose(); bare.dispose();
+  });
 });

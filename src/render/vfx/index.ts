@@ -1762,7 +1762,9 @@ export class InkVfx implements VfxSystem {
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
-    this.snow?.update(this.snowIntensity, time, this.camera, this.scene?.fog);
+    // Under a roof (the live physics' solids, else the level's) it never falls.
+    const snow = this.snowIntensity;
+    this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
