@@ -89,35 +89,50 @@ describe('E6 B1: nothing of hers lands after victory; a reset restores the encou
     while (frame(w.sim.time) < impact) w.step();
     direct(w);
     const victory = frame(w.sim.time);
-    w.run(EMPRESS_AI.standDownBlock - 0.05);
+    w.run(5);
     const after = hits.filter((h) => h.f >= victory && h.applied);
-    console.log(`B1 guard at victory: wind-up impact f${impact}, victory f${victory}; applied hits on / after it within the stand-down block: ${after.length}`);
+    console.log(`B1 guard at victory: wind-up impact f${impact}, victory f${victory}; applied hits on / after it in the next 5 s: ${after.length}`);
     expect(after.length).toBe(0);
   });
 
-  it('a leash reset restores the encounter: her HP, both guards healed on their posts; only HER patches are quenched', () => {
+  it('a leash reset restores the encounter: her HP; her guards healed on that step, attacking nobody while they WALK home, on their posts within 8 s; only HER patches are quenched', () => {
     const w = start('fan', true);
+    const hits = watch(w);
+    // (E7 ruling: the heavy's standDown({ restore: true }) heals at once and walks home — no snap. On a branch whose heavy
+    // has no hook yet, a stand-in hook that heals stands for it; the walk home is then asserted only with the real one.)
+    const real = w.heavies.every((h) => typeof (h as unknown as { standDown?: unknown }).standDown === 'function');
+    if (!real)
+      for (const h of w.heavies)
+        (h as unknown as { standDown(c: SimContext, o: { restore: boolean }): void }).standDown = (_c, o) => {
+          if (o.restore) (h as unknown as { health: { reset(): void } }).health.reset();
+        };
     w.run(0.5);
-    const g = w.heavies[0] as unknown as { health: { damage(n: number, t: number): void; hp: number; max: number }; pos: Vec3 };
+    const g = w.heavies[0] as unknown as { health: { damage(n: number, t: number): void } };
     g.health.damage(12, 0);
     direct(w, w.empress, 30);
-    w.heavies[1].pos.x += 1.8;
     const fire = fireField(w.sim.physics);
     const foreign = fire.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: { x: -14, y: 0, z: -12 }, radius: 1, duration: 30, hitKind: 'enemyFire' });
     const hers = (w.empress as unknown as { ignite(c: SimContext, p: Vec3, r: number): number | null }).ignite(w.ctx(), { x: -10, y: 0, z: -12 }, 1);
     moved(w, { x: 0, y: 0, z: -40 });
     w.step();
-    const posts = new Map(w.level.spawns.enemies.map((s) => [s.id, s.pos]));
+    const resetF = frame(w.sim.time);
     const ids = new Set(fire.views().map((v) => v.id));
-    console.log(`B1 reset: her hp ${w.empress.hp()}/${w.empress.maxHp()}; guards ${w.heavies.map((h) => `${h.hp()}/${h.maxHp()} @ ${distXZ(h.pos, posts.get(h.id)!).toFixed(2)} m`).join(', ')}; foreign patch kept ${ids.has(foreign!)}, hers kept ${ids.has(hers!)}`);
     expect(w.events('bossDisengaged').length).toBe(1);
     expect(w.empress.hp()).toBe(w.empress.maxHp());
-    for (const h of w.heavies) {
-      expect(h.hp()).toBe(h.maxHp());
-      expect(distXZ(h.pos, posts.get(h.id)!)).toBeLessThan(0.2); // put on its post, then one step of its own update
-    }
+    for (const h of w.heavies) expect(h.hp()).toBe(h.maxHp()); // healed on the reset step
     expect(ids.has(foreign!)).toBe(true);
     expect(ids.has(hers!)).toBe(false);
+    if (real) {
+      const posts = new Map(w.level.spawns.enemies.map((e) => [e.id, e.pos]));
+      w.run(8);
+      const strikes = hits.filter((x) => x.f > resetF && w.heavies.some((h) => h.id === x.id));
+      console.log(`B1 reset (real hook): guards ${w.heavies.map((h) => `${h.hp()}/${h.maxHp()} @ ${distXZ(h.pos, posts.get(h.id)!).toFixed(2)} m, ${h.awareness()}`).join('; ')}; strikes after the reset ${strikes.length}`);
+      expect(strikes.length).toBe(0);
+      for (const h of w.heavies) {
+        expect(distXZ(h.pos, posts.get(h.id)!)).toBeLessThan(1.0);
+        expect(h.awareness()).toBe('unaware');
+      }
+    } else console.log('B1 reset: stand-in hook (the heavy on this branch has no standDown yet): guards healed on the reset step');
   });
 });
 
