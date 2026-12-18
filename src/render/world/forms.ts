@@ -186,7 +186,7 @@ export class Forms extends Architecture {
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material === 'rock') {
       // A high outcrop can still be reached from a neighbouring ledge.
-      // Every solid supports feet across the entire box; only decor can bevel.
+      // Bevel only below the contact plane, never the landing itself.
       this.add(boulder(w,h,d,s.id,'landing'),shale,0,0,0,1,1,1);
     } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
@@ -270,9 +270,11 @@ export class Forms extends Architecture {
 
   /** Soft growth, not extra stone. Wrap little pads over the shoulders,
    * leaving the centre, chalked ledges and pond crossings entirely free. */
-  moss(s: Solid) {
+  moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
     if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    const bank=s.tag==='outcrop'||s.tag==='rock';
+    if(bank && field) this.bank(s,field);
     const r=new Rng(s.id*313+11);
     this.origin.set((min.x+max.x)*.5,max.y,(min.z+max.z)*.5); this.scale=1;
     for(let j=0;j<4;j++) {
@@ -285,10 +287,51 @@ export class Forms extends Architecture {
       const end=s.tag==='runnable' && span<2*edge;
       // Long run-ups are seen end-on from camp. Drape the short ends
       // only; the two broad faces carry their own banners and grips.
-      const clumps=end ? 5 : 1;
+      const clumps=end ? 5 : bank ? r.int(1,3) : 1;
       for(let k=0;k<clumps;k++) {
-        const size=end ? r.range(1.1,2.2) : 1;
-        const root=new T.Vector3(span*(.5-k/clumps)-.13,0,edge-.016);
+        const size=end ? r.range(1.1,2.2) : bank ? r.range(.57,1) : 1;
+        const along=bank ? (k ? span*r.range(.14,.85) : r.range(.04,.19)) : span*k/clumps+.13;
+        const root=new T.Vector3(span*.5-along,0,edge-.016);
+        if(bank) {
+          // Interlocking wet pads on the inside rim, then a broken fringe
+          // trailing down the exposed corner. Keep the middle bare slate.
+          const tall=max.y-min.y>3 && span>2;
+          const trail=Math.min((max.y-min.y)*.67,r.range(.41,2.2)*(k ? .4 : 1));
+          if(tall && !k) {
+            // Sweeping fans and pendant stems break the longer uninterrupted
+            // edges of high banks without adding any walkable overhang.
+            const drop=Math.min((max.y-min.y)*.79,r.range(1.2,3.24));
+            let last=root;
+            for(let n=1;n<=15;n++) {
+              const a=n/15, side=.21*Math.sin(a*7), extent=(1.15-a)*.41;
+              const p=root.clone().add(new T.Vector3(side,-a*drop,.19+.1*Math.sin(a*5)));
+              fronds.stem(last,p,.033,.018);
+              for(const sign of [-1,1]) {
+                const tip=p.clone().add(new T.Vector3(sign*extent,r.range(-.27,.04),extent*.68));
+                fronds.ivy(p,tip,sign*.71,extent*.36,moss);
+              }
+              last=p;
+            }
+            for(let n=0;n<12;n++) {
+              const tip=root.clone().add(new T.Vector3(r.range(-.62,.62),r.range(-.19,.45),r.range(.09,.48)));
+              fronds.blade(root,tip,n,.074,moss);
+            }
+          }
+          for(let y=0;y<trail;y+=.115) {
+            const a=.16*(1-y/trail)*r.range(.59,1.12);
+            const at=root.clone().add(new T.Vector3(.13*Math.sin(y*8),-y,.068));
+            fronds.pad(at,a*1.56,a*.72+.025,a*.9,moss,7);
+            for(const sign of [-1,1]) {
+              const tip=at.clone().add(new T.Vector3(sign*(a+.06),-.17,a*.9));
+              fronds.blade(at,tip,sign*.85,.057,moss);
+            }
+          }
+          const patch=Math.min(span-along,r.range(.29,1.23));
+          for(let u=0;u<patch;u+=r.range(.063,.148)) {
+            const size=r.range(.023,.097)*(1-.5*u/patch);
+            fronds.pad(new T.Vector3(root.x-u,0,edge-.032),.154,size,.112,moss,6);
+          }
+        }
         for(let i=0;i<9;i++) {
           const side=r.range(-.88,.88), len=r.range(.18,.52)*size;
           const tip=root.clone().add(new T.Vector3(side*len,r.range(-.16,.37)*size,len*(1-Math.abs(side)*.75)));
@@ -319,6 +362,50 @@ export class Forms extends Architecture {
     this.yaw=0;
   }
 
+  /** Soft growth breaks the hard stone outline. Root and fern sprays are
+   * baked with nearby detail, not extra objects or solid stepping surfaces. */
+  private bank(s:Solid, field:Heightfield) {
+    const {min,max}=s.box, r=new Rng(9811+s.id);
+    const leaves=new Strokes(false,r), roots=new Strokes(false,r);
+    for(const x of [min.x,max.x]) for(const z of [min.z,max.z]) {
+      const sx=x===min.x ? -1 : 1, sz=z===min.z ? -1 : 1;
+      const y=field.height(x,z);
+      if(y>max.y-.32 || y<min.y-.12) continue;
+      const foot=new T.Vector3(x,y,z);
+      const spread=r.range(.71,1.32);
+      for(const side of [-1,1]) {
+        // A gnarled root follows one face, forks and vanishes into the soil.
+        const start=foot.clone().add(new T.Vector3(-sx*.04,Math.min(max.y-y-.04,r.range(.28,.91)),-sz*.04));
+        const knee=foot.clone().add(new T.Vector3(sx*r.range(.04,.15),.11,sz*r.range(.06,.13)));
+        const bend=start.clone().lerp(knee,.56).add(new T.Vector3(.07*side,0,.04*side));
+        roots.stem(start,bend,.046,.039); roots.stem(bend,knee,.038,.033);
+        const end=foot.clone().add(new T.Vector3(sx*(side<0?-.84:.37),0,sz*(side<0?.37:-.94)));
+        end.y=field.height(end.x,end.z)-.04;
+        roots.stem(knee,end,.035,.009);
+        const at=knee.clone().lerp(end,r.next()); at.y=field.height(at.x,at.z)+.012;
+        for(let j=0;j<5;j++) {
+          const a=r.range(0,6.28), length=spread*r.range(.43,.89);
+          const dx=Math.cos(a)*length,dz=Math.sin(a)*length;
+          let prev=at;
+          for(let k=1;k<=5;k++) {
+            const t=k/5, rise=length*t*(2.04-1.55*t);
+            const p=at.clone().add(new T.Vector3(dx*t,rise,dz*t));
+            leaves.blade(prev,p,a,.015,moss);
+            for(const sign of [-1,1]) {
+              const d=sign*(.38-.29*t), tip=p.clone().add(new T.Vector3(dx*.21-dz*d,-.047, dz*.21+dx*d));
+              leaves.blade(p,tip,a+sign*.9,.046*(1-.53*t),moss);
+            }
+            prev=p;
+          }
+        }
+      }
+    }
+    this.origin.set(0,0,0); this.yaw=0; this.scale=1;
+    for(const strokes of [leaves,roots]) {
+      const g=strokes.finish(); this.add(g,strokes===leaves ? moss : timber,0,0,0,1,1,1);g.dispose();
+    }
+  }
+
   /** A low fan of broken slate in the ground wash. Every shard intersects
    * terrain, even on steep banks; no false steps above ankle height. */
   scree(s: Solid, field: Heightfield) {
@@ -333,7 +420,11 @@ export class Forms extends Architecture {
         const y=field.height(x,z);
         if (y>max.y-.2 || y<min.y-.12) continue;
         this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
-        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),'loose'),shale,0,-.08,0,1,1,1);
+        const span=r.range(.66,1.02);
+        for(let i=0;i<4;i++) {
+          const size=span*(1-.2*i);
+          this.add(boulder(size,.19,size*r.range(.56,.96),r.int(1,999999),'loose'),shale,i*.217,-.08-i*.013,r.range(-.34,.34),1,1,1);
+        }
       }
       this.origin.set(0,0,0); this.yaw=0;
       for(let i=start;i<this.points.length;i+=3) {

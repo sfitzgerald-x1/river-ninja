@@ -102,7 +102,7 @@ export class InkWorldRenderer implements WorldRenderer {
       // launch clear. No loose stones on the approach or in cut corridors.
       if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
         if(rubble) f.scree(s, terrain);
-        if(s.material==='rock') f.moss(s);
+        if(s.material==='rock') f.moss(s,terrain);
       }, true);
     }
     for (const d of level.decor) {
