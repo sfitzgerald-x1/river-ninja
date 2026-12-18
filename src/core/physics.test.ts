@@ -76,6 +76,38 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.x).toBeLessThan(31.5);
   });
 
+  it('cannot walk up a steep slope in small steps at any approach angle or speed, but still climbs walkable slopes', () => {
+    const plane = (grade: number): Level => {
+      const l = flat();
+      return { ...l, solids: [], terrain: terrainFromFn(-40, -40, 1, 81, 81, (x) => Math.max(0, x) * grade) };
+    };
+    // 60° slope (grade 1.73) — steeper than the 50° walk limit
+    for (const speed of [3, 8.5, 12.5]) {
+      for (const ang of [0, 0.4, 0.8, 1.1]) {
+        const w = new PhysicsWorld(plane(1.73));
+        const b = body(-2, 0, 0);
+        let grounded = true;
+        for (let i = 0; i < 240; i++) {
+          b.vel.x = Math.cos(ang) * speed;
+          b.vel.z = Math.sin(ang) * speed;
+          b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+          grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+        }
+        expect(b.pos.y).toBeLessThan(0.6);
+      }
+    }
+    // 35° slope (grade 0.7) stays walkable
+    const w = new PhysicsWorld(plane(0.7));
+    const b = body(-2, 0, 0);
+    let grounded = true;
+    for (let i = 0; i < 120; i++) {
+      b.vel.x = 6;
+      b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+      grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+    }
+    expect(b.pos.y).toBeGreaterThan(5);
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });
