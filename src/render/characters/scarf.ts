@@ -12,6 +12,9 @@ const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 export class Scarf {
   // Offset apparent wind for a turn without rotating the actor root.
   turnLag = 0;
+  still = false;
+  private quietTime = 0;
+  private lastYaw = 0;
   readonly points = nodes();
   private old = nodes();
   private delta = new T.Vector3();
@@ -204,6 +207,13 @@ export class Scarf {
     const halfWidth = this.mesh.material.uniforms.width.value;
     const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
     const step = clamp(dt, 0, 0.067);
+    // Park the actual settled ribbon, not a canned pose. Keep its local
+    // vertices on the GPU; move the knot and history together so walking
+    // and waking never yank the tail back to an old world position.
+    if (!this.still || reset || Math.abs(angleDiff(yaw, this.lastYaw)) > 0.04) this.quietTime = 0;
+    if (this.quietTime >= 0.32) return this.park(neck);
+    this.lastYaw = yaw;
+    if (this.still) this.quietTime += step;
     const player = v.kind === 'player';
     const n = v.wallNormal;
     // The feet leave first. Keep the last wall fixed in world space while
@@ -347,6 +357,11 @@ export class Scarf {
     }
     this.mesh.position.copy(neck);
     this.writeSpline();
+  }
+  private park(neck: T.Vector3) {
+    this.delta.subVectors(neck, this.points[0]);
+    for (let i = 0; i < count; i++) this.old[i].copy(this.points[i].add(this.delta));
+    this.mesh.position.copy(neck);
   }
   // Keep the hot constraint loop separate from wind and spline work so V8
   // can inline the vector operations without boxing their numeric results.

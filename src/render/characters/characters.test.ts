@@ -100,11 +100,12 @@ describe('3D character renderer', () => {
       for (let i = 3; i <= 8; i++) frame(91);
       expect(steps(a.id)).toEqual([1, 3, 4]);
       expect(steps(b.id)).toEqual([1, 2, 4]);
-      frame(60);
-      frame(60);
-      frame(60);
-      frame(44);
-      frame(44);
+      // The nested 4/2/1 schedule now moves to 45/35 m for troops.
+      frame(40);
+      frame(40);
+      frame(40);
+      frame(34);
+      frame(34);
       expect(steps(a.id)).toEqual([1, 3, 4, 2, 2, 1]);
       expect(steps(b.id)).toEqual([1, 2, 4, 2, 2, 1, 1]);
       expect(steps(me.id)).toEqual(Array(13).fill(1));
@@ -122,6 +123,81 @@ describe('3D character renderer', () => {
       expect(scene.children.filter((o) => o.name === 'ninja' && o.visible)).toHaveLength(2);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('tapers both troop hulls through held poses and drops only the lines at 42 m', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4 };
+    try {
+      let time = 0;
+      for (const distance of [28, 30, 36, 41.99, 42, 52, 42, 41.99, 36, 30]) {
+        me.pos.z = distance;
+        renderer.sync([v, me], FIXED_DT, (time += FIXED_DT));
+        const root = scene.getObjectByName('ninja')!;
+        const [costume, outline, skin, edge] = root.children as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
+        expect(costume.visible && skin.visible).toBe(true);
+        expect(outline.visible).toBe(distance < 42);
+        expect(edge.visible).toBe(outline.visible);
+        const weight = outline.material.uniforms.lineWeight.value;
+        expect(edge.material.uniforms.lineWeight.value).toBe(weight);
+        if (distance <= 30) expect(weight).toBe(1);
+        if (distance === 36) expect(weight).toBeCloseTo(0.56, 2);
+        if (distance >= 41.99) expect(weight).toBeLessThan(0.00001);
+      }
+      me.pos.z = 60;
+      v.anim = 'sprint';
+      v.vel.z = 9;
+      for (let i = 0; i < 12; i++) renderer.sync([me, v], FIXED_DT, (time += FIXED_DT));
+      const root = scene.getObjectByName('ninja')!;
+      expect(root.children.filter((o) => o.visible)).toHaveLength(2);
+      v.anim = 'swipe';
+      renderer.sync([me, v], FIXED_DT, (time += FIXED_DT));
+      expect(root.children.filter((o) => o.visible)).toHaveLength(3); // keep the cut
+      renderer.sync([v], 0, time);
+      expect(scene.getObjectByName('player')).toBeUndefined();
+      expect(scene.getObjectByName('ninja')!.children[1].visible).toBe(true);
+      renderer.sync([], 0, time);
+      expect(scene.children).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('holds settled silk on the moving knot, then wakes it without a history kick on a tell', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4, anim: 'walk', ninjaClass: 'archer' };
+    v.pos.z = 55;
+    v.vel.x = 1;
+    v.yaw = Math.PI / 2;
+    const frame = () => {
+      v.pos.x += FIXED_DT;
+      v.animTime += FIXED_DT;
+      renderer.sync([me, v], FIXED_DT, v.animTime);
+    };
+    try {
+      for (let i = 0; i < 48; i++) frame();
+      const scarf = renderer['actors'].get(v.id)!.scarf;
+      const attr = scarf.mesh.geometry.getAttribute('position') as T.BufferAttribute;
+      const version = attr.version,
+        knot = scarf.mesh.position.clone();
+      for (let i = 0; i < 120; i++) frame();
+      expect(attr.version).toBe(version);
+      expect(scarf.mesh.position.x - knot.x).toBeCloseTo(2, 1);
+      expect(scarf.mesh.position.distanceTo(scarf.points[0])).toBeLessThan(1e-6);
+      const tip = scarf.points.at(-1)!.clone();
+      v.telegraph = 'shoot';
+      frame();
+      expect(attr.version).toBeGreaterThan(version);
+      expect(scarf.points.at(-1)!.distanceTo(tip)).toBeLessThan(0.12);
+    } finally {
       renderer.dispose();
     }
   });
