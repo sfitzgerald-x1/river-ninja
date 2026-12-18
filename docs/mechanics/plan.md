@@ -224,7 +224,10 @@ Running or jumping into a wall wall-runs (faces at least 1.2 m wide — tree tru
 running into a climbable face on the ground just stops you. To climb a cliff, fort wall or tree you JUMP onto it: a
 climb attaches while airborne and holding toward the face, in an airtime that began with a jump of any kind or a real
 fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
-climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
+climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach (≥ 30° off the normal).
+On the ground, head-on contact with a climbable face never starts a wall run either (no unrequested run-up): you stop.
+Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`, bamboo clumps included) are never wall-run;
+a run aimed off a trunk's centre deflects around it. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
 back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
 ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
 

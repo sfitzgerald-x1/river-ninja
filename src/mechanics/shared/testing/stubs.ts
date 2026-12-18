@@ -245,6 +245,8 @@ export class StubPlayer implements PlayerActor, MotorView {
     }
     this.step(ctx, m);
     if (!this.alive()) return;
+    // like the real motor: sneaking is a property of the final movement state — never in the air
+    this.sneaking = this.sneaking && this.grounded && this.mode === 'ground';
     // stealth outputs
     this.hidden = this.sneaking && ctx.physics.inZone(this.bounds(), 'grass') && !m.anim;
     const speed = Math.hypot(this.vel.x, this.vel.z);
