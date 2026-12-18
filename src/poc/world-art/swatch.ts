@@ -53,5 +53,17 @@ export async function swatch() {
     rig.worldToLocal(neck.getWorldPosition(ribbons.position));
   }
   advance(0);
-  return { rig, advance };
+  function dispose() {
+    rig.removeFromParent();
+    mixer.stopAllAction(); mixer.uncacheRoot(rig);
+    const resources = new Set<T.BufferGeometry | T.Material | T.Skeleton>([clothes, dark, red]);
+    rig.traverse(obj => {
+      if (obj instanceof T.SkinnedMesh) resources.add(obj.skeleton);
+      if (!(obj instanceof T.Mesh)) return;
+      resources.add(obj.geometry);
+      for (const material of [obj.material].flat()) resources.add(material);
+    });
+    for (const resource of resources) resource.dispose();
+  }
+  return { rig, advance, dispose };
 }

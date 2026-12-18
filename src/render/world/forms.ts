@@ -107,7 +107,10 @@ export class Forms {
         const corner = Math.min(w / 2 - Math.abs(x), d / 2 - Math.abs(z));
         const cut = Math.max(0, rim + Math.min(Math.abs(x) - w / 2, Math.abs(z) - d / 2));
         const relief = (noise * rim * .58 - cut * .66) * (1 - .6 * (y / h + .5));
-        p.setXYZ(i, x + Math.sign(x) * relief, y + (Math.abs(corner) < .01 && y < h * .49 ? noise * rim * .28 : 0), z + Math.sign(z) * relief);
+        // Only the landing cap reaches the collision plane; bury the top ring inside it.
+        const inset = Math.min(.03, h * .2);
+        const lift = Math.abs(corner) < .01 && y < h * .49 ? noise * rim * .28 : 0;
+        p.setXYZ(i, x + Math.sign(x) * relief, Math.min(y + lift, h / 2 - inset), z + Math.sign(z) * relief);
       }
       this.add(g, s.material === 'earth' ? '#b1aa95' : '#77889b', 0, h / 2, 0, 1, 1, 1);
       this.box('#d4d3c6', 0, h - .03, 0, w, .06, d);
