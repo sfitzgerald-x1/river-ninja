@@ -419,10 +419,60 @@ export class Encounters {
       this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
     }
   }
+  /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
+   * radial cracks dragged out from the impact and dust puffs riding the front. */
+  shock(pos: Vec3, normal: Vec3, along: Vec3, radius: number, t: number, seed: number) {
+    const spread = 1 - (1 - t) ** 3, fade = unit(1.5 * (1 - t)), r = Math.max(0.2, radius * spread);
+    this.ring(this.center.copy(pos), r, normal as T.Vector3, along as T.Vector3, seed, tau, -0.34, ink, fade, 0.05);
+    this.ring(this.center, r * 0.97, normal as T.Vector3, along as T.Vector3, seed + 1, tau, 0.07, bone, fade, 0.06);
+    const side = this.side.crossVectors(normal as T.Vector3, along as T.Vector3);
+    for (let i = 0; i < 9; i++) {
+      // Cracks: fixed angles per slam, reaching most of the way to the front, then drying.
+      const a = seed * 7 + i * tau / 9 + 0.25 * Math.sin(seed * 13 + i * 5);
+      const dir = this.axis.copy(along as T.Vector3).multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a));
+      const len = r * (0.55 + 0.3 * Math.sin(i * 3 + seed)) * unit(t * 5);
+      const mid = this.p.copy(pos).addScaledVector(dir, 0.35 + len / 2).addScaledVector(normal as T.Vector3, 0.04);
+      this.cross.crossVectors(normal as T.Vector3, dir);
+      this.m.makeBasis(dir, this.cross, normal as T.Vector3).scale(this.scale.set(len, 0.09 + 0.05 * (i % 3), 1)).setPosition(mid);
+      this.decals.add(this.m, ink, unit(1.8 * (1 - t)), Stamp.Brush);
+    }
+    // Dust riding the front of the shock.
+    for (let i = 0; i < 8; i++) {
+      const a = seed * 3 + i * tau / 8;
+      this.p.copy(pos).addScaledVector(along as T.Vector3, r * Math.cos(a)).addScaledVector(side, r * Math.sin(a));
+      this.p.addScaledVector(normal as T.Vector3, 0.3 + 0.4 * t);
+      this.brush(this.p, Stamp.Mist, 1.1 + 0.8 * t, 0.8 + 0.5 * t, a, smoke, 0.55 * fade);
+    }
+  }
+  /** The enraged King: red-ink bristles flaring up off his shoulders and crown, behind him,
+   * matching his red eyes. Few, broken strokes, so his tells stay readable through it. */
+  rage(pos: Vec3, height: number) {
+    const p = this.center.copy(pos).addScaledVector(this.eye, -0.45);
+    p.y += height * 0.72;
+    if (this.depth(p) < 0.85) return;
+    const t = this.t, r = height * 0.42;
+    this.brush(p, Stamp.Mist, 2.4 * r, 2.8 * r, 0, crimson, 0.42 + 0.08 * Math.sin(t * 9));
+    for (let i = 0; i < 32; i++) {
+      const u = (t * (1.5 + 0.4 * Math.cos(i * 1.7)) + i * 0.618) % 1;
+      const side = i % 2 ? 1 : -1, spread = 0.35 + 0.65 * ((i * 0.37) % 1);
+      this.p.copy(p).addScaledVector(this.right, side * spread * r * (0.8 + 0.5 * u));
+      this.p.y += (u * 1.25 - 0.25) * r + 0.12 * Math.sin(i * 4 + t * 11);
+      const lean = 1.57 - side * (0.25 + 0.55 * spread * u);
+      const alpha = unit(3 * (1 - u)) * unit(5 * u);
+      this.brush(this.p, Stamp.Brush, r * (0.75 - 0.4 * u), r * (0.1 + 0.05 * (i % 3)), lean, i % 3 ? crimson : ink, alpha);
+    }
+  }
   flyingCleaver(pos: Vec3, vel: Vec3) {
     const p = this.p.copy(pos);
     if (this.depth(p) < 0.63) return;
     const angle = Math.atan2(vel.y, vel.x) + this.t * 17;
+    // Tumbling ink trail: three fading ghosts of the spinning blade, lagging along its flight.
+    this.axis.copy(vel).normalize();
+    for (let k = 3; k >= 1; k--) {
+      this.w.copy(pos).addScaledVector(this.axis, -0.5 * k);
+      this.ring(this.w, 0.41, this.eye, this.right, angle - 0.95 * k, 3.6, -0.3, ink, 0.5 / k);
+    }
+    p.copy(pos);
     this.ring(p, 0.41, this.eye, this.right, angle, 4.3, -0.35, ink);
     this.ring(p, 0.43, this.eye, this.right, angle, 3.92, 0.21, bronze);
     this.brush(p, Stamp.Star, 0.48, 0.54, angle, bone);

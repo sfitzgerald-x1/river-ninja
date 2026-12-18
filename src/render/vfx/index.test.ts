@@ -680,8 +680,58 @@ describe('four-boss signals', () => {
     const { vfx, ribbons, stamps } = harness();
     const fire = { id: 5, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };
     const axe = { ...fire, id: 6, kind: 'cleaver' as const };
-    vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(2);
+    vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(5); // the blade + 3 tumbling ghosts
     axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
+  });
+  describe('Bandit King', () => {
+    const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
+    const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
+    it('lands his leap with an ink shock ring racing out to the landing ring, on simulation time', () => {
+      const { bus, vfx, ribbons } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -8)], 0);
+      // His leap's landing ring is 2.6 m here; let its tell run out before he lands.
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 2.6 });
+      vfx.update(0.7, [king('idle', -8)], 0.7);
+      bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
+      const ring = () => {
+        let widest = 0; const m = new T.Matrix4(), axis = new T.Vector3();
+        for (let i = 0; i < ribbons.count; i++) { ribbons.getMatrixAt(i, m); widest = Math.max(widest, axis.setFromMatrixColumn(m, 0).length()); }
+        return widest;
+      };
+      const slam = () => (vfx as unknown as { strokes: { type: string; life: number; age: number }[] }).strokes.find(s => s.life && s.type === 'slam')!;
+      vfx.update(0.05, [king('idle', -6)], 0.75); const early = slam().age;
+      vfx.update(0.2, [king('idle', -6)], 0.75); expect(slam().age).toBe(early); // hit-stop: the shock holds
+      vfx.update(0.4, [king('idle', -6)], 1.15); expect(ring()).toBeGreaterThan(2.3); expect(ring()).toBeLessThanOrEqual(2.6);
+      // An ordinary landing (impact 10, no slam) draws no shock ring.
+      const other = harness(); engage(other.bus); other.vfx.update(0, [king('idle', -6)], 0);
+      other.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 10 }); other.vfx.update(0.05, [king('idle', -6)], 0.05);
+      const m = new T.Matrix4(), axis = new T.Vector3();
+      for (let i = 0; i < other.ribbons.count; i++) { other.ribbons.getMatrixAt(i, m); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2.5); }
+    });
+    it('scuffs the ground every 1.1 m of a charge and bursts off the wall he hits', () => {
+      const { bus, vfx, stamps, drops } = harness(); engage(bus);
+      const strokes = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes;
+      vfx.update(0, [king('idle', -14)], 0);
+      for (let i = 1; i <= 20; i++) vfx.update(1 / 60, [king('rush', -14 + i * 0.28)], i / 60); // 5.6 m
+      expect(strokes.filter(s => s.life && s.type === 'skid')).toHaveLength(5);
+      const before = stamps.count + drops.count;
+      bus.emit('wallContact', { id: 2, pos: v3(0, 1.2, -8), normal: v3(0, 0, -1) });
+      vfx.update(1 / 60, [king('rush', -8.4)], 21 / 60);
+      // 44 splinters, 16 plaster chips and 7 dust puffs, against 14 shards for anyone else.
+      expect(stamps.count + drops.count - before).toBeGreaterThan(50);
+    });
+    it('flares red-ink bristles once he is enraged (phase 3), until the fight ends', () => {
+      const { bus, vfx, stamps } = harness(); engage(bus);
+      const params = stamps.geometry.getAttribute('params');
+      const bristles = () => Array.from({ length: stamps.count }, (_, i) => params.getY(i)).filter(t => t === Stamp.Brush).length;
+      vfx.update(0.016, [king('idle', -8)], 0.1); expect(bristles()).toBe(0);
+      bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 2, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.2); expect(bristles()).toBe(0);
+      bus.emit('bossPhase', { enemyId: 2, fortId: 1, phase: 3, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.3); expect(bristles()).toBeGreaterThan(15);
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      vfx.update(0.016, [king('idle', -8)], 0.4); expect(bristles()).toBe(0);
+    });
   });
   it('projects a charging boss’s dust on both sides of a head-on approach', () => {
     const { bus, vfx, stamps } = harness();

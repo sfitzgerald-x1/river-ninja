@@ -48,7 +48,7 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
-type Type = 'cutHit' | 'inkHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'slam' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -84,6 +84,11 @@ export class InkVfx implements VfxSystem {
   private veiled = -1;
   private rushing = false;
   private bossFoot = new T.Vector3();
+  // The Bandit King: his leap's landing ring radius, ground scuffs along a charge, and his enrage
+  // (phase 3: below a third of his health he charges twice in a row).
+  private leapRadius = 3;
+  private scuff = 0; private scuffSide = 1;
+  private enraged = -1;
   /** Fire bolts by projectile id and thrower: the player's Ink Fire, the Empress's dragon, or any other enemy's comet. */
   private fireBolts = new Map<number, 'player' | 'empress' | 'enemy'>();
   /** The Empress's live cast: its envelope so far (never shrinks within a cast) and the latched arch side. */
@@ -188,7 +193,7 @@ export class InkVfx implements VfxSystem {
     this.encounters?.clear();
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.boss = undefined; this.bossActor = this.stepper = this.veiled = -1; this.exposedAt = undefined;
+    this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
@@ -460,6 +465,12 @@ export class InkVfx implements VfxSystem {
     }
   }
   private land(e: GameEvents['land']) {
+    if (e.impact >= 12 && this.actor(e.id)?.kind === 'shogun') {
+      // A boss slam: a heavy ink shock ring out to the landing ring's edge, cracks and dust.
+      const slam = this.stroke('slam', e.pos, 0.55, e.id);
+      this.ground(slam, 0.05); slam.radius = this.leapRadius; slam.arc = this.rand.next() * tau;
+      this.dust(e.pos, 1.8, false, false);
+    }
     const pace = this.player?.id === e.id ? rush(this.lastSpeed) : 0;
     const power = clamp(e.impact / 10 + pace * 0.32, 0.31, 2);
     this.dust(e.pos, power, false, false);
@@ -536,6 +547,7 @@ export class InkVfx implements VfxSystem {
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
       }),
+      bus.on('bossPhase', e => { if (e.boss === 'banditKing' && e.phase >= 3) this.enraged = e.enemyId; }),
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
       bus.on('groundTell', e => {
@@ -598,6 +610,7 @@ export class InkVfx implements VfxSystem {
         this.cancel('window', e.ownerId); this.cancel('dive', e.ownerId);
         const s = this.stroke('dive', e.to, e.duration, e.ownerId);
         this.ground(s, 0.057); s.from.copy(e.from); s.radius = e.radius;
+        if (e.ownerId === this.bossActor) this.leapRadius = e.radius;
       }),
       bus.on('dropImpact', e => this.dropImpact(e)),
       bus.on('swipeWindow', e => {
@@ -641,7 +654,17 @@ export class InkVfx implements VfxSystem {
         }
         this.dust(e.pos, e.run ? 0.46 : 0.31, e.surface === 'water', false);
       }),
-      bus.on('wallContact', e => this.scatter(e.pos, e.normal, 14, 2.2, 0.075, ink, Stamp.Shard)),
+      bus.on('wallContact', e => {
+        if (e.id === this.bossActor && (this.rushing || this.actor(e.id)?.anim === 'rush')) {
+          // A charging boss into a wall: a burst of splinters and plaster dust off the face he hit.
+          this.scatter(e.pos, e.normal, 44, 5.6, 0.12, ink, Stamp.Shard);
+          this.scatter(e.pos, e.normal, 16, 3.2, 0.06, paper, Stamp.Shard);
+          this.scatter(e.pos, e.normal, 7, 1.6, 0.95, ink, Stamp.Mist);
+          const s = this.stroke('flash', e.pos, 0.3); s.color = ink; s.radius = 1.7;
+          return;
+        }
+        this.scatter(e.pos, e.normal, 14, 2.2, 0.075, ink, Stamp.Shard);
+      }),
       bus.on('dodge', e => {
         this.cancel('window', e.id);
         this.kick(e.pos, e.dir, 1.32, e.air);
@@ -1096,6 +1119,7 @@ export class InkVfx implements VfxSystem {
       }
       case 'cutHit': this.cutHit(s, t); break;
       case 'inkHit': this.inkHit(s, t); break;
+      case 'slam': this.encounters!.shock(s.pos, s.normal, s.dir, s.radius, t, s.arc); break;
       case 'swipe': {
         if (s.cut === 'thrust') { this.straightCut(s, t); break; }
         if (s.cut === 'back') this.straightCut(s, t);
@@ -1323,6 +1347,7 @@ export class InkVfx implements VfxSystem {
     if (id !== this.bossActor) return;
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
+    if (this.enraged === id) this.enraged = -1;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
   private bossPaint(time: number, simDt: number) {
@@ -1336,8 +1361,25 @@ export class InkVfx implements VfxSystem {
     if (a.anim === 'rush' && !this.rushing) {
       const from = Number.isFinite(this.bossFoot.x) ? this.bossFoot : a.pos;
       const s = this.stroke('rush', from, 1.2, a.id); s.from.copy(from);
+      this.scuff = 0;
+    }
+    if (a.anim === 'rush' && Number.isFinite(this.bossFoot.x)) {
+      // Heavy feet tearing the ground: a scuff and a dust kick every 1.1 m of his charge.
+      this.v.subVectors(a.pos, this.bossFoot).setY(0);
+      const step = this.v.length();
+      this.scuff += step;
+      if (step > 1e-4 && this.scuff >= 1.1) {
+        this.scuff -= 1.1; this.scuffSide = -this.scuffSide;
+        this.v.divideScalar(step);
+        const skid = this.stroke('skid', a.pos, 0.6);
+        skid.pos.x += this.v.z * 0.32 * this.scuffSide; skid.pos.z -= this.v.x * 0.32 * this.scuffSide;
+        this.ground(skid, 0.04); skid.radius = 1.5;
+        skid.dir.copy(this.v).projectOnPlane(skid.normal).normalize();
+        this.kick(skid.pos, this.v, 0.75);
+      }
     }
     this.rushing = a.anim === 'rush'; this.bossFoot.copy(a.pos);
+    if (a.id === this.enraged) fx.rage(a.pos, a.height);
     if (a.exposed) {
       this.exposedAt ??= time;
       this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
@@ -1427,7 +1469,7 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
