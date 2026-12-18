@@ -19,6 +19,10 @@
 //   - The body never rests overlapping a solid: mantles / vaults follow a pre-validated collision-free path.
 //   - Wall freshness (plan §2 R1): a wall run, a wall jump and the double-jump refill need a FRESH wall.
 //   - The air dash is restored only by standing on the ground or finishing a mantle (R2).
+//   - Keyboard 8-way (M-8DIR): propulsion and every decision use the keys held NOW; only the FACING sees the release
+//     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
+//     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
+//     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
 import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
@@ -3637,8 +3641,16 @@ export class Motor implements MotorView {
     const oneKey = (c: { x: number; y: number }) => (c.x === 0) !== (c.y === 0);
     const within = (c: { x: number; y: number }, d: { x: number; y: number }) => (c.x === 0 || c.x === d.x) && (c.y === 0 || c.y === d.y);
     const noNewKey = !!prev && within(cur, prev); // (a FRESH press cancels the grace)
+    // (M-8DIR 3: never in the air — airborne facing stays on its velocity-based path, exactly as on main)
+    if (!this.grounded) {
+      this.kbGraceT = 0;
+      this.kbStopHold = false;
+      this.kbFaceYaw = null;
+      return;
+    }
     let hold = false;
-    if (this.kbStopHold) hold = none; // (both released inside the grace: the facing stays until a key is held again)
+    // (both released inside the grace: the facing stays until the body has STOPPED or a key is held again)
+    if (this.kbStopHold) hold = none && this.speedXZ() > 0.05;
     else if (this.kbGraceT > 0) {
       this.kbGraceT -= dt;
       if (none && noNewKey) this.kbStopHold = hold = true;
@@ -3647,15 +3659,15 @@ export class Motor implements MotorView {
     } else if (prev && prev.x !== 0 && prev.y !== 0 && oneKey(cur) && within(cur, prev)) {
       this.kbGraceDir = { ...prev };
       this.kbGraceT = LOCAL.keyReleaseGrace;
+      // LATCH a WORLD-SPACE heading (M-8DIR 3): the diagonal the body was moving along — a camera turning afterwards
+      // never rotates a body nobody is steering
+      this.kbFaceYaw = this.speedXZ() > 0.5 ? yawOf(this.vel) : this.yaw;
       hold = true;
     }
     if (!hold) {
       this.kbStopHold = false;
       this.kbFaceYaw = null;
-      return;
     }
-    const w = moveDirWorld({ ...input, move: { x: this.kbGraceDir.x * Math.SQRT1_2, y: this.kbGraceDir.y * Math.SQRT1_2 } });
-    this.kbFaceYaw = yawOf(w);
   }
 
   private clearKeyboard(): void {
@@ -3685,7 +3697,7 @@ export class Motor implements MotorView {
       this.vel.x += this.lockN.x * (pushN - now);
       this.vel.z += this.lockN.z * (pushN - now);
     }
-    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, this.kbFaceYaw ?? yawOf(this.vel), MOVE.turnRate, dt);
+    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt);
   }
 
   private airSteer(k: Ctl, dt: number): void {
