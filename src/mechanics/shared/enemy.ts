@@ -1,0 +1,113 @@
+// Enemy-side seams (3D): actor interfaces the game / other mechanics rely on, projectile + spawn factories,
+// HUD assembly. Owned by the mechanics lead.
+import type { Actor, EnemySpawn, Faction, Fort, HitKind, HudView, Level, ProjectileLike, SimContext } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { isPlayerActor } from './player';
+
+export type AlertReason = 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss';
+
+/** Implemented by red ninjas and shoguns. */
+export interface EnemyActor extends Actor {
+  readonly groupId: number;
+  /**
+   * Force this enemy to (at least) react to something at `at`:
+   * 'group' / 'hit' / 'boss' → alert immediately; 'noise' / 'body' → suspicious, investigate `at`.
+   */
+  notice(ctx: SimContext, at: Vec3, reason: AlertReason): void;
+}
+
+export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
+
+/** Implemented by the shogun. */
+export interface BossActor extends EnemyActor {
+  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3 };
+}
+
+export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && typeof (a as Partial<BossActor>).bossInfo === 'function';
+
+// ---------------------------------------------------------------------------
+// Projectiles: combat owns the shuriken implementation; ninjas receive it as a dependency.
+// ---------------------------------------------------------------------------
+export interface ShurikenSpec {
+  ownerId: number;
+  faction: Faction;
+  pos: Vec3;
+  vel: Vec3;
+  damage: number;
+  /** 'shuriken' (player) or 'enemyShuriken'. */
+  hitKind: HitKind;
+  poiseDamage?: number;
+  /** m/s² applied after `flatTime` seconds; defaults from COMBAT. */
+  gravity?: number;
+  flatTime?: number;
+  life?: number;
+}
+
+/** Creates (does not spawn) a shuriken projectile. Implemented by src/mechanics/combat (CombatKit.shuriken). */
+export type ShurikenFactory = (ctx: SimContext, spec: ShurikenSpec) => ProjectileLike;
+
+/** Spawn a projectile through the factory and emit `throw`. Use this for every throw (player and enemy). */
+export function throwShuriken(ctx: SimContext, factory: ShurikenFactory, spec: ShurikenSpec): ProjectileLike {
+  const p = factory(ctx, spec);
+  ctx.spawnProjectile(p);
+  ctx.events.emit('throw', { ownerId: spec.ownerId, projectileId: p.id, pos: { ...spec.pos }, vel: { ...spec.vel } });
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Spawning a level's enemies
+// ---------------------------------------------------------------------------
+export interface EnemyDeps {
+  shuriken: ShurikenFactory;
+}
+
+/** src/mechanics/enemies exports `createNinja`, src/mechanics/boss exports `createShogun`, both of this type. */
+export type EnemyFactory = (spawn: EnemySpawn, level: Level, deps: EnemyDeps) => EnemyActor;
+
+/**
+ * Instantiate every EnemySpawn of a level. Actor id = EnemySpawn.id (so Fort.bossSpawnId finds its shogun);
+ * world data keeps spawn ids unique, > PLAYER_ID and < 10000. Add the PLAYER to the Sim before calling this
+ * (Sim.step updates actors in insertion order: enemies must see this step's player state).
+ */
+export function spawnEnemies(level: Level, factories: { ninja?: EnemyFactory; shogun?: EnemyFactory }, deps: EnemyDeps, add: (a: Actor) => void): EnemyActor[] {
+  const out: EnemyActor[] = [];
+  for (const s of level.spawns.enemies) {
+    const f = factories[s.kind];
+    if (!f) continue;
+    const a = f(s, level, deps);
+    out.push(a);
+    add(a);
+  }
+  return out;
+}
+
+export const fortOf = (level: Level, spawn: EnemySpawn): Fort | null => level.forts.find((f) => f.bossSpawnId === spawn.id || f.id === spawn.fortId) ?? null;
+
+// ---------------------------------------------------------------------------
+// HUD assembly (game + POC pages call this once per frame)
+// ---------------------------------------------------------------------------
+export function buildHudView(actors: readonly Actor[], player: Actor | null, paused = false): HudView {
+  const p = isPlayerActor(player) ? player.hud() : null;
+  let boss: HudView['boss'] = null;
+  for (const a of actors) {
+    if (!isBossActor(a) || !a.alive()) continue;
+    const info = a.bossInfo();
+    if (info.engaged) {
+      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp() };
+      break;
+    }
+  }
+  return {
+    hp: p?.hp ?? player?.hp() ?? 0,
+    maxHp: p?.maxHp ?? player?.maxHp() ?? 0,
+    shuriken: p?.shuriken ?? 0,
+    shurikenMax: p?.shurikenMax ?? 0,
+    charge: p?.charge ?? 0,
+    boss,
+    hidden: p?.hidden ?? false,
+    prompt: p?.prompt ?? null,
+    lockOn: p?.lockOn ?? null,
+    paused,
+    dead: p?.dead ?? (player ? !player.alive() : false),
+  };
+}

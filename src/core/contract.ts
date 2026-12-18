@@ -534,10 +534,17 @@ export interface CharacterRenderer {
 /** Projects a world point to CSS-pixel screen coords; `visible` false when behind the camera / off screen. */
 export type ScreenProjector = (p: Vec3) => { x: number; y: number; visible: boolean };
 
+/** Supporting surface under/near a point: height and unit normal (terrain or the top of a solid). */
+export type GroundSampler = (x: number, z: number, nearY: number) => { y: number; normal: Vec3 };
+
 /** VFX (src/render/vfx/**): subscribes to GameEvents; 3D ink effects in the scene + screen-space overlay effects. */
 export interface VfxSystem {
   attach(events: EventBus<GameEvents>): void;
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
+  setGroundSampler?(sample: GroundSampler): void;
+  /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
+   *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   update(dt: number, views: readonly CharacterView[], time: number): void;
   /** 2D overlay canvas pass (hit flashes, perfect-dodge ink vignette, awareness glyphs …). CSS pixels. */
   drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;

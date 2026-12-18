@@ -1,0 +1,565 @@
+import { describe, expect, it } from 'vitest';
+import type { GameEvents, SimContext } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { box3, norm3, type Vec3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { makeTestLevel } from '../../core/testLevel';
+import { deliverHit, Health, knockbackFrom, makeHit, poiseOf } from './damage';
+import { buildHudView, spawnEnemies, throwShuriken, type EnemyFactory } from './enemy';
+import { boxInWedge, capsuleOverlapsBox, clearPath, facingWedge, HitOnce, hostileTo, rotateAround, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge } from './hitbox';
+import { jumpArc, placeOnGround } from './kinematics';
+import { assassinationGeometry, assassinationOpening, assassinationSnap, canHear, canSee, detectionRate, findAssassinationTarget, type VisionParams } from './perception';
+import { FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModule } from './player';
+import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
+import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
+import { COMBAT, MOVE, NINJA, PLAYER, REACH, SHOGUN } from './tuning';
+
+// Flat meadow of the test range near the spawn (terrain ≈ 0 there).
+const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
+const VISION: VisionParams = { range: NINJA.visionRange, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: NINJA.visionUpDeg, downDeg: NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight };
+const PLAYER_BOX = (x: number, y: number, z: number) => box3(x - 0.35, y, z - 0.35, x + 0.35, y + 1.7, z + 0.35);
+
+function world() {
+  const sim = new Sim(makeTestLevel());
+  const log: [keyof GameEvents, unknown][] = [];
+  sim.events.onAny((t, p) => log.push([t, p]));
+  const settle = (n = 30) => {
+    for (let i = 0; i < n; i++) sim.step(emptyInput(), FIXED_DT);
+  };
+  return { sim, log, settle, ctx: (): SimContext => sim.context(emptyInput(), FIXED_DT) };
+}
+
+describe('tuning envelope (discrete 60 Hz integration, see kinematics.ts)', () => {
+  it('jump heights match the plan and REACH', () => {
+    const jump = jumpArc(MOVE.jumpSpeed);
+    const dbl = jumpArc(MOVE.doubleJumpSpeed);
+    expect(jump.apex).toBeGreaterThanOrEqual(REACH.jumpHeight);
+    expect(jump.apex).toBeLessThan(REACH.jumpHeight + 0.15);
+    expect(jump.apex + dbl.apex).toBeGreaterThanOrEqual(REACH.doubleJumpHeight);
+    expect(REACH.safeStep).toBeLessThanOrEqual(jump.apex - 0.4);
+    expect(REACH.safeDoubleStep).toBeLessThanOrEqual(jump.apex + dbl.apex - 0.5);
+    expect(REACH.ledgeGrabStep).toBeLessThanOrEqual(jump.apex + BODY_SIZE.player.height + MOVE.ledgeReachUp - 0.6);
+    expect(jumpArc(MOVE.jumpSpeed * MOVE.jumpCutMul, false).apex).toBeLessThan(0.6); // released at once: a short hop
+  });
+  it('run / sprint gaps match REACH', () => {
+    const air = jumpArc(MOVE.jumpSpeed).airTime;
+    expect(air * MOVE.runSpeed).toBeGreaterThanOrEqual(REACH.runGap);
+    expect(air * MOVE.sprintSpeed).toBeGreaterThanOrEqual(REACH.sprintGap);
+    expect(REACH.safeRunGap).toBeLessThan(REACH.runGap);
+    expect(REACH.safeSprintGap).toBeLessThan(REACH.sprintGap);
+    expect(REACH.slideClearance).toBeGreaterThan(CROUCH_HEIGHT);
+  });
+  it('speeds: sprint is very fast, ninjas are slower than a run, shoguns are slow', () => {
+    expect(MOVE.sprintSpeed).toBeGreaterThanOrEqual(12);
+    expect(MOVE.sprintSpeed).toBeLessThanOrEqual(13);
+    expect(NINJA.chaseSpeed).toBeLessThan(MOVE.runSpeed);
+    expect(SHOGUN.walkSpeed).toBeLessThan(NINJA.chaseSpeed / 2);
+  });
+  it('dodge i-frames sit inside the dodge and cover every enemy active window', () => {
+    const iframes = MOVE.dodgeIFrameEnd - MOVE.dodgeIFrameStart;
+    expect(MOVE.dodgeIFrameEnd).toBeLessThan(MOVE.dodgeTime);
+    for (const active of [NINJA.slashActive, SHOGUN.sweep.active, SHOGUN.slam.active, SHOGUN.upSlash.active]) expect(iframes).toBeGreaterThan(active + FIXED_DT);
+    // the thrust is a moving capsule: rolling against it crosses capsule + body inside the i-frame window
+    const closing = SHOGUN.thrust.dashSpeed + MOVE.dodgeSpeedEnd;
+    expect((SHOGUN.thrust.radius * 2 + 2 * BODY_SIZE.player.radius) / closing).toBeLessThan(iframes);
+    // the slam shockwave and the sweep band are cleared by a jump
+    expect(jumpArc(MOVE.jumpSpeed).apex).toBeGreaterThan(SHOGUN.sweep.bandHeight + 0.5);
+    expect(jumpArc(MOVE.jumpSpeed).apex).toBeGreaterThan(SHOGUN.slam.waveBand + 0.5);
+    expect(PLAYER.hurtInvuln).toBeGreaterThan(PLAYER.hitstunHeavy);
+  });
+  it('a full combo deals 34 and kills a ninja; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
+    expect(COMBAT.swipes.reduce((s, w) => s + w.damage, 0)).toBe(34);
+    expect(NINJA.hp).toBeLessThanOrEqual(34);
+    expect(PLAYER.maxHp / NINJA.slashDamage).toBe(5);
+    expect(COMBAT.spin.poiseMax).toBeGreaterThan(3 * COMBAT.swipes[0].poise);
+  });
+});
+
+describe('hit volumes', () => {
+  const c = AT(0, 0, 1);
+  it('wedge: in front yes, behind / beside / out of reach / above no', () => {
+    const w = facingWedge(c, 0, 2.1, 140, 1.0); // facing +Z
+    expect(boxInWedge(PLAYER_BOX(0, 0, 1.5), w)).toBe(true);
+    expect(boxInWedge(PLAYER_BOX(1.2, 0, 1.0), w)).toBe(true); // 50° off the bisector
+    expect(boxInWedge(PLAYER_BOX(0, 0, -1.5), w)).toBe(false);
+    expect(boxInWedge(PLAYER_BOX(1.6, 0, -0.9), w)).toBe(false); // well behind the 70° edge
+    expect(boxInWedge(PLAYER_BOX(0, 0, 2.9), w)).toBe(false);
+    expect(boxInWedge(PLAYER_BOX(0, 2.5, 1.5), w)).toBe(false); // above the ± 1 m slab
+    const left = facingWedge(c, -Math.PI / 2, 2.1, 140, 1.0); // facing −X
+    expect(boxInWedge(PLAYER_BOX(-1.5, 0, 0), left)).toBe(true);
+    expect(boxInWedge(PLAYER_BOX(1.5, 0, 0), left)).toBe(false);
+    expect(boxInWedge(PLAYER_BOX(0, 0, -1.5), { ...w, arc: Math.PI * 2 })).toBe(true); // full circle
+  });
+  it('wedge: a ground band (shogun sweep) is cleared by jumping; thin edge overlaps count', () => {
+    const sweep = { ...facingWedge(AT(0, 0, 1.6), 0, SHOGUN.sweep.radius, SHOGUN.sweep.arcDeg, 0), yMin: 0, yMax: SHOGUN.sweep.bandHeight };
+    expect(boxInWedge(PLAYER_BOX(0, 0, 3), sweep)).toBe(true);
+    expect(boxInWedge(PLAYER_BOX(0, SHOGUN.sweep.bandHeight + 0.2, 3), sweep)).toBe(false);
+    const w = facingWedge(c, 0, 2.1, 140, 1.0);
+    // footprint whose corner just crosses the +70° edge near the tip
+    const tip = { x: Math.sin((70 * Math.PI) / 180) * 2.0, z: Math.cos((70 * Math.PI) / 180) * 2.0 };
+    expect(boxInWedge(box3(tip.x - 0.02, 0, tip.z - 0.7, tip.x + 0.68, 1.7, tip.z + 0.0), w)).toBe(true);
+  });
+  it('capsule and ring', () => {
+    const a = AT(0, 0, 1.5);
+    const b = AT(0, 2.6, 1.5);
+    expect(capsuleOverlapsBox(a, b, 1.2, PLAYER_BOX(0, 0, 4.2))).toBe(false); // 4.2 − 0.35 − 2.6 = 1.25 > 1.2
+    expect(capsuleOverlapsBox(a, b, 1.2, PLAYER_BOX(1.3, 0, 1.5))).toBe(true);
+    expect(capsuleOverlapsBox(a, b, 1.2, PLAYER_BOX(2.0, 0, 1.5))).toBe(false);
+    const { sim, settle, ctx } = world();
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 5) });
+    sim.add(d);
+    settle();
+    const centre = AT(-15, 0, d.pos.y);
+    expect(targetsInRing(ctx(), centre, 5, SHOGUN.slam.waveThickness, SHOGUN.slam.waveBand, hostileTo('player'))).toEqual([d]);
+    expect(targetsInRing(ctx(), centre, 2, SHOGUN.slam.waveThickness, SHOGUN.slam.waveBand, hostileTo('player'))).toEqual([]);
+    d.pos.y += 1.5; // jumping
+    expect(targetsInRing(ctx(), centre, 5, SHOGUN.slam.waveThickness, SHOGUN.slam.waveBand, hostileTo('player'))).toEqual([]);
+  });
+  it('swipe event helpers: rotateAround is right-handed, the plane normal tilts about the bisector', () => {
+    const r = rotateAround({ x: 0, y: 0, z: 1 }, { x: 0, y: 1, z: 0 }, Math.PI / 2); // +Z about +Y → +X (yaw grows toward +X)
+    expect(r.x).toBeCloseTo(1);
+    expect(r.z).toBeCloseTo(0);
+    expect(swipePlaneNormal({ x: 0, y: 0, z: 1 }, 0)).toEqual({ x: 0, y: 1, z: 0 });
+    const n = swipePlaneNormal({ x: 0, y: 0, z: 1 }, 90);
+    expect(Math.abs(n.x)).toBeCloseTo(1);
+    expect(n.y).toBeCloseTo(0);
+  });
+  it('walls block melee: wedge, sphere and capsule cannot hit through the shaft wall (x −45..−44)', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-46, 74), yaw: Math.PI / 2 }); // facing +X, toward the wall
+    const d = new TrainingDummy({ id: 50, pos: AT(-43, 74) }); // inside the shaft, behind the wall
+    sim.add(p);
+    sim.add(d);
+    settle();
+    const cx = ctx();
+    const origin = p.center();
+    const wedge = facingWedge(origin, p.yaw, 3.6, 140, 1.0);
+    expect(boxInWedge(d.bounds(), wedge)).toBe(true); // geometrically in reach…
+    expect(clearPath(cx, origin, d.bounds())).toBe(false); // …but behind the wall
+    expect(targetsInWedge(cx, wedge, hostileTo('player'))).toEqual([]);
+    expect(targetsInSphere(cx, origin, 3.8, hostileTo('player'))).toEqual([]);
+    expect(targetsInCapsule(cx, origin, { ...origin, x: origin.x + 3 }, 1.2, hostileTo('player'))).toEqual([]);
+    expect(targetsInWedge(cx, wedge, hostileTo('player'), { throughWalls: true })).toEqual([d]);
+    // the same distances in the open all connect
+    p.pos.x = -15;
+    p.pos.z = 5;
+    d.pos.x = -12;
+    d.pos.z = 5;
+    const o2 = p.center();
+    expect(targetsInWedge(cx, facingWedge(o2, p.yaw, 3.6, 140, 1.0), hostileTo('player'))).toEqual([d]);
+    expect(targetsInSphere(cx, o2, 3.8, hostileTo('player'), { yMin: o2.y - 1.1, yMax: o2.y + 1.1 })).toEqual([d]);
+    expect(targetsInCapsule(cx, o2, { ...o2, x: o2.x + 3 }, 1.2, hostileTo('player'))).toEqual([d]);
+    const once = new HitOnce();
+    expect(once.first(d.id)).toBe(true);
+    expect(once.first(d.id)).toBe(false);
+  });
+});
+
+describe('damage', () => {
+  it('Health clamps, flashes and grants mercy invulnerability', () => {
+    const h = new Health(5);
+    expect(h.damage(2, 0.8)).toEqual({ damage: 2, killed: false });
+    expect(h.invuln).toBeCloseTo(0.8);
+    expect(h.flash01).toBe(1);
+    expect(h.damage(99)).toEqual({ damage: 3, killed: true });
+    expect(h.damage(1)).toEqual({ damage: 0, killed: false });
+  });
+  it('knockback pushes horizontally away with an upward pop (+Y)', () => {
+    const k = knockbackFrom(AT(0, 0), AT(0, 3), 10);
+    expect(k.z).toBeCloseTo(10);
+    expect(k.y).toBeCloseTo(3.5);
+    expect(k.x).toBeCloseTo(0);
+    expect(knockbackFrom(AT(0, 0), AT(-2, 0), 10).x).toBeCloseTo(-10);
+    expect(knockbackFrom(AT(1, 1), AT(1, 1), 10, 0.35, { x: 1, y: 0, z: 0 }).x).toBeCloseTo(10); // coincident → fallback
+  });
+  it('poiseDamage travels from HitSpec through makeHit and deliverHit to receiveHit', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const boss = new TrainingDummy({ id: 60, pos: AT(-15, 4), kind: 'shogun', hp: 320, damageTakenMul: 0.5 });
+    sim.add(p);
+    sim.add(boss);
+    settle();
+    const fin = COMBAT.swipes[2];
+    const res = deliverHit(ctx(), boss, makeHit(p, boss, { kind: 'swipe', damage: fin.damage, poiseDamage: fin.poise, knockback: fin.knockback, heavy: fin.heavy }));
+    expect(res.damage).toBe(7); // HP resistance applies to damage…
+    expect(poiseOf(boss.log[0])).toBe(16); // …never to poise
+    expect(boss.log[0].heavy).toBe(true);
+    expect(poiseOf(makeHit(p, boss, { kind: 'hazard', damage: 5, knockback: 0 }))).toBe(5); // default: raw damage
+  });
+  it('deliverHit emits hit + hit-stop + shake; evaded hits emit perfectDodge but no deflect', () => {
+    const { sim, log, settle } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 1.5) });
+    sim.add(p);
+    sim.add(d);
+    settle();
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    const res = deliverHit(ctx, d, makeHit(p, d, { kind: 'swipe', damage: 10, knockback: 5 }));
+    expect(res).toMatchObject({ applied: true, damage: 10, killed: false });
+    expect(d.vel.z).toBeGreaterThan(0);
+    expect(d.vel.y).toBeGreaterThan(0);
+    expect(log.map((e) => e[0])).toEqual(expect.arrayContaining(['hit', 'timeScale', 'shake']));
+    // player dodges through an enemy slash
+    log.length = 0;
+    sim.step(scriptedInput(['left'], ['dodge']), FIXED_DT);
+    for (let i = 0; i < 4; i++) sim.step(scriptedInput(['left']), FIXED_DT);
+    expect(p.motor.mode).toBe('dodge');
+    expect(p.motor.dodgeInvulnerable).toBe(true);
+    const slash = makeHit(d, p, { kind: 'enemySlash', damage: 1, knockback: 7 });
+    const ev = deliverHit(sim.context(emptyInput(), FIXED_DT), p, slash);
+    expect(ev).toMatchObject({ applied: false, evaded: true });
+    expect(p.hp()).toBe(PLAYER.maxHp);
+    const types = log.map((e) => e[0]);
+    expect(types).toContain('dodge');
+    expect(types).toContain('perfectDodge');
+    expect(types).not.toContain('deflect');
+    // after the dodge the same slash lands, then mercy invulnerability protects
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    const c2 = sim.context(emptyInput(), FIXED_DT);
+    expect(deliverHit(c2, p, slash)).toMatchObject({ applied: true, damage: 1 });
+    expect(p.motor.mode).toBe('hurt');
+    expect(deliverHit(c2, p, slash)).toMatchObject({ applied: false, evaded: true });
+    expect(p.hp()).toBe(PLAYER.maxHp - 1);
+  });
+});
+
+describe('player seam (StubPlayer reference)', () => {
+  function rig(spawn = AT(-15, 0)) {
+    const w = world();
+    let directive: MotorDirective = FREE;
+    const interrupts: string[] = [];
+    const combat: PlayerCombatModule = {
+      update: () => directive,
+      interrupt: (r) => interrupts.push(r),
+      hud: () => ({ shuriken: 3, shurikenMax: 5, charge: 0.5, prompt: 'Assassinate', lockOn: { x: 1, y: 2, z: 3 } }),
+    };
+    const p = new StubPlayer({ spawn, combat });
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 30) });
+    w.sim.add(p);
+    w.sim.add(d);
+    w.settle();
+    return { ...w, p, d, interrupts, set: (x: MotorDirective) => (directive = x) };
+  }
+  const run = (sim: Sim, n: number, down: Parameters<typeof scriptedInput>[0], yaw = 0) => {
+    for (let i = 0; i < n; i++) sim.step(scriptedInput(down, [], [], yaw), FIXED_DT);
+  };
+
+  it('moves camera-relative, sprints on held Shift or X, and really jumps to the tuned apex', () => {
+    const { sim, p } = rig();
+    expect(isPlayerActor(sim.player)).toBe(true);
+    run(sim, 40, ['forward'], Math.PI / 2); // camera looks along +X → forward = +X
+    expect(p.vel.x).toBeCloseTo(MOVE.runSpeed, 1);
+    expect(Math.abs(p.vel.z)).toBeLessThan(0.01);
+    expect(p.yaw).toBeCloseTo(Math.PI / 2, 1);
+    run(sim, 30, ['forward', 'sprint'], Math.PI / 2);
+    expect(p.vel.x).toBeCloseTo(MOVE.sprintSpeed, 1);
+    expect(p.motor.sprinting).toBe(true);
+    run(sim, 30, [], 0);
+    const y0 = p.pos.y;
+    let top = y0;
+    sim.step(scriptedInput(['jump'], ['jump']), FIXED_DT);
+    for (let i = 0; i < 60; i++) {
+      sim.step(scriptedInput(['jump']), FIXED_DT);
+      top = Math.max(top, p.pos.y);
+    }
+    expect(top - y0).toBeGreaterThan(REACH.jumpHeight - 0.05);
+    expect(top - y0).toBeLessThan(REACH.jumpHeight + 0.15);
+  });
+  it('honours the combat directive: root, snapYaw, setVelXZ, faceYaw strafing, anim override, target id, interrupt on dodge', () => {
+    const { sim, p, set, interrupts } = rig();
+    const x0 = p.pos.x;
+    const z0 = p.pos.z;
+    set({ ...FREE, moveScale: 0, allowTurn: false, targetId: 50, anim: { anim: 'swipe', time: 0.05, progress: 0.2, comboIndex: 1 } });
+    run(sim, 20, ['left']);
+    expect(Math.hypot(p.pos.x - x0, p.pos.z - z0)).toBeLessThan(0.01);
+    expect(p.yaw).toBeCloseTo(0);
+    expect(p.view()).toMatchObject({ anim: 'swipe', comboIndex: 1, animProgress: 0.2, targetId: 50 });
+    set({ ...FREE, setVelXZ: { x: 0, z: 6 }, snapYaw: Math.PI });
+    sim.step(emptyInput(), FIXED_DT);
+    expect(p.yaw).toBeCloseTo(Math.PI);
+    expect(p.pos.z - z0).toBeCloseTo(0.1, 2);
+    // lock-on strafe: moving sideways while the body keeps facing faceYaw, capped at strafeSpeed
+    set({ ...FREE, faceYaw: 0 });
+    run(sim, 40, ['right']); // camera yaw 0 → right = −X
+    expect(p.yaw).toBeCloseTo(0, 1);
+    expect(p.vel.x).toBeCloseTo(-MOVE.strafeSpeed, 1);
+    set(FREE);
+    sim.step(scriptedInput([], ['dodge']), FIXED_DT);
+    expect(interrupts).toContain('dodge');
+    expect(p.vel.z).toBeLessThan(-5); // no input: back-step away from the facing (+Z)
+    const hud = buildHudView(sim.actors, sim.player);
+    expect(hud).toMatchObject({ hp: PLAYER.maxHp, shuriken: 3, shurikenMax: 5, charge: 0.5, prompt: 'Assassinate', lockOn: { x: 1, y: 2, z: 3 }, boss: null, dead: false });
+  });
+  it('ROOTED stops a sprinting player dead and refuses jump, dodge and turning (assassination)', () => {
+    const { sim, p, set, interrupts } = rig();
+    run(sim, 40, ['forward', 'sprint']);
+    expect(p.vel.z).toBeGreaterThan(12);
+    const z0 = p.pos.z;
+    set({ ...ROOTED, invulnerable: true, anim: { anim: 'assassinate', time: 0, progress: 0 } });
+    for (let i = 0; i < 20; i++) sim.step(scriptedInput(['left'], i === 3 ? ['jump', 'dodge'] : []), FIXED_DT);
+    expect(p.pos.z).toBeCloseTo(z0, 5);
+    expect(p.grounded).toBe(true);
+    expect(p.yaw).toBeCloseTo(0, 2);
+    expect(p.motor.mode).toBe('ground');
+    expect(interrupts).toEqual([]);
+    expect(p.view()).toMatchObject({ anim: 'assassinate', invulnerable: true });
+    // plain moveScale 0 keeps sliding: that is why assassination must use ROOTED
+    set(FREE);
+    run(sim, 40, ['forward', 'sprint']);
+    const z1 = p.pos.z;
+    set({ ...FREE, moveScale: 0 });
+    run(sim, 20, ['forward']);
+    expect(p.pos.z - z1).toBeGreaterThan(0.5);
+  });
+  it('death during an attack clears the combat anim, invulnerability and noise', () => {
+    const { sim, p, d, set, interrupts } = rig();
+    set({ ...FREE, noise: 7, anim: { anim: 'swipe', time: 0, progress: 0.5 } });
+    sim.step(emptyInput(), FIXED_DT);
+    expect(p.view().anim).toBe('swipe');
+    expect(p.stealth().noiseRadius).toBe(7);
+    deliverHit(sim.context(emptyInput(), FIXED_DT), p, makeHit(d, p, { kind: 'shogunHeavy', damage: 99, knockback: 9, heavy: true }));
+    expect(p.alive()).toBe(false);
+    expect(interrupts).toContain('dead');
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.view()).toMatchObject({ anim: 'dead', invulnerable: false, hidden: false });
+    expect(p.stealth()).toMatchObject({ noiseRadius: 0, hidden: false, sneaking: false });
+  });
+  it('a hit clears the combat anim; heavy hits stun longer; respawn during a dodge resets the motor', () => {
+    const { sim, p, d, set, interrupts } = rig();
+    set({ ...FREE, anim: { anim: 'chargeWindup', time: 0.2, progress: 0, charge: 0.4 } });
+    sim.step(emptyInput(), FIXED_DT);
+    deliverHit(sim.context(emptyInput(), FIXED_DT), p, makeHit(d, p, { kind: 'shogunHeavy', damage: 2, knockback: 6, heavy: true }));
+    expect(p.view()).toMatchObject({ anim: 'hurt', charge: 0 });
+    expect(interrupts).toContain('hurt');
+    for (let i = 0; i < Math.round(PLAYER.hitstun * 60) + 2; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.motor.mode).toBe('hurt'); // heavy: still stunned after the light hitstun
+    for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.motor.mode).not.toBe('hurt');
+    set(FREE);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    sim.step(scriptedInput(['forward'], ['dodge']), FIXED_DT);
+    for (let i = 0; i < 4; i++) sim.step(scriptedInput(['forward']), FIXED_DT);
+    expect(p.motor).toMatchObject({ mode: 'dodge', dodgeInvulnerable: true, height: CROUCH_HEIGHT });
+    p.respawn(AT(-15, 0, 0.05), sim.context(emptyInput(), FIXED_DT));
+    expect(p.motor).toMatchObject({ mode: 'air', dodgeInvulnerable: false, height: BODY_SIZE.player.height });
+    expect(p.view().invulnerable).toBe(false);
+    expect(p.hp()).toBe(PLAYER.maxHp);
+    for (let i = 0; i < 5; i++) sim.step(emptyInput(), FIXED_DT);
+    sim.step(scriptedInput([], ['dodge']), FIXED_DT); // cooldown was reset too
+    expect(p.motor.mode).toBe('dodge');
+  });
+  it('hazards cost one pip and return the player to safe ground; they kill only at 0 HP', () => {
+    const { sim, p } = rig();
+    p.pos.x = -18; // the deep pool of the test stream ('deepWater' zone)
+    p.pos.y = -2;
+    p.pos.z = 50;
+    sim.step(emptyInput(), FIXED_DT);
+    expect(p.hp()).toBe(PLAYER.maxHp - PLAYER.hazardDamage);
+    expect(p.alive()).toBe(true);
+    expect(Math.hypot(p.pos.x + 15, p.pos.z)).toBeLessThan(0.1);
+  });
+});
+
+describe('perception', () => {
+  it('sees inside the cone with line of sight; not behind, too far, too high, or through walls', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 8) });
+    sim.add(p);
+    settle();
+    const c = ctx();
+    expect(canSee(c, { pos: AT(-15, 0), yaw: 0 }, p, VISION).seen).toBe(true);
+    expect(canSee(c, { pos: AT(-15, 0), yaw: Math.PI }, p, VISION).seen).toBe(false); // looking away
+    expect(canSee(c, { pos: AT(-15, 0), yaw: Math.PI / 2 }, p, VISION).seen).toBe(false); // 90° off
+    expect(canSee(c, { pos: AT(-15, -10), yaw: 0 }, p, VISION).seen).toBe(false); // 18 m > range
+    expect(canSee(c, { pos: AT(-15, -10), yaw: 0 }, p, { ...VISION, range: NINJA.visionRangeAlert }).seen).toBe(true);
+    // on a perch well above the guard: outside the vertical field of view
+    p.pos.y += 7;
+    expect(canSee(c, { pos: AT(-15, 4), yaw: 0 }, p, VISION).seen).toBe(false);
+    p.pos.y -= 7;
+    // shaft wall (x −45..−44) blocks sight
+    p.pos.x = -42.5;
+    p.pos.z = 74;
+    expect(canSee(c, { pos: AT(-47, 74), yaw: Math.PI / 2 }, p, VISION).seen).toBe(false);
+  });
+  it('a sneaking player in grass is hidden; sneaking halves detection; running is heard', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-10, 93, 12.05) }); // grass field on the plateau
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(scriptedInput(['sneak']), FIXED_DT);
+    expect(p.stealth()).toMatchObject({ sneaking: true, hidden: true, noiseRadius: 0 });
+    const far = { pos: AT(-10, 85, 12), yaw: 0 };
+    expect(canSee(ctx(), far, p, VISION).seen).toBe(false);
+    expect(canSee(ctx(), { pos: AT(-10, 91.2, 12), yaw: 0 }, p, VISION).seen).toBe(true); // within the reveal range
+    const sneakSight = { seen: true, dist: 8, range: NINJA.visionRange };
+    const sneakRate = detectionRate(sneakSight, p, NINJA);
+    for (let i = 0; i < 30; i++) sim.step(scriptedInput(['right']), FIXED_DT);
+    expect(p.stealth().hidden).toBe(false);
+    const s = canSee(ctx(), { pos: { x: p.pos.x, y: 12, z: p.pos.z - 8 }, yaw: 0 }, p, VISION);
+    expect(s.seen).toBe(true);
+    expect(detectionRate(s, p, NINJA)).toBeCloseTo(sneakRate * 2, 1);
+    expect(detectionRate({ seen: true, dist: 2, range: 16 }, p, NINJA)).toBeCloseTo(1 / NINJA.detectTimeNear);
+    expect(canHear({ x: p.pos.x + 5, y: 12, z: p.pos.z }, p)).toBe(true);
+    expect(canHear({ x: p.pos.x + 12, y: 12, z: p.pos.z }, p)).toBe(false);
+  });
+  it('assassination: behind needs sneaking, above does not, never from the front or when alert', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 8.5) });
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 10), yaw: 0, awareness: 'unaware' }); // faces +Z: the player is behind it
+    sim.add(p);
+    sim.add(d);
+    const stand = () => {
+      for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    };
+    const sneak = () => {
+      for (let i = 0; i < 30; i++) sim.step(scriptedInput(['sneak']), FIXED_DT);
+    };
+    // standing behind: geometry fits, but no sneak → refused
+    stand();
+    expect(assassinationGeometry(p, d)).toBe('behind');
+    expect(assassinationOpening(p, d)).toBeNull();
+    expect(d.canBeAssassinatedBy(p)).toBe(false);
+    expect(findAssassinationTarget(ctx(), p)).toBeNull();
+    // sneaking behind → allowed, and the snap puts the attacker right behind, facing the target's back
+    sneak();
+    expect(p.stealth().sneaking).toBe(true);
+    expect(findAssassinationTarget(ctx(), p)).toMatchObject({ target: d, kind: 'behind' });
+    const snap = assassinationSnap(d, BODY_SIZE.player.radius);
+    expect(snap.pos.z).toBeCloseTo(10 - 0.85);
+    expect(snap.yaw).toBe(0);
+    // sneaking to the SIDE or in FRONT → refused
+    d.yaw = Math.PI / 2;
+    expect(findAssassinationTarget(ctx(), p)).toBeNull();
+    d.yaw = Math.PI;
+    expect(findAssassinationTarget(ctx(), p)).toBeNull();
+    // plunging from above, not sneaking → allowed
+    d.yaw = 0;
+    stand();
+    p.pos.x = -14;
+    p.pos.y = d.pos.y + 1.7 + 3;
+    p.pos.z = 10.5;
+    p.grounded = false;
+    sim.step(emptyInput(), FIXED_DT);
+    expect(p.stealth().sneaking).toBe(false);
+    expect(findAssassinationTarget(ctx(), p)).toMatchObject({ target: d, kind: 'above' });
+    // alert target → refused
+    d.notice(ctx(), p.pos, 'hit');
+    expect(findAssassinationTarget(ctx(), p)).toBeNull();
+  });
+});
+
+describe('targeting', () => {
+  function rig() {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const centre = new TrainingDummy({ id: 50, pos: AT(-15, 10) });
+    const side = new TrainingDummy({ id: 51, pos: AT(-11, 6) });
+    const far = new TrainingDummy({ id: 52, pos: AT(-15, 40) });
+    for (const a of [p, centre, side, far]) w.sim.add(a);
+    w.settle();
+    // camera behind and above the player, looking forward (+Z) and slightly down
+    const view = { cameraPos: AT(-15, -6, 2.6), aimDir: norm3({ x: 0, y: -0.1, z: 1 }) };
+    return { ...w, p, centre, side, far, view };
+  }
+  it('lock-on picks the enemy nearest the screen centre within range, angle and sight', () => {
+    const { ctx, p, centre, side, far, view } = rig();
+    expect(pickLockTarget(ctx(), p, view)).toBe(centre);
+    expect(pickLockTarget(ctx(), p, view, centre)).toBe(side); // switching skips the current target
+    // looking toward the side dummy flips the choice
+    const toSide = { cameraPos: view.cameraPos, aimDir: norm3({ x: chestOf(side).x - view.cameraPos.x, y: chestOf(side).y - view.cameraPos.y, z: chestOf(side).z - view.cameraPos.z }) };
+    expect(pickLockTarget(ctx(), p, toSide)).toBe(side);
+    // the far dummy (40 m) is out of lock range even when centred; behind the camera nothing is picked
+    centre.health.damage(999);
+    side.health.damage(999);
+    expect(pickLockTarget(ctx(), p, view)).toBeNull();
+    expect(lockStillValid(p, far)).toBe(false);
+    expect(lockStillValid(p, centre)).toBe(false); // dead
+  });
+  it('soft target follows the wanted direction; the swipe step stops at strike distance', () => {
+    const { ctx, p, centre, side, view } = rig();
+    centre.pos.z = 3.5; // 3.5 m ahead
+    side.pos.x = -12; // 3 m to the +X side
+    side.pos.z = 0;
+    expect(pickSoftTarget(ctx(), p, { x: 0, y: 0, z: 1 })).toBe(centre);
+    expect(pickSoftTarget(ctx(), p, { x: 1, y: 0, z: 0 })).toBe(side);
+    expect(pickSoftTarget(ctx(), p, { x: 0, y: 0, z: -1 })).toBeNull();
+    expect(yawToward(p.pos, side.pos)).toBeCloseTo(Math.PI / 2);
+    const gap = 3.5 - 0.7; // surface to surface
+    expect(stepTowardTarget(p, centre, 5, 0.25)).toBeCloseTo(Math.min(5, (gap - COMBAT.strikeDistance) / 0.25));
+    centre.pos.z = 1.5;
+    expect(stepTowardTarget(p, centre, 5, 0.25)).toBe(0);
+    void view;
+  });
+  it('shuriken aim: lock target, else aim assist near the camera ray, else the point under the screen centre', () => {
+    const { ctx, p, centre, side, view } = rig();
+    const origin = p.center();
+    const ground = aimPoint(ctx(), view, origin); // the ray hits the meadow ahead
+    expect(ground.y).toBeLessThan(0.3);
+    expect(ground.z).toBeGreaterThan(10);
+    const locked = throwDirection(ctx(), p, origin, view, side);
+    const toSide = norm3({ x: chestOf(side).x - origin.x, y: chestOf(side).y - origin.y, z: chestOf(side).z - origin.z });
+    expect(locked.x).toBeCloseTo(toSide.x);
+    expect(locked.z).toBeCloseTo(toSide.z);
+    // unlocked, camera ray passes within the assist angle of the centre dummy's chest → aims at the chest
+    const atChest = { cameraPos: view.cameraPos, aimDir: norm3({ x: 0.02, y: chestOf(centre).y - view.cameraPos.y, z: chestOf(centre).z - view.cameraPos.z }) };
+    const assisted = throwDirection(ctx(), p, origin, atChest, null);
+    expect(assisted.x).toBeCloseTo(0, 5);
+    expect(assisted.y).toBeCloseTo((chestOf(centre).y - origin.y) / Math.hypot(chestOf(centre).y - origin.y, chestOf(centre).z - origin.z), 3);
+    // looking up at the sky: no assist, straight along the ray's far point
+    const sky = { cameraPos: view.cameraPos, aimDir: norm3({ x: 0, y: 0.5, z: 1 }) };
+    const free = throwDirection(ctx(), p, origin, sky, null);
+    expect(free.y).toBeGreaterThan(0.3);
+  });
+});
+
+describe('enemy seams', () => {
+  it('actors spawned slightly under the terrain are placed on it instead of falling through the world', () => {
+    const { sim, settle } = world();
+    const onHill = new TrainingDummy({ id: 70, pos: AT(6, 34) }); // test-level spawn 900: terrain is ≈ 0.19 m above y = 0 here
+    const p = new StubPlayer({ spawn: AT(20, 14) }); // hillside
+    sim.add(p);
+    sim.add(onHill);
+    settle(60);
+    expect(Math.abs(onHill.pos.y - sim.physics.terrainHeight(6, 34))).toBeLessThan(0.15);
+    expect(Math.abs(p.pos.y - sim.physics.terrainHeight(p.pos.x, p.pos.z))).toBeLessThan(0.25);
+    expect(p.grounded).toBe(true);
+    const air = placeOnGround(sim.physics, AT(-15, 0, 5));
+    expect(air.y).toBe(5); // feet in the air are left alone
+  });
+  it('spawnEnemies uses spawn ids; throwShuriken spawns, emits and hits', () => {
+    const { sim, log, settle } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    sim.add(p);
+    const factory: EnemyFactory = (s) => new TrainingDummy({ id: s.id, pos: s.pos, kind: s.kind, yaw: s.yaw, groupId: s.groupId });
+    const made = spawnEnemies(sim.level, { ninja: factory, shogun: factory }, { shuriken: stubShuriken }, (a) => sim.add(a));
+    expect(made.map((a) => a.id)).toEqual([900, 901, 902, 903, 904, 905, 950]);
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 12) });
+    sim.add(d);
+    settle();
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    throwShuriken(ctx, stubShuriken, { ownerId: p.id, faction: 'player', pos: p.center(), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: COMBAT.shurikenDamage, poiseDamage: COMBAT.shurikenPoise, hitKind: 'shuriken' });
+    for (let i = 0; i < 40; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(log.map((e) => e[0])).toEqual(expect.arrayContaining(['throw', 'projectileImpact', 'hit']));
+    expect(d.hp()).toBe(NINJA.hp - COMBAT.shurikenDamage);
+    expect(poiseOf(d.log[0])).toBe(COMBAT.shurikenPoise);
+  });
+  it('a shuriken resolves its earliest impact: nearest body first, and a wall before a body behind it', () => {
+    const { sim, settle } = world();
+    const far = new TrainingDummy({ id: 51, pos: AT(-15, 1.9) }); // inserted first, but farther
+    const near = new TrainingDummy({ id: 50, pos: AT(-15, 1.1) });
+    const walled = new TrainingDummy({ id: 52, pos: AT(-43, 74) }); // behind the shaft wall (x −45..−44)
+    const p = new StubPlayer({ spawn: AT(-15, -3) });
+    for (const a of [p, far, near, walled]) sim.add(a);
+    settle();
+    const spec = { ownerId: p.id, faction: 'player' as const, damage: COMBAT.shurikenDamage, hitKind: 'shuriken' as const };
+    // a slow sim step (hit-stop excluded): 38 m/s × 1/15 s = 2.5 m spans both bodies in one segment
+    throwShuriken(sim.context(emptyInput(), 1 / 15), stubShuriken, { ...spec, pos: AT(-15, 0.2, 1), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed } });
+    sim.step(emptyInput(), 1 / 15);
+    expect(near.log.length).toBe(1);
+    expect(far.log.length).toBe(0);
+    throwShuriken(sim.context(emptyInput(), FIXED_DT), stubShuriken, { ...spec, pos: AT(-46, 74, 1), vel: { x: COMBAT.shurikenSpeed, y: 0, z: 0 } });
+    for (let i = 0; i < 5; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(walled.log.length).toBe(0);
+    expect(sim.projectiles[0].view().stuck).toBe(true);
+  });
+});

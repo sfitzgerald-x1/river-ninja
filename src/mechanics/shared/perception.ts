@@ -1,0 +1,206 @@
+// Perception + stealth API (3D): what enemies may know about the player, and the assassination rule.
+// Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
+// combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
+import type { Actor, Awareness, SimContext } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
+import { COMBAT, STEALTH } from './tuning';
+
+/** Published by the player every step (PlayerActor.stealth()). */
+export interface StealthProfile {
+  /** In the sneak state (crouched, slow, silent) at the end of the previous step. */
+  sneaking: boolean;
+  /** Sneaking inside a 'grass' zone and not attacking: invisible beyond STEALTH.hiddenRevealRange. */
+  hidden: boolean;
+  /** Radius (m) inside which enemies hear the player this step; 0 = silent. */
+  noiseRadius: number;
+}
+
+export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
+
+/** Stealth profile of any actor: the player's own, or "plainly visible" for everything else. */
+export function stealthOf(a: Actor): StealthProfile {
+  const s = (a as Partial<{ stealth(): StealthProfile }>).stealth;
+  return typeof s === 'function' ? s.call(a) : LOUD;
+}
+
+export interface VisionParams {
+  /** Max sight distance (m) in the open. */
+  range: number;
+  /** Horizontal half-angle of the cone around the observer's yaw, degrees. */
+  halfAngleDeg: number;
+  /** Targets above this elevation angle (degrees) are not seen — perches and rooftops are blind spots. */
+  upDeg: number;
+  /** Targets below this depression angle (degrees) are not seen. */
+  downDeg: number;
+  /** Eye height above the feet. */
+  eyeHeight: number;
+}
+
+export interface Sighting {
+  /** Target is inside the cone, in range, with a clear line of sight and not hidden. */
+  seen: boolean;
+  dist: number;
+  /** Effective range after shadow / hidden reduction (m). */
+  range: number;
+}
+
+/** Points on the target a ray is cast to (head, chest, shins): seeing any one counts. */
+function sightPoints(target: Actor): Vec3[] {
+  const b = target.bounds();
+  const c = boxCenter(b);
+  return [
+    { x: c.x, y: b.max.y - 0.15, z: c.z },
+    c,
+    { x: c.x, y: Math.min(b.min.y + 0.35, c.y), z: c.z },
+  ];
+}
+
+/**
+ * Can `observer` (feet at `pos`, looking along `yaw`) see `target` right now?
+ * Rules: distance (eye → body centre) ≤ range (× STEALTH.shadowRangeMul when the target stands in a 'shadow' zone;
+ * capped at STEALTH.hiddenRevealRange for a `hidden` target); the target's centre inside the horizontal cone
+ * (± halfAngleDeg around yaw) and between −downDeg and +upDeg of elevation; an unobstructed ray to head, chest or shins.
+ */
+export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, target: Actor, p: VisionParams): Sighting {
+  const eye = { x: observer.pos.x, y: observer.pos.y + p.eyeHeight, z: observer.pos.z };
+  const tb = target.bounds();
+  const tc = boxCenter(tb);
+  const dx = tc.x - eye.x;
+  const dy = tc.y - eye.y;
+  const dz = tc.z - eye.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const st = stealthOf(target);
+  let range = p.range;
+  if (ctx.physics.inZone(tb, 'shadow')) range *= STEALTH.shadowRangeMul;
+  if (st.hidden) range = Math.min(range, STEALTH.hiddenRevealRange);
+  const out: Sighting = { seen: false, dist, range };
+  if (!target.alive() || dist > range) return out;
+  const flat = Math.hypot(dx, dz);
+  if (flat > 0.3) {
+    const f = forwardFromYaw(observer.yaw);
+    if ((dx * f.x + dz * f.z) / flat < Math.cos((p.halfAngleDeg * Math.PI) / 180)) return out;
+  }
+  if (dist > 1) {
+    const elev = (Math.atan2(dy, flat) * 180) / Math.PI;
+    if (elev > p.upDeg || elev < -p.downDeg) return out;
+  }
+  for (const pt of sightPoints(target)) {
+    if (ctx.physics.lineOfSight(eye, pt)) {
+      out.seen = true;
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Detection-meter fill rate (per second) for a current sighting: 1/detectTimeNear at ≤ detectNearDist, falling
+ * linearly to 1/detectTimeFar at max range; × STEALTH.sneakDetectMul against a sneaking target.
+ * Meter reaches 1 → alert. Callers drain the meter themselves when `!seen`.
+ */
+export function detectionRate(s: Sighting, target: Actor, p: { detectTimeNear: number; detectTimeFar: number; detectNearDist: number }): number {
+  if (!s.seen) return 0;
+  const t = clamp((s.dist - p.detectNearDist) / Math.max(0.01, s.range - p.detectNearDist), 0, 1);
+  const time = lerp(p.detectTimeNear, p.detectTimeFar, t);
+  return (stealthOf(target).sneaking ? STEALTH.sneakDetectMul : 1) / time;
+}
+
+/** Does a listener at `listenerPos` (feet) hear `source` this step? Noise radius only — walls do not block sound. */
+export function canHear(listenerPos: Vec3, source: Actor): boolean {
+  const r = stealthOf(source).noiseRadius;
+  if (r <= 0) return false;
+  const c = boxCenter(source.bounds());
+  return Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y - 1, c.z - listenerPos.z) <= r;
+}
+
+// ---------------------------------------------------------------------------
+// Assassination
+// ---------------------------------------------------------------------------
+export type AssassinationKind = 'behind' | 'above';
+
+/**
+ * Pure geometry: is `attacker` positioned to assassinate `target`?
+ *  - 'above' : attacker's feet COMBAT.assassinAboveMin..Max m above the target's head and within
+ *    COMBAT.assassinAboveRadius horizontally (falling past it, or standing on a wall / roof / ledge overhead).
+ *  - 'behind': attacker's feet within COMBAT.assassinBehindRange horizontally and COMBAT.assassinLevelTolerance
+ *    vertically of the target's feet, inside the cone of COMBAT.assassinBehindHalfAngle around the target's back.
+ * This ignores stealth state — use assassinationOpening() for the actual rule.
+ */
+export function assassinationGeometry(attacker: Actor, target: Actor): AssassinationKind | null {
+  const tb = target.bounds();
+  const dx = attacker.pos.x - target.pos.x;
+  const dz = attacker.pos.z - target.pos.z;
+  const flat = Math.hypot(dx, dz);
+  const headGap = attacker.pos.y - tb.max.y; // > 0: attacker's feet above the target's head
+  if (flat <= COMBAT.assassinAboveRadius && headGap >= COMBAT.assassinAboveMin && headGap <= COMBAT.assassinAboveMax) return 'above';
+  if (flat > COMBAT.assassinBehindRange || flat < 1e-6) return null;
+  if (Math.abs(attacker.pos.y - target.pos.y) > COMBAT.assassinLevelTolerance) return null;
+  const f = forwardFromYaw(target.yaw);
+  const cosFromBack = -(dx * f.x + dz * f.z) / flat; // 1 = directly behind
+  return cosFromBack >= Math.cos(COMBAT.assassinBehindHalfAngle) ? 'behind' : null;
+}
+
+/**
+ * THE assassination rule (contract: sneak is required for assassinations from the ground):
+ *  - 'above'  needs only the geometry — plunging onto a target from a wall, roof or mid-air never requires sneak.
+ *  - 'behind' additionally requires the attacker to be SNEAKING, read from its published stealth state
+ *    (`stealthOf(attacker).sneaking`, i.e. the motor state at the end of the previous step — not raw input).
+ *    Pressing sneak and attack on the same step therefore swipes; the player must already be in the sneak state.
+ *    An airborne attacker is never sneaking, so in the air only 'above' qualifies.
+ * Target awareness is NOT checked here (see canBeAssassinatedBy below).
+ *
+ * Enemies implement the contract method as:
+ *     canBeAssassinatedBy(attacker) { return this.alive() && isUnawareForAssassination(this.awareness())
+ *                                        && assassinationOpening(attacker, this) !== null; }
+ */
+export function assassinationOpening(attacker: Actor, target: Actor): AssassinationKind | null {
+  const kind = assassinationGeometry(attacker, target);
+  if (kind === 'behind' && !stealthOf(attacker).sneaking) return null;
+  return kind;
+}
+
+export const isUnawareForAssassination = (a: Awareness): boolean => a === 'unaware' || a === 'suspicious';
+
+export interface AssassinationTarget {
+  target: Actor;
+  kind: AssassinationKind;
+}
+
+/**
+ * The best assassination target for `attacker` right now (nearest), or null. Requires, for each hostile actor:
+ * its own canBeAssassinatedBy(attacker) (awareness), assassinationOpening() (geometry + sneak rule — enforced here
+ * too, so a lax enemy implementation cannot bypass it), and a clear line between the two bodies.
+ * Player combat calls this every step: non-null → HUD prompt 'Assassinate', and `interact` (E) or `attack`
+ * (left click / F) performs the assassination instead of a swipe.
+ */
+export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
+  let best: AssassinationTarget | null = null;
+  let bestD = Infinity;
+  const ac = boxCenter(attacker.bounds());
+  for (const t of ctx.actors) {
+    if (t === attacker || t.faction === attacker.faction || !t.alive() || !t.canBeAssassinatedBy?.(attacker)) continue;
+    const kind = assassinationOpening(attacker, t);
+    if (!kind) continue;
+    const tb = t.bounds();
+    const tc = boxCenter(tb);
+    if (!ctx.physics.lineOfSight(ac, tc) && !ctx.physics.lineOfSight(ac, { x: tc.x, y: tb.max.y - 0.1, z: tc.z })) continue;
+    const d = Math.hypot(tc.x - ac.x, tc.y - ac.y, tc.z - ac.z);
+    if (d < bestD) {
+      bestD = d;
+      best = { target: t, kind };
+    }
+  }
+  return best;
+}
+
+/**
+ * Where the attacker stands for a 'behind' kill: directly behind the target, touching, facing its back.
+ * Use as MotorDirective.snapTo + snapYaw on the first step.
+ */
+export function assassinationSnap(target: Actor, attackerRadius: number): { pos: Vec3; yaw: number } {
+  const tb = target.bounds();
+  const f = forwardFromYaw(target.yaw);
+  const gap = (tb.max.x - tb.min.x) / 2 + attackerRadius + 0.15;
+  return { pos: { x: target.pos.x - f.x * gap, y: target.pos.y, z: target.pos.z - f.z * gap }, yaw: target.yaw };
+}
