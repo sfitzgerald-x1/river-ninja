@@ -175,8 +175,8 @@ export interface MotorDirective {
    * One-shot: teleport feet here if the body fits (the ASSASSINATION snap; short and scripted). Applies in ground, air,
    * slide, dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay);
    * velocity is kept. The motor REFUSES ('blocked', nothing moves) a target the body does not fit, one that is more than
-   * MOVE.stepHeight ABOVE the current feet (a snap never grants height), or one more than 4.5 m away on the ground
-   * plane. The PHASE step does NOT use this: see `phaseStep`.
+   * COMBAT.assassinLevelTolerance (1.0 m: a victim standing a step higher) ABOVE the current feet — a snap never
+   * grants real height — or one more than 4.5 m away on the ground plane. The PHASE step does NOT use this: see `phaseStep`.
    */
   snapTo?: Vec3;
   /**
