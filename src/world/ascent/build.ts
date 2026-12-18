@@ -29,8 +29,9 @@ export interface AscentOptions {
 
 /** The great trees: the sakura at the camp and the great tree on the pond's island (decor tag 'great-tree'). */
 export const GREAT_TREES = {
-  // behind the fire as seen from the spawn, ≈ 3.4 m right of the view axis: its branch reaches south over the fire ring
-  sakura: { x: 55, z: -226.5, scale: 1.9 },
+  // at the glade's west edge, 11 m from the fire (outside its crown's drip line): the fire and its smoke stand free of
+  // the tree as seen from the spawn; the crown rises behind-left of them
+  sakura: { x: 43, z: -224, scale: 1.9 },
   island: { x: -32.8, z: -39, scale: 2.3 },
 } as const;
 /** The sakura camp's fire: the glade's centre, on the spawn's view axis (the camp stop's centre). */
@@ -48,9 +49,9 @@ export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as cons
 const BEHIND: [number, number] = [SPAWN_AXIS.from[0] + 0.1434 * 8, SPAWN_AXIS.from[1] - 0.9897 * 8]; // at the gate: the camera stands there
 export const VIEW_LANES = [
   { points: [BEHIND, SPAWN_AXIS.from, SPAWN_AXIS.to] as [number, number][], half: 3 },
-  { points: [BEHIND, SPAWN_AXIS.from, [55, -226.5]] as [number, number][], half: 3 },
-  // …and to the crown's right-hand side (the sakura stands right of the axis; its crown spreads ≈ 9 m)
-  { points: [BEHIND, SPAWN_AXIS.from, [57.7, -226.1]] as [number, number][], half: 3 },
+  // …and to both sides of the sakura's crown (it stands left of the axis; its crown spreads ≈ 9 m)
+  { points: [BEHIND, SPAWN_AXIS.from, [40.3, -224.4]] as [number, number][], half: 3 },
+  { points: [BEHIND, SPAWN_AXIS.from, [45.7, -223.6]] as [number, number][], half: 3 },
 ];
 /** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
 export const GROVES = GROVE_DATA;
@@ -310,6 +311,25 @@ interface Post {
   /** Lies in wait in the bamboo until the player comes within `radius` of the road point (EnemySpawn.ambush). */
   ambush?: { x: number; z: number; radius: number };
 }
+/** The camp's seats round the fire (x, z): r 2.1 m at 60°, 125°, 190°, 250° (x = cos, z = sin). */
+const CAMP_SEATS: [number, number][] = [60, 125, 190, 250].map((deg) => [r3(CAMP_FIRE.x + 2.1 * Math.cos((deg * Math.PI) / 180)), r3(CAMP_FIRE.z + 2.1 * Math.sin((deg * Math.PI) / 180))]);
+/** The camp's site group (seats, tents' pegs: everything of the camp belongs to it). */
+const CAMP_SITE = 1310;
+
+/** The camp round the fire: a sitting log under each seat (0.4 m, lying tangent to the ring — a declared seat), two
+ *  small tents at the glade's edge. */
+function campRing(b: LevelBuilder): void {
+  for (const [x, z] of CAMP_SEATS) {
+    const g = b.th(x, z);
+    const tx = -(z - CAMP_FIRE.z);
+    const tz = x - CAMP_FIRE.x;
+    const alongX = Math.abs(tx) >= Math.abs(tz);
+    const r = alongX ? rectXZ(x - 0.5, z - 0.3, x + 0.5, z + 0.3) : rectXZ(x - 0.3, z - 0.5, x + 0.3, z + 0.5);
+    b.solid(box3(r.x0, r3(g - 0.1), r.z0, r.x1, r3(g + 0.4), r.z1), 'wood', { tag: 'seat', group: CAMP_SITE });
+  }
+  for (const [x, z, yaw, sc] of [[45, -229.5, 1.2, 0.6], [47.5, -239.5, 0.5, 0.55]] as const) b.decorAt('house', x, z, { yaw, scale: sc, tag: 'bandit-tent', y: r3(b.th(x, z)) });
+}
+
 /** Every group's posts, in the layout's group order. */
 const POSTS: Record<number, Post[]> = {
   // the scouts: alone on the grove path, unaware, looking down it (away from the spawn)
@@ -320,12 +340,9 @@ const POSTS: Record<number, Post[]> = {
     { x: 49.1, z: -263.2, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
     { x: 46.5, z: -260.1, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
   ],
-  // round the fire (r 1.7 m), facing it; nobody on the side the spawn looks from (the fire stays in view)
-  1: [0, 90, 180, 225].map((deg) => {
-    const x = r3(CAMP_FIRE.x + 1.7 * Math.cos((deg * Math.PI) / 180));
-    const z = r3(CAMP_FIRE.z + 1.7 * Math.sin((deg * Math.PI) / 180));
-    return { x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true };
-  }),
+  // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
+  // toward the spawn's line of sight (south-south-east)
+  1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
   2: [
     { x: 37.9, z: -152.3, yaw: Math.PI },
     { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
@@ -685,7 +702,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const forts = buildArenas(b, seals);
   spawnGate(b);
   toriiAlong(b);
-  greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 4.2, -1);
+  // (no branch: nothing sticks out of the trunk — the climbable trunk's top is the perch)
+  greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 0);
+  campRing(b);
   greatTree(b, GREAT_TREES.island.x, GREAT_TREES.island.z, GREAT_TREES.island.scale, 0);
   // the fire stands on the TERRAIN (not on the branch solid above it)
   b.decorAt('campfire', CAMP_FIRE.x, CAMP_FIRE.z, { scale: 1, y: r3(b.th(CAMP_FIRE.x, CAMP_FIRE.z)) });
@@ -752,6 +771,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed };
   const level = b.build(bounds, backdrop);
   level.paths = levelPaths();
+  // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
+  // until it is on main)
+  (level as Level & { falls?: unknown }).falls = water.falls;
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);

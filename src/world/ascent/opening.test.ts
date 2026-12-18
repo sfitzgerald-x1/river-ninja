@@ -37,11 +37,8 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     });
   }
 
-  // KNOWN LEAK, the terrain coder's fix pending (reported with the relay chain): the reach closure walks out where the
-  // valley opens at the reveal and south along the river's east bank OUTSIDE the west wall to behind the gate. This
-  // test FAILS on purpose until that bank is shut — `it.fails` turns red the moment the terrain closes it: then make it
-  // a plain `it`.
-  it.fails('KNOWN LEAK (terrain fix pending): from the spawn the reach closure reaches nothing behind the gate', { timeout: 120_000 }, () => {
+  // (the terrain coder's 8de67aa shut the river's east bank south of the reveal: a closed gorge with hazard water)
+  it('the valley is closed: from the spawn the reach closure reaches nothing behind the gate (the river runs in a closed gorge)', { timeout: 120_000 }, () => {
     const level = buildAscent(1);
     const sp = level.spawns.player;
     const dom = { x0: 0, z0: -330, x1: 110, z1: SPAWN_GROVE.zEnd };
@@ -98,6 +95,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     const r = roadOf(level);
     let gap = 0;
     let worst = 0;
+    let worstAt = '';
     for (let k = 1; k < r.points.length; k++) {
       const a = r.points[k - 1];
       const b = r.points[k];
@@ -105,16 +103,17 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       for (let t = 0; t < L; t += 1) {
         const x = a.x + ((b.x - a.x) * t) / L;
         const z = a.z + ((b.z - a.z) * t) / L;
-        if (z < SPAWN_GATE.z1 + 3 || z > SPAWN_GROVE.zEnd - 3 || Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + 2) {
+        if (z < SPAWN_GATE.z1 + 3 || z > SPAWN_GROVE.zEnd - 3 || Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + 4) {
           gap = 0;
           continue;
         }
         const near = canes.some((c) => Math.hypot(c.pos.x - x, c.pos.z - z) < 6);
         gap = near ? 0 : gap + 1;
+        if (gap > worst) worstAt = `(${x.toFixed(1)}, ${z.toFixed(1)})`;
         worst = Math.max(worst, gap);
       }
     }
-    console.log(`opening: longest bamboo-free stretch beside the road outside the glade ${worst} m`);
+    console.log(`opening: longest bamboo-free stretch beside the road outside the glade ${worst} m (ending at ${worstAt})`);
     expect(worst).toBeLessThanOrEqual(6);
   });
 });

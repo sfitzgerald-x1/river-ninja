@@ -240,7 +240,7 @@ export const ASCENT: AscentLayout = {
   river: {
     width: 10,
     points: [
-      [70, 66, 236], // the spring below the hilltop
+      [70, 65, 236], // the spring below the hilltop (≤ 10° to the first fall's lip)
       [76, 60, 200],
       [76.4, 55.7, 198.6], // fall 4.3
       [80, 55.5, 165], // ≥ 8.5 m over the A3 shelf above its containment fall (v0.5)

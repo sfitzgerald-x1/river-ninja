@@ -260,6 +260,7 @@ export const STRUCTURE_SITES: Record<number, string> = {
   1103: 'the avenue watch platform',
   1104: "the temple gate archer's platform",
   1300: 'the spawn gate',
+  1310: 'the sakura camp',
   2001: 'the pond bridge',
   2002: 'the pond bridge',
   2003: 'the pond crossing',
@@ -315,6 +316,59 @@ export function structureProblems(level: Level, phys: PhysicsWorld): { problems:
   out.push(...ends.slice(0, 10));
   if (ends.length > 10) out.push(`… ${ends.length - 10} more free wall ends`);
   return { problems: out, siteless };
+}
+
+/** The solids that are walkable floors of their site (decor and sitters may rest on them): seat logs, decks, bridges,
+ *  lantern plinths, stair treads. Tree trunks, boughs, rocks and crates are not. */
+export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof']);
+/** True when a declared floor's top lies within `tol` of y under (x, z) (and nothing else is the support). */
+function onDeclaredFloor(level: Level, x: number, z: number, y: number, tol: number): boolean {
+  return level.solids.some((sd) => FLOOR_TAGS.has(sd.tag ?? '') && x >= sd.box.min.x - 0.05 && x <= sd.box.max.x + 0.05 && z >= sd.box.min.z - 0.05 && z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - y) <= tol);
+}
+/** Kinds of decor that REST on something (never hang or float): fires, lanterns, tents, route banners and chalk. */
+const RESTING = (d: { kind: string; tag?: string }) => (d.kind === 'campfire' && d.tag !== 'brazier') /* a brazier is a bowl on its own legs */ || d.kind === 'lantern' || d.kind === 'stoneLantern' || (d.kind === 'routeMarker' && d.tag !== 'flags') || (d.kind === 'house' && d.tag === 'bandit-tent');
+
+/** Resting decor sits on the terrain or on a declared floor of its site (|y − support| ≤ 0.1 m) — never on a tree's
+ *  trunk or bough, a rock, a crate, or anything else above the ground. */
+export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const d of level.decor) {
+    if (!RESTING(d)) continue;
+    const t = phys.terrainHeight(d.pos.x, d.pos.z);
+    const onGround = Math.abs(d.pos.y - t) <= 0.1;
+    if (onGround || onDeclaredFloor(level, d.pos.x, d.pos.z, d.pos.y, 0.1)) continue;
+    const under = level.solids.find((sd) => d.pos.x >= sd.box.min.x - 0.05 && d.pos.x <= sd.box.max.x + 0.05 && d.pos.z >= sd.box.min.z - 0.05 && d.pos.z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - d.pos.y) <= 0.1);
+    if (out.length < 8) out.push(`decor ${d.id} (${d.kind}${d.tag ? ` ${d.tag}` : ''}) at (${d.pos.x.toFixed(1)}, ${d.pos.y.toFixed(2)}, ${d.pos.z.toFixed(1)}): ${under ? `rests on solid ${under.id} (${under.tag ?? under.material}) — not a floor` : `floats ${(d.pos.y - t).toFixed(2)} m over the terrain`}`);
+  }
+  return out;
+}
+
+/** The river never folds: every flowing reach descends (never rising downstream) at ≤ 10° per segment, and every
+ *  height change between consecutive reaches is exactly one `Fall` (lip at the upper reach's end, foot at the lower's
+ *  start). */
+export function riverProblems(level: Level): string[] {
+  const out: string[] = [];
+  const reaches = level.rivers.filter((r) => r.flow > 0);
+  const falls = ((level as Level & { falls?: { lip: { x: number; y: number; z: number }; foot: { x: number; y: number; z: number } }[] }).falls ?? []);
+  for (const [ri, r] of reaches.entries())
+    for (let k = 1; k < r.points.length; k++) {
+      const run = Math.hypot(r.points[k].x - r.points[k - 1].x, r.points[k].y - r.points[k - 1].y);
+      const dy = r.surfaceY[k] - r.surfaceY[k - 1];
+      const deg = (Math.atan2(Math.abs(dy), run) * 180) / Math.PI;
+      if (dy > 1e-6 || deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): ${dy > 0 ? 'rises downstream' : `drops at ${deg.toFixed(1)}°`} (≤ 10°, a fall is its own record)`);
+    }
+  for (let i = 1; i < reaches.length; i++) {
+    const a = reaches[i - 1];
+    const b = reaches[i];
+    const ya = a.surfaceY[a.surfaceY.length - 1];
+    const yb = b.surfaceY[0];
+    const pa = a.points[a.points.length - 1];
+    const pb = b.points[0];
+    if (Math.abs(ya - yb) < 0.05) continue;
+    const n = falls.filter((f) => Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) < 8 && Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) < 8).length;
+    if (n !== 1) out.push(`river: reaches ${i - 1} → ${i} change height ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${n} falls (exactly one)`);
+  }
+  return out;
 }
 
 /** A campfire stands on the terrain (± 0.1 m), never on a solid (a branch, a deck) — and never under ≤ 2 m of one. */
@@ -374,10 +428,12 @@ function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
       return off <= Math.PI / 3;
     })
     .map((e) => `enemy ${e.id}: sees the spawn`);
-  // ground posts (everyone but archers and bosses; sitters always) stand on the terrain or a pad: within 0.1 m of it
+  // ground posts (everyone but archers and bosses; sitters always) stand on the terrain or on a DECLARED floor of their
+  // site (a seat log, a deck, a bridge…): within 0.12 m of it
   for (const e of level.spawns.enemies) {
     if (e.kind === 'shogun' || (classOfSpawn(e) === 'archer' && e.rest !== 'sit')) continue;
     const t = phys.terrain.height(e.pos.x, e.pos.z);
+    if (onDeclaredFloor(level, e.pos.x, e.pos.z, e.pos.y, 0.12)) continue;
     if (e.pos.y - t > 0.12 + 1e-6) out.push(`enemy ${e.id}${e.rest === 'sit' ? ' (sitting)' : ''}: stands ${(e.pos.y - t).toFixed(2)} m over the terrain at (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)}) — a ground post is on the ground`);
   }
   // fire never on water
@@ -501,7 +557,7 @@ export function validateAscent(level: Level, opts: ValidateOptions = {}): string
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...riverProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
