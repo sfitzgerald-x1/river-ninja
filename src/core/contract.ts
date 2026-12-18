@@ -775,4 +775,6 @@ export interface Hud {
   attach(events: EventBus<GameEvents>): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
+  /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
+  readonly drawsRun?: boolean;
 }

@@ -13,6 +13,7 @@ import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { components } from './registry';
+import { RunTracker } from './run';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -27,6 +28,9 @@ input.camera = cam;
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 components.spawnEnemies(sim, level);
+// The run (user: "You defeat the following bosses in a run without dying. We record the leaderboard of times for a
+// run, and number of kills."): timer + kills + bosses; a death ends it; completed runs go on the local leaderboard.
+const run = new RunTracker(sim.events, () => player.id);
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
@@ -60,6 +64,7 @@ const SPAWN_DURATION = 0.85;
 let spawnT = 0;
 let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
 function playerSpawn(reason: 'start' | 'respawn'): void {
+  if (reason === 'start') run.start(); // the run clock starts as the player steps out of the ink swipe
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
@@ -102,6 +107,11 @@ function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    if (!run.running && !awaitingStart) {
+      // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
+      if (i.pressed.throw || i.pressed.jump || i.pressed.attack) location.reload();
+      return;
+    }
     if (i.pressed.pause) paused = !paused;
     if (paused) return;
     let scale = 1;
@@ -117,6 +127,7 @@ const loop = new Loop({
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
     sim.step(si, FIXED_DT * scale);
+    run.step(FIXED_DT * scale);
     gates.step();
   },
   render(alpha, frameDt) {
@@ -147,6 +158,7 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
     touch.update(hv);
     if (pv) hv.player = pv;
+    hv.run = run.view();
     hud?.update(frameDt, hv);
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
@@ -163,6 +175,9 @@ const loop = new Loop({
     }
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    // fallback end screen until the HUD draws HudView.run itself (it sets `drawsRun`)
+    const rv = hv.run;
+    if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
@@ -177,3 +192,38 @@ loop.start();
 // step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
+
+function fmtTime(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+}
+
+/** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run). */
+function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run']>): void {
+  const w = stage.width;
+  const h = stage.height;
+  ctx.save();
+  ctx.fillStyle = 'rgba(242,238,228,0.78)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#151515';
+  ctx.textAlign = 'center';
+  ctx.font = '44px Georgia, serif';
+  ctx.fillText(rv.state === 'won' ? 'The Shogun has fallen' : 'You have fallen', w / 2, h * 0.28);
+  ctx.font = '20px Georgia, serif';
+  const r = rv.result;
+  if (r) {
+    const line = r.completed ? `Time ${fmtTime(r.time)} · ${r.kills} kills${rv.rank ? ` · rank #${rv.rank}` : ''}` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${fmtTime(r.time)} · ${r.kills} kills`;
+    ctx.fillText(line, w / 2, h * 0.28 + 44);
+  }
+  const board = rv.leaderboard ?? [];
+  ctx.font = '17px Georgia, serif';
+  ctx.fillText(board.length ? 'Fastest runs' : 'No completed runs yet', w / 2, h * 0.28 + 100);
+  board.slice(0, 10).forEach((e, k) => {
+    ctx.fillStyle = r && e === r ? '#9b2a1c' : '#151515';
+    ctx.fillText(`${k + 1}.  ${fmtTime(e.time)}   ${e.kills} kills`, w / 2, h * 0.28 + 128 + k * 24);
+  });
+  ctx.fillStyle = '#151515';
+  ctx.fillText('R · Space · click — run again', w / 2, h * 0.9);
+  ctx.restore();
+}
