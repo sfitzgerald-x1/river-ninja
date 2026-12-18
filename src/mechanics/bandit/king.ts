@@ -1,0 +1,1367 @@
+// THE BANDIT KING (boss 1, plan §11.4): a large, rash brute with two cleavers and bandit henchmen.
+//
+//   dormant (at his post; the camp's henchmen stand guard) ─player in his arena (Fort.courtyard) / seen / hit→ ENGAGED
+//     (bossEngaged every engagement; the henchmen are told 'boss')
+//   engaged: approach (walk BANDIT_KING.walkSpeed) and choose by range —
+//     CHARGE   'windup' tell 'rush' (facing tracks at charge.turnRate) → 'rush' along a LOCKED heading at charge.speed for
+//              up to charge.maxDistance; a solid (palisade, crate, closed gate) or a drop edge / hazard ahead → WALL
+//              STUN ('stagger', charge.wallStun, damage × 1.5); else → 'recover'. Enraged: a second charge right after.
+//     FLURRY   'windup' tell 'slash' → three swings flurry.gap apart (the 2nd / 3rd short re-tells), a step with each →
+//              'recover' flurry.recover
+//     LEAP     'windup' tell 'slam' → airborne to the player's position at take-off (dropStart = the landing ring) →
+//              a band-limited ground hit within chop.radius (line of sight) → 'recover' chop.recover
+//     THROW    'windup' tell 'throw' → one spinning cleaver (the combat kit's projectile: dodgeable, cuttable)
+//   Every strike is admitted by the squad's slash spacing (with his henchmen: never two landings within 0.25 s), every
+//   wind-up is COMMITTED (light hits never interrupt him); only a poise break staggers him (BANDIT_KING.staggerTime).
+//   HP 66 % / 33 % → two more henchmen vault in at the arena edge (never more than 4 alive); below 33 % he ENRAGES.
+//   Player dead, or alive outside the arena beyond his leash → bossDisengaged + full reset (HP, poise, henchmen back to
+//   3, walks home). A PHASED player is lost, not gone: he stays engaged, finishes his strike, flurries the last known
+//   position once, then holds the arena centre until he perceives him again.
+//   He is MAJOR: never assassinated; an unaware King takes the shared AMBUSH on the first hit from behind / above.
+import type { Actor, AnimState, Awareness, BossId, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
+import { BOSS_NAMES } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
+import { bodyBox, type Body } from '../../core/physics';
+import { squadFor, Steering, type Squad } from '../enemies';
+import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory } from '../shared/enemy';
+import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
+import { chestOf, yawToward } from '../shared/targeting';
+import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
+import { BanditActor, createBanditActor, isBandit } from './bandit';
+import { addActor, CLEAVER_KIND, hazardFor, SlashEchoes, standable, supportedAt } from './common';
+
+const K = BANDIT_KING;
+export const KING_R = K.radius;
+export const KING_H = K.height;
+const CHEST = 1.6;
+
+/** King behaviour values not in the shared table. */
+export const KING_AI = {
+  // perception
+  dormantRange: 22, // m he notices a player he can see while dormant
+  dormantHalfAngleDeg: 70,
+  arenaFloorBand: 1.5, // m: a player whose feet are higher above the arena floor has not "entered" it (perches)
+  engagedRange: 45,
+  engagedHalfAngleDeg: 120,
+  feel: 4, // m: engaged, he always knows a player this close
+  trackGrace: 1.0, // s he keeps striking at the last perceived position
+  eyeHeight: 2.4,
+  // movement
+  stopDistance: 2.3, // m (centre to centre) he walks in to
+  insetMargin: 0.1, // m his footprint keeps inside the courtyard
+  decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
+  decideMax: 0.75,
+  // flurry
+  flurryStart: 3.5, // m (centre to centre): close enough to flurry
+  flurryActive: 0.1, // s of each swing's active frames
+  flurryStep: 0.7, // m stepped forward with each swing (kinematic, footing-checked)
+  flurryTurn: 2.4, // rad/s tracking during the first tell and the re-tells
+  flurryHeight: 2.4, // m the wedge reaches above his feet
+  // charge
+  chargeSubstep: 0.2,
+  chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops there, stunned)
+  chargeKnockback: 14, // m/s down-range
+  chargeLift: 0.3,
+  chargeMinLaneClear: 3, // m: he only charges down a lane that is clear at least this far
+  chargeChainPause: 0.25, // s between the two charges of an enraged pair
+  stunDamageMul: 1.5, // the wall stun (THE intended punish); a poise stagger is an opening at × 1
+  guardedTakenMul: 0.5, // damage multiplier outside his openings (approach, tells, strikes)
+  damageTakenMul: 1.0, // (BANDIT_KING.damageTakenMul 0.8) — the openings are the only real damage now; 0.8 made a skilled fight 100–130 s
+  armourBreakPoise: 25, // a single hit with this much poise (a full spin, a drop attack's direct hit, a fire burst) is never guarded
+  // leap
+  leapFlight: 0.6, // s airborne: the landing ring stays this long (≥ 8 frames to leave a 3 m ring at run speed)
+  leapApex: 2.4, // m above the higher end
+  leapBand: 0.9, // m above the landing ground a body's feet may be and still be hit (a jump clears it)
+  leapKnockback: 10,
+  leapRangeMax: 11,
+  // throw
+  throwRelease: 0.25,
+  throwRecover: 0.5,
+  cleaverRadius: 0.3,
+  cleaverLife: 2,
+  // poise
+  poiseRegenDelay: 2,
+  poiseRegen: 15,
+  knockbackTakenMul: 0.05,
+  // phased player lost
+  lostFlurryWithin: 1.5, // s after losing him: one flurry at the last known position
+  lostTurnRate: 0.8, // rad/s while holding the centre
+  // henchmen
+  henchPostRadius: 3.2,
+  vaultTime: 0.65,
+  vaultHeight: 2.6, // m above the landing (over the palisade)
+  entryInset: 1.4, // m inside the courtyard edge where a henchman lands
+  returnCap: 25, // s walking home before he is simply placed there
+  walkMaxDrop: 1.6, // m he steps down while walking (a crate he was knocked onto never traps him)
+  idleRelax: 1.2, // s in 'approach' without an attack: the variety rule gives way
+  unreachableThrowAfter: 2.5, // s in 'approach' without an attack (the player in a nook he cannot reach): he throws from closer
+  unreachableThrowMin: 3,
+} as const;
+
+export type KingAttack = 'charge' | 'flurry' | 'chop' | 'throw';
+export type KingState = 'dormant' | 'approach' | 'tell' | 'charge' | 'swing' | 'retell' | 'leap' | 'release' | 'recover' | 'stun' | 'stagger' | 'hold' | 'return' | 'dead';
+
+export interface KingDebug {
+  state: KingState;
+  stateTime: number;
+  attack: KingAttack | null;
+  poise: number;
+  phase: 1 | 2 | 3;
+  enraged: boolean;
+  engaged: boolean;
+  swing: number;
+  /** Charge lane (planned during the tell, locked during the run). */
+  lane: { from: Vec3; to: Vec3; halfWidth: number; locked: boolean } | null;
+  /** Leap landing ring. */
+  ring: { center: Vec3; radius: number } | null;
+  wedge: Wedge | null;
+  striking: boolean;
+  henchmenAlive: number;
+  lost: boolean;
+  courtyard: Box3;
+  post: Vec3;
+}
+
+export interface KingOptions {
+  /** Spawn his henchmen (default true; the POC's "alone" scene turns them off). */
+  henchmen?: boolean;
+}
+
+const deg = (d: number) => (d * Math.PI) / 180;
+
+export class BanditKing implements BossActor {
+  readonly id: number;
+  readonly kind = 'shogun' as const;
+  readonly faction = 'enemy' as const;
+  readonly groupId: number;
+  /** Separation weight (shared bodyWeightOf): bandits and the player slide round him. */
+  readonly bodyWeight = K.bodyWeight;
+  /** Major enemy (shared isMajorEnemy): never assassinated. */
+  readonly major = true;
+  readonly boss: BossId = 'banditKing';
+  readonly name = BOSS_NAMES.banditKing;
+  readonly fortId: number;
+  readonly courtyard: Box3;
+  readonly health = new Health(K.hp);
+  pos: Vec3;
+  vel: Vec3 = { x: 0, y: 0, z: 0 };
+  yaw: number;
+  poise: number = K.poise;
+
+  private readonly spawn: EnemySpawn;
+  private readonly post: Vec3;
+  private readonly rng: Rng;
+  private readonly steer = new Steering(1);
+  private readonly echoes: SlashEchoes;
+  private squad: Squad | null = null;
+  private placed = false;
+  private grounded = false;
+  private wantYaw: number;
+  private wish = { x: 0, z: 0 };
+
+  private state: KingState = 'dormant';
+  private stateTime = 0;
+  private stateLen = 0;
+  private aware: Awareness = 'unaware';
+  private phase: 1 | 2 | 3 = 1;
+  private enraged = false;
+  private pendingWaves = 0;
+  private ambushUsed = false;
+  private poiseIdle = Infinity;
+  private decideIn = 0;
+  /** Seconds in 'approach' since his last attack (the variety rule relaxes after KING_AI.idleRelax). */
+  private idleT = 0;
+  private history: KingAttack[] = [];
+  private throwReadyAt = 0;
+  private defeatedEmitted = false;
+
+  // perception
+  private perceived = false;
+  private lastKnown: Vec3 | null = null;
+  private lastKnownTime = -Infinity;
+  private lostAt: number | null = null;
+  private lostFlurryDone = false;
+  private targetId: number | null = null;
+
+  // the attack in progress
+  private attack: KingAttack | null = null;
+  private once = new HitOnce();
+  private swingIdx = 0;
+  private attackYaw = 0;
+  private chargeLeft = 0;
+  private chargeFrom: Vec3 | null = null;
+  private chargeTo: Vec3 | null = null;
+  private chargeSecond = false;
+  private chainCharge = false;
+  private leapFrom: Vec3 | null = null;
+  private leapTo: Vec3 | null = null;
+  private stepLeft = 0;
+  private atLastKnown = false;
+
+  // henchmen
+  private readonly withHenchmen: boolean;
+  private henchmen: BanditActor[] = [];
+  private henchPosts: Vec3[] = [];
+  private henchSetUp = false;
+  private refillPending = false;
+  private returnT = 0;
+
+  private deadTime = 0;
+  private anim: AnimState = 'idle';
+  private animTime = 0;
+
+  constructor(
+    spawn: EnemySpawn,
+    fort: Fort | null,
+    private readonly deps: EnemyDeps,
+    private readonly level: Level,
+    opts: KingOptions = {},
+  ) {
+    this.spawn = spawn;
+    this.id = spawn.id;
+    this.groupId = spawn.groupId;
+    this.pos = { ...spawn.pos };
+    this.post = { ...spawn.pos };
+    this.yaw = this.wantYaw = spawn.yaw;
+    this.fortId = fort?.id ?? spawn.fortId ?? -1;
+    const p = spawn.pos;
+    this.courtyard = fort ? fort.courtyard : { min: { x: p.x - 15, y: p.y - 1, z: p.z - 15 }, max: { x: p.x + 15, y: p.y + 12, z: p.z + 15 } };
+    this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0xb4d1) >>> 0);
+    this.echoes = new SlashEchoes(this.id, 4);
+    this.withHenchmen = opts.henchmen ?? true;
+  }
+
+  // ---------------------------------------------------------------- Actor basics
+  bounds(): Box3 {
+    return bodyBox({ pos: this.pos, radius: KING_R, height: KING_H });
+  }
+  alive(): boolean {
+    return this.health.alive;
+  }
+  hp(): number {
+    return this.health.hp;
+  }
+  maxHp(): number {
+    return this.health.max;
+  }
+  awareness(): Awareness {
+    return this.aware;
+  }
+  /** A major: never assassinated (an unaware King takes the AMBUSH instead). */
+  canBeAssassinatedBy(): boolean {
+    return false;
+  }
+  get engaged(): boolean {
+    return this.alive() && this.state !== 'dormant' && this.state !== 'return' && this.state !== 'dead';
+  }
+  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss: BossId } {
+    return { name: this.name, fortId: this.fortId, engaged: this.engaged, phase: this.phase, boss: this.boss };
+  }
+  currentState(): KingState {
+    return this.state;
+  }
+  henchmenList(): readonly BanditActor[] {
+    return this.henchmen;
+  }
+
+  notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.alive()) return;
+    if (reason === 'hit' || reason === 'boss') {
+      this.know(at, ctx.time);
+      this.engage(ctx);
+    } else if (reason === 'group' && this.fightable(ctx)) {
+      // a henchman's shout engages him only while the fight can happen (a living player in his arena or leash): a body
+      // alarm after a reset, with the player long gone, must not flip the gate shut and open again
+      this.know(at, ctx.time);
+      this.engage(ctx);
+    } else if (this.state === 'dormant') this.wantYaw = yawToward(this.pos, at);
+  }
+
+  // ---------------------------------------------------------------- hits: armour, poise, ambush
+  receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.alive()) return NO_HIT;
+    const p = ctx.player;
+    const fromPlayer = !!p && p.id === hit.attackerId;
+    // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
+    let dmgMul = 1;
+    let poiseMul = 1;
+    if (fromPlayer && !this.engaged && !this.ambushUsed && hit.kind !== 'shuriken') {
+      const above = hit.kind === 'drop' || p!.pos.y >= this.pos.y + KING_H - 0.3;
+      const f = forwardFromYaw(this.yaw);
+      const dx = p!.pos.x - this.pos.x;
+      const dz = p!.pos.z - this.pos.z;
+      const l = Math.hypot(dx, dz);
+      const behind = l > 1e-3 && -(dx * f.x + dz * f.z) / l >= Math.cos(deg(AMBUSH.behindDeg));
+      if (above || behind) {
+        this.ambushUsed = true;
+        dmgMul = AMBUSH.damageMul;
+        poiseMul = AMBUSH.bossPoiseMul;
+      }
+    }
+    // an 'assassination' can only reach him through a lax caller: it counts as a sword finisher
+    const asFinisher = hit.kind === 'assassination';
+    const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
+    // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
+    // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
+    const big = poiseOf(hit) >= KING_AI.armourBreakPoise || hit.kind === 'drop';
+    const openMul = this.state === 'stun' ? KING_AI.stunDamageMul : this.isOpen() || big || dmgMul > 1 ? 1 : KING_AI.guardedTakenMul;
+    const r = this.health.damage(raw * KING_AI.damageTakenMul * openMul * dmgMul);
+    this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
+    this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
+    if (fromPlayer) this.know(p!.pos, ctx.time);
+    this.engage(ctx);
+    if (r.killed) {
+      this.die(ctx);
+      return { applied: true, damage: r.damage, killed: true };
+    }
+    this.poiseIdle = 0;
+    let staggered = false;
+    // HYPER-ARMOUR: light blows take poise only in his openings (a masher in his face never breaks him); big blows
+    // (a full spin, a drop attack, the AMBUSH) always do
+    const armoured = !big && dmgMul === 1 && !this.isOpen();
+    if (this.state !== 'stagger' && this.state !== 'stun' && !armoured) {
+      this.poise -= (asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit)) * poiseMul;
+      if (this.poise <= 0 && this.state !== 'leap') {
+        this.poise = 0;
+        this.enterStagger();
+        staggered = true;
+      }
+    }
+    // RASH: struck while he walks in or waits, he answers at once
+    if (this.state === 'approach' && fromPlayer) this.decideIn = Math.min(this.decideIn, 0);
+    this.updatePhase();
+    return { applied: true, damage: r.damage, killed: false, staggered };
+  }
+
+  /** His openings: recoveries, a throw's release, the wall stun and a poise stagger. */
+  isOpen(): boolean {
+    return this.state === 'recover' || this.state === 'release' || this.state === 'stun' || this.state === 'stagger';
+  }
+  private enterStagger(): void {
+    this.abortAttack();
+    this.setState('stagger', K.staggerTime);
+  }
+
+  private updatePhase(): void {
+    const f = this.health.hp / this.health.max;
+    const ph: 1 | 2 | 3 = f <= K.henchmen.waves[1] ? 3 : f <= K.henchmen.waves[0] ? 2 : 1;
+    if (ph > this.phase) {
+      this.pendingWaves += ph - this.phase;
+      this.phase = ph;
+    }
+    if (f < K.enrageBelow) this.enraged = true;
+  }
+
+  private die(ctx: SimContext): void {
+    this.abortAttack();
+    this.setState('dead', 0);
+    this.vel = { x: 0, y: this.vel.y, z: 0 };
+    if (!this.defeatedEmitted) {
+      this.defeatedEmitted = true;
+      ctx.events.emit('bossDefeated', { enemyId: this.id, fortId: this.fortId, boss: this.boss });
+    }
+  }
+
+  // ---------------------------------------------------------------- engagement
+  private engage(ctx: SimContext): void {
+    if (!this.alive()) return;
+    if (this.aware !== 'alert') {
+      this.aware = 'alert';
+      ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'alert', reason: 'boss' });
+    }
+    if (this.engaged) return;
+    ctx.events.emit('bossEngaged', { enemyId: this.id, fortId: this.fortId, name: this.name, boss: this.boss });
+    this.setState('approach', 0);
+    this.decideIn = 0.3;
+    const at = this.lastKnown ?? ctx.player?.pos ?? this.pos;
+    for (const h of this.henchmen) if (h.alive()) h.notice(ctx, at, 'boss');
+  }
+
+  /** The fight is over for now (player dead / gone beyond the leash): reset everything and walk home. */
+  private disengage(ctx: SimContext): void {
+    ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
+    this.abortAttack();
+    this.health.reset();
+    this.poise = K.poise;
+    this.poiseIdle = Infinity;
+    this.phase = 1;
+    this.enraged = false;
+    this.pendingWaves = 0;
+    this.lastKnown = null;
+    this.lostAt = null;
+    this.targetId = null;
+    this.history = [];
+    this.aware = 'unaware';
+    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'unaware', reason: 'boss' });
+    // henchmen: the first `start` living ones stand down at the camp posts; extras leave; missing ones are refilled
+    const living = this.henchmen.filter((h) => h.alive());
+    living.forEach((h, k) => (k < K.henchmen.start ? h.standDown(ctx) : h.despawn()));
+    this.henchmen = this.henchmen.filter((h) => h.alive());
+    this.refillPending = true;
+    this.returnT = 0;
+    this.setState('return', 0);
+  }
+
+  // ---------------------------------------------------------------- per step
+  update(ctx: SimContext): void {
+    const dt = ctx.dt;
+    if (!this.placed) {
+      this.placed = true;
+      placeOnGround(ctx.physics, this.pos, KING_R);
+    }
+    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    this.squad.join(this);
+    this.health.tick(dt);
+    this.stateTime += dt;
+    this.wish = { x: 0, z: 0 };
+    this.steer.clearOutputs();
+    this.steer.tick(dt);
+    if (this.state === 'dead') {
+      this.deadTime += dt;
+      this.integrate(ctx, false);
+      this.updateAnim(dt);
+      return;
+    }
+    if (!this.henchSetUp) this.setUpHenchmen(ctx);
+    this.perceive(ctx);
+    const p = ctx.player;
+    // leash / death first: nothing of an abandoned fight acts this step
+    if (this.engaged) {
+      if (!p || !p.alive()) {
+        this.disengage(ctx);
+      } else if (!this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
+        this.disengage(ctx);
+      }
+    }
+    if (this.engaged && this.pendingWaves > 0) this.spawnWave(ctx);
+    if (this.refillPending && !this.engaged) this.refillHenchmen(ctx);
+    // poise regen (not while the player is lost to a phase: no regen then)
+    if (this.state !== 'stagger' && this.lostAt === null) {
+      this.poiseIdle += dt;
+      if (this.poiseIdle >= KING_AI.poiseRegenDelay) this.poise = Math.min(K.poise, this.poise + KING_AI.poiseRegen * dt);
+    }
+    let kinematic = false;
+    switch (this.state) {
+      case 'dormant':
+        this.dormant(ctx);
+        break;
+      case 'return':
+        this.walkHome(ctx);
+        break;
+      case 'approach':
+      case 'hold':
+        this.fight(ctx);
+        break;
+      case 'tell':
+        this.runTell(ctx);
+        break;
+      case 'retell':
+        this.runRetell(ctx);
+        kinematic = this.stepLeft > 0;
+        break;
+      case 'swing':
+        this.runSwing(ctx);
+        kinematic = true;
+        break;
+      case 'charge':
+        this.runCharge(ctx);
+        kinematic = true;
+        break;
+      case 'leap':
+        this.runLeap(ctx);
+        kinematic = true;
+        break;
+      case 'release':
+      case 'recover':
+      case 'stun':
+      case 'stagger':
+        this.runTimed(ctx);
+        break;
+    }
+    if (this.state === 'charge' || this.state === 'leap' || this.state === 'swing') kinematic = true;
+    this.integrate(ctx, kinematic);
+    this.updateAnim(dt);
+  }
+
+  /** A living, unphased player inside his arena or within his leash: a fight can happen. */
+  private fightable(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !p.alive() || this.isPhased(p)) return false;
+    return boxContains(this.courtyard, p.pos) || distXZ(p.pos, this.post) <= K.leash;
+  }
+
+  /**
+   * Entering his arena engages him — unless the player SNEAKS in or is above the arena floor (on the palisade, a crate
+   * stack, the watch platform): then only his senses do, which leaves the AMBUSH (behind / above) to a careful player.
+   */
+  private enteredArena(p: Actor): boolean {
+    if (!boxContains(this.courtyard, p.pos) || this.isPhased(p)) return false;
+    if (stealthOf(p).sneaking) return false;
+    return p.pos.y - this.post.y <= KING_AI.arenaFloorBand;
+  }
+
+  private isPhased(p: Actor): boolean {
+    const st = stealthOf(p);
+    return !!st.phased || !!st.untargetable;
+  }
+
+  private know(at: Vec3, time: number): void {
+    if (time < this.lastKnownTime) return;
+    this.lastKnown = { ...at };
+    this.lastKnownTime = time;
+  }
+
+  private perceive(ctx: SimContext): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.perceived = false;
+    this.targetId = null;
+    if (!p) return;
+    const engaged = this.engaged;
+    let sees = false;
+    if (!this.isPhased(p)) {
+      const s = canSee(ctx, { pos: this.pos, yaw: this.yaw }, p, {
+        range: engaged ? KING_AI.engagedRange : KING_AI.dormantRange,
+        halfAngleDeg: engaged ? KING_AI.engagedHalfAngleDeg : KING_AI.dormantHalfAngleDeg,
+        upDeg: 60,
+        downDeg: 60,
+        eyeHeight: KING_AI.eyeHeight,
+      });
+      sees = s.seen || canHear(this.pos, p) || (engaged && distXZ(p.pos, this.pos) <= KING_AI.feel && Math.abs(p.pos.y - this.pos.y) < 3);
+    }
+    if (sees) {
+      this.perceived = true;
+      this.targetId = p.id;
+      this.know(p.pos, ctx.time);
+      if (this.lostAt !== null) {
+        this.lostAt = null;
+        if (this.state === 'hold') this.setState('approach', 0);
+      }
+      this.squad?.share(p.pos, ctx.time, 3);
+    } else if (engaged && this.isPhased(p) && this.lostAt === null) {
+      this.lostAt = ctx.time;
+      this.lostFlurryDone = false;
+    }
+    if (this.state === 'dormant' || this.state === 'return') {
+      if (sees || this.enteredArena(p)) {
+        this.know(p.pos, ctx.time);
+        this.engage(ctx);
+      }
+    }
+  }
+
+  /** Where he strikes: the perceived player, else (within trackGrace / while lost) the last known position. */
+  private aimPoint(ctx: SimContext): Vec3 | null {
+    if (this.perceived && ctx.player) return ctx.player.pos;
+    if (this.lastKnown && (ctx.time - this.lastKnownTime <= KING_AI.trackGrace || this.lostAt !== null)) return this.lastKnown;
+    return this.lastKnown;
+  }
+
+  // ---------------------------------------------------------------- dormant / return
+  private dormant(ctx: SimContext): void {
+    if (distXZ(this.pos, this.post) > 0.5) this.walkTo(ctx, this.post, 0.4);
+    else this.wantYaw = this.spawn.yaw;
+  }
+  private walkHome(ctx: SimContext): void {
+    this.returnT += ctx.dt;
+    if (distXZ(this.pos, this.post) <= 0.6 || this.returnT >= KING_AI.returnCap) {
+      if (distXZ(this.pos, this.post) > 0.6) {
+        const spot = standable(ctx.physics, this.post.x, this.post.z, this.post.y, KING_R, KING_H);
+        if (spot) this.pos = { ...spot };
+      }
+      this.setState('dormant', 0);
+      this.wantYaw = this.spawn.yaw;
+      return;
+    }
+    this.walkTo(ctx, this.post, 0.4);
+  }
+
+  private walkTo(ctx: SimContext, goal: Vec3, arrive: number, speed: number = K.walkSpeed): boolean {
+    const g = this.clampInside(goal);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, g, speed, arrive, ctx.dt);
+    this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
+    if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
+    return r === 'moving';
+  }
+
+  /** A goal pulled inside the courtyard (his footprint inset). */
+  private clampInside(p: Vec3): Vec3 {
+    const c = this.courtyard;
+    const m = KING_R + KING_AI.insetMargin;
+    return { x: clamp(p.x, c.min.x + m, c.max.x - m), y: p.y, z: clamp(p.z, c.min.z + m, c.max.z - m) };
+  }
+
+  // ---------------------------------------------------------------- engaged: choose and approach
+  private fight(ctx: SimContext): void {
+    const p = ctx.player!;
+    // a PHASED player: finish nothing new except ONE flurry at the last known position, then hold the centre
+    if (this.lostAt !== null) {
+      const lk = this.lastKnown ?? this.pos;
+      if (!this.lostFlurryDone && ctx.time - this.lostAt <= KING_AI.lostFlurryWithin) {
+        const d = distXZ(this.pos, lk);
+        this.wantYaw = yawToward(this.pos, lk);
+        if (d <= KING_AI.flurryStart || ctx.time - this.lostAt >= KING_AI.lostFlurryWithin - 0.6) {
+          if (this.startAttack(ctx, 'flurry', lk)) this.lostFlurryDone = true;
+        } else this.walkTo(ctx, lk, KING_AI.flurryStart - 0.3, K.walkSpeed);
+        return;
+      }
+      this.lostFlurryDone = true;
+      if (this.state !== 'hold') this.setState('hold', 0);
+      const c = this.centre();
+      if (distXZ(this.pos, c) > 0.8) this.walkTo(ctx, c, 0.6);
+      else this.yaw = wrapAngle(this.yaw + KING_AI.lostTurnRate * ctx.dt);
+      this.wantYaw = this.yaw;
+      return;
+    }
+    const at = this.aimPoint(ctx) ?? p.pos;
+    const d = distXZ(this.pos, at);
+    this.wantYaw = yawToward(this.pos, at);
+    this.decideIn -= ctx.dt;
+    this.idleT += ctx.dt;
+    if (this.chainCharge) {
+      // enraged: the second charge of the pair, straight away
+      this.chainCharge = false;
+      if (d >= 3.5 && this.chargeLaneOk(ctx, at) && this.startAttack(ctx, 'charge', at, true)) return;
+    }
+    if (this.decideIn <= 0 && this.grounded && Math.abs(at.y - this.pos.y) < 2.5) {
+      const pick = this.choose(ctx, at, d);
+      if (pick && this.startAttack(ctx, pick, at)) return;
+    }
+    if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance);
+  }
+
+  private centre(): Vec3 {
+    const c = this.courtyard;
+    return { x: (c.min.x + c.max.x) / 2, y: this.post.y, z: (c.min.z + c.max.z) / 2 };
+  }
+
+  /** Rash: at range he charges or leaps (or throws), close in he flurries; at range never the same thing three times running. */
+  private choose(ctx: SimContext, at: Vec3, d: number): KingAttack | null {
+    // the variety rule gives way when it would leave him with nothing to do (he never stands idle for long)
+    const ok = (a: KingAttack) => this.idleT >= KING_AI.idleRelax || !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
+    const opts: [KingAttack, number][] = [];
+    // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option)
+    if (d <= KING_AI.flurryStart) return 'flurry';
+    const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
+    if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
+    if (d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
+    // the throw from cleaverThrow.minRange — or from closer when he has been unable to get at the player for a while
+    const throwFrom = this.idleT >= KING_AI.unreachableThrowAfter ? KING_AI.unreachableThrowMin : K.cleaverThrow.minRange;
+    if (d >= throwFrom && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
+    if (!opts.length) return null;
+    let sum = 0;
+    for (const [, w] of opts) sum += w;
+    let r = this.rng.next() * sum;
+    for (const [a, w] of opts) if ((r -= w) <= 0) return a;
+    return opts[opts.length - 1][0];
+  }
+
+  /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
+  private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    const sq = this.squad!;
+    const tell = this.tellFor(a, second);
+    const t0 = ctx.time + tell;
+    let times: number[];
+    switch (a) {
+      case 'flurry':
+        times = [t0, t0 + K.flurry.gap, t0 + 2 * K.flurry.gap];
+        break;
+      case 'charge': {
+        const run = K.charge.maxDistance / K.charge.speed;
+        times = [t0];
+        for (let t = 0.25; t < run + 0.01; t += 0.25) times.push(t0 + t);
+        break;
+      }
+      case 'chop':
+        times = [t0 + KING_AI.leapFlight];
+        break;
+      case 'throw':
+        times = [t0 + distXZ(this.pos, at) / K.cleaverThrow.speed];
+        break;
+    }
+    this.echoes.release(sq);
+    if (!this.echoes.canAll(sq, times)) return false;
+    this.echoes.reserve(sq, times);
+    this.attack = a;
+    this.idleT = 0;
+    this.chargeSecond = second;
+    this.swingIdx = 0;
+    this.once = new HitOnce();
+    this.atLastKnown = !this.perceived;
+    this.wantYaw = yawToward(this.pos, at);
+    this.setState('tell', tell);
+    const kind = a === 'charge' ? 'rush' : a === 'flurry' ? 'slash' : a === 'chop' ? 'slam' : 'throw';
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: tell });
+    if (a === 'charge') this.planLane(ctx);
+    return true;
+  }
+
+  private tellFor(a: KingAttack, second = false): number {
+    const base = a === 'charge' ? K.charge.telegraph : a === 'flurry' ? K.flurry.telegraph : a === 'chop' ? K.chop.telegraph : K.cleaverThrow.telegraph;
+    void second;
+    return this.enraged ? base * K.enrageTellMul : base;
+  }
+
+  // ---------------------------------------------------------------- the tell
+  private runTell(ctx: SimContext): void {
+    const at = this.aimPoint(ctx);
+    if (at && !(this.lostAt !== null && this.atLastKnown === false && false)) this.wantYaw = yawToward(this.pos, at);
+    if (this.attack === 'charge') this.planLane(ctx);
+    if (this.stateTime < this.stateLen - 1e-9) return;
+    switch (this.attack) {
+      case 'charge':
+        this.attackYaw = this.yaw;
+        this.chargeLeft = K.charge.maxDistance;
+        this.planLane(ctx);
+        this.chargeFrom = { ...this.pos };
+        this.setState('charge', 0);
+        break;
+      case 'flurry':
+        this.beginSwing(ctx);
+        break;
+      case 'chop':
+        this.beginLeap(ctx, at ?? this.pos);
+        break;
+      case 'throw':
+        this.releaseCleaver(ctx, at);
+        break;
+      default:
+        this.afterAttack(ctx);
+    }
+  }
+
+  private runTimed(ctx: SimContext): void {
+    if (this.stateTime < this.stateLen - 1e-9) return;
+    switch (this.state) {
+      case 'release':
+        this.setState('recover', KING_AI.throwRecover);
+        break;
+      case 'stagger':
+        this.poise = K.poise;
+        this.poiseIdle = Infinity;
+        this.afterAttack(ctx);
+        break;
+      default:
+        this.afterAttack(ctx);
+    }
+  }
+
+  private afterAttack(ctx: SimContext): void {
+    if (this.attack) this.history = [this.attack, ...this.history].slice(0, 2);
+    this.attack = null;
+    this.echoes.release(this.squad);
+    this.chargeFrom = this.chargeTo = null;
+    this.leapFrom = this.leapTo = null;
+    this.setState(this.lostAt !== null ? 'hold' : 'approach', 0);
+    this.decideIn = KING_AI.decideMin + this.rng.next() * (KING_AI.decideMax - KING_AI.decideMin);
+    void ctx;
+  }
+
+  /** An attack cut short (poise break, death, reset): the reservations go back, the body stops. */
+  private abortAttack(): void {
+    this.echoes.release(this.squad);
+    this.attack = null;
+    this.chainCharge = false;
+    this.chargeFrom = this.chargeTo = null;
+    this.leapFrom = this.leapTo = null;
+    this.stepLeft = 0;
+    this.vel.x = 0;
+    this.vel.z = 0;
+  }
+
+  // ---------------------------------------------------------------- CHARGE
+  /** The lane he would run (from his body along his current yaw), clipped where it would stop. */
+  private planLane(ctx: SimContext): void {
+    const f = forwardFromYaw(this.state === 'charge' ? this.attackYaw : this.yaw);
+    const len = this.state === 'charge' ? this.chargeLeft : K.charge.maxDistance;
+    const stop = this.travelLimit(ctx, this.pos, f, len, KING_AI.chargeMaxDrop);
+    const from = this.state === 'charge' && this.chargeFrom ? this.chargeFrom : { ...this.pos };
+    this.chargeTo = { x: this.pos.x + f.x * stop.dist, y: this.pos.y, z: this.pos.z + f.z * stop.dist };
+    if (this.state !== 'charge') this.chargeFrom = from;
+  }
+
+  /** Is the lane toward `at` clear for at least chargeMinLaneClear m? */
+  private chargeLaneOk(ctx: SimContext, at: Vec3): boolean {
+    const f = forwardFromYaw(yawToward(this.pos, at));
+    return this.travelLimit(ctx, this.pos, f, KING_AI.chargeMinLaneClear, KING_AI.chargeMaxDrop).dist >= KING_AI.chargeMinLaneClear - 1e-6;
+  }
+
+  /**
+   * How far his body can travel from `from` along `f` (≤ len) in sub-steps: a solid (wall, crate, closed gate) →
+   * 'wall'; unsupported ground (a drop deeper than maxDrop, a hazard) → 'edge'; his footprint leaving the courtyard
+   * through an opening → 'line'.
+   */
+  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
+    let at = { ...from };
+    let dist = 0;
+    while (dist < len - 1e-9) {
+      const s = Math.min(KING_AI.chargeSubstep, len - dist);
+      const nx = at.x + f.x * s;
+      const nz = at.z + f.z * s;
+      const g = ctx.physics.groundHeight(nx, nz, at.y + MOVE.stepHeight + 0.05);
+      const gy = Math.max(g.y, at.y - maxDrop);
+      const foot = Math.max(at.y, g.y) + 0.02;
+      // body room above a mountable step
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: nx, y: foot + (g.y > at.y ? 0 : MOVE.stepHeight), z: nz }, radius: KING_R, height: KING_H - MOVE.stepHeight - 0.05 })))
+        return { dist, why: 'wall', y: at.y };
+      if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
+      if (!this.footprintInside(nx, nz)) return { dist, why: 'line', y: at.y };
+      at = { x: nx, y: g.y >= at.y - maxDrop ? g.y : gy, z: nz };
+      dist += s;
+    }
+    return { dist, why: 'free', y: at.y };
+  }
+
+  private footprintInside(x: number, z: number): boolean {
+    const c = this.courtyard;
+    return x - KING_R >= c.min.x - 1e-6 && x + KING_R <= c.max.x + 1e-6 && z - KING_R >= c.min.z - 1e-6 && z + KING_R <= c.max.z + 1e-6;
+  }
+
+  private runCharge(ctx: SimContext): void {
+    const f = forwardFromYaw(this.attackYaw);
+    const want = Math.min(K.charge.speed * ctx.dt, this.chargeLeft);
+    const start = { ...this.pos };
+    const lim = this.travelLimit(ctx, this.pos, f, want, KING_AI.chargeMaxDrop);
+    this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
+    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (Number.isFinite(g.y) && Math.abs(g.y - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = g.y;
+    this.chargeLeft -= lim.dist;
+    this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
+    // the horns: his front sweeps the lane from where this step began to where it ended
+    const a = { x: start.x, y: start.y + 1.2, z: start.z };
+    const b = { x: this.pos.x + f.x * (KING_R + 0.2), y: this.pos.y + 1.2, z: this.pos.z + f.z * (KING_R + 0.2) };
+    for (const t of targetsInCapsule(ctx, a, b, K.charge.halfWidth, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
+      if (!this.once.first(t.id)) continue;
+      const side = rightFromYaw(this.attackYaw);
+      const s = (t.pos.x - this.pos.x) * side.x + (t.pos.z - this.pos.z) * side.z >= 0 ? 1 : -1;
+      const hit: MechanicsHitInfo = {
+        ...makeHit(this, t, { kind: 'enemyRush', damage: K.charge.damage, heavy: true, knockback: 0 }),
+        knockback: { x: f.x * KING_AI.chargeKnockback + side.x * s * 4, y: KING_AI.chargeKnockback * KING_AI.chargeLift, z: f.z * KING_AI.chargeKnockback + side.z * s * 4 },
+      };
+      deliverHit(ctx, t, hit);
+    }
+    if (lim.why === 'wall' || lim.why === 'edge') {
+      // WALL STUN: the intended punish
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.echoes.release(this.squad);
+      this.chainCharge = false;
+      this.setState('stun', K.charge.wallStun);
+      ctx.events.emit('shake', { trauma: 0.5 });
+      ctx.events.emit('wallContact', { id: this.id, pos: { ...this.pos }, normal: { x: -f.x, y: 0, z: -f.z } });
+      return;
+    }
+    if (this.chargeLeft <= 1e-6 || lim.why === 'line') {
+      this.vel = { x: 0, y: 0, z: 0 };
+      if (this.enraged && !this.chargeSecond && this.lostAt === null) {
+        // enraged: a second charge right away (it re-admits through the squad)
+        this.history = (['charge'] as KingAttack[]).concat(this.history).slice(0, 2);
+        this.attack = null;
+        this.echoes.release(this.squad);
+        this.chainCharge = true;
+        this.setState('approach', 0);
+        this.decideIn = KING_AI.chargeChainPause;
+        return;
+      }
+      this.setState('recover', K.charge.recover);
+    }
+  }
+
+  // ---------------------------------------------------------------- FLURRY
+  private beginSwing(ctx: SimContext): void {
+    this.attackYaw = this.yaw;
+    this.setState('swing', KING_AI.flurryActive);
+    this.stepLeft = KING_AI.flurryStep;
+    this.strikeSwing(ctx, true);
+  }
+  private runSwing(ctx: SimContext): void {
+    this.stepForward(ctx, KING_AI.flurryStep / KING_AI.flurryActive);
+    this.strikeSwing(ctx, false);
+    if (this.stateTime < this.stateLen - 1e-9) return;
+    this.swingIdx++;
+    this.once = new HitOnce();
+    if (this.swingIdx >= K.flurry.swings) {
+      this.setState('recover', K.flurry.recover);
+      return;
+    }
+    // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began)
+    const len = K.flurry.gap - KING_AI.flurryActive;
+    this.setState('retell', len);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
+  }
+  private runRetell(ctx: SimContext): void {
+    const at = this.aimPoint(ctx);
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (this.stateTime >= this.stateLen - 1e-9) this.beginSwing(ctx);
+  }
+  private strikeSwing(ctx: SimContext, first: boolean): void {
+    const w = this.flurryWedge();
+    if (first)
+      ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.swingIdx % 2 ? -25 : 25), radius: w.radius, arc: w.arc, comboIndex: this.swingIdx, air: false });
+    for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
+      if (!this.once.first(t.id)) continue;
+      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: K.flurry.damage, knockback: 8 }));
+    }
+  }
+  flurryWedge(): Wedge {
+    const c = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+    const yaw = this.state === 'swing' ? this.attackYaw : this.yaw;
+    return { ...facingWedge(c, yaw, K.flurry.range, K.flurry.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + KING_AI.flurryHeight };
+  }
+  /** A kinematic step along his facing (footing, solids and living bodies stop it). */
+  private stepForward(ctx: SimContext, speed: number): void {
+    if (this.stepLeft <= 0) return;
+    const f = forwardFromYaw(this.attackYaw);
+    let want = Math.min(this.stepLeft, speed * ctx.dt);
+    // never into a living body (the player he swings at stays a body's width away)
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive()) continue;
+      const ob = o.bounds();
+      const or = (ob.max.x - ob.min.x) / 2;
+      const dx = o.pos.x - this.pos.x;
+      const dz = o.pos.z - this.pos.z;
+      const along = dx * f.x + dz * f.z;
+      const lat = Math.abs(dx * f.z - dz * f.x);
+      if (along > 0 && lat < KING_R + or) want = Math.min(want, Math.max(0, along - (KING_R + or) - 0.05));
+    }
+    const lim = this.travelLimit(ctx, this.pos, f, want, MOVE.stepHeight);
+    this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
+    this.stepLeft -= want;
+    if (lim.why !== 'free') this.stepLeft = 0;
+  }
+
+  // ---------------------------------------------------------------- LEAPING CHOP
+  /** Where a leap at `at` would land (≤ leapRangeMax, standable, the arc clear), or null. */
+  private leapLanding(ctx: SimContext, at: Vec3): Vec3 | null {
+    const d = distXZ(this.pos, at);
+    const dir = { x: (at.x - this.pos.x) / Math.max(d, 1e-6), z: (at.z - this.pos.z) / Math.max(d, 1e-6) };
+    const dd = Math.min(d, KING_AI.leapRangeMax);
+    for (const frac of [1, 0.85, 0.7, 0.55]) {
+      const s = dd * frac;
+      if (s < 2) break;
+      const c = this.clampInside({ x: this.pos.x + dir.x * s, y: at.y, z: this.pos.z + dir.z * s });
+      // he lands on his own floor (never on a crate stack or the platform: he could not leap at a perched player)
+      const spot = standable(ctx.physics, c.x, c.z, this.pos.y, KING_R, KING_H);
+      if (!spot || !this.footprintInside(spot.x, spot.z) || Math.abs(spot.y - this.pos.y) > MOVE.stepHeight) continue;
+      if (this.arcClear(ctx, this.pos, spot)) return spot;
+    }
+    return null;
+  }
+  private arcPoint(a: Vec3, b: Vec3, f: number): Vec3 {
+    const top = Math.max(a.y, b.y) + KING_AI.leapApex;
+    // a parabola through a (f 0), b (f 1) with its apex at `top`
+    const y = (1 - f) * (1 - f) * a.y + 2 * f * (1 - f) * (2 * top - (a.y + b.y) / 2) + f * f * b.y;
+    return { x: a.x + (b.x - a.x) * f, y, z: a.z + (b.z - a.z) * f };
+  }
+  private arcClear(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    // every frame of the flight (the body follows arcPoint exactly), with its full footprint
+    const n = Math.ceil(KING_AI.leapFlight / ctx.dt) * 2;
+    for (let k = 1; k <= n; k++) {
+      const p = this.arcPoint(a, b, k / n);
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.02, z: p.z }, radius: KING_R, height: KING_H - 0.04 }))) return false;
+    }
+    if (hazardFor(ctx.physics, b, KING_R, KING_H)) return false;
+    return true;
+  }
+  private beginLeap(ctx: SimContext, at: Vec3): void {
+    const land = this.leapLanding(ctx, at);
+    if (!land) {
+      this.setState('recover', 0.4);
+      return;
+    }
+    this.leapFrom = { ...this.pos };
+    this.leapTo = land;
+    this.attackYaw = yawToward(this.pos, land);
+    this.yaw = this.attackYaw;
+    this.setState('leap', KING_AI.leapFlight);
+    ctx.events.emit('dropStart', { ownerId: this.id, from: { ...this.pos }, to: { ...land }, duration: KING_AI.leapFlight, radius: K.chop.radius });
+    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
+  }
+  private runLeap(ctx: SimContext): void {
+    const a = this.leapFrom!;
+    const b = this.leapTo!;
+    const f = clamp(this.stateTime / this.stateLen, 0, 1);
+    const prev = { ...this.pos };
+    this.pos = this.arcPoint(a, b, f);
+    this.vel = { x: (this.pos.x - prev.x) / ctx.dt, y: (this.pos.y - prev.y) / ctx.dt, z: (this.pos.z - prev.z) / ctx.dt };
+    if (f < 1 - 1e-9) return;
+    this.pos = { ...b };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.grounded = true;
+    const hit = targetsInRing(ctx, b, K.chop.radius / 2, K.chop.radius, KING_AI.leapBand, hostileTo(this.faction));
+    for (const t of hit) {
+      if (!this.once.first(t.id)) continue;
+      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: K.chop.damage, heavy: true, knockback: KING_AI.leapKnockback, from: b }));
+    }
+    ctx.events.emit('land', { id: this.id, pos: { ...b }, impact: 14 });
+    ctx.events.emit('shake', { trauma: 0.55 });
+    this.leapFrom = this.leapTo = null;
+    this.ringShow = { center: { ...b }, until: ctx.time + 0.15 };
+    if (this.poise <= 0) this.enterStagger();
+    else this.setState('recover', K.chop.recover);
+  }
+  private ringShow: { center: Vec3; until: number } | null = null;
+
+  // ---------------------------------------------------------------- CLEAVER THROW
+  private releaseCleaver(ctx: SimContext, at: Vec3 | null): void {
+    this.throwReadyAt = ctx.time + K.cleaverThrow.cooldown;
+    const p = ctx.player;
+    const origin = { x: this.pos.x + forwardFromYaw(this.yaw).x * 0.9, y: this.pos.y + 2.0, z: this.pos.z + forwardFromYaw(this.yaw).z * 0.9 };
+    const aim = this.perceived && p ? chestOf(p) : at ? { x: at.x, y: at.y + 1.0, z: at.z } : null;
+    if (aim && ctx.physics.lineOfSight(origin, aim)) {
+      const dx = aim.x - origin.x;
+      const dy = aim.y - origin.y;
+      const dz = aim.z - origin.z;
+      const l = Math.hypot(dx, dy, dz) || 1;
+      const v = K.cleaverThrow.speed;
+      throwShuriken(ctx, this.deps.shuriken, {
+        kind: CLEAVER_KIND,
+        radius: KING_AI.cleaverRadius,
+        ownerId: this.id,
+        faction: 'enemy',
+        pos: origin,
+        vel: { x: (dx / l) * v, y: (dy / l) * v, z: (dz / l) * v },
+        damage: K.cleaverThrow.damage,
+        hitKind: 'enemyShuriken',
+        gravity: 0,
+        life: KING_AI.cleaverLife,
+      });
+    }
+    this.setState('release', KING_AI.throwRelease);
+  }
+
+  // ---------------------------------------------------------------- henchmen
+  private setUpHenchmen(ctx: SimContext): void {
+    this.henchSetUp = true;
+    if (!this.withHenchmen) return;
+    // bandits the level already placed in his squad inside his arena are his henchmen
+    for (const a of ctx.actors) if (isBandit(a) && a.alive() && a.groupId === this.groupId && boxContains(this.courtyard, a.pos)) this.henchmen.push(a);
+    this.henchPosts = this.henchmen.map((h) => h.postOf());
+    // the rest stand round him
+    const need = K.henchmen.start - this.henchmen.length;
+    for (let k = 0, made = 0; k < 12 && made < need; k++) {
+      const a = this.yaw + Math.PI + (k % 2 ? 1 : -1) * (0.9 + Math.floor(k / 2) * 0.5) + (k === 0 ? 0 : 0);
+      const r = KING_AI.henchPostRadius;
+      const c = this.clampInside({ x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r });
+      const spot = standable(ctx.physics, c.x, c.z, this.pos.y, 0.35, 1.7);
+      if (!spot || this.henchPosts.some((q) => distXZ(q, spot) < 1.2) || distXZ(spot, this.pos) < KING_R + 0.6) continue;
+      this.henchPosts.push(spot);
+      this.addHenchman(ctx, spot, this.yaw);
+      made++;
+    }
+  }
+
+  private addHenchman(ctx: SimContext, at: Vec3, yaw: number): BanditActor {
+    const b = createBanditActor({ id: ctx.nextId(), kind: 'ninja', class: 'bandit', pos: { ...at }, yaw, groupId: this.groupId }, this.level, this.deps);
+    this.henchmen.push(b);
+    addActor(ctx, b);
+    return b;
+  }
+
+  private aliveHenchmen(): BanditActor[] {
+    return this.henchmen.filter((h) => h.alive());
+  }
+
+  /** HP crossed a wave threshold: up to waveSize henchmen vault in at the arena edge (never more than maxAlive alive). */
+  private spawnWave(ctx: SimContext): void {
+    if (!this.withHenchmen) {
+      this.pendingWaves = 0;
+      return;
+    }
+    this.pendingWaves--;
+    const n = Math.min(K.henchmen.waveSize, K.henchmen.maxAlive - this.aliveHenchmen().length);
+    if (n <= 0) return;
+    const p = ctx.player!;
+    for (const e of this.entryPoints(ctx, p, n)) {
+      const b = this.addHenchman(ctx, e.from, yawToward(e.to, p.pos));
+      b.vaultIn(ctx, e.from, e.to, KING_AI.vaultTime, p.pos);
+    }
+  }
+
+  /**
+   * Where henchmen vault in: from the level's marked entrances (Fort.entrances) — else the arena edge — the points
+   * farthest from the player, preferring those out of his camera view; each a standable landing ENTRY_INSET inside the
+   * courtyard edge, with a hop that starts VAULT_HEIGHT above it.
+   */
+  private entryPoints(ctx: SimContext, p: Actor, n: number): { from: Vec3; to: Vec3 }[] {
+    const c = this.courtyard;
+    const fort = this.level.forts.find((f) => f.id === this.fortId);
+    const inset = KING_AI.entryInset + 0.35;
+    const cands: Vec3[] = [];
+    const onEdge = (x: number, z: number): Vec3 => ({ x: clamp(x, c.min.x + inset, c.max.x - inset), y: this.post.y, z: clamp(z, c.min.z + inset, c.max.z - inset) });
+    if (fort && fort.entrances.length) {
+      for (const e of fort.entrances) {
+        // sample the entrance's footprint, pulled inside the courtyard edge
+        for (const fx of [0.2, 0.5, 0.8])
+          for (const fz of [0.2, 0.5, 0.8]) cands.push(onEdge(e.min.x + (e.max.x - e.min.x) * fx, e.min.z + (e.max.z - e.min.z) * fz));
+      }
+    }
+    if (!cands.length) {
+      for (let t = 0; t < 1; t += 1 / 24) {
+        const w = c.max.x - c.min.x;
+        const d = c.max.z - c.min.z;
+        const per = 2 * (w + d);
+        let s = t * per;
+        let q: Vec3;
+        if (s < w) q = onEdge(c.min.x + s, c.min.z);
+        else if ((s -= w) < d) q = onEdge(c.max.x, c.min.z + s);
+        else if ((s -= d) < w) q = onEdge(c.max.x - s, c.max.z);
+        else q = onEdge(c.min.x, c.max.z - (s - w));
+        cands.push(q);
+      }
+    }
+    const scored: { to: Vec3; score: number }[] = [];
+    for (const q of cands) {
+      const spot = standable(ctx.physics, q.x, q.z, this.post.y, 0.35, 1.7);
+      if (!spot) continue;
+      if (ctx.actors.some((a) => a.alive() && a !== p && distXZ(a.pos, spot) < 1.2)) continue;
+      const hidden = !inPlayerView(ctx, p, { x: spot.x, y: spot.y + 1, z: spot.z }, 50);
+      scored.push({ to: spot, score: distXZ(spot, p.pos) + (hidden ? 100 : 0) });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    const out: { from: Vec3; to: Vec3 }[] = [];
+    for (const s of scored) {
+      if (out.length >= n) break;
+      if (out.some((o) => distXZ(o.to, s.to) < 2.5)) continue;
+      out.push({ from: { x: s.to.x, y: s.to.y + KING_AI.vaultHeight, z: s.to.z }, to: s.to });
+    }
+    return out;
+  }
+
+  /** After a reset: refill to `start` living henchmen at the camp posts (posts nobody stands on). */
+  private refillHenchmen(ctx: SimContext): void {
+    if (!this.withHenchmen) {
+      this.refillPending = false;
+      return;
+    }
+    const living = this.aliveHenchmen();
+    if (living.length >= K.henchmen.start) {
+      this.refillPending = false;
+      return;
+    }
+    for (const post of this.henchPosts) {
+      if (this.aliveHenchmen().length >= K.henchmen.start) break;
+      if (living.some((h) => distXZ(h.postOf(), post) < 0.6)) continue;
+      if (ctx.actors.some((a) => a.alive() && distXZ(a.pos, post) < 1.0)) continue;
+      const spot = standable(ctx.physics, post.x, post.z, post.y, 0.35, 1.7);
+      if (spot) this.addHenchman(ctx, spot, this.spawn.yaw).ignoreBodies(ctx);
+    }
+    if (this.aliveHenchmen().length >= K.henchmen.start) this.refillPending = false;
+  }
+
+  // ---------------------------------------------------------------- body
+  private integrate(ctx: SimContext, kinematic: boolean): void {
+    const dt = ctx.dt;
+    if (kinematic) {
+      if (this.state !== 'leap') {
+        const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
+        this.grounded = Number.isFinite(g.y) && this.pos.y - g.y < 0.05;
+      } else this.grounded = false;
+      if (this.state !== 'charge') this.turn(dt);
+      return;
+    }
+    const rooted = this.state !== 'approach' && this.state !== 'hold' && this.state !== 'dormant' && this.state !== 'return';
+    const wx = rooted ? 0 : this.wish.x;
+    const wz = rooted ? 0 : this.wish.z;
+    const rate = 30 * dt;
+    const dx = wx - this.vel.x;
+    const dz = wz - this.vel.z;
+    const l = Math.hypot(dx, dz);
+    if (l <= rate) {
+      this.vel.x = wx;
+      this.vel.z = wz;
+    } else {
+      this.vel.x += (dx / l) * rate;
+      this.vel.z += (dz / l) * rate;
+    }
+    // never a step out of the courtyard, off a drop or into a hazard
+    if (this.alive() && (this.vel.x !== 0 || this.vel.z !== 0)) {
+      const nx = this.pos.x + this.vel.x * dt;
+      const nz = this.pos.z + this.vel.z * dt;
+      const inside = this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
+      if (!inside || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, KING_AI.walkMaxDrop)) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
+    if (this.alive()) this.turn(dt);
+    this.vel.y = applyGravity(this.vel.y, dt);
+    const body: Body = { pos: this.pos, vel: this.vel, radius: KING_R, height: KING_H };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    this.steer.observeWalls(c.walls);
+  }
+
+  private turn(dt: number): void {
+    if (this.state === 'stun' || this.state === 'stagger' || this.state === 'swing' || this.state === 'leap' || this.state === 'charge' || this.state === 'dead') return;
+    const rate =
+      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : this.state === 'hold' ? 0 : K.turnRate;
+    const d = angleDiff(this.yaw, this.wantYaw);
+    this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
+  }
+
+  private setState(s: KingState, len: number): void {
+    this.state = s;
+    this.stateTime = 0;
+    this.stateLen = len;
+  }
+
+  private chest(): Vec3 {
+    return { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+  }
+
+  // ---------------------------------------------------------------- view
+  private currentAnim(): AnimState {
+    switch (this.state) {
+      case 'dead':
+        return 'dead';
+      case 'tell':
+      case 'retell':
+        return 'windup';
+      case 'swing':
+        return 'attack';
+      case 'charge':
+        return 'rush';
+      case 'leap':
+        return 'slam';
+      case 'release':
+        return 'throw';
+      case 'recover':
+        return 'recover';
+      case 'stun':
+      case 'stagger':
+        return 'stagger';
+      default:
+        break;
+    }
+    if (!this.grounded) return 'fall';
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp > 0.3) return 'walk';
+    return 'idle';
+  }
+  private updateAnim(dt: number): void {
+    const a = this.currentAnim();
+    if (a !== this.anim) {
+      this.anim = a;
+      this.animTime = 0;
+    } else this.animTime += dt;
+  }
+  private progress(): number {
+    if (this.state === 'dead') return clamp(this.deadTime / 2, 0, 1);
+    return this.stateLen > 0 ? clamp(this.stateTime / this.stateLen, 0, 1) : 0;
+  }
+
+  view(): CharacterView {
+    const tell = this.state === 'tell' || this.state === 'retell';
+    const kind = this.attack === 'charge' ? 'rush' : this.attack === 'flurry' ? 'slash' : this.attack === 'chop' ? 'slam' : this.attack === 'throw' ? 'throw' : null;
+    const phase = tell ? 'startup' : this.state === 'swing' || this.state === 'charge' || this.state === 'leap' || this.state === 'release' ? 'active' : this.state === 'recover' ? 'recovery' : null;
+    return {
+      id: this.id,
+      kind: 'shogun',
+      boss: this.boss,
+      pos: { ...this.pos },
+      vel: { ...this.vel },
+      yaw: this.yaw,
+      anim: this.anim,
+      animTime: this.animTime,
+      animProgress: this.progress(),
+      comboIndex: this.attack === 'flurry' ? this.swingIdx : 0,
+      charge: 0,
+      grounded: this.grounded,
+      wallNormal: null,
+      climbDir: null,
+      height: KING_H,
+      hp: this.health.hp,
+      maxHp: this.health.max,
+      invulnerable: false,
+      hitFlash: this.health.flash01,
+      awareness: this.aware,
+      hidden: false,
+      aim: null,
+      targetId: this.engaged ? this.targetId : null,
+      ...(tell && kind ? { telegraph: kind, telegraphCommitted: true } : {}),
+      ...(phase ? { attackPhase: phase } : {}),
+    };
+  }
+
+  // ---------------------------------------------------------------- POC / tests
+  debugInfo(): KingDebug {
+    let lane: KingDebug['lane'] = null;
+    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: K.charge.halfWidth, locked: this.state === 'charge' };
+    let ring: KingDebug['ring'] = null;
+    if (this.state === 'leap' && this.leapTo) ring = { center: this.leapTo, radius: K.chop.radius };
+    else if (this.ringShow && this.state === 'recover') ring = { center: this.ringShow.center, radius: K.chop.radius };
+    const flurry = this.attack === 'flurry' && (this.state === 'tell' || this.state === 'retell' || this.state === 'swing');
+    return {
+      state: this.state,
+      stateTime: this.stateTime,
+      attack: this.attack,
+      poise: this.poise,
+      phase: this.phase,
+      enraged: this.enraged,
+      engaged: this.engaged,
+      swing: this.swingIdx,
+      lane,
+      ring,
+      wedge: flurry ? this.flurryWedge() : null,
+      striking: this.state === 'swing',
+      henchmenAlive: this.aliveHenchmen().length,
+      lost: this.lostAt !== null,
+      courtyard: this.courtyard,
+      post: { ...this.post },
+    };
+  }
+
+  /** Engage and start `a` at the player right now (squad rules apply; returns whether it started). */
+  debugStartAttack(a: KingAttack, ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!this.alive() || !p) return false;
+    this.know(p.pos, ctx.time);
+    this.perceived = true;
+    this.engage(ctx);
+    if (this.state !== 'approach' && this.state !== 'hold') return false;
+    this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
+    if (a === 'chop' && !this.leapLanding(ctx, p.pos)) return false;
+    if (!this.startAttack(ctx, a, p.pos)) return false;
+    this.stateTime = -ctx.dt; // called between steps: the next step's tick is the tell's first
+    return true;
+  }
+  private cycle = 0;
+  /** POC key V: the next attack of the cycle charge → flurry → chop → throw, now. */
+  debugCycleAttack(ctx: SimContext): string {
+    const order: KingAttack[] = ['charge', 'flurry', 'chop', 'throw'];
+    for (let k = 0; k < 4; k++) {
+      const a = order[(this.cycle + k) % 4];
+      if (this.debugStartAttack(a, ctx)) {
+        this.cycle = (this.cycle + k + 1) % 4;
+        return a;
+      }
+    }
+    return 'busy';
+  }
+  /** Tests: set HP to a fraction of max (crossing thresholds queues waves / enrage like damage would). */
+  debugSetHpFrac(f: number): void {
+    this.health.hp = Math.max(1, this.health.max * f);
+    this.updatePhase();
+  }
+}
+
+export const isKing = (a: Actor): a is BanditKing => a instanceof BanditKing;
+
+/** The King for a spawn: actor id = spawn.id, arena = fortOf(level, spawn).courtyard. */
+export function makeBanditKing(spawn: EnemySpawn, level: Level, deps: EnemyDeps, opts: KingOptions = {}): BanditKing {
+  return new BanditKing(spawn, fortOf(level, spawn), deps, level, opts);
+}
+
+/** EnemyFactory for `kind: 'shogun', boss: 'banditKing'` spawns. */
+export const createBanditKing: EnemyFactory = (spawn, level, deps) => makeBanditKing(spawn, level, deps);
+
+/**
+ * The game's shogun factory with the Bandit King selected for `spawn.boss === 'banditKing'`; every other shogun spawn
+ * goes to `fallback` (e.g. createShogun). Wire: `spawnEnemies(level, { …, shogun: withBanditKing(createShogun) }, …)`.
+ */
+export function withBanditKing(fallback: EnemyFactory, opts: KingOptions = {}): EnemyFactory {
+  return (spawn, level, deps) => (spawn.boss === 'banditKing' ? makeBanditKing(spawn, level, deps, opts) : fallback(spawn, level, deps));
+}

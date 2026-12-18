@@ -46,10 +46,10 @@ export function campSolids(): Solid[] {
     S(box3(-11.5, 2.2, -10.5, -10.5, 3.2, -9.5), 'wood', 'crate'),
     S(box3(6, 0, -9, 8.5, 1.6, -7), 'wood', 'crate'),
     S(box3(2, 0, 9, 3.6, 1.2, 10.6), 'wood', 'crate'),
-    S(box3(-13, 0, 6, -10.6, 2.0, 8), 'wood', 'crate'),
+    S(box3(-14.4, 0, 6, -12, 2.0, 8), 'wood', 'crate'), // flush with the west palisade (no nook)
     S(box3(8.5, 0, -2.5, 10.5, 1.8, -0.8), 'wood', 'crate'), // beside lane E (south side)
-    // watch platform (NE): a 3 m tall climbable stack — a drop-in perch
-    S(box3(10, 0, 10, 13.2, 3.0, 13.2), 'wood', 'platform', { climbable: true }),
+    // watch platform (NE corner, flush with the palisade: no nook a body could hide in): a 3 m climbable stack — a perch
+    S(box3(11.2, 0, 11.2, 14.4, 3.0, 14.4), 'wood', 'platform', { climbable: true }),
   ];
   return out;
 }

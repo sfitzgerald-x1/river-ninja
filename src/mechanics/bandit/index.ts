@@ -8,3 +8,4 @@ export const createBandit: EnemyFactory = createBanditActor;
 
 export { BanditActor, BANDIT_AI, isBandit, type BanditDebug } from './bandit';
 export { CAMP, campLevel, campFort, campSolids, campfireBandits, kingSpawn, type CampOptions } from './arena';
+export { BanditKing, createBanditKing, isKing, KING_AI, makeBanditKing, withBanditKing, type KingAttack, type KingDebug, type KingOptions, type KingState } from './king';
