@@ -56,10 +56,17 @@ const stepWith = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: nu
   w.step(w.input(['forward'], [F]));
   commit(w, result, moved);
 };
+/** Does the Player call the hook itself (movement v4.3)? Then these hand-driven cases are covered by the real ones. */
+const realHook = (): boolean => {
+  const w = arena();
+  w.step(w.input(['forward'], [F]));
+  return ev(w, 'teleport').length === 2;
+};
 
 describe('A3 · 1: nothing a Phase step grants is published before the motor answers (afterMotor)', () => {
   useDepth(ALL_ON);
   it("'applied' with real displacement: the half charge, vanish + i-frames on THIS step's directive, 12 protected ticks, events with the real `to`", () => {
+    if (realHook()) return; // (the Player drives the hook: the independent / abilities tests cover it)
     const w = arena();
     stepWith(w, 'applied', 6);
     expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
@@ -76,6 +83,7 @@ describe('A3 · 1: nothing a Phase step grants is published before the motor ans
     expect(n).toBe(Math.round(ABILITY.phase.iframes / FIXED_DT));
   });
   it("'blocked', no answer, or an 'applied' with too little displacement: NOTHING is spent or published (a same-step hit lands)", () => {
+    if (realHook()) return; // (the Player drives the hook: the independent / abilities tests cover it)
     for (const [result, moved] of [['blocked', 0], [undefined, 0], ['applied', 0], ['applied', ABILITY.phase.minDistance - 0.1]] as const) {
       const w = arena();
       stepWith(w, result, moved);
@@ -89,6 +97,7 @@ describe('A3 · 1: nothing a Phase step grants is published before the motor ans
     }
   });
   it('a refused follow-up keeps the first step\'s 12 protected ticks and its refill deadline; a very late refused attempt does not postpone the refill', () => {
+    if (realHook()) return; // (the Player drives the hook: the independent / abilities tests cover it)
     const w = arena();
     stepWith(w, 'applied', 6);
     let n = 1;
