@@ -28,6 +28,7 @@ export class UpperBlend {
   private previousBlade = new T.Quaternion();
   private bladeSize = new T.Vector3();
   private tracking = false;
+  private contact = false;
   private sample = -1;
   private applied = false;
   private start = new T.Quaternion();
@@ -84,6 +85,10 @@ export class UpperBlend {
       for (const j of this.joints) j.bone.quaternion.copy(j.raw);
       this.applied = false;
     }
+    // A skipped or accelerated draw can run out of startup before the
+    // crossfade is over. Never blend a hidden grip over a damaging stroke.
+    this.contact = v.attackPhase === 'active' && (this.progress < 1 || this.contact);
+    if (this.contact) this.progress = 1;
     if (this.progress >= 1) return;
     // dt on entry belongs to the previous pose. At 15 Hz it can consume
     // the entire draw before the first attack sample is even displayed.
@@ -134,6 +139,7 @@ export class UpperBlend {
   }
 
   finish(rig: Rig, ik: Contacts) {
+    if (this.contact) return;
     if (this.progress >= 1 && !this.tracking) {
       // A hidden blade still has a grip. Do not teleport its origin between
       // the hand and the centre of the capsule as the draw begins or ends.

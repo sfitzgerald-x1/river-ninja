@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
 import { caneDepth, caneProfile } from './bamboo';
@@ -96,12 +97,14 @@ function caneTemplate(legacyBox: boolean) {
 }
 
 export class StemBatches {
+  private readonly range=new Range<Stem>(forestReach);
   readonly meshes: T.InstancedMesh[] = [];
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
 
-  constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
+  constructor(stems: Stem[], material: T.Material, sun: T.Vector3) {
+    for(const stem of stems) this.range.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     this.direction = sun.clone().normalize();
     for (const slot of [0,1,2,3]) {
       const bamboo=slot===1||slot===2;
@@ -136,13 +139,17 @@ export class StemBatches {
     }
   }
 
-  update(eye: T.Vector3) {
-    const meshes = this.meshes, stems = this.stems, sun = this.direction;
+  update(eye: T.Vector3, overview?: boolean) {
+    const survey=surveyView(eye,overview);
+    this.range.pick(eye,survey);
+    const meshes = this.meshes, stems = this.range.nearby, sun = this.direction;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
-    for (let i=0; i<stems.length; i++) {
+    for (let i=0; i<this.range.count; i++) {
       const stem = stems[i];
       if (!stem.active) continue;
+      const m=stem.transform.elements;
+      if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
       const slot = stem.batch;
       if (stem.visible) {
         // Squared distance to the box, not its centre. Stay scalar here:

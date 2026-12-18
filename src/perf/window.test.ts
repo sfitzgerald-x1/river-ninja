@@ -182,3 +182,91 @@ describe('measurement window through the driver hooks', () => {
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
   });
 });
+
+describe('the attack workload (cap.invulnerable)', () => {
+  it('an incoming hit LANDS (applied, damage dealt) but never kills; refill tops HP back up', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    const blow = { attackerId: 99, kind: 'shogunHeavy' as const, damage: 50, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: true };
+    cap.invulnerable = true;
+    try {
+      const r = player.receiveHit(blow, ctx);
+      expect(r.applied).toBe(true); // it lands: the attacker's landed-hit logic runs as in play
+      expect(r.killed).toBe(false);
+      expect(player.alive()).toBe(true);
+      expect(player.hp()).toBe(player.maxHp());
+      (player as unknown as { health: { hp: number } }).health.hp = 1; // a hazard took pips
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // off (and past the landed hit's mercy window): the same blow kills
+    (player as unknown as { health: { invuln: number } }).health.invuln = 0;
+    const r = player.receiveHit({ ...blow }, ctx);
+    expect(r.killed).toBe(true);
+  });
+});
+
+describe('the attack workload and REAL hazards (the test range deep-water pool)', () => {
+  it('water returns the player to safe ground (rule-agnostic: at most one pip); a real pip (direct hit) is refilled; the stand point never picks the pool', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const { StandPoint } = await import('./engage');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    cap.player = null; // (this file's earlier test instrumented another player: instrument THIS one, as the page does)
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const damaged: number[] = [];
+    sim.events.on('playerDamaged', (e) => damaged.push(e.hp));
+    const body = player as unknown as { pos: { x: number; y: number; z: number }; health: { invuln: number } };
+    const inWater = () => sim.physics.inZone(player.bounds(), 'deepWater');
+    // 1. into the pool (zone x −24…−12, z 44…56, y −4…−0.4): wait for the RETURN by position — whatever the water rule
+    //    (a pip, or none: "water never hurts the player"), he ends on safe ground outside every deep-water zone
+    body.pos.x = -18;
+    body.pos.z = 50;
+    body.pos.y = -1.5;
+    expect(inWater()).toBe(true);
+    cap.invulnerable = true;
+    try {
+      for (let i = 0; i < 10 && inWater(); i++) sim.step(emptyInput(), FIXED_DT);
+      expect(inWater()).toBe(false); // returned to safe ground
+      expect(player.alive()).toBe(true);
+      expect(damaged.length).toBeLessThanOrEqual(1);
+      expect(player.hp()).toBeGreaterThanOrEqual(player.maxHp() - 1);
+      // 2. a REAL pip loss (a direct hit through the real handler, the workload off), then the workload's refill
+      cap.refill(); // (back to full first, whatever step 1 took)
+      expect(player.hp()).toBe(player.maxHp());
+      body.health.invuln = 0; // (past any mercy window from step 1)
+      cap.invulnerable = false;
+      const before = damaged.length;
+      const r = player.receiveHit({ attackerId: 99, kind: 'enemySlash', damage: 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: false }, sim.context(emptyInput(), FIXED_DT));
+      expect(r.applied).toBe(true);
+      expect(damaged.length).toBe(before + 1);
+      expect(player.hp()).toBe(player.maxHp() - 1);
+      cap.invulnerable = true;
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // the stand point: never in the pool, and the pool itself is not a safe fallback
+    const stand = new StandPoint(sim.physics, level);
+    const floor = sim.physics.groundHeight(-18, 50).y;
+    expect(stand.safe(-18, 50, floor)).toBe(false);
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const p = stand.near({ x: -18, y: floor, z: 50 }, yaw);
+      if (!p) continue;
+      const b = { min: { x: p.x - 0.35, y: p.y + 0.05, z: p.z - 0.35 }, max: { x: p.x + 0.35, y: p.y + 1.7, z: p.z + 0.35 } };
+      expect(sim.physics.inZone(b, 'deepWater') || sim.physics.inZone(b, 'killVolume')).toBe(false);
+    }
+  });
+});

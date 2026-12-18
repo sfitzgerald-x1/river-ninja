@@ -163,6 +163,87 @@ export function steppingStone(radius:number,h:number,seed:number) {
   return g.setIndex(idx);
 }
 
+/** A water-worn marker. The belly fixes the long diameter even when
+ * the crown leans; the four rings stay inside a unit-diameter disc. */
+export function roadRock(seed:number) {
+  const r=new Rng(seed),breadth=r.range(.67,.96),lean=r.range(-.14,.14);
+  const color=new T.Color(r.pick(['#e3d7be','#c5cbd0','#d9cfbc','#c5c1b6']));
+  const xyz:number[]=[],rgb:number[]=[],index:number[]=[];
+  const point=(x:number,y:number,z:number,v:number)=>{
+    xyz.push(x,y,z);rgb.push(v*color.r,v*color.g,v*color.b);
+  };
+  for(let i=0;i<8;i++) {
+    const angle=i*Math.PI/4+(i%4?r.range(-.13,.13):0);
+    const radius=i%4?r.range(.43,.5):.5,x=radius*Math.cos(angle),z=radius*breadth*Math.sin(angle);
+    const tilt=.17*x+lean*z;
+    point(.77*x,-.42,.77*z,.035);
+    point(x,.15+tilt,z,.075);
+    point(.89*x,.55+tilt+r.range(-.08,.08),.89*z,r.range(.29,.56));
+    point(.55*x+lean,.85+tilt,.55*z,r.range(.73,1.08));
+    const a=i*4,b=(i+1)%8*4;
+    for(let j=0;j<3;j++) index.push(a+j,a+j+1,b+j,b+j,a+j+1,b+j+1);
+    index.push(a+3,32,b+3,a,b,33);
+  }
+  point(lean,1,0,1.11);point(0,-.48,0,.035);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(rgb,3));
+  return g.setIndex(index);
+}
+
+/** A cleaved wall. Both the scar and its outer splinters are load-bearing:
+ * split the entire surface into facets rather than shaving the kick plane or
+ * laying a second, z-fighting contact box behind the fractured edge. */
+export function cutRock(w:number,h:number,d:number,seed:number) {
+  const r=new Rng(seed), xyz:number[]=[], patina:number[]=[], index:number[]=[];
+  const add=(x:number,y:number,z:number,pressure:number,split:number,crest:number)=>{
+    xyz.push(x,y,z); patina.push(pressure,split,crest);
+  };
+  const rows=8;
+  for(let side=0;side<4;side++) {
+    const span=side%2 ? d : w, sign=side<2 ? 1 : -1;
+    const n=Math.max(2,Math.min(12,Math.ceil(span/r.range(.95,1.86))));
+    const shear=r.range(-.62,.62);
+    for(let i=0;i<n;i++) {
+      const cut=r.range(.11,.79), value=r.range(.27,.87), mid=r.range(.25,.77);
+      // Each inclined flake has a dark fault, a shoulder and a broken lip.
+      // The two halves of each corner meet on the same vertical arris.
+      for(const f of [0,r.range(.04,.21),mid,r.range(.82,.96)]) {
+        const u=2*(i+f)/n-1, corner=i===0 && f===0;
+        const depth=Math.min(.27*h,cut*r.range(.35,2.1));
+        const inset=corner ? r.range(.48,.65) : r.range(.63,.98);
+        const edge=r.range(.16,.9), cleft=f===0 ? r.range(.61,1) : 0;
+        // A painted ridge can fall down the face or retreat across the
+        // cap. Never trace the contact corner as a continuous dark line.
+        const crest=[0,0,0,.09,.14+.41*edge,.04+.95*edge,.72+.21*edge,1];
+        const rise=[0,h*.27,h*.61,h-depth,h-depth*.23,h,h,h];
+        const tone=corner ? [.12,.22,.69,.08,.34,.22,.12,.79] :
+          [.16,.5,.53,value,r.range(.11,.72),edge,r.range(.11,.58),r.range(.53,.9)];
+        for(let j=0;j<rows;j++) {
+          // Keep the order along each height band. Pair the two sides of
+          // the joint with different cuts on top, not a regular sawtooth.
+          const a=sign*(u+shear*Math.max(0,1-rise[j]/(h*.61))*(1-Math.abs(u)));
+          const scale=j===7 ? inset*.85 : j===6 ? inset : 1;
+          const x=side%2 ? sign : a, z=side%2 ? a : -sign;
+          const fault=corner ? 0 : j===7 ? .12 : j===1 || j===2 ? .28 : 1;
+          add(x*w*.5*scale,rise[j],z*d*.5*scale,tone[j],cleft*fault,crest[j]);
+        }
+      }
+    }
+  }
+  const count=xyz.length/3;
+  add(0,0,0,.25,0,0); add(0,h,0,.53,0,1);
+  for(let i=0;i<count;i+=rows) {
+    const k=(i+rows)%count;
+    for(let j=1;j<rows;j++) index.push(i+j-1,i+j,k+j-1,k+j-1,i+j,k+j);
+    index.push(i,k,count,i+rows-1,count+1,k+rows-1);
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {

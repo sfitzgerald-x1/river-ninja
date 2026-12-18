@@ -22,7 +22,9 @@ export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall
   // A reach that starts AT the foot extends its cap back under the cliff.
   // Keep foam, mist and the last row on the exposed diameter instead.
   const atFoot=!upper && fall && Math.hypot(a.x-fall.foot.x,a.y-fall.foot.z)<.01;
-  const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*.95;
+  // Land farther inside a round receiving cap: the back arc runs through
+  // the cliff toe, leaving a triangular dry hole in the middle of the fall.
+  const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*(upper?.95:.56);
   return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width};
 }
 
@@ -51,7 +53,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   for(let i=0;i<=spans;i++) {
     const u=2*i/spans-1, cross=u*w;
     const reach=.23+.17*Math.sin(u*19)+.084*Math.sin(u*32);
-    const x=foot.x+dir.x*reach-dir.z*cross, z=foot.z+dir.z*reach+dir.x*cross;
+    const x=lip.x-dir.z*cross, z=lip.z+dir.x*cross;
     const top=upper ? capContact(upper,true,w,u) : {x:lip.x-dir.z*cross,z:lip.z+dir.x*cross,y:lip.y};
     const base=lower ? capContact(lower,false,w,u,f) : {x:foot.x-dir.z*cross,z:foot.z+dir.x*cross,y:foot.y};
     if(flight) {
@@ -68,7 +70,9 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
     } else {
       const cut=Math.min(drop*.12,.46);
       // Short drops keep their plumb final strands inside the pool.
-      points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.82),top.y+.06+reach*.13,T.MathUtils.lerp(top.z,z,.82),
+      // Never project the foot's tangent back onto the rim: on turning
+      // reaches that folds a triangular flap of water over the dry bank.
+      points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.87),top.y+.035+reach*.22,T.MathUtils.lerp(top.z,z,.87),
         base.x,top.y-cut,base.z, base.x,base.y-.34,base.z);
       coords.push(u,0,u,.035,u,.09,u,1);
     }
@@ -106,10 +110,10 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         float run=flow.z+time*8.;
         vec3 bristle=texture2D(field,vec2(run*.043,x*1.87)).rgb;
         float comb=texture2D(field,vec2(x*.67,.036*h+.015*bristle.r)).r;
-        float edge=smoothstep(.62,1.,abs(x));
+        float edge=smoothstep(.54,1.,abs(x));
         float jet=comb+.37*bristle.r+.29*bristle.b-.36*edge;
         if(jet<.35 && h>.065) discard;
-        float white=smoothstep(.46,.98,jet);
+        float white=smoothstep(.37,1.13,jet+.085*sin(x*37.+bristle.r*2.));
         float froth=smoothstep(.76,1.,h+.17*bristle.r)+1.-smoothstep(.01,.14,h);
         vec3 color=mix(vec3(.079,.17,.24),vec3(.75,.89,.91),white);
         color=mix(color,vec3(.99,.99,.94),clamp(.24*bristle.b+froth*(.4+bristle.g),0.,1.));
@@ -117,7 +121,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         // white horizontal shelf. The final stroke lifts at the crest.
         vec3 crest=texture2D(field,vec2(h*3.6-time*.31,x*.78)).rgb;
         vec3 blue=crestWash(world,lip,time,field);
-        color=mix(blue,color,smoothstep(.013,.066,h+.023*(crest.g-.51)));
+        color=mix(blue,color,smoothstep(.018,.097,h+.042*(crest.g-.51)));
         gl_FragColor=vec4(color,1.);
         #include <fog_fragment>
         #include <colorspace_fragment>

@@ -124,6 +124,11 @@ export interface InputState {
   /** Camera position and unit view direction (for aiming shurikens along the screen centre). */
   cameraPos: Vec3;
   aimDir: Vec3;
+  /** The camera's vertical field of view (radians) and the stage's aspect ratio (width / height), as the HUD projector
+   *  uses them this step. Mechanics use them to tell which actors are on screen (auto-targeting: the mark must be on an
+   *  enemy the HUD can show). Optional: absent in scripted inputs and tests, where a 60° / 16:9 view is assumed. */
+  fovY?: number;
+  aspect?: number;
 }
 
 /** World-space horizontal move direction (length 0..1) from camera-relative input. */
@@ -165,12 +170,26 @@ export const MAX_WALK_SLOPE_DEG = 50;
 
 export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster' | 'vine';
 
+/** A leg of the journey: 1 = spawn → first boss, 2 = first → second boss, … Arenas belong to the leg they end. */
+export type LegId = number;
+
+/** A streamable piece of a level: one leg, or part of one (a village, a gorge). Bounds may overlap other chunks'
+ *  (switchbacks). Everything tagged with this chunk's leg and lying inside `bounds` is its content. */
+export interface LevelChunk {
+  id: string; // e.g. 'leg2', 'leg2-hamlet'
+  leg: LegId;
+  bounds: Box3;
+}
+
 /**
  * A collidable axis-aligned box. Physics is box + heightfield only, for speed and predictability.
  * Renderers draw organic ink shapes for it (cliff, fort wall, house, bridge deck, rock, crate …) guided by
  * `material` + `tag`; the box is the gameplay truth and the rendered silhouette must match its faces closely.
  */
 export interface Solid {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   box: Box3;
   material: SolidMaterial;
@@ -194,10 +213,14 @@ export type ZoneKind =
   | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
-  | 'deepWater' // falling in costs a pip and respawns on safe ground
+  | 'deepWater' // boundary water ("the current"): returns the player to safe ground, NO damage. Water never hurts the
+  //               player (user, 2026-12-18); ordinary deep water outside a zone is swum. Placed only where a boundary needs it.
   | 'killVolume' // out of the world
   | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   kind: ZoneKind;
   box: Box3;
@@ -210,6 +233,9 @@ export interface Zone {
  * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
  */
 export interface River {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   points: Vec2[]; // x, z (Vec2.y holds world Z)
   widths: number[];
   surfaceY: number[];
@@ -239,6 +265,9 @@ export type DecorKind =
   | 'fence'
   | 'routeMarker'; // a platforming line's ink marker (tag 'banner' on a runnable wall, 'flags' across a gap, 'chalk' on a ledge lip); not collidable
 export interface Decor {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   kind: DecorKind;
   pos: Vec3; // base point on the ground; a 'routeMarker' may have an ELEVATED anchor (flags strung across a gap, a banner on a wall)
@@ -249,6 +278,9 @@ export interface Decor {
 }
 
 export interface EnemySpawn {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number; // also the actor id; unique, > PLAYER id 1, < 10000
   kind: 'ninja' | 'shogun';
   /** Which run boss this spawn is (AI factory selection, character look). `kind: 'shogun'` without `boss` = the legacy
@@ -294,6 +326,12 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Optional: the gate's leaves for drawing the swing (`Fort.gate` stays the union box of the SHUT leaves). Each leaf
+   *  hinges on a post at `hinge` (ground point), is `width` × `height`, and turns from `openYaw` (swung into the arena)
+   *  to `shutYaw`. Renderers animate the swing over the `closeIn` seconds given by `GameEvents.gate`. */
+  gateLeaves?: { hinge: Vec3; width: number; height: number; openYaw: number; shutYaw: number }[];
+  /** Seconds the leaves take to swing shut (the gate controller's swing phase). Absent = 0.9 s. */
+  gateCloseTime?: number;
   /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
   shrine?: Vec3;
   /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
@@ -303,6 +341,17 @@ export interface Fort {
 }
 
 export interface Checkpoint {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
+  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (within
+   *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
+   *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
+  shrine?: boolean;
+  /** Facing on resume (radians). Absent = toward the next point of the main path. */
+  yaw?: number;
+  /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
+  name?: string;
   id: number;
   pos: Vec3;
 }
@@ -329,6 +378,9 @@ export interface Backdrop {
  *  measured perpendicular to `dir`. `drop` (m) is redundant and kept for compatibility: it must equal `lip.y - foot.y`
  *  and be > 0. */
 export interface Fall {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   lip: Vec3;
   foot: Vec3;
   dir: { x: number; z: number };
@@ -339,6 +391,11 @@ export interface Fall {
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
+  /** Optional journey structure for budgets, culling and per-leg builds. When present, every decor item, solid, zone,
+   *  enemy spawn, river, fall, path, pickup, checkpoint and parkour route carries `leg`, and lies inside at least one
+   *  chunk of its leg. Physics, AI and gameplay validators never read `leg`; containment keeps using seals and forts,
+   *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
+  chunks?: LevelChunk[];
   terrain: TerrainData;
   solids: Solid[];
   zones: Zone[];
@@ -375,6 +432,9 @@ export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
  *  and `boards` are already solids (stair treads, bridge decks): existing solids stay the source of geometry and collision,
  *  so renderers blend the wash into their ends and never paint across them. */
 export interface LevelPath {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: string; // e.g. 'grove', 'toll-road', 'gate-stairs'
   /** World-space XYZ points on the walkable surface, in walking order (≥ 2): the terrain for earth / stone, the treads or
    *  deck (not the terrain below) for stairs / boards. */
@@ -407,6 +467,9 @@ export type ParkourStep =
       zoneId?: number;
     };
 export interface ParkourRoute {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
    *  shortcut (must beat the walked path's par) · cache (ends at a pickup). */
@@ -423,6 +486,9 @@ export interface ParkourRoute {
   arena?: number;
 }
 export interface Pickup {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
@@ -561,6 +627,11 @@ export interface CharacterView {
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
+  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -632,6 +703,14 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
+   *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
+  throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
@@ -694,7 +773,10 @@ export interface AbilityView {
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
   time: number;
+  /** Score kills: each enemy (spawn id) counts once; a kill at kill-streak tier 1/2/3 weighs 1.5/2/3 (may be fractional). */
   kills: number;
+  /** Deaths during the run (each resumes at the last shrine reached; user: "track deaths over the run"). */
+  deaths?: number;
   /** Bosses defeated (4 = completed). */
   bosses: number;
   completed: boolean;
@@ -707,6 +789,8 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** Deaths so far this run. */
+  deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
   bosses: number;
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
@@ -829,9 +913,13 @@ export interface GameEvents {
   dropImpact: { ownerId: number; pos: Vec3; radius: number; height: number; hit: boolean };
   /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
   swipeWindow: { ownerId: number; duration: number };
-  /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
-  /** A fort's gate closed / opened; `seal` = the run arena's exit seal opened for good (see Fort.seal). */
-  gate: { fortId: number; closed: boolean; seal?: boolean };
+  /** A fort's gate closing / closed / opened (emitted by the gate controller); `seal` = the run arena's exit seal opened
+   *  for good (see Fort.seal). `closed` is true ONLY while the gate is solid, so listeners that read just `closed`
+   *  (bosses, phantoms) never treat a passable gate as shut. A swing close comes in two events: first
+   *  `{ closed: false, closeIn }` when the leaves START to swing shut (still passable; renderers animate over `closeIn`
+   *  seconds), then `{ closed: true }` when they become solid. `{ closed: false }` with no `closeIn` = open (also an
+   *  aborted swing swinging back open). */
+  gate: { fortId: number; closed: boolean; seal?: boolean; closeIn?: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
@@ -918,7 +1006,40 @@ export interface Actor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
   view(): CharacterView;
+  /**
+   * ACTIVATION (optional; read by Sim.step only when the Sim's `activation` option is on). Return true only while
+   * thinning or skipping this actor's updates cannot be noticed by the player:
+   *  - it has not noticed the player (unaware: not suspicious, searching, alert or engaged);
+   *  - its squad or boss is not engaged, and it holds no attack token;
+   *  - it is not mid-action (attack, hit reaction, fall, vault, forced move), not burning, not being pushed;
+   *  - nothing it owns is in flight;
+   *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
+   * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
+   */
+  canSleep?(ctx?: SimContext): boolean;
+  /**
+   * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
+   * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
+   * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit
+   * `bossDisengaged`, so the gate controller opens. Optional; actors without it are simply removed.
+   */
+  retire?(ctx: SimContext): void;
 }
+
+/** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
+ *  unaware actors took ~60 % of AI time on the ascent). Used only when `new Sim(level, { activation: true })`. */
+export const ACTIVATION = {
+  /** m: within this, every step. */
+  full: 60,
+  /** m: beyond this, no updates. */
+  dormant: 120,
+  /** m: a dormant actor wakes when the player is back within dormant − hysteresis. */
+  hysteresis: 10,
+  /** Between full and dormant: every Nth step, staggered by actor id; ctx.dt = time since its last update.
+   *  1 = no thin tier (full and dormant only). */
+  thinEvery: 4,
+} as const;
 
 export interface ProjectileLike {
   readonly id: number;
@@ -960,11 +1081,24 @@ export interface WorldRenderer {
   /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
    *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
-  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
+  /** Optional: a fort's gate door (Fort.gate) is now solid-shut (`true`) or open (`false`). The game calls it on
+   *  GameEvents.gate without `closeIn`. A renderer without setGateClosing snaps the door here. */
   setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
+   *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). */
+  setGateClosing?(fortId: number, seconds: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
+   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
+   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
+  restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1006,7 +1140,11 @@ export type GroundSampler = (x: number, z: number, nearY: number) => { y: number
 
 /** VFX (src/render/vfx/**): subscribes to GameEvents; 3D ink effects in the scene + screen-space overlay effects. */
 export interface VfxSystem {
-  attach(events: EventBus<GameEvents>): void;
+  /** `eventTime` (optional): the simulation time at the END of the step that is emitting the current event (the same
+   *  clock CharacterRenderer.attach gets), so an effect keyed to an event (the Berserk eruption, a Fire release) can age
+   *  from the event's own sim time instead of the render frame's — in step with the character's pose even when a render
+   *  frame runs several sim steps. Valid only while an event is being dispatched. */
+  attach(events: EventBus<GameEvents>, eventTime?: () => number): void;
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
   setGroundSampler?(sample: GroundSampler): void;
@@ -1015,6 +1153,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

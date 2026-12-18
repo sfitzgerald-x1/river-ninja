@@ -23,16 +23,21 @@
 //     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
 //     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
 //     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
-import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
+import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
+import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
-import { ABILITY, COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
+import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
+/** Pick 2 / v4.9: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch
+ *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
+ *  (To mirror as shared ABILITY.phase.fireClearance.) */
+const PHASE_FIRE_CLEARANCE = 0.3;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -84,6 +89,7 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
+  waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
   /** The uphill sample of the lip exception must be within this of the footprint support (m). */
@@ -416,6 +422,9 @@ export class Motor implements MotorView {
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
   private skimRun = false;
+  /** M-WATER.1: the surface rise taken at water JOINS in this run — ONE LOCAL.waterRunStep budget per run, reset only
+   *  where a new run starts (a cascade landing, an airborne interval or a further join never resets it). */
+  private skimJoinUp = 0;
   private swimCalmT = 0;
   private swimRestored = false;
   private mantleS = 0;
@@ -790,7 +799,7 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics) : null;
+    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
     if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
@@ -1184,6 +1193,7 @@ export class Motor implements MotorView {
     if (!this.skimRun) {
       this.skimRun = true;
       this.skimT = 0;
+      this.skimJoinUp = 0;
     }
     this.wading = false;
     this.pos.y = surfaceY;
@@ -1254,10 +1264,19 @@ export class Motor implements MotorView {
       this.setMode('air');
       return;
     }
-    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1)
+    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1) — M-WATER: and across a
+    // surface STEP of up to LOCAL.waterRunStep between two water records or along a riffle (a few cm where a river
+    // meets a pond), without a stop or an airborne tick; a bigger drop is a cascade (airborne; the run resumes below)
     const run = Math.hypot(this.pos.x - from.x, this.pos.z - from.z);
     const dy = w.surfaceY - this.pos.y;
-    const maxDy = MOVE.skimFollowSlope * run + 1e-4;
+    // (the step tolerance only where the water RECORD changes under him — a join; within one record a steep surface is
+    // rapids / a fall and keeps the skimFollowSlope limit: review S1)
+    // A step DOWN at a join keeps its own LOCAL.waterRunStep; a step UP comes out of ONE waterRunStep budget per run
+    // (skimJoinUp) — never a staircase of joins (review B1: +0.15 m at every join climbed 9.3 m in one run).
+    const join = ph.waterAt(from.x, from.z)?.river !== w.river;
+    const grade = MOVE.skimFollowSlope * run;
+    const allowance = dy > 0 ? LOCAL.waterRunStep - this.skimJoinUp : LOCAL.waterRunStep;
+    const maxDy = Math.max(grade, join ? allowance : 0) + 1e-4;
     if (dy < -maxDy) {
       // over a lip (waterfall, steep rapids): airborne, fall
       this.skimming = false;
@@ -1278,6 +1297,7 @@ export class Motor implements MotorView {
       if (!c.grounded) this.setMode('air');
       return;
     }
+    if (join && dy > grade + 1e-4) this.skimJoinUp += dy;
     this.pos.y = w.surfaceY;
     this.grounded = true;
     this.footT -= dt;
@@ -1623,6 +1643,13 @@ export class Motor implements MotorView {
     // resting on a too-steep slope (not rising away from it); one or two missed contact frames on curved terrain keep
     // the slide (hysteresis) while still descending onto the same slope
     let n: Vec3 | null = this.vel.y <= 0 ? this.steepN : null;
+    // M-WATER (iv): sprinting off a bank whose face is steep terrain, out over water — a projectile, not a slide down
+    // the bank's face (the slide turned 12.5 m/s into a drop and no water run could start): fast, not yet sliding,
+    // moving out along the slope's fall line, water below the feet
+    if (n && !this.steepSliding && this.speedXZ() >= MOVE.skimMinSpeed && this.vel.x * n.x + this.vel.z * n.z > 0) {
+      const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
+      if (w && w.surfaceY < this.pos.y) n = null;
+    }
     if (n) this.steepMiss = 0;
     else if (this.steepSliding && this.vel.y <= 0 && this.steepMiss < STEEP.graceTicks && this.lastSteepN && this.nearSteepSupport()) {
       n = this.lastSteepN;
@@ -3085,6 +3112,53 @@ export class Motor implements MotorView {
     return true;
   }
 
+  /** Pick 2 / v4.8 / v4.10: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player?
+   *  (per hostile patch: patchBurns) */
+  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
+    // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
+    // started in)
+    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
+  }
+  /**
+   * v4.9 / v4.10: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? The field's own rule per point
+   * (within the radius, inside the height band, and DRY — water deeper than FIRE.waterDepth puts that point out), and
+   * the patch is unsafe if ANY point of the grown footprint inside it is dry. Sampled: the centre, the four corners,
+   * the four edge midpoints and the point nearest the patch centre; when every one of those inside the patch is
+   * submerged (it might still hide a dry point between them), a 5 cm grid over the grown footprint decides — only a
+   * fully submerged overlap is safe.
+   */
+  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
+    if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
+    const r = BODY_R + grow;
+    const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
+    const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
+    if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
+    const inside = (x: number, z: number) => Math.hypot(x - v.pos.x, z - v.pos.z) <= v.radius;
+    const dry = (x: number, z: number) => {
+      const w = ctx.physics.waterAt(x, z);
+      return !(w && w.depth > FIRE.waterDepth);
+    };
+    const named: [number, number][] = [[nx, nz], [q.x, q.z]];
+    for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) named.push([q.x + sx * r, q.z + sz * r]);
+    for (const [x, z] of named) if (inside(x, z) && dry(x, z)) return true;
+    // every named point inside the patch is submerged: establish that the whole overlap is (a 5 cm grid)
+    const n = Math.max(2, Math.ceil((2 * r) / 0.05));
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; j <= n; j++) {
+        const x = q.x - r + (2 * r * i) / n;
+        const z = q.z - r + (2 * r * j) / n;
+        if (inside(x, z) && dry(x, z)) return true;
+      }
+    return false;
+  }
+  /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
+  private footLandY(ph: SimContext['physics'], p: Vec3): number {
+    const fr = BODY_R * 0.9;
+    let y = -Infinity;
+    for (const [ox, oz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]]) y = Math.max(y, ph.groundHeight(p.x + ox, p.z + oz, p.y + 0.01).y);
+    return y + LOCAL.restEps;
+  }
+
   /** Mantle onto a ledge along a validated collision-free path; false (nothing changes) when no path fits. */
   /**
    * A living body (enemy, dummy…) stands where a vault / mantle would land: centres closer than the two radii (review:
@@ -3523,9 +3597,12 @@ export class Motor implements MotorView {
    * WALKABLE ground (a rise steeper than the walk limit or a step above stepHeight ends it like a wall; ground falling
    * away by more than snapDown is crossed at the current height); airborne, the feet keep their height. Living bodies
    * are passed through, but the end is never inside one (shortened to contact − 0.1 m); the end needs standable,
-   * hazard-free ground within safeDrop below it (else shortened to the last point that has it).
+   * hazard-free ground within safeDrop below it (else shortened to the last point that has it). Pick 2: the end is
+   * never on BURNING ground lit by the other side (shared fireField): the body's footprint grown by PHASE_FIRE_CLEARANCE
+   * touches no hostile patch — a step ACROSS fire onto clear ground is fine (the far end is tried first), a step into
+   * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
    */
-  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics']): Vec3 | null {
+  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics'], ctx?: SimContext): Vec3 | null {
     const A = ABILITY.phase;
     const l = Math.hypot(dir.x, dir.z);
     if (!(l > 1e-6)) return null;
@@ -3621,13 +3698,25 @@ export class Motor implements MotorView {
       }
       return false;
     };
-    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water. */
+    // pick 2 / v4.8 / v4.9: hostile fire at the END — the footprint grown by PHASE_FIRE_CLEARANCE (≥ 0 when he started
+    // in fire) at the ground under the centre, at the feet as placed, and at the footprint's landing below them; an
+    // AIRBORNE end is validated at that end and the landing column directly below it — where his own air speed carries
+    // him AFTER the step is his own jump (ballistic), not the step's. The resolved step is never rewound (v4.9: contact
+    // state, events and resources come from the published pose). KNOWN BOUNDARY: the fire state is as of this actor's
+    // turn in the step (a patch a LATER actor lights on this very tick is not seen).
+    // (v4.9: the patches he STARTED in only need the end clear of them (≥ 0); every other one keeps the full clearance)
+    const startIn = new Set<number>();
+    if (ctx) for (const v of fireField(ph).views()) if (this.patchBurns(ctx, v, this.pos, 0)) startIn.add(v.id);
+    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn) : false);
+    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
     const endOk = (p: Vec3) => {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
       const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
       if (p.y - land.y > A.safeDrop + 1e-9) return false;
       if (!this.standable(land)) return false;
       if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
+      if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
       const w = ph.waterAt(land.x, land.z);
       return !(w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY); // never ends in deep water
     };

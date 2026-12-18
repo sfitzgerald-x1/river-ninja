@@ -17,7 +17,8 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
@@ -100,11 +101,12 @@ describe('3D character renderer', () => {
       for (let i = 3; i <= 8; i++) frame(91);
       expect(steps(a.id)).toEqual([1, 3, 4]);
       expect(steps(b.id)).toEqual([1, 2, 4]);
-      frame(60);
-      frame(60);
-      frame(60);
-      frame(44);
-      frame(44);
+      // The nested 4/2/1 schedule now moves to 45/35 m for troops.
+      frame(40);
+      frame(40);
+      frame(40);
+      frame(34);
+      frame(34);
       expect(steps(a.id)).toEqual([1, 3, 4, 2, 2, 1]);
       expect(steps(b.id)).toEqual([1, 2, 4, 2, 2, 1, 1]);
       expect(steps(me.id)).toEqual(Array(13).fill(1));
@@ -122,6 +124,128 @@ describe('3D character renderer', () => {
       expect(scene.children.filter((o) => o.name === 'ninja' && o.visible)).toHaveLength(2);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('tapers both troop hulls through held poses and drops only the lines at 42 m', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4 };
+    try {
+      let time = 0;
+      for (const distance of [28, 30, 36, 41.99, 42, 52, 42, 41.99, 36, 30]) {
+        me.pos.z = distance;
+        renderer.sync([v, me], FIXED_DT, (time += FIXED_DT));
+        const root = scene.getObjectByName('ninja')!;
+        const [costume, outline, skin, edge] = root.children as T.Mesh<T.BufferGeometry, T.ShaderMaterial>[];
+        expect(costume.visible && skin.visible).toBe(true);
+        expect(outline.visible).toBe(distance < 42);
+        expect(edge.visible).toBe(outline.visible);
+        const weight = outline.material.uniforms.lineWeight.value;
+        expect(edge.material.uniforms.lineWeight.value).toBe(weight);
+        if (distance <= 30) expect(weight).toBe(1);
+        if (distance === 36) expect(weight).toBeCloseTo(0.56, 2);
+        if (distance >= 41.99) expect(weight).toBeLessThan(0.00001);
+      }
+      me.pos.z = 60;
+      v.anim = 'sprint';
+      v.vel.z = 9;
+      for (let i = 0; i < 12; i++) renderer.sync([me, v], FIXED_DT, (time += FIXED_DT));
+      const root = scene.getObjectByName('ninja')!;
+      expect(root.children.filter((o) => o.visible)).toHaveLength(2);
+      v.anim = 'swipe';
+      renderer.sync([me, v], FIXED_DT, (time += FIXED_DT));
+      expect(root.children.filter((o) => o.visible)).toHaveLength(3); // keep the cut
+      renderer.sync([v], 0, time);
+      expect(scene.getObjectByName('player')).toBeUndefined();
+      expect(scene.getObjectByName('ninja')!.children[1].visible).toBe(true);
+      renderer.sync([], 0, time);
+      expect(scene.children).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('tracks a 60 Hz archer turn across 30–50 m without batching facing or the scarf knot', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4, anim: 'walk', ninjaClass: 'archer' };
+    // The last four samples fall just past 45 m, spanning one sparse pose.
+    const turn = [85, 77.5, 67, 57.4, 49, 42.5];
+    let previous = 85,
+      peak = 0,
+      previousMain = 85,
+      peakMain = 0;
+    try {
+      for (let tick = 0; tick <= 120; tick++) {
+        const distance = 30 + tick / 6;
+        const degrees = turn[Math.max(0, Math.min(tick - 90, turn.length - 1))];
+        v.animTime = tick * FIXED_DT;
+        v.yaw = T.MathUtils.degToRad(degrees);
+        v.vel.x = Math.sin(v.yaw);
+        v.vel.z = Math.cos(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        me.pos.x = v.pos.x;
+        me.pos.z = v.pos.z - distance;
+        renderer.sync([me, v], FIXED_DT, v.animTime);
+        const a = renderer['actors'].get(v.id)!;
+        const facing = T.MathUtils.radToDeg(a.root.rotation.y);
+        peak = Math.max(peak, Math.abs(facing - previous));
+        previous = facing;
+        // ceae7b1 sampled every other frame beyond 45 m.
+        if (distance <= 45 || (tick + 1 + v.id) % 2 === 0) {
+          peakMain = Math.max(peakMain, Math.abs(degrees - previousMain));
+          previousMain = degrees;
+        }
+        const knot = new T.Vector3(0, 0, -0.24)
+          .applyMatrix4(a.rig.parts.neck.matrixWorld)
+          .applyAxisAngle(new T.Vector3(0, 1, 0), v.yaw)
+          .add(a.root.position);
+        expect(a.scarf.mesh.position.distanceTo(knot), `knot at ${distance} m`).toBeLessThan(1e-6);
+        expect(facing, `yaw at ${distance} m`).toBeCloseTo(degrees, 6);
+      }
+      expect(peakMain).toBeCloseTo(20.1);
+      expect(peak).toBeLessThanOrEqual(peakMain);
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('holds settled silk on the moving knot, then wakes it without a history kick on a tell', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4, anim: 'walk', ninjaClass: 'archer' };
+    v.pos.z = 55;
+    v.vel.x = 1;
+    v.yaw = Math.PI / 2;
+    const frame = () => {
+      v.pos.x += FIXED_DT;
+      v.animTime += FIXED_DT;
+      renderer.sync([me, v], FIXED_DT, v.animTime);
+    };
+    try {
+      for (let i = 0; i < 48; i++) frame();
+      const scarf = renderer['actors'].get(v.id)!.scarf;
+      const attr = scarf.mesh.geometry.getAttribute('position') as T.BufferAttribute;
+      const version = attr.version,
+        knot = scarf.mesh.position.clone();
+      for (let i = 0; i < 120; i++) frame();
+      expect(attr.version).toBe(version);
+      expect(scarf.mesh.position.x - knot.x).toBeCloseTo(2, 1);
+      expect(scarf.mesh.position.distanceTo(scarf.points[0])).toBeLessThan(1e-6);
+      const tip = scarf.points.at(-1)!.clone();
+      v.telegraph = 'shoot';
+      frame();
+      expect(attr.version).toBeGreaterThan(version);
+      expect(scarf.points.at(-1)!.distanceTo(tip)).toBeLessThan(0.12);
+    } finally {
       renderer.dispose();
     }
   });
@@ -174,6 +298,92 @@ describe('3D character renderer', () => {
       expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('shares a brief sim-timed impact across enemy layers, including held poses, without flashing the hull white', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemies: CharacterView[] = [];
+    for (const ninjaClass of ['blade', 'archer', 'phantom', 'heavy', 'bandit'] as const)
+      enemies.push({ ...hero(), kind: 'ninja', ninjaClass, id: enemies.length + 2 });
+    for (const boss of ['banditKing', 'hollowRonin', 'dragonEmpress', 'shogun'] as const)
+      enemies.push({ ...hero(), kind: 'shogun', boss, height: BODY_SIZE.shogun.height, id: enemies.length + 2 });
+    me.pos.z = -100;
+    const views = [me, ...enemies];
+    try {
+      renderer.sync(views, FIXED_DT, 0);
+      const layers = enemies.map(({ id }) => {
+        const actor = renderer['actors'].get(id)!;
+        return [...actor['coats'], actor.scarf.mesh.material];
+      });
+      expect(layers[5].some((mat) => mat.defines.PELT)).toBe(true);
+      let time = 0;
+      function sample(tick: number, elapsed: number, expected: number) {
+        for (const v of enemies) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
+        renderer.sync(views, elapsed, (time += elapsed));
+        for (const [i, v] of enemies.entries()) {
+          const actor = renderer['actors'].get(v.id)!;
+          const impact = layers[i][0].uniforms.impact;
+          expect(impact.value).toBeCloseTo(expected, 3);
+          for (const [j, mat] of layers[i].entries()) {
+            expect(actor['coats'][j] ?? actor.scarf.mesh.material).toBe(mat);
+            expect(mat.uniforms.impact).toBe(impact);
+            expect(mat.uniforms.flash.value).toBe(0);
+          }
+        }
+      }
+      sample(0, FIXED_DT, 1);
+      sample(1, FIXED_DT, 1);
+      sample(2, FIXED_DT, 0.9376);
+      sample(5, 3 * FIXED_DT, 0.2843); // skip two renders
+      sample(5, 0, 0.2843); // pause
+      sample(8, 3 * FIXED_DT, 0);
+      sample(0, FIXED_DT, 1); // another hit before the old timer would expire
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('samples hit time synchronously on the latest hit even when the far pose is held', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemy: CharacterView = { ...hero(), id: 2, kind: 'ninja', pos: { x: 0, y: 0, z: 46 } };
+    const views = [me, enemy];
+    const events = new EventBus<GameEvents>();
+    let stepEnd = 1;
+    renderer.attach(events, () => stepEnd);
+    try {
+      renderer.sync(views, FIXED_DT, stepEnd);
+      const actor = renderer['actors'].get(enemy.id)!;
+      const impact = actor['coats'][0].uniforms.impact;
+      const hit: GameEvents['hit'] = {
+        kind: 'swipe',
+        attackerId: me.id,
+        targetId: enemy.id,
+        pos: enemy.pos,
+        dir: me.vel,
+        damage: 1,
+        killed: false,
+        heavy: false,
+      };
+      events.emit('hit', hit);
+      stepEnd += 3 * FIXED_DT;
+      events.emit('hit', hit);
+      stepEnd += 2 * FIXED_DT;
+      renderer.sync(views, 5 * FIXED_DT, stepEnd);
+      expect(impact.value).toBeCloseTo(0.9376, 3);
+      const pose = vi.spyOn(actor.rig, 'pose');
+      stepEnd += FIXED_DT;
+      events.emit('hit', hit);
+      renderer.sync(views, FIXED_DT, stepEnd);
+      expect(pose).not.toHaveBeenCalled();
+      expect(impact.value).toBe(1);
+      pose.mockRestore();
+    } finally {
       renderer.dispose();
     }
   });
@@ -2362,7 +2572,7 @@ describe('3D character renderer', () => {
         thrower = new Rig(library, 'player');
       v.anim = 'sprint';
       v.vel.z = 12.5;
-      for (let i = -10; i <= 30; i++) {
+      for (let i = -10; i <= 42; i++) {
         v.animTime = (i + 10) * FIXED_DT;
         run.pose(v, FIXED_DT);
         const throwing = i >= 0 && i < 27;
@@ -2373,14 +2583,21 @@ describe('3D character renderer', () => {
         for (const joint of ['hips', 'footL', 'footR'] as const)
           expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
         expect(thrower.yaw).toBe(run.yaw);
-        if (i === 6) {
+        if (anim === 'throw' && i === 6) {
           const dir = new T.Vector3()
             .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
             .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
             .normalize();
           expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
         }
-        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+        // Fire gathers first, then meets the bolt (not a shoulder ray).
+        // With no event bus the first non-cast view supplies the release.
+        if (anim === 'cast' && i >= 22 && i <= 27) {
+          const palm = new T.Vector3(0, 0.085, 0).applyMatrix4(thrower.parts.handR.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0.24, v.height * 0.6, 0.32))).toBeLessThan(0.002);
+        }
+        if (i < 0 || i >= (anim === 'throw' ? 27 : 40))
+          expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
       thrower.dispose();
       run.dispose();
@@ -3174,6 +3391,57 @@ describe('3D character renderer', () => {
     expect(scene.getObjectByName('player')!.visible).toBe(true);
     expect(scene.getObjectByName('ninja')!.visible).toBe(false);
     renderer.dispose();
+  });
+
+  it('prewarms the thrown iron and the five live Phase passes without leaking a visible prop or ghost', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    expect(renderer.warmVariants()).toHaveLength(0);
+    renderer.sync([v], FIXED_DT, 0);
+    const iron = scene.getObjectByName('cleaver-warm') as T.Mesh;
+    expect(iron.visible).toBe(false);
+    expect(iron.parent).toBe(scene.getObjectByName('player'));
+    expect(scene.children).toHaveLength(2);
+    const variants = renderer.warmVariants();
+    expect(variants).toHaveLength(1);
+    const layers: T.ShaderMaterial[] = [];
+    scene.traverse((o) => {
+      if (o instanceof T.Mesh && o.visible && o.material.uniforms?.ghost) layers.push(o.material);
+    });
+    expect(layers).toHaveLength(5);
+    const state = () => layers.map((m) => [m.transparent, m.depthWrite, m.uniforms.ghost.value]);
+    const initial = state();
+    variants[0].apply();
+    const warm = state();
+    expect(warm.every(([transparent, depth, ghost]) => transparent && !depth && ghost === 1)).toBe(true);
+    variants[0].restore();
+    expect(state()).toEqual(initial);
+    renderer.sync([{ ...v, phased: true, presence: 0.25 }], FIXED_DT, FIXED_DT);
+    expect(state()).toEqual(warm);
+    renderer.syncProjectiles(
+      [
+        {
+          kind: 'cleaver',
+          id: 7,
+          owner: 'enemy',
+          pos: new T.Vector3(),
+          vel: new T.Vector3(1, 0, 0),
+          spin: 0,
+          stuck: false,
+        },
+      ],
+      FIXED_DT,
+      0.1,
+    );
+    const thrown = scene.children.at(-1)!.children[0] as T.Mesh;
+    expect(thrown.material).toBe(iron.material);
+    expect(thrown.geometry).toBe(iron.geometry);
+    expect(iron.visible).toBe(false);
+    renderer.dispose();
+    expect(scene.children).toHaveLength(0);
   });
 
   it.each(['first frame', 'from full presence'])(

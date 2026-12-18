@@ -32,6 +32,8 @@ export interface PerfReport {
   durationS: number;
   /** `&until=`: the section whose ENTRY ends the run, and whether the run got there */
   until?: { query: string; section: string; entryAt: number; reached: boolean; frame: number };
+  /** scripted fight activity during the window (events counted while the window was open) */
+  fight?: Record<string, unknown>;
 }
 
 export function buildReport(p: Probe, from: number, to: number, label: string, where: (frame: number) => string, warmupS = 2): PerfReport {

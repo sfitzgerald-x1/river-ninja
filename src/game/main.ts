@@ -15,7 +15,7 @@ import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
-import { frames, warmUp, type WarmExtra } from '../perf/warmup';
+import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
@@ -39,7 +39,16 @@ const DEBUG_UI = import.meta.env.DEV || params.has('debug');
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
 // after the debug start: the controller snapshots the arena seals into solids at construction
-const gates = new GateController(sim); // fort gates close while a shogun is engaged
+// fort gates close while a shogun is engaged: behind the player, never on him or between him and the camera
+const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
+const gates = new GateController(sim, {
+  swing: true,
+  camera: () => {
+    camSeg.from = cam.target;
+    cam.idealEye(camSeg.to);
+    return camSeg;
+  },
+});
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -102,14 +111,16 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
-sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
+sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
+  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn) : world.setGateClosed?.(fortId, closed),
+);
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
-vfx?.attach(sim.events);
+vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
@@ -133,6 +144,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
+vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
@@ -221,6 +233,9 @@ function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    // the projection the HUD marks with, so mechanics' auto-target only picks enemies the player can see marked
+    i.fovY = (stage.camera.fov * Math.PI) / 180;
+    i.aspect = stage.camera.aspect;
     if (!run.running && !awaitingStart) {
       // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
@@ -339,7 +354,19 @@ const bounded = (p: Promise<void> | undefined): Promise<void> =>
 void Promise.all([bounded(charsReady), bounded(worldReady)])
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
-  .then(() => warmUp(stage.renderer, stage.scene, stage.camera, warmDraw, (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []))
+  // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found
+  // first-use compiles of 67 ms (first cleaver throw) and 22–92 ms (first Phase) mid-run; the renderers that have them
+  // offer `warmVariants()` (optional, duck-typed like `warmExtras`)
+  .then(() =>
+    warmUp(
+      stage.renderer,
+      stage.scene,
+      stage.camera,
+      warmDraw,
+      (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
+      (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+    ),
+  )
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => playerSpawn('start'));
