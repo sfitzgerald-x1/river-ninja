@@ -432,7 +432,9 @@ export class Encounters {
   shock(pos: Vec3, normal: Vec3, along: Vec3, radius: number, t: number, seed: number, cover: CoverReach) {
     const n = normal as T.Vector3, a = along as T.Vector3;
     const spread = 1 - (1 - t) ** 3, fade = unit(1.5 * (1 - t));
-    const front = Math.max(0.2, radius * spread) / swell(shockInk); // ink scale; its rendered edge is `edge`
+    // The rendered edge stays a few centimetres inside the outer radius: a stroke's lift along a sloped
+    // normal shifts it sideways in XZ by about that much.
+    const front = Math.max(0.2, (radius - 0.06) * spread) / swell(shockInk); // ink scale; its rendered edge is `edge`
     const edge = front * swell(shockInk);
     const side = this.side.crossVectors(n, a);
     this.center.copy(pos);
@@ -459,8 +461,10 @@ export class Encounters {
       // Cracks: fixed angles per slam, reaching most of the way to the front, then drying; each one
       // stops short of the cover in its direction (and its neighbours', for its width).
       const angle = seed * 7 + i * tau / 9 + 0.25 * Math.sin(seed * 13 + i * 5);
-      const width = 0.09 + 0.05 * (i % 3);
-      const room = Math.min(cover.reachNear(angle), edge) * 0.97 - 0.35 - width;
+      // A crack runs from 0.35 m out along `angle`, `width` wide: every point of it lies within its far end's
+      // distance plus half its width, and within asin(half width / 0.35) of its angle.
+      const width = 0.09 + 0.05 * (i % 3), half = Math.asin(Math.min(1, width / 2 / 0.35));
+      const room = Math.min(cover.minReach(angle, half), edge) - 0.35 - width / 2;
       const len = Math.min(room, front * (0.55 + 0.3 * Math.sin(i * 3 + seed)) * unit(t * 5));
       if (len <= 0.05) continue;
       const dir = this.axis.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
@@ -469,14 +473,21 @@ export class Encounters {
       this.m.makeBasis(dir, this.cross, n).scale(this.scale.set(len, width, 1)).setPosition(mid);
       this.decals.add(this.m, ink, unit(1.8 * (1 - t)), Stamp.Brush);
     }
-    // Dust riding just behind the front, only where the front is live.
+    // Dust riding just behind the front. A puff is a camera-facing quad: every point of it lies within its
+    // half-diagonal of its centre, so that disc (mapped into the plane) must fit inside the reach of every
+    // direction it spans; a puff that would cross a shadow shrinks to fit, or is left out.
     for (let i = 0; i < 8; i++) {
       const angle = seed * 3 + i * tau / 8;
-      if (cover.reach[cover.sector(angle)] < edge) continue;
       const r = Math.max(0, edge - 0.5);
       this.p.copy(pos).addScaledVector(a, r * Math.cos(angle)).addScaledVector(side, r * Math.sin(angle));
       this.p.addScaledVector(n, 0.3 + 0.3 * t);
-      this.brush(this.p, Stamp.Mist, 0.8 + 0.5 * t, 0.6 + 0.4 * t, angle, smoke, 0.55 * fade);
+      const uv = cover.map(this.p.x, this.p.z), rc = Math.hypot(uv.u, uv.v), theta = Math.atan2(uv.v, uv.u);
+      let w = 0.8 + 0.5 * t, h = 0.6 + 0.4 * t;
+      const rho = Math.hypot(w, h) / 2 * cover.stretch;
+      const fit = Math.min(1, (rho + Math.min(cover.room(theta, rc, rho), edge - rc - rho)) / rho);
+      if (fit < 0.35) continue;
+      w *= fit; h *= fit;
+      this.brush(this.p, Stamp.Mist, w, h, angle, smoke, 0.55 * fade);
     }
   }
   /** The enraged King: broad vermilion bristles flaring up and out from beyond his shoulders, behind

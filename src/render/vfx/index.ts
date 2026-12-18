@@ -489,8 +489,8 @@ export class InkVfx implements VfxSystem {
         // Cover per sector, once: the shock ring, cracks and dust stop short of walls and pillars.
         this.side.crossVectors(slam.normal, slam.dir);
         this.slamCover.compute(this.level, slam.pos, leap, slam.dir, this.side);
-        this.tagOwner = e.id; this.dust(e.pos, 1.8, false, false); this.tagOwner = -1;
-        return; // the shock replaces the ordinary landing ring, which would ignore cover
+        // The shock's own dust replaces the ordinary landing ring and puffs, which would ignore cover.
+        return;
       }
     }
     const pace = this.player?.id === e.id ? rush(this.lastSpeed) : 0;

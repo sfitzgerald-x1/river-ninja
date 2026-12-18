@@ -3,7 +3,7 @@ import * as T from 'three';
 import type { CharacterView, GameEvents, Level } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
-import { v3 } from '../../core/math';
+import { v3, type Vec3 } from '../../core/math';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
 
@@ -755,32 +755,64 @@ describe('four-boss signals', () => {
       c.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 }); c.vfx.update(0.05, [king('idle', -6)], 1.45);
       expect(slams(c.vfx)).toBe(0);
     });
-    it('keeps the slam’s painted ink out of cover and inside its 3 m outer radius', () => {
-      const { bus, vfx, ribbons, scene } = harness(); engage(bus);
-      // A 0.4 m pillar 1.2 m east of where he lands, and a wall 2 m north of it, both in the body band.
-      const pillar = { min: v3(1.2, 0, -6.2), max: v3(1.6, 3, -5.8) }, wall = { min: v3(-4, 0, -9), max: v3(4, 3.2, -8) };
-      vfx.setLevel({ backdrop: {}, solids: [
-        { id: 1, box: pillar, material: 'stone' }, { id: 2, box: wall, material: 'wood' },
-      ] } as unknown as Level);
+    type Box = { min: Vec3; max: Vec3 };
+    /** Lands a 3 m slam at (0, 0, −6) among `boxes` (on `ground`, if given) and checks every painted point over
+     * its life: ring ribbons at the shader's swollen edge, crack decal corners and dust puff corners all stay
+     * within 3 m and in clear line of the centre. Returns the farthest painted distance and the puffs drawn. */
+    const slamAmong = (boxes: Box[], ground?: (x: number, z: number, nearY: number) => { y: number; normal: Vec3 }, seed?: number) => {
+      const { bus, vfx, ribbons, stamps, scene } = harness(); engage(bus);
+      if (ground) vfx.setGroundSampler(ground);
+      vfx.setLevel({ backdrop: {}, solids: boxes.map((box, id) => ({ id, box, material: 'stone' })) } as unknown as Level);
       leap(bus, vfx, 3);
+      // The slam's seed turns its cracks and dust round; pin it to sweep them across the cover.
+      if (seed !== undefined) (strokesOf(vfx).find(s => s.life && s.type === 'slam') as unknown as { arc: number }).arc = seed;
       const centre = v3(0, 0, -6), decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
-      const m = new T.Matrix4();
-      for (const [dt, time] of [[0.05, 0.75], [0.15, 0.9], [0.2, 1.1], [0.1, 1.2]]) {
+      const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+      let farthest = 0, puffs = 0;
+      for (const [dt, time] of [[0.05, 0.75], [0.1, 0.85], [0.1, 0.95], [0.15, 1.1], [0.1, 1.2]]) {
         vfx.update(dt, [king('idle', -6)], time);
         const points = painted(ribbons);
-        for (let i = 0; i < decals.count; i++) {
-          decals.getMatrixAt(i, m);
+        const corners = (mesh: T.InstancedMesh, i: number) => {
+          mesh.getMatrixAt(i, m);
           for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) points.push(new T.Vector3(x, y, 0).applyMatrix4(m));
-        }
-        expect(points.length).toBeGreaterThan(0);
+        };
+        for (let i = 0; i < decals.count; i++) corners(decals, i);
+        for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Mist) { corners(stamps, i); puffs++; }
         for (const p of points) {
-          expect(Math.hypot(p.x - centre.x, p.z - centre.z)).toBeLessThanOrEqual(3);
-          expect(blocked(centre, p, pillar)).toBe(false);
-          expect(blocked(centre, p, wall)).toBe(false);
+          const d = Math.hypot(p.x - centre.x, p.z - centre.z);
+          farthest = Math.max(farthest, d);
+          expect(d).toBeLessThanOrEqual(3);
+          for (const box of boxes) expect(blocked(centre, p, box)).toBe(false);
         }
       }
-      // Late in the shock the open sides still carry it out near the full 3 m.
-      expect(Math.max(...painted(ribbons).map(p => Math.hypot(p.x - centre.x, p.z - centre.z)))).toBeGreaterThan(2.7);
+      return { farthest, puffs };
+    };
+    it('keeps the slam’s painted ink out of cover and inside its 3 m outer radius', () => {
+      // A 0.4 m pillar 1.2 m east of where he lands, and a wall 2 m north of it, both in the body band.
+      const { farthest } = slamAmong([{ min: v3(1.2, 0, -6.2), max: v3(1.6, 3, -5.8) }, { min: v3(-4, 0, -9), max: v3(4, 3.2, -8) }]);
+      // The open sides still carry it out near the full 3 m.
+      expect(farthest).toBeGreaterThan(2.7);
+    });
+    it('keeps it out of cover on a 25 % slope, where the ring’s plane is tilted', () => {
+      // Ground rising 25 % to the east; pillars uphill, downhill and on both diagonals.
+      const n = { x: -0.25, y: 1, z: 0 }, k = Math.hypot(n.x, n.y);
+      const ramp = (x: number) => ({ y: 0.25 * x, normal: { x: n.x / k, y: n.y / k, z: 0 } });
+      const pillar = (x: number, z: number) => ({ min: v3(x - 0.2, 0.25 * x - 1, z - 0.2), max: v3(x + 0.2, 0.25 * x + 3, z + 0.2) });
+      for (let seed = 0; seed < 6; seed++) {
+        const { farthest } = slamAmong([pillar(1.4, -6), pillar(-1.4, -6), pillar(1.3, -7.3), pillar(-1.3, -4.7), pillar(1.6, -4.4)], ramp, seed * 0.37);
+        expect(farthest).toBeGreaterThan(2.6);
+      }
+    });
+    it('keeps every dust puff’s footprint, not just its centre, out of a sandbag’s shadow', () => {
+      // A1 sandbags (0.8 × 0.4 m, 0.6 m tall) ringed 1.9 m round where he lands, so puffs head into some of them.
+      const bags: Box[] = [];
+      for (let i = 0; i < 8; i++) {
+        const a = i * Math.PI / 4, x = 1.9 * Math.cos(a), z = -6 + 1.9 * Math.sin(a);
+        bags.push({ min: v3(x - 0.4, 0, z - 0.2), max: v3(x + 0.4, 0.6, z + 0.2) });
+      }
+      let puffs = 0;
+      for (let seed = 0; seed < 8; seed++) puffs += slamAmong(bags, undefined, seed * 0.13).puffs;
+      expect(puffs).toBeGreaterThan(0); // the gaps between them still carry dust
     });
     it('scuffs the ground every 1.1 m of a charge and bursts off the wall he hits', () => {
       const { bus, vfx, stamps, drops } = harness(); engage(bus);
