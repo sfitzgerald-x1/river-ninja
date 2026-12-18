@@ -9,7 +9,7 @@ import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './bui
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, validateAscent } from './validate';
+import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = buildAscent(1);
@@ -290,5 +290,20 @@ describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
     expect(pathShapeProblems([{ ...road, points: PATH_BASE.grove }]).join('\n')).toMatch(/it should meander/);
     const wide = { ...road, points: road.points.map((pt, k) => [pt[0] + 3 * Math.sin(k / 20), pt[1], pt[2]] as [number, number, number]) };
     expect(pathShapeProblems([wide]).join('\n')).toMatch(/wanders up to .* \(≤ 1\.6\)/);
+  });
+});
+
+describe('the ascent: debug starts (Level.sections)', () => {
+  it('a start at every beat, each skipping the bosses behind it; a missing beat, a short skip and a start in the air are caught', () => {
+    const secs = level.sections ?? [];
+    console.log('sections:', secs.map((q) => `${q.id}${q.skip ? `(skip ${q.skip})` : ''}`).join(' '));
+    expect(sectionProblems(level)).toEqual([]);
+    const c = JSON.parse(JSON.stringify(level)) as Level;
+    c.sections = c.sections!.filter((q) => q.id !== 'glade').map((q) => (q.id === 'A3-entry' ? { ...q, skip: 1 } : q));
+    const p = sectionProblems(c).join('\n');
+    expect(p).toMatch(/section 'glade': missing/);
+    expect(p).toMatch(/section 'A3-entry' .* skip 1/);
+    c.sections.push({ id: 'floating', name: 'in the air', pos: { x: 0, y: 40, z: -140 }, yaw: 0 });
+    expect(validateAscent(c).join('\n')).toMatch(/section 'floating' .*not resting on the ground/);
   });
 });

@@ -5,15 +5,17 @@
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
 import type { Backdrop, EnemySpawn, Level, LevelPath, PathSurface } from '../../core/contract';
 import { box3, clamp, Rng } from '../../core/math';
+import type { Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
 import { LevelBuilder } from '../builder';
 import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
-import { DECOR_ROCK_MAX_H, DECOR_SIZE, plainTrunk } from '../metrics';
+import { DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, CROSSINGS, legAt, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
@@ -927,11 +929,96 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
+  level.sections = ascentSections(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   void forts;
   void BOSS_IDS;
   return level;
+}
+
+/** DEBUG STARTS (`Level.sections`, `?at=<id>`): the spawn, every beat of the opening (ambushes, crossings, the glade,
+ *  the reveal), each arena's entry, each leg's start, each platforming line's start and each ink cache. A section stands
+ *  on the walked line facing the way on; `skip` = the bosses behind it (the leg's index). Poses are on the ground
+ *  (feet + FEET_LIFT) — `validateAscent` checks each like a checkpoint. */
+function ascentSections(level: Level): NonNullable<Level['sections']> {
+  const phys = new PhysicsWorld(level);
+  const out: NonNullable<Level['sections']> = [];
+  const skipAt = (x: number, z: number) => {
+    const leg = legAt(x, z);
+    return leg ? LEGS.indexOf(leg) : 0;
+  };
+  const add = (id: string, name: string, x: number, z: number, yaw: number, skip = skipAt(x, z)) => {
+    const g = phys.groundHeight(x, z, phys.terrainHeight(x, z) + 6).y;
+    out.push({ id, name, pos: { x: r3(x), y: r3(g + FEET_LIFT), z: r3(z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
+  };
+  /** The point `s` metres along a path (negative: from its end), facing along it. */
+  const along = (id: string, s: number): [number, number, number] => {
+    const pts = path(id).points;
+    const seg: number[] = [];
+    let total = 0;
+    for (let k = 1; k < pts.length; k++) seg.push((total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2])));
+    let want = s < 0 ? total + s : s;
+    want = Math.max(0.01, Math.min(total - 0.01, want));
+    const k = seg.findIndex((v) => v >= want) + 1;
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const t = (want - (seg[k - 2] ?? 0)) / ((seg[k - 1] - (seg[k - 2] ?? 0)) || 1);
+    return [ax + (bx - ax) * t, az + (bz - az) * t, yawTo(bx - ax, bz - az)];
+  };
+  /** The grove road's point nearest (x, z), a few metres before it (the way on ahead). */
+  const roadBefore = (x: number, z: number, back: number) => {
+    const pts = path('grove').points;
+    let best = 0;
+    for (let k = 1; k < pts.length; k++) if (Math.hypot(pts[k][0] - x, pts[k][2] - z) < Math.hypot(pts[best][0] - x, pts[best][2] - z)) best = k;
+    let s = 0;
+    for (let k = 1; k <= best; k++) s += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+    return along('grove', s - back);
+  };
+  const sp = level.spawns.player;
+  add('spawn', 'the spawn gate', sp.x, sp.z, level.spawns.playerYaw, 0);
+  for (const e of level.spawns.enemies) {
+    const amb = (e as { ambush?: { at: Vec3 } }).ambush;
+    if (!amb) continue;
+    const id = `ambush-${e.groupId}`;
+    if (out.some((q) => q.id === id)) continue;
+    const [x, z, yaw] = roadBefore(amb.at.x, amb.at.z, 14);
+    add(id, `before the ambush (group ${e.groupId})`, x, z, yaw);
+  }
+  for (const [id, name, c] of [
+    ['bridge', 'the plank bridge', CROSSINGS.bridge],
+    ['stones', 'the stepping stones', CROSSINGS.stones],
+    ['ford', 'the ford', CROSSINGS.ford],
+  ] as const) {
+    const [x, z, yaw] = roadBefore(c.x, c.z, 8);
+    add(id, name, x, z, yaw);
+  }
+  {
+    const [x, z, yaw] = roadBefore(CAMP_FIRE.x, CAMP_FIRE.z, 22);
+    add('glade', 'arriving at the sakura glade', x, z, yaw);
+    const [rx, rz, ryaw] = along('grove', -2);
+    add('reveal', 'the reveal: the river and the first fort', rx, rz, ryaw);
+  }
+  // arenas: entry (the floor path's start), legs: the first path of each later leg
+  for (const [id, name, pathId] of [
+    ['A1-entry', "the Bandit King's camp, at its gate", 'A1-floor'],
+    ['A2-entry', "the Dragon Empress's court, at its gate", 'A2-floor'],
+    ['A3-entry', "the Hollow Ronin's shrine, at its gate", 'A3-floor'],
+    ['A4-entry', "the Shogun's temple court, at its gate", 'A4-floor'],
+  ] as const) {
+    const [x, z, yaw] = along(pathId, 1.5);
+    add(id, name, x, z, yaw);
+  }
+  // a later leg starts on the previous arena's floor by its exit, that boss skipped (a flat, free floor)
+  for (const leg of LEGS.slice(1)) {
+    const prev = LEGS[LEGS.indexOf(leg) - 1];
+    const floor = prev.paths.find((id) => id.endsWith('-floor'))!;
+    const [x, z, yaw] = along(floor, -3);
+    add(`leg-${LEGS.indexOf(leg) + 1}`, `${leg.id} — its start (past the ${floor.replace('-floor', '')} boss)`, x, z, yaw, LEGS.indexOf(leg));
+  }
+  for (const r of level.routes ?? []) add(`line-${r.id}`, `line start: ${r.id} (${r.kind})`, r.start.x, r.start.z, yawTo(r.end.x - r.start.x, r.end.z - r.start.z));
+  for (const pk of level.pickups ?? []) add(`cache-${pk.id}`, `ink cache ${pk.id}`, pk.pos.x, pk.pos.z, 0);
+  return out;
 }
 
 /** Spawns of a class (by the planned class string). */

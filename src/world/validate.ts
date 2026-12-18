@@ -168,6 +168,14 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   };
   onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
   for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
+  // debug starts (`Level.sections`, `?at=<id>`): standing poses like a checkpoint, unique ids, a finite yaw
+  const sectionIds = new Set<string>();
+  for (const sc of level.sections ?? []) {
+    if (sectionIds.has(sc.id)) out.push(`section '${sc.id}': duplicate id`);
+    sectionIds.add(sc.id);
+    if (!Number.isFinite(sc.yaw)) out.push(`section '${sc.id}': non-finite yaw`);
+    onGround(`section '${sc.id}'`, sc.pos, BODY.player.radius, ENVELOPE.standClearance);
+  }
 
   // ------------------------------------------------------------------ slivers
   // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the

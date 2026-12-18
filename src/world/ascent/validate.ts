@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
 import { GROVES } from './build';
-import { ASCENT, legAt, PATH_BASE, PATH_FIXED, stop } from './layout';
+import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, stop } from './layout';
 import { inCorridor } from './relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
@@ -429,6 +429,24 @@ export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PAT
   return out.slice(0, 12);
 }
 
+/** DEBUG STARTS: a section beyond a sealed arena skips that arena's boss — `skip` ≥ the bosses behind it (its leg's
+ *  index); and the beats are all there (spawn, ambushes, crossings, glade, reveal, every arena entry, every later leg's
+ *  start, every line's start, every cache). */
+export function sectionProblems(level: Level): string[] {
+  const out: string[] = [];
+  const secs = level.sections ?? [];
+  for (const sc of secs) {
+    const leg = legAt(sc.pos.x, sc.pos.z);
+    const need = leg ? LEGS.indexOf(leg) : 0;
+    if ((sc.skip ?? 0) < need) out.push(`section '${sc.id}' at (${sc.pos.x.toFixed(1)}, ${sc.pos.z.toFixed(1)}): on ${leg!.id}, behind ${need} sealed arena(s), but skip ${sc.skip ?? 0}`);
+  }
+  const ids = new Set(secs.map((q) => q.id));
+  const want = ['spawn', 'bridge', 'stones', 'ford', 'glade', 'reveal', 'A1-entry', 'A2-entry', 'A3-entry', 'A4-entry', 'leg-2', 'leg-3', 'leg-4', ...(level.routes ?? []).map((r) => `line-${r.id}`), ...(level.pickups ?? []).map((p) => `cache-${p.id}`)];
+  for (const groupId of new Set(level.spawns.enemies.filter((e) => (e as { ambush?: unknown }).ambush).map((e) => e.groupId))) want.push(`ambush-${groupId}`);
+  for (const id of want) if (!ids.has(id)) out.push(`section '${id}': missing (a debug start for every beat)`);
+  return out;
+}
+
 /** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
  *  climbable — reaching above 2.2 m (no step to stand on). */
 export function legProblems(level: Level): { problems: string[]; table: Record<string, Record<string, number>> } {
@@ -638,7 +656,7 @@ export function validateAscent(level: Level, opts: ValidateOptions = {}): string
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathShapeProblems(), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
