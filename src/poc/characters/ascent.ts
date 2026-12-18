@@ -48,6 +48,8 @@ const sequences: Beat[][] = [
   [
     ['levitate', 1.6, 'fire'],
     ['cast', 0.35],
+    ['levitate', 0.4, 'fire'],
+    ['cast', 0.35],
     ['levitate', 0.3],
     ['recover', 1.2],
     ...cut,
@@ -129,11 +131,15 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
         height *
         (a === 'jump' ? 1 - (1 - p) ** 2 : a === 'fall' ? 1 - p * p : a === 'levitate' ? smoothstep(0, 0.72, p) : 1);
       v.charge = a === 'levitate' ? p : 1;
-      if (role === 'dragonEmpress' && a === 'levitate') {
-        const rising = hint === 'fire';
-        v.pos.y = height * (rising ? 1 - (1 - Math.min(1, t / 0.4)) ** 2 : 1 - p * p);
-        v.charge = rising ? Math.max(0, (t - 0.4) / 1.2) : 0;
-        v.animProgress = rising ? (t < 0.4 ? t / 0.4 : v.charge) : p;
+      if (role === 'dragonEmpress') {
+        const charging = a === 'levitate' && hint === 'fire';
+        const rising = charging && d > 0.4 && t < 0.4;
+        const dropping = a === 'fall' || (a === 'levitate' && !charging);
+        const u = rising ? t / 0.4 : p;
+        v.pos.y = height * (rising ? 1 - (1 - u) ** 2 : dropping ? 1 - p * p : 1);
+        v.vel.y = rising ? (2 * height * (1 - u)) / 0.4 : dropping ? (-2 * height * p) / d : 0;
+        v.charge = charging ? (d === 0.4 ? p : Math.max(0, (t - 0.4) / 1.2)) : 0;
+        v.animProgress = charging && !rising ? v.charge : u;
       }
     }
     if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);

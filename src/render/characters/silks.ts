@@ -14,8 +14,11 @@ const sides = [-1, 1];
 export class Silks {
   lift = 0;
   sweep = 0;
-  private descending = false;
-  private cast = false;
+  arc = 0;
+  private previous?: CharacterView['anim'];
+  private baseY?: number;
+  private release = 0;
+  private startLift = 0;
   private clock = 0;
   private yaw?: number;
   private root = new T.Vector3();
@@ -27,25 +30,37 @@ export class Silks {
   private drift = 0;
   private speed = 0;
   private flutter = 0;
-  private fall = 0;
   advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number) {
     const a = v.anim;
-    // Telegraphed levitate covers two phases with a progress reset. The
-    // same animation returns without a tell after cast for the descent.
-    if (a !== 'levitate' || v.telegraph === 'fire') this.descending = false;
-    else if (this.cast) this.descending = true;
-    this.cast = a === 'cast';
-    if (a !== 'fall') this.fall = this.lift;
-    this.lift = this.cast
-      ? 1
-      : a === 'levitate'
-        ? this.descending
-          ? 1 - smoothstep(0, 0.3, v.animTime)
-          : smoothstep(0, 0.4, v.animTime)
-        : a === 'fall'
-          ? this.fall * (1 - smoothstep(0, 0.38, v.animTime))
-          : 0;
-    this.sweep = this.cast ? smoothstep(0, 0.61, v.animProgress) : this.descending ? this.lift : 0;
+    // The charge clock resets both at the apex and on a second cast.
+    // Follow the actor's height above takeoff instead (also on high ground).
+    if (a !== this.previous) {
+      this.release = this.sweep;
+      this.startLift = this.lift;
+    }
+    this.previous = a;
+    if (v.grounded) this.baseY = v.pos.y;
+    this.arc = 0;
+    if (a === 'cast') {
+      this.baseY = v.pos.y - 2.5;
+      this.lift = 1;
+      this.sweep = smoothstep(0, 0.61, v.animProgress);
+      this.arc = Math.sin(Math.PI * this.sweep);
+    } else if (a === 'levitate') {
+      const down = v.vel.y < 0;
+      // If first seen mid-flight, infer the takeoff plane from the
+      // ease-out rise / ease-in descent. A stationary hover is fully up.
+      if (v.vel.y === 0) this.baseY = v.pos.y - 2.5;
+      this.baseY ??= v.pos.y - 2.5 * (1 - (down ? v.animProgress : 1 - v.animProgress) ** 2);
+      const height = clamp((v.pos.y - this.baseY) / 2.5, 0, 1);
+      this.lift = 1 - smoothstep(0, 1, Math.sqrt(1 - height));
+      // Retract directly, without replaying the outgoing arc in reverse.
+      this.sweep = this.release * (down ? this.lift : 1 - smoothstep(0, 0.28, v.animTime));
+    } else {
+      const dropping = a === 'fall' ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
+      this.lift = this.startLift * dropping;
+      this.sweep = this.release * dropping;
+    }
     const travel = this.root.distanceTo(v.pos);
     if (this.yaw !== undefined && travel < 1 && v.grounded) this.steps += travel;
     this.root.copy(v.pos);
@@ -113,6 +128,9 @@ export class Silks {
     }
   }
   private deltaMatrix = new T.Matrix4();
+  get wave() {
+    return 0.035 * Math.sin(3 * this.clock);
+  }
   get wind() {
     return this.flutter;
   }

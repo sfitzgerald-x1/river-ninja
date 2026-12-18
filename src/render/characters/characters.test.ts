@@ -2638,36 +2638,76 @@ describe('3D character renderer', () => {
     g.dispose();
     r.dispose();
   });
-  it('lets the Empress hold through the charge reset and stream down on the second levitate', () => {
-    const rig = new Rig(library, 'shogun', 'dragonEmpress');
-    const v: CharacterView = {
-      ...hero(),
-      kind: 'shogun',
-      boss: 'dragonEmpress',
-      height: 1.8,
-      grounded: false,
-      anim: 'levitate',
-      telegraph: 'fire',
-    };
-    const silk = rig.silks!;
-    for (let i = 0; i <= 135; i++) {
-      const t = i / 60;
-      v.anim = t < 1.6 ? 'levitate' : t < 1.95 ? 'cast' : 'levitate';
-      v.animTime = t < 1.6 ? t : t < 1.95 ? t - 1.6 : t - 1.95;
-      v.telegraph = t < 1.6 ? 'fire' : undefined;
-      v.animProgress = t < 0.4 ? t / 0.4 : t < 1.6 ? (t - 0.4) / 1.2 : t < 1.95 ? v.animTime / 0.35 : v.animTime / 0.3;
-      v.pos.y = t < 0.4 ? 2.5 * (1 - (1 - t / 0.4) ** 2) : t < 1.95 ? 2.5 : 2.5 * (1 - v.animProgress ** 2);
-      const height = v.pos.y;
-      rig.pose(v, 1 / 60);
-      expect(v.pos.y).toBe(height);
-      if (i >= 24 && i <= 117) expect(silk.lift).toBeCloseTo(1, 5);
-      if (i === 126) expect(silk.lift).toBeCloseTo(0.5, 5);
-      expect(rig.parts.bootL.matrixWorld.determinant()).toBe(0);
-    }
-    expect(silk.lift).toBeCloseTo(0, 5);
-    expect(silk.wind).toBeGreaterThan(0);
-    rig.dispose();
-  });
+  it.each([false, true])(
+    'keeps the Empress palms continuous through airborne recast and landing (broken=%s)',
+    (broken) => {
+      const rig = new Rig(library, 'shogun', 'dragonEmpress');
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss: 'dragonEmpress',
+        height: 1.8,
+        grounded: false,
+        anim: 'levitate',
+        telegraph: 'fire',
+      };
+      const silk = rig.silks!;
+      const palm = new T.Vector3(),
+        cuff = new T.Vector3();
+      const drop = broken ? 137 : 162,
+        land = drop + (broken ? 27 : 18);
+      for (let i = 0; i <= land; i++) {
+        const rising = i < 24,
+          charging = i < 96 || (i >= 117 && i < 141);
+        v.grounded = i === land;
+        v.anim = v.grounded
+          ? broken
+            ? 'stagger'
+            : 'recover'
+          : i >= drop
+            ? broken
+              ? 'fall'
+              : 'levitate'
+            : charging
+              ? 'levitate'
+              : 'cast';
+        const start = v.grounded ? land : i >= drop ? drop : i >= 141 ? 141 : i >= 117 ? 117 : i >= 96 ? 96 : 0;
+        v.animTime = (i - start) / 60;
+        v.telegraph = charging && i < drop ? 'fire' : undefined;
+        v.charge = v.telegraph ? (i < 96 ? Math.max(0, (i - 24) / 72) : (i - 117) / 24) : 0;
+        const descent = Math.max(0, (i - drop) / (land - drop));
+        v.animProgress = v.grounded
+          ? 0
+          : i >= drop
+            ? descent
+            : rising
+              ? i / 24
+              : charging
+                ? v.charge
+                : v.animTime / 0.35;
+        v.vel.y = rising ? 12.5 * (1 - i / 24) : v.grounded ? 0 : (-300 * descent) / (land - drop);
+        const height = (v.pos.y = 7 + 2.5 * (1 - (rising ? 1 - i / 24 : descent) ** 2));
+        rig.pose(v, FIXED_DT);
+        expect(v.pos.y).toBe(height);
+        if (i >= 24 && i <= drop) expect(silk.lift).toBeCloseTo(1, 5);
+        if (!broken && i === drop + 9) expect(silk.lift).toBeCloseTo(0.5, 5);
+        if (!v.grounded) expect(rig.parts.bootL.matrixWorld.determinant()).toBe(0);
+        const nextPalm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+        const nextCuff = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
+        if ((i >= 117 && i <= 141) || i >= drop) {
+          expect(nextPalm.distanceTo(palm), `palm tick ${i}`).toBeLessThan(0.055);
+          expect(nextCuff.distanceTo(cuff), `cuff tick ${i}`).toBeLessThan(0.065);
+        }
+        if (i === 117 || (!broken && i === drop)) expect(silk.sweep).toBe(1);
+        if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+        palm.copy(nextPalm);
+        cuff.copy(nextCuff);
+      }
+      expect(silk.lift).toBeCloseTo(0, 5);
+      expect(silk.wind).toBeGreaterThan(0);
+      rig.dispose();
+    },
+  );
   it('keeps both cleavers in their own hands and releases only the thrown one', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };

@@ -127,10 +127,9 @@ export class Disciplines {
     }
     if (empress) {
       const air = !v.grounded;
-      const { lift, sweep } = rig.silks!;
-      const arc = Math.sin(Math.PI * sweep);
-      const cut = a === 'attack' ? Math.sin(10 * v.animTime) : 0;
-      const wave = 0.035 * Math.sin(3 * v.animTime);
+      const { lift, sweep, arc } = rig.silks!;
+      const cut = a === 'attack' ? Math.sin(10 * v.animTime) * (1 - smoothstep(0.6, 1, p)) : 0;
+      const wave = rig.silks!.wave;
       for (const s of sides) {
         const right = s < 0,
           hand = right ? handR : handL;
