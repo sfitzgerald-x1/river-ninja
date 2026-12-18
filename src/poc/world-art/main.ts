@@ -10,7 +10,8 @@ import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 
-const stage = createStage(), level = makeTestLevel(), rng = new Rng(916), terrain = new Heightfield(level.terrain);
+const controller = new AbortController(), { signal } = controller;
+const stage = createStage(document.body, signal), level = makeTestLevel(), rng = new Rng(916), terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 level.backdrop.sunDir = dirFromYawPitch(1.37, .355);
 // Sculpt the margins of the range itself, not a camera-relative set. Leave the
@@ -97,9 +98,10 @@ const overlay = pocOverlay('River Ninja · Ink valley', [
   'Q vista · G / V walk grove from either end · R reset · F fort',
   'Z close-up · 1/2 chase in grove / on path · hold B to animate',
   'T collision boxes · E ink post · X hide guide',
-]);
-const edges = new T.Group();
-const cube = new T.EdgesGeometry(new T.BoxGeometry()), lines = new T.LineBasicMaterial({ color: '#bc2d18', depthTest: false, transparent: true, opacity: .84 });
+], 'right', signal);
+const edges = new T.Group(), unit = new T.BoxGeometry();
+const cube = new T.EdgesGeometry(unit), lines = new T.LineBasicMaterial({ color: '#bc2d18', depthTest: false, transparent: true, opacity: .84 });
+unit.dispose();
 for (const { box: { min, max } } of level.solids) {
   const box = new T.LineSegments(cube, lines);
   box.position.addVectors(min, max).multiplyScalar(.5);
@@ -129,8 +131,10 @@ async function showSample(view: number) {
   if (sample || loading) return;
   loading = true;
   try {
-    sample = await swatch();
-    stage.scene.add(sample.rig);
+    const result = await swatch();
+    if (signal.aborted) { result.dispose(); return; }
+    sample = result;
+    stage.scene.add(result.rig);
   } finally { loading = false; }
 }
 function frame(x: number, y: number, z: number, yaw: number, pitch: number, fov: number) {
@@ -155,13 +159,13 @@ window.addEventListener('keydown', e => {
     case 'KeyX': overlay.classList.toggle('hidden'); break;
     case 'KeyF': frame(-5.1, 3.1, 119.5, .18, .06, 54); break;
   }
-});
-window.addEventListener('keyup', e => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
-stage.canvas.addEventListener('click', () => { void stage.canvas.requestPointerLock()?.catch(() => {}); });
+}, { signal });
+window.addEventListener('keyup', e => keys.delete(e.code), { signal });
+window.addEventListener('blur', () => keys.clear(), { signal });
+stage.canvas.addEventListener('click', () => { void stage.canvas.requestPointerLock()?.catch(() => {}); }, { signal });
 window.addEventListener('mousemove', e => {
   if (document.pointerLockElement === stage.canvas || e.buttons === 1) cam.look(e.movementX, e.movementY);
-});
+}, { signal });
 const axis = (a: string, b: string) => Number(keys.has(a)) - Number(keys.has(b));
 let last = performance.now();
 stage.renderer.setAnimationLoop(t => {
@@ -183,3 +187,15 @@ stage.renderer.setAnimationLoop(t => {
   if (ink) post.render(stage.renderer, stage.scene, stage.camera, t / 1000);
   else stage.renderer.render(stage.scene, stage.camera);
 });
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose(() => {
+    stage.renderer.setAnimationLoop(null);
+    if (document.pointerLockElement === stage.canvas) document.exitPointerLock();
+    controller.abort();
+    sample?.dispose();
+    edges.removeFromParent(); cube.dispose(); lines.dispose();
+    world.dispose(); post.dispose(); stage.renderer.dispose();
+  });
+}
