@@ -17,10 +17,12 @@ try {
   const read = selector => page.locator(selector).textContent();
   const expectText = (selector, text) => page.waitForFunction(([s, t]) => document.querySelector(s).textContent.includes(t), [selector, text]);
   const button = name => page.locator(`[data-action="${name}"]`);
+  const hint = page.locator('.touch-hint');
   const shot = name => page.screenshot({ path: `shots/touch-${name}.png` });
   await page.goto(url, { waitUntil: 'networkidle' });
   await button('jump').waitFor();
-  assert.equal(await button('interact').isVisible(), false);
+  assert.equal(await button('interact').count(), 0);
+  assert.equal(await hint.isVisible(), false);
   const sizes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => Math.min(b.offsetWidth, b.offsetHeight)));
   assert.equal(sizes.length, 5);
   assert.ok(sizes.every(size => size >= 48));
@@ -133,17 +135,27 @@ try {
   await shot('rotated');
   await send('touchEnd');
   await page.goto(url + '?target&abilities', { waitUntil: 'networkidle' });
-  assert.equal(await button('interact').isVisible(), false);
+  await hint.waitFor();
+  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
+  await shot('shuriken');
   await button('sneak').tap();
   await expectText('#held', 'sneak');
-  await button('interact').waitFor();
+  await expectText('.touch-hint', 'Tap — Assassinate');
+  assert.equal(await button('interact').count(), 0);
   await shot('landscape');
-  await button('interact').tap();
-  await expectText('#last', 'interact');
-  await button('interact').waitFor({ state: 'hidden' });
+  // Tapping directly through the wash is an ordinary strike, not a separate button.
+  const cue = await hint.boundingBox();
+  await page.touchscreen.tap(cue.x + cue.width / 2, cue.y + cue.height / 2);
+  await expectText('#last', 'attack');
+  await hint.waitFor({ state: 'hidden' });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url + '?abilities', { waitUntil: 'networkidle' });
+  const ammo = Number(await read('.ammo'));
+  assert.ok(ammo > 0);
+  await button('throw').tap();
+  await expectText('#last', 'throw');
+  await expectText('.ammo', String(ammo - 1));
   await button('ability1').tap();
   await expectText('#last', 'ability1');
   await button('ability3').tap();
@@ -168,11 +180,27 @@ try {
     const input = new Input(canvas);
     const touch = createTouchControls(input, canvas);
     window.sample = () => input.sample();
-    window.hud = (state, count, cooldown) => touch.update({
-      run: { state }, paused: false, dead: state === 'dead', prompt: 'Interact', lockOn: null,
+    window.hud = (state, count, cooldown, shuriken = 5, nearby = false) => touch.update({
+      run: { state }, paused: false, dead: state === 'dead', prompt: null, lockOn: null,
+      shuriken, affordances: nearby ? ['throw'] : [],
       abilities: ['rush', 'inkFire', 'shadowStep'].map((id, i) => ({ id, unlocked: i < count, cooldown, cooldownMax: 8 })),
     });
   });
+  await page.evaluate(() => window.hud('running', 0, 0, 1, true));
+  await hint.waitFor();
+  await button('throw').tap();
+  const thrown = await page.evaluate(() => window.sample());
+  assert.ok(thrown.pressed.throw && !thrown.pressed.attack);
+  assert.equal(await hint.isVisible(), false);
+  await page.evaluate(() => window.hud('running', 0, 0, 0));
+  assert.equal(await read('.ammo'), '0');
+  const star = await button('throw').boundingBox();
+  await page.touchscreen.tap(star.x + 24, star.y + 24);
+  const empty = await page.evaluate(() => window.sample());
+  assert.ok(!empty.pressed.throw && !empty.pressed.attack);
+  await page.evaluate(() => window.hud('running', 0, 0, 2, true));
+  assert.equal(await read('.ammo'), '2');
+  assert.equal(await hint.isVisible(), false);
   for (let n = 0; n <= 3; n++) {
     await page.evaluate(n => window.hud('running', n, 4), n);
     assert.equal(await page.locator('.ability:visible').count(), n);
@@ -185,7 +213,7 @@ try {
   for (const [width, height] of [[320, 568], [390, 844], [844, 390]]) {
     await page.setViewportSize({ width, height });
     const boxes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().toJSON()));
-    assert.equal(boxes.length, 9);
+    assert.equal(boxes.length, 8);
     for (const b of boxes) {
       assert.ok(b.width >= 48 && b.height >= 48 && b.left >= 0 && b.right <= width && b.top >= 0 && b.bottom <= height);
       for (const a of boxes) if (a !== b) assert.ok(a.right <= b.left || a.left >= b.right || a.top >= b.bottom || a.bottom <= b.top);
@@ -224,7 +252,7 @@ try {
   });
   assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, context, abilities, cooldowns, restart, desktop.');
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, abilities, cooldowns, restart, desktop.');
 } finally {
   await browser.close();
   await server.close();

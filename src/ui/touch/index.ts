@@ -1,4 +1,5 @@
-import { ABILITY_ORDER, type AbilityView, type HudView } from '../../core/contract';
+import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
+import { CombatHints, type TouchHud } from './hints';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
@@ -7,13 +8,13 @@ import './touch.css';
 export interface TouchControls {
   readonly active: boolean;
   /** Call alongside HUD updates. Unchanged frames do no DOM work. */
-  update(hud: Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run'>): void;
+  update(hud: TouchHud, views?: readonly CharacterView[]): void;
   dispose(): void;
 }
 
 const labels: Record<Button, string> = {
   ability1: 'Rush', ability2: 'Ink Fire — hold to charge, release to throw', ability3: 'Shadow Step',
-  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', interact: 'Interact',
+  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on',
 };
 
 // Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
@@ -35,7 +36,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
-  keys.interact.hidden = true;
+  const hints = new CombatHints(keys.throw);
   keys.sneak.setAttribute('aria-pressed', 'false');
   keys.lock.setAttribute('aria-pressed', 'false');
   const abilities = abilityButtons.map((action, i) => {
@@ -77,7 +78,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     };
   });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, ended = false, locked = false, prompt: string | null = null;
+  let active = coarse.matches, disabled = false, ended = false, locked = false;
   layer.hidden = !active;
   document.body.appendChild(layer);
 
@@ -140,6 +141,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         // Consume spent seals rather than letting the tap fall through as a sword swipe.
         if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
         const role = button?.dataset.action as Button | undefined;
+        if (role === 'throw') hints.thrown();
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
       } else {
         gestures.drag(id, x, y, e.timeStamp);
@@ -167,7 +169,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
 
   return {
     get active() { return active; },
-    update(hud) {
+    update(hud, views) {
       const finished = !!hud.run && hud.run.state !== 'running';
       const hide = hud.paused || hud.dead || finished;
       if (disabled !== hide || ended !== finished) {
@@ -176,12 +178,9 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         reset();
         layer.hidden = !active || hide;
       }
-      if (active && !hide) for (const update of abilities) update(hud.abilities);
-      if (prompt !== hud.prompt) {
-        prompt = hud.prompt;
-        keys.interact.hidden = !prompt;
-        if (prompt) keys.interact.setAttribute('aria-label', prompt);
-      }
+      if (!active || hide) return;
+      for (const update of abilities) update(hud.abilities);
+      hints.update(hud, views);
       if (locked !== !!hud.lockOn) {
         locked = !!hud.lockOn;
         keys.lock.setAttribute('aria-pressed', String(locked));

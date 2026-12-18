@@ -67,8 +67,8 @@ const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
   'Left: drag to move. Push to the rim or push twice to sprint.',
   'Right: drag to look, tap to slash or hold and release to spin.',
-  'Arrows: jump ↑ and dodge →. Star: throw a shuriken.',
-  'Closed eye: toggle sneak. Target: lock on. Red blade: assassinate.',
+  'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
+  'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
   'Gold seals: Rush, hold and release Ink Fire, Shadow Step. Preview shows input and timers only.',
 ]);
 help.querySelector('.hint')!.innerHTML = '<a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
@@ -109,8 +109,10 @@ const loop = new Loop({
     stage.applyCamera(camera);
     const hud = buildHudView(sim.actors, player);
     if (preview) hud.abilities = preview;
-    touch.update(hud);
-    characters.sync(sim.actors.map(a => a.view()), dt, sim.time);
+    const views = sim.actors.map(a => a.view());
+    hud.player = views[0]; // the dojo adds the player first
+    touch.update(hud, views);
+    characters.sync(views, dt, sim.time);
     characters.syncProjectiles(sim.projectiles.map(p => p.view()), dt, sim.time);
     world.update(stage.camera, sim.time, dt);
     stage.renderer.render(stage.scene, stage.camera);
