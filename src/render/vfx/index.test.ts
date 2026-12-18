@@ -32,6 +32,73 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('combat variety', () => {
+  const point = v3(0, 1, -6), dir = v3(1, 0, 0);
+  const hit = { attackerId: 1, targetId: 2, heavy: true, kind: 'heavy', damage: 22, killed: false, pos: point, dir } as const;
+  it('paints a forward thrust, trailing retreat, thin 220° fan and opposing vertical strokes', () => {
+    const { bus, vfx, ribbons, stamps } = harness();
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4();
+    for (const style of ['thrust', 'back', 'wide', undefined, 'launcher', 'heavy'] as const) {
+      bus.emit('playerRespawn', { pos: point });
+      bus.emit('swipe', { ownerId: 1, pos: point, dir, planeNormal: up, style, comboIndex: 1, air: false,
+        arc: style === 'wide' ? 220 * Math.PI / 180 : 1.6, radius: 2.7 });
+      vfx.update(0.1, [], 0.1);
+      if (style === 'thrust' || style === 'back') {
+        stamps.getMatrixAt(0, m);
+        expect(Math.sign(m.elements[12])).toBe(style === 'back' ? -1 : 1);
+        expect(ribbons.count > 0).toBe(style === 'back');
+      } else if (style === 'wide') {
+        expect(Math.abs(params.getZ(0))).toBeCloseTo(220 * Math.PI / 180);
+        expect(Math.abs(params.getW(0))).toBeLessThan(0.4);
+      } else if (style) {
+        ribbons.getMatrixAt(0, m);
+        expect(Math.sign(m.elements[5] * params.getZ(0))).toBe(style === 'launcher' ? 1 : -1);
+        if (style === 'heavy') expect(params.getW(0)).toBeLessThan(-0.7);
+      } else expect(params.getW(0)).toBeCloseTo(-0.4);
+    }
+  });
+  it.each(['heavy', 'banditKing', 'blade'] as const)('splits the gold seal only against armour: %s', armour => {
+    const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+    if (armour === 'banditKing') a.boss = armour; else a.ninjaClass = armour;
+    bus.emit('hit', hit); vfx.update(0.08, [a], 0.08);
+    const params = stamps.geometry.getAttribute('params');
+    const broken = () => Array.from({ length: stamps.count }, (_, i) => params.getY(i)).includes(Stamp.Rift);
+    expect(broken()).toBe(armour !== 'blade'); vfx.update(0.3, [a], 0.38); expect(broken()).toBe(false);
+  });
+  it('emits upward spray once per launch and only small extra splats per juggle', () => {
+    const { vfx, bus, drops } = harness(); const a = windup(); a.pos = point; a.anim = 'launched';
+    vfx.update(0.05, [a], 0.05); const n = drops.count;
+    expect(n).toBe(61); const m = new T.Matrix4(); let above = 0;
+    for (let i = 0; i < n; i++) { drops.getMatrixAt(i, m); if (m.elements[13] > 1.36) above++; }
+    expect(above).toBeGreaterThan(n * 0.85);
+    vfx.update(0, [a], 0.05); expect(drops.count).toBe(n);
+    bus.emit('hit', { ...hit, kind: 'swipe' }); vfx.update(0.01, [a], 0.06); expect(drops.count - n).toBe(23);
+  });
+  it('traces the complete fire lane on its slope, lights up, freezes and expires on simulation time', () => {
+    const { bus, vfx, stamps } = harness(); const sample = vi.fn((x: number) => ({ y: x * 0.2, normal: up }));
+    vfx.setGroundSampler(sample);
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 });
+    const count = sample.mock.calls.length; vfx.update(0, [], 0);
+    const m = new T.Matrix4(), bounds = new T.Box3();
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m)); }
+    expect(bounds.min.x).toBe(0); expect(bounds.max.x).toBe(8);
+    expect(bounds.min.z).toBeCloseTo(-7.1); expect(bounds.max.z).toBeCloseTo(-4.9);
+    expect(bounds.max.y - bounds.min.y).toBeGreaterThan(1.5);
+    const early = stamps.count; vfx.update(0.8, [], 0.8); expect(stamps.count).toBeGreaterThan(early);
+    const late = stamps.count; vfx.update(0.5, [], 0.8); expect(stamps.count).toBe(late);
+    vfx.update(0.21, [], 1.01); expect(stamps.count).toBe(0); expect(sample).toHaveBeenCalledTimes(count);
+  });
+  it('keeps a ring at its true radius until the caster disengages or the run resets', () => {
+    const { vfx, stamps, bus } = harness();
+    const ring = () => bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3, a: point, duration: 1 });
+    ring(); vfx.update(0.1, [], 0.1); const m = new T.Matrix4();
+    expect(stamps.count).toBeGreaterThan(100);
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(3, 1); }
+    bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 }); vfx.update(0, [], 0.1); expect(stamps.count).toBe(0);
+    ring(); bus.emit('playerRespawn', { pos: point }); vfx.update(0, [], 0.1); expect(stamps.count).toBe(0);
+  });
+});
+
 describe('arena signals', () => {
   it.each([0, 1, 2])('keeps three identical warnings, then resolves only Ronin exit %i', real => {
     const { vfx, bus, stamps, drops, ctx } = harness();

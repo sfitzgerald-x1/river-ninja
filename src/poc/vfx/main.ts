@@ -9,6 +9,7 @@ import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
 import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
+import type { ControlCue } from '../../ui/cues';
 import { rehearsal, contactShadows } from './study';
 import { RunStudy } from './run';
 
@@ -30,6 +31,8 @@ pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
 ] : [
   '<a href="?run">Rehearse the four bosses</a>',
   '<b>Click</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
+  '<b>Right click / J</b> Heavy · after two lights / L: launcher',
+  '<b>U / I / O</b> Thrust · back · wide', '<b>9 / 0</b> Fire line · ring',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge', '<b>X / R</b> Sprint slash · slide cut',
   '<b>Space twice</b> Click on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>K</b> Take damage',
@@ -253,6 +256,45 @@ function release() {
   }
   held = -1; swingTime = time; player.charge = view.charge = 0; player.animTime = player.animProgress = 0;
 }
+type Style = NonNullable<GameEvents['swipe']['style']>;
+const strokes = {
+  heavy: ['heavyAttack', 2.7, 90, 80], launcher: ['launcher', 2.5, 100, 85],
+  thrust: ['lunge', 3.2, 0, 0], back: ['backSlash', 2.2, 160, 18], wide: ['wideSlash', 2.4, 220, 9],
+} as const;
+let bladeAt = -1, cut: Style = 'heavy';
+function bladeStudy(style: Style) {
+  const [anim, radius, arc, tilt] = strokes[style];
+  reset(); cut = style; bladeAt = swingTime = time;
+  player.pos.x = -1.45; player.pos.z = 0.5;
+  enemy.pos.x = 0.65; enemy.pos.z = -0.4; faceOff();
+  enemy.awareness = 'alert';
+  if (style === 'heavy') { enemy.ninjaClass = 'heavy'; enemy.height = 2; }
+  player.anim = anim; player.animTime = player.animProgress = 0;
+  const dir = forwardFromYaw(player.yaw);
+  const planeNormal = normal.clone().applyAxisAngle(dir, tilt * Math.PI / 180);
+  events.emit('swipe', { ownerId: player.id, pos: chest(player), dir, planeNormal, radius,
+    arc: arc * Math.PI / 180, comboIndex: style === 'launcher' ? 2 : 0, air: false, style });
+}
+function bladeStep(dt: number) {
+  const t = time - bladeAt, dir = forwardFromYaw(player.yaw);
+  const impact = cut === 'heavy' ? 0.145 : 0.083;
+  if (cut === 'back') {
+    const hop = clamp((t - impact) / 0.2, 0, 1);
+    player.pos.x = -1.45 - dir.x * hop; player.pos.z = 0.5 - dir.z * hop;
+  }
+  if (cut === 'launcher' && t >= impact) {
+    const u = clamp((t - impact) / 0.6, 0, 1);
+    enemy.grounded = u === 1; enemy.pos.y = 6.8 * u * (1 - u);
+    enemy.anim = enemy.grounded ? 'getUp' : 'launched'; enemy.animProgress = u;
+  }
+  const juggle = cut === 'launcher' && t >= 0.4 && t - dt < 0.4;
+  if (juggle || (t >= impact && t - dt < impact && (cut === 'heavy' || cut === 'launcher'))) {
+    events.emit('hit', { attackerId: player.id, targetId: enemy.id, pos: chest(enemy), dir,
+      killed: false, heavy: !juggle, kind: juggle ? 'swipe' : cut === 'heavy' ? 'heavy' : 'launcher', damage: 10 });
+    enemy.hitFlash = 0.64;
+  }
+  if (t > 0.96) bladeAt = -1;
+}
 let specialAt = -1, lowCut = false;
 const heading = new T.Vector3(1, 0, -0.46).normalize();
 function footwork(dt: number) {
@@ -275,7 +317,8 @@ function footwork(dt: number) {
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
-  specialAt = vanish = appear = flight = spawnTime = heavyTime = -1; drawing = false;
+  bladeAt = specialAt = vanish = appear = flight = spawnTime = heavyTime = -1; drawing = false;
+  enemy.grounded = true;
   player.presence = undefined; enemy.height = 1.7;
   enemy.presence = enemy.telegraph = guard.telegraph = guard.ninjaClass = enemy.ninjaClass = undefined;
   Object.assign(enemy.pos, home); guard.pos.x = 2.24; guard.pos.z = -2.95;
@@ -313,7 +356,8 @@ function action(code: string) {
     if (view.paused) cancelAttack();
     return;
   }
-  if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
+  if (view.paused || diveAt >= 0 || time < recoveryUntil) return;
+  if (heavyTime >= 0 && code !== 'Mouse2' && code !== 'KeyJ') return;
   if (code === 'KeyX' || code === 'KeyR') {
     reset(); specialAt = time; lowCut = code === 'KeyR'; player.yaw = yawOf(heading); footwork(0);
     events.emit('swipe', { ownerId: player.id, pos: v3(player.pos.x, lowCut ? 0.45 : 0.85, player.pos.z),
@@ -323,6 +367,18 @@ function action(code: string) {
   if (specialAt >= 0) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
+    case 'Mouse2': bladeStudy(combo === 1 && time - swingTime < 0.64 ? 'launcher' : 'heavy'); break;
+    case 'KeyJ': bladeStudy('heavy'); break;
+    case 'KeyL': bladeStudy('launcher'); break;
+    case 'KeyU': bladeStudy('thrust'); break;
+    case 'KeyI': bladeStudy('back'); break;
+    case 'KeyO': bladeStudy('wide'); break;
+    case 'Digit9': case 'Digit0':
+      reset(); pitch = 0.6; distance = 6.25;
+      events.emit('groundTell', code === 'Digit9'
+        ? { ownerId: guard.id, kind: 'fireLine', a: v3(-2.7, 0, 0.9), b: v3(2.7, 0, -1.55), halfWidth: 0.86, duration: 1.2 }
+        : { ownerId: guard.id, kind: 'fireRing', a: v3(0, 0, -0.37), radius: 2.48, duration: 1.2 });
+      break;
     case 'Mouse0':
       if (view.prompt) {
         events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
@@ -392,7 +448,7 @@ canvas.addEventListener('mousedown', e => {
     // Mirror game input: capture first, but keep clicks playable during denials.
     if (performance.now() - lockFailedAt > 1500) return;
   }
-  if (e.button <= 2) action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'Mouse0');
+  if (e.button <= 2) action(e.button === 2 ? 'Mouse2' : e.button === 1 ? 'KeyQ' : 'Mouse0');
 }, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
 document.addEventListener('pointerlockchange', cancelAttack, listeners);
@@ -418,6 +474,7 @@ function step(dt: number) {
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
   if (specialAt >= 0) { footwork(dt); return; }
+  if (bladeAt >= 0) bladeStep(dt);
   if (spawnTime >= 0) {
     player.presence = clamp((time - spawnTime) / spawnDuration, 0, 1);
     if (player.presence === 1) spawnTime = -1;
@@ -500,7 +557,8 @@ function render(alpha: number, dt: number) {
   const delta = view.paused || view.dead || view.run?.state === 'won' ? 0 : dt;
   // Rehearse learning with mock opportunities; sandbox progress never retires game lessons.
   view.mouseLocked = document.pointerLockElement === canvas;
-  const cues = view.affordances!; cues.length = 0;
+  // Local union also supports the two labels while the core contract rolls out.
+  const cues: ControlCue[] = view.affordances!; cues.length = 0;
   if (!study && spawnTime < 0 && diveAt < 0 && time >= recoveryUntil) {
     if (player.grounded) cues.push('move', 'jump', 'sprint', 'sneak');
     if (view.prompt) cues.push('assassinate');
@@ -510,6 +568,7 @@ function render(alpha: number, dt: number) {
       if (!view.lockOn) cues.push('lockOn');
       if (view.shuriken) cues.push('throw');
     }
+    if (target().ninjaClass === 'heavy') cues.push('heavy');
     if (target().anim === 'windup') cues.push('dodge');
     if (flight >= 0 && !arrow.stuck) cues.push('cutArrow');
   }

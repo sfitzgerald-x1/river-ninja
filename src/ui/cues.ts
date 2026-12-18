@@ -2,13 +2,13 @@ import type { AbilityId, AnimState, ControlCue as CoreCue, GameEvents, HudView }
 import type { EventBus } from '../core/events';
 
 // Remain exhaustive on both sides of the staged core affordance rollout.
-export type ControlCue = CoreCue | AbilityId | 'shrine';
+export type ControlCue = CoreCue | AbilityId | 'shrine' | 'heavy' | 'launcher';
 
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
 const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
-const melee: ControlCue[] = ['dodge', 'attack'];
+const melee: ControlCue[] = ['heavy', 'launcher', 'dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
-const combat: ControlCue[] = ['attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
+const combat: ControlCue[] = ['heavy', 'launcher', 'attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
@@ -92,7 +92,10 @@ export class CueQueue {
       bus.on('dodge', e => { if (e.id === this.player) { this.used('dodge'); this.dodge = 0.65; } }),
       bus.on('perfectDodge', e => { if (e.id === this.player && !this.dodge) this.used('dodge'); }),
       bus.on('wallContact', e => { if (e.id === this.player) this.wall = 0.65; }),
-      bus.on('swipe', e => { if (e.ownerId === this.player) this.used('attack'); }),
+      bus.on('swipe', e => {
+        if (e.ownerId !== this.player) return;
+        this.used(e.style === 'heavy' || e.style === 'launcher' ? e.style : 'attack');
+      }),
       bus.on('dropStart', e => { if (e.ownerId === this.player) this.used('dropAttack'); }),
       bus.on('chargeRelease', e => { if (e.ownerId === this.player) this.used('charge'); }),
       bus.on('throw', e => {
@@ -140,6 +143,10 @@ export class CueQueue {
         if (!v.lockOn) now.add('lockOn');
       }
     }
+    // Combat supplies heavy for armoured/committed targets. Teach the full
+    // combo on a light opportunity, not just in the tiny third-press window.
+    if ((this.uses.heavy ?? 0) < mastery) now.delete('launcher');
+    else if (now.has('attack') && !now.has('heavy') && a?.grounded) now.add('launcher');
     if (v.abilities) for (const a of v.abilities) {
       const ready = a.unlocked && !a.active && (a.charges !== undefined ? a.charges > 0 : a.cooldown <= 0);
       if (!ready) now.delete(a.id);
