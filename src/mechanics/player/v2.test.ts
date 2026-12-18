@@ -9,7 +9,7 @@ import { emptyInput } from '../../core/input';
 import { box3, forwardFromYaw, type Vec3 } from '../../core/math';
 import { FREE, ROOTED, type MotorDirective, type MotorMode, type MotorView, type PlayerCombatModule } from '../shared/player';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
-import { jumpOnto, rig, type InputSpec, type Rig } from './testkit';
+import { jumpOnto, rig, type InputSpec, type Rig, onTop, reach } from './testkit';
 
 // ------------------------------------------------------------------------------------------------- water fixtures
 /** A clean level: heightfield terrain, one river, optional zones / solids, no checkpoints, no enemies. */
@@ -208,10 +208,10 @@ describe('d: overhanging tops', () => {
     const r = rig({ x: 17, y: 0, z: 177 });
     // walk at the tower (W), jump onto its face from 1.5 m out (climbs attach only from the air), hold W
     let jumped = -1;
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 12.5, (i) => {
+    const n = reach(r, () => onTop(r, 12.6), (i) => {
       if (jumped < 0 && r.p.motor.grounded && r.p.pos.z > 182) jumped = i;
       return jumped < 0 ? { down: ['forward'] } : jumpOnto()(i - jumped);
-    }, 900);
+    }, 900, 'standing on the fort tower top (y 12.6)');
     expect(n).toBeGreaterThan(0);
     expect(r.p.pos.y).toBeCloseTo(12.6, 1);
     expect(r.sim.physics.isFree(r.p.bounds())).toBe(true);

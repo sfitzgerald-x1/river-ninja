@@ -120,6 +120,9 @@ const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** Half-baseline (m) of the terrain-gradient probe that blocks sustained steep climbs (smooths small facets). */
+const SLOPE_BASE = 0.35;
 
 export class PhysicsWorld {
   readonly level: Level;
@@ -379,14 +382,37 @@ export class PhysicsWorld {
       const n = t.normal(hx, hz);
       const rise = h - body.pos.y;
       if (n.y < WALK_NORMAL_Y && rise > stepH * 0.5) {
-        body.pos[ax] -= d;
-        const nn = { x: n.x, y: 0, z: n.z };
-        const l = Math.hypot(nn.x, nn.z) || 1;
-        c.walls.push({ normal: { x: nn.x / l, y: 0, z: nn.z / l }, solid: null });
-        c.impact[ax] = body.vel[ax];
-        body.vel[ax] = 0;
+        this.blockSlope(body, ax, d, c, n.x, n.z);
+        return;
       }
     }
+    // Sustained steep slope at ANY orientation: a body can climb a steep slope in small per-step rises that slip under
+    // the per-step test above, and on a slope that is not axis-aligned the leading edge centre underestimates the grade.
+    // So sample the leading footprint (centre + both corners, as groundUnder does), take the terrain GRADIENT there over
+    // a ~0.7 m baseline (small facets / bumps on walkable ground still step up), and block the step when the terrain
+    // lifts the body there, is steeper than the walk limit, and this axis step goes uphill on it.
+    const lat = body.radius * 0.9;
+    for (let k = -1; k <= 1; k++) {
+      const px = ax === 'x' ? lead : body.pos.x + k * lat;
+      const pz = ax === 'z' ? lead : body.pos.z + k * lat;
+      if (t.height(px, pz) <= body.pos.y + EPS) continue;
+      const gx = (t.height(px + SLOPE_BASE, pz) - t.height(px - SLOPE_BASE, pz)) / (2 * SLOPE_BASE);
+      const gz = (t.height(px, pz + SLOPE_BASE) - t.height(px, pz - SLOPE_BASE)) / (2 * SLOPE_BASE);
+      const uphill = (ax === 'x' ? gx : gz) * Math.sign(d);
+      if (uphill > 0 && gx * gx + gz * gz > WALK_GRADE * WALK_GRADE) {
+        this.blockSlope(body, ax, d, c, -gx, -gz);
+        return;
+      }
+    }
+  }
+
+  /** Undo an axis step into too-steep terrain; report it as a wall whose normal points down the slope. */
+  private blockSlope(body: Body, ax: 'x' | 'z', d: number, c: Contacts, nx: number, nz: number): void {
+    body.pos[ax] -= d;
+    const l = Math.hypot(nx, nz) || 1;
+    c.walls.push({ normal: { x: nx / l, y: 0, z: nz / l }, solid: null });
+    c.impact[ax] = body.vel[ax];
+    body.vel[ax] = 0;
   }
 
   private stepY(body: Body, d: number, c: Contacts): void {
@@ -449,38 +475,63 @@ export class PhysicsWorld {
       const h = s.shape === 'cylinder' ? segmentCylinder(from, d, s) : segmentBox(from, d, s.box);
       if (h && (!best || h.t < best.t)) best = { t: h.t, normal: h.normal, solid: s, point: { x: from.x + d.x * h.t, y: from.y + d.y * h.t, z: from.z + d.z * h.t } };
     }
-    // terrain march
-    const len = Math.hypot(d.x, d.y, d.z);
-    const stepLen = this.terrain.data.cellSize * 0.5;
-    const n = Math.max(1, Math.ceil(len / stepLen));
+    // terrain: the bilinear heightfield is piecewise-quadratic along a segment, with kinks where the ray crosses
+    // cell boundaries. March over those crossings (so a crest on a grid line between two samples cannot be skipped),
+    // and inside each piece test the parabola's minimum as well as its end; bisect the earliest sign change.
     const maxT = best ? best.t : 1;
-    let prevT = 0;
-    let prevAbove = from.y - this.terrain.height(from.x, from.z);
-    if (prevAbove < 0) return best && best.t === 0 ? best : { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
-    for (let i = 1; i <= n; i++) {
-      const t = (i / n) * 1;
-      if (t > maxT + 1e-9) break;
-      const px = from.x + d.x * t;
-      const pz = from.z + d.z * t;
-      const above = from.y + d.y * t - this.terrain.height(px, pz);
-      if (above < 0) {
-        // bisect
-        let lo = prevT;
-        let hi = t;
-        for (let k = 0; k < 10; k++) {
-          const mid = (lo + hi) / 2;
-          const a = from.y + d.y * mid - this.terrain.height(from.x + d.x * mid, from.z + d.z * mid);
-          if (a < 0) hi = mid;
-          else lo = mid;
-        }
-        const pt = { x: from.x + d.x * hi, y: from.y + d.y * hi, z: from.z + d.z * hi };
-        if (!best || hi < best.t) best = { t: hi, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
-        break;
+    const f = (t: number) => from.y + d.y * t - this.terrain.height(from.x + d.x * t, from.z + d.z * t);
+    if (f(0) < 0) return best && best.t === 0 ? best : { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
+    const td = this.terrain.data;
+    const ts: number[] = [0, maxT];
+    const cross = (o: number, dd: number, origin: number) => {
+      if (Math.abs(dd) < 1e-12) return;
+      const a = (o - origin) / td.cellSize;
+      const b = (o + dd * maxT - origin) / td.cellSize;
+      for (let k = Math.ceil(Math.min(a, b)); k <= Math.floor(Math.max(a, b)); k++) {
+        const t = (origin + k * td.cellSize - o) / dd;
+        if (t > 0 && t < maxT) ts.push(t);
       }
-      prevT = t;
-      prevAbove = above;
+    };
+    cross(from.x, d.x, td.originX);
+    cross(from.z, d.z, td.originZ);
+    ts.sort((p, q) => p - q);
+    for (let i = 1; i < ts.length; i++) {
+      const t0 = ts[i - 1];
+      const t1 = ts[i];
+      if (t1 - t0 < 1e-12) continue;
+      const fa = f(t0);
+      const fm = f((t0 + t1) / 2);
+      const fb = f(t1);
+      // f(u) on u ∈ [0, 1] through the three samples: fa + B u + A u²
+      const A = 2 * fa - 4 * fm + 2 * fb;
+      const B = -3 * fa + 4 * fm - fb;
+      const cands = [0.5, 1];
+      if (A > 1e-12) {
+        const uv = -B / (2 * A);
+        if (uv > 0 && uv < 1) cands.push(uv);
+      }
+      cands.sort((p, q) => p - q);
+      let lo = t0;
+      let hit = -1;
+      for (const u of cands) {
+        const t = t0 + (t1 - t0) * u;
+        if (f(t) < 0) {
+          hit = t;
+          break;
+        }
+        lo = t;
+      }
+      if (hit < 0) continue;
+      let hi = hit;
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        if (f(mid) < 0) hi = mid;
+        else lo = mid;
+      }
+      const pt = { x: from.x + d.x * hi, y: from.y + d.y * hi, z: from.z + d.z * hi };
+      if (!best || hi < best.t) best = { t: hi, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
+      break;
     }
-    void prevAbove;
     return best;
   }
 

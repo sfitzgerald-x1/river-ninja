@@ -56,7 +56,7 @@ export type ShurikenFactory = (ctx: SimContext, spec: ShurikenSpec) => Projectil
 export function throwShuriken(ctx: SimContext, factory: ShurikenFactory, spec: ShurikenSpec): ProjectileLike {
   const p = factory(ctx, spec);
   ctx.spawnProjectile(p);
-  ctx.events.emit('throw', { ownerId: spec.ownerId, projectileId: p.id, pos: { ...spec.pos }, vel: { ...spec.vel } });
+  ctx.events.emit('throw', { ownerId: spec.ownerId, projectileId: p.id, pos: { ...spec.pos }, vel: { ...spec.vel }, kind: spec.kind ?? 'shuriken' });
   return p;
 }
 
