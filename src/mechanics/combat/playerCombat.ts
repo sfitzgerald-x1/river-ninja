@@ -1331,7 +1331,9 @@ export class PlayerCombat implements PlayerCombatModule {
           // back or sideways never turns the body)
           faceYaw: lt ? yawToward(motor.pos, lt.pos) : this.cameraYaw,
           moveScale: 1,
-          maxSpeed: COMBAT.chargeMoveSpeed,
+          // the step speed is a rule for the FEET: in the air (a charge held through a jump or a fall) air control is
+          // the motor's own, so a falling player can still reach a ledge
+          ...(motor.grounded ? { maxSpeed: COMBAT.chargeMoveSpeed } : {}),
           // deliberate climbing / wall runs from the ground stay blocked while charging, but a FALLING player may still
           // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
           allowParkour: motor.mode === 'air' && motor.vel.y < 0,
@@ -1345,7 +1347,7 @@ export class PlayerCombat implements PlayerCombatModule {
         const d: MotorDirective = {
           ...FREE,
           targetId: lock.targetId,
-          moveScale: active ? 0 : COMBAT.chargeMoveScale,
+          moveScale: 0, // committed: the drive is the step (footwork), the recovery planted
           gravityScale: active ? s.gravityScale : 1,
           allowTurn: false,
           allowJump: canCancel,
