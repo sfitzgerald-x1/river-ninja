@@ -14,7 +14,8 @@ import { AMBUSH } from '../shared/tuning';
  * feet); an attacker standing exactly on its XZ position (coincident, e.g. landing on it) counts as behind.
  */
 export function isAmbushHit(ctx: SimContext, self: Actor & { yaw: number }, hit: HitInfo): boolean {
-  if (hit.kind === 'shuriken') return false;
+  // (job 3.7a) the ambush opener is a blade or a drop, never something THROWN (a shuriken, the player's Fire: `thrown`)
+  if (hit.kind === 'shuriken' || (hit as { thrown?: boolean }).thrown === true) return false;
   const attacker = ctx.actors.find((a) => a.id === hit.attackerId);
   if (!attacker || attacker.faction !== 'player') return false;
   if (hit.kind === 'drop') return true;

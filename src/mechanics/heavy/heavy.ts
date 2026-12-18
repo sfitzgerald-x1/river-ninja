@@ -130,8 +130,10 @@ export class HeavyActor implements EnemyActor {
   private escortBoss: Actor | null = null;
   private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
   private stoodDown = false;
-  private fireWaitSince = -1; // a stood-down guard held at a fire's edge since
-  private homeDetour: Vec3 | null = null; // its fire-safe sidestep on the way home
+  private fireWaitSince = -1; // (kept for debug / tests) held at a fire's edge with no side open since
+  private homeRoute: Vec3[] | null = null; // (job 3.7a) tangent waypoints round fire to its post (ends at the post)
+  private homePlanAt = -Infinity; // next re-plan when no side is open
+  private restorePending = false; // (job 3.7a) a synchronous restore ran: the next bossDisengaged is the same reset
   private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
   private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
@@ -438,6 +440,7 @@ export class HeavyActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenDrop?.();
     this.unlistenDrop = null;
+    this.hitFilter = null; // (job 3.7a) a dead guard keeps no boss callback
   }
 
   // ---------------------------------------------------------------- update
@@ -456,9 +459,18 @@ export class HeavyActor implements EnemyActor {
       // its boss's end: on bossDefeated it stands down AT ONCE (inside the event: no strike is delivered on or after that
       // frame); on bossDisengaged it resets to its post on its next step
       this.unlistenBoss.push(ctx.events.on('bossDefeated', (e) => e.enemyId === this.groupBossId && this.lowerWeapon()));
-      this.unlistenBoss.push(ctx.events.on('bossDisengaged', (e) => e.enemyId === this.groupBossId && (this.resetDue = true)));
+      this.unlistenBoss.push(
+        ctx.events.on('bossDisengaged', (e) => {
+          if (e.enemyId !== this.groupBossId) return;
+          // (job 3.7a) ONE authoritative reset per disengagement: a restore the boss already ran for it makes this a
+          // no-op (it must not clear a filter installed since)
+          if (this.restorePending) this.restorePending = false;
+          else this.resetDue = true;
+        }),
+      );
     }
     this.now = ctx.time;
+    this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
     this.health.tick(dt);
@@ -488,7 +500,6 @@ export class HeavyActor implements EnemyActor {
       this.perceive(ctx);
       if (this.aware !== 'unaware' || this.findEscortBoss(ctx) || distXZ(this.pos, this.post) <= 0.4) {
         this.homeAfterReset = false;
-        this.homeDetour = null;
         this.fireWaitSince = -1;
       } else {
         this.walkHomeFireAware(ctx);
@@ -762,7 +773,10 @@ export class HeavyActor implements EnemyActor {
    * `bossDefeated` / `bossDisengaged` for its group's boss — idempotent.)
    */
   standDown(ctx: SimContext, opts?: { restore?: boolean }): void {
-    if (opts?.restore) this.resetPost(ctx);
+    if (opts?.restore) {
+      this.resetPost(ctx);
+      this.restorePending = !this.dead;
+    }
     else this.lowerWeapon();
   }
   private lowerWeapon(): void {
@@ -780,20 +794,130 @@ export class HeavyActor implements EnemyActor {
    * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
    */
   /**
-   * Back to its post without entering fire: held at a fire's edge (the integrate boundary sets `fireBlocked`) for more
-   * than 3 s, one fire-safe sidestep sample 1.5 m to either side, then home again (job 3.3; job 3.6 for the restore).
+   * Back to its post without entering fire (job 3.7a): when the straight line home crosses burning ground it routes round
+   * it by TANGENT waypoints (each side of the patch, offset by its radius + own radius + 0.3 m, widened for overlapping
+   * patches, chained over at most 3), keeping every resolved step inside its court (the boss's courtyard, else its leash),
+   * on safe footing and out of fire; the shortest open route wins. Only when no side is open does it wait at the fire's
+   * edge, re-planning every 0.5 s.
    */
   private walkHomeFireAware(ctx: SimContext): void {
-    if (this.fireBlocked) {
+    if (distXZ(this.pos, this.post) <= 0.4) {
+      this.homeRoute = null;
+      this.fireWaitSince = -1;
+      return;
+    }
+    // drop reached waypoints; a route whose next leg is no longer open is re-planned
+    while (this.homeRoute && this.homeRoute.length > 1 && distXZ(this.pos, this.homeRoute[0]) <= 0.3) this.homeRoute.shift();
+    if (this.homeRoute && !this.legOpen(ctx, this.pos, this.homeRoute[0])) this.homeRoute = null;
+    if (!this.homeRoute && ctx.time >= this.homePlanAt) {
+      this.homeRoute = this.planHome(ctx, this.pos, 0);
+      this.homePlanAt = ctx.time + 0.5;
+    }
+    if (!this.homeRoute) {
+      // no side open: wait at the fire's edge (the integrate boundary stops it there)
       if (this.fireWaitSince < 0) this.fireWaitSince = ctx.time;
-    } else if (!this.homeDetour) this.fireWaitSince = -1;
-    if (!this.homeDetour && this.fireWaitSince >= 0 && ctx.time - this.fireWaitSince > 3) this.homeDetour = this.fireSidestep(ctx);
-    if (this.homeDetour) {
-      if (distXZ(this.pos, this.homeDetour) <= 0.3 || this.moveTo(ctx, this.homeDetour, 0.25) !== 'moving') {
-        this.homeDetour = null;
-        this.fireWaitSince = -1;
+      this.moveTo(ctx, this.post, 0.3);
+      return;
+    }
+    this.fireWaitSince = -1;
+    const next = this.homeRoute[0];
+    this.moveTo(ctx, next, this.homeRoute.length > 1 ? 0.25 : 0.3);
+  }
+  /** Patches that burn the player's side (what an escort keeps out of). */
+  private hostilePatches(ctx: SimContext): { c: Vec3; r: number }[] {
+    return fireField(ctx.physics)
+      .views()
+      .filter((v) => v.faction !== 'player')
+      .map((v) => ({ c: v.pos, r: v.radius }));
+  }
+  /** Its court: the courtyard of its boss's fort (inset by its radius), else null (its leash circle applies). */
+  private courtRect(ctx: SimContext): { x0: number; z0: number; x1: number; z1: number } | null {
+    const boss = this.groupBossId === null ? null : ctx.actors.find((a) => a.id === this.groupBossId);
+    const fortId = boss && isBossActor(boss) ? boss.bossInfo().fortId : -1;
+    const fort = ctx.level.forts.find((f) => f.id === fortId);
+    if (!fort) return null;
+    const c = fort.courtyard;
+    return { x0: c.min.x + R, z0: c.min.z + R, x1: c.max.x - R, z1: c.max.z - R };
+  }
+  private inCourt(ctx: SimContext, x: number, z: number): boolean {
+    const c = this.courtRect(ctx);
+    if (c) return x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1;
+    return Math.hypot(x - this.post.x, z - this.post.z) <= HEAVY.guardLeash;
+  }
+  /** A leg of the route is open: every 0.2 m sample is in its court, supported, body-free and not burning. */
+  private legOpen(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    const d = distXZ(a, b);
+    const n = Math.max(1, Math.ceil(d / 0.2));
+    let from = a;
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      const q = { x: a.x + (b.x - a.x) * t, y: from.y, z: a.z + (b.z - a.z) * t };
+      if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || this.burnsPlayerSide(ctx, q)) return false;
+      const g = ctx.physics.groundHeight(q.x, q.z, from.y + MOVE.stepHeight + 0.05);
+      const y = Number.isFinite(g.y) ? g.y : from.y;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: y + 0.05, z: q.z }, radius: R, height: H - 0.1 }))) return false;
+      from = { x: q.x, y, z: q.z };
+    }
+    return true;
+  }
+  /** Waypoints from `from` to its post round hostile fire (ending at the post), or null when no side is open. */
+  private planHome(ctx: SimContext, from: Vec3, depth: number): Vec3[] | null {
+    const post = this.post;
+    const patches = this.hostilePatches(ctx);
+    const dx = post.x - from.x;
+    const dz = post.z - from.z;
+    const L = Math.hypot(dx, dz);
+    if (L < 1e-6) return [post];
+    const u = { x: dx / L, z: dz / L };
+    // the first patch the straight line crosses (with a small margin)
+    let first: { c: Vec3; r: number } | null = null;
+    let firstT = Infinity;
+    for (const p of patches) {
+      const t = clamp((p.c.x - from.x) * u.x + (p.c.z - from.z) * u.z, 0, L);
+      const ex = from.x + u.x * t - p.c.x;
+      const ez = from.z + u.z * t - p.c.z;
+      if (Math.hypot(ex, ez) <= p.r + 0.15 && t < firstT) {
+        first = p;
+        firstT = t;
       }
-    } else if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+    }
+    if (!first) return this.legOpen(ctx, from, post) ? [post] : null;
+    if (depth >= 3) return null;
+    let best: Vec3[] | null = null;
+    let bestLen = Infinity;
+    for (const s of [1, -1]) {
+      const n = { x: -u.z * s, z: u.x * s };
+      // widen for patches overlapping this one (stacked fire is passed as one blob)
+      let d = first.r;
+      let along0 = -first.r;
+      let along1 = first.r;
+      for (const q of patches) {
+        if (Math.hypot(q.c.x - first.c.x, q.c.z - first.c.z) > first.r + q.r + 2 * R + 0.6) continue;
+        const off = (q.c.x - first.c.x) * n.x + (q.c.z - first.c.z) * n.z;
+        const al = (q.c.x - first.c.x) * u.x + (q.c.z - first.c.z) * u.z;
+        d = Math.max(d, off + q.r);
+        along0 = Math.min(along0, al - q.r);
+        along1 = Math.max(along1, al + q.r);
+      }
+      d += R + 0.3;
+      const mk = (al: number): Vec3 => ({ x: first!.c.x + n.x * d + u.x * al, y: from.y, z: first!.c.z + n.z * d + u.z * al });
+      const A = mk(along0 * 0.8);
+      const B = mk(along1 * 0.8);
+      if (!this.legOpen(ctx, from, A) || !this.legOpen(ctx, A, B)) continue;
+      const rest = this.planHome(ctx, B, depth + 1);
+      if (!rest) continue;
+      let len = distXZ(from, A) + distXZ(A, B);
+      let prev = B;
+      for (const w of rest) {
+        len += distXZ(prev, w);
+        prev = w;
+      }
+      if (len < bestLen) {
+        bestLen = len;
+        best = [A, B, ...rest];
+      }
+    }
+    return best;
   }
   /**
    * (job 3.6) A boss installs a hit filter on its guard: while set, `receiveHit` asks it first and `true` REFUSES the
@@ -801,18 +925,6 @@ export class HeavyActor implements EnemyActor {
    */
   setHitFilter(fn: ((hit: HitInfo, ctx: SimContext) => boolean) | null): void {
     this.hitFilter = fn;
-  }
-  /** One sidestep sample each way, 1.5 m across its way home: supported, not burning (either side of it). */
-  private fireSidestep(ctx: SimContext): Vec3 | null {
-    const dx = this.post.x - this.pos.x;
-    const dz = this.post.z - this.pos.z;
-    const l = Math.hypot(dx, dz) || 1;
-    for (const s of [1, -1]) {
-      const q = { x: this.pos.x + (-dz / l) * s * 1.5, y: this.pos.y, z: this.pos.z + (dx / l) * s * 1.5 };
-      const mid = { x: (this.pos.x + q.x) / 2, y: this.pos.y, z: (this.pos.z + q.z) / 2 };
-      if (this.supported(ctx, this.pos, q.x, q.z) && !this.burnsPlayerSide(ctx, q) && !this.burnsPlayerSide(ctx, mid)) return q;
-    }
-    return null;
   }
   private resetPost(ctx: SimContext): void {
     this.resetDue = false;
@@ -823,9 +935,10 @@ export class HeavyActor implements EnemyActor {
     this.poise = HEAVY.poise;
     this.poiseIdle = 0;
     this.stoodDown = false;
-    this.homeDetour = null;
     this.fireWaitSince = -1;
     this.homeAfterReset = distXZ(this.pos, this.post) > 0.4; // (job 3.6) the fire-aware walk home
+    this.homeRoute = null;
+    this.homePlanAt = -Infinity;
     this.hitFilter = null; // (job 3.6) a full reset clears a boss's filter
     this.escortBoss = null;
     this.flourish = 0; // (job 3.2 B3)
