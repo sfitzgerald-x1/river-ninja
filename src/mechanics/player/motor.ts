@@ -44,6 +44,10 @@ export const LOCAL = {
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
   hangDrop: 0.1,
+  /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
+  keyReleaseGrace: 0.07,
+  /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
+  keyTurnRate: 12,
   /** m from the body centre to an overhanging slab's outer edge that can still be grabbed (an eave ≤ ≈ 1 m deep). */
   eaveReach: 0.9,
   /** m/s of horizontal speed toward an eave that counts as intent to grab it with no stick (review S1). */
@@ -419,6 +423,12 @@ export class Motor implements MotorView {
   flowT = 0;
   /** Control-cue bookkeeping: first use of move / look, and how long the player has run without sprinting. */
   private usedMove = false;
+  /** KEYBOARD 8-way (M-8DIR): the last digital key signs, the release-grace timer and the diagonal it holds. */
+  private kbPrev: { x: number; y: number } | null = null;
+  private kbGraceT = 0;
+  private kbGraceDir: { x: number; y: number } = { x: 0, y: 0 };
+  /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
+  private digital = false;
   private usedLook = false;
   private firstLookYaw: number | null = null;
   private plainRunT = 0;
@@ -712,6 +722,7 @@ export class Motor implements MotorView {
     this.sincePress += dt;
     this.sneakPressT += dt;
     const live = this.mode !== 'dead' && this.mode !== 'hurt';
+    input = this.keyboard8(input, live, dt);
     if (live && input.pressed.jump) {
       this.jumpPending = true;
       this.sincePress = 0;
@@ -3568,8 +3579,58 @@ export class Motor implements MotorView {
 
   private turnBody(k: Ctl, strafing: boolean, turnLock: boolean): void {
     if (!strafing && k.d.allowTurn && !turnLock && this.speedXZ() > 0.5) {
-      this.yaw = dampAngle(this.yaw, yawOf(this.vel), this.sprintHeld ? MOVE.sprintCarveRate : MOVE.turnRate, this.ctx.dt);
+      const target = yawOf(this.vel);
+      const damped = dampAngle(this.yaw, target, this.sprintHeld ? MOVE.sprintCarveRate : MOVE.turnRate, this.ctx.dt);
+      if (!this.digital) this.yaw = damped;
+      else {
+        // KEYBOARD (M-8DIR): at least a constant-rate turn onto the heading — the exponential tail (a slow swing into
+        // the last few degrees of a 45° step) is what made the 8 directions feel soft; never overshoots
+        const diff = angleDiff(this.yaw, target);
+        const lin = Math.sign(diff) * Math.min(Math.abs(diff), LOCAL.keyTurnRate * this.ctx.dt);
+        const dmp = angleDiff(this.yaw, damped);
+        this.yaw += Math.abs(lin) > Math.abs(dmp) ? lin : dmp;
+      }
     }
+  }
+
+  /**
+   * KEYBOARD 8-WAY (M-8DIR, user: "8 directional movements for when two directions are pressed at once"). Digital input
+   * only (the move components are exactly 0 / ±1, or ±√½ after core's normalisation); analog sticks pass untouched.
+   * RELEASE GRACE: when one key of a held diagonal is released, the diagonal stays the wanted direction for
+   * LOCAL.keyReleaseGrace — releasing the second key inside it stops along the diagonal (no snap to the cardinal);
+   * if the grace expires with one key still held, the body turns to that cardinal. A PRESS acts at once (no latency).
+   */
+  private keyboard8(input: InputState, live: boolean, dt: number): InputState {
+    const m = input.move;
+    const on = (v: number) => Math.abs(v) < 1e-9 || Math.abs(Math.abs(v) - 1) < 1e-9 || Math.abs(Math.abs(v) - Math.SQRT1_2) < 1e-6;
+    const digital = live && on(m.x) && on(m.y) && (Math.abs(m.x) < 1e-9 || Math.abs(m.y) < 1e-9 || Math.abs(Math.abs(m.x) - Math.abs(m.y)) < 1e-6);
+    this.digital = digital && (Math.abs(m.x) > 1e-9 || Math.abs(m.y) > 1e-9);
+    if (!digital) {
+      this.kbPrev = null;
+      this.kbGraceT = 0;
+      return input;
+    }
+    const cur = { x: Math.sign(Math.round(m.x * 2)), y: Math.sign(Math.round(m.y * 2)) };
+    const prev = this.kbPrev;
+    this.kbPrev = cur;
+    const g = this.kbGraceDir;
+    const subset = (c: { x: number; y: number }, d: { x: number; y: number }) => (c.x === 0 || c.x === d.x) && (c.y === 0 || c.y === d.y);
+    const oneKey = (c: { x: number; y: number }) => (c.x === 0) !== (c.y === 0);
+    let hold = false;
+    if (this.kbGraceT > 0) {
+      this.kbGraceT -= dt;
+      // the other key still held (a subset of the grace diagonal): keep the diagonal until the grace runs out; both
+      // released: stop (zero input — the body decelerates along its diagonal); anything else (a press): act at once
+      if (oneKey(cur) && subset(cur, g) && this.kbGraceT > 1e-9) hold = true;
+      else this.kbGraceT = 0;
+    } else if (prev && prev.x !== 0 && prev.y !== 0 && oneKey(cur) && subset(cur, prev)) {
+      this.kbGraceDir = { ...prev };
+      this.kbGraceT = LOCAL.keyReleaseGrace;
+      hold = true;
+    }
+    if (!hold) return input;
+    const d = this.kbGraceDir;
+    return { ...input, move: { x: d.x * Math.SQRT1_2, y: d.y * Math.SQRT1_2 } };
   }
 
   private airControl(k: Ctl): void {
