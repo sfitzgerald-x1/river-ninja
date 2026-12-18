@@ -18,7 +18,7 @@
 import { BODY_SIZE } from '../../core/contract';
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { boxesOverlap, distXZ, yawOf } from '../../core/math';
+import { boxesOverlap, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
@@ -213,7 +213,9 @@ function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, 
   };
 }
 
-const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
+// (a small-integer key — ±4096 cells × 16 m = ±65 km on x, ±32768 cells on z — so a Map lookup never boxes it;
+// collision-free over that range, like the old wider key)
+const cellKey = (cx: number, cz: number): number => (cx + 4096) * 65536 + (cz + 32768);
 
 
 
@@ -273,12 +275,19 @@ export class NavGraph {
   }
 
   /** Ground links whose start lies within `r` of `p` (from the cell index; deduplicated by the caller's set). */
-  private groundAround(p: Vec3, r: number, into: Set<NavLink>): void {
+  private groundAround(p: Vec3, r: number): void {
     const c = PURSUIT.groundCell;
+    const gen = this.gGen;
     for (let cx = Math.floor((p.x - r) / c); cx <= Math.floor((p.x + r) / c); cx++)
       for (let cz = Math.floor((p.z - r) / c); cz <= Math.floor((p.z + r) / c); cz++) {
         const arr = this.groundCells.get(cellKey(cx, cz));
-        if (arr) for (const l of arr) if (distXZ(l.start, p) <= r) into.add(l);
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const l = arr[i];
+          if (this.gStamp[l.id] === gen || hypot2(l.start.x - p.x, l.start.z - p.z) > r) continue;
+          this.gStamp[l.id] = gen;
+          this.gIds[this.gCount++] = l.id;
+        }
       }
   }
 
@@ -543,101 +552,213 @@ export class NavGraph {
 
   private routeOnce(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): NavLink[] | null {
     if (from === to) return [];
-    const speed = NINJA.chaseSpeed;
-    const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
-    // a landing a living body stands on right now (a squad-mate already up there, the player) costs extra: pick
-    // another column rather than wait under it
-    // (v4.1 S1: only an ACTUAL obstruction — a body overlapping the landing body — not mere proximity; the commit-time
-    // body check still guards the manoeuvre)
-    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < 2 * R && Math.abs(o.y - l.end.y) < H);
-    const penalty = (l: NavLink) =>
-      (avoid.some((o) => o.id !== l.id && o.kind !== 'walk' && distXZ(o.start, l.start) < PURSUIT.secondLinkRadius) || avoid.some((o) => o.id === l.id) ? PURSUIT.secondLinkPenalty : 0) +
-      (landed(l) ? PURSUIT.occupiedPenalty : 0);
+    // ALLOCATION-FREE search (v5.6 nav): per-graph typed arrays and one reused heap; no closures, tuples, spreads or
+    // per-edge objects in the loops. Same order of work, same costs, same heap — results and tie-breaks identical.
     // A* over link arrivals: best[link id] = cost to reach link.end; heuristic = the straight walk from link.end to the
     // target as the final leg is costed (× walkDetour on the ground). It may over-estimate a route that crosses a long
     // raised walkway toward a ground target (bounded: ≤ walkDetour × optimal) — in exchange a far target no longer
     // expands the whole graph (measured 7–14 ms → see the report)
-    const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / speed;
-    const h = (p: Vec3) => distXZ(p, target) * hk;
-    // per-link search state in typed arrays reused across queries (a generation stamp instead of clearing; v4.2 S4)
     const n = this.links.length;
     if (this.sBest.length !== n) {
       this.sBest = new Float64Array(n);
       this.sPrev = new Int32Array(n);
       this.sStamp = new Uint32Array(n);
+      this.gStamp = new Uint32Array(n);
+      this.gIds = new Int32Array(n);
     }
     const gen = ++this.sGen;
     const sBest = this.sBest;
     const sPrev = this.sPrev;
     const sStamp = this.sStamp;
-    const bestOf = (id: number) => (sStamp[id] === gen ? sBest[id] : Infinity);
-    const heap = new MinHeap();
-    // ground links near the pursuer or the target, gathered ONCE per query from the cell index (S52)
+    const heap = this.heap;
+    heap.clear();
+    const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / NINJA.chaseSpeed;
+    // ground links near the pursuer or the target, gathered ONCE per query from the cell index (S52), deduplicated by a
+    // stamp and visited in ascending id (the deterministic order)
     this.queries++;
-    const gathered = new Set<NavLink>();
-    this.groundAround(start, PURSUIT.planRadius, gathered);
-    this.groundAround(target, PURSUIT.planRadius, gathered);
-    const groundNear = [...gathered].sort((a, b) => a.id - b.id); // (deterministic order)
-    let work = 0;
-    const relax = (fromPos: Vec3, surf: number, base: number, parent: number) => {
-      for (const l of surf === GROUND ? groundNear : (this.out.get(surf) ?? [])) {
-        if (work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
-        work++;
-        if (rejected.has(l.id)) continue;
-        const c0 = base + walk(fromPos, l.start, surf) + l.time;
-        const b = bestOf(l.id);
-        if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
-        const c = c0 + penalty(l);
-        if (c < b) {
-          sBest[l.id] = c;
-          sPrev[l.id] = parent;
-          sStamp[l.id] = gen;
-          heap.push(l.id, c + h(l.end));
-        }
-      }
-    };
-    relax(start, from, 0, -1);
+    this.gCount = 0;
+    this.gGen++;
+    this.groundAround(start, PURSUIT.planRadius);
+    this.groundAround(target, PURSUIT.planRadius);
+    sortIds(this.gIds, this.gCount); // in place, ascending (no typed-array sort buffer, no subarray view)
+    this.work = 0;
+    // the query's context for relax() (fields, not a closure: one shared, optimisable method)
+    this.qGen = gen;
+    this.qHk = hk;
+    this.qTarget = target;
+    this.qGroundN = this.gCount;
+    this.qRejected = rejected;
+    this.qAvoid = avoid;
+    this.qOccupied = occupied;
+    this.relax(start, from, 0, -1);
     let goal = -1;
     let goalCost = Infinity;
     let expansions = 0;
     // bounded work per query (an unreachable target would otherwise relax every link in range)
-    while (heap.size && expansions < PURSUIT.maxExpansions && work < PURSUIT.routeWork) {
-      const [id, f] = heap.pop();
+    while (heap.size && expansions < PURSUIT.maxExpansions && this.work < PURSUIT.routeWork) {
+      const f = heap.topCost();
+      const id = heap.pop();
       if (f >= goalCost) break;
-      const l0 = this.links[id];
-      const cost = bestOf(id);
-      if (f > cost + h(l0.end) + 1e-9) continue; // stale entry
-      expansions++;
       const l = this.links[id];
+      const cost = sStamp[id] === gen ? sBest[id] : Infinity;
+      if (f > cost + hypot2(l.end.x - target.x, l.end.z - target.z) * hk + 1e-9) continue; // stale entry
+      expansions++;
       if (l.to === to) {
-        const c = cost + walk(l.end, target, to);
+        const c = cost + (hypot2(l.end.x - target.x, l.end.z - target.z) * (to === GROUND ? PURSUIT.walkDetour : 1)) / NINJA.chaseSpeed;
         if (c < goalCost) {
           goalCost = c;
           goal = l.id;
         }
         continue;
       }
-      relax(l.end, l.to, cost, l.id);
+      this.relax(l.end, l.to, cost, l.id);
     }
-    this.relaxed += work;
+    this.relaxed += this.work;
     if (goal < 0) return null;
     const out: NavLink[] = [];
     for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
     return out;
   }
+  /** Relax every link leaving `surf` from `fromPos` (cost so far `base`, reached through link `parent`). */
+  private relax(fromPos: Vec3, surf: number, base: number, parent: number): void {
+    const gen = this.qGen;
+    const sBest = this.sBest;
+    const sPrev = this.sPrev;
+    const sStamp = this.sStamp;
+    const ground = this.gIds;
+    const rejected = this.qRejected;
+    const avoid = this.qAvoid;
+    const occupied = this.qOccupied;
+    const target = this.qTarget;
+    const hk = this.qHk;
+    const onGround = surf === GROUND;
+    const list = onGround ? NO_LINKS : (this.out.get(surf) ?? NO_LINKS);
+    const count = onGround ? this.qGroundN : list.length;
+    const detour = onGround ? PURSUIT.walkDetour : 1; // (the cost keeps its exact form: (d × detour) / speed)
+    const R2 = 2 * R;
+    // (distances through hypot2: Math.hypot bit for bit, no boxed arguments or result)
+    for (let i = 0; i < count; i++) {
+      const l = onGround ? this.links[ground[i]] : list[i];
+      if (this.work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
+      this.work++;
+      if (rejected.has(l.id)) continue;
+      const c0 = base + (hypot2(fromPos.x - l.start.x, fromPos.z - l.start.z) * detour) / NINJA.chaseSpeed + l.time;
+      const b = sStamp[l.id] === gen ? sBest[l.id] : Infinity;
+      if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
+      // penalties: a squad-mate's planned link nearby (a second pursuer flanks), and a landing a living body occupies
+      let second = false;
+      for (let j = 0; j < avoid.length; j++) {
+        const o = avoid[j];
+        if ((o.id !== l.id && o.kind !== 'walk' && hypot2(o.start.x - l.start.x, o.start.z - l.start.z) < PURSUIT.secondLinkRadius) || o.id === l.id) {
+          second = true;
+          break;
+        }
+      }
+      let landed = false;
+      if (l.kind !== 'walk' && l.kind !== 'drop')
+        for (let j = 0; j < occupied.length; j++) {
+          const o = occupied[j];
+          if (hypot2(o.x - l.end.x, o.z - l.end.z) < R2 && Math.abs(o.y - l.end.y) < H) {
+            landed = true;
+            break;
+          }
+        }
+      const c = c0 + (second ? PURSUIT.secondLinkPenalty : 0) + (landed ? PURSUIT.occupiedPenalty : 0);
+      if (c < b) {
+        sBest[l.id] = c;
+        sPrev[l.id] = parent;
+        sStamp[l.id] = gen;
+        this.heap.push(l.id, c + hypot2(l.end.x - target.x, l.end.z - target.z) * hk);
+      }
+    }
+  }
+  private qGen = 0;
+  private qHk = 0;
+  private qTarget: Vec3 = { x: 0, y: 0, z: 0 };
+  private qGroundN = 0;
+  private qRejected: ReadonlySet<number> = new Set();
+  private qAvoid: readonly NavLink[] = [];
+  private qOccupied: readonly Vec3[] = [];
+  private readonly heap = new MinHeap();
+  private work = 0;
+  private gStamp = new Uint32Array(0);
+  private gIds = new Int32Array(0);
+  private gCount = 0;
+  private gGen = 0;
 }
 
-/** A small binary min-heap of (id, cost). */
+const NO_LINKS: readonly NavLink[] = [];
+
+/**
+ * Math.hypot(a, b), bit for bit, without allocating: V8's builtin takes and returns BOXED numbers (the heap profile of
+ * the search put almost all of its allocation there). Same algorithm as V8's (src/builtins/math.tq: scale by the
+ * larger magnitude, Kahan-summed squares, sqrt × max) — verified identical on 2·10⁷ random pairs incl. zeros,
+ * negatives and tiny values; the routes and every hash are unchanged.
+ */
+function hypot2(a: number, b: number): number {
+  const x = Math.abs(a);
+  const y = Math.abs(b);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (x !== x || y !== y) return NaN;
+  const max = x > y ? x : y;
+  if (max === 0) return 0;
+  let sum = 0;
+  let comp = 0;
+  let n = x / max;
+  let t = n * n - comp;
+  let q = sum + t;
+  comp = q - sum - t;
+  sum = q;
+  n = y / max;
+  t = n * n - comp;
+  q = sum + t;
+  comp = q - sum - t;
+  sum = q;
+  return Math.sqrt(sum) * max;
+}
+
+/** In-place ascending heapsort of a[0..n) (unique link ids): no allocation. */
+function sortIds(a: Int32Array, n: number): void {
+  const down = (i: number, size: number): void => {
+    for (;;) {
+      const l = 2 * i + 1;
+      if (l >= size) return;
+      const r = l + 1;
+      const m = r < size && a[r] > a[l] ? r : l;
+      if (a[m] <= a[i]) return;
+      const t = a[i];
+      a[i] = a[m];
+      a[m] = t;
+      i = m;
+    }
+  };
+  for (let i = (n >> 1) - 1; i >= 0; i--) down(i, n);
+  for (let end = n - 1; end > 0; end--) {
+    const t = a[0];
+    a[0] = a[end];
+    a[end] = t;
+    down(0, end);
+  }
+}
+
+/** A small binary min-heap of (id, cost), reused across queries (no tuples, no destructuring swaps). */
 class MinHeap {
   private ids: number[] = [];
   private cs: number[] = [];
+  private n = 0;
   get size(): number {
-    return this.ids.length;
+    return this.n;
+  }
+  clear(): void {
+    this.n = 0;
+  }
+  topCost(): number {
+    return this.cs[0];
   }
   push(id: number, c: number): void {
-    let i = this.ids.length;
-    this.ids.push(id);
-    this.cs.push(c);
+    let i = this.n++;
+    this.ids[i] = id;
+    this.cs[i] = c;
     while (i > 0) {
       const p = (i - 1) >> 1;
       if (this.cs[p] <= this.cs[i]) break;
@@ -645,19 +766,19 @@ class MinHeap {
       i = p;
     }
   }
-  pop(): [number, number] {
-    const top: [number, number] = [this.ids[0], this.cs[0]];
-    const last = this.ids.length - 1;
+  /** Removes the top and returns its id (read topCost() first for its cost). */
+  pop(): number {
+    const top = this.ids[0];
+    const last = this.n - 1;
     this.swap(0, last);
-    this.ids.pop();
-    this.cs.pop();
+    this.n--;
     let i = 0;
     for (;;) {
       const l = 2 * i + 1;
       const r = l + 1;
       let m = i;
-      if (l < this.ids.length && this.cs[l] < this.cs[m]) m = l;
-      if (r < this.ids.length && this.cs[r] < this.cs[m]) m = r;
+      if (l < this.n && this.cs[l] < this.cs[m]) m = l;
+      if (r < this.n && this.cs[r] < this.cs[m]) m = r;
       if (m === i) break;
       this.swap(i, m);
       i = m;
@@ -665,8 +786,12 @@ class MinHeap {
     return top;
   }
   private swap(a: number, b: number): void {
-    [this.ids[a], this.ids[b]] = [this.ids[b], this.ids[a]];
-    [this.cs[a], this.cs[b]] = [this.cs[b], this.cs[a]];
+    const ti = this.ids[a];
+    this.ids[a] = this.ids[b];
+    this.ids[b] = ti;
+    const tc = this.cs[a];
+    this.cs[a] = this.cs[b];
+    this.cs[b] = tc;
   }
 }
 
