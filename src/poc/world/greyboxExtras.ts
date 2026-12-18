@@ -50,6 +50,9 @@ export function decorMeshes(lv: Level): THREE.Group {
   // blossom: trunk + pink crown
   part(K('blossom'), cyl, 0x4a3a2a, 2, 0.25, 4, 0.25);
   part(K('blossom'), ball, 0xe8a8b8, 5.6, 3.6, 2.6, 3.6);
+  // maple: trunk + orange-red crown
+  part(K('maple'), cyl, 0x4a3a2a, 2, 0.25, 4, 0.25);
+  part(K('maple'), ball, 0xd2602e, 5.6, 3.8, 2.8, 3.8);
   part(K('grass'), cone, 0x6d8f4e, 0.45, 0.5, 0.92, 0.5);
   part(K('reeds'), cyl, 0x8c9a60, 0.74, 0.12, 1.48, 0.12);
   part(K('rock'), rock, 0x7d838a, 0.4, 0.9, 0.6, 0.75);
