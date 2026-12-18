@@ -310,7 +310,7 @@ export class Player implements PlayerActor {
    *   - motor `shore`      — the last dry, hazard-free grounded pose (the search's first base)
    *   - motor `lastSafe`   — the last safe ground (its second base)
    *   - `respawnPoint`     — the checkpoint anchor (copied to the motor's `checkpoint` before every search; also where an
-   *                          auto-respawn puts him)
+   *                          auto-respawn puts him) — and `checkpointId` is cleared (no plain checkpoint is current)
    *   (the level spawn is the search's last base: level data, not an anchor — unchanged)
    * Idempotent; no event, no heal, no change to velocity, abilities or health. When nothing near validates (in the air
    * over a pit, in deep water…) nothing changes: the previous anchors stay, so this call never makes a hazard lethal.
@@ -324,7 +324,11 @@ export class Player implements PlayerActor {
     }
     this.pendingAnchorReset = false;
     const pose = this.body.resetReturnAnchors(ph);
-    if (pose) this.respawnPoint = { ...pose };
+    if (!pose) return;
+    this.respawnPoint = { ...pose };
+    // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
+    //  same id he held before included, takes over and emits its id once; this call itself emits nothing)
+    this.checkpointId = null;
   }
   private lastPhysics: SimContext['physics'] | null = null;
   private pendingAnchorReset = false;

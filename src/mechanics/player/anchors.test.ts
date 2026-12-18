@@ -139,4 +139,52 @@ describe('P-ANCHORS: resetHazardReturnAnchors', () => {
     expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toContain(2);
     expect(r.p.respawnPoint).toEqual({ x: 0, y: 0, z: 50 });
   });
+
+  it('review S1: a BARE respawn() then a jump on the very first frame into boundary water → returned within 5 m of the pose', () => {
+    // (the reviewer's: killed near the start, respawned 100 m on, Space on the first frame into water 2 m ahead — the
+    //  motor's shoreline used to be the previous life's: returned 94.9 m back)
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, combat: createCombatKit().combat, level: road('deepWater') } as never);
+    r.run(20, {});
+    r.until(() => r.p.pos.z >= 5.5, { yaw: 0, down: ['forward'] }, 300);
+    const ctx = r.sim.context(inp({}), 1 / 60);
+    r.p.respawn({ x: 0, y: 0, z: 80.5 }, ctx);
+    const n0 = r.p.hazardReturns;
+    let back: Vec3 | null = null;
+    for (let i = 0; i < 150 && !back; i++) {
+      r.step({ yaw: 0, down: ['forward', 'jump'], pressed: i === 0 ? ['jump'] : [] });
+      if (r.p.hazardReturns > n0) back = { ...r.p.pos };
+    }
+    expect(back).not.toBeNull();
+    expect(Math.hypot(back!.x, back!.z - 80.5)).toBeLessThan(5);
+    expect(validPose(r, back!)).toBe(true);
+  });
+  it('review S2: after a resume, with every local candidate invalidated, the return goes to the resume pose — never the old checkpoint', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, combat: createCombatKit().combat, level: road('killVolume') } as never);
+    r.run(20, {});
+    expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toEqual([1]);
+    const ctx = r.sim.context(inp({}), 1 / 60);
+    r.p.respawn({ x: 0, y: 0, z: 70 }, ctx);
+    // walk on to z 75, then a kill volume covers z 71.5…82.6: the shoreline, the last safe ground and their rings are all
+    // inside it (or within its margin); the resume pose at z 70 stays valid
+    r.until(() => r.p.pos.z >= 75, { yaw: 0, down: ['forward'] }, 300);
+    r.sim.physics.level.zones.push({ id: 703, kind: 'killVolume', box: box3(-40, -2, 71.5, 40, 3, 82.6) } as Zone);
+    const n0 = r.p.hazardReturns;
+    r.until(() => r.p.hazardReturns > n0, {}, 60);
+    expect(r.p.hazardReturns).toBeGreaterThan(n0);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z - 70)).toBeLessThan(1);
+    expect(validPose(r, { ...r.p.pos })).toBe(true);
+    expect(r.p.alive()).toBe(true);
+  });
+  it('after a resume, the SAME plain checkpoint he held before reaching it again takes over and emits its id once more', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, level: road('killVolume') } as never);
+    r.run(5, {});
+    expect(r.p.checkpointId).toBe(1);
+    r.p.respawn({ x: 0, y: 0, z: 20 }, r.sim.context(inp({}), 1 / 60));
+    expect(r.p.checkpointId).toBeNull();
+    expect(r.p.respawnPoint.z).toBeCloseTo(20, 3);
+    r.until(() => r.p.pos.z <= 2, { yaw: Math.PI, down: ['forward'] }, 600);
+    r.run(3, {});
+    expect(r.events('checkpoint').map((e) => (e as { id: number }).id)).toEqual([1, 1]);
+    expect(r.p.respawnPoint).toEqual({ x: 0, y: 0, z: 2 });
+  });
 });
