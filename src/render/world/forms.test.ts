@@ -87,7 +87,9 @@ describe('collidable ink architecture', () => {
     const ray = new T.Raycaster(new T.Vector3(2.18, 4, 1.71), new T.Vector3(0, -1, 0));
     const hits = ray.intersectObject(meshFor(s));
     expect(hits[0].point.y).toBe(3);
-    expect(hits[1].point.y).toBeCloseTo(2.97, 5);
+    // The former rectangular cap needed another shell 3 cm below it.
+    // The fractured rim now closes the entire footprint itself.
+    expect(hits).toHaveLength(1);
   });
 
   it.each(['stone', 'wood'] as const)('exposes just one top hit across %s rail and cap', material => {

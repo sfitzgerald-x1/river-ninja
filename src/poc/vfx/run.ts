@@ -238,6 +238,8 @@ export class RunStudy {
         const ball = this.ball;
         Object.assign(ball.pos, this.pos.copy(gate).setY(2.2).lerp(left, (t - 0.95) / 0.65));
         Object.assign(ball.vel, this.travel.copy(left).sub(gate).setY(-2.2).divideScalar(0.65));
+        // VFX classifies a fire bolt by its thrower, as in the game.
+        if (previous < 0.95) this.bus.emit('throw', { ownerId: f.id, projectileId: ball.id, pos: ball.pos, vel: ball.vel, kind: 'fireBolt' });
         shots.push(ball);
       }
       if (t >= 1.6 && t - dt < 1.6) this.burn(left);
