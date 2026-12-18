@@ -97,7 +97,7 @@ const loop = new Loop({
     const ctx = stage.beginOverlay();
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     hud?.draw(ctx, stage.width, stage.height, t, stage.project);
-    if (paused) {
+    if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
       ctx.fillStyle = '#151515';

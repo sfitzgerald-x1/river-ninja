@@ -398,8 +398,9 @@ export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySl
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
-  /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal`; it sweeps from yawStart to
-   *  yawEnd around that normal starting from `dir` (for a flat swipe: planeNormal = up, dir = facing). */
+  /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
+   *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
+   *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
   swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
