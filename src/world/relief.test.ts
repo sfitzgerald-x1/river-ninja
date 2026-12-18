@@ -77,7 +77,8 @@ describe('the ascent relief', () => {
       // (the level's river is split at every fall: each reach falls or stays level, and each starts below the last's end)
       const reaches = lv.rivers.filter((q) => q.flow > 0);
       for (const q of reaches) for (let i = 1; i < q.surfaceY.length; i++) expect(q.surfaceY[i]).toBeLessThanOrEqual(q.surfaceY[i - 1] + 1e-9);
-      for (let k = 1; k < reaches.length; k++) expect(reaches[k].surfaceY[0]).toBeLessThan(reaches[k - 1].surfaceY[reaches[k - 1].surfaceY.length - 1]);
+      // (≤: the pond's outflow piece continues at the pond's own level, where the inflow ended)
+      for (let k = 1; k < reaches.length; k++) expect(reaches[k].surfaceY[0]).toBeLessThanOrEqual(reaches[k - 1].surfaceY[reaches[k - 1].surfaceY.length - 1] + 1e-9);
       const r = p.water.river;
       const pond = ASCENT.pond;
       const pr = lv.rivers.find((q) => q.flow === 0)!;
@@ -463,6 +464,44 @@ describe('the ascent relief', () => {
           if (d < GRADE.verge) bad.push(`${dd.kind}${dd.tag ? ':' + dd.tag : ''} ${d.toFixed(2)} m from ${id}'s edge`);
         }
       }
+      expect(bad).toEqual([]);
+    }, 300000);
+  // ONE WATER LEVEL AT EVERY JOIN (the user: the river-to-pond seam): every reach's start and end is a fall's foot or
+  // lip, the pond's shoreline at the pond's level (± 2 cm), the spring, or the level's edge; no river point lies more than
+  // 0.5 m inside the pond's outline; and no deepWater zone stands on the pond or within 3 m of its shoreline
+  for (const seed of [1, 2, 3])
+    it(`water joins, seed ${seed}: one level at every mouth, no river on the pond, no zone at a mouth`, () => {
+      const p = buildAscentPreview(ASCENT, seed, { trees: false });
+      const pd = ASCENT.pond;
+      const inside = (x: number, z: number) => {
+        const q = Math.hypot((x - pd.centre[0]) / pd.rx, (z - pd.centre[1]) / pd.rz);
+        const rr = Math.hypot(x - pd.centre[0], z - pd.centre[1]);
+        return q > 0 ? (rr * (1 - q)) / q : 99;
+      };
+      const B = p.level.bounds;
+      const table: string[] = [];
+      const bad: string[] = [];
+      p.water.reaches.forEach((rv, k) => {
+        // (the pond's OUTFLOW piece — at the pond's own level, ending at its spill's lip — lies on the pond by design: no
+        // step, the pond spills through it)
+        const outflow = rv.surfaceY.every((y) => Math.abs(y - pd.surfaceY) < 0.02) && p.water.falls.some((f) => Math.hypot(f.lip.x - rv.points[rv.points.length - 1].x, f.lip.z - rv.points[rv.points.length - 1].y) <= rv.widths[0] / 2 + 1);
+        if (!outflow) for (const pt of rv.points) if (inside(pt.x, pt.y) > 0.5) bad.push(`reach ${k}: a point ${inside(pt.x, pt.y).toFixed(1)} m inside the pond at (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
+        for (const [end, pt, sy] of [['start', rv.points[0], rv.surfaceY[0]], ['end', rv.points[rv.points.length - 1], rv.surfaceY[rv.surfaceY.length - 1]]] as const) {
+          const atFall = p.water.falls.find((f) => (end === 'end' ? Math.hypot(f.lip.x - pt.x, f.lip.z - pt.y) : Math.hypot(f.foot.x - pt.x, f.foot.z - pt.y)) <= rv.widths[0] / 2 + 3);
+          const shore = Math.abs(inside(pt.x, pt.y)) <= 1;
+          const edge = Math.min(pt.x - B.min.x, B.max.x - pt.x, pt.y - B.min.z, B.max.z - pt.y) <= 12;
+          const spring = (end === 'start' && k === 0) || (end === 'start' && outflow);
+          if (shore) {
+            table.push(`reach ${k} ${end} at the pond (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}): ${sy.toFixed(3)} vs ${pd.surfaceY} → ${(sy - pd.surfaceY).toFixed(3)} m`);
+            if (Math.abs(sy - pd.surfaceY) > 0.02) bad.push(`reach ${k} ${end} at the pond: ${(sy - pd.surfaceY).toFixed(3)} m`);
+          } else if (atFall) table.push(`reach ${k} ${end} at the fall (${atFall.lip.x.toFixed(0)}, ${atFall.lip.z.toFixed(0)}) ${atFall.drop.toFixed(1)} m`);
+          else if (!edge && !spring) bad.push(`reach ${k} ${end} at (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)}): neither a fall, the pond's shore, the spring nor the edge`);
+        }
+      });
+      for (const zn of p.level.zones.filter((z) => z.kind === 'deepWater'))
+        for (const [x, z] of [[zn.box.min.x, zn.box.min.z], [zn.box.max.x, zn.box.max.z], [(zn.box.min.x + zn.box.max.x) / 2, (zn.box.min.z + zn.box.max.z) / 2]])
+          if (inside(x, z) > -3) bad.push(`a deepWater zone (${zn.tag}) on or within 3 m of the pond at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+      console.log(`water joins seed ${seed}: ${table.join(' · ')}`);
       expect(bad).toEqual([]);
     }, 300000);
 });

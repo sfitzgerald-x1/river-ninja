@@ -304,8 +304,18 @@ export function validateWater(level: Level, waterfalls?: readonly Fall[]): strin
       if (!next) out.push(`waterfall ${wi}: no reach starts in its pool at (${w.foot.x.toFixed(1)}, ${w.foot.z.toFixed(1)})`);
       else if (Math.abs(next.r.surfaceY[0] - w.foot.y) > 0.5) out.push(`waterfall ${wi}: foot ${w.foot.y.toFixed(2)} vs the pool reach's start ${next.r.surfaceY[0].toFixed(2)}`);
     }
-    waterfalls.forEach((_, k) => {
-      if (!used.has(k)) out.push(`waterfall ${k}: no reach ends at its lip`);
+    // (a fall fed by STILL water — the pond's spill: its lip on the pond's edge at the pond's level, a reach starting in
+    // its pool)
+    waterfalls.forEach((w, k) => {
+      if (used.has(k)) return;
+      const fed = rv.find((r) => r.flow === 0 && new RiverIndex(r).surfaceAt(w.lip.x, w.lip.z) !== null);
+      if (!fed) {
+        out.push(`waterfall ${k}: no reach ends at its lip`);
+        return;
+      }
+      if (Math.abs(fed.surfaceY[0] - w.lip.y) > 0.5) out.push(`waterfall ${k}: lip ${w.lip.y.toFixed(2)} vs the still water's ${fed.surfaceY[0].toFixed(2)}`);
+      const next = flowing.find((q) => Math.hypot(q.r.points[0].x - w.foot.x, q.r.points[0].y - w.foot.z) <= q.r.widths[0] / 2 + 2.5);
+      if (!next) out.push(`waterfall ${k}: no reach starts in its pool at (${w.foot.x.toFixed(1)}, ${w.foot.z.toFixed(1)})`);
     });
   }
   return out;

@@ -1851,7 +1851,8 @@ export const RAVINE_SHEER = 7.5;
 export const CUT_WALL_GROUP = 9101;
 
 /** A fall (the captain's `Fall`, `Level.falls`). */
-export type AscentFall = Fall;
+/** A fall, and whether it stands on a hard line (its lip or foot within 8 m of a containment line). */
+export type AscentFall = Fall & { boundary?: boolean };
 
 /** Split a course record at its falls (see `AscentWater.reaches`). */
 function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[]; falls: AscentFall[] } {
@@ -1937,6 +1938,110 @@ function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[];
  * ground), the pool's first 4 m under the face (no launch from the foot of a fall), and the plunge pools proposed as
  * deep water (`plunges[].hazard`). Each box tops out 0.25 m over its water's surface: banks above the water stay safe.
  */
+/** A fall at least this tall (m) is a wall to the real motor from its pool with no zone (measured: 0 of 180 runs per
+ *  fall ≥ 9 m; the 4.3 m fall was climbed once): below it a fall on a hard line gets a plunge zone. */
+export const FALL_NEEDS_ZONE = 8;
+/** The mouths' numbers: the last `ease` m of a reach meeting still water ease to its level and widen to `widen` ×. */
+export const MOUTH = { ease: 12, widen: 1.8 } as const;
+/**
+ * Clip every reach at the pond's outline (the ellipse): the parts inside are dropped, a reach entering ends ON the
+ * shoreline, one leaving starts on it; each such end takes the pond's level exactly and, over MOUTH.ease m (resampled
+ * every 2 m), eases its surface to it (never rising downstream) and widens to MOUTH.widen ×. Reaches clear of the pond
+ * are returned as they are.
+ */
+export function mouthReaches(reaches: River[], pond: AscentLayout['pond']): River[] {
+  const q = (x: number, z: number) => ((x - pond.centre[0]) / pond.rx) ** 2 + ((z - pond.centre[1]) / pond.rz) ** 2;
+  const out: River[] = [];
+  for (const rv of reaches) {
+    const n = rv.points.length;
+    if (!rv.points.some((p) => q(p.x, p.y) <= 1)) {
+      out.push(rv);
+      continue;
+    }
+    // pieces outside the outline, each end on the shoreline where it meets it
+    let cur: { p: { x: number; y: number }[]; w: number[]; s: number[]; startMouth: boolean } | null = null;
+    const pieces: { p: { x: number; y: number }[]; w: number[]; s: number[]; startMouth: boolean; endMouth: boolean }[] = [];
+    const cross = (a: number, b: number) => {
+      let lo = 0;
+      let hi = 1;
+      const A = rv.points[a];
+      const B = rv.points[b];
+      const inA = q(A.x, A.y) <= 1;
+      for (let it = 0; it < 30; it++) {
+        const m = (lo + hi) / 2;
+        const inM = q(A.x + (B.x - A.x) * m, A.y + (B.y - A.y) * m) <= 1;
+        if (inM === inA) lo = m;
+        else hi = m;
+      }
+      const t = (lo + hi) / 2;
+      return { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, w: rv.widths[a] + (rv.widths[b] - rv.widths[a]) * t };
+    };
+    for (let k = 0; k < n; k++) {
+      const P = rv.points[k];
+      const inside = q(P.x, P.y) <= 1;
+      if (!inside) {
+        if (!cur) {
+          cur = { p: [], w: [], s: [], startMouth: false };
+          if (k > 0) {
+            const c = cross(k - 1, k);
+            cur.p.push({ x: c.x, y: c.y });
+            cur.w.push(c.w);
+            cur.s.push(pond.surfaceY);
+            cur.startMouth = true;
+          }
+        }
+        cur.p.push({ ...P });
+        cur.w.push(rv.widths[k]);
+        cur.s.push(rv.surfaceY[k]);
+      } else if (cur) {
+        const c = cross(k - 1, k);
+        cur.p.push({ x: c.x, y: c.y });
+        cur.w.push(c.w);
+        cur.s.push(pond.surfaceY);
+        pieces.push({ ...cur, endMouth: true });
+        cur = null;
+      }
+    }
+    if (cur) pieces.push({ ...cur, endMouth: false });
+    for (const pc of pieces) {
+      if (pc.p.length < 2) continue;
+      // resample to ≤ 2 m, then ease and widen within MOUTH.ease m of a mouth end
+      const P: { x: number; y: number }[] = [pc.p[0]];
+      const W = [pc.w[0]];
+      const S = [pc.s[0]];
+      for (let k = 1; k < pc.p.length; k++) {
+        const A = pc.p[k - 1];
+        const B = pc.p[k];
+        const m = Math.max(1, Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 2));
+        for (let j = 1; j <= m; j++) {
+          const t = j / m;
+          P.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t });
+          W.push(pc.w[k - 1] + (pc.w[k] - pc.w[k - 1]) * t);
+          S.push(pc.s[k - 1] + (pc.s[k] - pc.s[k - 1]) * t);
+        }
+      }
+      const arc = [0];
+      for (let k = 1; k < P.length; k++) arc.push(arc[k - 1] + Math.hypot(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y));
+      const total = arc[arc.length - 1];
+      for (let k = 0; k < P.length; k++) {
+        const dEnd = pc.endMouth ? total - arc[k] : Infinity;
+        const dStart = pc.startMouth ? arc[k] : Infinity;
+        const d = Math.min(dEnd, dStart);
+        if (d >= MOUTH.ease) continue;
+        const f = 1 - d / MOUTH.ease; // 1 at the mouth
+        W[k] *= 1 + (MOUTH.widen - 1) * f * f;
+        S[k] = pond.surfaceY + (S[k] - pond.surfaceY) * (1 - f);
+      }
+      // (never rising downstream)
+      for (let k = 1; k < S.length; k++) if (S[k] > S[k - 1]) S[k] = S[k - 1];
+      if (pc.endMouth) S[S.length - 1] = pond.surfaceY;
+      if (pc.startMouth) S[0] = pond.surfaceY;
+      out.push({ points: P, widths: W, surfaceY: S, flow: rv.flow });
+    }
+  }
+  return out;
+}
+
 export function ascentWaterHazards(water: AscentWater, hf: Heightfield, bounds: Box3): { box: Box3; tag: string }[] {
   const out: { box: Box3; tag: string }[] = [];
   const rect = (cx: number, cz: number, f: { x: number; z: number }, a0: number, a1: number, half: number, top: number, tag: string) => {
@@ -1955,12 +2060,16 @@ export function ascentWaterHazards(water: AscentWater, hf: Heightfield, bounds: 
     for (let x = x0; x <= x1 + 1e-6; x += 1) for (let z = z0; z <= z1 + 1e-6; z += 1) lo = Math.min(lo, hf.height(x, z));
     out.push({ box: box3(x0, lo - 1, z0, x1, top + 0.25, z1), tag });
   };
+  // WATER NEVER HURTS (the user's ruling): a deepWater zone stands only where a BOUNDARY needs one — a fall the motor
+  // could climb on a hard line (FALL_NEEDS_ZONE: measured with no zone at all, every fall ≥ 8 m holds — 0 of 180 runs
+  // per fall, swim-jumps and dashes included — so none of today's falls on a line needs one) — and the closed culvert
+  // behind the gate (beyond the playable edge). No zone on the pond, a mouth, a crossing, a wading reach, a lip or a pool.
   for (const f of water.falls) {
-    // the lip strip: from 3 m above the reach's end to the lip (the reach ends half a width short of it)
-    rect(f.lip.x, f.lip.z, f.dir, -(f.halfWidth + 0.3 + 3), 0.3, f.halfWidth + 0.5, f.lip.y, 'fall-lip');
-    // the pool under the face: from the lip line 4 m out past the foot
-    rect(f.lip.x, f.lip.z, f.dir, 0, Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 4, f.halfWidth + 1, f.foot.y, 'fall-pool');
+    if (!f.boundary || f.drop >= FALL_NEEDS_ZONE) continue;
+    // (a low fall on a hard line: its plunge footprint + 1 m only)
+    rect(f.lip.x, f.lip.z, f.dir, 0, Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1, f.halfWidth + 1, f.foot.y, 'fall-pool (boundary)');
   }
+  void rect;
   // the closed gorge (cut 1A): south of the reveal the river and its gorge floor are deep water — a player who climbs
   // or swims down into it is returned (it runs outside the valley's wall to behind the gate: no way on). Boxes per
   // ≤ 4 m of course, ± half-width + 2.5 m, up to 1.2 m over the water (the gorge's sheer walls stand far above)
@@ -2183,7 +2292,39 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // T-ART 2: the hard lines' rims roll and rag (raise only: margins only grow); the spill's terraces round
   rimRoll(tc, info);
   spillRound(tc, info, river, fallAfter);
-  const { reaches, falls } = splitAtFalls(river, fallAfter);
+  const split = splitAtFalls(river, fallAfter);
+  const falls = split.falls;
+  {
+    const gi = info.grid;
+    const cD = (x: number, z: number) => info.containD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)];
+    for (const f of falls) f.boundary = Math.min(cD(f.lip.x, f.lip.z), cD(f.foot.x, f.foot.z)) <= 8;
+  }
+  // MOUTHS — ONE WATER LEVEL (the user: "the transition from river to pond … needs to be more consistent"): a reach
+  // that runs into the pond ENDS AT ITS SHORELINE at the pond's level (the part lying on the pond is dropped — it
+  // drew a river sheet above the pond); its last 12 m ease down to that level and WIDEN to 1.8× so the shoreline
+  // curves into the mouth; a reach leaving the pond starts at the shoreline the same way round
+  const reaches = mouthReaches(split.reaches, layout.pond);
+  // THE POND'S OUTFLOW the same way round: a fall whose lip stands on the pond's edge (its spill) is fed by a short
+  // outflow reach from the shoreline (0.5 m inside it) to the lip, at the pond's level — so every fall joins two reaches
+  {
+    const pd = layout.pond;
+    const qOf = (x: number, z: number) => Math.hypot((x - pd.centre[0]) / pd.rx, (z - pd.centre[1]) / pd.rz);
+    for (const f of falls) {
+      const ql = qOf(f.lip.x, f.lip.z);
+      const rl = Math.hypot(f.lip.x - pd.centre[0], f.lip.z - pd.centre[1]);
+      if (Math.abs(rl * (1 - ql) / Math.max(ql, 1e-6)) > 1.5) continue;
+      if (reaches.some((rv) => Math.hypot(rv.points[rv.points.length - 1].x - f.lip.x, rv.points[rv.points.length - 1].y - f.lip.z) <= rv.widths[rv.widths.length - 1] / 2 + 1)) continue;
+      // (2 m long, ending half its width + 0.3 m short of the lip as every reach does — its round end stops at the lip,
+      // never over the drop nor over the pool's reach — at the pond's own level: no step on the pond)
+      const w = Math.max(2 * f.halfWidth, riverWidthAt(layout, f.lip.z));
+      const e = { x: f.lip.x - f.dir.x * (w / 2 + 0.3), y: f.lip.z - f.dir.z * (w / 2 + 0.3) };
+      const s0 = { x: e.x - f.dir.x * 2, y: e.y - f.dir.z * 2 };
+      // (in course order: before the reach that starts in its pool)
+      const at = reaches.findIndex((rv) => Math.hypot(rv.points[0].x - f.foot.x, rv.points[0].y - f.foot.z) <= rv.widths[0] / 2 + 2.5);
+      reaches.splice(at < 0 ? reaches.length : at, 0, { points: [s0, e], widths: [w, w], surfaceY: [pd.surfaceY, pd.surfaceY], flow: river.flow });
+      f.lip.y = pd.surfaceY;
+    }
+  }
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
   for (let k = 1; k < reaches.length; k++) {
@@ -4056,7 +4197,8 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
           const j = rr * C + cc;
           if (seen[j] || hazard[j]) continue;
-          const ok = !Number.isNaN(water[j]) ? water[j] - water[i] <= 0.6 : (stand[j] && g[j] - water[i] <= 1.2) || climb[j];
+          // (swimming is a way to travel: water to water up ≤ 0.6 m, out onto a bank ≤ the swim-exit rise, 1.6 m)
+          const ok = !Number.isNaN(water[j]) ? water[j] - water[i] <= 0.6 : (stand[j] && g[j] - water[i] <= 1.6) || climb[j];
           if (ok) {
             seen[j] = 1;
             parent[j] = i;
