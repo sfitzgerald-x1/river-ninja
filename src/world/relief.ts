@@ -1250,6 +1250,33 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     // the lane floor follows the path's own heights (a flat stretch, then the first treads of a stair)
     carveCut(cq.name, L, cq.axis, y0, y1, 0, (u) => (cq.axis === 'z' ? pathYAt(mx, u) : pathYAt(u, mz)));
   }
+  // THE RAVINE OPENS TO THE SKY (T-ART 1): beside a ravine's lanes (wallHeight ≥ 7), above RAVINE_SHEER m over the
+  // floor — out of every reach — the sides LEAN BACK at ≈ 64° with an unstandable setback (≈ 56°) every 3 m (strata),
+  // so light comes down and the rim is no ruler line; only ever lowers, never inside a lane or over another path
+  const ravineLanes = lanes.filter((cq) => cq.wallHeight >= 7);
+  if (ravineLanes.length) {
+    const xs = ravineLanes.flatMap((cq) => [cq.lane.x0, cq.lane.x1]);
+    const zs = ravineLanes.flatMap((cq) => [cq.lane.z0, cq.lane.z1]);
+    tc.forEachIn(rectXZ(Math.min(...xs) - 16, Math.min(...zs) - 16, Math.max(...xs) + 16, Math.max(...zs) + 16), (i, x, z) => {
+      if (inLane(x, z, 0.01) || nearOther(x, z)) return;
+      let cap = Infinity;
+      for (const cq of ravineLanes) {
+        const L = cq.lane;
+        const dOut = Math.hypot(Math.max(L.x0 - x, 0, x - L.x1), Math.max(L.z0 - z, 0, z - L.z1));
+        if (dOut > 16) continue;
+        const mx = (L.x0 + L.x1) / 2;
+        const mz = (L.z0 + L.z1) / 2;
+        const u = cq.axis === 'z' ? clamp(z, L.z0, L.z1) : clamp(x, L.x0, L.x1);
+        const f = cq.axis === 'z' ? pathYAt(mx, u) : pathYAt(u, mz);
+        const d = Math.max(0, dOut - 2.5);
+        const band = Math.floor(d / 3);
+        const inBand = d - band * 3;
+        const rise = band * (2 * 2.05 + 1.5) + Math.min(inBand, 2) * 2.05 + Math.max(0, inBand - 2) * 1.5;
+        cap = Math.min(cap, f + RAVINE_SHEER + rise + 0.4 * valueNoise(x / 4, z / 4, 3313));
+      }
+      if (H[i] > cap) H[i] = cap;
+    });
+  }
   // the free cut: 24 m long, 3.2 m between the walls, 5.5 m deep, 9 m ramps at both ends, on open shelf ground
   {
     const LEN = 24;
@@ -1514,6 +1541,8 @@ export interface AscentWater {
   rough: CliffRoughening;
 }
 
+/** A ravine's sheer wall height (m over its floor): above it the sides lean back (out of every reach: 6.7 m). */
+export const RAVINE_SHEER = 7.5;
 /** The group id of the cut walls (plain kick walls of the slot ravine and the free cut: tag 'runnable'). */
 export const CUT_WALL_GROUP = 9101;
 
@@ -2119,15 +2148,40 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const L = cut.lane;
     const along = cut.axis === 'z' ? [L.z0, L.z1] : [L.x0, L.x1];
     const planned: { box: Box3; material: 'rock' }[] = [];
+    // (a RAVINE's lanes: its walls WANDER in plan — each 4 m piece's face set 0.6 m in to 1.5 m out by a slow noise —
+    // but the kick slot (≤ 2.8 m wide) keeps parallel faces; their tops stop at RAVINE_SHEER over the floor, where the
+    // sides lean back)
+    const cq0 = info.layout.closeQuarters.find((c) => c.name === cut.name);
+    const ravine = !!cq0 && cq0.wallHeight >= 7;
+    const kick = ravine && (cut.axis === 'z' ? L.x1 - L.x0 : L.z1 - L.z0) <= 2.8;
     for (let u = along[0]; u < along[1] - 0.01; u += 4) {
       const u1 = Math.min(along[1], u + 4.05);
       for (const side of [-1, 1]) {
-        const W = cut.wall;
+        const W0 = cut.wall;
+        const off = ravine && !kick ? 0.45 + 1.05 * clamp(valueNoise((u + 2) / 9, side * 17, 5501) * 1.4, -1, 1) : 0;
+        const W: [number, number, number, number] = [W0[0] - (side < 0 ? off : 0), W0[1] - (side < 0 ? off : 0), W0[2] + (side > 0 ? off : 0), W0[3] + (side > 0 ? off : 0)];
         const [x0, z0, x1, z1] = cut.axis === 'z' ? (side < 0 ? [W[0], u, W[1], u1] : [W[2], u, W[3], u1]) : side < 0 ? [u, W[0], u1, W[1]] : [u, W[2], u1, W[3]];
         const r = b.terrainRange(rectXZ(x0, z0, x1, z1));
         const floor = r.min;
-        const top = Math.max(r.max, floor + 2);
+        const top = ravine ? Math.min(Math.max(r.max, floor + 2), floor + RAVINE_SHEER + 0.3) : Math.max(r.max, floor + 2);
         planned.push({ box: box3(x0, floor - 0.6, z0, x1, top, z1), material: 'rock' });
+      }
+    }
+    // (a ravine's floor: wet stones and a few reeds along its west / south side — a trickle's bed — and, outside the
+    // kick slot, talus at both walls' feet: decor, ≤ 0.5 m, no collision)
+    if (ravine) {
+      const lo = cut.axis === 'z' ? L.x0 : L.z0;
+      const hi = cut.axis === 'z' ? L.x1 : L.z1;
+      for (let u = along[0] + 0.8; u < along[1] - 0.5; u += rng.range(1.2, 2)) {
+        const c = lo + rng.range(0.25, 0.7);
+        const [x, z] = cut.axis === 'z' ? [c, u] : [u, c];
+        b.decorAt('rock', x, z, { scale: rng.range(0.2, 0.36), yaw: rng.range(0, 6.28), tag: 'wet' });
+        if (rng.chance(0.25)) b.decorAt('reeds', x + rng.range(-0.3, 0.3), z + rng.range(-0.3, 0.3), { scale: rng.range(0.5, 0.8) });
+        if (!kick && rng.chance(0.6)) {
+          const c2 = hi - rng.range(0.25, 0.6);
+          const [x2, z2] = cut.axis === 'z' ? [c2, u + rng.range(-0.5, 0.5)] : [u + rng.range(-0.5, 0.5), c2];
+          b.decorAt('rock', x2, z2, { scale: rng.range(0.24, 0.38), yaw: rng.range(0, 6.28), tag: 'talus' });
+        }
       }
     }
     // (the captain's rock rule: a kick face is set INTO the cut's side — a piece standing free at a ramp end is dropped;
@@ -4371,7 +4425,7 @@ export function plantUndergrowth(
   const thicketBlocked = new Map<number, boolean>();
   const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
   const od = openDistance(t, open, near);
-  const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock', x: number, z: number, tag?: string, scale = 1) => {
+  const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock' | 'maple', x: number, z: number, tag?: string, scale = 1) => {
     b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
     const n = kind + (tag ? `:${tag}` : '');
     added[n] = (added[n] ?? 0) + 1;
@@ -4454,7 +4508,10 @@ export function plantUndergrowth(
       for (let n = under[k]; n < want; n++) {
         const ox = n === 0 ? -0.5 : 0.5;
         const tag = tags[rng.int(0, tags.length - 1)];
-        add('grass', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), tag === 'grass' ? undefined : tag, rng.range(0.8, 1.3));
+        // (leg 3 is MAPLE turning: its undergrowth — the ravine's rims included — is low autumn maple scrub, not green
+        // fronds, with some grass)
+        if (bm.kind === 'maple' && rng.chance(0.65)) add('maple', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), 'shrub', rng.range(0.28, 0.45));
+        else add('grass', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), tag === 'grass' || bm.kind === 'maple' ? undefined : tag, rng.range(0.8, 1.3));
       }
     }
   return added;
