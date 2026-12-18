@@ -51,8 +51,8 @@ export const MIN_SINK = 0.5;
  *   pine / blossom: half-width = clamp(0.04 × h, 0.18, 0.40) m  (h = DECOR_SIZE.h × scale; an 8.6 m pine → 0.34 m)
  *     h < 6 m  → not climbable, top at the crown's base: terrain + 0.45 × h  (no collision in the canopy)
  *     h ≥ 6 m  → climbable (jump onto it), top at the perch: terrain + 0.65 × h (inside the lower crown; stand on it)
- *   bamboo: one solid per clump around its core of four canes (drawn at 0.45 × scale from the centre, src/render/world
- *     trees.ts `cane`): half-width = 0.5 × scale, top = terrain + 0.85 × h, never climbable (a clump, not a trunk).
+ *   bamboo: one solid per CANE (a bamboo decor entry is one cane; canes of one clump share the solids' `group`):
+ *     half-width = 0.05 + 0.035 × scale (a 0.14–0.2 m round cane), top = terrain + 0.85 × h, never climbable.
  * Saplings (h < 3 m) have no collider (drawn as bushes). Fallen trunks are tagged 'log', not 'trunk'.
  */
 export const TREE = {
@@ -61,7 +61,9 @@ export const TREE = {
   crownBaseRatio: 0.45,
   perchRatio: 0.65,
   bambooTopRatio: 0.85,
-  bambooHalfPerScale: 0.5,
+  /** Cane half-width = caneHalfBase + caneHalfPerScale × scale. */
+  caneHalfBase: 0.05,
+  caneHalfPerScale: 0.035,
   /** Minimum clear gap between a trunk and any other solid (a 0.7 m body always passes between two trees). */
   minGap: 1.2,
   /** Trunks keep at least this far (x/z) from the main route line, patrol legs, spawns and checkpoints. */
@@ -71,7 +73,7 @@ export const TREE = {
 export const treeHeight = (kind: string, scale: number): number => (DECOR_SIZE[kind]?.h ?? 8) * scale;
 /** Half-width of a tree's trunk solid (see TREE). */
 export function trunkHalfWidth(kind: string, scale: number): number {
-  const v = kind === 'bamboo' ? TREE.bambooHalfPerScale * scale : Math.min(0.4, Math.max(0.18, 0.04 * treeHeight(kind, scale)));
+  const v = kind === 'bamboo' ? TREE.caneHalfBase + TREE.caneHalfPerScale * scale : Math.min(0.4, Math.max(0.18, 0.04 * treeHeight(kind, scale)));
   return Math.round(v * 1000) / 1000;
 }
 /** Height of a tree's trunk solid above the terrain at its centre (see TREE). */
@@ -81,6 +83,36 @@ export function trunkRise(kind: string, scale: number): number {
 }
 export const trunkClimbable = (kind: string, scale: number): boolean => kind !== 'bamboo' && treeHeight(kind, scale) >= TREE.climbH;
 export const TREE_KINDS = new Set(['pine', 'blossom', 'maple', 'bamboo']);
+
+/**
+ * Bamboo groves (walkable, naturally spaced): clumps of 1–3 canes, clump centres BAMBOO.spacing apart (dense knots →
+ * thin fringes, driven by a noise field), a body-wide gap between neighbouring clumps, two meandering paths through
+ * each grove (along and across) and clearings in the big ones. Hiding comes from the 'thicket' zones, not from density.
+ */
+export const BAMBOO = {
+  /** Clump-centre spacing range (m): dense core → fringe. */
+  spacing: [1.2, 2.5] as [number, number],
+  /** Minimum clear gap (surface to surface, m) between two clumps: a 0.7 m body (player or ninja) always passes. */
+  clumpGap: 1.0,
+  /** Width of the carved paths (and of the corridor the validator requires along and across every grove). */
+  pathWidth: 1.4,
+  /** Clearings in groves larger than this (m², ellipse area): radius range. */
+  clearingArea: 200,
+  clearingR: [1.5, 2.5] as [number, number],
+  /** A grove is a thicket (needs zones) with ≥ thicketCanes canes, ≥ thicketMin × thicketMin m and one cane per thicketArea m². */
+  thicketCanes: 12,
+  thicketMin: 6,
+  thicketArea: 8,
+  /** Thicket zones cover ≥ this share of a thicket grove's canes. */
+  zoneCover: 0.75,
+  /** A thicket zone's top is at most this far above the lowest ground under it (it follows the local ground). */
+  zoneMaxAboveGround: 5,
+  /** Every zone holds at least one cane per this many m². */
+  zoneArea: 8,
+} as const;
+
+/** Decor rocks have no collider: they stay pebbles at most this tall (bigger rocks are solids — the terrain coder's). */
+export const DECOR_ROCK_MAX_H = 0.5;
 
 /** Tags of solids that must stand on (and be sunk into) the terrain. */
 export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall']);

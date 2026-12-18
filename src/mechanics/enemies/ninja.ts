@@ -14,11 +14,12 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { MOVE, NINJA } from '../shared/tuning';
+import { COMBAT, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { earsFor } from './ears';
 import { climbBody, CLIMB, findClimb, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { squadFor, type Squad } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTop, hazardAt, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult, surfaceTravel } from './steer';
+import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult, surfaceTravel } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -48,6 +49,18 @@ export const NINJA_AI = {
   perchMarginDeg: 3, // a thrower backs off until a perched player is this far inside the vision cone's vertical limit
   closeTurnGain: 18, // yaw damping gain while a heard player circles within closeTurnRange (default NINJA.turnRate)
   closeTurnRange: 2, // m
+  // RESTING (EnemySpawn.rest 'sit'): a seated ninja's relaxed senses and its stand-up
+  alertUpDeg: 55, // vision cone's upward limit while alert / searching (unaware: NINJA.visionUpDeg 30°)
+  sitVisionMul: 0.6, // × vision range while seated (hearing unchanged)
+  sitHalfAngleDeg: 40, // vision half-angle while seated (standing: NINJA.visionHalfAngleDeg)
+  sitStandAfter: 1, // s of continued suspicion before a seated ninja stands up to investigate
+  habitRadius: 1.5, // m: an impact this close to a point the guard inspected in the last habitMemory s is "the same spot"
+  habitMemory: 30, // s
+  habitScanAfter: 3, // the Nth same-spot impact within habitMemory makes it scan back along the projectile's path…
+  habitScanTime: 2, // …for this long (it stands and faces that line; then looks around there and gives up as usual)
+  glanceTime: 0.5, // s a same-spot impact turns its head (the yaw) without restarting anything
+  standUpTime: 0.7, // s rooted getting up (on alert, or after sitStandAfter): no move, attack or token; it can be hit
+  seatedHeight: 1.15, // m: the hit box top while seated and in the first half of the stand-up (S45)
   bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
   bodyFoundRange: 2, // m (3D): the body alarm needs real arrival this close, with a clear line to the body
   bodySearchMul: 2, // a body search lasts NINJA.searchTime × this
@@ -62,7 +75,7 @@ export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 const OVERHEAD = JUMP_CLEARANCE + 0.3;
 
 
-type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'mantle';
+type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'mantle' | 'standUp';
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -159,6 +172,14 @@ export class NinjaActor implements EnemyActor {
   private arrived = false;
   private lookT = 0;
   private lookBase = 0;
+  // S44 distraction habituation: impact points this guard went to inspect, repeats there, a glance and a scan
+  private inspected: { pos: Vec3; time: number }[] = [];
+  private repeats: number[] = [];
+  private glanceT = 0;
+  private glanceYaw = 0;
+  private scanT = 0;
+  private scanYaw = 0;
+  private lastScan = -Infinity;
   private lookSide: 1 | -1 = 1;
   private searchT = 0;
   private returning = false;
@@ -181,6 +202,14 @@ export class NinjaActor implements EnemyActor {
   private backstepLen = 0;
   private backstepSupport = 0;
   private brakeNext = false;
+  private pincerNoSpot = 0;
+  private pincerSpot = false; // this step's movement heads for a pincer flank point (a defensive move)
+  /** EnemySpawn.rest 'sit': sits at its post while unaware (relaxed senses), stands up on alert. */
+  private readonly rests: boolean = false;
+  private seated = false;
+  private seatedSusp = 0;
+  private heardSeq = 0;
+  private throwCornered = false;
   private pincerWait = 0;
   /** Seconds left in which light hits deal damage but do not interrupt (after a flinch ends: anti-stunlock). */
   private flinchImmunity = 0;
@@ -238,7 +267,9 @@ export class NinjaActor implements EnemyActor {
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
-    const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
+    this.rests = spawn.rest === 'sit';
+    this.seated = this.rests;
+    const route = this.rests ? [] : (spawn.patrol?.map((p) => ({ ...p })) ?? []);
     if (route.length === 1) {
       // a single patrol point is a guard post that must be reached before standing still
       this.post = route[0];
@@ -252,8 +283,15 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /**
+   * The hit / targeting box. A SEATED ninja (and one in the first half of its stand-up) is NINJA_AI.seatedHeight tall
+   * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
+   */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+  }
+  private lowPose(): boolean {
+    return !this.dead && (this.seated || (this.action === 'standUp' && this.actionT < NINJA_AI.standUpTime / 2));
   }
   eye(): Vec3 {
     return { x: this.pos.x, y: this.pos.y + NINJA.eyeHeight, z: this.pos.z };
@@ -283,8 +321,8 @@ export class NinjaActor implements EnemyActor {
       action: this.action,
       eye: this.eye(),
       yaw: this.yaw,
-      visionRange: this.sighting?.range ?? (alertish ? NINJA.visionRangeAlert : NINJA.visionRange),
-      halfAngleDeg: NINJA.visionHalfAngleDeg,
+      visionRange: this.sighting?.range ?? this.visionRangeNow(alertish),
+      halfAngleDeg: this.halfAngleNow(),
       seen: this.seen,
       perceived: this.seen || this.heard,
       lastKnown: this.lastKnown && this.aware !== 'unaware' ? { ...this.lastKnown } : null,
@@ -333,6 +371,7 @@ export class NinjaActor implements EnemyActor {
     this.suspTime = 0;
     this.arrived = false;
     if (this.aware === 'suspicious') return;
+    this.seatedSusp = 0;
     this.suspPause = NINJA_AI.suspiciousPause;
     this.wantYaw = yawToward(this.pos, at);
     this.returning = false;
@@ -359,10 +398,12 @@ export class NinjaActor implements EnemyActor {
     if (this.aware === 'alert') return;
     this.alertReason = reason;
     this.flourish = this.action === 'hurt' || this.action === 'stagger' ? 0 : NINJA_AI.alertFlourish;
-    if (at) this.wantYaw = yawToward(this.pos, at);
+    // (a blow from straight above gives no horizontal bearing: keep the current facing)
+    if (at && distXZ(at, this.pos) > 0.3) this.wantYaw = yawToward(this.pos, at);
     if (!this.unreachable) this.resetProgress();
     this.returning = false;
     this.setAwareness(ctx, 'alert', reason);
+    if (this.seated) this.standUp();
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
 
@@ -435,11 +476,19 @@ export class NinjaActor implements EnemyActor {
     const climbing = this.climbing();
     // S25: a stagger is a guaranteed punish window — light hits during it (or a hurt / back-step) only deal damage
     const reacting = this.action === 'hurt' || this.action === 'stagger' || this.action === 'backstep';
-    const shrugs = !hit.heavy && !climbing && (reacting || this.flinchImmunity > 0);
+    // COMMITTED STRIKE: past TACTICS.commitFrac of the telegraph a light hit only deals damage — the slash comes out
+    const committed = TACTICS.committed && this.committedWindup() && !hit.heavy && !climbing;
+    const shrugs = !hit.heavy && !climbing && (reacting || this.flinchImmunity > 0 || committed);
     const offence = this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup' || this.action === 'throwRelease';
     // BACK-STEP (TACTICS.backstep): a combo target that survives a light sword hit hops back out of swipes 2 and 3
     // (a wind-up kept by the flinch immunity continues instead; heavy finishers and spins still catch it)
     const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence);
+    // S41: a reaction on a SEATED ninja replaces sitting (it is knocked out of the seat); the alert below then finds
+    // it no longer seated and keeps the reaction instead of overwriting it with a stand-up
+    if (this.seated && (backstep || !shrugs)) {
+      this.seated = false;
+      this.seatedSusp = 0;
+    }
     if (backstep) this.startBackstep(ctx, hit);
     else if (!shrugs) {
       if (climbing) this.dropOff(ctx, true);
@@ -454,7 +503,7 @@ export class NinjaActor implements EnemyActor {
     // a surviving hit alerts at once, but it only tells WHERE THE BLOW CAME FROM (B6)
     const origin = this.blowOrigin(hit, ctx);
     this.becomeAlert(ctx, 'hit', origin.pos, null, origin.seen ? KNOW.sight : KNOW.hit);
-    return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
+    return { applied: true, damage: r.damage, killed: false, staggered: this.action === 'stagger' };
   }
 
   /**
@@ -525,7 +574,7 @@ export class NinjaActor implements EnemyActor {
   private releaseTokens(): void {
     this.throwHold = 0;
     if (!this.squad) return;
-    if (this.squad.melee.has(this.id)) this.meleeRearm = NINJA.meleeRearm;
+    if (this.squad.melee.has(this.id)) this.meleeRearm = TACTICS.meleeRearm;
     this.squad.release(this.id);
   }
 
@@ -542,11 +591,24 @@ export class NinjaActor implements EnemyActor {
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
+    // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
+    // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
+    const ears = earsFor(ctx);
+    ears.tick(ctx.time);
+    if (!this.dead && ears.lastSeq > this.heardSeq) {
+      for (const im of ears.impacts) {
+        if (im.seq <= this.heardSeq) continue;
+        if ((this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact)
+          this.hearImpact(ctx, im);
+      }
+      this.heardSeq = ears.lastSeq;
+    }
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.lastGoal = null;
     this.forceVel = null;
+    this.pincerSpot = false;
     if (this.brakeNext) {
       // the back-step ended last tick: zero horizontal speed (no coasting)
       this.vel.x = 0;
@@ -579,6 +641,11 @@ export class NinjaActor implements EnemyActor {
     else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    } else if (this.scanT > 0 && (this.aware === 'unaware' || this.aware === 'suspicious') && !this.seated) {
+      // S44: scanning back along a repeated distraction's path — standing, facing that line
+      this.scanT -= ctx.dt;
+      this.role = 'investigate';
+      this.wantYaw = this.scanYaw; // (no steering request this step: it stands)
     } else {
       switch (this.aware) {
         case 'unaware':
@@ -595,8 +662,57 @@ export class NinjaActor implements EnemyActor {
           break;
       }
     }
+    if (this.glanceT > 0) {
+      this.glanceT -= ctx.dt;
+      if (this.aware === 'unaware' || this.aware === 'suspicious') this.wantYaw = this.glanceYaw;
+    }
     this.integrate(ctx);
     this.updateAnim(dt);
+  }
+
+  /**
+   * DISTRACTION with HABITUATION (S44). A player projectile hitting a solid nearby: a new spot starts a normal
+   * investigation ('noise'). An impact within NINJA_AI.habitRadius of a spot this guard inspected in the last
+   * habitMemory s only turns its head (no suspicion restart, no new travel); the habitScanAfter-th such impact makes it
+   * scan back along the projectile's path for habitScanTime (a suspicion notch toward where the sound came FROM —
+   * the path's direction only, never the player's position), then it looks around there and gives up as usual.
+   */
+  private hearImpact(ctx: SimContext, im: { pos: Vec3; from: Vec3 | null }): void {
+    const t = ctx.time;
+    this.inspected = this.inspected.filter((s) => t - s.time <= NINJA_AI.habitMemory);
+    this.repeats = this.repeats.filter((r) => t - r <= NINJA_AI.habitMemory);
+    const same = this.inspected.some((s) => dist3(s.pos, im.pos) <= NINJA_AI.habitRadius);
+    if (!same) {
+      this.inspected.push({ pos: { ...im.pos }, time: t });
+      this.notice(ctx, im.pos, 'noise');
+      return;
+    }
+    this.repeats.push(t);
+    // (one scan per habitMemory: after it, repeats on the spot only turn the head — it never pins the guard down)
+    const canScan = t - this.lastScan > NINJA_AI.habitMemory && !!im.from && distXZ(im.from, im.pos) >= 0.3;
+    if (this.repeats.length < NINJA_AI.habitScanAfter || !canScan || !im.from) {
+      if (distXZ(im.pos, this.pos) > 0.3) {
+        this.glanceYaw = yawToward(this.pos, im.pos);
+        this.glanceT = NINJA_AI.glanceTime;
+      }
+      return;
+    }
+    this.repeats = [];
+    this.lastScan = t;
+    this.scanYaw = yawToward(im.pos, im.from); // the line back along the path
+    this.scanT = NINJA_AI.habitScanTime;
+    this.glanceT = 0;
+    if (this.seated) this.standUp();
+    if (this.aware === 'unaware') {
+      this.meter = Math.max(this.meter, NINJA.suspiciousAt);
+      this.becomeSuspicious(ctx, this.pos, 'noise');
+    }
+    // after the scan: look around facing that line, where it stands (no walk), and give up on suspiciousTime
+    this.stim = { ...this.pos };
+    this.suspPause = 0;
+    this.arrived = true;
+    this.lookT = 0;
+    this.lookBase = this.scanYaw;
   }
 
   private perceive(ctx: SimContext): void {
@@ -629,9 +745,10 @@ export class NinjaActor implements EnemyActor {
     this.discoverBodies(ctx);
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const s = canSee(ctx, this, p, {
-      range: alertish ? NINJA.visionRangeAlert : NINJA.visionRange,
-      halfAngleDeg: NINJA.visionHalfAngleDeg,
-      upDeg: NINJA.visionUpDeg,
+      range: this.visionRangeNow(alertish),
+      halfAngleDeg: this.halfAngleNow(),
+      // an ALERT / searching blade looks up (a player on a roof edge above it is a fight, not a plunge opening)
+      upDeg: alertish ? NINJA_AI.alertUpDeg : NINJA.visionUpDeg,
       downDeg: NINJA.visionDownDeg,
       eyeHeight: NINJA.eyeHeight,
     });
@@ -718,7 +835,7 @@ export class NinjaActor implements EnemyActor {
     const dz = c.z - eye.z;
     const flat = Math.hypot(dx, dz);
     if (Math.hypot(dx, dy, dz) > NINJA_AI.bodySightRange) return false;
-    if (flat > 0.3 && (dx * f.x + dz * f.z) / flat < Math.cos(deg(NINJA.visionHalfAngleDeg))) return false;
+    if (flat > 0.3 && (dx * f.x + dz * f.z) / flat < Math.cos(deg(this.halfAngleNow()))) return false;
     const elev = (Math.atan2(dy, flat) * 180) / Math.PI;
     if (elev > NINJA.visionUpDeg || elev < -NINJA.visionDownDeg) return false;
     return ctx.physics.lineOfSight(eye, c);
@@ -863,6 +980,8 @@ export class NinjaActor implements EnemyActor {
     if (!this.route) {
       this.role = 'guard';
       this.wantYaw = this.postYaw;
+      // a resting ninja sits back down once it is at its post, facing its yaw
+      if (this.rests && !this.seated && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.1 && Math.hypot(this.vel.x, this.vel.z) < 0.2) this.seated = true;
       return;
     }
     this.role = 'patrol';
@@ -898,6 +1017,15 @@ export class NinjaActor implements EnemyActor {
   private investigate(ctx: SimContext): void {
     this.role = 'investigate';
     const stim = this.stim ?? this.pos;
+    if (this.seated) {
+      // seated: it only turns to look (stays sitting); it stands up if the suspicion lasts NINJA_AI.sitStandAfter
+      this.wantYaw = yawToward(this.pos, stim);
+      this.seatedSusp += ctx.dt;
+      this.suspTime += ctx.dt;
+      if (this.seatedSusp >= NINJA_AI.sitStandAfter) this.standUp();
+      else if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
+      return;
+    }
     if (this.suspPause > 0) {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
@@ -985,7 +1113,9 @@ export class NinjaActor implements EnemyActor {
     let role: NinjaRole;
     if (squad.melee.has(this.id)) role = 'melee';
     else if (squad.throwers.has(this.id)) role = 'throw';
-    else if (!this.unreachable && this.meleeRearm <= 0 && squad.requestMelee(this.id)) role = 'melee';
+    // PUNISH RECOVERY: a player seen recovering inside this ninja's slash reach is worth a free token at once (the
+    // re-arm delay is waived; the token limit, slash spacing and the full telegraph still apply)
+    else if (!this.unreachable && (this.meleeRearm <= 0 || (TACTICS.punishRecovery && dxz <= slashReach() && this.playerRecovering(ctx))) && squad.requestMelee(this.id)) role = 'melee';
     else if (this.throwCooldown <= 0 && clearShot && (this.unreachable || dxz <= NINJA.throwRangeMax) && squad.requestThrow(this.id)) role = 'throw';
     else role = this.unreachable ? 'hold' : 'ring';
     if (role !== 'ring') squad.leaveRing(this.id);
@@ -1005,7 +1135,8 @@ export class NinjaActor implements EnemyActor {
       }
       // with TACTICS.longWindup the telegraph starts from the edge of the slash reach (the lunge closes in):
       // slashReach() − 0.1 = NINJA.meleeRange + slashLunge × slashLungeTime − 0.1 ≈ 2.88 m
-      const startAt = TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
+      // PUNISH RECOVERY: a player seen recovering from a swipe / spin is attacked from anywhere inside the slash reach
+      const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
         if (squad.canSlash(this.id, ctx.time + NINJA.slashTelegraph)) this.startWindup(ctx);
@@ -1023,7 +1154,9 @@ export class NinjaActor implements EnemyActor {
       // above (a perch), the band moves out until he is inside the vision cone's vertical limit (else nobody could
       // ever see — or throw at — a player on a 10 m wall)
       const rise = target.y + 0.85 - (this.pos.y + NINJA.eyeHeight);
-      const sightMin = rise > 0 ? rise / Math.tan(deg(NINJA.visionUpDeg - NINJA_AI.perchMarginDeg)) : 0;
+      // (S43: an alert thrower looks up to NINJA_AI.alertUpDeg, so that limit — not the unaware 30° — sets the band)
+      const upLimit = this.aware === 'unaware' || this.aware === 'suspicious' ? NINJA.visionUpDeg : NINJA_AI.alertUpDeg;
+      const sightMin = rise > 0 ? rise / Math.tan(deg(upLimit - NINJA_AI.perchMarginDeg)) : 0;
       // capped: the whole band (and any goal) stays inside the alert vision range; a perch whose sight angle needs more
       // is geometrically impossible — stop manufacturing a throw line and let the lost-sight timer run (S19)
       const cap = NINJA.visionRangeAlert - 1;
@@ -1042,15 +1175,18 @@ export class NinjaActor implements EnemyActor {
         const c = this.onSurface(ctx, goal);
         if (c.clipped) {
           goal = c.goal;
-          cornered = distXZ(goal, this.pos) < 0.3;
+          cornered = distXZ(goal, this.pos) < 0.6; // the clipped goal is within moveTo's arrival radius: nowhere to go
         }
       }
       const r = goal && !cornered ? this.moveTo(ctx, goal, NINJA.chaseSpeed, 0.5) : 'arrived';
       if (r !== 'moving') this.wantYaw = yawToward(this.pos, target);
       const inBand = dxz >= bandMin - 0.5 && dxz <= bandMax + 0.5;
-      // cornered at the edge: a legal close throw (clear shot) or give the reservation back
-      if (holds && clearShot && p && this.grounded && (inBand || r !== 'moving' || cornered) && dxz <= bandMax + 0.5) this.startThrow(ctx, p);
-      else if (holds && cornered && !clearShot) {
+      // cornered at the edge: a legal close throw (clear shot, ≥ TACTICS.cornerThrowMin away) or give the reservation back
+      const tooClose = cornered && dxz < TACTICS.cornerThrowMin;
+      if (holds && clearShot && p && this.grounded && !tooClose && (inBand || r !== 'moving' || cornered) && dxz <= bandMax + 0.5) {
+        this.startThrow(ctx, p);
+        this.throwCornered = cornered;
+      } else if (holds && cornered && (!clearShot || tooClose)) {
         squad.releaseThrow(this.id);
         this.throwHold = 0;
         this.throwCooldown = NINJA_AI.throwAbortCooldown;
@@ -1180,25 +1316,106 @@ export class NinjaActor implements EnemyActor {
    */
   private pincerMelee(ctx: SimContext, target: Vec3, leadPos: Vec3, dxz: number, dy: number): void {
     const leadBearing = yawToward(target, leadPos);
-    const want = leadBearing + Math.PI;
     const hold = Math.min(swipeReach() + TACTICS.pincerHoldMargin, slashReach() - 0.15);
-    const f = forwardFromYaw(want);
-    const spot = { x: target.x + f.x * hold, y: target.y, z: target.z + f.z * hold };
+    // S37: the flank point must be on the attacker's current surface (no step off a terrace, roof or wall-walk): the
+    // opposite bearing first, then others that still keep pincerMinDeg from the lead; with none, it stays put and
+    // gives the secondary token back after TACTICS.pincerNoSpotWait
+    let spot: Vec3 | null = null;
+    const span = Math.PI - deg(TACTICS.pincerMinDeg);
+    for (let k = 0; k <= 8 && !spot; k++) {
+      for (const sgn of k === 0 ? [1] : [1, -1]) {
+        const f = forwardFromYaw(leadBearing + Math.PI + sgn * (k / 8) * span);
+        const cand = { x: target.x + f.x * hold, y: this.pos.y, z: target.z + f.z * hold };
+        if (this.spotOnSurface(ctx, cand)) {
+          spot = cand;
+          break;
+        }
+      }
+    }
+    if (!spot) {
+      this.pincerNoSpot += ctx.dt;
+      this.wantYaw = yawToward(this.pos, target);
+      if (this.pincerNoSpot >= TACTICS.pincerNoSpotWait) {
+        this.squad!.releaseMelee(this.id);
+        this.meleeRearm = TACTICS.meleeRearm;
+        this.pincerNoSpot = 0;
+      }
+      return;
+    }
+    this.pincerNoSpot = 0;
+    this.pincerSpot = true;
     const sep = Math.abs(angleDiff(yawToward(target, this.pos), leadBearing));
     const placed = sep >= deg(TACTICS.pincerMinDeg) && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel;
     if (placed && this.grounded && this.seen) {
       this.pincerWait += ctx.dt;
+      // S38: shuffle the feet first, THEN face the observed target (moveTo would turn it toward its travel)
+      if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       this.wantYaw = yawToward(this.pos, target);
       if ((this.playerCommitted(ctx) || this.pincerWait >= TACTICS.pincerMaxWait) && this.squad!.canSlash(this.id, ctx.time + NINJA.slashTelegraph)) {
         this.startWindup(ctx);
         return;
       }
-      if (distXZ(this.pos, spot) > 0.5) this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3);
       return;
     }
     if (!placed) this.pincerWait = 0;
     // in position (or arriving) it watches the player — its strike cue needs a sighting
     if (this.moveTo(ctx, spot, NINJA.chaseSpeed, 0.3) !== 'moving' || placed) this.wantYaw = yawToward(this.pos, target);
+  }
+
+  /** A flank point reachable on the attacker's current surface: standable, no hazard, and no edge on the way. */
+  private spotOnSurface(ctx: SimContext, spot: Vec3): boolean {
+    const phys = ctx.physics;
+    const g = groundTop(phys, spot.x, spot.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (Math.abs(g.y - this.pos.y) > TACTICS.defensiveMaxDrop) return false;
+    if (hazardAt(phys, { x: spot.x, y: g.y, z: spot.z })) return false;
+    if (!phys.isFree(bodyBox({ pos: { x: spot.x, y: g.y + 0.02, z: spot.z }, radius: R, height: H - 0.05 }))) return false;
+    return !this.onSurface(ctx, spot).clipped;
+  }
+
+  /** Get up from sitting: NINJA_AI.standUpTime rooted (no move, attack or token; it can be hit). */
+  private standUp(): void {
+    if (!this.seated) return;
+    this.seated = false;
+    this.seatedSusp = 0;
+    this.interruptAction();
+    this.action = 'standUp';
+    this.actionT = 0;
+    this.flourish = 0;
+  }
+
+  private visionRangeNow(alertish: boolean): number {
+    return (alertish ? NINJA.visionRangeAlert : NINJA.visionRange) * (this.seated ? NINJA_AI.sitVisionMul : 1);
+  }
+
+  private halfAngleNow(): number {
+    return this.seated ? NINJA_AI.sitHalfAngleDeg : NINJA.visionHalfAngleDeg;
+  }
+
+  /** Seated at its post (EnemySpawn.rest 'sit'). */
+  isSeated(): boolean {
+    return this.seated;
+  }
+
+  /** Past TACTICS.commitFrac of a slash telegraph: light hits no longer interrupt it. */
+  committedWindup(): boolean {
+    return this.action === 'windup' && this.actionT >= TACTICS.commitFrac * NINJA.slashTelegraph - 1e-9;
+  }
+
+  /**
+   * The player is SEEN in a recovery: a ground / air swipe past its startup + active frames (animTime; whatever the
+   * recovery's length — whiffs recover longer), or a charge spin past its active frames.
+   */
+  private playerRecovering(ctx: SimContext): boolean {
+    const p = ctx.player;
+    if (!p || !this.seen) return false;
+    const v = p.view();
+    if (v.anim === 'swipe') {
+      const s = COMBAT.swipes[Math.min(COMBAT.swipes.length - 1, Math.max(0, v.comboIndex))];
+      return v.animTime >= s.startup + s.active && v.animProgress < 1;
+    }
+    if (v.anim === 'airSwipe') return v.animTime >= COMBAT.airSwipe.startup + COMBAT.airSwipe.active && v.animProgress < 1;
+    if (v.anim === 'chargeSpin') return v.animTime >= COMBAT.spin.active && v.animProgress < 1;
+    return false;
   }
 
   /** The player is SEEN committed to an attack: a swipe, an air swipe, a charge or a spin (perception rules apply). */
@@ -1286,6 +1503,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private startThrow(ctx: SimContext, p: Actor): void {
+    this.throwCornered = false;
     this.action = 'throwWindup';
     this.actionT = 0;
     this.throwHold = 0;
@@ -1313,6 +1531,10 @@ export class NinjaActor implements EnemyActor {
     const t = this.actionT;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     switch (this.action) {
+      case 'standUp':
+        this.role = 'none';
+        if (t >= NINJA_AI.standUpTime) this.endAction();
+        return;
       case 'hurt':
       case 'stagger':
         if (t >= (this.action === 'hurt' ? NINJA.hurtTime : NINJA.staggerTime)) {
@@ -1360,7 +1582,7 @@ export class NinjaActor implements EnemyActor {
           this.endAction();
           if (this.squad?.melee.has(this.id)) {
             this.squad.releaseMelee(this.id);
-            this.meleeRearm = NINJA.meleeRearm;
+            this.meleeRearm = TACTICS.meleeRearm;
           }
         }
         return;
@@ -1372,7 +1594,8 @@ export class NinjaActor implements EnemyActor {
         if (t >= NINJA.throwTelegraph) {
           // release needs a valid sighting NOW and a clear chest → chest line; spawn AT the chest
           const chest = chestOf(this);
-          if (!p || !this.seen || !ctx.physics.lineOfSight(chest, chestOf(p))) {
+          if (!p || !this.seen || !ctx.physics.lineOfSight(chest, chestOf(p)) || (this.throwCornered && distXZ(this.pos, p.pos) < TACTICS.cornerThrowMin)) {
+            if (this.throwCornered) this.throwCooldown = NINJA_AI.throwAbortCooldown;
             this.abortThrow();
             return;
           }
@@ -1595,7 +1818,7 @@ export class NinjaActor implements EnemyActor {
       this.grounded = false;
       return;
     }
-    const rooted = this.dead || this.flourish > 0 || this.action === 'climbJump' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
+    const rooted = this.dead || this.seated || this.action === 'standUp' || this.flourish > 0 || this.action === 'climbJump' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
     const reacting = this.action === 'hurt' || this.action === 'stagger';
     if (this.forceVel) {
       this.vel.x = this.forceVel.x;
@@ -1624,17 +1847,31 @@ export class NinjaActor implements EnemyActor {
     if (!this.dead) {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) {
+      // …nor over the edge of the surface it stands on (a squad-mate pressing it toward a terrace edge)
+      const pushedOff = this.grounded && this.pos.y - innerSupport(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.3) > TACTICS.defensiveMaxDrop && before.y - innerSupport(ctx.physics, before.x, before.z, before.y + 0.3) <= TACTICS.defensiveMaxDrop;
+      if ((this.pos.x !== before.x || this.pos.z !== before.z) && (pushedOff || (!safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)))) {
         this.pos.x = before.x;
         this.pos.y = before.y;
         this.pos.z = before.z;
       }
     }
-    // final check on every VOLUNTARY move: never step into a hazard or off a deep drop (knockback is involuntary)
+    // final check on every VOLUNTARY move: never step into a hazard or off a deep drop (knockback is involuntary);
+    // a DEFENSIVE move (ring, throw band, hold, a pincer heading for its flank) never steps off the surface (S35 / S37)
+    // knockback (hurt, stagger: a drop attack's shockwave, a finisher) never carries the body into a hazard either
+    if (!this.dead && reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
+      const nx = this.pos.x + this.vel.x * dt;
+      const nz = this.pos.z + this.vel.z * dt;
+      if (hazardAt(ctx.physics, { x: nx, y: this.pos.y, z: nz }) && !hazardAt(ctx.physics, this.pos)) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
     if (!this.dead && !reacting && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
-      if (!safeFooting(ctx.physics, this.pos, nx, nz) && safeFooting(ctx.physics, this.pos, this.pos.x, this.pos.z)) {
+      const defensive = this.grounded && (this.role === 'ring' || this.role === 'throw' || this.role === 'hold' || this.pincerSpot);
+      const offEdge = defensive && this.pos.y - innerSupport(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05) > TACTICS.defensiveMaxDrop && this.pos.y - innerSupport(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.3) <= TACTICS.defensiveMaxDrop;
+      if (offEdge || (!safeFooting(ctx.physics, this.pos, nx, nz) && safeFooting(ctx.physics, this.pos, this.pos.x, this.pos.z))) {
         this.vel.x = 0;
         this.vel.z = 0;
         this.lungeLeft = 0;
@@ -1726,9 +1963,12 @@ export class NinjaActor implements EnemyActor {
         return 'climb';
       case 'mantle':
         return 'mantle';
+      case 'standUp':
+        return 'standUp';
       case 'none':
         break;
     }
+    if (this.seated) return 'sit';
     if (this.flourish > 0) return 'alerted';
     if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';
     const speed = Math.hypot(this.vel.x, this.vel.z);
@@ -1747,7 +1987,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   view(): CharacterView {
-    return {
+    const v: CharacterView = {
       id: this.id,
       kind: 'ninja',
       pos: { ...this.pos },
@@ -1772,6 +2012,14 @@ export class NinjaActor implements EnemyActor {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.action === 'windup' ? { telegraph: 'slash' as const } : this.action === 'throwWindup' ? { telegraph: 'throw' as const } : {}),
     };
+    // COMMIT CUE (`CharacterView.telegraphCommitted`): true exactly while a light hit would no longer interrupt the
+    // slash wind-up (renderers key the "now unstoppable" flash on it)
+    v.telegraphCommitted = this.commitCue();
+    return v;
+  }
+  /** The committed-strike cue: a slash wind-up past TACTICS.commitFrac with committed strikes on. */
+  commitCue(): boolean {
+    return TACTICS.committed && !this.dead && this.committedWindup();
   }
 
   /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */
