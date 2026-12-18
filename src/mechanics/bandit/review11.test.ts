@@ -9,7 +9,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import type { StealthProfile } from '../shared/perception';
 import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
-import { ASCENT, ascentCampLevel } from './ascent';
+import { ASCENT, ascentCampLevel, ascentSpawns as ascentSpawnsK } from './ascent';
 import { KING_AI } from './king';
 import { at, setup, type World } from './kingkit';
 
@@ -140,4 +140,60 @@ describe('K8a.4: chip damage from cover', () => {
     expect(k.currentState()).toBe('hold');
     expect(k.deflectArmed).toBe(false);
   });
+});
+
+describe('K8a.5: the chip-timeout reset is LATCHED through the return to camp', () => {
+  it('the reviewer repro: engaged near the north opening, the player throws from (0, 0, 21) until the deflect arms, then stands still — ONE bossDisengaged, no bossEngaged while he stays (shurikens still cut), three seated unaware henchmen, 420 HP; then he walks into the camp → the fight starts (one bossEngaged)', () => {
+    const w = setup([...ascentSpawnsK()], at(0, 0, 10), ascentCampLevel(), Math.PI);
+    const k = w.king();
+    w.run(0.6, undefined, () => godMode(w));
+    expect(k.engaged).toBe(true);
+    const spot = at(0, 0, 21);
+    // he backs out north (in view), then throws: the 2nd unanswerable hit arms the deflect
+    w.run(1.5, undefined, () => {
+      Object.assign(w.player.pos, spot);
+      godMode(w);
+    });
+    let n = 0;
+    while (!k.deflectArmed && n++ < 10) {
+      shuriken(w);
+      w.run(0.3, undefined, () => {
+        Object.assign(w.player.pos, spot);
+        godMode(w);
+      });
+    }
+    expect(k.deflectArmed).toBe(true);
+    const engagedBefore = w.events('bossEngaged').length;
+    // stands still, no more throws: the 20 s timeout, then 25 s more on the same spot (one more shuriken half-way)
+    for (let i = 0; i < Math.round(45 / DT); i++) {
+      Object.assign(w.player.pos, spot);
+      w.step();
+      godMode(w);
+      if (i === Math.round(35 / DT)) expect(shuriken(w).applied).toBe(false);
+    }
+    expect(w.events('bossDisengaged')).toHaveLength(1);
+    expect(w.events('bossEngaged').length).toBe(engagedBefore);
+    expect(k.engaged).toBe(false);
+    expect(k.health.hp).toBe(K.hp);
+    const hench = w.bandits().filter((b) => b.alive());
+    const dis = w.events('bossDisengaged')[0]?.time ?? 0;
+    console.log('[k8a.5] after the reset:', JSON.stringify(w.events('awareness').filter((e) => e.time >= dis).map((e) => [e.time.toFixed(2), e.p.enemyId, e.p.level, e.p.reason])), hench.map((h) => [h.id, h.awareness(), h.isSeated(), h.pos.x.toFixed(1), h.pos.z.toFixed(1)]));
+    expect(hench).toHaveLength(3);
+    for (const h of hench) {
+      expect(h.awareness()).toBe('unaware');
+      expect(h.isSeated()).toBe(true);
+    }
+    // he walks into the camp: the fight starts normally
+    const from = { ...spot };
+    const to = at(0, 0, 4);
+    const steps = Math.ceil(Math.hypot(to.z - from.z, to.x - from.x) / 4 / DT);
+    for (let i = 1; i <= steps + Math.round(2 / DT); i++) {
+      const f = Math.min(1, i / steps);
+      Object.assign(w.player.pos, { x: from.x, y: 0, z: from.z + (to.z - from.z) * f });
+      w.step();
+      godMode(w);
+    }
+    expect(w.events('bossEngaged').length).toBe(engagedBefore + 1);
+    expect(k.engaged).toBe(true);
+  }, 60_000);
 });

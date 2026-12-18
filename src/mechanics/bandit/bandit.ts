@@ -253,6 +253,8 @@ export class BanditActor implements EnemyActor {
   private riseFrames = 0;
   /** Sim time of the tick it sprang on (its rise counts from the NEXT tick). */
   private springTime = -Infinity;
+  /** Set by its King while a chip-timeout reset is latched: a player at such a position is not perceived (K8a.5). */
+  ignorePlayer: ((at: Vec3) => boolean) | null = null;
   private noStrikeUntil = -Infinity;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
   private rejects: { nx: number; nz: number; until: number }[] = [];
@@ -878,7 +880,8 @@ export class BanditActor implements EnemyActor {
     this.seen = false;
     this.heard = false;
     this.playerId = p ? p.id : null;
-    if (!p) {
+    // standing down after its King's latched reset (K8a.5): the player he could not reach is not pursued from home
+    if (!p || this.ignorePlayer?.(p.pos)) {
       this.sinceSeen += dt;
       if (this.action === 'windup' || this.action === 'active') this.abortSwing(true);
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);

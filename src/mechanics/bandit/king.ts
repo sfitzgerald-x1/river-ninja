@@ -212,6 +212,8 @@ export class BanditKing implements BossActor {
   private seekUntil = -Infinity;
   private chipTimes: number[] = [];
   deflectArmed = false;
+  /** K8a.5: a chip-timeout reset is LATCHED through the return to camp (the same unreachable player cannot re-engage). */
+  resetLatched = false;
   private pressureSince: number | null = null;
   private lastKnown: Vec3 | null = null;
   private lastKnownTime = -Infinity;
@@ -320,8 +322,11 @@ export class BanditKing implements BossActor {
     if (!this.alive()) return NO_HIT;
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
-    // CHIP FROM COVER (K8a.4): once armed, thrown projectiles are cut out of the air (shared delivery emits `deflect`)
-    if (fromPlayer && this.engaged && this.deflectArmed && hit.kind === 'shuriken') return { applied: false, damage: 0, killed: false };
+    // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
+    // out of the air (shared delivery emits `deflect`)
+    if (fromPlayer && hit.kind === 'shuriken' && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
+    if (fromPlayer && this.resetLatched) this.resetLatched = false;
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
@@ -413,7 +418,7 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
-    if (!this.alive()) return;
+    if (!this.alive() || this.resetLatched) return; // latched after a chip timeout: no re-engagement (K8a.5)
     if (this.aware !== 'alert') {
       this.aware = 'alert';
       ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'alert', reason: 'boss' });
@@ -465,6 +470,25 @@ export class BanditKing implements BossActor {
     this.refillPending = true;
     this.returnT = 0;
     this.setState('return', 0);
+  }
+
+  /**
+   * The latch ends once the camp is restored (he stands at his post, dormant; every henchman unaware, none owed) and the
+   * player is back on ground he can reach inside his arena — or at once when the player backs out beyond the leash, or
+   * when the player inside his arena has his henchmen fighting (a grunt saw him walk in).
+   */
+  private updateLatch(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive()) return;
+    const beyond = !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash;
+    const inside = boxContains(this.courtyard, p.pos) && this.reachable(p.pos);
+    const hench = this.henchmen.filter((h) => h.alive());
+    const restored = this.state === 'dormant' && distXZ(this.pos, this.post) <= 0.6 && !this.refillPending && hench.every((h) => h.awareness() === 'unaware');
+    const fighting = hench.some((h) => h.awareness() === 'alert');
+    if (beyond || (inside && (restored || fighting))) this.resetLatched = false;
+    // standing down: his henchmen do not pursue that player outside the arena on their way home
+    const ignore = this.resetLatched ? (q: Vec3) => !boxContains(this.courtyard, q) : null;
+    for (const h of hench) h.ignorePlayer = ignore;
   }
 
   /** Cleavers still in flight vanish (the kit's projectile `cut()`: removed the way it expires — no impact event). */
@@ -523,9 +547,13 @@ export class BanditKing implements BossActor {
       } else if (this.deflectArmed) {
         // the chip rule: a perceived, reachable player ends it; unreachableReset of it → he resets the encounter
         if (this.perceived && this.reachable(p.pos)) this.clearChip();
-        else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) this.disengage(ctx);
+        else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) {
+          this.disengage(ctx);
+          this.resetLatched = true;
+        }
       }
     }
+    if (this.resetLatched) this.updateLatch(ctx);
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
     if (this.engaged && this.waveQueue.length > 0 && ctx.time >= this.nextWaveAt) this.spawnWave(ctx);
@@ -658,7 +686,7 @@ export class BanditKing implements BossActor {
         this.lostAt = null;
         if (this.state === 'hold') this.setState('approach', 0);
       }
-      this.squad?.share(p.pos, ctx.time, 3);
+      if (engaged && !this.resetLatched) this.squad?.share(p.pos, ctx.time, 3);
     } else if (engaged && this.lostAt === null && (this.isPhased(p) || (ctx.time - this.lastKnownTime > KING_AI.trackGrace && ctx.time > this.seekUntil))) {
       // a Phased player — or any player he has not perceived for trackGrace — is LOST: one flurry at the last known
       // position, then he holds the centre (K8a.3 B2: never a new leap on stale information)
