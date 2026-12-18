@@ -182,9 +182,10 @@ describe('Ink Fire burst against combat’s targetsInSphere', () => {
     }
   });
   it('a deep stack (a wall, then many thin slabs over a floor): no ink when the floor below is missed', () => {
-    // Sol's repro, deeper: a 1.65 m wall at x 1.6–1.7, then eight 2 cm slabs 1.90–2.62 m up from 1.85 m east. Combat
-    // hits a ninja on the top slab, misses one on the floor behind the wall: the scan must reach the floor or stay
-    // dark, never light the spot from the slabs it did examine.
+    // Sol's repro, deeper than the scan's four supports: a 1.65 m wall at x 1.6–1.7, then eight 2 cm slabs 1.90–2.62 m
+    // up from 1.85 m east. Combat
+    // hits a ninja on the top slab, misses one on the floor behind the wall: the scan runs out of supports before
+    // the floor and must stay dark, never light the spot from the slabs it did examine.
     const wall = { id: 1, box: { min: { x: 1.6, y: 0, z: -3 }, max: { x: 1.7, y: 1.65, z: 3 } }, material: 'stone' } as Solid;
     const slabs = Array.from({ length: 8 }, (_, i) => ({ id: 2 + i, box: { min: { x: 1.85, y: 1.9 + i * 0.1, z: -2 }, max: { x: 5, y: 1.92 + i * 0.1, z: 2 } }, material: 'wood' } as Solid));
     const top = 1.92 + 7 * 0.1;
