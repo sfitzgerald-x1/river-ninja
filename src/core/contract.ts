@@ -378,7 +378,7 @@ export interface HitInfo {
   /** Knockback impulse (px/s). */
   knockback: Vec2;
   pos: Vec2;
-  /** Heavy hits stagger even armored targets (shogun ignores light stagger). */
+  /** Heavy hit (charge spin, finisher, assassination, shogun strikes). Always staggers ninjas / the player. Shoguns ignore hit-stagger and only stagger when their poise breaks (heavy hits deal large poise damage — see mechanics-internal poiseDamage). */
   heavy: boolean;
 }
 export interface HitResult {
