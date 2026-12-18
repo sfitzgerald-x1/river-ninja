@@ -17,7 +17,7 @@ import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { trunkClimbable } from '../metrics';
 import { attachLines, buildLines, lineKeepOut } from './lines';
-import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
 export const ASCENT_NAME = 'The Ascent';
@@ -40,7 +40,7 @@ export const STONE_SIZE = 1.3;
 /** The spawn grove (bamboo). */
 /** The bamboo valley: the grove fills the valley floor wall to wall from the spawn gate to where the valley opens at
  *  the river (z −165); the road and the glade are its only openings. */
-export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -236, rx: 28, rz: 74, zEnd: -165 } as const;
+export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -237, rx: 48, rz: 95, zEnd: -165 } as const;
 /** The sakura glade: round, 24 m across — the only clearing on the road through the bamboo. */
 export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
 /** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
@@ -449,7 +449,8 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (inCorridor(x, z, 6) || rd(x, z) < 9 || inPond(x, z, 4) || kept(x, z)) return;
     const kind = kind0;
     if (kind === 'bamboo') {
-      if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE.bamboo || inCorridor(x, z, 10)) return;
+      // (the opening valley's floor is the bamboo valley grove's: no second set of canes there)
+      if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE.bamboo || inCorridor(x, z, 10) || (x > 22 && x < 100 && z > SPAWN_GATE.z0 - 3 && z < SPAWN_GROVE.zEnd + 2)) return;
       b.decorAt('bamboo', r3(x), r3(z), { scale: r3(rng.range(0.9, 1.3)), yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag: 'cane' });
       return;
     }
@@ -523,7 +524,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
   const clear = g.clearings;
   const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - 0.5;
   const z1 = Math.max(...canes.map((c) => c.z)) + 0.5;
-  const emit = (x0: number, x1: number, za: number, zb: number) => {
+  const emit = (x0: number, x1: number, za: number, zb: number, outer: -1 | 1) => {
     if (x1 - x0 < 1) return;
     // split at solids (relief rocks, the gate) and at the clearings
     const cuts: [number, number][] = [];
@@ -541,9 +542,15 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
       const xa = x;
       const xb = Math.min(a, x1);
       if (xb - xa >= 1) {
-        const r = rectXZ(r3(xa), za, r3(xb), zb);
+        let r = rectXZ(r3(xa), za, r3(xb), zb);
+        let tr = b.terrainRange(r);
+        // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
+        // patch follows the ground (≤ 3 m of relief under it)
+        while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
+          r = outer < 0 ? rectXZ(r.x0 + 1, r.z0, r.x1, r.z1) : rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
+          tr = b.terrainRange(r);
+        }
         const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
-        const tr = b.terrainRange(r);
         if (n >= 2 && tr.max - tr.min <= 3) {
           b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
           out.push(r);
@@ -570,10 +577,10 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     }
     const lo = Math.min(...band.map((c) => c.x)) - 0.5;
     const hi = Math.max(...band.map((c) => c.x)) + 0.5;
-    if (!Number.isFinite(rl)) emit(lo, hi, z, zb);
+    if (!Number.isFinite(rl)) emit(lo, hi, z, zb, 1);
     else {
-      emit(lo, rl - half, z, zb);
-      emit(rr + half, hi, z, zb);
+      emit(lo, rl - half, z, zb, -1);
+      emit(rr + half, hi, z, zb, 1);
     }
   }
   return out;
@@ -651,7 +658,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const channel = ascentRivers().channel;
   tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
-  for (const r of [water.river, water.pond, channel]) b.river(r);
+  // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
+  for (const r of [...water.reaches, water.pond, channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
@@ -737,7 +745,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   }
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
-  for (const box of mergedDeepWater([water.river], [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
+  for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
+  // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
+  for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed };
   const level = b.build(bounds, backdrop);
