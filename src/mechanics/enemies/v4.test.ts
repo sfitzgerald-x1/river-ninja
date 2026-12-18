@@ -10,7 +10,8 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { KNOCKDOWN, NINJA } from '../shared/tuning';
 import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { slashReach, TACTICS } from './tactics';
-import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
+import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
+import type { Action } from '../../core/contract';
 
 const PI = Math.PI;
 type W = ReturnType<typeof setup>;
@@ -18,7 +19,7 @@ const base = { ...TACTICS };
 afterEach(() => Object.assign(TACTICS, base));
 const LOG = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.V4_LOG === '1';
 
-const kindOf = (k: 'legSweep' | 'sprintSlash') => k as unknown as HitKind;
+const kindOf = (k: 'legSweep' | 'sprintSlash'): HitKind => k;
 const legCut = (w: W, n: NinjaActor, damage = 8) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: kindOf('legSweep'), damage, knockback: 0 }));
 /** A sprint slash whose knockback points along +dir at `speed` m/s (the attacker's heading). */
 const sprintSlash = (w: W, n: NinjaActor, dir: Vec3, speed = 9, damage = 12) => {
@@ -610,5 +611,182 @@ describe('v4.1 — review fixes (B1, B2, S1–S6)', () => {
     alive = false;
     expect(sq.canSlash(901, 2.1, 1.6)).toBe(true);
     expect(sq.intervalCount()).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- v4.2 review fixes
+describe('v4.2 — per-zone hazards, push preflight, progress-based end, the heavy-knockback ruling', () => {
+  const pushVec = (w: W, n: NinjaActor, kb: Vec3) => {
+    const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+    h.knockback = { ...kb };
+    return deliverHit(w.ctx(), n, h);
+  };
+  const startInWater = (second: 'killVolume' | 'deepWater') => {
+    // the blade overlaps a deep-water box ending at x −0.313; a second hazard sits beside it
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, -9), flatLevel([], [zone('deepWater', box3(-3, -1, -3, -0.313, 0.5, 0.45)), zone(second, box3(-1, -0.2, 0.5, -0.26, 2, 2))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 9;
+    pushVec(w, n, { x: 8.1, y: 0, z: 3.923 });
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(0.36, 0, -1, 0.56, 3, 2), 'wood'), tag: 'gate' }]);
+    const second0 = box3(-1, -0.2, 0.5, -0.26, 2, 2);
+    let entered = 0;
+    w.run(1.2, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      const b = n.bounds();
+      if (n.alive() && b.max.x > second0.min.x && b.min.x < second0.max.x && b.max.z > second0.min.z && b.min.z < second0.max.z && b.min.y < second0.max.y) entered++;
+    });
+    return { entered, alive: n.alive() };
+  };
+  it('B1: starting in deep water does NOT switch off the guard for a kill volume beside it (gate-clipped push)', () => {
+    const r = startInWater('killVolume');
+    expect(r.alive).toBe(true);
+    expect(r.entered).toBe(0);
+  });
+  it('B1: … nor for a second deep-water body', () => {
+    expect(startInWater('deepWater').entered).toBe(0);
+  });
+  it('S1: a push carries a blade standing in water OUT toward dry ground', () => {
+    const w = setup([spawn(900, at(-0.5, 0, 0), 0)], at(-8, 0, 0), flatLevel([], [zone('deepWater', box3(-6, -1, -3, 0, 0.5, 3))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 9;
+    const x0 = n.pos.x;
+    pushVec(w, n, { x: 9, y: 0, z: 0 });
+    let maxX = x0;
+    w.run(0.4, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      maxX = Math.max(maxX, n.pos.x);
+    });
+    if (LOG) console.log(`[v4.2 S1] out of the water: ${(maxX - x0).toFixed(3)} m`);
+    expect(maxX - x0).toBeGreaterThan(1);
+  });
+  it('S1: an AIRBORNE push 2.5 m above water topping out at 0.38 m travels as in clear air', () => {
+    const run = (water: boolean) => {
+      const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, 0), flatLevel([], water ? [zone('deepWater', box3(-6, -1, -6, 6, 0.38, 6))] : []));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n['backstepCd'] = 9;
+      n.pos.y = 2.5;
+      n.vel.y = 0;
+      n['grounded'] = false;
+      const x0 = n.pos.x;
+      pushVec(w, n, { x: 9, y: 0, z: 0 });
+      w.run(10 / 60, emptyInput(), () => (w.player.health.invuln = 5));
+      return n.pos.x - x0;
+    };
+    const clear = run(false);
+    const over = run(true);
+    if (LOG) console.log(`[v4.2 S1] airborne push in 10 frames: clear air ${clear.toFixed(3)} m · over water ${over.toFixed(3)} m`);
+    expect(over).toBeGreaterThan(clear - 0.05);
+  });
+  it('S3: a back-step blocked by a gate closing right after the hit ends within 2 frames of no progress (no stationary dodge)', () => {
+    const w = setup([spawn(900, at(0, 0, 2), PI), spawn(901, at(3, 0, 6), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 3 }));
+    expect(n.debug().action).toBe('backstep');
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, 2.36, 3, 3, 2.6), 'wood'), tag: 'gate' }]);
+    let frames = 0;
+    for (let i = 0; i < 30 && n.debug().action === 'backstep'; i++) {
+      w.player.health.invuln = 5;
+      w.step();
+      frames++;
+    }
+    if (LOG) console.log(`[v4.2 S3] blocked back-step lasted ${frames} frames`);
+    expect(frames).toBeLessThanOrEqual(4);
+  });
+  it('RULING: a HEAVY hit may knock a blade off a 3 m ledge onto dry ground; over deep water / a kill volume it stops at the edge', () => {
+    const ledge = () => solid(box3(-5, 0, -5, 5, 3, 0.5));
+    const run = (below: 'none' | 'deepWater' | 'killVolume') => {
+      const w = setup([spawn(900, at(0, 3, 0), PI)], at(0, 3, -1.5), flatLevel([ledge()], below === 'none' ? [] : [zone(below, box3(-5, -1, 0.5, 5, 0.5, 6))]));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 9, heavy: true }));
+      let inZone = false;
+      let minY = Infinity;
+      w.run(1.5, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        minY = Math.min(minY, n.pos.y);
+        if (below !== 'none') inZone ||= w.sim.physics.inZone(n.bounds(), below);
+      });
+      return { y: minY, inZone, alive: n.alive() };
+    };
+    const dry = run('none');
+    expect(dry.y).toBeLessThan(0.5); // knocked off onto the ground (it may climb back up afterwards)
+    for (const k of ['deepWater', 'killVolume'] as const) {
+      const r = run(k);
+      expect(r.inZone, k).toBe(false);
+      expect(r.alive, k).toBe(true);
+      expect(r.y, k).toBeGreaterThan(2.9);
+    }
+  });
+});
+
+// --------------------------------------------------------------- v4.2: the REAL kit emits legSweep / sprintSlash
+describe('v4.2 — real activation with the REAL player + combat kit (main PR #66)', () => {
+  const RUN: Action[] = ['forward', 'sprint'];
+  const realWorld = (extra: Solid[] = [], zones: Parameters<typeof flatLevel>[1] = []) => {
+    // the blade waits far away (unaware, facing away), then is placed ahead of the moving player
+    const w = setupReal([spawn(900, at(30, 0, 30), 0)], at(0, 0, -20), flatLevel(extra, zones), 0);
+    w.run(0.2);
+    return { w, n: w.ninjas[0] };
+  };
+  const hitsOf = (w: ReturnType<typeof setupReal>, kind: string) => w.events('hit').filter((e) => e.p.targetId === 900 && e.p.kind === kind);
+  it('a real SLIDE ATTACK knocks a grounded blade down for KNOCKDOWN.down + getUp, then the immunity holds', () => {
+    const { w, n } = realWorld();
+    w.run(1.0, scriptedInput(RUN));
+    w.step(scriptedInput([...RUN, 'sneak'], ['sneak']));
+    for (let i = 0; i < 60 && !(w.player.motor.mode === 'slide' && w.player.motor.modeTime >= 0.12); i++) w.step(scriptedInput(['forward', 'sneak']));
+    expect(w.player.motor.mode).toBe('slide');
+    n.pos = { x: w.player.pos.x, y: 0, z: w.player.pos.z + 2.4 };
+    n.vel = { x: 0, y: 0, z: 0 };
+    w.step(scriptedInput(['forward', 'sneak'], ['attack']));
+    let downAt = -1;
+    let getUpAt = -1;
+    let endAt = -1;
+    const t0 = w.sim.time;
+    for (let i = 0; i < 120 && endAt < 0; i++) {
+      w.step(scriptedInput(['forward', 'sneak'], [], i === 0 ? ['attack'] : []));
+      const a = n.debug().action;
+      if (a === 'down' && downAt < 0) downAt = w.sim.time - t0;
+      if (a === 'getUp' && getUpAt < 0) getUpAt = w.sim.time - t0;
+      if (getUpAt >= 0 && a !== 'getUp' && endAt < 0) endAt = w.sim.time - t0;
+    }
+    if (LOG) console.log(`[v4.2 real] slide: legSweep hits ${hitsOf(w, 'legSweep').length}, down from ${downAt.toFixed(3)} s, getUp from ${getUpAt.toFixed(3)} s, up at ${endAt.toFixed(3)} s`);
+    expect(hitsOf(w, 'legSweep').length).toBe(1);
+    expect(downAt).toBeGreaterThanOrEqual(0);
+    expect(getUpAt - downAt).toBeCloseTo(KNOCKDOWN.down, 1);
+    expect(endAt - getUpAt).toBeCloseTo(KNOCKDOWN.getUp, 1);
+    // within the immunity, a second leg cut is a light hit
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 1, knockback: 0 }));
+    expect(n.debug().action).not.toBe('down');
+  });
+  it('a real SPRINT ATTACK pushes a blade ≈ 1.8 m along the heading; over deep water it stops at the edge', () => {
+    for (const water of [false, true]) {
+      const { w, n } = realWorld([], water ? [zone('deepWater', box3(-6, -1, -8.6, 6, 0.5, 4))] : []);
+      w.run(0.6, scriptedInput(RUN));
+      const zb = w.player.pos.z + 4.2;
+      n.pos = { x: w.player.pos.x, y: 0, z: zb }; // (≈ −9.74: the water's edge 0.8 m behind its back)
+      n.vel = { x: 0, y: 0, z: 0 };
+      const z0 = n.pos.z;
+      let inZone = false;
+      let maxZ = z0;
+      w.step(scriptedInput(RUN, ['attack']));
+      for (let i = 0; i < 60; i++) {
+        w.step(scriptedInput(RUN, [], i === 0 ? ['attack'] : []));
+        maxZ = Math.max(maxZ, n.pos.z); // (afterwards the now-alert blade walks back at the player)
+        if (water) inZone ||= w.sim.physics.inZone(n.bounds(), 'deepWater');
+      }
+      const pushed = maxZ - z0;
+      if (LOG) console.log(`[v4.2 real] sprint attack${water ? ' toward deep water' : ''}: sprintSlash hits ${hitsOf(w, 'sprintSlash').length}, pushed ${pushed.toFixed(3)} m`);
+      expect(hitsOf(w, 'sprintSlash').length).toBe(1);
+      if (water) {
+        expect(inZone).toBe(false);
+        expect(pushed).toBeLessThan(1.2); // stopped at the edge
+      }
+      else expect(pushed).toBeGreaterThan(1.7);
+    }
   });
 });

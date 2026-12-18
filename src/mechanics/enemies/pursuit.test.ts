@@ -688,7 +688,7 @@ describe('v4 E1 — narrow corridors, one approach snapshot per tick, swept dyna
       // tokens that were free at the same tick boundary (S55 / v4.1 S2)
       const snap = sq['upSnap'] as { t: number; allowed: Set<number> };
       const fresh = Math.abs(w.sim.time - snap.t) <= 1 / 60 + 1e-9;
-      const busyPrev = w.ninjas.filter((n) => n.climbHeldAt < snap.t && snap.t - n.climbHeldAt <= 1.5 / 60 + 1e-9).length;
+      const busyPrev = [...sq.heldLastTick()].length; // the frozen previous tick's holders (independent of stamping order)
       if (fresh) granted = Math.max(granted, snap.allowed.size + busyPrev);
       maxApproach = Math.max(maxApproach, sq.climbers.size, fresh ? snap.allowed.size + busyPrev : 0);
       for (const n of w.ninjas) if (!arr[n.id - 990] && n.view().grounded && n.pos.y > 3.3) arr[n.id - 990] = w.sim.time - t0;
@@ -710,19 +710,19 @@ describe('v4 E1 — narrow corridors, one approach snapshot per tick, swept dyna
       expect(r.maxApproach).toBeLessThanOrEqual(PURSUIT.maxInTransit);
     });
   it('S55: one approach snapshot per tick — from last tick\'s reports, by distance then id, whatever the query order', () => {
-    const mk = (id: number, d: number, at: number) => ({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true, upD: d, upAt: at });
     const dt = 1 / 60;
     const ask = (rev: boolean) => {
       const sq = new Squad(70);
-      const ms = [mk(1, 3, 0), mk(2, 1, 0), mk(3, 1, 0), mk(4, 0.5, -1)]; // 4 did not report last tick
-      for (const m of ms) sq.join(m);
+      for (const id of [1, 2, 3, 4]) sq.join({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true });
+      // last tick (t = 0): 1 at 3 m, 2 and 3 at 1 m; 4 did not report
+      sq.reportApproach(1, 3, 0);
+      sq.reportApproach(2, 1, 0);
+      sq.reportApproach(3, 1, 0);
       const ids = rev ? [4, 3, 2, 1] : [1, 2, 3, 4];
       const out: Record<number, boolean> = {};
       for (const id of ids) {
         out[id] = sq.approachAllowed(id, dt, dt);
-        const m = ms.find((x) => x.id === id)!;
-        m.upD = 0; // reports during this tick never change this tick's snapshot
-        m.upAt = dt;
+        sq.reportApproach(id, 0, dt); // reports during this tick never change this tick's snapshot
       }
       return out;
     };
@@ -748,6 +748,11 @@ describe('v4 E1 — narrow corridors, one approach snapshot per tick, swept dyna
     });
     expect(routed).toBe(true);
     expect(front).toBe(false);
+    // v4.2 S4: foreign solids are checked LAZILY — only the links of chosen routes, never per expanded link
+    const g = navFor(w.sim.physics);
+    expect(g.queries).toBeGreaterThan(0);
+    expect(g.liveChecks).toBeLessThanOrEqual(g.queries * 8 * (PURSUIT.liveRetries + 1));
+    expect(g.liveChecks).toBeLessThan(g.relaxed / 10);
   });
 });
 
@@ -770,25 +775,30 @@ describe('v4.1 — S1 occupancy by overlap, S2 snapshot at one tick boundary, S3
     expect(landed).toBeGreaterThan(0);
     expect(landed).toBeLessThanOrEqual(4);
   });
-  it('S2: the approach snapshot reads climb-token holders from the same tick boundary — a release before or after the first query gives the same set', () => {
+  it('S2 (v4.2): reports and holders are double-buffered — a holder stamping before or after the first query of a tick gives the same grant', () => {
     const dt = 1 / 60;
-    const mk = (id: number, d: number, held: boolean) => ({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true, upD: d, upAt: held ? -Infinity : 0, climbHeldAt: held ? 0 : -Infinity });
-    const ask = (releaseFirst: boolean) => {
+    const T0 = 10 * dt;
+    const T1 = 11 * dt;
+    const ask = (holderFirst: boolean) => {
       const sq = new Squad(71);
-      const ms = [mk(1, 0, true), mk(2, 1, false), mk(3, 2, false), mk(4, 3, false)];
-      for (const m of ms) sq.join(m);
-      sq.requestClimb(1);
-      if (releaseFirst) sq.releaseClimb(1);
+      for (const id of [1, 2, 3]) sq.join({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true });
+      // tick T0: member 1 holds a token, 2 and 3 approach
+      sq.reportClimbHeld(1, T0);
+      sq.reportApproach(2, 1, T0);
+      sq.reportApproach(3, 2, T0);
+      // tick T1: the holder stamps again either before or after the first query
       const out: Record<number, boolean> = {};
-      for (const id of [2, 3, 4]) {
-        out[id] = sq.approachAllowed(id, dt, dt);
-        if (!releaseFirst && id === 2) sq.releaseClimb(1);
-      }
+      if (holderFirst) sq.reportClimbHeld(1, T1);
+      out[2] = sq.approachAllowed(2, T1, dt);
+      if (!holderFirst) sq.reportClimbHeld(1, T1);
+      out[3] = sq.approachAllowed(3, T1, dt);
+      // the prior holder counted independently of the stamping
+      expect([...sq.heldLastTick()]).toEqual([1]);
       return out;
     };
     const a = ask(true);
     expect(ask(false)).toEqual(a);
-    expect(a).toEqual({ 2: true, 3: false, 4: false }); // one token was held at the boundary: one free
+    expect(a).toEqual({ 2: true, 3: false }); // one token held at the boundary: one free
   });
   it('S3: a solid ADDED at runtime (not dynamic) across the front column also blocks the front ledges — the check fails closed', () => {
     const wall = solid(box3(-4, 0, 0, 4, 3, 4), 'plaster');

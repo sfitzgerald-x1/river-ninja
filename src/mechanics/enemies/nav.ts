@@ -73,6 +73,7 @@ export const PURSUIT = {
   strandMin: 0.3, // m: a climbable strand at least this wide leads up its face to the top behind it (vines, S53)
   sampleShifts: [0, 0.15, -0.15, 0.3, -0.3, 0.38, -0.38], // m: edge-sample shifts tried for standing room (≤ half the 0.75 m step)
   groundCell: 16, // m: ground links are indexed in cells this size (a query gathers only cells near pursuer / target)
+  liveRetries: 4, // re-runs of A* per query after excluding links a foreign solid (closed gate, added solid) blocks
   shoutGap: 10, // s: the first pursuit commit after this long shouts (a chase's first commit)
   kickMargin: 0.1, // m: a dodging player's body this close to a hanging / mantling ninja kicks it off
   kickReachDown: 0.4, // m: …including a hanging ninja's dangling legs below its body box
@@ -281,16 +282,25 @@ export class NavGraph {
       }
   }
 
-  /** Is a link blocked RIGHT NOW by a dynamic solid (a closed gate) at its take-off or landing? (S51) */
+  /**
+   * Is a link blocked RIGHT NOW by a solid the graph was NOT built with (a closed gate, a lift, a solid added at
+   * runtime)? Its whole conservative swept volume (take-off, the column / arc up to the top edge, the landing) is
+   * tested through the public querySolids, filtered against the static set captured at build (fails CLOSED).
+   * v4.2 S4: called LAZILY — only for the links of a route A* has already chosen (a handful per query), never per
+   * expanded link; a blocked one is excluded and the search re-run (bounded), see route().
+   */
   private liveBlocked(l: NavLink): boolean {
     if (l.kind === 'walk') return false;
-    // S56 / v4.1 S3: the link's whole conservative swept volume (take-off, the column / arc up to the top edge, the
-    // landing) must not meet a solid the graph was NOT built with (a closed gate, a lift, a solid added at runtime) —
-    // through the public querySolids, filtered against the static set captured at build (fails CLOSED)
     const vol = this.sweptVolume(l);
     for (const s of this.live.querySolids(vol)) if (!this.staticIds.has(s.id) && boxesOverlap(s.box, vol)) return true;
     return false;
   }
+  /** Lazy foreign-solid checks done (tests / benches). */
+  liveChecks = 0;
+  private sBest = new Float64Array(0);
+  private sPrev = new Int32Array(0);
+  private sStamp = new Uint32Array(0);
+  private sGen = 0;
 
   private readonly volumes = new Map<number, Box3>();
   /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
@@ -516,6 +526,22 @@ export class NavGraph {
    * `rejected` link ids are skipped.
    */
   route(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[] = [], rejected: ReadonlySet<number> = new Set(), occupied: readonly Vec3[] = []): NavLink[] | null {
+    // A* over the static graph, then the chosen links are checked against solids the graph was not built with; a
+    // blocked one is excluded and the search re-run (at most PURSUIT.liveRetries times; then no route this query)
+    let skip: ReadonlySet<number> = rejected;
+    for (let k = 0; k <= PURSUIT.liveRetries; k++) {
+      const r = this.routeOnce(start, from, target, to, avoid, skip, occupied);
+      if (!r) return null;
+      const blocked = r.filter((l) => (this.liveChecks++, this.liveBlocked(l)));
+      if (blocked.length === 0) return r;
+      const next = new Set(skip);
+      for (const l of blocked) next.add(l.id);
+      skip = next;
+    }
+    return null;
+  }
+
+  private routeOnce(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): NavLink[] | null {
     if (from === to) return [];
     const speed = NINJA.chaseSpeed;
     const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
@@ -533,8 +559,18 @@ export class NavGraph {
     // expands the whole graph (measured 7–14 ms → see the report)
     const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / speed;
     const h = (p: Vec3) => distXZ(p, target) * hk;
-    const best = new Map<number, number>();
-    const prev = new Map<number, number>();
+    // per-link search state in typed arrays reused across queries (a generation stamp instead of clearing; v4.2 S4)
+    const n = this.links.length;
+    if (this.sBest.length !== n) {
+      this.sBest = new Float64Array(n);
+      this.sPrev = new Int32Array(n);
+      this.sStamp = new Uint32Array(n);
+    }
+    const gen = ++this.sGen;
+    const sBest = this.sBest;
+    const sPrev = this.sPrev;
+    const sStamp = this.sStamp;
+    const bestOf = (id: number) => (sStamp[id] === gen ? sBest[id] : Infinity);
     const heap = new MinHeap();
     // ground links near the pursuer or the target, gathered ONCE per query from the cell index (S52)
     this.queries++;
@@ -548,10 +584,14 @@ export class NavGraph {
         if (work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
         work++;
         if (rejected.has(l.id)) continue;
-        const c = base + walk(fromPos, l.start, surf) + l.time + penalty(l);
-        if (c < (best.get(l.id) ?? Infinity)) {
-          best.set(l.id, c);
-          prev.set(l.id, parent);
+        const c0 = base + walk(fromPos, l.start, surf) + l.time;
+        const b = bestOf(l.id);
+        if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
+        const c = c0 + penalty(l);
+        if (c < b) {
+          sBest[l.id] = c;
+          sPrev[l.id] = parent;
+          sStamp[l.id] = gen;
           heap.push(l.id, c + h(l.end));
         }
       }
@@ -565,11 +605,10 @@ export class NavGraph {
       const [id, f] = heap.pop();
       if (f >= goalCost) break;
       const l0 = this.links[id];
-      const cost = best.get(id) ?? Infinity;
+      const cost = bestOf(id);
       if (f > cost + h(l0.end) + 1e-9) continue; // stale entry
       expansions++;
       const l = this.links[id];
-      if (this.liveBlocked(l)) continue; // S51: a dynamic solid (closed gate) blocks this manoeuvre now
       if (l.to === to) {
         const c = cost + walk(l.end, target, to);
         if (c < goalCost) {
@@ -583,7 +622,7 @@ export class NavGraph {
     this.relaxed += work;
     if (goal < 0) return null;
     const out: NavLink[] = [];
-    for (let id = goal; id >= 0; id = prev.get(id) ?? -1) out.unshift(this.links[id]);
+    for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
     return out;
   }
 }

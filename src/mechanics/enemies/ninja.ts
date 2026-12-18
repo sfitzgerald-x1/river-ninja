@@ -79,10 +79,20 @@ const OVERHEAD = JUMP_CLEARANCE + 0.3;
 
 type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'hang' | 'mantle' | 'hop' | 'dropOut' | 'fall' | 'standUp' | 'kick' | 'down' | 'getUp';
 
-/** Hit kinds / anims the contract is adding (plan §11.3): typed through ONE helper each until they are on main. */
-const isHitKind = (hit: HitInfo, kind: 'legSweep' | 'sprintSlash'): boolean => (hit.kind as string) === kind;
-const ANIM = (a: 'knockdown' | 'getUp'): AnimState => a as AnimState;
 const HAZARD_ZONES = ['deepWater', 'killVolume'] as const;
+const zoneCache = new WeakMap<Level, { n: number; list: { box: Box3 }[] }>();
+/** The level's hazard zones (deep water, kill volumes), cached per level (re-read if the zone list grows). */
+const hazardZones = (level: Level): { box: Box3 }[] => {
+  let c = zoneCache.get(level);
+  if (!c || c.n !== level.zones.length) zoneCache.set(level, (c = { n: level.zones.length, list: level.zones.filter((z) => (HAZARD_ZONES as readonly string[]).includes(z.kind)) }));
+  return c.list;
+};
+/** How far a body box must still move horizontally to leave zone box `z` (0 when outside). */
+const exitDepth = (b: Box3, z: Box3): number => Math.max(0, Math.min(b.max.x - z.min.x, z.max.x - b.min.x, b.max.z - z.min.z, z.max.z - b.min.z));
+const unionBoxes = (a: Box3, b: Box3): Box3 => ({
+  min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+  max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
+});
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -232,7 +242,10 @@ export class NinjaActor implements EnemyActor {
   private apprT = 0;
   // E2: the leg-cut immunity after getting up; the sprint-attack push in progress
   private downImmunity = 0;
-  private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number } | null = null;
+  private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number; stuck: number } | null = null;
+  // the back-step's last position and frames without actual progress (v4.2 S3)
+  private backstepPrev: Vec3 = { x: 0, y: 0, z: 0 };
+  private backstepStuck = 0;
   private apprBest = Infinity;
   private apprTo = GROUND - 2;
   /** This step's distance to its up link's take-off while approaching one (squad ranking, B14). */
@@ -545,7 +558,7 @@ export class NinjaActor implements EnemyActor {
     // LEG CUT (slide attack, 'legSweep'): a grounded blade outside its leg-cut immunity goes DOWN — whatever it was doing,
     // a committed wind-up included; a climber is knocked off as by any hit
     // (an AIRBORNE blade — a jumper — takes it as an ordinary light hit: there are no legs on the ground to cut)
-    if (isHitKind(hit, 'legSweep') && !this.climbing() && this.grounded && this.downImmunity <= 0) {
+    if (hit.kind === 'legSweep' && !this.climbing() && this.grounded && this.downImmunity <= 0) {
       this.seated = false;
       this.seatedSusp = 0;
       this.knockDown();
@@ -554,7 +567,7 @@ export class NinjaActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: false, staggered: false };
     }
     // SPRINT ATTACK ('sprintSlash'): the knockback is a PUSH along the attacker's heading (then the light-hit rules)
-    if (isHitKind(hit, 'sprintSlash') && !this.climbing()) this.startPush(ctx, hit);
+    if (hit.kind === 'sprintSlash' && !this.climbing()) this.startPush(ctx, hit);
     // FLINCH RULE (anti-stunlock): heavy hits always stagger (and clear any immunity); any hit knocks a climber off;
     // a light hit during an active hurt, or within NINJA.hurtImmunity after a flinch ended, deals its damage but does
     // not interrupt (a wind-up continues and the slash comes out); otherwise a light hit starts a hurt.
@@ -771,7 +784,10 @@ export class NinjaActor implements EnemyActor {
     }
     this.integrate(ctx);
     this.trackSurface(ctx);
-    if (this.squad?.climbers.has(this.id)) this.climbHeldAt = ctx.time;
+    if (this.squad?.climbers.has(this.id)) {
+      this.climbHeldAt = ctx.time;
+      this.squad.reportClimbHeld(this.id, ctx.time);
+    }
     this.updateAnim(dt);
   }
 
@@ -1511,6 +1527,7 @@ export class NinjaActor implements EnemyActor {
       // S55: ONE deterministic snapshot per squad per tick (built from last tick's reports, by distance then id): at
       // most the free tokens' worth approach this tick, whatever the update order
       const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt);
+      squad.reportApproach(this.id, d, ctx.time);
       this.upD = d;
       this.upAt = ctx.time;
       if (!allowed) {
@@ -1933,9 +1950,13 @@ export class NinjaActor implements EnemyActor {
     const dir = { x: kx / sp, y: 0, z: kz / sp };
     const want = sp * TACTICS.pushPerSpeed;
     // collide with solids, stop at an edge into a hazard or a drop deeper than pushMaxDrop, never through a body
-    const len = Math.min(want, surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true), this.bodyClearance(ctx, dir));
+    // (v4.2 S1: support and body clearance only — HAZARDS are judged per step on the resolved body at its actual
+    // height, with the per-zone exit rule, so a push may carry a blade out of water or through clear air over it)
+    const len = this.grounded
+      ? Math.min(want, surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true, false), this.bodyClearance(ctx, dir))
+      : Math.min(want, this.bodyClearance(ctx, dir));
     const support = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
-    this.push = { dir, from: { ...this.pos }, len, t: 0, support };
+    this.push = { dir, from: { ...this.pos }, len, t: 0, support, stuck: 0 };
   }
 
   /** Drive the push (decelerating to rest over TACTICS.pushTime), revalidating each step's support; then brake. */
@@ -1954,17 +1975,24 @@ export class NinjaActor implements EnemyActor {
     // a kinematic displacement this step, resolved on a temporary body and validated as RESOLVED (v4.1 B1): the
     // collision-resolved sweep and destination stay out of hazards and within pushMaxDrop of the support it left;
     // safe components are kept; a refused step ends the push and tells steering (a blocking contact)
-    let moved = false;
     if (step > 0) {
-      const r = this.resolvedStep(ctx, pu.dir.x * step, pu.dir.z * step, TACTICS.pushMaxDrop, pu.support);
+      const rx = pu.dir.x * step;
+      const rz = pu.dir.z * step;
+      const r = this.resolvedMove(ctx, rx, rz, TACTICS.pushMaxDrop, pu.support);
       if (r) {
-        this.pos.x = r.x;
-        this.pos.y = r.y;
-        this.pos.z = r.z;
-        moved = true;
-      } else this.refusedDir = { x: pu.dir.x, y: 0, z: pu.dir.z };
+        const moved = Math.hypot(r.pos.x - this.pos.x, r.pos.z - this.pos.z);
+        this.pos.x = r.pos.x;
+        this.pos.y = r.pos.y;
+        this.pos.z = r.pos.z;
+        pu.stuck = moved < 1e-3 ? pu.stuck + 1 : 0; // a gate or wall: no ACTUAL progress
+        this.noteRefused(rx, rz, r.dx, r.dz);
+      } else {
+        pu.stuck++;
+        this.noteRefused(rx, rz, 0, 0);
+      }
     }
-    if (k >= 1 || (!moved && pu.t > ctx.dt)) {
+    // ends on time, or after 2 frames without actual horizontal progress (v4.2 S3)
+    if (k >= 1 || pu.stuck >= 2) {
       this.push = null;
       this.brakeNext = true;
     }
@@ -1972,6 +2000,14 @@ export class NinjaActor implements EnemyActor {
 
   /** Direction of a forced displacement refused this step (steering is told: a blocking contact). */
   private refusedDir: Vec3 | null = null;
+  /** Only a requested component that was actually refused becomes a blocking contact (v4.2 S3). */
+  private noteRefused(reqX: number, reqZ: number, gotX: number, gotZ: number): void {
+    const x = reqX !== 0 && gotX === 0 ? Math.sign(reqX) : 0;
+    const z = reqZ !== 0 && gotZ === 0 ? Math.sign(reqZ) : 0;
+    if (x === 0 && z === 0) return;
+    const l = Math.hypot(x, z);
+    this.refusedDir = { x: x / l, y: 0, z: z / l };
+  }
 
   /**
    * THE guard for forced displacements (push, knockback, hop-back, lunge overshoot): move a TEMPORARY body by (dx, dz)
@@ -1979,22 +2015,34 @@ export class NinjaActor implements EnemyActor {
    * deep water / kill volumes and the support under it is within `maxDrop` of `support0`. Tries the full step, then
    * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
    */
-  private resolvedStep(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): Vec3 | null {
-    return this.resolvedMove(ctx, dx, dz, maxDrop, support0, vy)?.pos ?? null;
-  }
-
-  /** resolvedStep with the accepted displacement (dx, dz — a whole step or one axis of it). */
+  /** (Returns the accepted displacement too: dx, dz — the whole step or one axis of it.) */
   private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
-    const startBox = this.bounds();
-    const alreadyIn = HAZARD_ZONES.some((k) => phys.inZone(startBox, k));
+    const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
+    const zones = hazardZones(ctx.level);
+    // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
+    // part of the footprint on a top: the body is held up there), the END conservatively (support under the inner half
+    // only: a body whose centre hangs over the edge will fall), so a forced move never ends hanging over a new hazard
+    const columnOf = (b: Box3, groundY: number): Box3 => ({ min: { x: b.min.x, y: groundY, z: b.min.z }, max: b.max });
+    const startCol = zones.length ? columnOf(startBox, groundTop(phys, this.pos.x, this.pos.z, this.pos.y + 0.05).y) : startBox;
     const tryMove = (mx: number, mz: number): { pos: Vec3; dx: number; dz: number } | null => {
       if (mx === 0 && mz === 0) return null;
       const tmp: Body = { pos: { ...this.pos }, vel: { x: mx / ctx.dt, y: vy, z: mz / ctx.dt }, radius: R, height: H };
-      phys.moveAndCollide(tmp, ctx.dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      const c = phys.moveAndCollide(tmp, ctx.dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       const end = bodyBox({ pos: tmp.pos, radius: R, height: H });
-      const swept = { min: { x: Math.min(startBox.min.x, end.min.x), y: Math.min(startBox.min.y, end.min.y), z: Math.min(startBox.min.z, end.min.z) }, max: { x: Math.max(startBox.max.x, end.max.x), y: Math.max(startBox.max.y, end.max.y), z: Math.max(startBox.max.z, end.max.z) } };
-      if (!alreadyIn && HAZARD_ZONES.some((k) => phys.inZone(swept, k))) return null;
+      const swept = unionBoxes(startBox, end);
+      // HAZARDS PER ZONE (v4.2 B1): never ENTER a zone the body is not already in; inside one it already touches,
+      // only movement that makes progress toward leaving it. An UNSUPPORTED end pose also checks the fall column below
+      // it: a forced move never carries the body over a hazard it was not already above (a ledge over deep water / a
+      // kill volume: stopped at the edge; a push through clear air above water it was already over: allowed)
+      const column = zones.length && !c.grounded ? columnOf(end, innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + 0.05)) : null;
+      for (const z of zones) {
+        const was = boxesOverlap(startBox, z.box);
+        if (!was) {
+          if (boxesOverlap(swept, z.box)) return null;
+          if (column && boxesOverlap(column, z.box) && !boxesOverlap(startCol, z.box)) return null;
+        } else if (boxesOverlap(end, z.box) && exitDepth(end, z.box) >= exitDepth(startBox, z.box) - 1e-6) return null;
+      }
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
       if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
       return { pos: tmp.pos, dx: mx, dz: mz };
@@ -2024,6 +2072,8 @@ export class NinjaActor implements EnemyActor {
     const want = supported ? TACTICS.backstepDistSupported : TACTICS.backstepDistIsolated;
     const d = Math.min(want, this.backstepTravel(ctx, dir, want), this.bodyClearance(ctx, dir));
     this.backstepFrom = { ...this.pos };
+    this.backstepPrev = { ...this.pos };
+    this.backstepStuck = 0;
     this.backstepDir = dir;
     this.backstepLen = d;
     this.backstepSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
@@ -2176,6 +2226,9 @@ export class NinjaActor implements EnemyActor {
         }
         return;
       case 'backstep': {
+        // no ACTUAL horizontal progress for 2 frames (a gate closed behind it): the hop-back is over (v4.2 S3)
+        if (t > ctx.dt * 1.5) this.backstepStuck = Math.hypot(this.pos.x - this.backstepPrev.x, this.pos.z - this.backstepPrev.z) < 1e-3 ? this.backstepStuck + 1 : 0;
+        this.backstepPrev = { ...this.pos };
         // travel exactly backstepLen over backstepTime, revalidating the next step's support (S27); then BRAKE (B13)
         const done = (this.pos.x - this.backstepFrom.x) * this.backstepDir.x + (this.pos.z - this.backstepFrom.z) * this.backstepDir.z;
         const goal = this.backstepLen * Math.min(1, t / TACTICS.backstepTime);
@@ -2188,7 +2241,8 @@ export class NinjaActor implements EnemyActor {
         }
         // the final tick's displacement is applied too (the configured distance is the real one), then it BRAKES
         this.forceVel = { x: (this.backstepDir.x * step) / ctx.dt, y: 0, z: (this.backstepDir.z * step) / ctx.dt };
-        if (t >= TACTICS.backstepTime || (step === 0 && t > ctx.dt)) {
+        if (t >= TACTICS.backstepTime || (step === 0 && t > ctx.dt) || this.backstepStuck >= 2) {
+          this.backstepStuck = 0;
           this.endAction();
           this.brakeNext = true;
           this.flinchImmunity = NINJA.hurtImmunity; // the back-step is the light flinch
@@ -2707,8 +2761,7 @@ export class NinjaActor implements EnemyActor {
       const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : this.action === 'strike' ? STEER.maxDrop : Infinity;
       const support0 = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
       const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
-      const sp = Math.hypot(this.vel.x, this.vel.z);
-      if (!r || r.dx === 0 || r.dz === 0) this.refusedDir = { x: this.vel.x / sp, y: 0, z: this.vel.z / sp };
+      this.noteRefused(this.vel.x, this.vel.z, r ? r.dx : 0, r ? r.dz : 0);
       this.vel.x = r ? r.dx / dt : 0;
       this.vel.z = r ? r.dz / dt : 0;
       if (!r) this.lungeLeft = 0;
@@ -2821,9 +2874,9 @@ export class NinjaActor implements EnemyActor {
       case 'standUp':
         return 'standUp';
       case 'down':
-        return ANIM('knockdown');
+        return 'knockdown';
       case 'getUp':
-        return ANIM('getUp');
+        return 'getUp';
       case 'none':
         break;
     }

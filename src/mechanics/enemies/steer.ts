@@ -293,7 +293,7 @@ export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: nu
   return y;
 }
 
-export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean): number {
+export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean, hazards = true): number {
   const probeY = from.y + MOVE.stepHeight + 0.05;
   // support under the body's inner half (centre + corners at R/2): the body may never end hanging over the edge
   const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => ({ y: innerSupport(phys, x, z, fromY) });
@@ -315,7 +315,7 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
       const back = hs[Math.max(0, hs.length - win)];
       if (prev - g.y > maxDrop || back - g.y > Math.min(1, s) + maxDrop) break;
     }
-    if (hazardAt(phys, { x, y: g.y, z })) break;
+    if (hazards && hazardAt(phys, { x, y: g.y, z })) break;
     hs.push(g.y);
     ok = s;
   }

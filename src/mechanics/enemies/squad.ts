@@ -102,29 +102,52 @@ export class Squad {
    * then id, the top (PURSUIT.maxInTransit − committed climbers). A member not reporting last tick waits one tick.
    */
   private upSnap: { t: number; allowed: Set<number> } = { t: NaN, allowed: new Set() };
+  /**
+   * DOUBLE-BUFFERED reports (v4.2 S2): writes of tick T go to `cur`; the first access of a new tick (a read OR a write)
+   * rotates cur → prev BEFORE anything is written, so this tick's snapshot always reads the frozen previous tick —
+   * whatever the update order of the members.
+   */
+  private reports = { t: NaN, prevT: NaN, cur: { up: new Map<number, number>(), held: new Set<number>() }, prev: { up: new Map<number, number>(), held: new Set<number>() } };
+  private rotate(time: number): void {
+    const r = this.reports;
+    if (r.t === time) return;
+    r.prev = r.cur;
+    r.prevT = r.t;
+    r.cur = { up: new Map(), held: new Set() };
+    r.t = time;
+  }
+  /** This tick: member `id` approaches an up-link take-off `d` m away. */
+  reportApproach(id: number, d: number, time: number): void {
+    this.rotate(time);
+    this.reports.cur.up.set(id, d);
+  }
+  /** This tick: member `id` holds a climb token. */
+  reportClimbHeld(id: number, time: number): void {
+    this.rotate(time);
+    this.reports.cur.held.add(id);
+  }
   approachAllowed(id: number, time: number, dt: number): boolean {
+    this.rotate(time);
     if (this.upSnap.t !== time) {
-      // everything from the SAME tick boundary (the previous tick): the members' approach reports AND who held a climb
-      // token then (`climbHeldAt`) — never the live token set, which earlier updates of this tick may have changed
-      // (v4.1 S2; the live token check at commit time stays)
-      const last = (t: number | undefined) => t !== undefined && t < time && time - t <= 1.5 * dt + 1e-9;
+      // everything from the SAME frozen tick (the previous one): the approach reports AND who held a climb token then —
+      // never the live token set (the live token check at commit time stays)
+      const r = this.reports;
+      const fresh = time - r.prevT <= 1.5 * dt + 1e-9;
       const cands: { id: number; d: number }[] = [];
       let busy = 0;
-      for (const m of this.members.values()) {
-        const r = m as SquadMember & { upD?: number; upAt?: number; climbHeldAt?: number };
-        if (!m.alive()) continue;
-        if (last(r.climbHeldAt)) {
-          busy++;
-          continue;
-        }
-        if (r.upAt === undefined || r.upD === undefined) continue;
-        if (last(r.upAt)) cands.push({ id: m.id, d: r.upD });
+      if (fresh) {
+        for (const hid of r.prev.held) if (this.members.get(hid)?.alive()) busy++;
+        for (const [mid, d] of r.prev.up) if (!r.prev.held.has(mid) && this.members.get(mid)?.alive()) cands.push({ id: mid, d });
       }
       cands.sort((a, b) => a.d - b.d || a.id - b.id);
       const free = Math.max(0, PURSUIT.maxInTransit - busy);
       this.upSnap = { t: time, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
     }
     return this.upSnap.allowed.has(id);
+  }
+  /** Climb-token holders of the last frozen tick (tests). */
+  heldLastTick(): ReadonlySet<number> {
+    return this.reports.prev.held;
   }
   /** First arrival time of a squad member on each raised surface (the PURSUIT.surfaceDelay timer). */
   readonly surfaceArrival = new Map<number, number>();
@@ -484,7 +507,11 @@ export class Squad {
   releaseIntervalsOf(ownerId: number): void {
     for (const [k, v] of this.intervals) if (v.owner === ownerId) this.intervals.delete(k);
   }
-  /** Optional helper: drop expired intervals and those of dead members. */
+  /**
+   * Optional helper: drop expired intervals and those of dead members. Every query (canSlash / reserveInterval /
+   * intervalCount) prunes dead owners itself; time-based EXPIRY needs a caller that supplies sim time (`now`) — callers
+   * that pass no `now` stay compatible but only prune dead owners.
+   */
   tickIntervals(now: number): void {
     this.pruneIntervals(now);
   }
