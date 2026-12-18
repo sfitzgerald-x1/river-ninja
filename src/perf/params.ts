@@ -15,6 +15,39 @@ export interface RunParams {
   foliage: number;
   /** the page's own deadline in seconds (null = computed from the route) */
   deadline: number | null;
+  /** hold mode: stand 6 m from the arena's boss (following it) instead of at the spawn, so the fight runs */
+  engage: boolean;
+  /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
+  keys: KeyPress[];
+}
+
+export interface KeyPress {
+  code: string;
+  at: number;
+  every: number | null;
+}
+
+/** `KeyR@2/3,KeyX@5` → presses; each bad item is an error (left-hand KeyA–KeyZ, Digit0–9, Space, ShiftLeft, … codes). */
+export function parseKeys(raw: string, errors: string[]): KeyPress[] {
+  const out: KeyPress[] = [];
+  for (const item of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z][A-Za-z0-9]*)@([0-9.eE+-]+)(?:\/([0-9.eE+-]+))?$/.exec(item);
+    const at = m ? Number(m[2]) : NaN;
+    const every = m?.[3] !== undefined ? Number(m[3]) : null;
+    if (!m || !Number.isFinite(at) || at < 0 || (every !== null && !(Number.isFinite(every) && every >= 0.3))) {
+      errors.push(`&keys item ${JSON.stringify(item)} must be Code@seconds[/every ≥ 0.3]`);
+      continue;
+    }
+    out.push({ code: m[1], at, every });
+  }
+  return out;
+}
+
+/** Is a press of `k` held at sim time t (0.15 s presses)? */
+export function keyHeldAt(k: KeyPress, t: number): boolean {
+  if (t < k.at) return false;
+  const local = k.every ? (t - k.at) % k.every : t - k.at;
+  return local < 0.15;
 }
 
 /** Read and check the run's timing inputs; `errors` lists every bad one (values fall back to the defaults there). */
@@ -38,6 +71,8 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
     // (a bare &foliage means density 1)
     foliage: q.has('foliage') && q.get('foliage') === '' ? 1 : num('foliage', 0, 0),
     deadline: q.has('deadline') ? num('deadline', 0, 0, true) || null : null,
+    engage: q.get('engage') === '1',
+    keys: parseKeys(q.get('keys') ?? '', errors),
   };
   return { params, errors };
 }

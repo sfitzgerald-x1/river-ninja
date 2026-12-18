@@ -102,6 +102,34 @@ describe('GPU warm-up state handling', () => {
     expect(stats.extras).toBe(1);
   });
 
+  it('draws once per play-only material state (e.g. the translucent Phase coats) and restores each state', async () => {
+    const w = world();
+    const coat = new T.ShaderMaterial();
+    (w.hidden as T.Mesh).material = coat;
+    const before = snapshot(w);
+    const seen: boolean[] = [];
+    const { r } = fakeRenderer();
+    const draw = () => seen.push(coat.transparent);
+    const translucent = {
+      name: 'phase coats',
+      apply: () => void (coat.transparent = true),
+      restore: () => void (coat.transparent = false),
+    };
+    const stats = await warmUp(r, w.scene, new T.PerspectiveCamera(), draw, [], [translucent]);
+    expect(seen).toEqual([false, true]); // the normal draw, then the variant's
+    expect(coat.transparent).toBe(false);
+    expect(snapshot(w)).toEqual(before);
+    expect(stats.variants).toBe(1);
+    // a variant whose draw throws is restored too
+    await expect(
+      warmUp(r, w.scene, new T.PerspectiveCamera(), () => {
+        if (coat.transparent) throw new Error('lost');
+      }, [], [translucent]),
+    ).rejects.toThrow('lost');
+    expect(coat.transparent).toBe(false);
+    expect(snapshot(w)).toEqual(before);
+  });
+
   it('restores all state when the draw throws mid-warm-up', async () => {
     const w = world();
     const before = snapshot(w);

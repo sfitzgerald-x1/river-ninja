@@ -15,14 +15,14 @@ import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
-import { readRunParams, runDeadline } from '../../perf/params';
+import { keyHeldAt, readRunParams, runDeadline } from '../../perf/params';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
 const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage } = runParams;
+const { speed, look, tail, hold, foliage, engage, keys } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
@@ -59,7 +59,7 @@ if (warm) {
       const extra: WarmExtra[] = ponds.map((p) => ({ scene: p.scene, target: p.target }));
       perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)), extra);
       await frames(3); // spawn after the GPU has drained the warm-up draw (everything unculled: ~40 ms of GPU work)
-      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors`);
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors, ${perf.warm.variants} variants`);
     });
   };
 }
@@ -208,6 +208,15 @@ void (async () => {
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
   const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
+  const keyDown = keys.map(() => false);
+  let engagedId = -1;
+  const fight = { presses: 0, hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0 };
+  sim.events.on('hit', () => run.active && fight.hits++);
+  sim.events.on('enemyTelegraph', () => run.active && fight.telegraphs++);
+  sim.events.on('groundTell', () => run.active && fight.groundTells++);
+  sim.events.on('abilityUsed', () => run.active && fight.abilitiesUsed++);
+  sim.events.on('fireZone', () => run.active && fight.fireZones++);
+  sim.events.on('bossEngaged', () => run.active && fight.bossEngaged++);
   driver.beforeStep = (sm, dt) => {
     if (run.finished) return;
     simT += dt;
@@ -219,10 +228,34 @@ void (async () => {
       player.vel.x = player.vel.y = player.vel.z = 0;
       return;
     }
+    // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them
+    for (let i = 0; i < keys.length; i++) {
+      const down = keyHeldAt(keys[i], simT);
+      if (down !== keyDown[i]) {
+        keyDown[i] = down;
+        window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code: keys[i].code, bubbles: true }));
+        if (down) fight.presses++;
+      }
+    }
     if (hold > 0) {
-      // stand at the spawn and look around; the encounter comes to the player
-      player.pos.x = startPos.x;
-      player.pos.z = startPos.z;
+      // stand at the spawn (or, engaged, 6 m from the arena's boss, following it) and look around
+      let px = startPos.x;
+      let pz = startPos.z;
+      if (engage) {
+        let boss: (typeof sm.actors)[number] | null = null;
+        for (const a of sm.actors)
+          if (a !== player && a.faction !== player.faction && a.alive() && Math.hypot(a.pos.x - startPos.x, a.pos.z - startPos.z) < 70 && (!boss || a.maxHp() > boss.maxHp())) boss = a;
+        if (boss) {
+          // 6 m IN FRONT of him (inside his sight cone: a boss that engages on sight sees the player at once; once
+          // engaged he turns to face the player, so this follows the fight round)
+          px = boss.pos.x + Math.sin(boss.yaw) * 6;
+          pz = boss.pos.z + Math.cos(boss.yaw) * 6;
+          engagedId = boss.id;
+        }
+      }
+      player.pos.x = px;
+      player.pos.z = pz;
+      player.pos.y = sm.physics.groundHeight(px, pz, player.pos.y + 2.5).y;
       player.vel.x = player.vel.z = 0;
       if (simT >= hold) run.finished = true;
       return;
@@ -296,6 +329,8 @@ void (async () => {
   const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
   if (target) report.until = { ...target };
+  const eb = sim.actors.find((a) => a.id === engagedId);
+  report.fight = { ...fight, engaged: eb ? `${eb.kind} #${eb.id} hp ${eb.hp().toFixed(0)}/${eb.maxHp().toFixed(0)}` : null };
   // program re-keys during the run, per frame, named by the objects that use each material
   const users = new Map<unknown, string[]>();
   cap.scene?.traverse((o) => {
