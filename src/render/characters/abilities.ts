@@ -27,6 +27,7 @@ export class PlayerAbilities {
   private gripR = new T.Matrix4();
   private delta = new T.Matrix4();
   private muzzle = new T.Vector3();
+  private launchLean = new T.Quaternion();
   private aim = new T.Vector3();
   private now = 0;
   private releaseAt = -Infinity;
@@ -216,8 +217,7 @@ export class PlayerAbilities {
     this.dir.crossVectors(shoulder, target);
     if (this.dir.lengthSq() < 1e-10) return;
     this.dir.normalize().applyQuaternion(spine.parent!.getWorldQuaternion(this.turn).invert());
-    spine.quaternion.premultiply(this.q.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle)));
-    spine.updateMatrixWorld(true);
+    this.launchLean.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle));
   }
   private fire(v: CharacterView, rig: Rig, ik: Contacts) {
     const { handR, handL } = rig.parts;
@@ -248,7 +248,17 @@ export class PlayerAbilities {
       );
     }
     this.goal.lerp(this.pivot.set(-0.44, v.height * 0.72, 0.45), 1 - thrust);
-    if (!v.grounded) this.leanIntoFire(handR, rig.scene.scale.x, weight * thrust);
+    // Solve for the muzzle, not the extra reach of the follow-through.
+    // Fade that launch rotation with the arms even if the feet plant first.
+    if (this.casting || this.release === 0) {
+      this.launchLean.identity();
+      if (!v.grounded) this.leanIntoFire(handR, rig.scene.scale.x, thrust);
+    }
+    if (this.launchLean.w !== 1) {
+      const spine = this.bones.spine_01;
+      spine.quaternion.premultiply(this.q.identity().slerp(this.launchLean, weight));
+      spine.updateMatrixWorld(true);
+    }
     // The palm is 8.5 cm along the hand bone, not at its wrist pivot.
     this.dir.subVectors(this.goal, this.pivot.setFromMatrixPosition(handR.parent!.parent!.matrixWorld)).normalize();
     this.turn.setFromUnitVectors(up, this.dir);
@@ -288,6 +298,7 @@ export class PlayerAbilities {
       this.casting = this.fired = false;
     }
     const fire = this.casting || this.release < 0.205;
+    if (!fire) this.launchLean.identity();
     const blink = this.launching || (this.landing < 0.21 && free);
     if (!free) this.landing = Infinity;
     const rage = this.stance > 0 && moving && !rig.motion?.rolling && v.height > 1.35;

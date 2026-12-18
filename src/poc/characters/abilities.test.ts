@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { Scene, Vector3 } from 'three';
+import { Quaternion, Scene, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type Action, type CharacterView, type GameEvents } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -323,6 +323,45 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
     control.dispose();
     expect(casts).toBeGreaterThan(0);
     expect(drift, `jump ${takeoff}, cast ${fire}, second jump ${second}`).toBeLessThan(0.002);
+  }
+});
+
+it.each([false, true])('carries the turning Fire recovery through touchdown (fallback: %s)', (fallback) => {
+  const { sim, player, actor } = range();
+  const chest = new Quaternion();
+  const hood = new Vector3();
+  let muzzle: Vector3 | undefined;
+  sim.events.on('abilityUsed', (e) => {
+    if (e.id === 'fire') muzzle = new Vector3().copy(e.pos).addScaledVector(e.dir, 0.4);
+  });
+  for (let tick = 0; tick <= 60; tick++) {
+    const previous = player.view().pos;
+    const jump: Action[] = tick === 29 || tick === 39 ? ['jump'] : [];
+    sim.step(
+      scriptedInput(['forward', 'sprint', ...jump], tick === 47 ? ['ability2'] : jump, [], tick >= 47 ? 1 : 0),
+      FIXED_DT,
+    );
+    const v = player.view();
+    v.pos = previous; // 60 Hz interpolation at alpha = 0
+    if (fallback) v.motorAnim = v.motorAnimTime = v.motorAnimProgress = undefined;
+    renderer.sync([v], FIXED_DT, sim.time);
+    const { root, rig } = actor();
+    if (tick === 55) {
+      const palm = new Vector3(0, 0.085, 0)
+        .applyMatrix4(rig.parts.handR.matrixWorld)
+        .applyQuaternion(root.quaternion)
+        .add(root.position);
+      expect(palm.distanceTo(muzzle!)).toBeLessThan(0.002);
+    }
+    const next = rig.parts.chest.getWorldQuaternion(new Quaternion());
+    const pos = new Vector3().setFromMatrixPosition(rig.parts.hood.matrixWorld);
+    if (tick >= 56) {
+      expect(v.grounded).toBe(tick === 60);
+      expect((chest.angleTo(next) * 180) / Math.PI).toBeLessThan(14);
+      expect(hood.distanceTo(pos)).toBeLessThan(0.1);
+    }
+    chest.copy(next);
+    hood.copy(pos);
   }
 });
 
