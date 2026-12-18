@@ -384,7 +384,7 @@ export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
 
 /** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
 export const ARCHER = {
-  hp: 24, // three shurikens, or two swipes and a touch
+  hp: 20, // two swipes (10 + 10), or three shurikens: reach it and it is yours
   hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
   visionRangeAlert: 34,
   visionDownDeg: 70, // perches look down
@@ -399,7 +399,14 @@ export const ARCHER = {
   // --- the shot ('shoot' telegraph → arrow) ---
   drawTelegraph: 0.9, // notch + aim, visible the whole time; enemyTelegraph carries this duration
   aimLock: 0.25, // the aim is frozen this long before release: a sidestep, sprint-carve or dodge inside it avoids the arrow
-  lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed
+  lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed [REFERENCE ONLY since archer v1: the literal rule hit 0 % of moving targets; the archer uses leadSpeedCap / leadJitter]
+  leadSpeedCap: 9, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk is hit, a run is grazed, a sprint outruns the aim); a climber's vertical speed is led too
+  leadJitter: 0.15, // ± fraction of the lead distance per shot (seeded)
+  // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
+  watchRange: 32, // m: it sees a player on a watched route this far while unaware
+  watchRadius: 6, // m (horizontal) around a watch point that counts as "on the route"
+  watchDwell: 2.5, // s facing each watch point…
+  postDwell: 3, // …and facing its post yaw in between
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,
@@ -458,7 +465,7 @@ export const HEAVY = {
   hp: 180,
   damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
   shurikenTaken: 0.3, // shurikens are chip damage only
-  staggeredTaken: 1.5, // while poise-broken the armour is open: a combo deals 51
+  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 36)
   poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
   poiseRegen: 10, // per s after poiseRegenDelay
   poiseRegenDelay: 2.5,
@@ -466,6 +473,7 @@ export const HEAVY = {
   walkSpeed: 3.2, // it never runs: disengage at will
   turnRate: 3.5, // rad/s — slow to turn: get behind it
   turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
+  cleaveTurnRate: 0.5, // the narrow cleave tracks even less: a plain sidestep at run speed beats it
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -478,7 +486,7 @@ export const HEAVY = {
   // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
   spamHits: 3,
   spamWindow: 1.6,
-  shove: { telegraph: 0.28, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
+  shove: { telegraph: 0.33, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
   assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
 } as const;
 

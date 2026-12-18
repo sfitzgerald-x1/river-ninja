@@ -54,7 +54,13 @@ export const NINJA_AI = {
   sitVisionMul: 0.6, // × vision range while seated (hearing unchanged)
   sitHalfAngleDeg: 40, // vision half-angle while seated (standing: NINJA.visionHalfAngleDeg)
   sitStandAfter: 1, // s of continued suspicion before a seated ninja stands up to investigate
+  habitRadius: 1.5, // m: an impact this close to a point the guard inspected in the last habitMemory s is "the same spot"
+  habitMemory: 30, // s
+  habitScanAfter: 3, // the Nth same-spot impact within habitMemory makes it scan back along the projectile's path…
+  habitScanTime: 2, // …for this long (it stands and faces that line; then looks around there and gives up as usual)
+  glanceTime: 0.5, // s a same-spot impact turns its head (the yaw) without restarting anything
   standUpTime: 0.7, // s rooted getting up (on alert, or after sitStandAfter): no move, attack or token; it can be hit
+  seatedHeight: 1.15, // m: the hit box top while seated and in the first half of the stand-up (S45)
   bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
   bodyFoundRange: 2, // m (3D): the body alarm needs real arrival this close, with a clear line to the body
   bodySearchMul: 2, // a body search lasts NINJA.searchTime × this
@@ -166,6 +172,14 @@ export class NinjaActor implements EnemyActor {
   private arrived = false;
   private lookT = 0;
   private lookBase = 0;
+  // S44 distraction habituation: impact points this guard went to inspect, repeats there, a glance and a scan
+  private inspected: { pos: Vec3; time: number }[] = [];
+  private repeats: number[] = [];
+  private glanceT = 0;
+  private glanceYaw = 0;
+  private scanT = 0;
+  private scanYaw = 0;
+  private lastScan = -Infinity;
   private lookSide: 1 | -1 = 1;
   private searchT = 0;
   private returning = false;
@@ -269,8 +283,15 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /**
+   * The hit / targeting box. A SEATED ninja (and one in the first half of its stand-up) is NINJA_AI.seatedHeight tall
+   * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
+   */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+  }
+  private lowPose(): boolean {
+    return !this.dead && (this.seated || (this.action === 'standUp' && this.actionT < NINJA_AI.standUpTime / 2));
   }
   eye(): Vec3 {
     return { x: this.pos.x, y: this.pos.y + NINJA.eyeHeight, z: this.pos.z };
@@ -462,6 +483,12 @@ export class NinjaActor implements EnemyActor {
     // BACK-STEP (TACTICS.backstep): a combo target that survives a light sword hit hops back out of swipes 2 and 3
     // (a wind-up kept by the flinch immunity continues instead; heavy finishers and spins still catch it)
     const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence);
+    // S41: a reaction on a SEATED ninja replaces sitting (it is knocked out of the seat); the alert below then finds
+    // it no longer seated and keeps the reaction instead of overwriting it with a stand-up
+    if (this.seated && (backstep || !shrugs)) {
+      this.seated = false;
+      this.seatedSusp = 0;
+    }
     if (backstep) this.startBackstep(ctx, hit);
     else if (!shrugs) {
       if (climbing) this.dropOff(ctx, true);
@@ -476,7 +503,7 @@ export class NinjaActor implements EnemyActor {
     // a surviving hit alerts at once, but it only tells WHERE THE BLOW CAME FROM (B6)
     const origin = this.blowOrigin(hit, ctx);
     this.becomeAlert(ctx, 'hit', origin.pos, null, origin.seen ? KNOW.sight : KNOW.hit);
-    return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
+    return { applied: true, damage: r.damage, killed: false, staggered: this.action === 'stagger' };
   }
 
   /**
@@ -572,7 +599,7 @@ export class NinjaActor implements EnemyActor {
       for (const im of ears.impacts) {
         if (im.seq <= this.heardSeq) continue;
         if ((this.aware === 'unaware' || this.aware === 'suspicious') && ctx.player && im.ownerId === ctx.player.id && dist3(im.pos, this.pos) <= STEALTH.noiseImpact)
-          this.notice(ctx, im.pos, 'noise');
+          this.hearImpact(ctx, im);
       }
       this.heardSeq = ears.lastSeq;
     }
@@ -614,6 +641,11 @@ export class NinjaActor implements EnemyActor {
     else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+    } else if (this.scanT > 0 && (this.aware === 'unaware' || this.aware === 'suspicious') && !this.seated) {
+      // S44: scanning back along a repeated distraction's path — standing, facing that line
+      this.scanT -= ctx.dt;
+      this.role = 'investigate';
+      this.wantYaw = this.scanYaw; // (no steering request this step: it stands)
     } else {
       switch (this.aware) {
         case 'unaware':
@@ -630,8 +662,57 @@ export class NinjaActor implements EnemyActor {
           break;
       }
     }
+    if (this.glanceT > 0) {
+      this.glanceT -= ctx.dt;
+      if (this.aware === 'unaware' || this.aware === 'suspicious') this.wantYaw = this.glanceYaw;
+    }
     this.integrate(ctx);
     this.updateAnim(dt);
+  }
+
+  /**
+   * DISTRACTION with HABITUATION (S44). A player projectile hitting a solid nearby: a new spot starts a normal
+   * investigation ('noise'). An impact within NINJA_AI.habitRadius of a spot this guard inspected in the last
+   * habitMemory s only turns its head (no suspicion restart, no new travel); the habitScanAfter-th such impact makes it
+   * scan back along the projectile's path for habitScanTime (a suspicion notch toward where the sound came FROM —
+   * the path's direction only, never the player's position), then it looks around there and gives up as usual.
+   */
+  private hearImpact(ctx: SimContext, im: { pos: Vec3; from: Vec3 | null }): void {
+    const t = ctx.time;
+    this.inspected = this.inspected.filter((s) => t - s.time <= NINJA_AI.habitMemory);
+    this.repeats = this.repeats.filter((r) => t - r <= NINJA_AI.habitMemory);
+    const same = this.inspected.some((s) => dist3(s.pos, im.pos) <= NINJA_AI.habitRadius);
+    if (!same) {
+      this.inspected.push({ pos: { ...im.pos }, time: t });
+      this.notice(ctx, im.pos, 'noise');
+      return;
+    }
+    this.repeats.push(t);
+    // (one scan per habitMemory: after it, repeats on the spot only turn the head — it never pins the guard down)
+    const canScan = t - this.lastScan > NINJA_AI.habitMemory && !!im.from && distXZ(im.from, im.pos) >= 0.3;
+    if (this.repeats.length < NINJA_AI.habitScanAfter || !canScan || !im.from) {
+      if (distXZ(im.pos, this.pos) > 0.3) {
+        this.glanceYaw = yawToward(this.pos, im.pos);
+        this.glanceT = NINJA_AI.glanceTime;
+      }
+      return;
+    }
+    this.repeats = [];
+    this.lastScan = t;
+    this.scanYaw = yawToward(im.pos, im.from); // the line back along the path
+    this.scanT = NINJA_AI.habitScanTime;
+    this.glanceT = 0;
+    if (this.seated) this.standUp();
+    if (this.aware === 'unaware') {
+      this.meter = Math.max(this.meter, NINJA.suspiciousAt);
+      this.becomeSuspicious(ctx, this.pos, 'noise');
+    }
+    // after the scan: look around facing that line, where it stands (no walk), and give up on suspiciousTime
+    this.stim = { ...this.pos };
+    this.suspPause = 0;
+    this.arrived = true;
+    this.lookT = 0;
+    this.lookBase = this.scanYaw;
   }
 
   private perceive(ctx: SimContext): void {
@@ -1073,7 +1154,9 @@ export class NinjaActor implements EnemyActor {
       // above (a perch), the band moves out until he is inside the vision cone's vertical limit (else nobody could
       // ever see — or throw at — a player on a 10 m wall)
       const rise = target.y + 0.85 - (this.pos.y + NINJA.eyeHeight);
-      const sightMin = rise > 0 ? rise / Math.tan(deg(NINJA.visionUpDeg - NINJA_AI.perchMarginDeg)) : 0;
+      // (S43: an alert thrower looks up to NINJA_AI.alertUpDeg, so that limit — not the unaware 30° — sets the band)
+      const upLimit = this.aware === 'unaware' || this.aware === 'suspicious' ? NINJA.visionUpDeg : NINJA_AI.alertUpDeg;
+      const sightMin = rise > 0 ? rise / Math.tan(deg(upLimit - NINJA_AI.perchMarginDeg)) : 0;
       // capped: the whole band (and any goal) stays inside the alert vision range; a perch whose sight angle needs more
       // is geometrically impossible — stop manufacturing a throw line and let the lost-sight timer run (S19)
       const cap = NINJA.visionRangeAlert - 1;
@@ -1904,7 +1987,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   view(): CharacterView {
-    return {
+    const v: CharacterView = {
       id: this.id,
       kind: 'ninja',
       pos: { ...this.pos },
@@ -1929,6 +2012,14 @@ export class NinjaActor implements EnemyActor {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.action === 'windup' ? { telegraph: 'slash' as const } : this.action === 'throwWindup' ? { telegraph: 'throw' as const } : {}),
     };
+    // COMMIT CUE (`CharacterView.telegraphCommitted`): true exactly while a light hit would no longer interrupt the
+    // slash wind-up (renderers key the "now unstoppable" flash on it)
+    v.telegraphCommitted = this.commitCue();
+    return v;
+  }
+  /** The committed-strike cue: a slash wind-up past TACTICS.commitFrac with committed strikes on. */
+  commitCue(): boolean {
+    return TACTICS.committed && !this.dead && this.committedWindup();
   }
 
   /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */

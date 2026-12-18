@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { LevelBuilder } from './builder';
 import { fbm, valueNoise } from './noise';
 import { rectXZ, TerrainComposer } from './terrain';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 describe('TerrainComposer', () => {
   it('pads flatten exactly inside and blend per side (0 = hard edge)', () => {

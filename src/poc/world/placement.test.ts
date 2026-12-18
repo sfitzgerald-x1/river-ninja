@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { buildRiverValley } from '../../world';
 import { PLACEMENT_LIMITS, terrainMax, walkerSpot } from './placement';
 import { BENCH } from '../../world/bench';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 const phys = new PhysicsWorld(level);

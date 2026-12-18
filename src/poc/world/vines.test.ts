@@ -3,7 +3,7 @@
 //    within bow range; every other fort vine is listed as a blind-side route;
 //  - a vine is a flush strand of a sheer face: running / sprinting along the face past it, wall-running along a plain
 //    face over it and jumping along it never snag; a run-and-jump at the strand attaches and W climbs to a mantle.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -12,8 +12,11 @@ import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { inp, type InputSpec } from '../../mechanics/player/testkit';
 import { ARCHER } from '../../mechanics/shared/tuning';
-import { buildRiverValley, GUARDED_VINES } from '../../world';
+import { BLIND_VINES, buildRiverValley, GUARDED_VINES } from '../../world';
 import { vineCover, vineNormal } from './vineCover';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 const phys = new PhysicsWorld(level);
@@ -60,10 +63,42 @@ describe('vines: archer cover (B1)', () => {
       guarded.add(v!.id);
     }
     for (const f of level.forts) expect(fortVines.filter((v) => v.group === f.id && guarded.has(v.id)).length, `fort ${f.id} has a guarded vine`).toBeGreaterThanOrEqual(1);
-    const blind = fortVines.filter((v) => !guarded.has(v.id));
-    console.log(`B1 blind-side vine routes (unguarded by design): ${blind.map((v) => `fort ${v.group} vine ${v.id} (${centre(v).x.toFixed(2)}, ${centre(v).z.toFixed(2)})`).join('; ') || 'none'}`);
+    // every fort strand matches exactly ONE declared entry, guarded or blind-side (a new unguarded strand fails)
+    const blind = new Set<number>();
+    for (const bv of BLIND_VINES) {
+      const v = fortVines.find((vv) => vv.group === bv.fortId && Math.hypot(centre(vv).x - bv.at.x, centre(vv).z - bv.at.z) < 0.5);
+      expect(v, `declared blind-side vine at (${bv.at.x}, ${bv.at.z})`).toBeDefined();
+      expect(guarded.has(v!.id), `vine ${v!.id} declared both guarded and blind-side`).toBe(false);
+      blind.add(v!.id);
+    }
+    for (const v of fortVines) expect(guarded.has(v.id) || blind.has(v.id), `fort ${v.group} vine ${v.id} (${centre(v).x.toFixed(2)}, ${centre(v).z.toFixed(2)}) is neither guarded nor a declared blind-side route`).toBe(true);
+    console.log(`B1 blind-side vine routes (declared, unguarded by design): ${fortVines.filter((v) => blind.has(v.id)).map((v) => `fort ${v.group} vine ${v.id} (${centre(v).x.toFixed(2)}, ${centre(v).z.toFixed(2)})`).join('; ') || 'none'}`);
   });
 });
+
+/**
+ * Is the motor STRAND-AWARE (it prefers the climbable strand among coplanar contacts)? Probe: the first fort strand with
+ * the level's solid order reversed (strand AFTER its neighbours) — a run-and-jump from −0.4 / +0.4 m attaches only
+ * when the motor does not depend on solid order. Once it does, every offset must attach and A / D must not drift.
+ */
+const strandAware = (() => {
+  const v = vines.find((s) => s.group !== undefined)!;
+  const lv = structuredClone(level);
+  lv.solids.reverse();
+  const F = frame(v);
+  const yaw = yawOfDir(-F.n.x, -F.n.z);
+  return [-0.4, 0.4].every((o) => {
+    const r = rigAt(lv, F.at(o, 3.2), yaw);
+    let jumped = -1;
+    for (let k = 0; k < 150; k++) {
+      const press = jumped < 0 && F.outOf(r.pl.pos) <= 1.95;
+      if (press) jumped = k;
+      r.step({ down: ['forward', 'sprint', ...(jumped >= 0 && k - jumped < 30 ? (['jump'] as const) : [])], pressed: press ? ['jump'] : [], yaw });
+      if (r.pl.motor.mode === 'climb') return true;
+    }
+    return false;
+  });
+})();
 
 describe('vines: flush strands with the real player (B2)', () => {
   const lv = structuredClone(level);
@@ -138,6 +173,7 @@ describe('vines: flush strands with the real player (B2)', () => {
             if (r.pl.motor.mode === 'climb') attached = true;
           }
           hits.push(attached ? `${o}✓` : `${o}✗(${r.pl.motor.mode})`);
+          if (strandAware) expect(attached, `vine ${v.id} (strand-aware motor): ${speed} offset ${o} attaches`).toBe(true);
           if (!attached) continue;
           ok++;
           if (o !== 0) continue;
@@ -163,10 +199,11 @@ describe('vines: flush strands with the real player (B2)', () => {
           const a0 = F.alongOf(r.pl.pos);
           for (let k = 0; k < 60; k++) r.step({ down: [key], yaw });
           side.push(`${key === 'left' ? 'A' : 'D'}: ${(F.alongOf(r.pl.pos) - a0).toFixed(2)} m sideways → ${r.pl.motor.mode}`);
+          if (strandAware) expect(Math.abs(F.alongOf(r.pl.pos) - a0), `vine ${v.id} (strand-aware motor): ${key} drift on the strand`).toBeLessThanOrEqual(0.02);
           if (r.pl.motor.mode !== 'climb') break;
         }
       } else side.push(`(no attach from a standing jump: ${r.pl.motor.mode})`);
-      console.log(`B2 vine ${v.id} (${F.c.x.toFixed(1)}, ${F.c.z.toFixed(1)}): attach ${rates.join(', ')}; ${topped}/3 offset-0 climbs mantle on top (${top.toFixed(1)}); ${side.join('; ')}`);
+      console.log(`${strandAware ? '[strand-aware motor] ' : '[motor depends on solid order — strict offset / drift checks off] '}B2 vine ${v.id} (${F.c.x.toFixed(1)}, ${F.c.z.toFixed(1)}): attach ${rates.join(', ')}; ${topped}/3 offset-0 climbs mantle on top (${top.toFixed(1)}); ${side.join('; ')}`);
       expect(topped, `vine ${v.id}: climbs that reach the top`).toBe(3);
     }, 60000);
   }

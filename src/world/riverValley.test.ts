@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, Level } from '../core/contract';
 import { makeTestLevel } from '../core/testLevel';
 import { box3 } from '../core/math';
@@ -7,16 +7,19 @@ import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
 import { buildRiverValley, CHECKPOINTS, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine, valleySites } from './riverValley';
 import { checkMainRoute, checkRoute, walkableReach } from './route';
-import { RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
+import { bambooGroves, isThicketGrove, RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
 import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
-import { SITES, siteAt, type LandformHook } from './sites';
+import { SITES, siteAt, siteTouching, type LandformHook } from './sites';
 import { landformsRespectSites } from './validate';
 import { BENCH } from './bench';
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
 import { RiverIndex } from './water';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 
@@ -49,33 +52,36 @@ describe('buildRiverValley', () => {
     expect(buildRiverValley(2).decor).not.toEqual(level.decor);
   }, 60000);
 
-  it('budgets: structural limits always; timings printed (best-of-N ceilings build ≤ 200 / validate ≤ 60 / fine ≤ 400 ms only with RN_BENCH=1)', () => {
+  it('budgets: structural limits always; timings printed (best-of-N ceilings build ≤ 200 / validate ≤ 60 / fine ≤ 400 ms only with RN_BENCH=1)', { timeout: 60_000 }, () => {
     // The wall-clock ceilings are opt-in (RN_BENCH=1, see bench.ts); the strict MEDIAN budgets (build ≤ 200, validate ≤ 20,
     // fine ≤ 300 ms) are the benchmark src/world/budget.measure.test.ts:
     //   RN_BENCH=1 npx vitest run src/world/budget.measure.test.ts --no-file-parallelism
-    buildRiverValley(5);
+    // always: ONE build + ONE default validate + ONE fine pass (timings printed); with RN_BENCH=1 best-of-N
+    const N = BENCH ? 7 : 1;
+    if (BENCH) buildRiverValley(5);
     const ts: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < N; i++) {
       const t0 = performance.now();
       buildRiverValley(1 + i);
       ts.push(performance.now() - t0);
     }
     ts.sort((a, b) => a - b);
     const tv: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < N; i++) {
       const t0 = performance.now();
       validateLevel(level);
       tv.push(performance.now() - t0);
     }
     tv.sort((a, b) => a - b);
     const tf: number[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < (BENCH ? 3 : 1); i++) {
       const t0 = performance.now();
       validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
       tf.push(performance.now() - t0);
     }
     tf.sort((a, b) => a - b);
-    console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[6].toFixed(0)}); validateLevel: default median ${tv[3].toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${tf[1].toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
+    const med = (xs: number[]) => xs[Math.floor(xs.length / 2)];
+    console.log(`buildRiverValley: median ${med(ts).toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[ts.length - 1].toFixed(0)}, ${N} run(s)); validateLevel: default median ${med(tv).toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${med(tf).toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
     if (BENCH) {
       expect(ts[0]).toBeLessThanOrEqual(200);
       expect(tv[0]).toBeLessThanOrEqual(60);
@@ -422,6 +428,32 @@ describe('buildRiverValley', () => {
     expect(roofProblems(level, undefined, undefined, both).some((m) => /no direct link from group 1006 back to 1004/.test(m))).toBe(true);
   }, 120000);
 
+  it('S2 (review): fort upper circuits are DIRECTED — an ambush beam with no way off breaks its fort circuit', () => {
+    const g = roofGraph(level);
+    expect(roofProblems(level, undefined, g).filter((m) => m.startsWith('fort'))).toEqual([]);
+    for (const f of level.forts) {
+      const beam = [...g.surfaces.values()].find((sf) => sf.fortId === f.id && sf.solid.tag === 'beam')!;
+      expect(beam, `fort ${f.id} beam`).toBeTruthy();
+      const cut = { ...g, links: g.links.filter((l) => l.from !== beam.id) };
+      const p = roofProblems(level, undefined, cut).filter((m) => m.startsWith(`fort ${f.id}`));
+      expect(p.some((m) => /not mutually reachable .*no way back to/.test(m)), p.join(' | ')).toBe(true);
+    }
+  }, 60000);
+
+  it('bamboo (50 seeds): ≥ 4 thicket groves of 1–3-cane clumps; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const l = seed === 1 ? level : buildRiverValley(seed);
+      const groves = bambooGroves(l.decor).filter(isThicketGrove);
+      expect(groves.length, `seed ${seed} thicket groves`).toBeGreaterThanOrEqual(4);
+      expect(l.zones.filter((z) => z.kind === 'thicket').length, `seed ${seed} thicket zones`).toBeGreaterThanOrEqual(4);
+      const clumps = new Map<number, number>();
+      for (const s of l.solids) if (s.material === 'bamboo') clumps.set(s.group!, (clumps.get(s.group!) ?? 0) + 1);
+      expect([...clumps.values()].every((n) => n >= 1 && n <= 3), `seed ${seed} clump sizes`).toBe(true);
+      expect(l.decor.filter((d) => d.kind === 'rock').every((d) => DECOR_SIZE.rock.h * (d.scale ?? 1) <= 0.5 + 1e-9), `seed ${seed} decor rocks`).toBe(true);
+    }
+    for (const seed of [9, 15, 28, 35]) expect(validateLevel(buildRiverValley(seed)), `seed ${seed}`).toEqual([]);
+  }, 300000);
+
   it('thickets, vines and enemy classes: bamboo hides, forts are climbed by vines, every squad has an archer, three phantoms', () => {
     const th = level.zones.filter((z) => z.kind === 'thicket');
     console.log(`thickets: ${th.length} — ${th.map((z) => `${(z.box.max.x - z.box.min.x).toFixed(1)} × ${(z.box.max.z - z.box.min.z).toFixed(1)} m at (${((z.box.min.x + z.box.max.x) / 2).toFixed(0)}, ${((z.box.min.z + z.box.max.z) / 2).toFixed(0)})`).join('; ')}`);
@@ -487,6 +519,11 @@ describe('buildRiverValley', () => {
         b.solid(box3(cp[0] - 1, b.th(cp[0], cp[1]) - 0.5, cp[1] - 1, cp[0] + 1, b.th(cp[0], cp[1]) + 1, cp[1] + 1), 'rock', { tag: 'rock' });
       },
     };
+    // a rock whose edge crosses a patrol line between its corners (ninja 107's leg along z 30) — exact segment–rectangle test
+    const crossing: LandformHook = { placeRocks: (b) => void b.solid(box3(41.8, 0, 20.1, 43.8, 9, 32.1), 'rock', { tag: 'rock' }) };
+    const pc = landformsRespectSites(1, crossing);
+    expect(pc.some((m) => /placed inside site 'patrol of 107'/.test(m)), pc.join('\n')).toBe(true);
+    expect(siteTouching(valleySites(), box3(41.8, 0, 20.1, 43.8, 9, 32.1))?.kind).toBe('lane');
     const p = landformsRespectSites(1, bad);
     expect(p.some((m) => /terrain moved 1\.00 m .* inside site/.test(m)), p.join('\n')).toBe(true);
     expect(p.some((m) => /solid \d+ \(rock\) placed inside site 'checkpoint'/.test(m)), p.join('\n')).toBe(true);
