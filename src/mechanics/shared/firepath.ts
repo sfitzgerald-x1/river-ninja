@@ -23,10 +23,20 @@ export interface FirePathOptions {
   candidates?: { pos: Vec3; radius: number }[];
   /** Half-width of the swept player (m). */
   halfWidth?: number;
+  /** Plain walkable reachability: burning ground (existing patches) does not block; candidates still do. */
+  ignoreFire?: boolean;
 }
 
 /** Is there an unburnt, supported, player-wide route from `from` to `to` (validated to the goal's actual position)? */
 export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePathOptions): boolean {
+  return fireReachFrom(ctx, from, o).reaches(to);
+}
+
+/**
+ * ONE flood from `from` (the same validated edges and start-patch rule as fireLeavesPath), then `reaches(to)` for as many
+ * goals as needed — each with its own validated final edge. fireLeavesPath is this with one goal.
+ */
+export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): { reaches(to: Vec3): boolean } {
   const step = o.cell ?? 0.5;
   const hw = o.halfWidth ?? 0.35;
   const r = o.rect;
@@ -37,16 +47,16 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   const cz = (j: number) => r.z0 + (j + 0.5) * step;
   // the CANDIDATE is never "safe" to start in: a candidate over the player's own feet leaves no route
   const cands = [...(o.candidate ? [o.candidate] : []), ...(o.candidates ?? [])];
-  if (cands.some((c) => Math.hypot(from.x - c.pos.x, from.z - c.pos.z) <= c.radius + hw)) return false;
+  if (cands.some((c) => Math.hypot(from.x - c.pos.x, from.z - c.pos.z) <= c.radius + hw)) return { reaches: () => false };
   // the patches that burn the PLAYER (any faction but his) and, among them, those burning his starting feet
-  const hostile = fire.views().filter((v) => v.faction !== 'player');
+  const hostile = o.ignoreFire ? [] : fire.views().filter((v) => v.faction !== 'player');
   const covers = (v: { pos: Vec3; radius: number }, p: Vec3) => p.y >= v.pos.y - FIRE.below && p.y <= v.pos.y + FIRE.height && Math.hypot(p.x - v.pos.x, p.z - v.pos.z) <= v.radius;
-  const startPatches = fire.burns(ctx, from, 'player') ? hostile.filter((v) => covers(v, from)) : [];
+  const startPatches = !o.ignoreFire && fire.burns(ctx, from, 'player') ? hostile.filter((v) => covers(v, from)) : [];
   const inStart = (p: Vec3) => startPatches.some((v) => covers(v, p));
   /** Burning that blocks always: the candidate, or a hostile patch the player did NOT start in. */
   const blocks = (p: Vec3) => {
     if (cands.some((q) => Math.hypot(p.x - q.pos.x, p.z - q.pos.z) <= q.radius + hw)) return true;
-    if (!fire.burns(ctx, p, 'player')) return false; // (water etc.: no patch burns there)
+    if (o.ignoreFire || !fire.burns(ctx, p, 'player')) return false; // (water etc.: no patch burns there)
     return hostile.some((v) => !startPatches.includes(v) && covers(v, p));
   };
   /** A point inside a start patch: passable only while the route has not yet left them (state 0). */
@@ -94,10 +104,6 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   };
   const cell = (x: number, z: number) => clamp(Math.floor((x - r.x0) / step), 0, nx - 1) * nz + clamp(Math.floor((z - r.z0) / step), 0, nz - 1);
   const start = cell(from.x, from.z);
-  const goal = cell(to.x, to.z);
-  const gi = Math.floor(goal / nz);
-  const gj = goal % nz;
-  const goalY = ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y;
   const seen = new Uint8Array(N * 2);
   const q = new Int32Array(N * 2);
   let head = 0;
@@ -122,9 +128,6 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
     const st = node & 1;
     const i = Math.floor(k / nz);
     const j = k % nz;
-    // success needs a VALIDATED final edge — supported, player-wide — from the reached cell to the goal's actual
-    // position (adjacency is not enough: a thin wall may stand between them)
-    if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && segOpen(cx(i), cz(j), groundY[k], to.x, to.z, goalY, st === 1)) return true;
     for (const [di, dj] of [
       [1, 0],
       [-1, 0],
@@ -142,5 +145,26 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
       q[tail++] = kk * 2 + ns;
     }
   }
-  return false;
+  return {
+    reaches(to: Vec3): boolean {
+      // success needs a VALIDATED final edge — supported, player-wide — from a reached cell to the goal's actual
+      // position (adjacency is not enough: a thin wall may stand between them)
+      const goal = cell(to.x, to.z);
+      const gi = Math.floor(goal / nz);
+      const gj = goal % nz;
+      const goalY = ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y;
+      // the goal's ACTUAL point must not burn (the final edge's midpoint may be clear while its end is inside a patch):
+      // a blocking patch or candidate over it → unreachable; a start patch over it → reachable only without leaving them
+      const end = { x: to.x, y: goalY, z: to.z };
+      if (!Number.isFinite(goalY) || blocks(end)) return false;
+      const endInStart = startBurn(end);
+      for (let a = gi - 1; a <= gi + 1; a++)
+        for (let b = gj - 1; b <= gj + 1; b++) {
+          if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
+          const k = a * nz + b;
+          for (const st of [0, 1]) if (seen[k * 2 + st] && !(st === 1 && endInStart) && segOpen(cx(a), cz(b), groundY[k], to.x, to.z, goalY, st === 1)) return true;
+        }
+      return false;
+    },
+  };
 }
