@@ -7,6 +7,18 @@ import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 
+// Slash commitment belongs to the blade, not the other classes that share its slash pose.
+const commitFrac = 0.25; // Fallback until enemy views supply telegraphCommitted.
+function isBlade(a: CharacterView) {
+  return a.kind === 'ninja' && (a.ninjaClass ?? 'blade') === 'blade';
+}
+function bladeWindup(a: CharacterView) {
+  return isBlade(a) && a.anim === 'windup' && a.telegraph === 'slash';
+}
+function committed(a: CharacterView) {
+  return a.telegraphCommitted ?? a.animProgress >= commitFrac;
+}
+
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
@@ -17,6 +29,7 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 type Type = 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
+  slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
@@ -119,6 +132,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
+    s.slash = undefined;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -171,6 +185,12 @@ export class InkVfx implements VfxSystem {
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
       this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
+    } else {
+      // Both events can precede the first render. The previous frame's actor view
+      // can't say whether this hit broke the attack; resolve it on the next view.
+      for (const s of this.strokes) {
+        if (s.life && s.id === e.targetId && s.slash === 'pending') s.slash = 'hit';
+      }
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
@@ -473,6 +493,7 @@ export class InkVfx implements VfxSystem {
       bus.on('enemyTelegraph', e => {
         this.cancel('tell', e.enemyId);
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
+        if (e.kind === 'slash') s.slash = 'pending';
         s.color = e.kind === 'sweep' || e.kind === 'slam' || e.kind === 'thrust' ? gold : pink;
         s.power = Number(e.kind !== 'slash' && s.color === pink);
       }),
@@ -672,7 +693,7 @@ export class InkVfx implements VfxSystem {
       f.depthGuard = true; f.stretch = 3.1;
     }
   }
-  private drawStroke(s: Stroke, time: number, dt: number) {
+  private drawStroke(s: Stroke, time: number, dt: number, tell?: CharacterView) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'dive': this.dive(s, t); break;
@@ -796,7 +817,17 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'tell': {
-        const kind = this.actor(s.id)?.ninjaClass;
+        const kind = tell?.ninjaClass;
+        if (tell && bladeWindup(tell) && committed(tell)) {
+          // Snap a split sumi circle around the glint. One compact mark, no detached particles.
+          if (!s.count) { s.count = 1; s.arc = t; }
+          const snap = (1 - unit((t - s.arc) / 0.16)) ** 2;
+          const diameter = Math.min(0.58 + snap * 0.27, Math.max(0, this.depth(s.pos) * 0.29 / this.portalZoom));
+          this.billboard(s.pos, Stamp.Seal, diameter, diameter, 0.36 * snap, ink, 1);
+          this.billboard(s.pos, Stamp.Seal, diameter * 0.81, diameter * 0.81, Math.PI, pink, 1);
+          this.glint(s.pos, diameter * (1.08 + 0.68 * t * t), pink);
+          break;
+        }
         if (kind === 'heavy') {
           // Two cold edges, wide enough to read separately at the fort gate.
           const span = Math.min(1.67 + 2.35 * t * t, Math.max(0, 0.75 * this.depth(s.pos) / this.portalZoom));
@@ -887,16 +918,31 @@ export class InkVfx implements VfxSystem {
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
       const timed = s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive';
-      s.age += timed ? simDt : dt;
+      const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
+      // A render can span several sim ticks including the start event. Don't end the tell
+      // a frame before the actual strike, or advance the seal during hit-stop.
+      const liveBlade = s.type === 'tell' && actor && bladeWindup(actor);
+      if (liveBlade) {
+        s.slash = 'observed';
+        s.age = unit(actor.animProgress) * s.life;
+      } else {
+        // A projectile can clear the slash before the cached windup pose updates.
+        // A live slash above always wins, including immunity and committed attacks.
+        const interrupted = s.slash === 'hit' && actor && isBlade(actor) && !actor.telegraph && !committed(actor);
+        if (s.slash === 'observed' || interrupted) {
+          s.life = 0; continue;
+        }
+        if (s.slash) s.slash = undefined; // allow legacy animation-only tells on subsequent frames
+        s.age += timed ? simDt : dt;
+      }
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
-      if (s.age >= s.life && !(s.type === 'trail' && projectiles)) {
+      if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
         if (portal) this.portalBurst(s);
         if (s.type === 'spawn') this.entrance(s, 1); // emit the last flecks even on a long frame
         s.life = 0; continue;
       }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
-        const actor = this.actor(s.id);
         // Flinch immunity and armour can preserve an attack through a hit. Trust the current view.
         if (s.type === 'tell' && !actor?.telegraph && actor?.anim !== 'windup' && actor?.anim !== 'bowDraw') {
           s.life = 0; continue;
@@ -914,7 +960,7 @@ export class InkVfx implements VfxSystem {
           }
         }
       }
-      this.drawStroke(s, time, dt);
+      this.drawStroke(s, time, dt, actor);
     }
     for (let i = 0; i < this.flecks.length; i++) {
       const f = this.flecks[i]; if (!f.life) continue;

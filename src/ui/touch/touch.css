@@ -1,0 +1,64 @@
+.rn-touch {
+  --ink: #161c24;
+  --seal: #bc2b19;
+  --unit: clamp(48px, 13.5vmin, 62px);
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  color: var(--ink);
+}
+.rn-touch [hidden], .rn-touch[hidden] { display: none; }
+.rn-touch .cluster {
+  position: absolute;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4vmin);
+  right: calc(env(safe-area-inset-right, 0px) + 3.5vmin);
+  width: calc(2.4 * var(--unit));
+  height: calc(3.6 * var(--unit));
+}
+.rn-touch button {
+  appearance: none;
+  position: absolute;
+  width: var(--unit);
+  height: var(--unit);
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  color: inherit;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rn-touch svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rn-touch button svg { transition: transform 85ms ease-out; }
+.rn-touch button.held svg { transform: scale(.9); }
+.rn-touch button.held, .rn-touch button[aria-pressed="true"], .rn-touch [data-action="interact"],
+.rn-touch .sprint { color: var(--seal); }
+.rn-touch [data-action="jump"] { width: 53%; height: 35.33%; right: 0; bottom: 31%; }
+.rn-touch [data-action="dodge"] { left: 0; bottom: 15%; }
+.rn-touch [data-action="throw"] { left: 0; bottom: 48%; }
+.rn-touch [data-action="sneak"] { right: 6%; bottom: 0; }
+.rn-touch [data-action="lock"] { right: 6%; bottom: 69%; }
+.rn-touch [data-action="interact"] { left: 0; bottom: 81%; }
+.rn-touch .stick {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+  border-radius: 50%;
+  background: rgb(255 250 234 / 22%);
+  box-shadow: 0 0 0 1px rgb(255 250 234 / 70%);
+}
+.rn-touch .stick.live { opacity: 1; transition: none; }
+.rn-touch .stick > svg { opacity: .78; }
+.rn-touch .knob {
+  position: absolute;
+  inset: 30%;
+  background: currentColor;
+  border-radius: 54% 45% 50% 48%;
+  box-shadow: 0 0 0 2px #fff9e8, 1px 2px 0 3px currentColor;
+  opacity: .85;
+}

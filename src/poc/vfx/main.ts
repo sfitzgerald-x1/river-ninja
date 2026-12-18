@@ -24,7 +24,7 @@ pocOverlay('Ink & shadow', [
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
   '<b>Space twice</b> F on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>X</b> Take damage',
-  '<b>1–3</b> Awareness', '<b>T</b> Telegraph',
+  '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>5</b> Phantom · repeat to cancel', '<b>6</b> Rear portal',
@@ -63,6 +63,8 @@ const windupDuration = 0.87, spawnDuration = 0.85;
 let spawnTime = -1, heavyTime = -1;
 function stopWindup(a: CharacterView) {
   if (a.anim !== 'windup' && a.anim !== 'bowDraw') return;
+  if (a.anim === 'windup' && a.ninjaClass !== 'heavy') a.telegraph = undefined;
+  a.telegraphCommitted = undefined;
   a.anim = 'idle'; a.animTime = a.animProgress = 0;
 }
 const shadows = contactShadows(scene, cast);
@@ -166,7 +168,7 @@ function arrowStep(dt: number) {
 }
 function strike(a: CharacterView, heavy = false, killed = false, damage = 1) {
   const hurt = a === player; a.hitFlash = 1;
-  if (a.kind === 'ninja' || killed) stopWindup(a);
+  if (killed || (a.kind === 'ninja' && (heavy || !a.telegraphCommitted))) stopWindup(a);
   events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage,
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
@@ -299,7 +301,7 @@ function action(code: string) {
       boosted = jump >= 0; takeoff = player.pos.y; windowAt = -1;
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
       jump = time; player.grounded = false; break;
-    case 'KeyG': strike(a, true); break;
+    case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
     case 'KeyX': takeHit(1); break;
     case 'KeyE':
       events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
@@ -313,9 +315,14 @@ function action(code: string) {
     case 'Digit1': case 'Digit2': case 'Digit3':
       a.awareness = code === 'Digit1' ? 'suspicious' : code === 'Digit2' ? 'alert' : 'unaware';
       events.emit('awareness', { enemyId: a.id, pos: a.pos, level: a.awareness }); break;
-    case 'KeyT':
-      a.anim = 'windup'; a.animTime = a.animProgress = 0;
-      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: windupDuration, kind: view.boss ? 'slam' : 'slash' }); break;
+    case 'KeyT': {
+      if (vanish >= 0 || appear >= 0) break;
+      const foe = !view.boss && a.anim === 'windup' ? guard : a;
+      if (foe === guard && (drawing || flight >= 0)) break;
+      foe.ninjaClass = undefined; foe.telegraph = view.boss ? 'slam' : 'slash';
+      foe.anim = 'windup'; foe.animTime = foe.animProgress = 0; foe.telegraphCommitted = false;
+      events.emit('enemyTelegraph', { enemyId: foe.id, pos: chest(foe), duration: windupDuration, kind: foe.telegraph }); break;
+    }
     case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
   }
 }
@@ -346,7 +353,10 @@ function step(dt: number) {
     a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
     if (a.anim === 'windup' || a.anim === 'bowDraw') {
       if (a.animTime >= windupDuration) stopWindup(a);
-      else a.animProgress = a.animTime / windupDuration;
+      else {
+        a.animProgress = a.animTime / windupDuration;
+        a.telegraphCommitted = a.kind === 'ninja' && !a.ninjaClass && a.telegraph === 'slash' && a.animProgress >= 0.25;
+      }
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
   if (spawnTime >= 0) {
