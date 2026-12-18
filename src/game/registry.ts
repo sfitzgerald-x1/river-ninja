@@ -7,8 +7,8 @@ import { makeTestLevel } from '../core/testLevel';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
+import { createPlayer } from '../mechanics/player';
 import { buildHudView, spawnEnemies } from '../mechanics/shared/enemy';
-import { StubPlayer } from '../mechanics/shared/testing/stubs';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
@@ -19,7 +19,7 @@ const landed: Record<string, boolean> = {
   'ink world art': true,
   characters: true,
   'VFX & HUD': true,
-  movement: false,
+  movement: true,
   combat: true,
   enemies: false,
   boss: true,
@@ -32,8 +32,7 @@ export const components = {
   buildLevel: (): Level => makeTestLevel(),
   createPlayer(sim: Sim, level: Level): Actor {
     kit = createCombatKit();
-    // StubPlayer (shared reference motor) until rn/movement lands; then createPlayer({ spawn, yaw, combat: kit.combat }).
-    const p = new StubPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
+    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
     sim.add(p); // player first: enemies see this step's player state
     return p;
   },
