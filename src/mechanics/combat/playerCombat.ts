@@ -3012,9 +3012,11 @@ export class PlayerCombat implements PlayerCombatModule {
     const tier3Only = !finishable(target, false);
     const hit = { ...makeHit(self, target, { kind: 'finisher' as HitKind, damage: L.damage, poiseDamage: L.poise, knockback: L.knockback, heavy: false, lift: 0 }), ...(tier3Only ? { finisherTier3: true } : {}) } as HitInfo;
     const res = deliverHit(ctx, target, hit);
-    if (res.killed) {
-      // the receiver's ANSWER is a kill: the execution, its protection and the `finisher` event (the heal, the spill
-      // and the streak follow from the hit event's kill, kind 'finisher')
+    if (res.executed) {
+      // the receiver's ANSWER is an EXECUTION (HitResultEx.executed — never inferred from "the target died"): the
+      // execution, its protection and the `finisher` event; the heal, the ×finisherMul spill and the streak follow
+      // from the hit event (kind 'finisher'; a finisher the receiver did not execute is emitted as 'swipe' — an
+      // ordinary kill if its damage happened to kill)
       if (gapOk) {
         this.lastFinisherAt = this.clock;
         this.stepIframesUntil = this.clock + F.protect;
@@ -3024,8 +3026,8 @@ export class PlayerCombat implements PlayerCombatModule {
       ctx.events.emit('finisher' as never, { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()) } as never);
       this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true };
     } else {
-      // not a kill (the window closed this tick, or a receiver that does not take finishers): an ordinary light's
-      // recovery, no protection, no event, no reward
+      // not executed (the window closed this tick, or a receiver that does not take finishers): an ordinary light's
+      // recovery, no protection, no event, no finisher reward
       this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true, dur: L.recovery };
     }
   }

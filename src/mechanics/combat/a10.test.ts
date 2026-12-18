@@ -32,7 +32,11 @@ const validateFinishers = (d: TrainingDummy) => {
       const byPlayer = !!pl && pl.alive() && hit.attackerId === pl.id;
       const wounded = d.hp() <= d.maxHp() * REWARD.streak.tier3FinishHpFrac + 1e-9;
       const lethal = byPlayer && (finishable(d) || ((hit as { finisherTier3?: boolean }).finisherTier3 === true && wounded));
-      if (lethal) hit = { ...hit, damage: d.hp() + 1, pierce: true } as typeof hit;
+      if (lethal) {
+        const res = own({ ...hit, damage: d.hp() + 1, pierce: true } as typeof hit, ctx);
+        return res.killed ? { ...res, executed: true } : res;
+      }
+      hit = { ...hit, kind: 'swipe', heavy: false } as typeof hit; // (degraded: an ordinary non-heavy light hit)
     }
     return own(hit, ctx);
   };
