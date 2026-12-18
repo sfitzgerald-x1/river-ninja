@@ -325,7 +325,20 @@ export class PhysicsWorld {
         return;
       }
     }
-    if (cands.length > 1) cands.sort(d > 0 ? (p, q) => p.box.min[ax] - q.box.min[ax] : (p, q) => q.box.max[ax] - p.box.max[ax]);
+    if (cands.length > 1) {
+      // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
+      const other: 'x' | 'z' = ax === 'x' ? 'z' : 'x';
+      const face = (sd: Solid): number => {
+        if (sd.shape !== 'cylinder') return d > 0 ? sd.box.min[ax] : -sd.box.max[ax];
+        const c = (sd.box.min[ax] + sd.box.max[ax]) / 2;
+        const co = (sd.box.min[other] + sd.box.max[other]) / 2;
+        const r = Math.min(sd.box.max.x - sd.box.min.x, sd.box.max.z - sd.box.min.z) / 2;
+        const g = Math.max(0, Math.abs(co - body.pos[other]) - body.radius);
+        const h = g < r ? Math.sqrt(r * r - g * g) : 0;
+        return d > 0 ? c - h : -(c + h);
+      };
+      cands.sort((p, q) => face(p) - face(q));
+    }
     for (const s of cands) {
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;

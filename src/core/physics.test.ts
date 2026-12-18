@@ -149,6 +149,19 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.z).toBeLessThanOrEqual(14.97 - 0.35 + 1e-6);
   });
 
+  it('a round stem whose box starts nearer but whose bark is farther does not pre-empt a nearer wall', () => {
+    const l = { ...flat(), solids: [
+      { id: 1, box: box3(-3, -1, 15, 3, 1, 15.2), material: 'stone' as const },
+      { id: 6, box: box3(-1.3, 1.1, 14.8, 0.7, 3, 16.8), material: 'wood' as const, shape: 'cylinder' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const b = body(0.67, 0.001, 14.54, 0, 0, 8.5);
+    b.radius = 0.35;
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    expect(b.pos.z).toBeGreaterThan(14.6); // it advanced to the wall
+    expect(b.pos.z).toBeLessThanOrEqual(15 - 0.35 + 1e-6); // and stopped at the wall's face
+  });
+
   it('a low lip in front of a higher (still steppable) step does not stall the body', () => {
     const l = { ...flat(), solids: [
       { id: 70, box: box3(-1, 0, 14.97, 1, 0.15, 15), material: 'stone' as const },
