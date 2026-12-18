@@ -778,6 +778,19 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
   });
 });
 
+describe('HUD cues', () => {
+  it('buildHudView passes the player affordances through and omits the field when the player publishes none', () => {
+    const { sim, settle } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    sim.add(p);
+    settle(5);
+    expect('affordances' in buildHudView(sim.actors, p)).toBe(false);
+    const hud = p.hud.bind(p);
+    p.hud = () => ({ ...hud(), affordances: ['jump', 'attack'] });
+    expect(buildHudView(sim.actors, p).affordances).toEqual(['jump', 'attack']);
+  });
+});
+
 describe('separation', () => {
   it('equal bodies share the push, a shogun never yields, a dodging player passes through', () => {
     const { sim, settle, ctx } = world();
