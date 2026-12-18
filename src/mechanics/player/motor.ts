@@ -1588,7 +1588,12 @@ export class Motor implements MotorView {
       }
     }
     if (this.crawling) {
-      if (k.wishMag > 0.1) this.slideYaw = yawOf(k.wish);
+      // (M-CRAWL: during a slide ATTACK the crawl never snaps — the cut's wedge follows the body. As in the open slide,
+      //  the body steers (damped, once per tick) only during the cut's start-up and holds its heading through the
+      //  active frames and the recovery; an ordinary crawl keeps its snap to the stick)
+      const cut = d.anim?.anim === 'slideAttack';
+      if (k.wishMag > 0.1 && !cut) this.slideYaw = yawOf(k.wish);
+      else if (k.wishMag > 0.1 && (d.anim?.time ?? Infinity) < COMBAT.slideAttack.startup - EPS) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
       speed = MOVE.slideEndSpeed;
       if (this.canStand()) return this.endSlide(k);
     }
