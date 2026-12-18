@@ -37,6 +37,7 @@ export class Motion {
   private lastGround = false;
   private bank = 0;
   private drive = 0;
+  private rage = 0;
   private brake = 0;
   private absorb = 0;
   private roll = Infinity;
@@ -161,6 +162,7 @@ export class Motion {
     }
     const red = v.kind === 'ninja';
     const strength = red ? 0.74 : 1;
+    this.rage = damp(this.rage, v.kind === 'player' && v.berserk ? 1 : 0, 19, dt);
     // Differentiate velocity, not facing: locking on or moving the camera
     // while standing still must not tip the character. Filter over ~70 ms.
     if (dt > 0 && known) {
@@ -189,7 +191,8 @@ export class Motion {
     this.vz = z;
     this.vy = y;
     this.intensity =
-      !this.rolling && (a === 'sprint' || a === 'waterSkim' || a === 'run' || (!red && a === 'throw' && v.grounded))
+      !this.rolling &&
+      (a === 'sprint' || a === 'waterSkim' || a === 'run' || (!red && (a === 'throw' || a === 'cast') && v.grounded))
         ? smoothstep(red ? 4.5 : 7.6, red ? 7.5 : 12.5, speed) * strength
         : 0;
   }
@@ -216,7 +219,10 @@ export class Motion {
     const wall = a === 'wallRun';
     const air = a === 'jump' || a === 'fall';
     const gait =
-      a === 'sprint' || a === 'run' || a === 'waterSkim' || (!red && a === 'throw' && v.grounded && speed > 4);
+      a === 'sprint' ||
+      a === 'run' ||
+      a === 'waterSkim' ||
+      (!red && (a === 'throw' || a === 'cast') && v.grounded && speed > 4);
     const stopping = a === 'skid' || a === 'idle' || a === 'walk';
     if (!(gait || air || wall || stopping)) return;
     const airborne = smoothstep(3, 11, speed) * strength;
@@ -229,8 +235,14 @@ export class Motion {
         : wall
           ? 0.085
           : Math.min(0, this.drive) * 0.23 - 0.19 * Math.sin((Math.PI * this.brake) / 0.21);
+    // Pitch from the spine so the broad stance and both hip sockets stay
+    // on the authored gait. Full sprint has less room to hunch than idle.
+    const hunch =
+      this.rage > 0.001 && (a === 'idle' || a === 'walk' || a === 'run' || a === 'sprint')
+        ? this.rage * (0.36 - 0.14 * fast)
+        : 0;
     const bank = wall ? wallSide * 0.75 * fade : gait || air ? this.bank * 0.31 * strength : 0;
-    if (!pitch && !bank && !wall && !air) return;
+    if (!pitch && !bank && !wall && !air && !hunch) return;
     // Pitch the pelvis too, but counter-rotate both thighs. The planted feet
     // remain on their measured UAL trajectories, independent of torso lean.
     const hips = pitch * 0.39;
@@ -250,11 +262,11 @@ export class Motion {
       }
     }
     const skim = a === 'waterSkim' ? 0.11 * clamp(v.animTime / 0.1, 0, 1) : 0;
-    this.angle = pitch - hips + skim;
+    this.angle = pitch - hips + skim + hunch;
     this.rotate(this.spine, xAxis);
     this.angle = -bank;
     this.rotate(this.spine, zAxis);
-    this.angle = -(pitch + skim) * 0.75;
+    this.angle = -(pitch + skim) * 0.75 - hunch * 0.57;
     this.rotate(this.head, xAxis);
     this.angle = bank * 0.28;
     this.rotate(this.head, zAxis);
@@ -269,7 +281,7 @@ export class Motion {
       this.aim(arm.lower, arm.hand);
     } else if (fast || air) {
       const p = v.animProgress;
-      const sweep = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
+      const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
       this.weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
       const swing = Math.sin(cycle);

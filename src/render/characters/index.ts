@@ -21,6 +21,9 @@ class ActorInk {
   private wash;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
+  private ghost = 0;
+  private previousPresence = 0;
+  private blinking = false;
   private coats: T.ShaderMaterial[];
   constructor(
     readonly kind: CharacterKind,
@@ -41,8 +44,10 @@ class ActorInk {
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
     const red = kind === 'ninja' && variant !== 'heavy' && variant !== 'bandit';
-    skin.material = paint(this.wash, this.rig.matrices, false, red);
-    this.coats.push(skin.material as T.ShaderMaterial);
+    const skinInk = paint(this.wash, this.rig.matrices, false, red);
+    skinInk.defines.BASE_SKIN = 1;
+    skin.material = skinInk;
+    this.coats.push(skinInk);
     this.root.add(skin, line);
     this.scarf = new Scarf(this.wash, kind === 'player' || variant === 'dragonEmpress', kind === 'shogun');
     this.traces = new Traces(brush, red);
@@ -51,7 +56,7 @@ class ActorInk {
       this.toes = new ToeInk();
       this.root.add(this.toes.mesh);
     }
-    if (variant === 'phantom' || variant === 'hollowRonin' || variant === 'shogun') {
+    if (kind === 'player' || variant === 'phantom' || variant === 'hollowRonin' || variant === 'shogun') {
       this.ribbons = unravel(this.wash);
       this.root.add(this.ribbons);
     }
@@ -61,11 +66,33 @@ class ActorInk {
     const presence = clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
-    const entering = this.kind === 'player' && presence < 1 && v.anim !== 'shadowStep';
+    // The run study keeps the underlying idle/throw pose on a directional
+    // Phase. A falling ramp distinguishes it from a spawn starting at zero.
+    if (presence === 1) this.blinking = false;
+    else if (presence > 0 && presence < this.previousPresence && v.anim !== 'shadowStep') this.blinking = true;
+    this.previousPresence = presence;
+    const entering = this.kind === 'player' && presence < 1 && v.anim !== 'shadowStep' && !this.blinking;
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
-    if (this.ribbons) this.ribbons.visible = presence > 0 && presence < 1;
+    if (this.ribbons) this.ribbons.visible = !entering && presence > 0 && presence < 1;
+    // A held Phase is not a portal: keep the silhouette, cloth and held
+    // weapon registered. Only the directional blink peels the rig apart.
+    if (this.kind === 'player') {
+      this.ghost = entering || v.anim === 'dead' ? 0 : v.phased ? 1 : Math.max(0, this.ghost - dt / 0.2);
+      this.wash.ghost.value = smoothstep(0, 1, this.ghost);
+      // Depth stipple becomes a field of black edges under the ink pass.
+      // Keep depth testing against scenery, but let the paper show through
+      // without writing any ghost fragments into the contour depth buffer.
+      const translucent = this.ghost > 0;
+      if (this.coats[0].transparent !== translucent) {
+        for (const m of [...this.coats, this.scarf.mesh.material]) {
+          m.transparent = translucent;
+          m.depthWrite = !translucent;
+          m.needsUpdate = true;
+        }
+      }
+    }
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
@@ -89,7 +116,8 @@ class ActorInk {
     this.rig.pose(v, dt);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
-    this.wash.fade.value = v.hidden ? 0.48 : v.invulnerable ? 0.66 : 1;
+    const solid = v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.flash.value = clamp(v.hitFlash, 0, 1);
     this.wash.charge.value = v.anim === 'chargeWindup' ? v.charge : 0;
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
@@ -101,7 +129,7 @@ class ActorInk {
     if (this.scarf.mesh.visible) this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
-    if (presence < 1) {
+    if (presence < 1 || this.ghost > 0.5) {
       this.traces.mesh.visible = false;
       if (this.toes) this.toes.mesh.visible = false;
     }
