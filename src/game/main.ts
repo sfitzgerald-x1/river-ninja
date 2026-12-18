@@ -240,14 +240,14 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run'
   ctx.fillStyle = '#151515';
   ctx.textAlign = 'center';
   ctx.font = '44px Georgia, serif';
-  ctx.fillText(rv.state === 'won' ? 'The Shogun has fallen' : 'You have fallen', w / 2, h * 0.28);
+  ctx.fillText(rv.state === 'won' ? 'The Shogun has fallen' : 'You have fallen', w / 2, h * 0.28, w - 32);
   ctx.font = '20px Georgia, serif';
   const r = rv.result;
   if (r) {
     const line = r.completed ? `Time ${formatRunTime(r.time)} · ${r.kills} kills · no deaths` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${formatRunTime(r.time)} · ${r.kills} kills`;
-    ctx.fillText(line, w / 2, h * 0.28 + 44);
+    ctx.fillText(line, w / 2, h * 0.28 + 44, w - 32);
   }
   ctx.fillStyle = '#151515';
-  ctx.fillText('R · Space · click — run again', w / 2, h * 0.9);
+  ctx.fillText('R · Space · click — run again', w / 2, h * 0.9, w - 32);
   ctx.restore();
 }
