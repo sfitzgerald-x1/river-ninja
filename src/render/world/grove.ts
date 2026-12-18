@@ -250,15 +250,18 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const materials = new Map<boolean | 'bamboo', T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const materials = new Map<boolean | 'bamboo' | 'needles', T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    // Fallback pines and cedars used to share grass ink; don't frost the meadow.
+    const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
+      level.backdrop.snow && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind);
     this.activeStands = Array.from(this.stands.values());
     for (const stand of this.activeStands) {
       if (stand.kind === 'bamboo') this.bambooStands.push(stand);
-      const blossom = stand.kind==='bamboo' ? 'bamboo' : stand.kind === 'blossom' || maple(stand.kind);
+      const blossom = surface(stand.kind);
       if (!materials.has(blossom)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         if(blossom==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
-        if(blossom==='bamboo') frost(material,level.backdrop);
+        if(typeof blossom==='string') frost(material,level.backdrop);
         const stamp = fanBrush(blossom===true);
         material.map = stamp;
         material.alphaTest = .15;
@@ -270,9 +273,10 @@ export class Grove {
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
-      const { map, alphaTest } = materials.get(kind==='bamboo'?'bamboo':kind === 'blossom' || maple(kind))!;
+      const key=surface(kind);
+      const { map, alphaTest } = materials.get(key)!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
-      if(kind==='bamboo') frost(wash,level.backdrop);
+      if(typeof key==='string') frost(wash,level.backdrop);
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
       mesh.frustumCulled = false; // CPU culling uses the combined bark + fan sphere.

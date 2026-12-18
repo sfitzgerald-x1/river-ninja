@@ -9,7 +9,14 @@ export function snowBand(backdrop:Backdrop) {
   if(s && snowAt({backdrop},s.full)===1) return new T.Vector2(s.line,1/(s.full-s.line));
 }
 
-// Use the same pass on the close sprays and their distant silhouette.
+export const snowGLSL=`
+  uniform vec2 snowBand;
+  float snowAt(float y) { return clamp((y-snowBand.x)*snowBand.y,0.,1.); }
+`;
+
+// Sprays are double-sided, often with smoothed or decorative normals. Use
+// the visible side of the actual bent blade, not abs(normal.y): a player
+// looking up from underneath should still see the dark brush silhouette.
 export function frost(material:T.MeshLambertMaterial | T.MeshBasicMaterial,backdrop:Backdrop) {
   const band=snowBand(backdrop);
   if(!band) return;
@@ -18,13 +25,23 @@ export function frost(material:T.MeshLambertMaterial | T.MeshBasicMaterial,backd
   material.onBeforeCompile=(shader,renderer)=>{
     shade(shader,renderer);
     shader.uniforms.snowBand={value:band};
-    shader.vertexShader=`varying float frostHeight;\n${shader.vertexShader}`.replace('#include <project_vertex>',`
-      frostHeight=(modelMatrix*instanceMatrix*vec4(transformed,1.)).y;
+    shader.vertexShader=`varying vec3 snowPos;\n${shader.vertexShader}`.replace('#include <project_vertex>',`
+      snowPos=(modelMatrix*instanceMatrix*vec4(transformed,1.)).xyz;
       #include <project_vertex>`);
-    shader.fragmentShader=`varying float frostHeight; uniform vec2 snowBand;\n${shader.fragmentShader}`.replace('#include <opaque_fragment>',`
-      float snow=clamp((frostHeight-snowBand.x)*snowBand.y,0.,1.);
-      float drift=smoothstep(.03,.33,diffuseColor.g);
-      outgoingLight=mix(outgoingLight,vec3(.71,.8,.87)*(.65+.46*drift),snow*(.39+.55*drift));
-      #include <opaque_fragment>`);
+    shader.fragmentShader=`varying vec3 snowPos;\n${snowGLSL}\n${shader.fragmentShader}`
+      .replace('#include <alphatest_fragment>',`
+        float up=normalize(cross(dFdx(snowPos),dFdy(snowPos))).y;
+        #include <alphatest_fragment>`)
+      .replace('#include <opaque_fragment>',`
+        #ifdef INK_NEEDLE
+          // Reuse the loaded pine's existing pooled ink, not another sampler.
+          float tuft=.65*wet.r+.35*wet.g;
+        #else
+          float tuft=smoothstep(.025,.31,diffuseColor.g);
+        #endif
+        float drift=smoothstep(.06,.61,up)*smoothstep(.12,.57,tuft+.23*up);
+        vec3 ice=mix(vec3(.255,.361,.49),vec3(.98,.975,.93),clamp(.65*up+.5*tuft,0.,1.));
+        outgoingLight=mix(outgoingLight,ice,.94*snowAt(snowPos.y)*drift);
+        #include <opaque_fragment>`);
   };
 }
