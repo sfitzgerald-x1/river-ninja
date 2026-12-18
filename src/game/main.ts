@@ -143,7 +143,8 @@ const loop = new Loop({
     vfx?.update(dt, views, t, projectiles);
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
-    hv.mouseLocked = input.locked() || touch.active; // no click / Esc mouse hints on touch devices
+    hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
+    if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
     touch.update(hv);
     if (pv) hv.player = pv;
     hud?.update(frameDt, hv);
