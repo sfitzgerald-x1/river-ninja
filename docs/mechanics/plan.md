@@ -1,0 +1,502 @@
+# River Ninja — mechanics plan (3D)
+
+Owner: mechanics lead (Fable). Coders: five Opus threads. Review: Astra. Integration: the captain.
+Numbers live in [`src/mechanics/shared/tuning.ts`](../../src/mechanics/shared/tuning.ts); this document says what they mean.
+Everything stays inside the 3D contract (`src/core/contract.ts`): meters and seconds, +Y up, yaw 0 faces +Z, `pos` = feet,
+60 Hz fixed step, `GRAVITY` 32. The 2D prototype (tag `prototype-2d`) is reference only.
+
+## 0. Design pillars
+
+1. **Flow first.** The ninja never stops unless the player stops him. Every traversal move exits into another with speed
+   kept (slide → jump, wall run → wall jump, mantle → sprint). No fall damage, no stamina.
+2. **Left hand plays, right hand looks.** Every action is on WASD + Space, Shift, Ctrl/C, Q, E, R, F, X, Tab, or a mouse
+   button. Mechanics read logical actions only (`core/input.ts` owns bindings). No action may need a right-hand key, a
+   key chord beyond "hold a direction + one key", or precise mouse aim to work (soft targeting covers melee, aim assist
+   covers throws).
+3. **Camera-relative.** Movement is `moveDirWorld(input)`; the body turns to face where it moves. Combat and shurikens
+   act toward the screen centre. Lock-on (Q) is optional — everything works without it.
+4. **Fast in, fast out.** The sword starts on the press (3 frames). The dodge fires on the Shift press. Dodge cancels
+   swipes. There is no block.
+5. **Fragile.** 5 HP pips. A ninja slash is 1, a shogun hit 2–3. Survival = i-frames and positioning.
+6. **Stealth is a shortcut, not a mode.** Unseen + sneaking behind, or plunging from above = instant kill. Being seen
+   starts a short clock (the shout delay) before the squad knows.
+7. **Shoguns are walls.** Slow, half damage taken, never flinch from hits; beaten by reading long telegraphs, punishing
+   long recoveries and breaking poise.
+
+## 1. Architecture
+
+```
+core (captain)          contract, physics (heightfield + boxes), sim, input, camera, three stage, greybox renderers
+mechanics/shared (lead) tuning · kinematics · player (seam) · damage · hitbox · targeting · perception · enemy · testing/stubs
+mechanics/player        createPlayer(opts): PlayerActor                 — motor + health + (injected) combat
+mechanics/combat        createCombatKit(): CombatKit                    — swipes, charge spin, lock-on, shuriken, assassination
+mechanics/enemies       createNinja: EnemyFactory                       — perception, awareness FSM, squad tactics
+mechanics/boss          createShogun: EnemyFactory                      — shogun FSM, attacks, poise, phases
+world                   buildRiverValley(seed): Level, builders, validateLevel
+```
+
+Rules: mechanics never import `three`, `render`, `ui`, or another mechanics module's folder — only `core/**` (not
+`core/three.ts`, `core/greybox.ts`) and `mechanics/shared/**`. Cross-module needs are injected by the page / game.
+`src/world/**` imports only `core/**` (it copies the `REACH` numbers it needs; its POC page may import mechanics).
+Integration convention for every body: semi-implicit Euler at `FIXED_DT` — gravity into `vel.y` first
+(`kinematics.ts` `applyGravity`), then `physics.moveAndCollide(body, dt, { wasGrounded, stepHeight, snapDown })`.
+
+Wiring (every POC page and `src/game/registry.ts`):
+
+```ts
+const sim = new Sim(level);
+const kit = createCombatKit();                               // one per Sim
+const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
+sim.add(player);                                             // player FIRST: enemies see this step's player state
+spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+// per step:  sim.step(input.sample(dt), FIXED_DT * timeScale)        per frame: buildHudView(sim.actors, sim.player, paused)
+```
+
+Actor ids: player = `PLAYER_ID` (1); enemies = their `EnemySpawn.id`; projectiles / runtime = `ctx.nextId()`.
+
+### 1.1 The player seam (motor ↔ combat) — `shared/player.ts`
+
+Per step, inside `PlayerActor.update(ctx)`:
+
+1. timers (health, regen, respawn);
+2. `directive = combat.update(ctx, self, motor)` — combat reads `ctx.input` and last step's `MotorView`, advances its
+   attack and lock-on machines, delivers hits, and returns a `MotorDirective`;
+3. the motor steps with that directive (it alone writes `pos` / `vel` / `yaw`);
+4. `view()` = motor anim, replaced by `directive.anim` when present; `targetId` = `directive.targetId`.
+
+`MotorDirective` is rebuilt every step (stateless), so nothing can leave the motor locked:
+
+| Field | Meaning |
+|---|---|
+| `moveScale` | input authority 0..1; 0 removes input only (momentum still slides under friction) |
+| `gravityScale` | air swipe / spin hang |
+| `allowJump`, `allowDodge`, `allowTurn`, `allowParkour` | what the motor may start this step; a dodge that starts always cancels the combat action |
+| `maxSpeed` | caps speed from input (no sprint while charging) |
+| `faceYaw` | lock-on strafe: body turns toward this yaw, moves in any direction at `MOVE.strafeSpeed`; sprint, slide and all parkour modes ignore it |
+| `snapYaw`, `setVelXZ`, `setVelY`, `snapTo` | one-shots: face now, replace horizontal / vertical velocity, teleport if the body fits |
+| `invulnerable`, `noise`, `targetId`, `anim` | combat-granted i-frames, sword noise, lock target id for the view, animation override |
+
+`FREE` = no constraint. `ROOTED` = `moveScale` 0 **and** `setVelXZ` (0,0) every step, no jump / dodge / turn / parkour —
+the assassination strike uses `{ ...ROOTED, invulnerable: true, anim }`.
+
+The Player calls `combat.interrupt(reason)` on `'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour'` (parkour = the motor
+entered a mode where `canAttackIn(mode)` is false). `testing/stubs.ts` `StubPlayer` is the reference implementation;
+`createPlayer` must pass the same seam tests (`shared.test.ts` › "player seam").
+
+`receiveHit` on the player, in order: dead → `NO_HIT`; dodge i-frames → emit `perfectDodge` once per dodge, return
+`EVADED`; mercy invulnerability or `directive.invulnerable` → `EVADED`; else damage, knockback, `playerDamaged`, hitstun
+(`PLAYER.hitstun`, or `hitstunHeavy` for a `heavy` hit) + mercy window, `combat.interrupt('hurt')`; at 0 HP `playerDied`,
+respawn after `PLAYER.respawnDelay` at the last checkpoint.
+
+No stale state: while the motor is `hurt` or `dead`, right after a respawn, and from the step a dodge starts, the
+directive in force is `FREE`. Death clears `hidden` and noise. Respawn resets every motor flag.
+
+Hazards (`deepWater`, `killVolume`, falling below `level.bounds`) are not an instant kill: lose 1 pip, return to the last
+safe ground with the mercy window; dead only at 0 HP.
+
+### 1.2 Damage, poise, hit volumes — `shared/damage.ts`, `shared/hitbox.ts`
+
+- Attackers always call `deliverHit(ctx, target, makeHit(attacker, target, spec))`. It emits `hit`, or `deflect` when
+  armour / invulnerability stopped it (not when a dodge evaded it), plus `timeScale` hit-stop and `shake` from `FEEL`.
+  Victims emit only their own events (`playerDamaged`, `playerDied`, `perfectDodge`, `bossDefeated`).
+- Hit volumes are tested against the targets' body boxes (`Actor.bounds()`):
+  `Wedge` (horizontal pie slice with thickness: `center`, bisector `dir`, `radius`, total `arc`, `halfHeight` or
+  `yMin..yMax`) for swipes, slashes and the shogun's sweep; `targetsInSphere` (optional height band) for the spin, slam
+  and anti-air; `targetsInCapsule` for thrusts; `targetsInRing` for the ground shockwave. `HitOnce` = one hit per target
+  per swing.
+- **Walls block melee**: every query requires `clearPath` (solids and terrain) from the attack origin to the body; opt
+  out with `throughWalls` only for attacks meant to penetrate.
+- Stagger and poise (captain decision, `contract.ts` `HitInfo.heavy`): a `heavy` hit always staggers ninjas and the
+  player. Shoguns ignore hit-stagger and stagger only when their poise pool breaks. Poise damage travels on the hit as
+  `MechanicsHitInfo.poiseDamage` (`HitSpec.poiseDamage` → `makeHit` → `deliverHit` → `receiveHit`; read with
+  `poiseOf(hit)`), never scaled by HP resistance. Heavy player hits: finisher, spin at charge ≥ 0.5, assassination.
+- Projectiles resolve the earliest impact along each step's segment (`segmentBox` entry `t` on inflated body boxes vs.
+  the `raycast` `t` for solids / terrain).
+
+### 1.3 Targeting — `shared/targeting.ts`
+
+- **Lock-on** (Q / middle mouse, toggle): `pickLockTarget` chooses the living hostile nearest the **screen centre**
+  (smallest angle between the camera view direction and camera → chest), within 22 m of the player, within 30° of the
+  view direction, visible from the player's chest. The lock drops when the target dies or passes 28 m, or after 2 s
+  without line of sight; when the target dies it jumps to the best target within 10 m, else unlocks. Combat owns the
+  state, emits `lockOn`, reports `CombatHud.lockOn` (chest position) and `MotorDirective.targetId`, and sends `faceYaw`
+  so the motor strafes. Sprinting or any parkour move keeps the lock but frees the body.
+- **Soft target** (no lock): on every swipe start `pickSoftTarget(wantDir)` — `wantDir` = move input if held, else
+  camera forward — picks the best enemy within 4.5 m and 60°; the swipe `snapYaw`s to it and its forward step
+  (`stepTowardTarget`) stops 1.3 m short. With no target the swipe goes along `wantDir`. This is what makes melee work
+  with the mouse only loosely aimed.
+- **Shuriken aim** (`throwDirection`): lock target's chest → else a hostile within 4° of the camera ray (aim assist) →
+  else the point under the screen centre (`aimPoint`: camera ray vs. world, 60 m).
+
+### 1.4 Perception and stealth — `shared/perception.ts`
+
+- The player publishes `stealth(): { sneaking, hidden, noiseRadius }` each step. `hidden` = sneaking inside a `grass`
+  zone and not attacking.
+- Enemies sense only through `canSee` (range; horizontal cone ± 50° around yaw; vertical limits +30° / −60°, so perches
+  and rooftops are blind spots; line of sight to head, chest or shins; `shadow` zones × 0.55 range; hidden → seen only
+  within 2.5 m), `detectionRate` (meter fill per second) and `canHear` (noise radius, walls do not block).
+- Assassination: `assassinationOpening(attacker, target)` is the rule. `'above'` — attacker's feet 0.6–8 m over the
+  target's head within 2.5 m horizontally (falling, or standing on a wall, roof or ledge) — needs no sneak. `'behind'` —
+  within 2.2 m, level (± 1 m), inside the 70° half-cone around the target's back — requires the attacker to be
+  **sneaking** (`stealth().sneaking`, the motor state of the previous step; pressing sneak and attack together swipes).
+  Enemies implement `canBeAssassinatedBy` = alive ∧ awareness ∈ {unaware, suspicious} ∧ `assassinationOpening`.
+  Combat calls `findAssassinationTarget` every step.
+
+### 1.5 Event conventions (agreed with VFX and the captain)
+
+| Event | `pos` | Notes |
+|---|---|---|
+| `swipe` | attacker's chest (arc centre) | `dir` = BISECTOR of the arc (horizontal unit), `arc` = total swept angle, `radius` = reach, `planeNormal` = `swipePlaneNormal(dir, tiltDeg)`. Even `comboIndex` sweeps right-handed about `planeNormal`, odd sweeps back. Emitted at swipe start. Enemy slashes and the shogun's sweep emit it too. |
+| `chargeStart` / `chargeRelease` | chest | `chargeRelease.radius` = actual hit radius |
+| `hit` / `deflect` | contact point (default: target body centre) | emitted by `deliverHit` only (and by combat for a cut shuriken) |
+| `jump` / `land` / `dodge` / `footstep` | feet | `footstep` every 0.32 s walking, 0.24 s running, 0.17 s sprinting; `surface` from the ground solid's material, `'terrain'`, `'grass'` (in a grass zone) or `'water'` |
+| `wallContact` | contact point at chest height | on entering wall run / wall slide / climb, with the wall `normal` |
+| `splash` | point on the water surface | size 0..1 |
+| `awareness` / `enemyTelegraph` | enemy feet | every ninja slash and throw and every boss attack emits a telegraph at wind-up start; `duration` = real (phase-scaled) time until the strike is active; kinds: ninja `slash` / `throw`, boss `sweep` / `slam` / `thrust`, boss anti-air → `slash` |
+| `assassinate` | target body centre | by player combat once per assassination / ambush, before its `hit`; `yaw` = attacker's yaw |
+| `lockOn` | — | by player combat whenever the lock target changes (`null` = unlocked) |
+| `throw` | spawn point | via `throwShuriken` only |
+
+## 2. Movement and parkour — `rn/movement` (top priority: game feel)
+
+Files: `src/mechanics/player/**` (`motor.ts`, `player.ts`, `index.ts` exporting `createPlayer`, tests),
+`pages/movement.html`, `src/poc/movement/**`.
+
+### Controls (left hand + mouse)
+
+| Input | Action |
+|---|---|
+| W A S D | move, camera-relative |
+| Space | jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide |
+| Shift (press) | dodge roll / air dash (i-frames) in the move direction (back-step with no direction) |
+| Shift (hold) or X | sprint; latches while you keep moving |
+| C / Ctrl | sneak (hold, slow and silent) · slide (press while running) · let go of a wall / ledge |
+| mouse | look; the camera never needs to be aimed to traverse |
+
+Parkour is contextual and automatic: running or jumping into a wall wall-runs, a climbable face is grabbed by moving
+into it, ledges are grabbed and mantled by holding toward them, low obstacles vault. No extra key.
+
+### State machine
+
+```
+ground ─Space→ air ─land→ ground                 ground ─C/Ctrl @≥6 m/s→ slide ─Space→ air (long jump)
+air ─into wall, falling→ wallSlide ─Space→ air (wall jump)        slide ─timeout / slow→ ground (crawl if no headroom)
+air/ground ─wall @≥6 m/s, mostly along it→ wallRun(along) ─1.1 s / wall ends→ air ; ─Space→ wall jump
+air/ground ─wall @≥6 m/s, mostly into it→ wallRun(up) ─0.5 s→ ledgeHang | wallSlide ; climbable → climb
+air/wallRun/wallSlide ─climbable face or 'climb' zone + toward→ climb ─top→ mantle → ground
+air/wallSlide/wallRun/climb ─ledge in reach→ ledgeHang ─W or Space→ mantle ; ─S+Space→ wall jump ; ─C→ drop
+ground ─obstacle ≤ 1.25 m @≥5 m/s→ mantle(vault) → ground        ground ─Shift→ dodge → ground      air ─Shift→ airDash → air
+any ─hit→ hurt (0.25 s, heavy 0.4 s) → ground/air                any ─0 HP→ dead → respawn at checkpoint
+any ─deepWater / killVolume→ −1 pip, back to last safe ground    water ─speed ≥ 10.5 at the surface→ waterSkim, else wade / swim
+```
+
+`AnimState` mapping: ground → idle / walk / run / sprint / skid / land / crouch / sneak / waterSkim; air → jump /
+doubleJump / fall / wallJump; `wallRun` (along; `wallNormal` set), `wallRunUp`, `wallSlide`, `climb` (`wallNormal` +
+`climbDir`), `ledgeHang`, `mantle`, `vault`, `slide`, `dodge`, `airDash`, `swim`, `hurt`, `dead`.
+
+### Tuning (`MOVE`, `PLAYER`)
+
+| Group | Values |
+|---|---|
+| Ground | sneak 2.2, walk 3.5, run 8.5, sprint 12.5 m/s. Velocity steers toward `moveDirWorld(input)` × speed: accel 60, decel 70 m/s². Body yaw follows the velocity (16 rad/s, 9 while sprinting). Auto step 0.4 m, snap-down 0.3 m. Sprint: X, or Shift still held 0.2 s after its dodge; it latches while move input stays > 0.7 and survives 0.3 s of airtime / wall contact / slide. |
+| Jump | gravity 32 rising, × 1.35 falling, × 0.6 at the apex while Space is held; terminal 38. Jump 12.1 m/s → 2.2 m apex; release cuts vy × 0.45. Double jump 10.4 m/s (+1.6 m), once per airtime; restored by ground, wall jump, wall run, climb, ledge. Air accel 22, air decel 4. |
+| Forgiveness | coyote 0.10 s, jump buffer 0.12 s, wall coyote 0.10 s, wall stick 0.15 s, ledge re-grab delay 0.25 s. |
+| Wall run | Any vertical solid face ≥ 1.5 m tall (steep terrain is not runnable). Contact at ≥ 6 m/s: velocity within 60° of the wall plane → run **along** it at max(entry speed, 10.5) for up to 1.1 s with gravity × 0.12 (≈ 11 m); otherwise run **up** it at 9.5 m/s decaying over 0.5 s (≈ 3 m), ending in a ledge grab or wall slide. Once per wall until grounded or wall-jumped. |
+| Wall slide / jump | pressing into a wall while falling caps fall speed at 4 m/s. Wall jump: 7.5 m/s along the normal + 11.5 up, tangential speed kept, 0.14 s input lock toward the wall. |
+| Climb | `climbable` faces and `climb` zones. W / S = up 4.2 / down 5.5, A / D = sideways 3.5 as seen facing the wall. Space = climb leap (10 m/s along the held direction, default up; re-grabs; 0.25 s cooldown); S + Space = wall jump away; C = let go. Reaching the top mantles automatically. |
+| Ledge | grab when a solid's top edge is within +0.45 / −0.3 m of the body top and there is room to stand on it. Mantle 0.22 s. Vault: grounded, ≥ 5 m/s, obstacle ≤ 1.25 m with room on top → 0.2 s, speed kept. |
+| Slide | C / Ctrl at ≥ 6 m/s on the ground: speed × 1.15 (cap 15), friction 7, ≤ 0.8 s, body 1.05 m. Space = long jump (speed kept, 11 m/s up). Under a low ceiling it becomes a 3.5 m/s crawl until there is headroom. |
+| Dodge | fires on the Shift press: roll 0.34 s, 13 → 7 m/s (≈ 3.4 m), i-frames 0.03–0.25 s, body 1.05 m, cooldown 0.5 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
+| Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, `splash`); horizontal speed ≥ 10.5 at the surface → run on it for up to 1.6 s at any depth; deeper → swim 3.5 m/s (jump × 0.8). `deepWater` zones while submerged are a hazard. |
+| Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 3 m) heal fully and set the respawn. |
+| Stealth out | sneak on the ground: 2.2 m/s, body 1.05 m, noise 0. Noise radii: walk 3, run 7, sprint 10, hard landing 8 m (one step). |
+
+Derived envelope (`REACH`, used by the world; measured values asserted in `shared.test.ts`): auto step 0.4, vault 1.25,
+single jump 2.2 m (feet), double 3.8; ledges up to 3.6 m with a jump + grab, 4.5 m with a wall run up + grab; flat gap
+6.2 m running, 9.1 m sprinting; ≈ 11 m along a wall.
+
+### Acceptance
+
+- Unit tests (scripted input on `makeTestLevel()`): jump apex 2.2 m ± 0.1; variable jump; coyote and buffer at their
+  limits and one frame beyond; one double jump per airtime; camera-relative movement for four camera yaws; sprint via X
+  and via held Shift (the Shift press still dodges first), latch and its release; wall jumps climb the test shaft
+  (x −44…−41, z 70…78, 10 m) to the top; wall run along the long wall (x 32…34, z 70…100) covers ≥ 8 m without touching
+  the ground; wall run up + ledge grab tops a 4 m wall; climbing + auto-mantle tops the 12 m cliff (z 80) and reaches
+  the plateau; 4-way climbing moves sideways; ledge grab then mantle onto the 6 m ledge; vault over the 1 m wall at
+  (4, 20) keeps ≥ 80 % speed; slide passes the 1.1 m tunnel (x 14…24, z 88…92, on the plateau) and cannot stand inside
+  it; dodge travels 3.1–3.7 m with i-frames only inside the window; air dash once per airtime; water skim crosses the
+  10 m stream at sprint speed, walking wades; no tunnelling at 38 m/s; hazards cost a pip and return to safe ground;
+  the `receiveHit` flow; the seam tests of `shared.test.ts` re-run against `createPlayer`.
+- A scripted "flow run" test chains sprint → vault → jump → wall run → wall jump → ledge grab → mantle on the test range.
+- Emits `jump`, `land`, `dodge`, `wallContact`, `footstep`, `splash`, `playerDamaged`, `playerDied`, `playerRespawn`,
+  `checkpoint`, `perfectDodge` per §1.5.
+
+### POC `pages/movement.html` (port 5174)
+
+Third-person on the greybox test range: `createStage`, `GreyboxWorld`, `GreyboxCharacters`, `ThirdPersonCamera` (follow
+with collision), `Input` (pointer lock), `Loop`, `Sim`. Three `TrainingDummy` targets. Debug HUD on the overlay (F1):
+mode, speed, sprint latch, coyote / buffer timers, i-frame flag, wall normal, last events. T = teleport to the next
+feature (meadow, vault wall, stream, cliff, wall-run wall, shaft, plateau tunnel, fort wall), G = respawn at start.
+Controls listed with `pocOverlay`.
+
+Dependencies: none (`noCombat()`). **Deliver v1 first** (run / sprint / jump / double jump, dodge + air dash, sneak +
+slide, wall slide + wall jump, wall run along + up, climb, ledge + mantle, vault) then v2 (water, polish, feel notes).
+
+## 3. Combat and weapons — `rn/combat`
+
+Files: `src/mechanics/combat/**` (`playerCombat.ts`, `lockOn.ts`, `shuriken.ts`, `kit.ts`, `index.ts`, tests),
+`pages/combat.html`, `src/poc/combat/**`. Exports: `createCombatKit(): CombatKit` (integration entry point), plus
+`createPlayerCombat(deps)` and `createShuriken` (registry-less, for tests).
+
+### Controls
+
+| Input | Action |
+|---|---|
+| left mouse / F | shadow swipe (tap ×3 = combo); keep held ≥ 0.3 s then release = circular charge spin |
+| right mouse / R | throw a shuriken at the screen centre (lock target if locked) |
+| E (or left mouse) when the prompt shows | assassinate |
+| Q / middle mouse | lock on to the enemy nearest the screen centre / unlock |
+| Shift | dodge (cancels a swipe) |
+
+### State machine (inside `PlayerCombatModule`)
+
+```
+idle ─interact or attack pressed, assassination target→ assassinate (plunge if 'above' → strike → 0.45 s rooted) → idle
+idle ─attack pressed→ swipe[i] (startup → active → recovery)     airborne → airSwipe (max 2 per airtime)
+swipe[i] ─press buffered ≥ 0.10 s in→ swipe[i+1]  (i = 0,1,2; after 2 the combo ends)
+swipe ─attack still held 0.30 s after the press and the swipe finished→ chargeWindup ─release→ chargeSpin → recover → idle
+any (canThrowIn) ─throw pressed, ammo > 0→ throw (overlay: never slows a run; not during swipe active frames)
+any ─interrupt(hurt | dead | dodge | parkour | respawn)→ idle (charge lost; lock kept except on dead / respawn)
+lock: Q toggles; maintained every step per §1.3
+```
+
+### Tuning (`COMBAT`, `FEEL`)
+
+| Move | Frames (s) | Volume | Damage / poise | Motor directive |
+|---|---|---|---|---|
+| Swipe 1 / 2 | 0.05 / 0.07 / 0.13 | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 5 m/s, `stepTowardTarget`); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
+| Swipe 3 (finisher, heavy) | 0.08 / 0.08 / 0.22 | wedge 2.5 m, 110°, ± 1.3 m | 14 / 16, knockback 9 | step ≤ 8 m/s |
+| Air swipe | 0.04 / 0.08 / 0.14 | wedge 2.2 m, 200°, ± 1.3 m | 10 / 8 | `gravityScale` 0.5 while active; on hit pogo `setVelY` 6.5; two per airtime |
+| Charge spin | windup from 0.30 s held, full at 1.0 s; 0.22 active, 0.25 recovery (dodge / jump cancel from 0.10) | sphere 3.0 → 3.8 m in a ± 1.1 m band | 22 → 40 / 30 → 55, knockback 11, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelXZ` facing × 4.5 → 8, `gravityScale` 0.2 |
+| Shuriken | 0.06 startup, 0.22 between throws | 38 m/s, flat 0.35 s then gravity 6, life 1.6 s, radius 0.18 m | 8 / 2 (× 2 damage on an unaware target) | none (`anim: 'throw'` with `aim` only) |
+| Assassination | plunge ≤ 0.7 s, then 0.45 s | `findAssassinationTarget` | 9999, heavy, kind `assassination` | 'behind': first step `snapTo` + `snapYaw` (`assassinationSnap`), then `{ ...ROOTED, invulnerable }`. 'above': each step `setVelXZ` toward the target + `setVelY` −22 + `invulnerable`, no jump / dodge / parkour, until the feet reach the target's head or the ground; then strike and `ROOTED` |
+
+- `swipe` events per §1.5; `noise` 7 m in the directive while a swipe or spin is active.
+- Ammo: 5 shurikens, +1 every 2.5 s below max. A shuriken sticks in solids / terrain for 4 s (`projectileImpact`;
+  enemies treat it as a noise of radius 9 m at the impact point).
+- Shuriken cutting: the kit's registry holds every live shuriken its factory made. During swipe / spin active frames
+  combat tests each live, un-stuck, enemy-faction shuriken's position against the active volume and kills it, emitting
+  `deflect { attackerId: player id, targetId: projectile id, pos }`. Dead projectiles are pruned every update.
+- HUD: `hud()` → ammo, charge 0..1, prompt `'Assassinate'`, `lockOn` chest position.
+
+### Acceptance
+
+- Unit tests with `StubPlayer` + `TrainingDummy` + `scriptedInput`: tap = one swipe, hit only in active frames, once per
+  target; 3 presses = `comboIndex` 0,1,2 and 34 applied on a ≥ 34 HP dummy, a 30 HP dummy dies on the third; 4th press
+  starts a new combo; soft target: a swipe with the camera 40° off still turns to and hits the nearby dummy, and with
+  two dummies the one along the held move direction is chosen; the step stops at strike distance; hold 1.0 s + release
+  = spin charge 1, 40 damage, heavy; release at 0.2 s = no spin; dodge interrupts; hurt clears charge; lock-on picks the
+  screen-centre enemy, emits `lockOn`, sends `faceYaw`, drops on death / range / lost sight, retargets; ammo and regen;
+  shuriken hits the nearest body in line, sticks in walls and terrain, aims at the lock target / assisted target /
+  screen-centre point, doubles on an unaware target; assassination from behind requires sneaking, from above does not,
+  refused in front / alert; emits `assassinate`; the plunge lands on the target from a 6 m wall; ROOTED from a sprint;
+  nothing hits through a wall; `poiseDamage` on every hit; `swipe` events carry bisector `dir`, `arc`, `planeNormal`.
+- Works unchanged when `StubPlayer` is replaced by `createPlayer`.
+
+### POC `pages/combat.html` (port 5175)
+
+Third-person arena on the test range meadow: respawning dummies (30 HP), an armoured gold "shogun" dummy (320 HP, × 0.5),
+an unaware dummy facing away (sneak assassination), an unaware dummy below the crate stack / a wall (plunge). Overlay:
+HP, ammo pips, charge bar, combo index, prompt, lock reticle (`stage.project`), floating damage numbers, event log.
+F1 draws the active hit volumes as wireframes. Honour `timeScale` and `shake`.
+
+Dependencies: none for v1 (`StubPlayer`). After movement is on `main`: merge, swap to `createPlayer`.
+
+## 4. Enemy ninjas and stealth — `rn/enemies`
+
+Files: `src/mechanics/enemies/**` (`ninja.ts`, `squad.ts`, `steer.ts`, `index.ts` exporting `createNinja`, tests),
+`pages/enemies.html`, `src/poc/enemies/**`.
+
+### Awareness FSM (per ninja; emits `awareness` on every change)
+
+```
+unaware (walk the EnemySpawn.patrol loop at 2.2 m/s, pausing 1.5 s at each point; or stand guard facing spawn.yaw)
+  ─meter ≥ 0.35 or noise heard→ suspicious (turn, pause 0.6 s, walk to the stimulus at 3.5 m/s, look around; 3 s) ─nothing→ unaware
+  ─meter ≥ 1, a surviving hit, or the group shout→ alert (combat)
+alert ─no sight 2.5 s→ searching (go to the last known position, sweep yaw, 5 s) ─seen→ alert ; ─timeout→ unaware (walk back)
+```
+
+Meter: `+detectionRate·dt` while `canSee`, `−0.4·dt` otherwise. Time to alert: 0.25 s at ≤ 5 m, 1.0 s at 16 m, doubled
+against a sneaking player. Alert vision range 24 m. Shout: 0.5 s after a ninja goes alert by itself, every living member
+of its `groupId` within 28 m gets `notice(…, 'group')`; killing it first prevents the alarm. Assassinations are silent.
+
+### Movement (no navmesh in v1)
+
+Steering on the heightfield: seek the goal in a straight line; probe 1.5 m ahead (`groundHeight`, a body-box `isFree`
+check, and a wall contact from `moveAndCollide`) — a step ≤ 0.4 m is walked, an obstacle ≤ 2 m is jumped (11.5 m/s), a
+drop ≤ 6 m is taken, anything else makes it slide along the wall normal / try the other side for 1 s. Never enter
+`deepWater` or `killVolume`. Unreachable for 2 s (e.g. the player is on a roof) → hold position and throw. Chase 7.5 m/s.
+v2: climbing pursuers on climbable faces.
+
+### Combat (alert), coordinated by one `Squad` per `groupId` per Sim
+
+- Tokens: at most 2 melee attackers and 1 thrower act at once. Others circle the player on a ring of radius 3.5 m,
+  spread evenly around it (so the player is flanked from all sides in 3D), or hold a throw slot (8–18 m with sight).
+- Melee: within 1.9 m → telegraph 0.42 s (`windup`, `enemyTelegraph` 'slash') → lunge 9 m/s for 0.12 s toward the
+  player's position at telegraph end, wedge 2.0 m / 110° / ± 1.0 m active 0.10 s (`attack`, `swipe` event), damage 1,
+  knockback 7 → `recover` 0.5 s (the punish window) → release the token, rejoin the ring.
+- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw') → shuriken 22 m/s at the player's chest (no lead: strafing or a
+  dodge avoids it); cooldown 2.2–3.4 s; only with line of sight.
+- Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
+  0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
+  id while alert.
+
+### Acceptance
+
+- Unit tests with `StubPlayer` (player added to the Sim first): patrol follows its route; a player in the cone fills the
+  meter in the tuned times, twice as slow when sneaking; behind, behind a wall, above the vertical limit, or hidden in
+  grass beyond 2.5 m never alerts; noise → suspicious → investigates the spot; group alert after the shout delay, none
+  if the spotter dies first; `canBeAssassinatedBy` per §1.4; assassination hit kills silently; melee telegraph → strike
+  timing, damage through `deliverHit`, evaded by dodge i-frames (`perfectDodge`); never more than 2 melee tokens in a
+  4-ninja squad; ring slots spread around the player; throws only with sight; a hit interrupts a telegraph; heavy
+  staggers; alert → searching → unaware returns to post; steering jumps a 1 m block and refuses deep water; two Sims
+  share no squad state. Deterministic (`Rng` seeded by spawn id).
+
+### POC `pages/enemies.html` (port 5176)
+
+Third-person on the test range with its ninja groups plus a 4-ninja squad near the spawn. Player = `StubPlayer` with a
+tiny POC-local attack (F / left mouse = 10-damage wedge with soft target; E or attack on a `findAssassinationTarget`
+result = assassination) until combat merges. Debug (F1, on by default): vision cones drawn on the ground, tinted by
+meter; the player's noise ring; awareness labels (`stage.project`); ring slots and tokens; last-known-position marker.
+G = ghost (enemies ignore the player), T = teleport between groups.
+
+Dependencies: none for v1. Later: merge `main` for `createPlayer` and the combat kit.
+
+## 5. Shogun boss — `rn/boss`
+
+Files: `src/mechanics/boss/**` (`shogun.ts`, `attacks.ts`, `index.ts` exporting `createShogun`, tests),
+`pages/boss.html`, `src/poc/boss/**`.
+
+### State machine
+
+```
+dormant (stands in the courtyard, 'idle', unaware) ─player inside Fort.courtyard and seen (≤ 18 m), or hit→ engaged (bossEngaged)
+engaged: approach (2.6 m/s; turns 2.6 rad/s) → choose attack by range / phase → telegraph (tracks 1.2 rad/s) → active (yaw locked) → recover → approach
+any ─poise ≤ 0→ stagger 1.8 s (damage taken × 1.5) → approach            hp ≤ 0→ dead (bossDefeated)
+player dead or outside the courtyard for 6 s → walk back to his post, refill poise (not HP), wait alert
+```
+
+| Attack | Use when | Telegraph | Hit | Damage | Recover | Answer |
+|---|---|---|---|---|---|---|
+| Sweep | player within 3.8 m, inside his front 160° | 0.70 s | wedge 4.4 m / 160°, only 1.1 m tall from his feet, 0.16 s | 2, knockback 11 | 0.9 s | jump over it, or roll through |
+| Slam | within 3.4 m, or after a whiffed sweep | 0.90 s | sphere 2.8 m centred 2.6 m in front, then a ground ring expanding 12 m/s to 9 m (0.7 m tall, 0.8 m thick) | 3 (ring 1) | 1.3 s | sidestep behind him; jump the ring |
+| Thrust (phase 2+) | 5–13 m away | 0.55 s | dash 15 m/s for 0.45 s along his yaw; capsule radius 1.2 m reaching 2.6 m ahead | 2, knockback 13 | 0.8 s; hitting a wall stuns him 1.2 s | dodge sideways or through; bait him into a wall |
+| Anti-air (phase 2+) | player above him within 3.4 m | 0.40 s (telegraph kind `slash`) | sphere 3.4 m centred 3.2 m above his feet, 0.12 s | 2 | 0.7 s | air dash away |
+
+- 320 HP; damage taken × 0.5 (shuriken × 0.25); knockback × 0.15. All his attacks: kind `shogunHeavy`, `heavy: true`.
+- Poise 100, reduced by `poiseOf(hit)`; regenerates 12/s after 2 s without a hit. At 0: stagger 1.8 s (`staggered: true`
+  on that hit), then poise refills. It is his only stagger.
+- Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, anti-air and sweep → sweep chains; 3 (≤ 30 %)
+  telegraphs × 0.8 and a second ring 0.4 s after the first. Each phase change: 1 s roar, `shake`.
+- Ambush: while dormant `canBeAssassinatedBy` follows `assassinationOpening`; that hit deals 30 % of max HP once,
+  engages him and staggers him 1 s. Afterwards he cannot be assassinated.
+- `bossInfo()` feeds the HUD boss bar via `buildHudView`. `view()`: kind `shogun`, height 2.9, `targetId` = player.
+
+### Acceptance
+
+- Unit tests with `StubPlayer` on a small courtyard level: dormant until the player is inside and seen; `bossEngaged`
+  once; each attack's telegraph and active timing and its `enemyTelegraph` duration; sweep hits a standing player,
+  misses a jumping one and one behind him; the ring misses a jumping player; a roll through the sweep gives
+  `perfectDodge`; thrust wall-stun; damage × 0.5, shuriken × 0.25; hits never interrupt a telegraph; poise break after
+  the expected hits, stagger × 1.5 damage, poise regen; phases at 60 % / 30 %; ambush 30 % once; a player circling
+  behind him at run speed out-turns him; `bossDefeated` once; boss bar only while engaged. Deterministic.
+
+### POC `pages/boss.html` (port 5177)
+
+Third-person fight in the test range fort (or a POC-local courtyard): climb the 8 m wall or use the gate, drop in.
+Player = `StubPlayer` + a tiny POC-local attack (wedge 10 damage / 8 poise; hold = heavy sphere 40 / 55; E = ambush)
+until combat merges. Overlay: boss HP + poise bars, phase, player pips; telegraph volumes drawn on the ground before
+they turn active (always on); the ring. 1 / 2 / 3 force a phase, G = ghost, T = teleport into the courtyard.
+
+Dependencies: none for v1. Later: merge `main` for the real player and combat.
+
+## 6. World construction — `rn/world`
+
+Files: `src/world/**` (`builder.ts`, `terrain.ts`, `fort.ts`, `riverValley.ts`, `metrics.ts`, `validate.ts`, `index.ts`,
+tests), `pages/world.html`, `src/poc/world/**`.
+
+`buildRiverValley(seed = 1): Level` — a 600 × 600 m valley on a 301 × 301 heightfield (2 m cells; far below the
+4096 × 4096 budget), origin at the centre, the river flowing north → south through the middle:
+
+| # | Region | Purpose | Contents |
+|---|---|---|---|
+| 1 | South meadow and village | start, teaches run / sprint / jump / vault | player spawn, checkpoint, houses (box solids with roofs to run on), torii, low walls, tall grass, ninja group 1 (3, patrol) |
+| 2 | River and banks | water skim, bridges | meandering `River` 10–16 m wide carved 1.5–3 m into the terrain; shallow fords, stepping rocks, two bridges (box decks), `deepWater` pools, reeds |
+| 3 | West pine terraces | jump / ledge grab / slide | terraced hillside (flat tops stepping 1.5–3.5 m, cliff faces as climbable boxes), fallen-trunk slide gaps (1.2 m), ninja group 2 with a perch above its patrol |
+| 4 | East bamboo cliffs | wall run / wall jump / climb | 10–18 m climbable cliff boxes, a wall-run gallery along a gorge, two wall-jump shafts (3 m wide), `climb` vine zones, ninja group 3 |
+| 5 | Heron Gate (outpost fort, east bank, mid-valley) | first fort to scale, shogun 1 | 8 m climbable walls, gate, corner tower, courtyard ≥ 30 × 30 m with `fortInterior`, `shadow` under roofs, ninja group 4 outside the gate |
+| 6 | North gorge and waterfall | chained parkour at speed | river narrows between cliffs; ledges, sprint gaps ≤ 7 m, wall-run walls over the water, `killVolume` far below, checkpoint |
+| 7 | High plateau | open combat | ninja groups 5 and 6 (4–5 each, crossing patrols), grass and shadow pockets, pines |
+| 8 | Kurokawa Keep (north, on the plateau) | finale, shogun 2 | outer wall 10 m climbable, inner yard, tiered roofs, courtyard ≥ 36 × 36 m, wall guards |
+
+Rules the data must satisfy (`validateLevel(level): string[]`, empty = valid; unit-tested with broken levels):
+
+- Terrain: `cols × rows = heights.length`, both ≤ 4096; the walkable main route has slope ≤ 35° (physics blocks > 50°);
+  valley rim rises steeply so the player cannot leave; `level.bounds` inside the terrain; a `killVolume` below.
+- Traversal envelope (copy into `metrics.ts`): auto step ≤ 0.4 m; vault ≤ 1.25; single jump ≤ 1.7 (design), double
+  ≤ 3.2, jump + ledge grab ≤ 3.6, wall run up + grab ≤ 4.5; flat gaps ≤ 4.5 (run), ≤ 7 (sprint), ≤ 11 (sprint + double),
+  ≤ 8 along a wall; shafts 2–4.5 m wide; slide gaps ≥ 1.15 m, standing headroom ≥ 1.9 m; taller needs a `climbable`
+  face, a `climb` zone or a shaft. A main route from the spawn through every region to both courtyards needs nothing
+  beyond these.
+- Cliffs, walls and anything climbable are box solids resting on (and sunk ≥ 0.5 m into) the terrain; box tops are the
+  walkable surfaces of terraces and roofs. No box face may leave a gap < 0.8 m that a body could wedge into.
+- Ids unique per kind; `EnemySpawn.id` unique in 2…9999; squads of 3–5 share a `groupId`; patrol points on walkable
+  ground with a straight clear line between consecutive points; every `Fort.bossSpawnId` names a shogun spawn with that
+  `fortId`; spawns, patrol points, checkpoints and the player start rest on ground (`groundHeight` ± 0.05) with headroom
+  (shogun 1.7 × 1.7 × 2.9 m); `courtyard` inside `bounds`, covered by a `fortInterior` zone, flat (± 0.3 m), containing
+  its shogun; every `entrance` box is free of solids; rivers: `points`, `widths`, `surfaceY` same length, terrain under
+  the centreline below the surface.
+- Decor is visual only (`pos` on the ground, seeded scatter): pines, bamboo groves, reeds, rocks, lanterns, torii,
+  banners, blossoms, boats, mist. Trees the player can climb or run along are ALSO solids (`tag: 'trunk'`).
+  Consistent `tag`s: `cliff`, `terrace`, `rock`, `trunk`, `bridge`, `house`, `roof`, `fort-wall`, `gate`, `tower`,
+  `beam`, `pillar`, `ledge`; a fort's solids share `group` = fort id. Optional `terrain.paint` (0 earth, 1 grass, 2 rock,
+  3 shore, 4 path) marks the main route as path.
+- Same seed → deep-equal `Level` (no `Math.random`, no `Date`).
+
+### Acceptance
+
+- `validateLevel(buildRiverValley())` returns `[]`; determinism test; `makeTestLevel()` findings listed for the captain.
+- Route test: walk a polyline of the main route sampling `groundHeight`: no step > the envelope between samples without
+  a declared feature (bridge, cliff, shaft) at that spot.
+- Counts: 2 forts, 2 shoguns, ≥ 6 ninja groups (≥ 20 ninjas), ≥ 6 checkpoints, ≥ 400 decor items, ≤ 1500 solids;
+  `buildRiverValley()` runs in < 200 ms.
+
+### POC `pages/world.html` (port 5178)
+
+The valley in 3D with `GreyboxWorld`: a `FlyCamera` tour (WASD + mouse, Space / C up / down, Shift fast) and markers
+for spawns, patrol routes, checkpoints, fort bounds / courtyards / entrances, zones (translucent boxes) and decor
+(coloured posts by kind). 1–8 jump to each region, M = top-down overview, V = validator findings on the overlay,
+Tab toggles a walking player (`DemoPlayer`-style or `createPlayer` once movement is on `main`) with the third-person camera.
+
+Dependencies: none for v1 (regions 1–5 + validator), then regions 6–8 and the playable toggle.
+
+## 7. Sequence
+
+| Stage | movement | combat | enemies | boss | world |
+|---|---|---|---|---|---|
+| v1 | 3D motor + parkour POC | swipes, spin, soft target, lock-on, shuriken, assassination on `StubPlayer` | perception, awareness, steering, melee, squads on `StubPlayer` | dormant → sweep + slam → poise → death on `StubPlayer` | builders, regions 1–5, validator |
+| v2 | water, polish from play notes | merge `main`, real player; shuriken cutting | merge `main`; real combat; throwers, climbing pursuers | phases 2–3, thrust, anti-air, ambush | regions 6–8, route test, playable toggle |
+| v3 | tuning from the user's play notes | tuning | body discovery, better pathing | gate closes on engage, summons | set-dressing with the art team |
+
+Each delivery: `npm run check`, dev server on the assigned port + `scripts/shot.mjs` in the same shell command,
+screenshot viewed, commit, push own branch, report. Then an Astra review of `git diff main...<sha>`; blocking findings
+fixed; the lead sends the captain `READY`.
+
+## 8. Decisions in force
+
+- Dodge fires on the Shift **press** (instant i-frames); keeping Shift held turns the exit into a sprint; X sprints
+  without dodging. Sprint latches while moving, so no key needs to be held for long.
+- Slide and sneak share C / Ctrl: fast = slide, slow = sneak.
+- Parkour is automatic on contact — no "parkour key".
+- Lock-on is optional; soft targeting and aim assist make the mouse a loose pointer, not a precision tool.
+- Double jump: yes. Shogun assassination: a one-time 30 % ambush. Health: slow regen out of combat + checkpoint heal.
