@@ -2,16 +2,30 @@ import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
+import type { CoverReach } from './cover';
 
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
 const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember = new T.Color('#ffce59');
-const crimson = new T.Color('#8e0f1c');
+/** The slam's ink and rim stroke widths, and how far the ribbon shader swells a stroke of width `w`
+ * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
+const shockInk = 0.34, shockRim = 0.07;
+export const swell = (w: number) => 1 + Math.abs(w) * 1.44 * 0.038;
+/** The Dragon Empress's right palm on her held cast pose, as Characters measured it in her frame: local x −0.407
+ * (her right), y 1.549, z +0.368 (forward); local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for her yaw. */
+export function empressPalm(pos: Vec3, yaw: number, out: T.Vector3) {
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  out.set(pos.x - 0.407 * c + 0.368 * s, pos.y + 1.549, pos.z + 0.407 * s + 0.368 * c);
+  return out;
+}
+const crimson = new T.Color('#8e0f1c'), vermilion = new T.Color('#ff3d12');
 export interface Support { y: number; nx: number; ny: number; nz: number }
 const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
 // The charge clock's brush layers: width (m), lift along the normal (m), colour.
 const RING_LAYERS = [[0.46, 0.05, new T.Color('#1b1315')], [0.28, 0.055, new T.Color('#d21e0a')], [0.1, 0.06, new T.Color('#ffce59')]] as const;
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
+/** The Hollow Ronin's spirit body: slate-grey ink with a cold indigo depth, under his blue wisps. */
+const slate = new T.Color('#4a5a70'), wraith = new T.Color('#1a2233'), frost = new T.Color('#b8e6f2');
 const bronze = new T.Color('#e48b40');
 const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
@@ -193,13 +207,11 @@ export class Encounters {
    * `arch` latches the side the dragon arches to (±1) for the whole cast; pass 0
    * to choose one. Returns the side used. */
   dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number, arch = 0) {
-    const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
+    const t = this.t;
     // Right palm as Characters measured it on the held cast pose, in her frame:
     // local x −0.407 (her right), y 1.549, z +0.368 (forward).
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
-    const palm = this.center.copy(pos);
-    palm.x += -0.407 * c + 0.368 * s; palm.z += 0.407 * s + 0.368 * c;
-    palm.y += 1.549; // the measured palm, whatever her collision height
+    const palm = empressPalm(pos, yaw, this.center);
     const grow = 0.25 + 0.75 * unit(power * 1.4), n = 16;
     // An S rising from the palm and arching over, as in the reference: the body
     // climbs, then levels out so the head turns side-on and its open jaw reads in
@@ -395,7 +407,12 @@ export class Encounters {
     this.brush(this.p, Stamp.Spill, 0.69, 0.69, this.t * 5, orange);
     this.brush(this.p, Stamp.Star, 0.91, 0.71, angle, bone);
   }
-  exposed(pos: Vec3, height: number, fraction: number) {
+  /** A boss's opening right after a teleport: the seal over his head with a countdown arc. For the Hollow Ronin
+   * (`floor` given: the floor under him and its normal) also a heavy dark brush ring laid on that floor, with a
+   * frost countdown on it, and a frost flash racing out across it as the window opens (`opened` s ago), so the
+   * window reads at a glance from chase-camera distance. `fraction` is the share of the window left; pass 1 when
+   * the producer publishes no time left (a steady ring, never a guessed countdown). */
+  exposed(pos: Vec3, height: number, fraction: number, floor?: { y: number; normal: Vec3 }, opened = Infinity) {
     const p = this.p.copy(pos); p.y += height + 0.35;
     const remaining = unit(fraction);
     this.brush(p, Stamp.Mist, 1.42, 1.1, 0, steel, 0.84);
@@ -405,8 +422,22 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.54, 0.11, i * 0.79, bone);
     }
     this.ring(p, 0.38, this.eye, this.right, 1.57, -tau * remaining, 0.088, bone);
+    if (!floor) return;
+    // On the floor's own plane: normal from the sampler, axis = +X laid onto it.
+    const n = this.axis.copy(floor.normal as T.Vector3).normalize();
+    const a = this.side.copy(x).projectOnPlane(n).normalize();
+    const g = this.center.set(pos.x, floor.y, pos.z);
+    const pulse = 0.85 + 0.15 * Math.sin(this.t * 10);
+    this.ring(g, 1.3, n, a, 0, tau, 0.42, wraith, 0.95, 0.05);
+    this.ring(g, 1.24, n, a, this.t * 0.6, tau * remaining, 0.2, ice, pulse, 0.06);
+    this.ring(g, 1.3, n, a, this.t * 0.6, tau * remaining, 0.05, frost, 1, 0.065);
+    if (opened < 0.35) {
+      // The window opening: a frost ring racing out from the dark one and fading.
+      const k = opened / 0.35;
+      this.ring(g, 1.3 + 0.8 * k, n, a, 0, tau, 0.12 * (1 - k) + 0.03, frost, 1 - k, 0.07);
+    }
   }
-  /** A disappearing boss pulls cold trailing curls inwards. Arrival reverses them. */
+  /** The Shogun's teleport: a cold steel wash and blue flame curls, pulled inwards as he goes; arrival reverses them. */
   spectral(pos: Vec3, strength: number, arriving: boolean) {
     const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
     this.brush(p, Stamp.Mist, 2.78, 3.87, 0, steel, strength);
@@ -419,10 +450,154 @@ export class Encounters {
       this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
     }
   }
+  /** The Hollow Ronin's teleport: he comes apart into the same spirit ink as his body. Slate is the pigment: a
+   * dark indigo wash, a broad slate rift and slate / indigo strands unravelling up and out as he goes (winding
+   * back in as he arrives); cold colour is only a narrow frost seam down the rift and four small wisps. Drawn
+   * exactly where the mechanics put the portal; every portal of his (feints included) takes this same path. */
+  roninPortal(pos: Vec3, strength: number, arriving: boolean) {
+    const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
+    this.brush(p, Stamp.Mist, 2.6, 3.8, 0, wraith, strength);
+    this.brush(p, Stamp.Rift, 1.5, 3.6, 0.27, slate, strength);
+    this.brush(p, Stamp.Rift, 0.22, 3.0, 0.25, frost, strength);
+    this.brush(p, Stamp.Brush, 2.6, 0.12, 1.84, bone, 0.7 * strength);
+    for (let i = 0; i < 12; i++) {
+      const u = i / 12, angle = i * 2.4 + t * 0.6;
+      const radius = strength * (0.35 + 0.6 * u);
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.3 + 2.3 * u;
+      this.brush(this.p, Stamp.Brush, 1.15 - 0.45 * u, 0.12 + 0.06 * (i % 2), 1.2 + 0.5 * Math.sin(angle), i % 3 ? slate : wraith, strength);
+    }
+    for (let i = 0; i < 4; i++) {
+      const angle = i * 2.4 + t, radius = strength * (0.5 + 0.15 * Math.cos(i));
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.8 + i * 0.4;
+      this.brush(this.p, Stamp.Rise, 0.28, 0.75, -0.18 + 0.44 * Math.sin(angle), ice, 0.6 * strength);
+    }
+  }
+  /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
+   * radial cracks dragged out from the impact and dust puffs riding the front. Everything stays
+   * inside `cover`'s reach per sector and inside `radius` at its RENDERED edge (the ribbon shader
+   * swells a stroke past its scale by up to `swell(width)`), so the ink never claims ground the
+   * blast cannot reach: no ring through a wall or a pillar, none past the hit's outer radius. */
+  shock(pos: Vec3, normal: Vec3, along: Vec3, radius: number, t: number, seed: number, cover: CoverReach) {
+    const n = normal as T.Vector3, a = along as T.Vector3;
+    const spread = 1 - (1 - t) ** 3, fade = unit(1.5 * (1 - t));
+    // The rendered edge stays a few centimetres inside the outer radius: a stroke's lift along a sloped
+    // normal shifts it sideways in XZ by about that much.
+    const front = Math.max(0.2, (radius - 0.06) * spread) / swell(shockInk); // ink scale; its rendered edge is `edge`
+    const edge = front * swell(shockInk);
+    const side = this.side.crossVectors(n, a);
+    this.center.copy(pos);
+    // The ring: one ribbon arc per run of sectors whose reach covers the rendered edge.
+    const count = cover.sectors, w = cover.width;
+    let dead = -1;
+    for (let k = 0; k < count; k++) if (cover.reach[k] < edge) { dead = k; break; }
+    if (dead < 0) {
+      this.ring(this.center, front, n, a, seed, tau, -shockInk, ink, fade, 0.05);
+      this.ring(this.center, front * 0.97, n, a, seed + 1, tau, shockRim, bone, fade, 0.06);
+    } else {
+      for (let step = 1, start = -1; step <= count; step++) {
+        const k = (dead + step) % count, live = cover.reach[k] >= edge;
+        if (live && start < 0) start = k;
+        if (start >= 0 && (!live || step === count)) {
+          const end = live ? k + 1 : k, arc = (((end - start) % count) + count) % count * w;
+          this.ring(this.center, front, n, a, start * w, arc, -shockInk, ink, fade, 0.05);
+          this.ring(this.center, front * 0.97, n, a, start * w, arc, shockRim, bone, fade, 0.06);
+          start = -1;
+        }
+      }
+    }
+    for (let i = 0; i < 9; i++) {
+      // Cracks: fixed angles per slam, reaching most of the way to the front, then drying; each one
+      // stops short of the cover in its direction (and its neighbours', for its width).
+      const angle = seed * 7 + i * tau / 9 + 0.25 * Math.sin(seed * 13 + i * 5);
+      // A crack runs from 0.35 m out along `angle`, `width` wide: every point of it lies within its far end's
+      // distance plus half its width, and within asin(half width / 0.35) of its angle.
+      const width = 0.09 + 0.05 * (i % 3), half = Math.asin(Math.min(1, width / 2 / 0.35));
+      const room = Math.min(cover.minReach(angle, half), edge) - 0.35 - width / 2;
+      const len = Math.min(room, front * (0.55 + 0.3 * Math.sin(i * 3 + seed)) * unit(t * 5));
+      if (len <= 0.05) continue;
+      const dir = this.axis.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
+      const mid = this.p.copy(pos).addScaledVector(dir, 0.35 + len / 2).addScaledVector(n, 0.04);
+      this.cross.crossVectors(n, dir);
+      this.m.makeBasis(dir, this.cross, n).scale(this.scale.set(len, width, 1)).setPosition(mid);
+      this.decals.add(this.m, ink, unit(1.8 * (1 - t)), Stamp.Brush);
+    }
+    // Dust riding just behind the front. A puff is a camera-facing quad: every point of it lies within its
+    // half-diagonal of its centre, so that disc (mapped into the plane) must fit inside the reach of every
+    // direction it spans; a puff that would cross a shadow shrinks to fit, or is left out.
+    for (let i = 0; i < 8; i++) {
+      const angle = seed * 3 + i * tau / 8;
+      const r = Math.max(0, edge - 0.5);
+      this.p.copy(pos).addScaledVector(a, r * Math.cos(angle)).addScaledVector(side, r * Math.sin(angle));
+      this.p.addScaledVector(n, 0.3 + 0.3 * t);
+      const uv = cover.map(this.p.x, this.p.z), rc = Math.hypot(uv.u, uv.v), theta = Math.atan2(uv.v, uv.u);
+      let w = 0.8 + 0.5 * t, h = 0.6 + 0.4 * t;
+      const rho = Math.hypot(w, h) / 2 * cover.stretch;
+      const fit = Math.min(1, (rho + Math.min(cover.room(theta, rc, rho), edge - rc - rho)) / rho);
+      if (fit < 0.35) continue;
+      w *= fit; h *= fit;
+      this.brush(this.p, Stamp.Mist, w, h, angle, smoke, 0.55 * fade);
+    }
+  }
+  /** The enraged King: broad vermilion bristles flaring up and out from beyond his shoulders, behind
+   * him, each over a darker ink underlay so it reads against bright ground and sky. A few big strokes,
+   * not mist, and none over his head or face, so his red eyes and his tells stay clear. */
+  rage(pos: Vec3, height: number) {
+    const p = this.center.copy(pos).addScaledVector(this.eye, -0.45);
+    p.y += height * 0.6;
+    if (this.depth(p) < 0.85) return;
+    const t = this.t;
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 ? 1 : -1, rank = (i >> 1) / 5; // 0 low on the arm … 1 up at the shoulder top
+      const u = (t * (1.1 + 0.25 * Math.cos(i * 2.3)) + i * 0.381) % 1; // each stroke's own flare cycle
+      const flare = unit(4 * u) * unit(2.2 * (1 - u));
+      const length = height * (0.26 + 0.14 * (1 - rank)) * (0.75 + 0.35 * flare);
+      const width = height * (0.085 + 0.03 * ((i * 7) % 3) / 2);
+      // Rooted just outside his shoulder silhouette, fanning from out-and-up (low) to steeply up (high).
+      const lean = Math.PI / 2 - side * (1.05 - 0.7 * rank);
+      const out = height * (0.36 + 0.05 * rank) + length * 0.5 * Math.abs(Math.cos(lean));
+      this.p.copy(p).addScaledVector(this.right, side * out);
+      this.p.y += height * (-0.14 + 0.24 * rank) + length * 0.5 * Math.sin(lean) + 0.03 * height * Math.sin(t * 9 + i);
+      this.brush(this.p, Stamp.Brush, length * 1.08, width * 1.35, lean, ink, 0.55 * flare);
+      this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
+    }
+  }
+  /** The Empress's release: a short flame-ink flick from her palm to where her bolts actually start, drawn out
+   * from the palm over the first quarter of its life and then drying. Purely visual: the bolts' own origin and
+   * hit volumes are untouched. */
+  handoff(from: Vec3, to: Vec3, t: number) {
+    const reach = unit(t * 4), fade = unit(1.6 * (1 - t));
+    // The drawn-out tip, then both ends on screen. The stroke is a camera-facing quad, so it is sized and placed
+    // from the PROJECTED segment: centred where the two projected ends meet halfway, at the segment's middle
+    // depth, and exactly as long on screen as the segment is: never past either end at an oblique angle.
+    const tip = this.cross.copy(to).sub(from).multiplyScalar(reach).add(from);
+    const a = this.p.copy(from).project(this.camera), b = this.w.copy(tip).project(this.camera);
+    if (a.z > 1 || b.z > 1 || a.z < -1 || b.z < -1) return;
+    const mid = this.axis.copy(from).add(tip).multiplyScalar(0.5);
+    const depth = -mid.applyMatrix4(this.camera.matrixWorldInverse).z;
+    if (depth <= 0) return;
+    const half = Math.tan(T.MathUtils.degToRad(this.camera.fov) / 2) / this.camera.zoom;
+    const dx = (b.x - a.x) * this.camera.aspect, dy = b.y - a.y;
+    const len = depth * half * Math.hypot(dx, dy);
+    if (len < 0.01) return;
+    const angle = Math.atan2(dy, dx);
+    mid.set((a.x + b.x) / 2 * depth * half * this.camera.aspect, (a.y + b.y) / 2 * depth * half, -depth).applyMatrix4(this.camera.matrixWorld);
+    this.brush(mid, Stamp.Brush, len, 0.16, angle, scarlet, fade);
+    this.brush(mid, Stamp.Brush, len * 0.92, 0.08, angle, orange, fade);
+    this.brush(mid, Stamp.Brush, len * 0.75, 0.035, angle, ember, fade);
+  }
   flyingCleaver(pos: Vec3, vel: Vec3) {
     const p = this.p.copy(pos);
     if (this.depth(p) < 0.63) return;
     const angle = Math.atan2(vel.y, vel.x) + this.t * 17;
+    // Tumbling ink trail: three fading ghosts of the spinning blade, lagging along its flight.
+    this.axis.copy(vel).normalize();
+    for (let k = 3; k >= 1; k--) {
+      this.w.copy(pos).addScaledVector(this.axis, -0.5 * k);
+      this.ring(this.w, 0.41, this.eye, this.right, angle - 0.95 * k, 3.6, -0.3, ink, 0.5 / k);
+    }
+    p.copy(pos);
     this.ring(p, 0.41, this.eye, this.right, angle, 4.3, -0.35, ink);
     this.ring(p, 0.43, this.eye, this.right, angle, 3.92, 0.21, bronze);
     this.brush(p, Stamp.Star, 0.48, 0.54, angle, bone);

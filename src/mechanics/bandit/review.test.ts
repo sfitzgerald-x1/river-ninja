@@ -1,7 +1,7 @@
 // G2 — the Sol review of the grunt (27c20c5): the resolved-pose footing guard (B1), swings ended on every exit (B2),
 // slash reservations released (S1), the stand-up deadline (S2), relays keep their observation time (S3), stuck
 // detection (S4), per-call arena ids (nit), and the balance ruling (flinch immunity, committed swings, spread).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, HitInfo, HitKind } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -13,6 +13,10 @@ import { campLevel } from './arena';
 import { BANDIT_AI, type BanditActor } from './bandit';
 import { hazardFor } from './common';
 import { at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const S = BANDIT.swing;

@@ -46,10 +46,27 @@ export class Disciplines {
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
-  private hold(hand: T.Object3D, prop: T.Object3D, scale: number, x: number, y: number, z: number, roll = 0) {
+  private hold(
+    hand: T.Object3D,
+    prop: T.Object3D,
+    scale: number,
+    x: number,
+    y: number,
+    z: number,
+    roll = 0,
+    weight = 1,
+  ) {
     const direction = this.dir.set(x, y, z).normalize();
     this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, 0.059 * scale);
     this.rotation.setFromUnitVectors(axis, direction).multiply(this.twist.setFromAxisAngle(axis, roll));
+    if (weight < 1) {
+      // Blend from this sample's live socket, not a cached frame that a slow
+      // renderer can skip. Include the grip offset as well as the blade angle.
+      prop.matrixWorld.decompose(this.dir, this.twist, this.pole);
+      this.point.lerp(this.dir, 1 - weight);
+      this.rotation.slerp(this.twist, 1 - weight);
+      scale = this.pole.x + weight * (scale - this.pole.x);
+    }
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
@@ -180,18 +197,25 @@ export class Disciplines {
     }
     if (empress) {
       const air = !v.grounded;
-      const { lift, sweep, arc } = rig.silks!;
+      const { lift, sweep, arc, palmDrop, palmSweep } = rig.silks!;
       const cut = a === 'attack' ? Math.sin(10 * v.animTime) * (1 - smoothstep(0.6, 1, p)) : 0;
       const wave = rig.silks!.wave;
       for (const s of sides) {
         const right = s < 0,
-          hand = right ? handR : handL;
+          hand = right ? handR : handL,
+          drop = right ? palmDrop : 1 - lift,
+          reach = right ? palmSweep : sweep;
         if (a !== 'dead') {
           this.point.set(
-            s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
-            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
-            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+            s * (0.352 + (right ? 0.03 : 0.085) * drop - 0.18 * arc + 0.25 * cut),
+            (right ? 1.55 : 1.32) - (right ? 0.371 : 0.431) * drop - 0.23 * reach + drop * s * wave,
+            (right ? 0.35 : 0.226) -
+              (right ? 0.035 : 0.427) * drop +
+              (right ? 0.38 : 0.226) * arc +
+              0.18 * reach +
+              0.34 * s * cut,
           );
+          rig.silks!.gesture(this.point, right);
           contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
         }
         if (air) {
@@ -210,7 +234,7 @@ export class Disciplines {
           right ? sword : offhand,
           k,
           s * (0.78 - 0.48 * arc),
-          right ? 0.035 + 0.17 * (1 - lift) : -0.19 - 0.26 * (1 - lift),
+          right ? 0.035 + 0.17 * drop : -0.19 - 0.26 * drop,
           0.66 + 0.31 * arc - (right ? 0 : 1.04 * (1 - lift)),
         );
       }
@@ -300,7 +324,15 @@ export class Disciplines {
       }
       if (roar) rig.parts.hood.matrixWorld.multiply(this.twistMatrix.makeRotationX(-0.48 * roar));
     } else if (v.ninjaClass === 'bandit') {
-      if (a === 'idle' || a === 'walk') this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56);
+      if (a === 'idle' || a === 'walk' || rig.ambushRise) {
+        const grip = rig.ambushRise ? smoothstep(0, 0.46, v.animTime) : 1;
+        this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56, grip);
+      } else if (a === 'standUp' && p > 0.29) {
+        // Take the flat before the seated pose lets go, then roll into guard.
+        const grip = smoothstep(0.29, 0.38, p);
+        const take = smoothstep(0.39, 0.93, p);
+        this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
+      }
     } else if (a === 'levitate' || a === 'cast') {
       // Master height is animated by mechanics, not motor velocity (vy
       // stays zero). Only the rising levitate carries the fire tell.

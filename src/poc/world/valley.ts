@@ -37,15 +37,23 @@ const t0 = performance.now();
 const isAscent = params.get('level') === 'ascent';
 const level = isAscent ? buildAscent(seed) : buildRiverValley(seed);
 const buildMs = performance.now() - t0;
-const t1 = performance.now();
-const findings = isAscent ? validateAscent(level) : validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
+// (the validator runs only when its findings are asked for — key V or ?v=1 — never on the page-load path)
+let findingsCache: string[] | null = null;
+let validateMs = 0;
+const findingsOf = (): string[] => {
+  if (!findingsCache) {
+    const t1 = performance.now();
+    findingsCache = isAscent ? validateAscent(level) : validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
+    validateMs = performance.now() - t1;
+  }
+  return findingsCache;
+};
 /** The jump-to places (keys 1–5, Shift+1–3): the valley's regions, or the ascent's stops along the run. */
 const ASCENT_REGIONS = (['spawn', 'A1', 'stairs', 'pond', 'A2', 'gates', 'A3', 'A4'] as const).map((id, i) => {
   const st = ascentStop(id);
   return { id: i + 1, name: st.name.replace(/^The /, ''), focus: { x: st.centre[0], z: st.centre[1] } };
 });
 const regions: { id: number; name: string; focus: { x: number; z: number } }[] = isAscent ? ASCENT_REGIONS : REGIONS;
-const validateMs = performance.now() - t1;
 
 // ------------------------------------------------------------------------------------------- simulation
 const sim = new Sim(level);
@@ -271,8 +279,8 @@ const counts = (() => {
 })();
 
 const panel = pocOverlay(isAscent ? 'World Construction — the ascent' : 'World Construction — the river valley', [
-  `<b>${level.name}</b> (seed ${seed}, built in ${buildMs.toFixed(0)} ms, validated in ${validateMs.toFixed(0)} ms): ${counts}.`,
-  `Validator: <b>${findings.length ? `${findings.length} finding(s) — V to list` : 'valid (0 findings)'}</b>`,
+  `<b>${level.name}</b> (seed ${seed}, built in ${buildMs.toFixed(0)} ms): ${counts}.`,
+  'Validator: <b>V</b> runs it and lists its findings (not on the load path).',
   isAscent
     ? '<b>Tab</b>: play ↔ fly. Play = the real game on the ascent (ink renderers, HUD, every squad and the four bosses — each a shogun stand-in until its module lands, arena gates); you start where the camera looks.'
     : '<b>Tab</b>: play ↔ fly. Play = the real game here (ink renderers, HUD, ninja squads, both shoguns, fort gates); you start where the camera looks.',
@@ -398,7 +406,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   if (showFindings) {
     ctx.textAlign = 'left';
     ctx.font = '12px ui-monospace, monospace';
-    const lines = findings.length ? [`${findings.length} validator finding(s):`, ...findings.slice(0, 40)] : ['validateLevel (fine): 0 findings — the level is valid.'];
+    const findings = findingsOf();
+    const lines = findings.length ? [`${findings.length} validator finding(s) (validated in ${validateMs.toFixed(0)} ms):`, ...findings.slice(0, 40)] : [`the validator: 0 findings — the level is valid (validated in ${validateMs.toFixed(0)} ms).`];
     const w = Math.min(stage.width - 24, 900);
     ctx.fillStyle = 'rgba(242,238,228,0.92)';
     ctx.fillRect(12, stage.height - 18 * lines.length - 20, w, 18 * lines.length + 8);

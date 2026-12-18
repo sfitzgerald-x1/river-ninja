@@ -1,6 +1,6 @@
 // The King-pass follow-ups (lead, after the grunt's approval at ff73645): bossPhase at 66 % / 33 %, henchmen FLEE when
 // the King falls, a henchman added mid-step is updated exactly once that tick, and the relay / hearing precedence.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { squadFor } from '../enemies';
@@ -9,6 +9,10 @@ import { BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn } from './arena';
 import { BANDIT_AI } from './bandit';
 import { at, flatLevel, setup, spawn } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
