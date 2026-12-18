@@ -582,3 +582,50 @@ export function waterRunProblems(level: Level, waterAt: (x: number, z: number) =
   if (sub.length) out.push(`water: ${sub.length} solid(s) standing up out of (or within 1 m of) runnable water: ${sub.slice(0, 8).join(', ')}`);
   return out;
 }
+
+/**
+ * WATER AT ITS EDGE (the lead, from the movement coder's A2 trace): (a) a WALL — a terrain vertex within 1 m outside a
+ * record's water line, under no other water, standing more than 0.05 m BELOW that water's surface (a fall's face
+ * excepted) — is a problem; (b) DEEP EDGES — vertices within 1 m inside the line deeper than 0.3 m — are counted (a
+ * reported number, not a rule).
+ */
+export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { walls: string[]; deepEdges: number } {
+  const t = level.terrain;
+  const idx = level.rivers.map((r) => new RiverIndex(r, 4));
+  const walls: string[] = [];
+  let deepEdges = 0;
+  const seen = new Set<number>();
+  level.rivers.forEach((rv, k) => {
+    const hw = Math.max(...rv.widths) / 2;
+    const xs = rv.points.map((q) => q.x);
+    const zs = rv.points.map((q) => q.y);
+    const c0 = Math.max(0, Math.floor((Math.min(...xs) - hw - 2 - t.originX) / t.cellSize));
+    const c1 = Math.min(t.cols - 1, Math.ceil((Math.max(...xs) + hw + 2 - t.originX) / t.cellSize));
+    const r0 = Math.max(0, Math.floor((Math.min(...zs) - hw - 2 - t.originZ) / t.cellSize));
+    const r1 = Math.min(t.rows - 1, Math.ceil((Math.max(...zs) + hw + 2 - t.originZ) / t.cellSize));
+    for (let r = r0; r <= r1; r++)
+      for (let c = c0; c <= c1; c++) {
+        const x = t.originX + c * t.cellSize;
+        const z = t.originZ + r * t.cellSize;
+        const h = idx[k].sample(x, z);
+        if (!h) continue;
+        const g = t.heights[r * t.cols + c];
+        if (h.dist > h.halfWidth && h.dist <= h.halfWidth + 1) {
+          if (g >= h.surfaceY - 0.05) continue;
+          if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) continue;
+          if (falls.some((f) => {
+            const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
+            const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
+            return a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2;
+          })) continue;
+          if (walls.length < 12) walls.push(`water ${k}: ground (${x}, ${z}) ${g.toFixed(2)} is ${(h.surfaceY - g).toFixed(2)} m under the water beside it (${h.surfaceY.toFixed(2)})`);
+          else walls.push('');
+        } else if (h.dist <= h.halfWidth && h.dist > h.halfWidth - 1 && h.surfaceY - g > 0.3 && !seen.has(r * t.cols + c)) {
+          seen.add(r * t.cols + c);
+          deepEdges++;
+        }
+      }
+  });
+  return { walls, deepEdges };
+}
+

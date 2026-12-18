@@ -24,7 +24,7 @@ import {
 } from './relief';
 import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
 import { validateLevel } from './validate';
-import { boundaryZoneProblems, validateWater, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const L = ascentJourneyDraft();
@@ -90,6 +90,9 @@ describe('the journey: leg 2', () => {
       // (bars: the residuals named in waterRun.test — the pond's inflow mouth, the spill, A1's wading shelf)
       expect(Number(run.find((s) => /bar\(s\)/.test(s))?.match(/: (\d+) bar/)?.[1] ?? 0)).toBeLessThanOrEqual(3);
       expect(boundaryZoneProblems(lv, (x, z) => W.waterAt(x, z))).toEqual([]);
+      const edge = waterEdgeProblems(lv, falls);
+      console.log(`JOURNEY seed ${seed} water edges: ${edge.walls.length} wall vertices, ${edge.deepEdges} edge vertices deeper than 0.3 m`);
+      expect(edge.walls.filter(Boolean)).toEqual([]);
       // THE POND'S WATERFALL: a side stream from its hanging valley — ≥ 9 m, as wide as the old sheet (10 m), its foot in
       // a channel at the pond's level; in view from the road's first sight of the pond (the pond stairs' top)
       const lip = J.sideStream.points[J.sideStream.fallAt];
