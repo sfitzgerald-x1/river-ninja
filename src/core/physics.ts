@@ -63,9 +63,6 @@ const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
-const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
-/** How far past the leading edge the sustained-slope probe looks (m). */
-const SLOPE_PROBE_AHEAD = 0.4;
 
 export class PhysicsWorld {
   readonly level: Level;
@@ -282,12 +279,7 @@ export class PhysicsWorld {
     if (h > body.pos.y + EPS) {
       const n = t.normal(hx, hz);
       const rise = h - body.pos.y;
-      // Sustained grade over ~(radius + 0.4 m): catches steep slopes climbed in small per-step rises (which slip under
-      // the per-step threshold), while a single small steep facet/bump on walkable ground still steps up.
-      const ahead = Math.sign(d) * SLOPE_PROBE_AHEAD;
-      const h2 = t.height(ax === 'x' ? lead + ahead : hx, ax === 'z' ? lead + ahead : hz);
-      const grade = (h2 - t.height(body.pos.x, body.pos.z)) / (body.radius + SLOPE_PROBE_AHEAD);
-      if ((n.y < WALK_NORMAL_Y && rise > stepH * 0.5) || grade > WALK_GRADE) {
+      if (n.y < WALK_NORMAL_Y && rise > stepH * 0.5) {
         body.pos[ax] -= d;
         const nn = { x: n.x, y: 0, z: n.z };
         const l = Math.hypot(nn.x, nn.z) || 1;
