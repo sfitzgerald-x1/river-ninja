@@ -40,6 +40,11 @@ const POND_RIM = 3;
 /** Rock bands that bound the valley (wall height above the side slopes, run). */
 const WALL_RISE = 28;
 const WALL_GRADE = 3.4;
+/** Open valley floor kept round every pad, path and the river (m) before the sides rise. */
+const FLOOR_MARGIN = 26;
+/** The landform pass leaves this much ground on both sides of a shelf step alone (no height change, no solid): a
+ *  5.5 m tor + a double jump must not reach the top of a 7 m band. */
+const SEAL_KEEP = 10;
 
 // ---------------------------------------------------------------------------------------------- relief info
 /** A step between two shelf groups: the upper rim of the lower group and the foot of the upper one (m). */
@@ -68,9 +73,11 @@ export interface ReliefInfo {
   /** Per vertex: the nearest path's height there. */
   pathY: Float32Array;
   /** Close-quarters cuts the relief carved (lane rect, axis, floor heights at its ends). */
-  cuts: { name: string; lane: Rect; axis: 'x' | 'z'; y0: number; y1: number; top: number }[];
+  cuts: { name: string; lane: Rect; axis: 'x' | 'z'; y0: number; y1: number; top: number; /** cross-axis: wall from [0] to [1], lane, wall from [2] to [3] */ wall: [number, number, number, number] }[];
   /** Rectangles trees must leave clear (cut walls, rocks the relief places). */
   keepOut: Rect[];
+  /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
+  tors: { x: number; z: number; top: number; above: number; w: number }[];
   grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 }
 
@@ -152,6 +159,12 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   const pond = layout.pond;
   const inPond = (x: number, z: number, grow = 0) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
 
+  /** Distance (m) from the nearest path centre line. */
+  const pathDist = (x: number, z: number): number => {
+    let d = Infinity;
+    for (const q of paths) for (let k = 0; k + 1 < q.pts.length; k++) d = Math.min(d, segNear(q.pts[k].x, q.pts[k].z, q.pts[k + 1].x, q.pts[k + 1].z, x, z).d);
+    return d;
+  };
   /** Height of the nearest path centre line point. */
   const pathYAt = (x: number, z: number): number => {
     let best = { d: Infinity, y: 0 };
@@ -186,7 +199,6 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   }
   const thresholds = groups.slice(1).map((g, k) => (groups[k].hi + g.lo) / 2);
   const groupOf = (y: number) => thresholds.filter((t) => y >= t).length;
-  const gr2hi = (gr: { lo: number; hi: number }) => gr.hi;
   const G = groups.length;
   const cols0 = tc.cols;
   const N = tc.heights.length;
@@ -227,22 +239,31 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let j = 0; j <= n; j++) {
       const x = a.x + ((b.x - a.x) * j) / n;
       const z = a.z + ((b.z - a.z) * j) / n;
-      if (!inPond(x, z, 2)) seed1(x, z, a.y + ((b.y - a.y) * j) / n + 1.5);
+      if (!inPond(x, z, 2)) seed1(x, z, a.y + ((b.y - a.y) * j) / n + 0.5);
     }
   }
   const pondLevel = layout.stops.find((s) => s.kind === 'pond')?.y ?? pond.surfaceY + 1;
-  for (let x = pond.centre[0] - pond.rx; x <= pond.centre[0] + pond.rx; x += 2) for (let z = pond.centre[1] - pond.rz; z <= pond.centre[1] + pond.rz; z += 2) if (inPond(x, z)) seed1(x, z, pondLevel);
-  // the sight lines: seeded at the highest level ≥ 3 m under the line (a staircase of shelves, never a ramp)
-  for (const st of sightTargets(layout)) {
-    const [fx, fy, fz] = st.from;
-    const [tx, ty, tz] = st.to;
-    const L = Math.hypot(tx - fx, tz - fz);
-    for (let s2 = 4; s2 < L - 30; s2 += 2) {
-      const t = s2 / L;
-      const ly = fy + (ty - fy) * t - 3;
-      const lv = [...groups].reverse().find((gr) => gr.lo <= ly);
-      if (lv) seed1(fx + (tx - fx) * t, fz + (tz - fz) * t, Math.min(gr2hi(lv), ly));
-    }
+  // the pond and a 6 m shore ring round it (no shelf step comes nearer the water than that)
+  for (let x = pond.centre[0] - pond.rx - 6; x <= pond.centre[0] + pond.rx + 6; x += 2)
+    for (let z = pond.centre[1] - pond.rz - 6; z <= pond.centre[1] + pond.rz + 6; z += 2) if (inPond(x, z, 6) && pathDist(x, z) > 2.5) seed1(x, z, pondLevel);
+  // close-quarters lanes off the pads become CUTS: their sides are seeded at the first level ≥ 4 m above the lane's
+  // highest floor, so the band to that level runs across the lane's low end and the lane is walled by the upper shelf
+  const padsAndAnnexes = layout.stops.flatMap((s) => [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]);
+  const laneOnPad = (L: Rect) => padsAndAnnexes.some((p) => L.x0 >= p.x0 - 1 && L.x1 <= p.x1 + 1 && L.z0 >= p.z0 - 1 && L.z1 <= p.z1 + 1);
+  for (const cq of layout.closeQuarters) {
+    const L = cq.lane;
+    if (laneOnPad(L)) continue;
+    const top = Math.max(pathYAt(L.x0, L.z0), pathYAt(L.x1, L.z1));
+    const up = groups.find((gr) => gr.lo >= top + 4);
+    if (!up) continue;
+    const W = 7;
+    // the sides run on 18 m past the lane's high end (the stairs that climb out of it stay in the cut)
+    const ext = 18;
+    const hiEnd = cq.axis === 'z' ? pathYAt((L.x0 + L.x1) / 2, L.z1) >= pathYAt((L.x0 + L.x1) / 2, L.z0) : pathYAt(L.x1, (L.z0 + L.z1) / 2) >= pathYAt(L.x0, (L.z0 + L.z1) / 2);
+    const a0 = (cq.axis === 'z' ? L.z0 : L.x0) - (hiEnd ? 0 : ext);
+    const a1 = (cq.axis === 'z' ? L.z1 : L.x1) + (hiEnd ? ext : 0);
+    const sides: Rect[] = cq.axis === 'z' ? [{ x0: L.x0 - W, z0: a0, x1: L.x0 - 1.5, z1: a1 }, { x0: L.x1 + 1.5, z0: a0, x1: L.x1 + W, z1: a1 }] : [{ x0: a0, z0: L.z0 - W, x1: a1, z1: L.z0 - 1.5 }, { x0: a0, z0: L.z1 + 1.5, x1: a1, z1: L.z1 + W }];
+    for (const sd of sides) seedRect(sd, up.lo);
   }
   // chamfer (8 neighbours, two passes) per group, carrying the nearest seed's height
   const D1 = cs0;
@@ -299,6 +320,74 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const gr = groups[g0];
       shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[g0][i], gr.lo, gr.hi);
     }
+  // islands: a connected patch of a group holding none of that group's seeds (a pit or a mesa the wobble cut off) takes
+  // its most common neighbouring group
+  {
+    const comp = new Int32Array(N).fill(-1);
+    const stack: number[] = [];
+    let nc = 0;
+    for (let s0 = 0; s0 < N; s0++) {
+      if (comp[s0] >= 0) continue;
+      const g0 = label[s0];
+      const cells: number[] = [];
+      let seeded = false;
+      comp[s0] = nc;
+      stack.push(s0);
+      const nb = new Map<number, number>();
+      while (stack.length) {
+        const i = stack.pop()!;
+        cells.push(i);
+        if (dist[g0][i] === 0) seeded = true;
+        const c = i % cols0;
+        for (const j of [c > 0 ? i - 1 : -1, c < cols0 - 1 ? i + 1 : -1, i - cols0, i + cols0]) {
+          if (j < 0 || j >= N) continue;
+          if (label[j] !== g0) {
+            nb.set(label[j], (nb.get(label[j]) ?? 0) + 1);
+            continue;
+          }
+          if (comp[j] < 0) {
+            comp[j] = nc;
+            stack.push(j);
+          }
+        }
+      }
+      nc++;
+      if (seeded || !nb.size) continue;
+      let best = -1;
+      let bc = -1;
+      for (const [g, k] of nb) if (k > bc) (bc = k), (best = g);
+      const gr = groups[best];
+      for (const i of cells) {
+        label[i] = best;
+        shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[best][i], gr.lo, gr.hi);
+      }
+    }
+  }
+  // the sight lines to the hilltop: under each line (± 10 m, off pads and paths) the shelf is capped at the highest
+  // level ≥ 3 m below the line (only ever lowered: a stepped notch, never a ramp)
+  const sightCaps = sightTargets(layout).map((st) => ({ st, L: Math.hypot(st.to[0] - st.from[0], st.to[2] - st.from[2]) }));
+  const onPadOrPath = (x: number, z: number) =>
+    padsAndAnnexes.some((p) => x >= p.x0 - 2 && x <= p.x1 + 2 && z >= p.z0 - 2 && z <= p.z1 + 2) || pathDist(x, z) < 4;
+  for (const { st, L } of sightCaps) {
+    const [fx, fy, fz] = st.from;
+    const [tx, ty, tz] = st.to;
+    tc.forEachIn(rectXZ(Math.min(fx, tx) - 10, Math.min(fz, tz) - 10, Math.max(fx, tx) + 10, Math.max(fz, tz) + 10), (i, x, z) => {
+      const sn = segNear(fx, fz, tx, tz, x, z);
+      if (sn.d > 10 || sn.t * L > L - 26) return;
+      // the margin under the line grows from 0.5 m at the eye (it stands on that ground) to 3 m 50 m out
+      const cap = fy + (ty - fy) * sn.t - Math.min(3, 0.5 + sn.t * L * 0.05);
+      if (shelfY[i] <= cap || onPadOrPath(x, z)) return;
+      let g2 = -1;
+      for (let g = G - 1; g >= 0; g--)
+        if (groups[g].lo <= cap) {
+          g2 = g;
+          break;
+        }
+      if (g2 < 0) return;
+      label[i] = g2;
+      shelfY[i] = groups[g2].lo === groups[g2].hi ? groups[g2].lo : Math.min(cap, groups[g2].hi);
+    });
+  }
   // smooth the ranged groups within their own label (two 9 × 9 box passes)
   for (let pass = 0; pass < 2; pass++) {
     const src = shelfY.slice();
@@ -363,7 +452,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   };
   for (const s of layout.stops) {
     const p = s.pad ?? { x0: s.centre[0] - 6, z0: s.centre[1] - 6, x1: s.centre[0] + 6, z1: s.centre[1] + 6 };
-    mark(p.x0 - 14, p.x1 + 14, p.z0 - 10, p.z1 + 10);
+    mark(p.x0 - FLOOR_MARGIN, p.x1 + FLOOR_MARGIN, p.z0 - 10, p.z1 + 10);
   }
   for (const q of paths)
     for (let i = 0; i + 1 < q.pts.length; i++) {
@@ -373,7 +462,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       for (let k = 0; k <= n; k++) {
         const x = a.x + ((b.x - a.x) * k) / n;
         const z = a.z + ((b.z - a.z) * k) / n;
-        mark(x - q.p.width / 2 - 14, x + q.p.width / 2 + 14, z - 2, z + 2);
+        mark(x - q.p.width / 2 - FLOOR_MARGIN, x + q.p.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
       }
     }
   for (let i = 0; i + 1 < river.length; i++) {
@@ -383,7 +472,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let k = 0; k <= n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      mark(x - layout.river.width / 2 - 14, x + layout.river.width / 2 + 14, z - 2, z + 2);
+      mark(x - layout.river.width / 2 - FLOOR_MARGIN, x + layout.river.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
     }
   }
   mark(pond.centre[0] - pond.rx - 14, pond.centre[0] + pond.rx + 14, pond.centre[1] - pond.rz - 10, pond.centre[1] + pond.rz + 10);
@@ -493,7 +582,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       }
     }
     if (!(best.d < Infinity) || best.steep) return;
-    if (groupOf(best.y + 1.5) !== label[i]) return; // never ramp a bank up across a shelf step
+    if (groupOf(best.y + 0.5) !== label[i]) return; // never ramp a bank up across a shelf step
     const hw = layout.river.width / 2;
     const floor = best.y + BANK + 0.03 * Math.max(0, best.d - hw);
     const w = 1 - smoothstep(hw + 4, hw + BANK_REACH, best.d);
@@ -537,7 +626,14 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       continue;
     }
     const diff = E - P;
-    const blend = Math.abs(diff) > 1.5 ? 0 : PATH_BLEND;
+    if (diff < -1.5) {
+      // a causeway: a 38° embankment (≤ 7 m wide, inside the path corridor) down to the shelf — a way back up onto the
+      // path from the ground beside it (a sheer side would wall off wedges between the path and a band)
+      const out = d - PATH_SHOULDER;
+      if (out <= 7) H[i] = Math.max(E, P - out * 0.78);
+      continue;
+    }
+    const blend = diff > 1.5 ? 0 : PATH_BLEND;
     if (blend <= 0) continue; // a cut: the shelf stands sheer beside the path
     const t = (d - PATH_SHOULDER) / blend;
     if (t >= 1) continue;
@@ -557,32 +653,102 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   tc.forEachIn(rectXZ(pond.centre[0] - pond.rx - 12, pond.centre[1] - pond.rz - 12, pond.centre[0] + pond.rx + 12, pond.centre[1] + pond.rz + 12), (i, x, z) => {
     const q = Math.hypot((x - pond.centre[0]) / pond.rx, (z - pond.centre[1]) / pond.rz);
     const edge = (q - 1) * Math.min(pond.rx, pond.rz); // ≈ m outside the water's edge
-    if (edge > 10 || pathD[i] <= PATH_SHOULDER + 1) return;
+    if (edge > 10 || pathD[i] <= PATH_SHOULDER + 1 || label[i] !== groupOf(pondLevel)) return; // never across a shelf step
     const floor = pond.surfaceY + POND_SHORE + Math.max(0, edge) * 0.05;
     if (H[i] < floor) H[i] += (floor - H[i]) * (1 - smoothstep(4, 10, edge));
   });
 
-  // --- close-quarters cuts on climbing paths: the lane floor follows the path, the shelf stands sheer beside it
+  // --- CUTS: close-quarters lanes off the pads (the shelf beside them stands sheer: the relief seeded it higher), and
+  // one FREE slot cut on open shelf ground off the path. The lane floor (and the vertex row under each wall) is lowered;
+  // the walls (ascentReliefSolids) reach from the lane edge out to the next vertex row, which stays at the rim.
   const cuts: ReliefInfo['cuts'] = [];
+  const ox = tc.originX;
+  const oz = tc.originZ;
+  const cs = tc.cellSize;
+  const carveCut = (name: string, L: Rect, axis: 'x' | 'z', y0: number, y1: number, ramp: number) => {
+    const [a0, a1] = axis === 'z' ? [L.x0, L.x1] : [L.z0, L.z1];
+    const o = axis === 'z' ? ox : oz;
+    const v1 = o + Math.ceil((a0 - o) / cs - 1 - 1e-9) * cs; // first vertex row below the lane
+    const w1 = o + Math.floor((a1 - o) / cs + 1 + 1e-9) * cs; // first vertex row above it
+    const wall: [number, number, number, number] = [v1 - cs, a0, a1, w1 + cs];
+    let top = -Infinity;
+    const [l0, l1] = axis === 'z' ? [L.z0, L.z1] : [L.x0, L.x1];
+    const rect = axis === 'z' ? rectXZ(v1 - 0.01, l0 - ramp, w1 + 0.01, l1 + ramp) : rectXZ(l0 - ramp, v1 - 0.01, l1 + ramp, w1 + 0.01);
+    tc.forEachIn(axis === 'z' ? rectXZ(v1 - cs, l0, w1 + cs, l1) : rectXZ(l0, v1 - cs, l1, w1 + cs), (i) => (top = Math.max(top, H[i])));
+    tc.forEachIn(rect, (i, x, z) => {
+      const u = axis === 'z' ? z : x;
+      const t = clamp((u - l0) / (l1 - l0), 0, 1);
+      let f = y0 + (y1 - y0) * t;
+      if (ramp > 0 && (u < l0 || u > l1)) {
+        const out = u < l0 ? l0 - u : u - l1;
+        f += (H[i] - f) * clamp(out / ramp, 0, 1);
+      }
+      H[i] = Math.min(H[i], f);
+    });
+    cuts.push({ name, lane: L, axis, y0, y1, top, wall });
+  };
   for (const cq of layout.closeQuarters) {
     const L = cq.lane;
-    const onPad = layout.stops.some((s) => s.pad && L.x0 >= s.pad.x0 - 1 && L.x1 <= s.pad.x1 + 1 && L.z0 >= s.pad.z0 - 1 && L.z1 <= s.pad.z1 + 1);
-    if (onPad) continue;
-    const yAt = pathYAt;
+    if (laneOnPad(L)) continue;
     const mx = (L.x0 + L.x1) / 2;
     const mz = (L.z0 + L.z1) / 2;
-    const y0 = cq.axis === 'z' ? yAt(mx, L.z0) : yAt(L.x0, mz);
-    const y1 = cq.axis === 'z' ? yAt(mx, L.z1) : yAt(L.x1, mz);
-    let top = -Infinity;
-    // the floor of the lane: linear from y0 to y1 along its axis (the walls stand on the lane's edges)
-    tc.forEachIn(rectXZ(L.x0 - 2, L.z0 - 1, L.x1 + 2, L.z1 + 1), (i, x, z) => {
-      const t = cq.axis === 'z' ? clamp((z - L.z0) / (L.z1 - L.z0), 0, 1) : clamp((x - L.x0) / (L.x1 - L.x0), 0, 1);
-      const f = y0 + (y1 - y0) * t;
-      const inLane = x >= L.x0 - 0.01 && x <= L.x1 + 0.01 && z >= L.z0 - 0.01 && z <= L.z1 + 0.01;
-      if (inLane) H[i] = f;
-      top = Math.max(top, offPath[i]);
-    });
-    cuts.push({ name: cq.name, lane: L, axis: cq.axis, y0, y1, top });
+    const y0 = cq.axis === 'z' ? pathYAt(mx, L.z0) : pathYAt(L.x0, mz);
+    const y1 = cq.axis === 'z' ? pathYAt(mx, L.z1) : pathYAt(L.x1, mz);
+    carveCut(cq.name, L, cq.axis, y0, y1, 0);
+  }
+  // the free cut: 24 m long, 3.2 m between the walls, 5.5 m deep, 9 m ramps at both ends, on open shelf ground
+  {
+    const LEN = 24;
+    const GAP = 3.2;
+    const DEPTH = 5.5;
+    const RAMP = 9.5;
+    const sitesL = layoutSites(layout);
+    const riverD = (x: number, z: number) => Math.min(...river.slice(0, -1).map((a, k) => segNear(a.x, a.z, river[k + 1].x, river[k + 1].z, x, z).d));
+    let best: { score: number; L: Rect; axis: 'x' | 'z'; rim: number } | null = null;
+    for (let r = 8; r < tc.rows - 8; r += 3)
+      for (let c = 8; c < cols - 8; c += 3) {
+        const i0 = r * cols + c;
+        if (bdist[i0] < 12 || pathD[i0] < 8) continue;
+        const pd = pathDist(tc.vx(c), tc.vz(r));
+        if (pd > 50) continue;
+        for (const axis of ['x', 'z'] as const) {
+          const cx = tc.vx(c);
+          const cz = tc.vz(r);
+          const L: Rect = axis === 'z' ? { x0: cx - 0.6, z0: cz - LEN / 2, x1: cx - 0.6 + GAP, z1: cz + LEN / 2 } : { x0: cx - LEN / 2, z0: cz - 0.6, x1: cx + LEN / 2, z1: cz - 0.6 + GAP };
+          // the footprint: everything the rim pad (± 7 m, ramps) and its 4 m blend touch
+          const F: Rect = axis === 'z' ? { x0: L.x0 - 11, z0: L.z0 - RAMP - 4, x1: L.x1 + 11, z1: L.z1 + RAMP + 4 } : { x0: L.x0 - RAMP - 4, z0: L.z0 - 11, x1: L.x1 + RAMP + 4, z1: L.z1 + 11 };
+          if (F.x0 < B.x0 + 20 || F.x1 > B.x1 - 20 || F.z0 < B.z0 + 20 || F.z1 > B.z1 - 20) continue;
+          // quick reject on the corners and the middle
+          if ([[F.x0, F.z0], [F.x1, F.z0], [F.x0, F.z1], [F.x1, F.z1], [cx, cz]].some(([x, z]) => {
+            const [xl, xr] = floorEdges(z);
+            const j = vidx(x, z);
+            return x < xl - 12 || x > xr + 12 || bdist[j] < 10 || pathD[j] < 3;
+          }))
+            continue;
+          const fb = box3(F.x0, -1e4, F.z0, F.x1, 1e4, F.z1);
+          if (siteTouching(sitesL, fb)) continue;
+          let ok = true;
+          let lo = Infinity;
+          let hi = -Infinity;
+          tc.forEachIn(rectXZ(F.x0, F.z0, F.x1, F.z1), (i, x, z) => {
+            if (!ok) return;
+            const [xl, xr] = floorEdges(z);
+            if (x < xl - 12 || x > xr + 12 || bdist[i] < 10 || pathD[i] < 3 || inPond(x, z, 8)) ok = false;
+            lo = Math.min(lo, H[i]);
+            hi = Math.max(hi, H[i]);
+          });
+          if (!ok || hi - lo > 3 || riverD(cx, cz) < layout.river.width / 2 + 8) continue;
+          const score = -Math.abs(pd - 16) - (hi - lo) * 4;
+          if (!best || score > best.score) best = { score, L, axis, rim: lo };
+        }
+      }
+    if (best) {
+      // flatten the rim round it first (the walls' tops and the perches are level)
+      const { L, axis, rim } = best;
+      const R: Rect = axis === 'z' ? { x0: L.x0 - 7, z0: L.z0 - RAMP, x1: L.x1 + 7, z1: L.z1 + RAMP } : { x0: L.x0 - RAMP, z0: L.z0 - 7, x1: L.x1 + RAMP, z1: L.z1 + 7 };
+      tc.pad(rectXZ(R.x0, R.z0, R.x1, R.z1), rim, 4);
+      carveCut('the free slot cut', L, axis, rim - DEPTH, rim - DEPTH, RAMP);
+    }
   }
 
   const info: ReliefInfo = {
@@ -597,6 +763,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     pathY,
     cuts,
     keepOut: [],
+    tors: [],
     grid: { originX: tc.originX, originZ: tc.originZ, cellSize: tc.cellSize, cols: tc.cols, rows: tc.rows },
   };
   RELIEF.set(tc, info);
@@ -683,6 +850,17 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     }
     H[i] = bed;
   });
+  // pads and annexes flat again where the carve's bank blend reached them (their dry vertices)
+  {
+    const ri = new RiverIndex(river, 10);
+    for (const s of layout.stops)
+      for (const p of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])])
+        tc.forEachIn(rectXZ(p.x0, p.z0, p.x1, p.z1), (i, x, z) => {
+          if (info.pathD[i] <= PATH_SHOULDER && Math.abs(info.pathY[i] - s.y) > 0.2) return;
+          if (ri.surfaceAt(x, z) !== null) return;
+          H[i] = s.y;
+        });
+  }
   // the pond's stand-in record: chords along x (the structures coder owns the real record: flow 0)
   const pts: { x: number; y: number }[] = [];
   const widths: number[] = [];
@@ -706,21 +884,120 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
 export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: AscentWater, rng: Rng, sites: readonly Site[]): Rect[] {
   const keep: Rect[] = [];
   const hf = b.hf;
-  // cut walls: from the lane floor − 0.6 up to the shelf beside it, 2 m thick, in 4 m blocks along the lane
+  // cut walls: from the lane floor − 0.6 up to the rim beside it (flush), from the lane edge to the next rim vertex row,
+  // in 4 m blocks along the lane (plain faces: the kick walls)
   for (const cut of info.cuts) {
     const L = cut.lane;
     const along = cut.axis === 'z' ? [L.z0, L.z1] : [L.x0, L.x1];
     for (let u = along[0]; u < along[1] - 0.01; u += 4) {
       const u1 = Math.min(along[1], u + 4.05);
       for (const side of [-1, 1]) {
-        const [x0, z0, x1, z1] =
-          cut.axis === 'z' ? (side < 0 ? [L.x0 - 2.2, u, L.x0, u1] : [L.x1, u, L.x1 + 2.2, u1]) : side < 0 ? [u, L.z0 - 2.2, u1, L.z0] : [u, L.z1, u1, L.z1 + 2.2];
+        const W = cut.wall;
+        const [x0, z0, x1, z1] = cut.axis === 'z' ? (side < 0 ? [W[0], u, W[1], u1] : [W[2], u, W[3], u1]) : side < 0 ? [u, W[0], u1, W[1]] : [u, W[2], u1, W[3]];
         const r = b.terrainRange(rectXZ(x0, z0, x1, z1));
-        const floor = Math.min(hf.height((x0 + x1) / 2, (z0 + z1) / 2), r.min);
-        const top = Math.max(r.max, floor + 2) + 0.1;
+        const floor = r.min;
+        const top = Math.max(r.max, floor + 2);
         b.solid(box3(x0, floor - 0.6, z0, x1, top, z1), 'rock', { tag: 'cut-wall' });
         keep.push({ x0, z0, x1, z1 });
       }
+    }
+  }
+  // TORS: climbable rock perches with flat tops 3.5–5 m above the nearby path (archer posts / drop-attack perches),
+  // 6–22 m off the paths, ≥ SEAL_KEEP + 4 m from every shelf step, a step boulder beside each (the way up for a jumper)
+  const g = info.grid;
+  const vi = (x: number, z: number) => clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
+  const pond = info.layout.pond;
+  const wet = (x: number, z: number, grow: number) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
+  const riverIdx = new RiverIndex(water.river, 30);
+  const nearWater = (x: number, z: number, m: number) => {
+    const k = riverIdx.sample(x, z);
+    return (!!k && k.dist < k.halfWidth + m) || wet(x, z, m);
+  };
+  const free = (bx: Box3, gap = 0.6) => !siteTouching(sites, bx) && b.query(box3(bx.min.x - gap, -1e4, bx.min.z - gap, bx.max.x + gap, 1e4, bx.max.z + gap)).length === 0;
+  const floorOK = (x0: number, z0: number, x1: number, z1: number, seal: number) => {
+    for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
+      const [xl, xr] = info.floorEdges(z);
+      if (x < xl + 1 || x > xr - 1 || info.boundaryDistance(x, z) < seal) return false;
+    }
+    return true;
+  };
+  const tors: ReliefInfo['tors'] = [];
+  const cands: { x: number; z: number; pd: number }[] = [];
+  for (let z = g.originZ + 10; z < g.originZ + (g.rows - 6) * g.cellSize; z += 3)
+    for (let x = g.originX + 10; x < g.originX + (g.cols - 6) * g.cellSize; x += 3) {
+      const pd = info.pathD[vi(x, z)];
+      if (pd >= 6 && pd <= 22) cands.push({ x: x + rng.range(-1, 1), z: z + rng.range(-1, 1), pd });
+    }
+  for (let k = cands.length - 1; k > 0; k--) {
+    const j = rng.int(0, k);
+    [cands[k], cands[j]] = [cands[j], cands[k]];
+  }
+  for (const c of cands) {
+    if (tors.length >= 18) break;
+    if (tors.some((t) => Math.hypot(t.x - c.x, t.z - c.z) < 34)) continue;
+    const w = rng.range(3.6, 4.4);
+    const x0 = c.x - w / 2;
+    const z0 = c.z - w / 2;
+    const x1 = c.x + w / 2;
+    const z1 = c.z + w / 2;
+    if (!floorOK(x0 - 3, z0 - 3, x1 + 3, z1 + 3, SEAL_KEEP + 4) || nearWater(c.x, c.z, 6) || hf.slopeDeg(c.x, c.z) > 18) continue;
+    const r = b.terrainRange(rectXZ(x0, z0, x1, z1));
+    if (r.max - r.min > 1.6) continue;
+    const py = info.pathY[vi(c.x, c.z)];
+    const top = Math.max(r.max + 3, py + rng.range(3.5, 5));
+    if (top - py > 5.2 || top - r.min > 6) continue;
+    const box = box3(x0, r.min - 0.6, z0, x1, top, z1);
+    if (!free(box, 1.5)) continue;
+    // the step boulder on the side away from the path (1.5–1.9 m: a jump, then a grab onto the tor)
+    const ang = rng.range(0, Math.PI * 2);
+    let step: Box3 | null = null;
+    for (let t = 0; t < 6 && !step; t++) {
+      const a2 = ang + (t * Math.PI) / 3;
+      // axis-aligned beside one face, overlapping the tor by 0.1 m (no wedge gap)
+      const sw = rng.range(1.4, 1.8);
+      const q = Math.round((a2 / (Math.PI / 2)) % 4 + 4) % 4;
+      const d = w / 2 + sw / 2 - 0.1;
+      const sx = c.x + (q === 0 ? d : q === 2 ? -d : 0);
+      const sz = c.z + (q === 1 ? d : q === 3 ? -d : 0);
+      const sr = b.terrainRange(rectXZ(sx - sw / 2, sz - sw / 2, sx + sw / 2, sz + sw / 2));
+      const sb = box3(sx - sw / 2, sr.min - 0.5, sz - sw / 2, sx + sw / 2, sr.max + rng.range(1.5, 1.9), sz + sw / 2);
+      if (info.pathD[vi(sx, sz)] > 3.5 && free(sb, 0.6) && top - sb.max.y <= 3.4) step = sb;
+    }
+    if (!step) continue;
+    b.solid(box, 'rock', { tag: 'rock', climbable: true });
+    b.solid(step, 'rock', { tag: 'rock' });
+    keep.push({ x0, z0, x1, z1 }, { x0: step.min.x, z0: step.min.z, x1: step.max.x, z1: step.max.z });
+    tors.push({ x: c.x, z: c.z, top, above: top - py, w });
+  }
+  info.tors = tors;
+  // COVER BOULDERS beside the paths (2.5–9 m off the centre line, never on it): vault rocks (≤ 1.2 m) and cover rocks
+  // (1.6–2.4 m), every ≈ 14 m along each path, alternating sides
+  for (const p of info.layout.paths) {
+    let acc = rng.range(0, 10);
+    for (let k = 0; k + 1 < p.points.length; k++) {
+      const [ax, , az] = p.points[k];
+      const [bx2, , bz] = p.points[k + 1];
+      const L = Math.hypot(bx2 - ax, bz - az);
+      if (L < 1) continue;
+      const tx = (bx2 - ax) / L;
+      const tz = (bz - az) / L;
+      for (let u = acc; u < L; u += rng.range(11, 17)) {
+        const side = rng.chance(0.5) ? 1 : -1;
+        const off = p.width / 2 + rng.range(3.4, 7.5);
+        const x = ax + tx * u - tz * off * side;
+        const z = az + tz * u + tx * off * side;
+        if (nearWater(x, z, 2) || !floorOK(x - 1, z - 1, x + 1, z + 1, SEAL_KEEP)) continue;
+        const vault = rng.chance(0.5);
+        const w = vault ? rng.range(1.1, 1.6) : rng.range(1.6, 2.6);
+        const r = b.terrainRange(rectXZ(x - w / 2, z - w / 2, x + w / 2, z + w / 2));
+        if (r.max - r.min > 0.8) continue;
+        const h = vault ? rng.range(0.9, 1.15) : rng.range(1.6, 2.4);
+        const bx3 = box3(x - w / 2, r.min - 0.4, z - w / 2, x + w / 2, r.max + h, z + w / 2);
+        if (!free(bx3, 0.8)) continue;
+        b.solid(bx3, 'rock', { tag: 'rock' });
+        keep.push({ x0: bx3.min.x, z0: bx3.min.z, x1: bx3.max.x, z1: bx3.max.z });
+      }
+      acc = 0;
     }
   }
   // falls: a rock on each bank at the lip (outside the water)
@@ -744,7 +1021,6 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     }
   }
   // the pond's rock shore: a rock every ≈ 9 m round the water's edge (off the paths and sites)
-  const pond = info.layout.pond;
   const n = Math.round((2 * Math.PI * Math.sqrt((pond.rx ** 2 + pond.rz ** 2) / 2)) / 9);
   for (let k = 0; k < n; k++) {
     const a = (k / n) * Math.PI * 2 + rng.range(-0.1, 0.1);
@@ -770,7 +1046,10 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
  */
 export function layoutSites(layout: AscentLayout): Site[] {
   const out: Site[] = [];
-  for (const s of layout.stops) if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: 2 });
+  for (const s of layout.stops) {
+    if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: 2 });
+    (s.annex ?? []).forEach((a, k) => out.push({ kind: 'pad', name: `${s.id} annex ${k + 1}`, rect: a, margin: 2 }));
+  }
   for (const p of layout.paths) out.push({ kind: 'route', name: p.id, line: p.points.map((q) => [q[0], q[2]] as [number, number]), margin: p.width / 2 + 3 });
   for (const cq of layout.closeQuarters) out.push({ kind: 'pad', name: cq.name, rect: cq.lane, margin: 3 });
   const pd = layout.pond;
@@ -783,7 +1062,7 @@ export function layoutSites(layout: AscentLayout): Site[] {
 /** Ground the landform pass must leave alone in the ascent: ± 6 m round every band line (the seal), the valley walls. */
 export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boolean {
   return (x, z) => {
-    if (info.boundaryDistance(x, z) < 6) return true;
+    if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     const [xl, xr] = info.floorEdges(z);
     return x < xl - 2 || x > xr + 2;
   };
@@ -791,7 +1070,7 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
 
 /** The landform pass for the ascent: the library re-referenced to the shelves, the seal bands and walls protected. */
 export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): LandformHook {
-  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, ...opts });
+  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, ...opts });
 }
 
 // ---------------------------------------------------------------------------------------------- biome
@@ -964,6 +1243,8 @@ export interface PathGrade {
   max: number;
   /** Largest |terrain − layout height| along the centre line off the pond (m). */
   err: number;
+  /** Where the steepest grade is. */
+  at: [number, number];
 }
 
 /** Grades and height errors along every path's centre line. */
@@ -974,11 +1255,12 @@ export function pathGrades(level: Level, layout: AscentLayout): PathGrade[] {
   const rv = new RiverIndex(level.rivers[0]);
   const nearRiver = (x: number, z: number) => {
     const k = rv.sample(x, z);
-    return !!k && k.dist < k.halfWidth + 3;
+    return !!k && k.dist < k.halfWidth + 4.5;
   };
   return layout.paths.map((p) => {
     let max = 0;
     let err = 0;
+    let at: [number, number] = [p.points[0][0], p.points[0][2]];
     for (let i = 0; i + 1 < p.points.length; i++) {
       const [ax, ay, az] = p.points[i];
       const [bx, by, bz] = p.points[i + 1];
@@ -993,23 +1275,36 @@ export function pathGrades(level: Level, layout: AscentLayout): PathGrade[] {
         const z1 = az + (bz - az) * t1;
         if (wet(x0, z0) || wet(x1, z1) || nearRiver(x0, z0) || nearRiver(x1, z1)) continue; // bridges + abutments / stones
         const run = Math.hypot(x1 - x0, z1 - z0);
-        if (run > 0.5) max = Math.max(max, (Math.atan(Math.abs(hf.height(x1, z1) - hf.height(x0, z0)) / run) * 180) / Math.PI);
+        const gr = run > 0.5 ? (Math.atan(Math.abs(hf.height(x1, z1) - hf.height(x0, z0)) / run) * 180) / Math.PI : 0;
+        if (gr > max) {
+          max = gr;
+          at = [x0, z0];
+        }
         err = Math.max(err, Math.abs(hf.height(x0, z0) - (ay + (by - ay) * t0)));
       }
     }
-    return { id: p.id, stairs: !!p.stairs, max, err };
+    return { id: p.id, stairs: !!p.stairs, max, err, at };
   });
 }
 
 /** Largest |terrain − y| over each stop's pad (m). */
-export function padErrors(level: Level, layout: AscentLayout): { id: string; err: number }[] {
+export function padErrors(level: Level, layout: AscentLayout, info?: ReliefInfo): { id: string; err: number }[] {
   const hf = new Heightfield(level.terrain);
   return layout.stops
     .filter((s) => s.pad)
     .map((s) => {
+      // every terrain vertex inside the pad (the pad's flat floor; its edge between two vertex rows interpolates)
       const p = s.pad!;
+      const t = level.terrain;
       let err = 0;
-      for (let x = p.x0; x <= p.x1 + 1e-6; x += 1) for (let z = p.z0; z <= p.z1 + 1e-6; z += 1) err = Math.max(err, Math.abs(hf.height(x, z) - s.y));
+      for (let r = Math.ceil((p.z0 - t.originZ) / t.cellSize); t.originZ + r * t.cellSize <= p.z1 + 1e-6; r++)
+        for (let c = Math.ceil((p.x0 - t.originX) / t.cellSize); t.originX + c * t.cellSize <= p.x1 + 1e-6; c++) {
+          const i = r * t.cols + c;
+          // a path at another height crossing the pad (the layout's own: e.g. the toll road climbing out of the camp)
+          if (info && info.pathD[i] <= PATH_SHOULDER && Math.abs(info.pathY[i] - s.y) > 0.2) continue;
+          err = Math.max(err, Math.abs(t.heights[i] - s.y));
+        }
+      void hf;
       return { id: s.id, err };
     });
 }

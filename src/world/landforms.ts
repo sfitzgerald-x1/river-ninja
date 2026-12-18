@@ -98,6 +98,8 @@ export const LANDFORM_INFO = new WeakMap<TerrainData, LandformInfo>();
 
 // ---------------------------------------------------------------------------------------------- fields
 interface State {
+  /** LandformOptions.dense. */
+  dense: boolean;
   cols: number;
   rows: number;
   ox: number;
@@ -418,6 +420,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     features: [],
     shapeMs: 0,
     riverRiffle: () => 0,
+    dense: !!opts.dense,
     riverLen: [],
   };
   STATES.set(ctx, st);
@@ -475,7 +478,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     for (let c = 4; c < cols - 4; c += 3) {
       const i = r * cols + c;
       // open, gentle ground near the paths (within NEAR_PATH of a site), on the valley floor or its lower sides
-      if (slope0[i] < 9 && siteD[i] > 20 && siteD[i] < NEAR_PATH && edge[i] > 22 && h0[i] - ref[i] < LOW_GROUND && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
+      if (slope0[i] < 9 && siteD[i] > (opts.dense ? 11 : 20) && siteD[i] < NEAR_PATH && edge[i] > (opts.dense ? 14 : 22) && h0[i] - ref[i] < LOW_GROUND && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
     }
   shuffle(cand, rng);
   const dirs: [number, number][] = [
@@ -489,7 +492,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     const c = i % cols;
     const x = tc.vx(c);
     const z = tc.vz((i - c) / cols);
-    if (st.outcrops.some((o) => Math.hypot(o.x - x, o.z - z) < 42) || st.slots.some((o) => Math.hypot(o.x - x, o.z - z) < 45)) continue;
+    if (st.outcrops.some((o) => Math.hypot(o.x - x, o.z - z) < (opts.dense ? 32 : 42)) || st.slots.some((o) => Math.hypot(o.x - x, o.z - z) < (opts.dense ? 36 : 45))) continue;
     const [dx, dz] = rng.pick(dirs);
     const o: Outcrop = { x, z, dx, dz, a: rng.range(9, 13), b: rng.range(8, 11), h: rng.range(2.5, 3.3) };
     const R = Math.max(o.a, o.b) + 3;
@@ -584,7 +587,7 @@ function selectSlots(tc: TerrainComposer, st: State, rng: Rng): Float32Array {
   for (let r = 6; r < tc.rows - 6; r += 3)
     for (let c = 6; c < cols - 6; c += 3) {
       const i = r * cols + c;
-      if (st.siteD[i] > 16 && st.siteD[i] < NEAR_PATH && st.edge[i] > 16 && st.low[i] && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
+      if (st.siteD[i] > (st.dense ? 9 : 16) && st.siteD[i] < NEAR_PATH && st.edge[i] > (st.dense ? 10 : 16) && st.low[i] && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
     }
   shuffle(cand, rng);
   let tries = 0;
@@ -1629,6 +1632,8 @@ export interface LandformOptions {
   noGullies?: boolean;
   noRiver?: boolean;
   noSlots?: boolean;
+  /** Tighter spacing and closer to paths / the river (a narrow valley of shelves rather than wide meadows). */
+  dense?: boolean;
   /** Skip the river stones (stepping stones, rapids rocks). */
   noStones?: boolean;
   /** Reference ground for terraces / set pieces / gullies (default: the river surface at the same z). */
