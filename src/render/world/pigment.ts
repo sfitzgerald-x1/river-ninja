@@ -3,9 +3,9 @@ import { riverGeometry } from './river';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, River } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { brush, pigment, sheet, wash } from '../ink/brush';
+import { brush, dab, pigment, sheet, wash } from '../ink/brush';
 
-/** Two registered channels: pooled ink and split-bristle scuffs. */
+/** Registered fields: pooled ink, split bristles, close scuffs and stipple. */
 export function inkField(seed: number) {
   const r = new Rng(seed), pool = pigment(seed), c = sheet(512, 512);
   c.fillStyle = '#808080'; c.fillRect(0, 0, 512, 512);
@@ -26,9 +26,26 @@ export function inkField(seed: number) {
     }
   }
   const image = c.getImageData(0, 0, 512, 512);
+  c.fillStyle = '#000'; c.fillRect(0, 0, 512, 512);
+  // Sideways, split strokes interspersed with clots of ink; wrap their tips.
+  for (let i = 0; i < 112; i++) {
+    const x = r.range(0, 512), z = r.range(0, 512), seed = r.int(1, 999999);
+    for (const dx of [0, -512]) for (const dz of [0, z < 256 ? 512 : -512]) {
+      const q = new Rng(seed), length = q.range(8, 93), lift = q.range(-.38, .27);
+      for (let j = 0; j < 7; j++) {
+        const from = q.range(0, length * .5), to = q.range(.54, 1) * length, y = z + dz + q.range(-5, 5);
+        brush(c, q, '#fff', x + dx + from, y + from * lift, x + dx + to, y + to * lift,
+          q.range(.45, 3.7), 0, q.range(-1.2, 1.2), q.range(.25, 1));
+      }
+      for (let j = 0; j < 9; j++) dab(c, x + dx + q.range(4, 30), z + dz + q.range(-11, 11),
+        q.range(.5, 3.8), q.range(.4, 2.1), '#fff', q.range(.5, 1), lift);
+    }
+  }
+  const scuffs = c.getImageData(0, 0, 512, 512);
   for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
     const i = (x + y * 512) * 4;
     image.data[i] = 128 + 77 * pool(x, y);
+    image.data[i + 2] = scuffs.data[i];
   }
   c.putImageData(image, 0, 0);
   const tex = new T.CanvasTexture(c.canvas);
@@ -55,7 +72,9 @@ const shadowFragment = `
   uniform bool receiveShadow;
   #include <shadowmask_pars_fragment>
   vec3 shadowTint() {
-    float strength=(1.-getShadowMask())*(1.-smoothstep(21.,32.,distance(cameraPosition,p)));
+    float range=distance(cameraPosition,p);
+    if (range>=32.) return vec3(1.);
+    float strength=(1.-getShadowMask())*(1.-smoothstep(21.,32.,range));
     return mix(vec3(1.),vec3(.41,.52,.68),strength);
   }`;
 
@@ -68,8 +87,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #include <fog_pars_vertex>
       ${shadowVertex}
       varying vec3 p,n,tint;
+      varying float finish;
       void main(){
-        p=position; n=normal; tint=color;
+        p=(modelMatrix*vec4(position,1.)).xyz; n=normal; tint=color.rgb;
+        #ifdef USE_COLOR_ALPHA
+          finish=color.a*255.;
+        #else
+          finish=0.;
+        #endif
         vec4 mvPosition=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -78,6 +103,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
     fragmentShader: `
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
+      varying float finish;
       uniform sampler2D field;
       uniform vec3 sun;
       ${shadowFragment}
@@ -103,11 +129,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
         #ifdef TERRAIN
-          col=mix(col,vec3(.18,.265,.34),slope);
-          col=mix(col,vec3(.21,.29,.226),clamp(.24+pool+p.y*.006,0.,.66)*(1.-slope));
-          col+=pool*.116+grain*.07;
-          float contact=texture2D(contactMap,(p.xz-bounds.xy)/bounds.zw+.002*grain).r;
-          col*=contact*contact*.63+.37;
+          vec3 ground=texture2D(contactMap,(p.xz-bounds.xy+grain*.72)/bounds.zw).rgb;
+          float road=smoothstep(.04,.65,ground.r-ground.g+.23*grain);
+          float petals=smoothstep(.12,.75,ground.r-ground.b+.41*grain);
+          vec3 fine=texture2D(field,p.xz*.187).rgb;
+          float stain=pool+.52*grain+.35*(fine.r-.5);
+          float edge=smoothstep(.045,.12,stain);
+          float puddle=smoothstep(.08,.34,stain);
+          col=mix(col,vec3(.092,.145,.14),.18*edge+.47*puddle);
+          col=mix(col,vec3(.89,.717,.5),road*.77);
+          col+=max(-.052,-stain*.37);
+          float marks=fine.b*(.68+edge*.53)+max(.0,.5-f.g)*.98;
+          col=mix(col,vec3(.035,.045,.045),min(.92,marks));
+          col=mix(col,vec3(.83,.21,.18),petals*smoothstep(.42,.68,fine.b));
+          col=mix(col,vec3(.15,.215,.257),slope);
+          col*=ground.r*ground.r*.73+.27;
         #endif
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
@@ -119,7 +155,43 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
+          float across=p.x+p.z;
+          if(finish>.5 && finish<1.5) {
+            // Lime plaster: tea stains and thin runnels, not the mineral wash.
+            float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
+            paperInk=mix(paperInk,vec3(.92,.81,.66),.44+grain*.36)*(1.-.35*stain);
+          } else if(finish>1.5 && finish<2.5) {
+            vec2 panel=vec2(across*4.7,p.y*3.55);
+            vec2 spacing=abs(fract(panel)-.5);
+            vec2 rail=smoothstep(vec2(.042),vec2(.048)+fwidth(panel)*.67,spacing);
+            paperInk=mix(vec3(.031,.024,.022),tint*(.84+grain),rail.x*rail.y);
+          } else if(finish>2.5 && finish<3.5) {
+            float fibers=texture2D(inkMap,vec2(p.y*.14,across*1.38)).g;
+            paperInk=mix(paperInk,tint,.45)*(.35+1.14*fibers+.37*streak);
+          } else if(finish>3.5 && finish<4.5) {
+            float rib=abs(fract(p.x*2.71+.035*grain)-.5);
+            float edge=1.-smoothstep(.02,.065+fwidth(p.x)*2.71,rib);
+            float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
+            paperInk*=1.26-.83*edge-.61*scuff;
+            paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>5.5) {
+            vec2 scar=texture2D(inkMap,vec2(p.y*.135,across*2.6+.085*streak)).rg;
+            float band=finish>6.5 ? smoothstep(.02,.07,abs(fract(p.y*1.45+.16*grain)-.5)) : 1.;
+            float veins=smoothstep(.58,.78,scar.g)*scar.r;
+            paperInk=tint*(.52+1.82*smoothstep(.34,.65,scar.g)+.43*streak);
+            paperInk=(paperInk+vec3(.11,.10,.091)*veins)*(.36+.64*band);
+          } else if(finish>4.5) paperInk=tint*(.93+grain);
         #endif
+        // Broken vertical mineral washes on steep terrain and built cliff faces.
+        if(slope>.0 && finish<.5) {
+          vec2 axis=vec2(p.x+p.z,p.y);
+          vec3 vein=texture2D(field,axis*vec2(.043,.008)+.017*grain).rgb;
+          float runoff=vein.r+.18*(f.g-.5)+.23*(vein.g-.5)+grain*.19;
+          float striation=texture2D(field,axis.yx*vec2(.055,.154)).b;
+          float deep=smoothstep(.47,.72,runoff)+.6*striation;
+          paperInk*=1.-slope*min(.85,deep*.73);
+          paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
+        }
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
@@ -177,7 +249,7 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
         float tooth=texture2D(field,vec2(x*.89,s*.073)).r-.5;
         float bloom=texture2D(field,vec2(x*.16,river.y*.012)+.07*tooth).r;
         float pools=smoothstep(.47,.7,bloom+.28*tooth+.068*sin(river.y*.66+x*3.));
-        vec3 col=mix(vec3(.82,.88,.89),vec3(.28,.47,.61),.6*pools+.17*abs(x)+.18*tooth);
+        vec3 col=mix(vec3(.65,.79,.84),vec3(.145,.31,.43),.65*pools+.21*abs(x)+.26*tooth);
         float ink=current(-.69,.018,.29,7.4,.74)+current(-.37,.029,3.7,10.1,1.06)
           +current(.04,.013,1.57,5.6,1.24)+current(.32,.033,5.36,9.3,.93)+current(.65,.021,2.46,6.5,.81);
         // Bank eddies stay in place while the tips curl around them.
@@ -189,6 +261,15 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
         ink+=.61*eddy+.22*(1.-smoothstep(0.,.58,r));
         ink+=.53*(1.-smoothstep(0.,.012+fwidth(x),abs(abs(x)-.966+.038*tooth)));
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
+        // On steep reaches stretch the loaded brush in the gravity direction.
+        // Keep the split jets fixed at the lip but animate foam within them.
+        vec3 face=normalize(cross(dFdx(p),dFdy(p)));
+        // Vertical seam stitches between neighbouring reaches are not falls.
+        float cascade=step(.015,abs(face.y))*(1.-smoothstep(.28,.74,abs(face.y)));
+        vec3 jet=texture2D(field,vec2((p.y+time*8.)*.035,x*1.74)).rgb;
+        float ribbon=texture2D(field,vec2(x*.88,.013*p.y+.011*jet.r)).r;
+        float white=smoothstep(.24,.56,ribbon+.47*(jet.r-.5)+.53*jet.b-.29*abs(x));
+        col=mix(col,mix(vec3(.125,.24,.32),vec3(.98,.98,.94),white),cascade);
         gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>

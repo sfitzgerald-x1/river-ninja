@@ -213,14 +213,20 @@ Files: `src/mechanics/player/**` (`motor.ts`, `player.ts`, `index.ts` exporting 
 | Input | Action |
 |---|---|
 | W A S D | move, camera-relative |
-| Space | jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide |
+| Space | jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide · **jump onto a wall or tree to climb** |
 | Shift (press) | dodge roll / air dash (i-frames) in the move direction (back-step with no direction) |
 | Shift (hold) or X | sprint; latches while you keep moving |
 | C / Ctrl | sneak (hold, slow and silent) · slide (press while running) · let go of a wall / ledge |
 | mouse | look; the camera never needs to be aimed to traverse |
 
-Parkour is contextual and automatic: running or jumping into a wall wall-runs, a climbable face is grabbed by moving
-into it, ledges are grabbed and mantled by holding toward them, low obstacles vault. No extra key.
+Parkour is contextual and automatic, with one deliberate exception (user rule): **a climb starts only from the air.**
+Running or jumping into a wall wall-runs (faces at least 1.2 m wide — tree trunks and posts cannot be wall-run); walking or
+running into a climbable face on the ground just stops you. To climb a cliff, fort wall or tree you JUMP onto it: a
+climb attaches while airborne and holding toward the face, in an airtime that began with a jump of any kind or a real
+fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
+climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
+back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
+ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
 
 ### State machine
 
@@ -228,8 +234,8 @@ into it, ledges are grabbed and mantled by holding toward them, low obstacles va
 ground ─Space→ air ─land→ ground                 ground ─C/Ctrl @≥6 m/s→ slide ─Space→ air (long jump)
 air ─into wall, falling→ wallSlide ─Space→ air (wall jump)        slide ─timeout / slow→ ground (crawl if no headroom)
 air/ground ─wall @≥6 m/s, mostly along it→ wallRun(along) ─1.1 s / wall ends→ air ; ─Space→ wall jump
-air/ground ─wall @≥6 m/s, mostly into it→ wallRun(up) ─0.5 s→ ledgeHang | wallSlide ; climbable → climb
-air/wallRun/wallSlide ─climbable face or 'climb' zone + toward→ climb ─top→ mantle → ground
+air/ground ─wall ≥ 1.2 m wide @≥6 m/s, mostly into it→ wallRun(up) ─0.5 s→ ledgeHang | wallSlide (never → climb)
+air (after a jump or a fall ≥ 0.15 s) / swim ─climbable face or 'climb' zone + toward→ climb ─top→ mantle → ground   (never from the ground, a wall run or a wall slide)
 air/wallSlide/wallRun/climb ─ledge in reach→ ledgeHang ─W or Space→ mantle ; ─S+Space→ wall jump ; ─C→ drop
 ground ─obstacle ≤ 1.25 m @≥5 m/s→ mantle(vault) → ground        ground ─Shift→ dodge → ground      air ─Shift→ airDash → air
 any ─hit→ hurt (0.25 s, heavy 0.4 s) → ground/air                any ─0 HP→ dead → respawn at checkpoint
