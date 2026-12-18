@@ -62,6 +62,8 @@ export interface MotorView {
   readonly sprinting: boolean;
   /** Dodge / air-dash i-frames are active. */
   readonly dodgeInvulnerable: boolean;
+  /** Running on the water surface (mode stays 'ground'). Optional: motors without water never set it. */
+  readonly skimming?: boolean;
   /** Chest point: origin of melee wedges, thrown shurikens and line-of-sight checks. */
   center(): Vec3;
 }
@@ -129,6 +131,12 @@ export interface MotorDirective {
   invulnerable?: boolean;
   /** Extra noise radius this step (sword swing), merged into StealthProfile.noiseRadius by the Player. */
   noise?: number;
+  /**
+   * SILENT action (assassinations): while set, the motor suppresses its OWN noise — movement, landing, slide, wall
+   * run, splashes count as noise radius 0 — so StealthProfile.noiseRadius is only `noise` (normally absent → 0).
+   * Events (footstep / land / splash) are still emitted for VFX. Combat sets it for the whole assassinate action.
+   */
+  quiet?: boolean;
   /** Lock-on target (or null) → CharacterView.targetId. */
   targetId?: number | null;
   anim?: AnimOverride;

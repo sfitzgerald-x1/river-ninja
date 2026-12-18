@@ -20,7 +20,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
-import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
+import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { chestOf, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { LockOn } from './lockOn';
@@ -34,6 +34,13 @@ const PLUNGE_STRIKE_GAP = 0.3;
 const PLUNGE_MAX_XZ = 14;
 /** A plunge that lands this far above the target's head (stuck on a ledge) is abandoned instead of striking. */
 const PLUNGE_ABORT_GAP = 1.0;
+/**
+ * Assassination anim: the strike lands at exactly this progress in both variants (plan §1.6) — a plunge's fall is
+ * 0 → STRIKE_PROGRESS, a behind-kill starts there; then STRIKE_PROGRESS → 1 over COMBAT.assassinTime.
+ */
+export const STRIKE_PROGRESS = 0.3;
+/** Modes the body is attached to a wall in: a plunge may start from them (the motor lets go on the snapYaw). */
+const ATTACHED_MODES: readonly MotorMode[] = ['climb', 'ledgeHang', 'wallSlide', 'wallRun'];
 /** A plunge whose feet end up this far below the target's feet has missed it. */
 const PLUNGE_BELOW = 0.5;
 /** Lower bound on the plunge's time-to-impact estimate (one 60 Hz step). */
@@ -97,7 +104,7 @@ interface PlungeAction {
   yaw: number;
   /** The motor has left the ground since the plunge began (stepping off a ledge takes a few steps). */
   airborne: boolean;
-  /** Estimated fall time to the target's head (anim progress spans plunge + COMBAT.assassinTime). */
+  /** Estimated fall time to the target's head (anim progress 0 → STRIKE_PROGRESS over it, clamped until contact). */
   est: number;
 }
 interface AssassinAction {
@@ -106,7 +113,7 @@ interface AssassinAction {
   first: boolean;
   yaw: number;
   snapTo: Vec3 | null;
-  /** Seconds the plunge before this strike took (0 for 'behind'): anim progress spans plunge + COMBAT.assassinTime. */
+  /** Seconds the plunge before this strike took (0 for 'behind'); reported in animTime. */
   lead: number;
 }
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
@@ -244,13 +251,15 @@ export class PlayerCombat implements PlayerCombatModule {
     // (an action started in the cancellable tail of a dodge roll keeps running while the motor still reports 'dodge':
     // the real motor ends the roll when it sees the action's anim; the StubPlayer just lets the roll run out)
     const keeps = (k: CombatAction) => k.kind === 'plunge' || k.kind === 'assassinate' || canAttackIn(motor.mode) || (motor.mode === 'dodge' && k.inRoll);
-    if (this.action && (motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
+    // an air swipe that reaches the water ends there (no late hit, no pogo off the surface)
+    const splashed = this.action?.kind === 'swipe' && this.action.air && motor.mode === 'swim';
+    if (this.action && (splashed || motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
     }
     this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
-    this.assassin = this.action === null && canStartAttack(motor) ? findAssassinationTarget(ctx, self) : null;
+    this.assassin = this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
     this.start(ctx, self, motor);
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
@@ -317,12 +326,23 @@ export class PlayerCombat implements PlayerCombatModule {
     }
   }
 
+  /**
+   * The assassination opening the prompt advertises (and a press would take): any opening when an attack may start;
+   * from a wall (climb / hang / wall slide / wall run) only a plunge ('above') — E lets go and plunges.
+   */
+  private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
+    if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
+    if (canStartAttack(motor)) return findAssassinationTarget(ctx, self);
+    if (!ATTACHED_MODES.includes(motor.mode)) return null;
+    const o = findAssassinationTarget(ctx, self);
+    return o?.kind === 'above' ? o : null;
+  }
+
   /** Start a new action from presses / holds. */
   private start(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const input = ctx.input;
-    if (!canStartAttack(motor)) return;
     const a = this.action;
-    // assassination replaces the swipe when the prompt shows
+    // assassination replaces the swipe when the prompt shows (this.assassin is only set where it may start)
     if (!a && this.assassin && (input.pressed.interact || input.pressed.attack)) {
       const { target, kind } = this.assassin;
       this.buffer = 0;
@@ -337,6 +357,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.assassin = null;
       return;
     }
+    if (!canStartAttack(motor)) return;
     // charge: the swipe finished and the press that started it is still held (or was released on this very step
     // having reached the threshold: windup + release in one step)
     if (!a && this.chargeArmed && (this.holding || this.releasedNow) && this.holdT >= COMBAT.chargeHold - EPS) {
@@ -348,7 +369,9 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.buffer <= 0) return;
     if (!a) {
       this.buffer = 0;
-      if (motor.grounded) this.startSwipe(ctx, self, motor, this.nextIndex(), false);
+      // SWIM RULE: in the water an attack is the ground chain (no air-swipe budget, no pogo); the lunge is never forced
+      // there (swipeDrive stops forcing whenever the motor is not grounded), the motor caps drives at swim speed anyway
+      if (motor.grounded || motor.mode === 'swim') this.startSwipe(ctx, self, motor, this.nextIndex(), false);
       else if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
         this.startSwipe(ctx, self, motor, this.airSwipes, true);
         this.airSwipes++;
@@ -356,7 +379,7 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     // buffered chain into the next combo step (cancels recovery; never cuts the active frames short)
-    if (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && motor.grounded) {
+    if (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
       this.buffer = 0;
       this.startSwipe(ctx, self, motor, a.index + 1, false);
     }
@@ -440,7 +463,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     if (a?.kind !== 'swipe' || !a.driving) return null;
     const lungeEnd = a.spec.startup + a.spec.active;
-    if (!motor.grounded) {
+    // never forced off the ground, and never in the water (whatever the motor reports as grounded there)
+    if (!motor.grounded || motor.mode === 'swim') {
       a.driving = false;
       return null;
     }
@@ -479,7 +503,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (t === a.target) a.struck = true;
       }
       this.cutShurikens(ctx, self, w.center, (p) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -COMBAT.shurikenRadius), max: addScaled3(p, { x: 1, y: 1, z: 1 }, COMBAT.shurikenRadius) }, w));
-      if (a.air && landed && !a.pogo) {
+      if (a.air && landed && !a.pogo && motor.mode !== 'swim') {
         a.pogo = true;
         return true;
       }
@@ -589,7 +613,9 @@ export class PlayerCombat implements PlayerCombatModule {
           ...lock,
           moveScale: COMBAT.chargeMoveScale,
           maxSpeed: MOVE.runSpeed,
-          allowParkour: false,
+          // deliberate climbing / wall runs from the ground stay blocked while charging, but a FALLING player may still
+          // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
+          allowParkour: motor.mode === 'air' && motor.vel.y < 0,
           anim: { anim: 'chargeWindup', time: a.t, progress: this.chargeNow, charge: this.chargeNow },
         };
       case 'spin': {
@@ -609,9 +635,12 @@ export class PlayerCombat implements PlayerCombatModule {
         };
         if (a.first) d.snapYaw = a.yaw;
         if (active) {
-          const f = forwardFromYaw(a.yaw);
-          const v = spinFor(a.charge).speed;
-          d.setVelXZ = { x: f.x * v, z: f.z * v };
+          if (motor.mode !== 'swim') {
+            // the spin's drive; not requested in the water (the spin itself works there as on the ground)
+            const f = forwardFromYaw(a.yaw);
+            const v = spinFor(a.charge).speed;
+            d.setVelXZ = { x: f.x * v, z: f.z * v };
+          }
           d.noise = STEALTH.noiseAttack;
         }
         return d;
@@ -638,7 +667,8 @@ export class PlayerCombat implements PlayerCombatModule {
           setVelXZ: { x: vx, z: vz },
           setVelY: -COMBAT.assassinPlungeSpeed,
           invulnerable: true,
-          anim: { anim: 'assassinate', time: a.t, progress: clamp(Math.min(a.t, a.est) / (a.est + COMBAT.assassinTime), 0, 1) },
+          quiet: true, // assassinations are silent: no run noise stepping off a ledge, no landing noise
+          anim: { anim: 'assassinate', time: a.t, progress: STRIKE_PROGRESS * Math.min(1, a.t / a.est) },
         };
         if (a.first) d.snapYaw = a.yaw;
         return d;
@@ -648,7 +678,8 @@ export class PlayerCombat implements PlayerCombatModule {
           ...ROOTED,
           targetId: lock.targetId,
           invulnerable: true,
-          anim: { anim: 'assassinate', time: a.lead + a.t, progress: clamp((a.lead + a.t) / (a.lead + COMBAT.assassinTime), 0, 1) },
+          quiet: true,
+          anim: { anim: 'assassinate', time: a.lead + a.t, progress: STRIKE_PROGRESS + (1 - STRIKE_PROGRESS) * clamp(a.t / COMBAT.assassinTime, 0, 1) },
         };
         if (a.first) {
           d.snapYaw = a.yaw;
@@ -659,10 +690,14 @@ export class PlayerCombat implements PlayerCombatModule {
     }
   }
 
-  /** Upper-body throw anim: progress over COMBAT.throwAnimTime from the press; `aim` once released. */
+  /**
+   * Throw anim: progress over COMBAT.throwAnimTime from the press. `aim` is set for the WHOLE throw (CharacterView: the
+   * throw direction while anim === 'throw'): the aim captured at the press, then the actual release direction — so the
+   * renderer turns the body to the target from the wind-up instead of snapping at the release frame.
+   */
   private throwOverride(): AnimOverride {
     const t = this.throwing!;
-    return { anim: 'throw', time: t.t, progress: clamp(t.t / COMBAT.throwAnimTime, 0, 1), aim: t.released ? t.dir : null };
+    return { anim: 'throw', time: t.t, progress: clamp(t.t / COMBAT.throwAnimTime, 0, 1), aim: { ...t.dir } };
   }
 
   // ------------------------------------------------------------------------------------------ test / debug views

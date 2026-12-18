@@ -129,7 +129,7 @@ safe ground with the mercy window; dead only at 0 HP.
   state, emits `lockOn`, reports `CombatHud.lockOn` (chest position) and `MotorDirective.targetId`, and sends `faceYaw`
   so the motor strafes. Sprinting or any parkour move keeps the lock but frees the body.
 - **Soft target** (no lock): on every swipe start `pickSoftTarget(wantDir)` — `wantDir` = move input if held, else
-  camera forward — picks the best enemy within 4.5 m and 60°; the swipe `snapYaw`s to it and its forward step
+  camera forward — picks the best enemy within 3.6 m (what the first swipe's step can actually reach) and 60°; the swipe `snapYaw`s to it and its forward step
   (`stepTowardTarget`) stops 1.3 m short. With no target the swipe goes along `wantDir`. This is what makes melee work
   with the mouse only loosely aimed.
 - **Shuriken aim** (`throwDirection`): lock target's chest → else a hostile within 4° of the camera ray (aim assist) →
@@ -321,7 +321,7 @@ lock: Q toggles; maintained every step per §1.3
 
 | Move | Frames (s) | Volume | Damage / poise | Motor directive |
 |---|---|---|---|---|
-| Swipe 1 / 2 | 0.06 / 0.08 / 0.16 (0.18 for swipe 2) | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 5 m/s, `stepTowardTarget`); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
+| Swipe 1 / 2 | 0.06 / 0.08 / 0.16 (0.18 for swipe 2) | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 9 m/s, `stepTowardTarget`; knockback 3 so light hits do not push the target out of the combo); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
 | Swipe 3 (finisher, heavy) | 0.12 / 0.10 / 0.28 | wedge 2.5 m, 110°, ± 1.3 m | 14 / 16, knockback 9 | step ≤ 8 m/s |
 | Air swipe | 0.05 / 0.09 / 0.16 | wedge 2.2 m, 200°, ± 1.3 m | 10 / 8 | `gravityScale` 0.5 while active; on hit pogo `setVelY` 6.5; two per airtime |
 | Charge spin | windup from 0.30 s held, full at 1.0 s; 0.25 active, 0.30 recovery (dodge / jump cancel from 0.12) | sphere 3.0 → 3.8 m in a ± 1.1 m band | 22 → 40 / 30 → 55, knockback 11, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelXZ` facing × 4.5 → 8, `gravityScale` 0.2 |

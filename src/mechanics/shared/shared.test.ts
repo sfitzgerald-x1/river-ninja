@@ -342,6 +342,22 @@ describe('player seam (StubPlayer reference)', () => {
     run(sim, 20, ['forward']);
     expect(p.pos.z - z1).toBeGreaterThan(0.5);
   });
+  it('a quiet directive silences the motor\'s own noise (assassinations), not the directive\'s', () => {
+    const { sim, p, set } = rig();
+    set(FREE);
+    run(sim, 30, ['forward']);
+    expect(p.stealth().noiseRadius).toBeGreaterThan(0); // running is heard
+    set({ ...FREE, quiet: true });
+    run(sim, 5, ['forward']);
+    expect(Math.hypot(p.motor.vel.x, p.motor.vel.z)).toBeGreaterThan(3); // still running …
+    expect(p.stealth().noiseRadius).toBe(0); // … silently
+    set({ ...FREE, quiet: true, noise: 4 });
+    run(sim, 1, ['forward']);
+    expect(p.stealth().noiseRadius).toBe(4);
+    set(FREE);
+    run(sim, 2, ['forward']);
+    expect(p.stealth().noiseRadius).toBeGreaterThan(0);
+  });
   it('death during an attack clears the combat anim, invulnerability and noise', () => {
     const { sim, p, d, set, interrupts } = rig();
     set({ ...FREE, noise: 7, anim: { anim: 'swipe', time: 0, progress: 0.5 } });

@@ -88,6 +88,85 @@ describe('3D character renderer', () => {
     expect.soft(box.min.y).toBeCloseTo(0, 1);
     expect.soft(box.max.y).toBeLessThanOrEqual(height);
   });
+  it.each(['idle', 'walk', 'sweep', 'slam', 'thrust'] as const)(
+    'keeps the Shogun inside the contact cylinder during %s',
+    (anim) => {
+      const { radius, height } = BODY_SIZE.shogun;
+      const rig = new Rig(library, 'shogun');
+      const armour = model('shogun');
+      const v: CharacterView = { ...hero(), kind: 'shogun', anim, height };
+      if (anim === 'walk') v.vel.z = 2;
+      // A box permits diagonal corners up to sqrt(2) * radius. Test radial
+      // distance over the whole cycle, including the collar, crest and hands.
+      const p = new T.Vector3();
+      let plates = 0,
+        body = 0,
+        crown = 0;
+      for (let i = 0; i <= 24; i++) {
+        v.animProgress = i / 24;
+        v.animTime = i / 8;
+        rig.pose(v, 1 / 8);
+        samples(rig, armour, (point, joint) => {
+          if (joint === 'sword') return;
+          plates = Math.max(plates, Math.hypot(point.x, point.z));
+          crown = Math.max(crown, point.y);
+        });
+        for (let j = 0; j < library.skin.attributes.position.count; j++) {
+          rig.body.getVertexPosition(j, p);
+          body = Math.max(body, Math.hypot(p.x, p.z));
+        }
+      }
+      const edge = radius + (anim === 'idle' || anim === 'walk' ? 0 : 0.05);
+      expect(plates).toBeLessThanOrEqual(edge);
+      expect(body).toBeLessThanOrEqual(edge);
+      if (anim === 'idle' || anim === 'walk') expect(crown).toBeGreaterThan(height * 0.85);
+      rig.dispose();
+      armour.dispose();
+    },
+  );
+  it('keeps the Shogun scarf above a player at rear contact through slam and recovery', () => {
+    const { radius, height } = BODY_SIZE.shogun;
+    const player = BODY_SIZE.player;
+    const rig = new Rig(library, 'shogun');
+    const brush = brushTexture();
+    const scarf = new Scarf(washes(brush), false, true);
+    const v: CharacterView = { ...hero(), kind: 'shogun', height, telegraph: 'slam' };
+    const rear = -(radius + player.radius);
+    const halfWidth = scarf.mesh.material.uniforms.width.value;
+    const spline = scarf.mesh.geometry.attributes.position;
+    const anchor = new T.Vector3(),
+      sample = new T.Vector3();
+    let time = 0;
+    for (const [anim, duration] of [
+      ['windup', 0.9],
+      ['slam', 0.12],
+      ['recover', 1.3],
+    ] as const) {
+      v.anim = anim;
+      let clearance = Infinity;
+      for (let i = 0; i * FIXED_DT < duration; i++) {
+        v.animTime = i * FIXED_DT;
+        v.animProgress = v.animTime / duration;
+        rig.pose(v, FIXED_DT);
+        anchor.set(0, 0, -0.52).applyMatrix4(rig.parts.neck.matrixWorld);
+        time += FIXED_DT;
+        scarf.update(v, anchor, 0, FIXED_DT, time);
+        expect(scarf.points.at(-1)!.y).toBeGreaterThan(player.height + halfWidth);
+        // The shader expands the camera-facing strip on both sides of each
+        // spline point. Allow the full half-width in both axes for any view.
+        for (let j = 0; j < spline.count; j += 2) {
+          sample.fromBufferAttribute(spline, j).add(scarf.mesh.position);
+          if (Math.hypot(sample.x, sample.z - rear) <= player.radius + halfWidth)
+            clearance = Math.min(clearance, sample.y - halfWidth - player.height);
+        }
+      }
+      expect.soft(clearance, anim).toBeGreaterThanOrEqual(0);
+      expect.soft(Number.isFinite(clearance), anim).toBe(true);
+    }
+    rig.dispose();
+    scarf.dispose();
+    brush.dispose();
+  });
   it.each(['wallRun', 'climb', 'wallRunUp'] as const)('plants %s contact surfaces on both wall sides', (anim) => {
     const v = hero(),
       r = new Rig(library, 'player'),
