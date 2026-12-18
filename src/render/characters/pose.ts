@@ -23,6 +23,11 @@ const actions: Partial<Record<AnimState, string>> = {
   crouch: 'Crouch_Idle_Loop',
   sneak: 'Crouch_Fwd_Loop',
   slide: 'Slide_Loop',
+  sprintAttack: 'Sword_Dash',
+  slideAttack: 'Slide_Exit',
+  knockdown: 'Hit_Knockback',
+  getUp: 'KipUp',
+  berserk: 'Idle_Loop',
   wallRunUp: 'Climb_Up_Loop',
   wallSlide: 'Climb_Down_Loop',
   ledgeHang: 'Climb_Idle_Loop',
@@ -53,12 +58,17 @@ const actions: Partial<Record<AnimState, string>> = {
   assassinated: 'Death02',
 };
 const light = ['Sword_Light_A', 'Sword_Light_B', 'Sword_Light_C'];
+const slideTrim = ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const;
 // A quick Fire shot uses the player's moving throw layer, not the Empress's
 // hovering legs. Airborne casts still use the two-palm aerial release.
 function throwing(v: CharacterView) {
   return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && v.grounded);
 }
 const timed = new Set<AnimState>([
+  'sprintAttack',
+  'slideAttack',
+  'knockdown',
+  'getUp',
   'swipe',
   'airSwipe',
   'chargeSpin',
@@ -82,6 +92,8 @@ const timed = new Set<AnimState>([
   'recover',
 ]);
 const armed = new Set<AnimState>([
+  'sprintAttack',
+  'slideAttack',
   'swipe',
   'airSwipe',
   'chargeWindup',
@@ -318,6 +330,7 @@ export class Rig {
     if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
     if (this.variant === 'banditKing' && (a === 'windup' || a === 'attack') && v.telegraph !== 'slam')
       return (this.strike = 'Sword_Heavy_A');
+    if (a === 'slideAttack' && v.animProgress >= 0.72) return 'Idle_Loop';
     if (a === 'sit') return 'GroundSit_Idle_Loop';
     if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
@@ -379,6 +392,17 @@ export class Rig {
       (a === 'throw' && !layer);
     if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
+    // Strike with the hips still low. Slide_Exit ends in a running stride;
+    // leave it early and rise onto the same two world-space plants instead.
+    else if (a === 'slideAttack') seconds = 0.698 * smoothstep(0.17, 0.73, p) * clip.duration;
+    else if (a === 'sprintAttack') {
+      const dash = 0.11 + 0.1 * smoothstep(0.035, 0.25, p);
+      seconds = (dash + 0.79 * smoothstep(0.26, 1, p)) * clip.duration;
+    } else if (a === 'knockdown') {
+      // The opening tumble has both boots above the hips. Cut the secondary
+      // bounce short and hold the final supine pose until mechanics says rise.
+      seconds = (0.045 + 0.38 * smoothstep(0, 0.48, p) + 0.575 * smoothstep(0.48, 0.75, p)) * clip.duration;
+    } else if (a === 'getUp') seconds = (0.72 * p + 0.28 * smoothstep(0.74, 1, p)) * clip.duration;
     else if (a === 'shadowStep') seconds = (0.07 + 0.38 * p) * clip.duration;
     else if (a === 'rush' && name === 'Sword_Dash') {
       const plant = v.plantAt ?? 0;
@@ -739,12 +763,13 @@ export class Rig {
     this.contacts.update(v, this.yaw);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
+    const swept = a === 'knockdown' || a === 'getUp';
     this.drawn =
       v.ninjaClass !== 'archer' &&
       (armed.has(a) ||
         this.boss ||
         !!this.heavy ||
-        this.variant === 'bandit' ||
+        (this.variant === 'bandit' && !swept) ||
         a === 'sit' ||
         a === 'standUp' ||
         a === 'rush' ||
@@ -752,7 +777,8 @@ export class Rig {
       a !== 'dead' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw');
-    if (this.boss && a === 'alerted') this.roar(v.animProgress);
+    const momentumCut = a === 'sprintAttack' || a === 'slideAttack';
+    if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
       this.tilt(0.48 * lean, 0.24 * lean);
@@ -777,7 +803,7 @@ export class Rig {
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
-    if (roll) {
+    if (roll || swept) {
       const lower = Math.min(
         this.parts.hood.matrixWorld.elements[13] - 0.2,
         this.parts.hips.matrixWorld.elements[13] - 0.115,
@@ -791,7 +817,7 @@ export class Rig {
     // Solve the legs before applying non-uniform vertical compression.
     const lowPlayer = v.kind === 'player' && v.height < 1.35;
     if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
-    if (v.height < 1.35) {
+    if (v.height < 1.35 && !swept) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
       const sole = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
@@ -830,14 +856,13 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     if (throwing(v) && v.aim) this.groundedAim(v);
-    if (v.height < 1.35) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
-    if (a === 'slide')
-      for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)
-        this.parts[j].matrixWorld.makeScale(0, 0, 0);
+    if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
+    if (a === 'slide' || (a === 'slideAttack' && v.animProgress < 0.43))
+      for (const j of slideTrim) this.parts[j].matrixWorld.makeScale(0, 0, 0);
     if (a === 'sit' || a === 'standUp') this.seated(v);
     if (dive) this.plunge(v);
     else if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
-    else if (this.drawn) this.blade();
+    else if (this.drawn && !momentumCut) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
       // Cock the wrist so the blade clears the trailing leg in silhouette.
@@ -856,6 +881,8 @@ export class Rig {
     if (
       (this.boss && this.variant) ||
       this.variant === 'bandit' ||
+      momentumCut ||
+      a === 'berserk' ||
       a === 'rush' ||
       a === 'levitate' ||
       (a === 'cast' && !throwing(v)) ||

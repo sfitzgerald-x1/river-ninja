@@ -43,9 +43,10 @@ export class Bow {
     const grip = this.grip.set(0, 0.069, 0).applyMatrix4(handL.matrixWorld);
     // Cant the bow about the grip and turn the recurved tips just enough to
     // separate the string from the limbs when viewed along the shot axis.
-    bow.matrixWorld
-      .makeRotationFromEuler(this.orientation.set(-pitch, 0.32 * lift, -0.27 * lift, 'XZY'))
-      .setPosition(grip);
+    const swept = v.anim === 'knockdown' || v.anim === 'getUp';
+    // Carry the bow parallel to the floor while the archer is on his back.
+    const roll = swept ? Math.acos(clamp((grip.y - 0.04) / 0.685, 0, 1)) : -0.27 * lift;
+    bow.matrixWorld.makeRotationFromEuler(this.orientation.set(-pitch, 0.32 * lift, roll, 'XZY')).setPosition(grip);
     const drawn = loading ? smoothstep(0.19, 0.35, p) : firing ? 1 - smoothstep(0, 0.19, p) : 0;
     const nock = this.nock.set(0, 0.029, -0.195).applyMatrix4(bow.matrixWorld);
     this.end.set(0, 0.064, 0).applyMatrix4(handR.matrixWorld);

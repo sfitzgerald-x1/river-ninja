@@ -915,6 +915,109 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it.each([30, 60, 120])('locks both momentum cuts through the plant and stand at %i Hz', (hz) => {
+    for (const distance of [2.8, 0.4, 0, -1]) {
+      const low = distance < 0;
+      const r = new Rig(library, 'player'),
+        v = hero();
+      const dt = 1 / hz,
+        total = low ? 0.63 : 0.62,
+        coast = low ? 0.072 : 0.16;
+      v.yaw = 1.08;
+      const f = new T.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw));
+      const last = [new T.Vector3(), new T.Vector3()];
+      let maxSlip = 0,
+        planted = 0,
+        reach = 0;
+      for (let i = -Math.floor(0.25 * hz); i < (total + 0.1) * hz; i++) {
+        const t = i * dt,
+          u = Math.max(0, Math.min(1, t / coast));
+        const z = t < 0 ? 12.5 * t : low ? 0.396 * u * (2 - u) : (distance * (5 * u - u ** 5)) / 4;
+        v.anim = t < 0 ? (low ? 'slide' : 'sprint') : t >= total ? 'idle' : low ? 'slideAttack' : 'sprintAttack';
+        v.animTime = t < 0 ? 0.5 + t : t >= total ? t - total : t;
+        v.animProgress = t < 0 || t >= total ? 0 : t / total;
+        v.height = low && t < 0 ? 0.85 : 1.7;
+        v.plantAt = t < 0 || t >= total ? undefined : distance === 0 ? 0 : coast / total;
+        v.pos = f.clone().multiplyScalar(z);
+        v.vel = f.clone().multiplyScalar(t < 0 ? 12.5 : low ? 11 * (1 - u) : (distance / coast) * 1.25 * (1 - u ** 4));
+        r.pose(v, dt);
+        const feet = [r.parts.footL, r.parts.footR];
+        for (let j = 0; j < 2; j++) {
+          const toe = new T.Vector3()
+            .setFromMatrixPosition(feet[j].matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, v.yaw)
+            .add(v.pos);
+          if (i >= 0 && toe.y < 0.03 && last[j].y < 0.03) {
+            maxSlip = Math.max(maxSlip, Math.hypot(toe.x - last[j].x, toe.z - last[j].z));
+            planted++;
+          }
+          last[j].copy(toe);
+        }
+        if (t >= (low ? 0.06 : 0.1) && t < (low ? 0.18 : 0.2)) {
+          const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+          expect(tip.y).toBeGreaterThan(0.05);
+          if (low) {
+            expect(tip.y).toBeLessThan(0.55);
+            expect(r.parts.hood.matrixWorld.elements[13]).toBeLessThan(0.8);
+          }
+          reach = Math.max(reach, tip.z);
+          const held = r.parts.sword.matrixWorld.clone();
+          r.pose(v, 0);
+          expect(r.parts.sword.matrixWorld.elements).toEqual(held.elements);
+        }
+      }
+      expect(maxSlip).toBeLessThan(0.003);
+      expect(planted).toBeGreaterThan(0.46 * hz);
+      expect(reach).toBeGreaterThan(low ? 1 : 1.45);
+      r.dispose();
+    }
+  });
+
+  it.each(['blade', 'archer', 'phantom', 'bandit'] as const)(
+    'sweeps the %s off both feet, then kips up from the floor',
+    (role) => {
+      const r = new Rig(library, 'ninja', role),
+        v = hero();
+      v.kind = 'ninja';
+      v.ninjaClass = role;
+      r.pose(v, FIXED_DT);
+      let boots = 0;
+      for (let i = 0; i <= 66; i++) {
+        v.anim = i < 42 ? 'knockdown' : 'getUp';
+        v.animTime = (i < 42 ? i : i - 42) * FIXED_DT;
+        v.animProgress = v.animTime / (i < 42 ? 0.7 : 0.4);
+        r.pose(v, FIXED_DT);
+        const { hood, footL, footR, bow } = r.parts;
+        const crown = hood.matrixWorld.elements[13];
+        if (i < 20) boots = Math.max(boots, Math.min(footL.matrixWorld.elements[13], footR.matrixWorld.elements[13]));
+        if (i >= 30 && i <= 51) {
+          expect(crown).toBeLessThan(0.28);
+          if (role === 'archer')
+            expect(bow.matrixWorld.elements[13] - Math.abs(0.685 * bow.matrixWorld.elements[5])).toBeGreaterThan(-0.02);
+        }
+        if (i === 66) expect(crown).toBeGreaterThan(1.3);
+      }
+      expect(boots).toBeGreaterThan(0.55);
+      r.dispose();
+    },
+  );
+
+  it('crosses then flings both fists wide on Berserk activation without drawing a sword', () => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'berserk';
+    v.berserk = true;
+    const span = (p: number) => {
+      v.animProgress = p;
+      r.pose(v, FIXED_DT);
+      expect(r.parts.sword.matrixWorld.elements[10]).toBe(0);
+      return r.parts.handL.matrixWorld.elements[12] - r.parts.handR.matrixWorld.elements[12];
+    };
+    expect(span(0.23)).toBeLessThan(0.05);
+    expect(span(0.52)).toBeGreaterThan(1.25);
+    r.dispose();
+  });
+
   it.each([18, 31, 45, 52, 59, 66])('starts the spin on the held frame, mid-stride release tick %i', (tick) => {
     const r = new Rig(library, 'player'),
       v = hero();
