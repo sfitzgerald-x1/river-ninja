@@ -79,6 +79,8 @@ export class RunTracker {
   private bosses = 0;
   private result: RunResult | undefined;
   private winPending = false;
+  /** Seconds of the death beat left (the body falls, the world keeps moving); the clock and score are frozen. */
+  private dying = 0;
   private offs: (() => void)[] = [];
 
   constructor(
@@ -87,18 +89,23 @@ export class RunTracker {
     /** The public game link for shares (the published River artifact; defaults to this page). */
     private readonly gameUrl: () => string = () => (typeof location !== 'undefined' ? location.origin + location.pathname : ''),
     private readonly now: () => number = () => Date.now(),
+    /** Seconds (sim time) between the player's death and the run's end, so the fall plays out before the end screen.
+     *  0 = end at once. The clock, kills and bosses are frozen from the moment of death. */
+    private readonly fallBeat = 0,
   ) {
     this.offs.push(
       events.on('hit', (e) => {
-        if (this.state === 'running' && e.killed && e.attackerId === this.playerId()) this.kills++;
+        if (this.state === 'running' && !this.dying && e.killed && e.attackerId === this.playerId()) this.kills++;
       }),
       events.on('bossDefeated', (e) => {
-        if (this.state !== 'running' || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
+        if (this.state !== 'running' || this.dying || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
         this.bosses++;
         if (this.bosses >= BOSS_ORDER.length) this.winPending = true;
       }),
       events.on('playerDied', () => {
-        if (this.state === 'running') this.end(false);
+        if (this.state !== 'running' || this.dying) return;
+        if (this.fallBeat > 0) this.dying = this.fallBeat;
+        else this.end(false);
       }),
     );
   }
@@ -111,18 +118,30 @@ export class RunTracker {
     this.bosses = 0;
     this.result = undefined;
     this.winPending = false;
+    this.dying = 0;
     this.events.emit('runStart', { at: this.now() });
   }
 
   /** Advance the run clock by one simulation step (only while running). */
   step(dt: number): void {
     if (this.state !== 'running') return;
+    if (this.dying > 0) {
+      // the death beat: a death takes precedence over a pending win; the clock stays where the player fell
+      this.dying -= dt;
+      if (this.dying <= 1e-9) this.end(false);
+      return;
+    }
     this.time += dt;
     if (this.winPending) this.end(true);
   }
 
   get running(): boolean {
     return this.state === 'running';
+  }
+
+  /** True during the death beat (the player has fallen; the run ends when it runs out). */
+  get falling(): boolean {
+    return this.state === 'running' && this.dying > 0;
   }
 
   view(): RunView {
@@ -145,5 +164,20 @@ export class RunTracker {
     const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now() };
     this.result = result;
     this.events.emit('runEnd', { result, rank: null });
+  }
+}
+
+/** Seconds after `runEnd` before the DOM share link appears: with the end screen's score (HUD fade ≈ 0.55–1 s). */
+export const SHARE_REVEAL_S = 0.6;
+
+/** The end screen's clock: advanced by the SAME frame deltas the HUD's fade uses (the loop caps a frame at 100 ms), so a
+ *  stalled frame can't reveal the share link before the HUD has drawn the score. */
+export class EndClock {
+  elapsed = 0;
+  tick(frameDt: number): void {
+    this.elapsed += frameDt;
+  }
+  get shareVisible(): boolean {
+    return this.elapsed >= SHARE_REVEAL_S - 1e-9;
   }
 }
