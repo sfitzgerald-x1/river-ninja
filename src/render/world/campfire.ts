@@ -91,7 +91,8 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
           p.x+=t*t*.21;
           float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
           p+=right*(x*width+.235*t*sin(phase-5.*t));
-          if(instanceMatrix[1].y>15.) {
+          if(instanceMatrix[2].z<0.) fade=0.;
+          else if(instanceMatrix[1].y>15.) {
             // Keep the signal hearth legible under its plume from the
             // overlook. Broaden the same depth-tested strokes at distance;
             // ordinary cooking fires and the nearby light stay local.
@@ -140,7 +141,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
   // lights (and therefore the shader program) as the camera approaches.
   const lamp = new T.PointLight('#ff8b37',0,5);
   lamp.name='hearth-light';
-  let nearest = sites[0];
+  let nearest = sites.find(d=>d.tag!=='kitchen');
   return { mesh, lamp, update(camera: Vec3,time: number) {
     material.uniforms.time.value=time;
     if (eye.distanceToSquared(camera)>1) {
@@ -148,7 +149,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
       let count=0, best=Infinity;
       for(let i=0;i<sites.length;i++) {
         const site=sites[i], d=eye.distanceToSquared(site.pos);
-        if (d<best) { best=d; nearest=site; }
+        if (d<best && site.tag!=='kitchen') { best=d; nearest=site; }
         const range=heights[i]>15 ? 193 : 145;
         if (d>range*range) continue;
         let slot=count;
@@ -159,15 +160,19 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
         } else count++;
         distance[slot]=d;
         matrix.makeScale(site.scale,1,1).setPosition(site.pos.x,site.pos.y,site.pos.z);
+        // Steam from abandoned kitchens shares the strip, not the fire or light.
+        if(site.tag==='kitchen') matrix.elements[10]=-site.scale;
         matrix.elements[4]=(site.seed%373)*.017;
         matrix.elements[5]=heights[i];
         mesh.setMatrixAt(slot,matrix);
       }
       mesh.count=count; mesh.visible=count>0;
       if(count) mesh.instanceMatrix.needsUpdate=true;
+      if(!nearest) return;
       lamp.position.copy(nearest.pos); lamp.position.y+=(nearest===camp?.fire ? 1.17 : .73)*nearest.scale;
       lamp.distance=5*nearest.scale;
     }
+    if(!nearest) return;
     const pulse=1.4*Math.sin(9*time)+.9*Math.sin(13*time);
     lamp.intensity=(nearest===camp?.fire ? 15+1.3*pulse : 8+pulse)*nearest.scale**2;
   }};

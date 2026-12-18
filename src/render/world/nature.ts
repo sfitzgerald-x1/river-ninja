@@ -5,6 +5,7 @@ import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
 import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
+import { Range, forestReach, surveyView } from './range';
 import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
@@ -180,6 +181,7 @@ function uphill(field:Heightfield,x:number,z:number,r:number) {
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
+  private entries=new Range<{row:Row;batch:Batch}>(forestReach);
   constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield) {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
@@ -290,7 +292,9 @@ export class Forest {
         this.meshes.push(mesh);
         return mesh;
       });
-      this.batches.push({rows,near:batch('near'),mid:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined});
+      const group={rows,near:batch('near'),mid:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined};
+      this.batches.push(group);
+      for(const row of rows) this.entries.add({row,batch:group},row.anchor.elements[12],row.anchor.elements[14]);
       for (const { stem, matrix } of rows) for (const { geometry } of parts) {
         stem.bounds.union(geometry.boundingSphere!.clone().applyMatrix4(matrix));
       }
@@ -306,15 +310,18 @@ export class Forest {
     }
   }
 
-  update(eye: T.Vector3, horizon: number) {
+  update(eye: T.Vector3, horizon: number, survey=surveyView(eye)) {
     for (let i=0;i<this.meshes.length;i++) this.meshes[i].count=0;
-    for (let i=0;i<this.batches.length;i++) {
-      const {rows,near,mid,far}=this.batches[i];
-      for (let j=0;j<rows.length;j++) {
-        const {matrix,anchor,stem,scenery,kind}=rows[j],e=anchor.elements;
+    this.entries.pick(eye,survey);
+    for (let i=0;i<this.entries.count;i++) {
+        const {row,batch:{near,mid,far}}=this.entries.nearby[i];
+        const {matrix,anchor,stem,scenery,kind}=row,e=anchor.elements;
+        if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         if(kind==='pine') {
-          if(scenery) stem.active=d<=horizon*horizon;
+          // Journey scenery gets the same silhouette cards and stem as
+          // solid-backed pines. Legacy scenery has no horizon brush.
+          if(scenery) stem.active=horizon>=190||d<=horizon*horizon;
           if(d>horizon*horizon) continue;
         }
         if(!stem.visible && d>42*42) continue;
@@ -329,7 +336,6 @@ export class Forest {
         for(let k=0;k<meshes.length;k++) {
           const mesh=meshes[k];mesh.setMatrixAt(mesh.count++,matrix);
         }
-      }
     }
     for (let i=0;i<this.meshes.length;i++) {
       const mesh=this.meshes[i];
