@@ -569,7 +569,7 @@ describe('projectile life is exact (review S3)', () => {
 
 describe('an assassination cancels a throw still in the hand (review S5)', () => {
   for (let off = 1; off <= stepAt(COMBAT.throwStartup); off++) {
-    it(`behind kill: E ${off} tick(s) after the throw press — no shuriken leaves, ammo refunded`, () => {
+    it(`behind kill: attack ${off} tick(s) after the throw press — no shuriken leaves, ammo refunded`, () => {
       const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
       w.settle();
       w.step(w.input(['sneak']), 10);
@@ -584,7 +584,7 @@ describe('an assassination cancels a throw still in the hand (review S5)', () =>
       expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
     });
   }
-  it('plunge from the ledge: E right after a throw press — no shuriken leaves, ammo refunded', () => {
+  it('plunge from the ledge: attack right after a throw press — no shuriken leaves, ammo refunded', () => {
     for (let off = 1; off <= stepAt(COMBAT.throwStartup); off++) {
       const w = makeArena(stub, AT(0, 79.05, 6.45), Math.PI, [dummy(51, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
       w.settle();

@@ -134,11 +134,11 @@ function build(): World {
     ninja(51, -16, 3.5),
     ninja(52, -12, 2),
     new TrainingDummy({ id: 60, kind: 'shogun', pos: { x: -25, y: 0, z: 9 }, yaw: Math.PI, hp: 320, damageTakenMul: 0.5, reviveAfter: 5 }),
-    // unaware, back turned to the spawn: sneak up behind it (C) and press E
+    // unaware, back turned to the spawn: sneak up behind it (C) and left click
     new TrainingDummy({ id: 61, pos: { x: -27, y: 0, z: -3 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // unaware at the foot of the crate stack (3 m + 2 m, climbable, at x 10, z 28): jump onto each crate, then drop on it
     new TrainingDummy({ id: 62, pos: { x: 12.4, y: 0, z: 28 }, yaw: Math.PI / 2, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
-    // unaware below the 6.4 m cliff ledge (z 79–80): jump onto the cliff and climb, hang under the ledge or stand on it, E plunges
+    // unaware below the 6.4 m cliff ledge (z 79–80): jump onto the cliff and climb, hang under the ledge or stand on it, left click plunges
     new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),

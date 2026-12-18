@@ -609,7 +609,7 @@ describe('assassination', () => {
     expect(w.kit.combat.phase()).toBe('idle');
   });
 
-  it('E (interact) also assassinates', () => {
+  it('attack (left click) assassinates when the prompt shows', () => {
     const w = behind();
     w.settle();
     w.step(w.input(['sneak']), 10);
@@ -906,7 +906,7 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 });
 
 describe('review S6: the prompt shows only when the assassination can start', () => {
-  it('hidden during a swipe (E does nothing then), shown and working after; cleared by an interrupt', () => {
+  it('hidden during a swipe (attack does not assassinate then), shown and working after; cleared by an interrupt', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
     // within assassinBehindRange of the dummy's back
@@ -1404,7 +1404,7 @@ describe('swim hardening (v2.1)', () => {
     expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
   });
 
-  it('no plunge from the water: an unaware target 3.8 m below shows no prompt, E does nothing; a swipe still works', () => {
+  it('no plunge from the water: an unaware target 3.8 m below shows no prompt, the prompt button does nothing; a swipe still works', () => {
     for (const mode of ['air', 'swim'] as const) {
       const { w, motor, step } = rig(mode, false, AT(-20, 0), [dummy(50, AT(-20, 1.0), { awareness: 'unaware', hp: 30 })]);
       // feet 3.8 m above the target's feet, 1 m out: an 'above' opening by geometry
@@ -1442,7 +1442,7 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
     expect(noise.every((n) => n === 0)).toBe(true);
   });
 
-  it('a plunge started while RUNNING at the ledge is silent from the E press through the strike pose', () => {
+  it('a plunge started while RUNNING at the ledge is silent from the attack press through the strike pose', () => {
     // run across the 6.4 m cliff ledge (z 79–80) toward its edge, above the unaware dummy; E when the prompt shows
     const w = arena(AT(0, 79.6, 6.45), Math.PI, [dummy(50, AT(0, 77.5), { awareness: 'unaware', hp: 30 })]);
     w.settle();
@@ -1543,7 +1543,7 @@ describe(`jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only o
 describe('jump-cancel step: no assassination prompt (the jump keeps priority)', () => {
   // the swipe swings away from the dummy (a whiff); the cancel point of a plain swipe is what this pins
   useDepth({ whiffCost: false });
-  it('E + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, E not replayed', () => {
+  it('attack + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, the press not replayed', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
     w.settle();

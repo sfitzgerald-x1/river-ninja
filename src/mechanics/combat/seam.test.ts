@@ -379,7 +379,7 @@ describe('combat on the real parkour player', () => {
     expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
   });
 
-  it('from a climb: the prompt shows above an unaware target, E lets go and plunges to the kill', () => {
+  it('from a climb: the prompt shows above an unaware target, attack lets go and plunges to the kill', () => {
     // climbing, the feet are at z ≈ 79.65: the target stands 2.25 m out from the wall (within assassinAboveRadius)
     const w = makeArena(real, AT(15, 78.4), 0, [dummy(50, AT(15, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
@@ -397,7 +397,7 @@ describe('combat on the real parkour player', () => {
     expect(w.ds[0].alive()).toBe(false);
   });
 
-  it('from a ledge hang under the 6.4 m ledge: E lets go and plunges to the kill', () => {
+  it('from a ledge hang under the 6.4 m ledge: attack lets go and plunges to the kill', () => {
     const w = makeArena(real, AT(0, 78.4), 0, [dummy(50, AT(0, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
     jumpOnto(w, 80);
@@ -421,7 +421,7 @@ describe('combat on the real parkour player', () => {
 });
 
 describe('the POC plunge demo is reachable by parkour', () => {
-  it('get up the crate stack at (10, 28) by jumping onto each crate (dummy already in place), then E plunges onto it', () => {
+  it('get up the crate stack at (10, 28) by jumping onto each crate (dummy already in place), then attack plunges onto it', () => {
     const w = makeArena((o) => createPlayer(o), AT(14, 28.85), -Math.PI / 2, [dummy(62, AT(12.4, 28), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })]);
     w.setCamera(-Math.PI / 2); // facing −X: forward = −X
     w.settle();
