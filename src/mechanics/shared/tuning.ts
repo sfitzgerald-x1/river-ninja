@@ -795,7 +795,7 @@ export const EMPRESS = {
   burn: 4, // s every cast leaves burning ground
   maxBurnFrac: 0.35, // of the court floor at once (she holds a cast that would exceed it)
   castCooldown: 3.2,
-  twoCut: { telegraph: 0.5, gap: 0.3, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
+  twoCut: { telegraph: 0.5, gap: 0.35, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
   guards: 2, // heavy samurai — the user's spec; they take TURNS (she holds one of the squad's two melee tokens while engaged) and none starts a wind-up while her fire is in the air
   leash: 26,
 } as const;
