@@ -1308,6 +1308,8 @@ against the skilled bot's 2,450). A person reacts to a tell and anticipates what
 2. **What follows a recognised attack** (the end of its active frames, its recovery, a stun or stagger the player
    caused, a landing after a leap he saw): anticipated. The bot may act at the predictable moment with a timing error:
    decent a seeded ± 0.08 s, skilled 0–3 frames late. Only if the bot did not miss that attack's tell.
+   An anticipated punish never enters a hit area that is still telegraphed (a landing ring, a ground tell, a fire
+   lane): the bot waits outside its edge and enters when the hit has resolved, its error applied only as lateness.
 3. **Reach.** It commits to a punish only if its timing, the time to close at sprint and one swipe's start-up fit the
    window with 0.1 s to spare, decided once per opening.
 4. Nothing fires on a first frame; a cue is cleared when it ends, also while a higher-priority action runs; no bot reads
