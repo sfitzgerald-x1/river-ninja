@@ -9,7 +9,7 @@ import { box3, distXZ } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
 import { jumpArc } from '../shared/kinematics';
-import { COMBAT, HEAVY, MOVE, PLAYER } from '../shared/tuning';
+import { COMBAT, HEAVY, MOVE, PLAYER , AMBUSH} from '../shared/tuning';
 import { HEAVY_AI, type HeavyActor, type HeavyAttack } from './heavy';
 import { alertOn, at, flatLevel, gateLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
@@ -222,7 +222,7 @@ describe('the player\'s DROP attack (hand-built hits; kind \'swipe\' until the c
     const h = w.heavies[0];
     const r = hitHeavy(w, h, drop(HEAVY.poise, 30));
     expect(r.applied).toBe(true);
-    expect(r.damage).toBeCloseTo(30 * HEAVY.damageTaken, 9);
+    expect(r.damage).toBeCloseTo(30 * HEAVY.damageTaken * AMBUSH.damageMul, 9); // unaware + from behind: an AMBUSH
     expect(h.debug().action).toBe('stagger');
     w.run(HEAVY.staggerTime + 1.2);
     const want = Math.atan2(w.player.pos.x - h.pos.x, w.player.pos.z - h.pos.z);
@@ -284,22 +284,17 @@ describe('the anti-spam shove', () => {
 });
 
 describe('stealth and reach', () => {
-  it('unaware: an assassination from behind while sneaking, or a plunge, kills it; impossible once alert', () => {
+  it('a MAJOR: never assassinated; an assassination hit that still arrives counts as a sword finisher', () => {
     const w = setup([spawn(301, at(0, 0, 8), 0)], at(0, 0, 6.6), flatLevel(), 0); // behind it
     const h = w.heavies[0];
     w.run(0.3, scriptedInput(['sneak']));
     expect(h.awareness()).toBe('unaware');
-    expect(h.canBeAssassinatedBy(w.player)).toBe(true);
-    Object.assign(w.player.pos, { x: 0, y: h.pos.y + HEAVY.height + 1.0, z: 8.2 });
-    expect(h.canBeAssassinatedBy(w.player)).toBe(true); // plunge
-    Object.assign(w.player.pos, { x: 0, y: 0, z: 6.6 });
+    expect(h.canBeAssassinatedBy(w.player)).toBe(false);
+    expect((h as unknown as { major: boolean }).major).toBe(true);
+    alertOn(w, h as never);
     const r = hitHeavy(w, h, { kind: 'assassination', damage: COMBAT.assassinDamage, poise: 55, heavy: true });
-    expect(r.killed).toBe(true);
-    const w2 = setup([spawn(301, at(0, 0, 8), 0)], at(0, 0, 6.6), flatLevel(), 0);
-    w2.run(0.2, scriptedInput(['sneak']));
-    alertOn(w2, w2.heavies[0] as never);
-    w2.step(scriptedInput(['sneak']));
-    expect(w2.heavies[0].canBeAssassinatedBy(w2.player)).toBe(false);
+    expect(r.killed).toBe(false);
+    expect(r.damage).toBeCloseTo(COMBAT.swipes[2].damage * HEAVY.damageTaken, 9);
   });
 
   it('a player on a roof it cannot reach: it faces him and keeps out of plunge range, never attacks', () => {
