@@ -138,6 +138,8 @@ let study = '';
 let role = 0,
   turn = false;
 function showcase(n: number, rotating = false) {
+  // Restarting the study must also reset the one-shot sword salute.
+  if (n === 3) cast.sync([], 0, time);
   change(0);
   role = n;
   turn = rotating;
@@ -645,6 +647,7 @@ function frame(now: number) {
     Math.max(1, (study === 'spawn' ? 1.5 : selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
     orbit +
+    (study === 'ascent' && turn && selected?.boss === 'shogun' ? (-time * Math.PI) / 3 : 0) +
     (running
       ? views[0].yaw - flip - 2.205
       : contact
