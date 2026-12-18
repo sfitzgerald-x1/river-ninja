@@ -5,10 +5,11 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle } from '../../core/math';
+import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { isPlayerActor } from '../shared/player';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation } from '../shared/separation';
@@ -28,6 +29,9 @@ export const NINJA_AI = {
   alertFlourish: 0.4, // s: 'alerted' reaction (rooted)
   lookSweep: 1.1, // s between yaw sweeps while investigating / searching
   lookSweepDeg: 70, // yaw sweep amplitude
+  hitRevealRange: 4, // m: a hit from an attacker this close that the ninja can see reveals its position
+  hitTraceBack: 8, // m: otherwise the ninja looks this far back along the blow's direction (stopped by walls)
+  respawnJump: 6, // m: the perceived player moving this far in one step is a respawn / teleport (target lost)
   giveUpTime: 6, // s of walking without net progress before an investigation / search / return gives up
   netProgress: 0.5, // m the distance to a travel goal must shrink to count as progress
   unreachableTime: 2, // s without progress toward the player → hold and throw
@@ -107,6 +111,10 @@ export class NinjaActor implements EnemyActor {
 
   // perception / awareness
   private aware: Awareness = 'unaware';
+  /** Respawn detection (S9): the player's position last step, and a 'playerRespawn' seen on the bus. */
+  private prevPlayerPos: Vec3 | null = null;
+  private respawned = false;
+  private listening = false;
   /** Id of the (living) player actor this ninja is fighting (view().targetId while alert). */
   private playerId: number | null = null;
   private meter = 0;
@@ -133,6 +141,7 @@ export class NinjaActor implements EnemyActor {
   private travelGoal: Vec3 | null = null;
   private travelBest = Infinity;
   private travelStuck = 0;
+  private travelFollowing = false;
 
   // combat
   private squad: Squad | null = null;
@@ -323,10 +332,32 @@ export class NinjaActor implements EnemyActor {
     this.vel = { ...hit.knockback };
     this.grounded = false;
     this.flourish = 0;
-    // the hit is a communicated position: the attacker (if known) or the contact point
-    const attacker = ctx.actors.find((a) => a.id === hit.attackerId);
-    this.becomeAlert(ctx, 'hit', attacker ? attacker.pos : hit.pos);
+    // a surviving hit alerts at once, but it only tells WHERE THE BLOW CAME FROM (B6)
+    this.becomeAlert(ctx, 'hit', this.blowOrigin(hit, ctx));
     return { applied: true, damage: r.damage, killed: false, staggered: hit.heavy };
+  }
+
+  /**
+   * What a hit reveals about the attacker. A close attacker (≤ NINJA_AI.hitRevealRange) the ninja can see right now —
+   * ignoring the facing cone: it was just cut — gives away its position. Anything else (projectiles, unseen attackers)
+   * only gives a point back along the line the blow came from: the contact point minus the horizontal knockback
+   * direction × NINJA_AI.hitTraceBack, stopped short of the first wall; the contact point itself when the knockback is ~0.
+   * The live position of an unperceived attacker is never read.
+   */
+  private blowOrigin(hit: HitInfo, ctx: SimContext): Vec3 {
+    const p = ctx.player;
+    if (p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= NINJA_AI.hitRevealRange) {
+      const s = canSee(ctx, this, p, { range: NINJA_AI.hitRevealRange + 1, halfAngleDeg: 180, upDeg: 90, downDeg: 90, eyeHeight: NINJA.eyeHeight });
+      if (s.seen) return { ...p.pos };
+    }
+    const kx = hit.knockback.x;
+    const kz = hit.knockback.z;
+    const l = Math.hypot(kx, kz);
+    if (l < 1e-3) return { x: hit.pos.x, y: this.pos.y, z: hit.pos.z };
+    const back = { x: hit.pos.x - (kx / l) * NINJA_AI.hitTraceBack, y: hit.pos.y, z: hit.pos.z - (kz / l) * NINJA_AI.hitTraceBack };
+    const wall = ctx.physics.raycast(hit.pos, back);
+    const t = wall ? Math.max(0, wall.t * NINJA_AI.hitTraceBack - 0.4) / NINJA_AI.hitTraceBack : 1;
+    return { x: hit.pos.x + (back.x - hit.pos.x) * t, y: this.pos.y, z: hit.pos.z + (back.z - hit.pos.z) * t };
   }
 
   private die(hit: HitInfo, silent: boolean): void {
@@ -365,6 +396,10 @@ export class NinjaActor implements EnemyActor {
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
+    }
+    if (!this.listening) {
+      this.listening = true;
+      ctx.events.on('playerRespawn', () => (this.respawned = true));
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
@@ -422,13 +457,24 @@ export class NinjaActor implements EnemyActor {
     this.heard = false;
     this.playerId = p ? p.id : null;
     if (!p) {
-      // no (living) player: nothing to perceive; an attack in progress loses its target
+      // no (living) player: nothing to perceive; an attack in progress loses its target and every token is released
       this.sighting = null;
       this.sinceSeen += dt;
       this.interruptOffence();
+      this.releaseTokens();
+      this.respawned = false;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
+    }
+    // a respawn / teleport of the same player is a target loss: cancel the attack, release tokens, search the old spot
+    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > NINJA_AI.respawnJump;
+    this.prevPlayerPos = { ...p.pos };
+    if (this.respawned || jumped) {
+      this.respawned = false;
+      this.interruptOffence();
+      this.releaseTokens();
+      if (this.aware === 'alert') this.becomeSearching(ctx);
     }
     const alertish = this.aware === 'alert' || this.aware === 'searching';
     const s = canSee(ctx, this, p, {
@@ -446,6 +492,7 @@ export class NinjaActor implements EnemyActor {
       this.sinceSeen = 0;
       this.lastKnown = { ...p.pos };
       this.lastKnownVel = { x: p.vel.x, y: 0, z: p.vel.z };
+      if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time);
     } else {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
@@ -460,6 +507,7 @@ export class NinjaActor implements EnemyActor {
         if (!s.seen && this.heard) {
           this.lastKnown = { ...p.pos }; // heard: a perceived position
           this.lastKnownVel = { x: 0, y: 0, z: 0 };
+          this.squad?.share(p.pos, ctx.time);
         }
         if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
         break;
@@ -481,7 +529,8 @@ export class NinjaActor implements EnemyActor {
    */
   private believedTarget(ctx: SimContext): Vec3 | null {
     const p = ctx.player;
-    if (p && p.alive() && (this.seen || this.heard)) return p.pos;
+    if (!p || !p.alive()) return null; // no living target: nothing to predict (S10)
+    if (this.seen || this.heard) return p.pos;
     if (!this.lastKnown || this.sinceSeen >= NINJA.trackGrace) return null;
     const t = this.sinceSeen;
     return { x: this.lastKnown.x + this.lastKnownVel.x * t, y: this.lastKnown.y, z: this.lastKnown.z + this.lastKnownVel.z * t };
@@ -491,6 +540,7 @@ export class NinjaActor implements EnemyActor {
     this.shoutIn = null;
     this.shoutFlash = 0.6;
     const at = this.lastKnown ?? this.pos;
+    this.squad?.share(at, ctx.time);
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
       if (Math.hypot(a.pos.x - this.pos.x, a.pos.y - this.pos.y, a.pos.z - this.pos.z) > NINJA.groupAlertRange) continue;
@@ -515,10 +565,16 @@ export class NinjaActor implements EnemyActor {
       this.travelBest = Infinity;
       this.travelStuck = 0;
     }
+    const wasFollowing = this.travelFollowing;
     const r = this.moveTo(ctx, goal, speed, arrive);
+    this.travelFollowing = this.steer.following;
     if (r === 'arrived') return r;
     const d = distXZ(this.pos, goal);
-    if (d < this.travelBest - NINJA_AI.netProgress) {
+    // a wall-follow that ends with the straight line clear again is progress: restart the baseline (S11)
+    if (wasFollowing && !this.travelFollowing && r === 'moving') {
+      this.travelBest = d;
+      this.travelStuck = 0;
+    } else if (d < this.travelBest - NINJA_AI.netProgress) {
       this.travelBest = d;
       this.travelStuck = 0;
     } else this.travelStuck += ctx.dt;
@@ -640,7 +696,8 @@ export class NinjaActor implements EnemyActor {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     // an "unreachable" ninja positions itself relative to the last observed position to regain a line of sight
-    const target = this.believedTarget(ctx) ?? (this.unreachable ? this.lastKnown : null);
+    // no living player (ghost, dead): no target and no tokens — keep heading for the remembered spot (S10)
+    const target = p ? (this.believedTarget(ctx) ?? (this.unreachable ? this.lastKnown : null)) : null;
     if (this.unreachable) {
       this.unreachableT += ctx.dt;
       const lk = target ?? this.lastKnown;
@@ -716,7 +773,7 @@ export class NinjaActor implements EnemyActor {
     }
 
     // ring: circle the player at an evenly spread slot
-    const slot = squad.ringSlot(this.id, target);
+    const slot = squad.ringSlot(this.id, ctx.time) ?? target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
@@ -848,7 +905,8 @@ export class NinjaActor implements EnemyActor {
     if (flat > 1e-3) this.yaw = this.wantYaw = yawToward(this.pos, goal);
     this.lungeDir = forwardFromYaw(this.yaw);
     const want = clamp(flat - NINJA_AI.lungeStop, 0, NINJA.slashLunge * NINJA.slashLungeTime);
-    this.lungeLeft = safeTravel(ctx.physics, this.pos, this.lungeDir, want); // truncated before hazards / deep drops
+    // truncated before hazards / deep drops, and at body contact with any living actor in the path (B7)
+    this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.bodyClearance(ctx, this.lungeDir));
     this.lungeSpeed = this.lungeLeft / NINJA.slashLungeTime;
     const w = this.slashWedge();
     ctx.events.emit('swipe', {
@@ -863,6 +921,29 @@ export class NinjaActor implements EnemyActor {
     });
     this.lunge(ctx);
     this.strikeHits(ctx);
+  }
+
+  /**
+   * How far this body can travel along `dir` before its cylinder touches a living actor's (centre distance = sum of
+   * radii − 0.02 m). A dodging player passes through bodies (shared/separation.ts rule) and does not block.
+   */
+  private bodyClearance(ctx: SimContext, dir: Vec3): number {
+    let best = Infinity;
+    const myBox = this.bounds();
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive() || (isPlayerActor(o) && o.motor.dodgeInvulnerable)) continue;
+      const ob = o.bounds();
+      if (ob.max.y <= myBox.min.y || ob.min.y >= myBox.max.y) continue;
+      const minD = R + (ob.max.x - ob.min.x) / 2 - 0.02;
+      const rx = o.pos.x - this.pos.x;
+      const rz = o.pos.z - this.pos.z;
+      const along = rx * dir.x + rz * dir.z;
+      if (along <= 0) continue; // behind or beside: moving away
+      const perp2 = rx * rx + rz * rz - along * along;
+      if (perp2 >= minD * minD) continue; // the path passes clear of it
+      best = Math.min(best, Math.max(0, along - Math.sqrt(minD * minD - perp2)));
+    }
+    return best;
   }
 
   private lunge(ctx: SimContext): void {
@@ -912,10 +993,9 @@ export class NinjaActor implements EnemyActor {
         ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
       }
     }
-    // bodies are solid: squad-mates and the player push each other apart (not while lunging or dead); a push may
-    // never shove the ninja into a hazard
-    const lunging = this.action === 'strike' && this.actionT < NINJA.slashLungeTime;
-    if (!this.dead && !lunging) {
+    // bodies are solid: squad-mates and the player push each other apart on every step a ninja is alive (lunge
+    // included); a push may never shove the ninja into a hazard
+    if (!this.dead) {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) {

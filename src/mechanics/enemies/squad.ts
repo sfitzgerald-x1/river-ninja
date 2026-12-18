@@ -75,31 +75,51 @@ export class Squad {
     this.leaveRing(id);
   }
 
+  /** Freshest player position any member perceived or shouted (the ring centre), and its sim time. */
+  center: Vec3 | null = null;
+  private centerTime = -Infinity;
+  private assignedAt = NaN;
+
+  /** A member shares a perceived (seen / heard) or shouted player position at sim time `time`. */
+  share(pos: Vec3, time: number): void {
+    if (time < this.centerTime) return;
+    if (this.center && (this.center.x !== pos.x || this.center.y !== pos.y || this.center.z !== pos.z)) this.assignedAt = NaN; // re-spread on the next call
+    this.center = { ...pos };
+    this.centerTime = time;
+  }
+
   /**
-   * Ring slot for member `id` around `center` (the player's feet): ringers are spread evenly around the full circle
-   * at NINJA.ringRadius, leaving a gap where the first melee attacker stands, ordered by their current bearing so
-   * nobody has to cross the circle. Returns the slot position (y = center.y).
+   * Ring slot for member `id` at sim time `time` (null while the squad shares no player position). All ringers are
+   * spread evenly round ONE centre — the squad's freshest shared position — at NINJA.ringRadius, leaving a gap where the
+   * first melee attacker stands, ordered by current bearing so nobody crosses the circle. Slots are assigned once per
+   * step for everyone (and again when a ringer joins mid-step: a membership change).
    */
-  ringSlot(id: number, center: Vec3): Vec3 {
+  ringSlot(id: number, time: number): Vec3 | null {
+    if (!this.center) return null;
+    const joined = !this.ringers.has(id);
     this.ringers.add(id);
+    if (joined || this.assignedAt !== time) this.assign(time);
+    return this.slots.get(id) ?? null;
+  }
+
+  private assign(time: number): void {
+    this.assignedAt = time;
     this.prune(this.ringers);
+    for (const id of this.slots.keys()) if (!this.ringers.has(id)) this.slots.delete(id);
+    const center = this.center!;
     const bearing = (p: Vec3) => yawOf({ x: p.x - center.x, y: 0, z: p.z - center.z });
     const att = [...this.melee].sort((a, b) => a - b).map((m) => this.members.get(m)).find((m) => m?.alive());
-    const ids = [...this.ringers];
-    const first = this.members.get(ids.sort((a, b) => a - b)[0]);
-    const base = att ? bearing(att.pos) : first ? bearing(first.pos) - Math.PI / Math.max(1, ids.length + 1) : 0;
-    const rel = (m: number) => {
-      const p = this.members.get(m)!.pos;
-      return ((((bearing(p) - base) % TAU) + TAU) % TAU) || TAU; // (0, 2π]
-    };
+    const ids = [...this.ringers].sort((a, b) => a - b);
+    if (ids.length === 0) return;
+    const first = this.members.get(ids[0])!;
+    const base = att ? bearing(att.pos) : bearing(first.pos) - Math.PI / (ids.length + 1);
+    const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU; // (0, 2π]
     const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
-    // (re)assign every ringer's slot so the stored set is always one consistent, evenly spread ring
     const n = order.length;
     order.forEach((m, i) => {
       const f = forwardFromYaw(base + ((i + 1) * TAU) / (n + 1));
       this.slots.set(m, { x: center.x + f.x * NINJA.ringRadius, y: center.y, z: center.z + f.z * NINJA.ringRadius });
     });
-    return this.slots.get(id)!;
   }
 }
 

@@ -5,6 +5,8 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
+import { throwShuriken } from '../shared/enemy';
+import { stubShuriken } from '../shared/testing/stubs';
 import { chestOf } from '../shared/targeting';
 import { NINJA } from '../shared/tuning';
 import { JUMP_CLEARANCE, squadFor } from './index';
@@ -362,7 +364,7 @@ describe('S5 — walkable slopes are walked, not jumped', () => {
 });
 
 describe('S6 — live ring spread and the pool detour', () => {
-  it('with ≥ 2 simultaneous ringers, their slots stay well apart around the player over many frames', () => {
+  it('S13: one ring round the squad’s shared centre — radius and even spread on stable, directly perceived frames', () => {
     const ids = [0, 1, 2, 3, 4, 5];
     const w = setup(
       ids.map((i) => spawn(900 + i, at(-10 + 5 * Math.sin(i), 0, 6 + 5 * Math.cos(i)), 0)),
@@ -371,17 +373,27 @@ describe('S6 — live ring spread and the pool detour', () => {
     w.run(0.1);
     for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
     const sq = squadFor(w.sim.physics, 1);
-    let frames = 0;
+    let prev = '';
+    let prevPos = { ...w.player.pos };
+    let stable = 0;
     w.run(4, emptyInput(), () => {
-      const ringers = [...sq.ringers];
-      if (ringers.length < 2) return;
-      frames++;
+      const ringers = [...sq.ringers].sort((a, b) => a - b);
+      const key = ringers.join(',');
+      const perceived = w.ninjas.some((n) => n.debug().seen);
+      const still = distXZ(prevPos, w.player.pos) < 1e-3; // knockback moves the player: the ring follows one step later
+      const same = key === prev;
+      prev = key;
+      prevPos = { ...w.player.pos };
+      if (ringers.length < 2 || !same || !perceived || !still) return; // membership change (2π/(n+2) allowed) or no fresh, settled sighting
+      stable++;
       const c = w.player.pos;
-      const b = ringers.map((id) => sq.slots.get(id)!).map((s) => yawOf({ x: s.x - c.x, y: 0, z: s.z - c.z }));
+      const slots = ringers.map((id) => sq.slots.get(id)!);
+      for (const sl of slots) expect(Math.abs(distXZ(sl, c) - NINJA.ringRadius)).toBeLessThan(0.05);
+      const b = slots.map((sl) => yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }));
       for (let i = 0; i < b.length; i++)
-        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThan((2 * PI) / (ringers.length + 2) - 1e-6); // even spread (+1 slot a ringer may have just vacated)
+        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThan((2 * PI) / (ringers.length + 1) - 1e-6);
     });
-    expect(frames).toBeGreaterThan(60);
+    expect(stable).toBeGreaterThan(60);
   });
 
   it('the pool: the whole body stays out of deepWater and the detour reaches the far bank', () => {
@@ -431,5 +443,180 @@ describe('Separation — ninjas are solid (shared applySeparation)', () => {
       if (distXZ(a.pos, b.pos) < 0.75) pressed++;
     });
     expect(pressed).toBeGreaterThan(30); // B really pressed into A
+  });
+});
+
+describe('B6 — a hit only reveals where the blow came from', () => {
+  it('a concealed shooter who moves in the grass after throwing is never located; the victim turns toward the throw', () => {
+    const level = flatLevel([], [zone('grass', box3(-7, 0, -24, 7, 1.4, -16))]);
+    const w = setup([spawn(900, at(0, 0, 0), 0), spawn(901, at(3, 0, 2), 0)], at(0, 0, -20), level);
+    w.run(0.3, scriptedInput(['sneak']));
+    expect(w.player.stealth().hidden).toBe(true);
+    const [victim, mate] = w.ninjas;
+    const from = at(0, 1, -19.4);
+    const to = chestOf(victim);
+    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    const l = Math.hypot(d.x, d.y, d.z);
+    throwShuriken(w.ctx(), stubShuriken, { ownerId: w.player.id, faction: 'player', hitKind: 'shuriken', damage: 8, pos: from, vel: { x: (d.x / l) * 22, y: (d.y / l) * 22, z: (d.z / l) * 22 } });
+    let turned = false;
+    w.run(2.2, scriptedInput(['sneak', 'right']), () => {
+      expect(w.player.stealth().hidden).toBe(true);
+      for (const n of w.ninjas) {
+        const lk = n.debug().lastKnown;
+        if (lk && !n.debug().perceived) expect(distXZ(lk, w.player.pos)).toBeGreaterThan(1); // never the shooter's live position
+      }
+      if (Math.abs(Math.atan2(Math.sin(victim.yaw - PI), Math.cos(victim.yaw - PI))) < 0.6) turned = true;
+    });
+    expect(w.events('hit', (p) => p.targetId === 900)).toHaveLength(1);
+    expect(victim.awareness()).toBe('alert');
+    expect(turned).toBe(true);
+    const lk = victim.debug().lastKnown!;
+    expect(lk.z).toBeLessThan(-5); // back along the line the shuriken flew
+    expect(Math.abs(lk.x)).toBeLessThan(0.5);
+    expect(mate.awareness()).toBe('alert'); // the shout passes on the same traced point
+    expect(distXZ(mate.debug().lastKnown!, lk)).toBeLessThan(1.5);
+    expect(distXZ(w.player.pos, at(0, 0, -20))).toBeGreaterThan(2.5); // the shooter really moved away
+  });
+
+  it('a close attacker the ninja can see (even behind it) is located', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, -1.5), flatLevel());
+    w.run(0.1);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 4 }));
+    expect(distXZ(n.debug().lastKnown!, w.player.pos)).toBeLessThan(0.05);
+  });
+});
+
+describe('B7 — lunges respect solid bodies', () => {
+  for (const kind of ['deepWater', 'killVolume'] as ZoneKind[]) {
+    it(`a squad-mate pinned against ${kind} is never overlapped through telegraph, strike and recovery`, () => {
+      const level = flatLevel([], [zone(kind, box3(-3, -2, 1.2, 3, 0.3, 1.45))]);
+      const w = setup([spawn(900, at(0, 0, 0), 0), spawn(901, at(0, 0, 0.8), PI)], at(0, 0, 1.88), level);
+      w.run(0.05);
+      const [att, mate] = w.ninjas;
+      att.notice(w.ctx(), w.player.pos, 'group');
+      const phases = new Set<string>();
+      w.run(2, emptyInput(), () => {
+        const a = att.debug().action;
+        if (a === 'windup' || a === 'strike' || a === 'recover') phases.add(a);
+        expect(distXZ(att.pos, mate.pos)).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3);
+        expect(w.sim.physics.inZone(att.bounds(), kind)).toBe(false);
+        expect(w.sim.physics.inZone(mate.bounds(), kind)).toBe(false);
+      });
+      expect([...phases].sort()).toEqual(['recover', 'strike', 'windup']);
+      expect(w.events('swipe', (p) => p.ownerId === 900).length).toBeGreaterThanOrEqual(1);
+      expect(mate.alive()).toBe(true);
+    });
+  }
+
+  it('the lunge stops at body contact with the player', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, 1.85), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    w.run(1.5, emptyInput(), () => expect(distXZ(n.pos, w.player.pos)).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3));
+    expect(w.events('swipe', (p) => p.ownerId === 900).length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('S9 — a respawn cancels the attack', () => {
+  it('a nearby respawn mid-windup: no old swipe, tokens released, searching at the old spot', () => {
+    const w = setup([spawn(900, at(-10, 0, 6), PI)], at(-10, 0, 4.5));
+    w.run(0.1);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
+    w.run(0.1);
+    expect(n.debug().action).toBe('windup');
+    w.player.respawn(at(-10, 0, 4.4), w.ctx()); // 0.1 m away: no position jump — the event tells
+    const t0 = w.sim.time;
+    w.step();
+    expect(n.debug().action).not.toBe('windup');
+    expect(squadFor(w.sim.physics, 1).melee.has(900)).toBe(false);
+    expect(w.awarenessOf(900).map((e) => e.level)).toContain('searching');
+    w.run(0.45);
+    expect(w.events('swipe', (p) => p.ownerId === 900).filter((e) => e.time >= t0)).toEqual([]);
+    expect(w.events('playerDamaged').filter((e) => e.time >= t0)).toEqual([]);
+  });
+
+  it('a respawn mid-throw: no old throw, token released', () => {
+    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    w.run(0.1);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 400 && w.events('enemyTelegraph', (p) => p.kind === 'throw').length === 0; i++) w.step();
+    w.run(0.1);
+    expect(n.debug().action).toBe('throwWindup');
+    w.player.respawn(at(-40, 0, -30), w.ctx());
+    w.run(NINJA.throwTelegraph + 0.2);
+    expect(w.events('throw')).toEqual([]);
+    expect(squadFor(w.sim.physics, 1).throwers.has(900)).toBe(false);
+  });
+
+  it('a teleport (> 6 m in one step) without any event is detected the same way', () => {
+    const w = setup([spawn(900, at(-10, 0, 6), PI)], at(-10, 0, 4.5));
+    w.run(0.1);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
+    w.player.pos.x = -30; // moved by something that emits nothing
+    w.step();
+    expect(n.debug().action).not.toBe('windup');
+    expect(squadFor(w.sim.physics, 1).melee.has(900)).toBe(false);
+  });
+});
+
+describe('S10 — no living player: no tokens', () => {
+  for (const how of ['ghost', 'dead'] as const) {
+    it(`${how}: every reservation is released at once and none is granted while the player is gone`, () => {
+      const w = setup([spawn(900, at(-10, 0, 9.5), PI), spawn(901, at(-6.5, 0, 6), -PI / 2), spawn(902, at(-13.5, 0, 6), PI / 2), spawn(903, at(-10, 0, 2.5), 0)], at(-10, 0, 6));
+      w.run(0.1);
+      for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+      w.run(1.5);
+      const sq = squadFor(w.sim.physics, 1);
+      expect(sq.melee.size + sq.throwers.size + sq.ringers.size).toBeGreaterThan(0);
+      if (how === 'ghost') w.sim.player = null;
+      else {
+        w.player.health.invuln = 0; // past any mercy window from the fight
+        deliverHit(w.ctx(), w.player, makeHit({ id: 0, pos: w.player.pos }, w.player, { kind: 'hazard', damage: 99, knockback: 0 }));
+        expect(w.player.alive()).toBe(false);
+      }
+      const t0 = w.sim.time;
+      w.run(1, emptyInput(), () => {
+        expect(sq.melee.size).toBe(0);
+        expect(sq.throwers.size).toBe(0);
+        expect(sq.ringers.size).toBe(0);
+      });
+      expect(w.events('enemyTelegraph').filter((e) => e.time > t0)).toEqual([]);
+    });
+  }
+});
+
+describe('S11 — a successful detour does not abandon the way home', () => {
+  it('wide wall: reaches the stimulus AND returns to within 0.5 m of its post', () => {
+    const post = at(-4.6, 0, 3.3);
+    const w = setup([spawn(900, post, 0)], at(-50, 0, -50), flatLevel([solid(box3(-8, 0, 4, 8, 5, 5))]));
+    w.sim.player = null;
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), at(0, 0, 8), 'noise');
+    let closest = Infinity;
+    w.run(45, emptyInput(), () => (closest = Math.min(closest, distXZ(n.pos, at(0, 0, 8)))));
+    expect(closest).toBeLessThan(1);
+    expect(n.awareness()).toBe('unaware');
+    expect(distXZ(n.pos, post)).toBeLessThan(0.5);
+  });
+
+  it('pool: reaches the far bank AND returns to within 0.5 m of its post', () => {
+    const post = at(-18, 0, 38);
+    const w = setup([spawn(900, post, 0)], at(-60, 0, -30));
+    w.sim.player = null;
+    w.run(0.1);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), at(-18, 0, 62), 'noise');
+    let maxZ = -Infinity;
+    w.run(50, emptyInput(), () => (maxZ = Math.max(maxZ, n.pos.z)));
+    expect(maxZ).toBeGreaterThan(56);
+    expect(distXZ(n.pos, post)).toBeLessThan(0.5);
   });
 });

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import { boxContains, distXZ, yawOf } from '../../core/math';
+import { box3, boxContains, distXZ, yawOf } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
 import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { findAssassinationTarget } from '../shared/perception';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { NINJA_AI, squadFor, squadsOf } from './index';
-import { at, hold, setup, spawn, timeToAlert } from './testkit';
+import { at, flatLevel, hold, setup, solid, spawn, timeToAlert } from './testkit';
 
 const ATTACK_ACTIONS = new Set(['windup', 'strike', 'recover']);
 const PI = Math.PI;
@@ -272,12 +272,16 @@ describe('melee', () => {
     expect(w.events('playerDamaged').filter((e) => e.time < strikeEnd)).toEqual([]);
   });
 
-  it('a wall between them blocks the slash', () => {
-    // ninja and player on either side of the shaft wall (x −45…−44, 1 m thick): within reach, but walled off
-    const w = setup([spawn(900, at(-45.4, 0, 74), PI / 2)], at(-43.6, 0, 74));
-    w.run(0.1);
-    w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
-    w.run(1.5);
+  it('a wall between them blocks the slash (wall raised after a visible telegraph: the swipe happens, no damage)', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, 1.6), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    for (let i = 0; i < 120 && w.events('enemyTelegraph', (p) => p.kind === 'slash').length === 0; i++) w.step();
+    expect(w.events('enemyTelegraph', (p) => p.kind === 'slash')).toHaveLength(1);
+    w.sim.physics.addSolid(solid(box3(-2, 0, 0.62, 2, 3, 0.9))); // between the two bodies
+    w.run(1);
+    expect(w.events('swipe', (p) => p.ownerId === 900).length).toBeGreaterThanOrEqual(1);
     expect(w.events('playerDamaged')).toEqual([]);
   });
 
@@ -345,23 +349,14 @@ describe('squad', () => {
     const sq = squadFor(w.sim.physics, 1);
     w.run(0.05);
     const center = at(-10, 0, 6);
-    for (const n of w.ninjas) sq.ringSlot(n.id, center); // everyone joins the ring
-    const slots = w.ninjas.map((n) => sq.ringSlot(n.id, center));
+    expect(sq.ringSlot(900, 1)).toBeNull(); // no shared player position yet: no ring
+    sq.share(center, 1);
+    for (const n of w.ninjas) sq.ringSlot(n.id, 1); // everyone joins the ring
+    const slots = w.ninjas.map((n) => sq.ringSlot(n.id, 2)!); // one assignment pass for the whole ring
     const bearings = slots.map((s) => yawOf({ x: s.x - center.x, y: 0, z: s.z - center.z })).sort((a, b) => a - b);
     for (const s of slots) expect(distXZ(s, center)).toBeCloseTo(NINJA.ringRadius, 5);
     const gaps = bearings.map((b, i) => (i === 0 ? bearings[0] + 2 * PI - bearings[bearings.length - 1] : b - bearings[i - 1]));
     for (const g of gaps) expect(g).toBeGreaterThan((2 * PI) / 7 - 1e-6);
-  });
-
-  it('in a fight the waiting ninjas take different sides of the player', () => {
-    const w = four();
-    w.run(1.5);
-    const sq = squadFor(w.sim.physics, 1);
-    const ringers = [...sq.ringers];
-    const center = w.player.pos;
-    const bearings = ringers.map((id) => sq.slots.get(id)!).map((s) => yawOf({ x: s.x - center.x, y: 0, z: s.z - center.z }));
-    for (let i = 0; i < bearings.length; i++)
-      for (let j = i + 1; j < bearings.length; j++) expect(Math.abs(Math.atan2(Math.sin(bearings[i] - bearings[j]), Math.cos(bearings[i] - bearings[j])))).toBeGreaterThan(PI / 3);
   });
 
   it('two Sims never share squad state, even on the same Level object', () => {

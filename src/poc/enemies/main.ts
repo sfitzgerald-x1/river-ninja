@@ -57,8 +57,6 @@ if (params.get('view') === 'high') {
 }
 const input = new Input(stage.canvas);
 input.camera = cam;
-// automated (headless) browsers cannot lock the pointer: use drag-to-look there instead of a rejected lock request
-if (navigator.webdriver) input.pointerLock = false;
 cam.snap(player.pos, startSpot.yaw);
 
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
