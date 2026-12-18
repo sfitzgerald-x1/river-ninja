@@ -70,8 +70,8 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer);
-sim.events.on('gate', ({ fortId, closed }) => world.setGateClosed?.(fortId, closed));
+world.init(level, stage.scene, stage.renderer, sim.events);
+sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 const vfx = components.createVfx();
@@ -190,7 +190,7 @@ const loop = new Loop({
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
     vfx?.update(dt, views, t, projectiles, fire.views());
-    world.update(stage.camera, t, dt);
+    world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
