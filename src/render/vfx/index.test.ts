@@ -2029,3 +2029,38 @@ describe('player abilities', () => {
     expect(Math.min(...covers[0].bits)).toBe((1 << 28) - 1); // every cell open
   });
 });
+describe('Berserk activation', () => {
+  it('gathers, erupts once at +0.15 s with a kick and a screen hit, swells the aura, and settles by +0.65 s', () => {
+    const { bus, vfx, stamps, drops, scene, ctx } = harness(), player = runner('idle', 0);
+    player.berserk = true;
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const flecks = (vfx as unknown as { flecks: { life: number }[] }).flecks;
+    const live = () => flecks.filter(f => f.life).length;
+    vfx.update(0, [player], 0);
+    bus.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: player.pos, dir: { x: 0, y: 0, z: 1 } });
+    // Gathering: no eruption yet.
+    vfx.update(0.1, [player], 0.1); expect(live()).toBe(0); expect(vfx.shakeOffset().length()).toBe(0);
+    const boost = () => (vfx as unknown as { rageBoost: (id: number) => number }).rageBoost(1);
+    // The peak: 74 flecks flung out, a camera kick, the shards on the floor and the screen accent.
+    vfx.update(0.06, [player], 0.16); expect(live()).toBe(74); expect(decals.count).toBe(10);
+    expect(boost()).toBeGreaterThan(1.8); expect(stamps.count).toBeGreaterThan(60);
+    const fill = vi.fn(); ctx.fillRect = fill;
+    vfx.drawScreen(ctx, 960, 540, 0.16, () => ({ visible: true, x: 0, y: 0 })); expect(fill).toHaveBeenCalled();
+    vfx.update(0.02, [player], 0.18); expect(vfx.shakeOffset().length()).toBeGreaterThan(0);
+    // Settling: the screen accent is gone within a quarter second, the aura back to its held size by +0.65.
+    vfx.update(0.3, [player], 0.48); fill.mockClear();
+    vfx.drawScreen(ctx, 960, 540, 0.48, () => ({ visible: true, x: 0, y: 0 })); expect(fill).not.toHaveBeenCalled();
+    vfx.update(0.3, [player], 0.78); expect(decals.count).toBe(0);
+    expect(boost()).toBe(1); // the held aura's own size
+    expect(drops.count).toBeGreaterThanOrEqual(0);
+  });
+  it('holds the activation on the simulation clock (hit-stop freezes it before the peak)', () => {
+    const { bus, vfx } = harness(), player = runner('idle', 0);
+    player.berserk = true; vfx.update(0, [player], 0);
+    bus.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: player.pos, dir: { x: 0, y: 0, z: 1 } });
+    vfx.update(0.1, [player], 0.1);
+    for (let i = 0; i < 10; i++) vfx.update(0.05, [player], 0.1); // half a second of hit-stop
+    const flecks = (vfx as unknown as { flecks: { life: number }[] }).flecks;
+    expect(flecks.filter(f => f.life).length).toBe(0);
+  });
+});

@@ -356,6 +356,49 @@ export class Encounters {
       this.flame(this.p, 0.46 + 0.5 * power, a - 0.64, 0.87);
     }
   }
+  /**
+   * Berserk's activation, after its peak (`k` 0..1 over the 0.45 s after it): a heavy ink shock ring racing out
+   * across the floor with a broken dry-brush ring inside it, brush-stroke shards torn outward from his feet, and a
+   * red-hot rim flaring round his silhouette and settling into the aura. All ink, his scarf's red only at the rim
+   * (the Bandit King's enrage is vermilion), and gone fast: Berserk deals no damage, so nothing lingers on the
+   * ground like a hit area. `gather` 0..1 before the peak: ink drawing in toward him.
+   */
+  rageStart(pos: Vec3, height: number, normal: Vec3, along: Vec3, k: number, gather: number, seed: number) {
+    const n = normal as T.Vector3, a = along as T.Vector3, side = this.side.crossVectors(n, a);
+    const body = this.w.copy(pos).addScaledVector(this.eye, -0.3); body.y += height * 0.52;
+    if (gather > 0) {
+      // Before the peak: ink pulled in from all round, tightening on him.
+      const r = height * (1.6 - 1.0 * gather);
+      this.ring(body, r, this.eye, this.right, seed, tau * 0.8, -0.3, ink, 0.5 + 0.5 * gather);
+      this.ring(body, r * 0.9, this.eye, this.right, seed + 2, tau * 0.6, 0.06, scarlet, 0.6 * gather);
+      return;
+    }
+    const out = 1 - (1 - k) ** 3, fade = unit(1.6 * (1 - k)), shock = (1 - k) ** 2;
+    this.center.copy(pos);
+    // The shock: a thin ink ring racing out and thinning as it goes, and a broken dry-brush ring inside it. Kept
+    // light and quick, so it reads as a blast of air, not the heavy ring of a damage area (Berserk deals none).
+    this.ring(this.center, 0.6 + 2.0 * out, n, a, seed, tau, -(0.08 + 0.16 * shock), ink, 0.85 * shock, 0.05);
+    for (let i = 0; i < 5; i++) {
+      this.ring(this.center, (0.45 + 1.6 * out) * (0.96 + 0.03 * Math.sin(i * 7)), n, a, seed * 3 + i * 1.3, 0.9 + 0.3 * Math.sin(i * 5), 0.05, ink, shock * 0.8, 0.06);
+    }
+    // Shards: brush strokes torn outward from his feet along the floor.
+    for (let i = 0; i < 10; i++) {
+      const angle = seed * 5 + i * tau / 10 + 0.2 * Math.sin(i * 9), len = (0.5 + 0.5 * ((i * 7) % 3) / 2) * (0.4 + 1.4 * out);
+      const dir = this.axis.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
+      const mid = this.p.copy(pos).addScaledVector(dir, 0.3 + len / 2).addScaledVector(n, 0.04);
+      this.cross.crossVectors(n, dir);
+      this.m.makeBasis(dir, this.cross, n).scale(this.scale.set(len, 0.1 + 0.06 * (i % 2), 1)).setPosition(mid);
+      this.decals.add(this.m, ink, fade, Stamp.Brush);
+    }
+    // The rim: red-hot round his silhouette, flaring at the peak and settling into the aura.
+    if (k < 0.5) {
+      const flare = unit(2 * (0.5 - k)), r = height * (0.62 + 0.25 * out);
+      this.ring(body, r, this.eye, this.right, seed, tau, -0.22, ink, flare);
+      this.ring(body, r * 0.97, this.eye, this.right, seed + 1, tau, 0.1, scarlet, flare);
+      this.ring(body, r * 0.93, this.eye, this.right, seed + 2, tau, 0.035, ember, flare);
+      this.brush(body, Stamp.Mist, r * 3.6, r * 3.4, 0, ink, 0.5 * flare);
+    }
+  }
   /** Berserk ending: the aura bursts once outward in ink and red and is gone, so the end of invincibility reads. */
   berserkEnd(pos: Vec3, height: number, t: number) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.41); p.y += height * 0.52;
@@ -381,13 +424,14 @@ export class Encounters {
   }
   /** Two broken protective strokes behind the silhouette. Spatter accelerates
    * up and out of the loaded edges; nothing keeps emitting when the flag drops. */
-  berserk(pos: Vec3, height: number) {
+  /** The sustained Berserk aura. `boost` ≥ 1 swells and darkens it (the activation peak settling back to 1). */
+  berserk(pos: Vec3, height: number, boost = 1) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.41);
     p.y += height * 0.52;
     if (this.depth(p) < 0.85) return;
-    const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14));
+    const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14)) * boost;
     // His enrage is ink first: a dark wash with his scarf's red only at the edges (the Bandit King's is vermilion).
-    this.brush(p, Stamp.Mist, 3.4 * r, 3.2 * r, 0, ink, 0.55);
+    this.brush(p, Stamp.Mist, 3.4 * r, 3.2 * r, 0, ink, Math.min(0.85, 0.55 * boost));
     for (let side = -1; side <= 1; side += 2) {
       const a = (side < 0 ? Math.PI : 0) + t * 3;
       this.ring(p, r, this.eye, this.right, a, 2.86, -0.34, ink);
