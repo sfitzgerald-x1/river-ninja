@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import { FIXED_DT, type CharacterView } from '../../core/contract';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 
@@ -15,6 +15,8 @@ function swingTravel(phase: number) {
   if (u > 1 - ramp) return 1 - ((1 - u) * (1 - u)) / (2 * ramp * (1 - ramp));
   return (u - ramp / 2) / (1 - ramp);
 }
+
+export type Footwork = 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
 
 class Plant {
   toe = new T.Vector3();
@@ -101,7 +103,25 @@ export class Guard {
   weight = 0;
   private swing = 0;
   private next = 0;
+  private flight?: Footwork;
+  private flightT = 0;
+  private heading = 0;
+  private pursuit = 0;
+  private rushFoot = 0;
+  launch = 0;
+  private dip = 0;
+  private gaze = 0;
+  private side = 0;
   private lean = 0;
+  private master = false;
+  private bank = 0;
+  private drive = 0;
+  private glide = 0;
+  private coil = 0;
+  private reach = 0;
+  ready = 0;
+  intent = 0;
+  drawBack = 0;
   private load = 0;
   active = false;
   guarding = false;
@@ -111,24 +131,28 @@ export class Guard {
   forward = 0;
   cloth = 0;
 
-  update(v: CharacterView, dt: number, scale: number) {
-    // A sprint in the motion viewer is a full run, not a fighting stance.
-    const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
-    const stance = v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && speedXZ < 5));
+  update(v: CharacterView & { footwork?: Footwork; footworkT?: number }, dt: number, scale: number) {
+    const master = (this.master = v.boss === 'shogun');
+    const speedXZ = Math.hypot(v.vel.x, v.vel.z);
+    const move = master ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
+    const flight = move === 'dashTell' ? undefined : move;
+    const stance =
+      !!move ||
+      (v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && (master || speedXZ < 5))));
     // The master can close over a metre during the chain tell. A static
     // brace here would pull the pelvis underground over a locked rear leg.
     if (v.anim === 'windup')
       this.closing =
-        v.boss === 'shogun' && v.telegraph === 'slash' && (speedXZ > 0.4 || (this.closing && this.prior === 'windup'));
+        master &&
+        v.telegraph === 'slash' &&
+        (speedXZ > 0.4 || !!this.flight || (this.closing && this.prior === 'windup'));
     else if (v.anim !== 'attack' && v.anim !== 'recover') this.closing = false;
     const active = stance || (this.closing && v.grounded);
     // A dormant spawn reports idle → fall → idle before first contact.
     // Don't spend the one-shot salute on that placement tick.
     const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
     if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
-    // The master's actual approach accelerates through 5 m/s mid-draw.
-    // Hand the legs to the running clip without dropping the sword guard.
-    const guarding = stance || (v.boss === 'shogun' && v.grounded && v.anim === 'run');
+    const guarding = stance;
     if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     const entering = v.anim !== this.prior;
@@ -150,7 +174,7 @@ export class Guard {
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
-            v.anim === 'dodge' ||
+            (v.anim === 'dodge' && !guarding) ||
             v.anim === 'shadowStep' ||
             v.anim === 'slam' ||
             v.anim === 'sweep')));
@@ -208,7 +232,21 @@ export class Guard {
     this.prior = v.anim;
     this.active = active;
     this.guarding = guarding;
-    if (!active) return;
+    // Release procedural torso offsets over the tell instead of standing
+    // straight up when the weapon takes over. The eyes follow the target
+    // first; the hips don't inherit the absolute look direction.
+    if (master) {
+      this.ready = reset && !this.recorded ? 1 - this.salute : damp(this.ready, active ? 1 - this.salute : 0, 14, dt);
+      this.dip = damp(this.dip, move === 'dashTell' ? 1 : 0, 14, dt);
+      this.intent = damp(this.intent, v.feint ? 1 : 0, 20, dt);
+      this.gaze = damp(this.gaze, clamp(angleDiff(v.yaw, v.lookYaw ?? v.yaw), -0.9, 0.9), 25, dt);
+      this.coil = damp(this.coil, v.stance === 'planted' ? 1 : 0, 15, dt);
+    }
+    if (!active) {
+      this.flight = undefined;
+      return;
+    }
+    if (reset || flight) this.pursuit = 0;
     if (reset) {
       this.vx = this.vz = this.driftX = this.driftZ = this.rate = this.step = this.turn = this.weight = this.cloth = 0;
       this.next = returning && !gathered ? 1 - this.support : 0;
@@ -218,6 +256,16 @@ export class Guard {
       cos = Math.cos(yaw);
     const dx = reset ? 0 : v.pos.x - this.last.x,
       dz = reset ? 0 : v.pos.z - this.last.z;
+    const airborne = flight ?? (reset ? undefined : this.flight);
+    if (flight && flight !== this.flight) {
+      this.flightT = 0;
+      this.heading = 0;
+      for (const b of this.boots) {
+        b.from.copy(b.toe).sub(this.last).applyAxisAngle(up, -this.prevYaw).divideScalar(scale);
+        if (reset) b.from.set(b === this.boots[0] ? 0.18 : -0.18, 0, 0.11);
+      }
+    }
+    this.flight = flight;
     const delta = reset ? 0 : angleDiff(this.prevYaw, yaw);
     this.last.copy(v.pos);
     this.prevYaw = yaw;
@@ -226,8 +274,10 @@ export class Guard {
     // The motor reports intent immediately; interpolated displacement measures
     // the actual support travel even when pushing into a wall or stopping.
     const t = dt > 0 ? 1 / dt : 0;
-    this.vx = damp(this.vx, dx * t * 0.7 + v.vel.x * 0.3, 19, dt);
-    this.vz = damp(this.vz, dz * t * 0.7 + v.vel.z * 0.3, 19, dt);
+    // A flying displacement is not a stride velocity. Don't feed a
+    // 20 m/s launch back into the landing predictor or its braking lean.
+    this.vx = damp(this.vx, airborne ? 0 : dx * t * 0.7 + v.vel.x * 0.3, 19, dt);
+    this.vz = damp(this.vz, airborne ? 0 : dz * t * 0.7 + v.vel.z * 0.3, 19, dt);
     this.rate = damp(this.rate, clamp(delta * t, -6, 6), 18, dt);
     this.driftX = damp(this.driftX, this.vx, 5.5, dt);
     this.driftZ = damp(this.driftZ, this.vz, 5.5, dt);
@@ -240,17 +290,44 @@ export class Guard {
     this.lean = clamp((ax * sin + az * cos) * 0.045, -0.105, 0.105);
     this.load = clamp(Math.hypot(ax, az) * 0.019, 0, 0.05);
     this.cloth = damp(this.cloth, -this.turn * 0.86 + (ax * cos - az * sin) * 0.077, 8, dt);
-    this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * 0.22;
-    const stride = clamp((speed / scale) * 0.216, 0.265, 0.465);
+    if (master) {
+      this.side = damp(this.side, this.lateral, 10, dt);
+      this.drive = damp(this.drive, this.forward, 10, dt);
+      if (!flight) this.bank = damp(this.bank, clamp((ax * cos - az * sin) * 0.115, -0.29, 0.29), 18, dt);
+      this.glide = damp(this.glide, smoothstep(0, 4.2, speed), 13, dt);
+      this.reach = damp(this.reach, smoothstep(3.2, 8.5, speed), 14, dt);
+      this.drawBack = damp(this.drawBack, 0.48 * this.side + this.bank + 0.63 * this.turn, 10, dt);
+    }
+    if (airborne) {
+      // Position is interpolated one sim tick behind the hints. Complete
+      // the last airborne displacement before fixing a world-space sole;
+      // even 1 tick at dash speed can otherwise drag the knee 33 cm.
+      if (flight) {
+        const across = dx * cos - dz * sin;
+        if (!this.heading && Math.abs(across) > 0.0001) this.heading = Math.sign(across);
+        const duration = flight === 'dashIn' ? 0.2 : flight === 'hop' ? 0.3 : 0.25;
+        const phase = v.footworkT ?? v.animProgress;
+        this.flightT = clamp(this.flightT + dt / duration, phase - FIXED_DT / duration, phase);
+      }
+      this.bound(v, airborne, flight ? Math.min(0.97, this.flightT) : 1, scale, dt);
+      return;
+    }
+    this.launch = damp(this.launch, 0, 23, dt);
+    this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (master && v.turnDir ? 0.36 : 0.22);
+    const stride = clamp((speed / scale) * 0.216, 0.265, 0.465 + 0.115 * this.glide);
     const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
     // Anticipate a hard start even while the torso eases into the new
     // heading. Only the next takeoff samples this duration.
     const travel = Math.max(speed, Math.hypot(dx, dz) * t);
     // Touchdown rounds up to a display sample. Budget half a frame for
     // that quantisation so the supporting knee stays in reach at 15 Hz.
+    if (master && !reset && (this.pursuit || (!this.closing && travel > 5.25))) {
+      this.chase(v, scale, dt, travel);
+      return;
+    }
     const duration = clamp(
       (0.94 * stride) / (travel / scale + 0.22 * Math.abs(this.rate) + 0.001) - dt * 0.5,
-      0.094,
+      master ? 0.06 : 0.094,
       0.305,
     );
     this.swing = 0;
@@ -258,8 +335,20 @@ export class Guard {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         side = i ? -1 : 1;
-      const lateral = side * (0.151 + 0.237 * this.salute - 0.035 * Math.abs(this.lateral));
-      const depth = 0.116 + side * (0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute);
+      // Slip the trailing boot through the *other* lane on a sidestep;
+      // keep the two soles staggered in depth so the shins pass clear.
+      const cross = Math.abs(this.side);
+      const lateral =
+        side *
+        (0.151 +
+          0.237 * this.salute -
+          0.035 * Math.abs(this.lateral) +
+          this.ready * (0.076 - 0.06 * this.glide - 0.088 * cross));
+      const depth =
+        0.116 +
+        side *
+          ((0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute) +
+            this.ready * (0.086 * cross + 0.059 * (1 - this.glide)));
       b.goal.set(
         v.pos.x + scale * (cos * lateral + sin * depth),
         v.pos.y,
@@ -275,14 +364,22 @@ export class Guard {
         if (!b.returning) b.toe.y = v.pos.y;
         continue;
       }
-      const elapsed = this.time - b.takeoff;
+      let elapsed = Math.max(this.time - b.takeoff, b.phase * b.duration + dt);
+      if (master && travel > 3) {
+        // Shorten an in-flight step on acceleration. Never rewind it, even
+        // when a full run begins before the first slow transfer lands.
+        const other = this.boots[1 - i];
+        const extension = other.toe.distanceTo(v.pos) / scale;
+        const pace = 1 + 0.8 * smoothstep(0.25, 0.43, extension);
+        elapsed = Math.max(elapsed, b.duration * (b.phase + (dt * travel * pace) / (0.56 * scale)));
+      }
       // Roundoff at a sample boundary must not add a frame to support.
       const h = (b.phase = elapsed + 1e-8 >= b.duration ? 1 : elapsed / b.duration);
       // At six samples or fewer the first and last interior samples are
       // already off the floor. Use the whole arc rather than compressing
       // horizontal travel into its middle sample.
       const s = b.coarse ? h : swingTravel(h);
-      const ahead = (1 - h) * b.duration + Math.min(0.38 * b.duration, 0.09);
+      const ahead = (1 - h) * b.duration + Math.min((0.38 + 0.103 * this.glide) * b.duration, 0.09);
       if (h < 0.845 || b.toe.y - v.pos.y > 0.046) {
         b.landing.copy(b.goal);
         b.landing.x += this.vx * ahead;
@@ -334,12 +431,115 @@ export class Guard {
         // supporting knee straightens, including at reduced display rates.
         boot.duration = this.closing
           ? Math.max(1, Math.round(0.067 / dt)) * dt
-          : Math.ceil(Math.max(0.13, seconds) / dt - 1e-8) * dt;
+          : Math.ceil(Math.max(master ? 0.06 : 0.13, seconds) / dt - 1e-8) * dt;
         boot.coarse = boot.duration <= 6 * dt;
         this.step = 0;
       }
     }
     this.weight = damp(this.weight, this.swing, 17, dt);
+  }
+
+  // Above stalking speed the swing phases overlap: one long passing stride
+  // rather than a dozen tiny steps per second. Each touchdown is a world
+  // point. On braking, finish the transfer before handing back to guard.
+  private chase(v: CharacterView, scale: number, dt: number, speed: number) {
+    const period = 0.18;
+    const contact = Math.min(period, (0.54 * scale) / speed);
+    if (!this.pursuit) {
+      this.rushFoot = this.boots[0].toe.y > this.boots[1].toe.y ? 0 : 1;
+      for (const b of this.boots) {
+        b.from.copy(b.toe).sub(v.pos);
+        b.returning = false;
+        b.phase = 1;
+      }
+    }
+    this.pursuit += dt;
+    let low = 0;
+    this.swing = 0;
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        s = i ? -1 : 1;
+      const start = i === this.rushFoot ? 0.075 : 0.075 + period;
+      const t = this.pursuit - start;
+      const since = (t + 1e-8) % (2 * period);
+      // Lock the support duration at impact. Braking must not turn an
+      // already swinging foot back into a support mid-air.
+      if (t >= -1e-8 && (since < b.duration || since < dt)) {
+        if (since < dt) {
+          b.duration = contact;
+          b.toe
+            .set(s * 0.128, 0, 0.116)
+            .multiplyScalar(scale)
+            .applyAxisAngle(up, v.yaw)
+            .add(v.pos);
+          b.toe.x += this.vx * contact * 0.49;
+          b.toe.z += this.vz * contact * 0.49;
+          b.angle = v.yaw + s * 0.11;
+        }
+        b.toe.y = v.pos.y;
+        b.from.copy(b.toe).sub(v.pos);
+        low++;
+        continue;
+      }
+      const progress = t < 0 ? this.pursuit / start : (since - b.duration) / (period * 2 - b.duration);
+      const lift = Math.sin(Math.PI * progress);
+      b.goal
+        .set(s * 0.128, 0, 0.116)
+        .multiplyScalar(scale)
+        .applyAxisAngle(up, v.yaw);
+      b.goal.x += this.vx * contact * 0.49;
+      b.goal.z += this.vz * contact * 0.49;
+      b.toe.lerpVectors(b.from, b.goal, smoothstep(0, 1, progress)).add(v.pos);
+      // Roll up over the sole as soon as support releases and clear the
+      // ground until the world anchor has taken over on touchdown.
+      b.toe.y += (0.023 + 0.2 * lift) * scale;
+      this.swing -= s * lift;
+    }
+    this.weight = damp(this.weight, this.swing, 17, dt);
+    if (speed >= 4.45 || !low) return;
+    this.pursuit = this.step = 0;
+    this.next = this.boots[0].toe.y > this.boots[1].toe.y ? 0 : 1;
+    const boot = this.boots[this.next];
+    boot.from.copy(boot.toe);
+    boot.start = boot.angle;
+    boot.phase = 0;
+    boot.duration = 0.106;
+    boot.coarse = boot.duration <= dt * 6;
+    boot.takeoff = this.time;
+    boot.source.copy(boot.ankle);
+    boot.sourceCurl.copy(boot.curl);
+    boot.returning = true;
+  }
+
+  // Airborne travel belongs to the motor. Leave the last displayed step,
+  // pass the knees under the belt, then open the leading leg for impact.
+  // End in the very same arena-space anchors the walking solver inherits.
+  private bound(v: CharacterView, move: Footwork, p: number, scale: number, dt: number) {
+    const arc = Math.sin(Math.PI * p);
+    const tuck = Math.sin(Math.PI * smoothstep(0, 1, p));
+    const side = move === 'sidestep' || move === 'hop' ? this.heading : 0;
+    const drive = move === 'dashIn' ? 1 : move === 'backstep' ? -1 : 0;
+    this.step = 0;
+    this.swing = damp(this.swing, 0, 25, dt);
+    this.launch = drive * arc;
+    this.bank = damp(this.bank, side * 0.42 * arc, 26, dt);
+    this.weight = damp(this.weight, -side * arc, 21, dt);
+    this.drawBack = damp(this.drawBack, (0.72 * side - drive) * arc, 16, dt);
+    this.cloth -= side * arc * dt * 2;
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i];
+      const s = i ? -1 : 1;
+      const lead = side ? s * side : -s;
+      const pass = smoothstep(0, 0.56, p);
+      const land = smoothstep(0.42, 1, p);
+      b.toe.set(s * (0.2 - 0.36 * Math.abs(side) * arc + 0.044 * land), 0, 0.116 + s * (0.129 - drive * 0.49 * tuck));
+      b.toe.lerp(b.from, 1 - pass);
+      b.toe.y += Math.min(1, arc * 2) * (0.15 + 0.049 * lead) + arc * (0.125 + 0.047 * lead);
+      b.toe.multiplyScalar(scale).applyAxisAngle(up, v.yaw).add(v.pos);
+      b.angle = v.yaw + s * 0.18;
+      b.phase = 1;
+      b.returning = false;
+    }
   }
 
   // The clip mixer cannot see a procedurally aimed weapon. Transfer the
@@ -391,9 +591,8 @@ export class Guard {
     // counterbalance on recovery. Share the sword hand's transfer clock.
     if (this.switching) this.offGrip.copy(this.lastLeft);
     if (
-      !this.guarding &&
       this.transfer < 1 &&
-      (this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')
+      (this.guarding || this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')
     ) {
       this.lastLeft.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
       contacts.reachJoint(left, this.lastLeft);
@@ -425,6 +624,16 @@ export class Guard {
   // Work before the leg solve, so weight and breathing cannot move a plant.
   body(scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number) {
     const sway = Math.sin(1.52 * this.time + 0.42);
+    const ready = this.ready;
+    const pivot = this.master ? this.gaze : 0;
+    const brace = this.coil + this.intent + 2.6 * this.dip;
+    // Loose pelvis, level eyes. Load the outside knee into the turn;
+    // the rib cage counter-rotates so the blade still threatens centre.
+    if (this.master) {
+      scene.position.x += scale * ready * (0.034 * this.weight + 0.064 * this.side + 0.108 * this.bank);
+      scene.position.z += scale * ready * (0.042 * this.drive + 0.067 * this.intent);
+      scene.position.y -= scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace);
+    }
     scene.position.x += scale * (0.036 * this.weight + 0.011 * sway - 0.024 * this.lateral);
     scene.position.z += scale * (0.033 * this.forward + 0.025 * this.breath);
     scene.position.y +=
@@ -437,13 +646,29 @@ export class Guard {
         0.132 * Math.abs(this.turn) +
         0.017 * Math.abs(this.swing) -
         this.load);
-    scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight;
+    scene.rotation.y = -this.turn * 0.81 + 0.057 * this.weight + ready * (0.31 * this.side + 0.12 * this.weight);
     scene.updateMatrixWorld(true);
-    this.lead(nodes.spine_01, this.turn * 0.98 - 0.093 * this.weight + 0.021 * sway);
-    nodes.spine_01.rotateX(0.05 * this.forward + this.lean + 0.019 * this.breath);
-    nodes.spine_01.rotateZ(0.043 * this.lateral - 0.019 * this.weight);
+    this.lead(
+      nodes.spine_01,
+      this.turn * 0.98 -
+        0.093 * this.weight +
+        0.021 * sway +
+        0.23 * pivot +
+        ready * (0.23 - 0.39 * this.side - 0.205 * this.weight),
+    );
+    const pitch = ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch);
+    nodes.spine_01.rotateX(0.05 * this.forward + this.lean + (this.master ? 0.033 : 0.019) * this.breath + pitch);
+    nodes.spine_01.rotateZ(0.043 * this.lateral - 0.019 * this.weight - ready * (0.128 * this.side + 0.52 * this.bank));
     nodes.spine_01.updateMatrixWorld(true);
-    this.lead(nodes.Head, this.turn * 0.6 + 0.038 * this.weight - 0.014 * sway);
+    this.lead(
+      nodes.Head,
+      this.turn * 0.6 +
+        0.038 * this.weight -
+        0.014 * sway +
+        0.62 * pivot -
+        ready * (0.23 - 0.08 * this.side - 0.085 * this.weight),
+    );
+    if (this.master) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath);
     nodes.Head.updateMatrixWorld(true);
   }
   private lead(joint: T.Object3D, angle: number) {
@@ -464,7 +689,7 @@ export class Guard {
       // position was already fitted: release that second compression as
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
-      if (v.anim === 'recover' && this.transfer < 1) {
+      if ((v.anim === 'recover' || this.guarding) && this.transfer < 1) {
         this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
         left.setPosition(this.lastLeft);
       } else this.lastLeft.setFromMatrixPosition(left);

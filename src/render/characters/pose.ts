@@ -717,7 +717,9 @@ export class Rig {
   private fitReach() {
     const { handR, sword } = this.parts;
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
-    for (const { joint, limit } of this.reach) {
+    const size = this.variant === 'shogun' ? this.scale / 0.975 : 1;
+    for (const { joint, limit: rest } of this.reach) {
+      const limit = rest * size;
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
@@ -942,6 +944,9 @@ export class Rig {
     const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
+    // Armour, IK, weapon and reach envelope share the collision body's
+    // ratio to the original two-metre master, never the legacy boss.
+    if (this.variant === 'shogun') this.scale = 0.975 * (v.height / 2);
     this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
@@ -1133,7 +1138,12 @@ export class Rig {
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
       const salute = this.guard.salute;
-      this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      const skirt = this.parts.hips.matrixWorld;
+      skirt.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      // Fan the hanging lames up over bent knees; don't hide the passing
+      // boot inside a rigid tube of armour during the low glide.
+      const fold = this.guard.ready;
+      if (fold) skirt.scale(this.diff.set(1 + 0.034 * fold, 1 - 0.195 * fold, 1 + 0.075 * fold));
       if (salute) this.parts.chest.matrixWorld.multiply(this.toLocal.makeRotationY(0.21 * salute));
     }
     if (this.variant === 'shogun')

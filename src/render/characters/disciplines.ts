@@ -593,13 +593,20 @@ export class Disciplines {
       );
       this.hold(handR, sword, 0.55 * k, -0.12 + 0.12 * lift, 0.25 + 0.73 * lift, 0.95 - 1.18 * lift);
     } else if (rig.guard?.guarding) {
-      const { turn, breath, lateral, forward, cloth, weight, salute } = rig.guard;
+      const { turn, breath, lateral, forward, cloth, weight, salute, ready, drawBack, intent, launch } = rig.guard;
+      // Guard the line with the point, not a pendulum tied to footfall.
+      // Turn the free palm out for balance and trail the grip into a cut.
+      const carry = ready * (1 - salute);
       const lift = Math.sin(Math.PI * salute);
       const h = 1.133 + 0.004 * breath;
       contacts.solve(
         handL,
         this.point
-          .set(0.265 - 0.222 * salute, 0.928 + salute * (h - 0.862) + 0.115 * lift, 0.114 + 0.258 * salute)
+          .set(
+            0.265 - 0.222 * salute + 0.057 * carry,
+            0.928 + salute * (h - 0.862) + 0.115 * lift + carry * (0.094 - 0.059 * drawBack),
+            0.114 + 0.258 * salute - carry * (0.154 + 0.126 * forward + 0.082 * weight),
+          )
           .multiplyScalar(k),
         false,
         this.pole.set(1, -0.32, -0.34),
@@ -608,9 +615,18 @@ export class Disciplines {
         handR,
         this.point
           .set(
-            -0.22 + 0.045 * turn - 0.024 * weight + 0.197 * salute,
-            1.033 + 0.018 * breath - 0.031 * forward + (0.1 - 0.014 * breath) * salute + 0.14 * lift,
-            0.248 + 0.021 * forward + 0.025 * weight + 0.114 * salute,
+            -0.22 + 0.045 * turn - 0.024 * weight + 0.197 * salute - carry * (0.048 - 0.056 * drawBack),
+            1.033 +
+              0.018 * breath -
+              0.031 * forward +
+              (0.1 - 0.014 * breath) * salute +
+              0.14 * lift -
+              carry * (0.119 - 0.067 * intent),
+            0.248 +
+              0.021 * forward +
+              0.025 * weight +
+              0.114 * salute +
+              carry * (0.083 - 0.108 * drawBack + 0.112 * intent),
           )
           .multiplyScalar(k),
         false,
@@ -620,9 +636,12 @@ export class Disciplines {
         handR,
         sword,
         k * 0.552,
-        (-0.091 + turn * 0.66 - 0.042 * lateral - 0.039 * weight) * (1 - salute),
-        (0.162 + 0.057 * breath - 0.072 * forward + 0.098 * cloth + 0.023 * weight) * (1 - salute) - salute,
-        1 - salute,
+        (-0.091 + turn * 0.66 - 0.042 * lateral - 0.039 * weight) * (1 - salute) +
+          carry * (-0.42 + 0.53 * drawBack + 0.31 * intent),
+        (0.162 + 0.057 * breath - 0.072 * forward + 0.098 * cloth + 0.023 * weight) * (1 - salute) -
+          salute -
+          carry * (0.313 + 0.11 * drawBack - 0.22 * intent),
+        1 - salute - carry * (0.32 + 0.71 * launch),
         0.22 * (1 - salute) + Math.PI * 0.5 * salute,
       );
     } else if (a === 'idle') {
