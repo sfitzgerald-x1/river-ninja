@@ -1,0 +1,56 @@
+// "Is this squad-mate at rest?" — owned by the mechanics lead. One predicate for every class's `canSleep` group check
+// (core's activation stops updating a distant actor whose canSleep(ctx) is true; sleeping must be INVISIBLE, so a
+// sleeper's whole group must be doing nothing that could touch it — a mate walking home UNAWARE still pushes it by
+// separation: reviewed on the archer, 0.13 m of drift in 5 s).
+import type { Actor, SimContext } from '../../core/contract';
+
+/**
+ * Implemented by every enemy class that can sleep or stand in a squad with one: true only while this actor is doing
+ * NOTHING — unaware with an empty detection meter, motionless at its post (no move or turn requested, no leftover
+ * speed or push, not walking home, not patrolling, not rising or re-arming), nothing in flight, no timer running whose
+ * expiry acts on the world. It is the class's own canSleep conditions WITHOUT the group check (so it never recurses).
+ */
+export interface RestingActor {
+  atRest(): boolean;
+}
+
+/**
+ * Whether squad-mate `a` lets the rest of its group sleep. A dead member never keeps a group awake by this rule (a
+ * class with a "fresh body not yet seen" rule checks that itself). A member that publishes `atRest()` answers for
+ * itself. Any other member is at rest only when it is unaware (or publishes no awareness) AND its velocity is exactly
+ * zero — conservative: an unsupported class that moves keeps the group awake.
+ */
+export function memberAtRest(a: Actor): boolean {
+  if (!a.alive()) return true;
+  const f = (a as Partial<RestingActor>).atRest;
+  if (typeof f === 'function') return f.call(a);
+  const aw = (a as { awareness?: () => string }).awareness;
+  if (typeof aw === 'function' && aw.call(a) !== 'unaware') return false;
+  const v = a.vel;
+  return v.x === 0 && v.y === 0 && v.z === 0;
+}
+
+/** Centre-to-centre distance in plan (m) inside which another living body keeps a sleeper awake: the two largest body radii plus a step's travel at any enemy's speed, with room to spare. */
+export const SLEEP_BODY_CLEARANCE = 2.5;
+
+/**
+ * True while any OTHER living body — of any group or faction — is within SLEEP_BODY_CLEARANCE of `self` in plan and
+ * within 3 m in height: body separation would move a sleeper it touches (reviewed on the bandit: a patrol of another
+ * group pushed a seated guard 9.8 cm in 10 s, and the dormant guard never moved). Every class's canSleep returns false
+ * while this holds. One pass over ctx.actors, no allocation; core evaluates canSleep every step, so a body walking up
+ * wakes the sleeper before contact.
+ */
+export function bodyNearby(ctx: SimContext, self: Actor): boolean {
+  const R2 = SLEEP_BODY_CLEARANCE * SLEEP_BODY_CLEARANCE;
+  for (const a of ctx.actors) {
+    if (a === self || !a.alive()) continue;
+    const dx = a.pos.x - self.pos.x;
+    const dz = a.pos.z - self.pos.z;
+    if (dx * dx + dz * dz > R2) continue;
+    const dy = a.pos.y - self.pos.y;
+    if (dy > 3 || dy < -3) continue;
+    return true;
+  }
+  return false;
+}
+
