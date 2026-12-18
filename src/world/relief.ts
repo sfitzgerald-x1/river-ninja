@@ -75,7 +75,7 @@ export interface ReliefInfo {
   /** Rectangles trees must leave clear (cut walls, rocks the relief places). */
   keepOut: Rect[];
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
-  tors: { x: number; z: number; top: number; above: number; w: number }[];
+  tors: { x: number; z: number; top: number; above: number; w: number; step: [number, number] }[];
   grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 }
 
@@ -384,7 +384,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const offSide = 1 - smoothstep(0, 12, Math.max(fxl - x, x - fxr));
       for (let g = 0; g < G; g++) {
         const dg = dist[g][i];
-        if (dg >= 1e5) continue;
+        if (dg >= 1e5 || dg - 4 >= best) continue;
         const v = dg + 4 * valueNoise(x / 21 + g * 7.3, z / 21, seed + 41 + g) * smoothstep(3, 12, dg) * offSide;
         if (v < best) {
           best = v;
@@ -463,30 +463,47 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       shelfY[i] = groups[g2].lo === groups[g2].hi ? groups[g2].lo : Math.min(cap, groups[g2].hi);
     });
   }
-  // smooth the ranged groups within their own label (two 9 × 9 box passes)
-  for (let pass = 0; pass < 2; pass++) {
-    const src = shelfY.slice();
-    for (let r = 0; r < tc.rows; r++)
-      for (let c = 0; c < cols0; c++) {
-        const i = r * cols0 + c;
-        const gr = groups[label[i]];
-        if (gr.lo === gr.hi) continue;
-        let s = 0;
-        let w = 0;
-        for (let dr = -4; dr <= 4; dr++) {
-          const rr = r + dr;
-          if (rr < 0 || rr >= tc.rows) continue;
-          for (let dc = -4; dc <= 4; dc++) {
-            const cc = c + dc;
-            if (cc < 0 || cc >= cols0) continue;
-            const j = rr * cols0 + cc;
-            if (label[j] !== label[i]) continue;
-            s += src[j];
-            w++;
+  // smooth the ranged groups within their own label (two passes of a separable 9-tap box, same-label taps only)
+  {
+    const ranged = groups.map((gr) => gr.lo !== gr.hi);
+    if (ranged.some(Boolean)) {
+      const tmp = new Float64Array(N);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let r = 0; r < tc.rows; r++)
+          for (let c = 0; c < cols0; c++) {
+            const i = r * cols0 + c;
+            if (!ranged[label[i]]) {
+              tmp[i] = shelfY[i];
+              continue;
+            }
+            let sum = 0;
+            let w = 0;
+            for (let dc = -4; dc <= 4; dc++) {
+              const cc = c + dc;
+              if (cc < 0 || cc >= cols0 || label[i + dc] !== label[i]) continue;
+              sum += shelfY[i + dc];
+              w++;
+            }
+            tmp[i] = sum / w;
           }
-        }
-        shelfY[i] = s / w;
+        for (let r = 0; r < tc.rows; r++)
+          for (let c = 0; c < cols0; c++) {
+            const i = r * cols0 + c;
+            if (!ranged[label[i]]) continue;
+            let sum = 0;
+            let w = 0;
+            for (let dr = -4; dr <= 4; dr++) {
+              const rr = r + dr;
+              if (rr < 0 || rr >= tc.rows) continue;
+              const j2 = i + dr * cols0;
+              if (label[j2] !== label[i]) continue;
+              sum += tmp[j2];
+              w++;
+            }
+            shelfY[i] = sum / w;
+          }
       }
+    }
   }
   // distance (m) to the nearest boundary between groups
   const bdist = new Float32Array(N).fill(1e6);
@@ -494,18 +511,27 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const c = i % cols0;
     for (const j of [c > 0 ? i - 1 : -1, c < cols0 - 1 ? i + 1 : -1, i - cols0, i + cols0]) if (j >= 0 && j < N && label[j] !== label[i]) bdist[i] = 0;
   }
-  for (let pass = 0; pass < 2; pass++) {
-    const fwd = pass === 0;
-    for (let k = 0; k < N; k++) {
-      const i = fwd ? k : N - 1 - k;
-      const c = i % cols0;
-      let v = bdist[i];
-      const nb = fwd ? [c > 0 ? i - 1 : -1, i - cols0, c > 0 ? i - cols0 - 1 : -1, c < cols0 - 1 ? i - cols0 + 1 : -1] : [c < cols0 - 1 ? i + 1 : -1, i + cols0, c < cols0 - 1 ? i + cols0 + 1 : -1, c > 0 ? i + cols0 - 1 : -1];
-      nb.forEach((j, q) => {
-        if (j >= 0 && j < N) v = Math.min(v, bdist[j] + (q < 2 ? D1 : D2));
-      });
-      bdist[i] = v;
+  for (let i = 0; i < N; i++) {
+    const c = i % cols0;
+    let v = bdist[i];
+    if (c > 0) v = Math.min(v, bdist[i - 1] + D1);
+    if (i >= cols0) {
+      v = Math.min(v, bdist[i - cols0] + D1);
+      if (c > 0) v = Math.min(v, bdist[i - cols0 - 1] + D2);
+      if (c < cols0 - 1) v = Math.min(v, bdist[i - cols0 + 1] + D2);
     }
+    bdist[i] = v;
+  }
+  for (let i = N - 1; i >= 0; i--) {
+    const c = i % cols0;
+    let v = bdist[i];
+    if (c < cols0 - 1) v = Math.min(v, bdist[i + 1] + D1);
+    if (i + cols0 < N) {
+      v = Math.min(v, bdist[i + cols0] + D1);
+      if (c < cols0 - 1) v = Math.min(v, bdist[i + cols0 + 1] + D2);
+      if (c > 0) v = Math.min(v, bdist[i + cols0 - 1] + D2);
+    }
+    bdist[i] = v;
   }
   const shelf = (x: number, z: number): number => shelfY[vidx(x, z)];
   const shelfIndex = (x: number, z: number): number => label[vidx(x, z)];
@@ -1015,7 +1041,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     b.solid(box, 'rock', { tag: 'rock', climbable: true });
     b.solid(step, 'rock', { tag: 'rock' });
     keep.push({ x0, z0, x1, z1 }, { x0: step.min.x, z0: step.min.z, x1: step.max.x, z1: step.max.z });
-    tors.push({ x: c.x, z: c.z, top, above: top - py, w });
+    tors.push({ x: c.x, z: c.z, top, above: top - py, w, step: [(step.min.x + step.max.x) / 2, (step.min.z + step.max.z) / 2] });
   }
   info.tors = tors;
   // COVER BOULDERS beside the paths (2.5–9 m off the centre line, never on it): vault rocks (≤ 1.2 m) and cover rocks
@@ -1203,8 +1229,10 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
       kind = 'pine';
       density *= 0.5;
     }
-    // thick right up to the path edges: a fringe 1–4 m off the path is as dense as the zone allows
-    return { kind, density: clamp(density * sight * (0.85 + 0.3 * valueNoise(x / 9, z / 9, 99)), 0, 1) };
+    // thick right up to the path edges: the fringe 1–8 m off a path is dense whatever the zone (meadow and rock aside)
+    let dens = density * (0.85 + 0.3 * valueNoise(x / 9, z / 9, 99));
+    if (info.pathD[i] < 8 && kind !== 'meadow') dens = Math.max(dens, 0.7);
+    return { kind, density: clamp(dens * sight, 0, 1) };
   };
 }
 

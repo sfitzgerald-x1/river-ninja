@@ -1,6 +1,6 @@
 // POC: World Terrain — the river valley built with the landform hook (src/world/landforms.ts): strata terraces with rock
 // faces, outcrops, gullies with fallen-log bridges, slot ravines, boulder fields, a rocky river with stepping stones.
-// Fly mode: a free camera. Play mode (Tab / F): the real player motor on this level (no enemies: a terrain playground).
+// Fly mode: a free camera. Play mode (Tab): the real player motor on this level (no enemies: a terrain playground).
 // L rebuilds the valley with the landforms off / on (same camera) · O draws the sites (keep-outs) and slope bands.
 // ?level=ascent: THE ASCENT's relief (src/world/relief.ts) built to the structures coder's layout table, with stop and
 // path markers until the assembly exists; O cycles the overlays: slopes + keep-outs → biome → bypass floods.
@@ -206,6 +206,13 @@ function showcases(): void {
       spot('the hilltop temple from the great stair', 40, 160, 0, 244),
       spot('the A1 → pond climb (bands)', -10, -120, -38, -70),
     ];
+    const free = (worlds.get(true) ?? world)?.preview?.info.cuts.find((c) => c.name.includes('free'));
+    if (free) {
+      const L = free.lane;
+      const mx = (L.x0 + L.x1) / 2;
+      const mz = (L.z0 + L.z1) / 2;
+      showcase.push(free.axis === 'z' ? spot('the free slot cut', mx + 9, L.z0 - 14, mx, mz) : spot('the free slot cut', L.x0 - 14, mz + 9, mx, mz));
+    }
     return;
   }
   const lv = worlds.get(true)?.level ?? shown ?? buildRiverValley(seed, { landforms: valleyLandforms });
@@ -317,7 +324,7 @@ function toggleLandforms(): void {
   updatePanel();
 }
 
-const keys: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5 };
+const keys: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5, Digit7: 6 };
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (keys[e.code] !== undefined) goShowcase(e.shiftKey && keys[e.code] === 0 ? 5 : keys[e.code]);
@@ -328,7 +335,7 @@ window.addEventListener('keydown', (e) => {
     updatePanel();
   }
   else if (e.code === 'KeyL') toggleLandforms();
-  else if (e.code === 'Tab' || (e.code === 'KeyF' && !playing) || (e.code === 'KeyF' && playing)) {
+  else if (e.code === 'Tab') {
     e.preventDefault();
     togglePlay();
   }
@@ -366,11 +373,11 @@ function updatePanel(): void {
       `<b>Landforms ${landforms ? 'ON' : 'OFF'}</b> (L) · seed ${seed} · built in ${world.buildMs.toFixed(0)} ms (relief ${pv.ms.relief.toFixed(0)} · landforms ${pv.ms.landforms.toFixed(0)} · water ${pv.ms.water.toFixed(0)}) · validator: <b>${world.findings.length ? `${world.findings.length} finding(s)` : 'valid'}</b>`,
       `Shelves: ${pv.info.bands.map((b) => `${b.lo}→${b.hi}`).join(' · ')} m (sheer bands between them; only the paths climb) · markers: red line = the layout's paths, poles = stops`,
       `Overlay (<b>O</b> cycles): <b>${OVERLAY_NAMES[overlayMode]}</b>`,
-      '<b>Tab</b> or <b>F</b>: fly ↔ play (the real player, starting where the camera looks)',
-      'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air) · Shift tap dodge roll, hold Shift or X sprint · Ctrl hold / C toggle sneak (slide when sprinting)',
+      '<b>Tab</b>: fly ↔ play (the real player, starting where the camera looks)',
+      'Play (terrain playground: no enemies, no combat here): W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air; jump into a wall, Space again to wall-kick) · Shift tap dodge roll, hold Shift sprint · C or Ctrl sneak (slide when sprinting) · in the game also: left click sword · E shuriken · Q lock-on · X / R / F abilities',
       'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
-      `Showcases (1–6): ${showcase.map((f, k) => `${k + 1} ${f?.name ?? '—'}`).join(' · ')} · G overview from the south`,
-      'URL: ?level=ascent &view=1…6 or G, &lf=0, &ov=1…3, &grey=1, &play=1 (&at=x,z[,yawDeg]), &cam=x,y,z,lookX,lookY,lookZ, &clean=1',
+      `Showcases (1–7): ${showcase.map((f, k) => `${k + 1} ${f?.name ?? '—'}`).join(' · ')} · G overview from the south`,
+      'URL: ?level=ascent &view=1…7 or G, &lf=0, &ov=1…3, &grey=1, &play=1 (&at=x,z[,yawDeg]), &cam=x,y,z,lookX,lookY,lookZ, &clean=1',
     ]);
     if (params.get('clean') === '1') panel.classList.add('hidden');
     return;
@@ -378,8 +385,8 @@ function updatePanel(): void {
   panel = pocOverlay('World Terrain — landforms', [
     `<b>Landforms ${landforms ? 'ON' : 'OFF'}</b> (L to rebuild ${landforms ? 'without' : 'with'} them) · seed ${seed} · built in ${world.buildMs.toFixed(0)} ms${info ? ` (hook ${(info.ms.shape + info.ms.rocks).toFixed(0)} ms)` : ''} · validator: <b>${world.findings.length ? `${world.findings.length} finding(s)` : 'valid'}</b>`,
     `Hook solids: ${counts}. Largest flat empty meadow ${m.flat.size} m · 45–52° band ${pct(m.bands[3])} of the ground outside sites (${SLOPE_BANDS.map((b, i) => `${b.name} ${pct(m.bands[i])}`).join(' · ')})`,
-    '<b>Tab</b> or <b>F</b>: fly ↔ play (the real player, starting where the camera looks)',
-    'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air) · Shift tap dodge roll, hold Shift or X sprint · Ctrl hold / C toggle sneak (slide when sprinting)',
+    '<b>Tab</b>: fly ↔ play (the real player, starting where the camera looks)',
+    'Play (terrain playground: no enemies, no combat here): W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air; jump into a wall, Space again to wall-kick) · Shift tap dodge roll, hold Shift sprint · C or Ctrl sneak (slide when sprinting) · in the game also: left click sword · E shuriken · Q lock-on · X / R / F abilities',
     'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
     `Showcases (1–5, Shift+1 = 6): 1 ${showcase[0]?.name ?? '—'} · 2 ${showcase[1]?.name ?? '—'} · 3 ${showcase[2]?.name ?? '—'} · 4 ${showcase[3]?.name ?? '—'} · 5 ${showcase[4]?.name ?? '—'} · 6 ${showcase[5]?.name ?? '—'} · G overview`,
     '<b>L</b> landforms on / off (same camera) · <b>O</b> overlay on / off: grey = sites (keep-outs), green ≤ 35°, yellow 35–50°, red > 50° · <b>B</b> greybox view',

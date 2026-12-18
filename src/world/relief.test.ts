@@ -123,6 +123,38 @@ describe('the ascent relief', () => {
     expect(new Set(CROSSINGS.values()).size).toBe(1);
   });
 
+  it('the biome: nothing on pads, paths or water; bamboo low, maples round the pond, cedar on the upper slopes, thick off the paths', () => {
+    const p = buildAscentPreview(ASCENT, 1, { trees: false });
+    const bm = p.biome;
+    for (const s of ASCENT.stops) if (s.pad) expect(bm((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2).kind, s.id).toBe('none');
+    for (const path of ASCENT.paths) for (const q of path.points) expect(bm(q[0], q[2]).kind, path.id).toBe('none');
+    expect(bm(ASCENT.pond.centre[0] + 20, ASCENT.pond.centre[1]).kind).toBe('none');
+    const count: Record<string, number> = {};
+    const zoneKinds = { low: new Map<string, number>(), pond: new Map<string, number>(), upper: new Map<string, number>() };
+    let dense = 0;
+    let near = 0;
+    for (let x = -140; x <= 140; x += 4)
+      for (let z = -290; z <= 295; z += 4) {
+        const b = bm(x, z);
+        count[b.kind] = (count[b.kind] ?? 0) + 1;
+        const zone = z < -120 ? zoneKinds.low : Math.hypot((x - ASCENT.pond.centre[0]) / ASCENT.pond.rx, (z - ASCENT.pond.centre[1]) / ASCENT.pond.rz) < 1.8 ? zoneKinds.pond : z > 90 && z < 200 ? zoneKinds.upper : null;
+        zone?.set(b.kind, (zone.get(b.kind) ?? 0) + 1);
+        // thick right up to the path edges: 2–6 m off a path
+        const pd = p.info.pathD[Math.round((z - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((x - p.info.grid.originX) / 2)];
+        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow') {
+          near++;
+          if (b.density >= 0.4) dense++;
+        }
+      }
+    const top = (m: Map<string, number>) => [...m.entries()].filter(([k]) => k !== 'none' && k !== 'rock').sort((a, b) => b[1] - a[1])[0]?.[0];
+    console.log(`biome cells: ${JSON.stringify(count)}; lower valley mostly ${top(zoneKinds.low)}, round the pond ${top(zoneKinds.pond)}, upper slopes ${top(zoneKinds.upper)}; path fringe dense ${dense}/${near}`);
+    for (const k of ['bamboo', 'cedar', 'pine', 'maple', 'meadow', 'rock']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
+    expect(top(zoneKinds.low)).toBe('bamboo');
+    expect(top(zoneKinds.pond)).toBe('maple');
+    expect(top(zoneKinds.upper)).toBe('cedar');
+    expect(dense / near).toBeGreaterThan(0.6);
+  });
+
   it('deterministic: two builds of a seed are identical', () => {
     const hash = (p: ReturnType<typeof buildAscentPreview>) => {
       let h = 2166136261;
