@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView, GameEvents, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { CharacterView, GameEvents, GroundSampler, ScreenProjector, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -25,10 +25,14 @@ class Fleck {
   color = ink; tile = Stamp.Bead;
 }
 
-/** Two instanced draws, independent of the number of active actors or strands. */
+/** At most three instanced draws: ground ink, ribbons, then airborne stamps. */
 export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
+  private decals?: Batch;
+  private sample?: GroundSampler;
+  private previousTime?: number;
+  private dropped = new Stroke();
   private camera?: T.PerspectiveCamera;
   private views: readonly CharacterView[] = [];
   private off: (() => void)[] = [];
@@ -46,23 +50,25 @@ export class InkVfx implements VfxSystem {
   private p = new T.Vector3(); private v = new T.Vector3(); private q = new T.Quaternion();
   private roll = new T.Quaternion();
 
+  setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
-    this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.stamps = new Batch(scene, this.flecks.length + 2 * this.strokes.length, false);
     this.ribbons = new Batch(scene, 4 * this.strokes.length, true);
+    this.decals = new Batch(scene, this.strokes.length, false, this.stamps);
   }
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear();
-    this.stamps?.dispose(); this.ribbons?.dispose();
-    this.stamps = this.ribbons = this.camera = undefined;
+    this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose();
+    this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
   }
   private clear() {
-    this.views = [];
+    this.views = []; this.previousTime = undefined;
     for (const f of this.flecks) f.life = 0;
     for (const s of this.strokes) s.life = 0;
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
-    if (this.ribbons && this.stamps) this.ribbons.mesh.count = this.stamps.mesh.count = 0;
+    if (this.ribbons && this.stamps && this.decals) this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = 0;
   }
   private actor(id: number) {
     for (let i = 0; i < this.views.length; i++) if (this.views[i].id === id) return this.views[i];
@@ -71,8 +77,15 @@ export class InkVfx implements VfxSystem {
     for (const s of this.strokes) if (s.type === type && s.id === id) s.life = 0;
   }
   private stroke(type: Type, pos: Vec3, life: number, id = -1) {
-    for (let i = 0; i < this.strokes.length && this.strokes[this.next].life; i++) this.next = (this.next + 1) % this.strokes.length;
-    const s = this.strokes[this.next]; this.next = (this.next + 1) % this.strokes.length;
+    // Prefer a free slot, then the oldest cosmetic. Never erase a live charge or warning.
+    let slot = -1;
+    for (let i = 0; i < this.strokes.length; i++) {
+      const j = (this.next + i) % this.strokes.length, old = this.strokes[j];
+      if (!old.life) { slot = j; break; }
+      if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark') slot = j;
+    }
+    const s = slot < 0 ? this.dropped : this.strokes[slot];
+    if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
@@ -96,6 +109,16 @@ export class InkVfx implements VfxSystem {
   private shake(trauma: number) { this.trauma = unit(Math.max(trauma, this.trauma)); }
   shakeOffset() { return this.offset; }
 
+  private ground(s: Stroke, lift: number, nearY = s.pos.y) {
+    const support = this.sample?.(s.pos.x, s.pos.z, nearY);
+    if (support) {
+      s.normal.copy(support.normal).normalize();
+      s.dir.copy(Math.abs(s.normal.x) < 0.9 ? right : front).projectOnPlane(s.normal).normalize();
+      // Spills start at hit height; rings already have an authoritative event origin.
+      if (s.type === 'spill') s.pos.y = support.y;
+    }
+    s.pos.addScaledVector(s.normal, lift);
+  }
   private hit(e: GameEvents['hit']) {
     if (e.killed) {
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
@@ -110,7 +133,8 @@ export class InkVfx implements VfxSystem {
     if (color === gold) this.sparks(e.pos, this.v);
     // Only stamp a known supporting surface. Midair hits have no reliable ground Y in GameEvents.
     if (actor?.grounded) {
-      const s = this.stroke('spill', actor.pos, 3.4); s.pos.y += 0.018;
+      const s = this.stroke('spill', this.sample ? e.pos : actor.pos, 3.4);
+      this.ground(s, 0.018, actor.pos.y);
       s.color = color; s.radius = 1.42 * power; s.arc = this.rand.next() * tau;
     }
     this.shake(0.4 * power);
@@ -160,9 +184,7 @@ export class InkVfx implements VfxSystem {
       bus.on('chargeRelease', e => {
         this.cancel('charge', e.ownerId);
         const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge);
-        const owner = this.actor(e.ownerId);
-        if (owner) s.pos.y = owner.pos.y;
-        s.pos.y += 0.074; s.radius = e.radius; s.power = unit(e.charge);
+        this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
       bus.on('hit', e => this.hit(e)),
@@ -215,10 +237,10 @@ export class InkVfx implements VfxSystem {
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
-              lift: number, alpha: number, color: T.Color, y = 0) {
-    this.tangent.crossVectors(s.normal, s.dir);
-    this.m.makeBasis(s.dir, this.tangent, s.normal).scale(this.scale.set(radius, radius, lift));
-    this.m.setPosition(s.pos.x, s.pos.y + y, s.pos.z);
+              lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir) {
+    this.tangent.crossVectors(normal, dir);
+    this.m.makeBasis(dir, this.tangent, normal).scale(this.scale.set(radius, radius, lift));
+    this.m.setPosition(s.pos.x + s.normal.x * y, s.pos.y + s.normal.y * y, s.pos.z + s.normal.z * y);
     this.ribbons!.add(this.m, color, alpha, start, sweep, width);
   }
   private drawStroke(s: Stroke, time: number, dt: number) {
@@ -252,11 +274,12 @@ export class InkVfx implements VfxSystem {
         this.arc(s, r * 1.04, phase + 3.1, tau, 0.095, 0.08, a, ink, 0.04);
         this.arc(s, r * 0.96, phase - 2.5, tau, 0.037, 0.04, a, paper, 0.09);
         // A second calligraphic pull runs vertically through the centre of the flat shock front.
-        s.normal.set(0.38, 0.26, 0.89).normalize(); s.dir.crossVectors(up, s.normal).normalize();
-        this.arc(s, r * 0.59, phase - 1.4, 5.42, 0.28, 0.14, a * 0.91, ink, 0.95);
-        s.normal.copy(up); s.dir.copy(right);
+        this.v.crossVectors(s.dir, s.normal).multiplyScalar(0.89)
+          .addScaledVector(s.dir, 0.38).addScaledVector(s.normal, 0.26).normalize();
+        p.crossVectors(s.normal, this.v).normalize();
+        this.arc(s, r * 0.59, phase - 1.4, 5.42, 0.28, 0.14, a * 0.91, ink, 0.95, this.v, p);
         while (s.count < 86 * unit(t * 4)) {
-          p.copy(right).applyAxisAngle(up, s.count++ * 2.4);
+          p.copy(s.dir).applyAxisAngle(s.normal, s.count++ * 2.4);
           this.v.copy(s.pos).addScaledVector(p, r * this.rand.range(0.84, 1.08));
           const f = this.particle(this.v, Stamp.Bead, ink, this.rand.range(0.024, 0.106), this.rand.range(0.2, 0.49));
           f.vel.copy(p).multiplyScalar(1.7); f.vel.y = this.rand.range(0.4, 4.2); f.gravity = 9; f.stretch = 2;
@@ -293,10 +316,11 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'spill': {
-        this.q.setFromAxisAngle(up, s.arc).multiply(this.roll.setFromAxisAngle(right, -Math.PI / 2));
+        p.copy(s.dir).applyAxisAngle(s.normal, s.arc);
+        this.tangent.crossVectors(s.normal, p);
         const r = s.radius * (0.48 + unit(t * 17) * 0.52);
-        this.m.compose(s.pos, this.q, this.scale.set(r, r * 0.84, 1));
-        this.stamps!.add(this.m, s.color, 0.84 * fade, Stamp.Spill); break;
+        this.m.makeBasis(p, this.tangent, s.normal).scale(this.scale.set(r, r * 0.84, 1)).setPosition(s.pos);
+        this.decals!.add(this.m, s.color, 0.84 * fade, Stamp.Spill); break;
       }
       case 'dodge': {
         const actor = this.actor(s.id);
@@ -315,17 +339,19 @@ export class InkVfx implements VfxSystem {
 
   update(dt: number, views: readonly CharacterView[], time: number) {
     this.views = views;
+    const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
+    this.previousTime = time;
     this.trauma = unit(this.trauma - dt * 2.63);
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
-    if (!this.stamps || !this.ribbons || !this.camera) return;
-    this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    if (!this.stamps || !this.ribbons || !this.decals || !this.camera) return;
+    this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
     this.vertical.copy(up).applyQuaternion(this.camera.quaternion);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
-      s.age += dt;
+      s.age += s.type === 'trail' || s.type === 'tell' ? simDt : dt;
       if (s.age >= s.life) { s.life = 0; continue; }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
         const actor = this.actor(s.id);
@@ -354,7 +380,7 @@ export class InkVfx implements VfxSystem {
       const angle = ghost || fog ? f.rotation : Math.atan2(f.vel.dot(this.vertical), f.vel.dot(this.horizontal));
       this.billboard(f.pos, f.tile, size * f.stretch, size, angle, f.color, fog ? 0.29 * fade : ghost ? 0.38 * fade : unit(1.79 * fade));
     }
-    this.stamps.flush(); this.ribbons.flush();
+    this.decals.flush(); this.stamps.flush(); this.ribbons.flush();
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, time: number, project: ScreenProjector) {
