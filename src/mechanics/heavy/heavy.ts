@@ -133,6 +133,9 @@ export class HeavyActor implements EnemyActor {
   private fireWaitSince = -1; // (kept for debug / tests) held at a fire's edge with no side open since
   private homeRoute: Vec3[] | null = null; // (job 3.7a) tangent waypoints round fire to its post (ends at the post)
   private homePlanAt = -Infinity; // next re-plan when no side is open
+  private legBest = Infinity; // (job 3.8) closest approach to the current waypoint, and since when
+  private legSince = 0;
+  private penalised: { p: Vec3; until: number }[] = []; // (job 3.8) waypoints whose leg stalled (a body in the way)
   private restorePending = false; // (job 3.7a) a synchronous restore ran: the next bossDisengaged is the same reset
   private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
@@ -800,6 +803,12 @@ export class HeavyActor implements EnemyActor {
    * Its boss DISENGAGED (an encounter reset): full HP and poise, unaware, walking back to its post; a stand-down is
    * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
    */
+  /** (job 3.8) Is `b` unsafe where `a` was not: burning the player's side, outside its court, or unsupported? */
+  private newlyUnsafe(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+    if (this.burnsPlayerSide(ctx, b) && !this.burnsPlayerSide(ctx, a)) return true;
+    if (!this.inCourt(ctx, b.x, b.z) && this.inCourt(ctx, a.x, a.z)) return true;
+    return !this.supported(ctx, a, b.x, b.z) && this.supported(ctx, a, a.x, a.z);
+  }
   /**
    * Back to its post without entering fire (job 3.7a): when the straight line home crosses burning ground it routes round
    * it by TANGENT waypoints (each side of the patch, offset by its radius + own radius + 0.3 m, widened for overlapping
@@ -814,11 +823,38 @@ export class HeavyActor implements EnemyActor {
       return;
     }
     // drop reached waypoints; a route whose next leg is no longer open is re-planned
-    while (this.homeRoute && this.homeRoute.length > 1 && distXZ(this.pos, this.homeRoute[0]) <= 0.3) this.homeRoute.shift();
+    while (this.homeRoute && this.homeRoute.length > 1 && distXZ(this.pos, this.homeRoute[0]) <= 0.3) {
+      this.homeRoute.shift();
+      this.legBest = Infinity;
+      this.legSince = ctx.time;
+    }
     if (this.homeRoute && !this.legOpen(ctx, this.pos, this.homeRoute[0])) this.homeRoute = null;
+    // (job 3.8) a leg that makes no progress (0.75 s without closing 0.2 m — a body in the way; bodies are never part of
+    // the route's validity) is PENALISED and re-planned at once, so the other side is tried
+    if (this.homeRoute) {
+      const d = distXZ(this.pos, this.homeRoute[0]);
+      if (d < this.legBest - 0.2) {
+        this.legBest = d;
+        this.legSince = ctx.time;
+      } else if (ctx.time - this.legSince > 0.75) {
+        this.penalised.push({ p: { ...this.homeRoute[0] }, until: ctx.time + 4 });
+        this.homeRoute = null;
+        this.homePlanAt = -Infinity;
+      }
+    }
+    this.penalised = this.penalised.filter((q) => q.until > ctx.time);
+    // (job 3.8) a START in fire (e.g. pushed in) is never a reason for no route: its first leg is the shortest way out
+    if (this.burnsPlayerSide(ctx, this.pos)) {
+      const out = this.clearOfFire(ctx);
+      this.homeRoute = null;
+      if (out) this.moveTo(ctx, out, 0.1);
+      return;
+    }
     if (!this.homeRoute && ctx.time >= this.homePlanAt) {
       this.homeRoute = this.planHome(ctx, this.pos, 0);
       this.homePlanAt = ctx.time + 0.5;
+      this.legBest = Infinity;
+      this.legSince = ctx.time;
     }
     if (!this.homeRoute) {
       // no side open: wait at the fire's edge (the integrate boundary stops it there)
@@ -862,7 +898,8 @@ export class HeavyActor implements EnemyActor {
       if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || this.burnsPlayerSide(ctx, q)) return false;
       const g = ctx.physics.groundHeight(q.x, q.z, from.y + MOVE.stepHeight + 0.05);
       const y = Number.isFinite(g.y) ? g.y : from.y;
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: y + 0.05, z: q.z }, radius: R, height: H - 0.1 }))) return false;
+      // body clearance ABOVE step height (a sloped bank or a kerb under the body's edge is walkable ground, not a wall)
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: y + MOVE.stepHeight, z: q.z }, radius: R, height: H - MOVE.stepHeight }))) return false;
       from = { x: q.x, y, z: q.z };
     }
     return true;
@@ -919,6 +956,7 @@ export class HeavyActor implements EnemyActor {
         len += distXZ(prev, w);
         prev = w;
       }
+      if (this.penalised.some((q) => distXZ(q.p, A) < 0.6 || distXZ(q.p, B) < 0.6)) len += 1000; // (job 3.8) a stalled side: last resort
       if (len < bestLen) {
         bestLen = len;
         best = [A, B, ...rest];
@@ -1607,6 +1645,9 @@ export class HeavyActor implements EnemyActor {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.supported(ctx, before, this.pos.x, this.pos.z) && this.supported(ctx, before, before.x, before.z)) this.pos = before;
+      // (job 3.8) a boss's guard: a separation push that makes its pose NEWLY unsafe (in fire, outside its court) is
+      // rejected — the full pre-separation pose stays and the pusher slides off it
+      else if (this.groupBossId !== null && (this.pos.x !== before.x || this.pos.z !== before.z) && this.newlyUnsafe(ctx, before, this.pos)) this.pos = before;
     }
     // never a voluntary step into a hazard / off a drop (the same centre-support rule as the lunge)
     this.fireBlocked = false;
@@ -1635,6 +1676,16 @@ export class HeavyActor implements EnemyActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    if (!this.dead && this.groupBossId !== null && (this.pos.x !== beforeMove.x || this.pos.z !== beforeMove.z) && this.newlyUnsafe(ctx, beforeMove, this.pos)) {
+      // (job 3.8) ordinary movement too: a resolved pose newly in fire / outside its court / unsupported is put back
+      if (snap.grounded) this.grounded = restoreStep(this.pos, this.vel, snap);
+      else {
+        this.pos.x = beforeMove.x;
+        this.pos.z = beforeMove.z;
+      }
+      this.vel.x = 0;
+      this.vel.z = 0;
+    }
     if (!this.dead && this.enteredHazard(ctx, beforeMove)) {
       // the collision-RESOLVED pose (judged at its resolved height) never enters a hazard zone its body was not already
       // in. A rejected GROUNDED step (a step-up included) puts the whole pose back — x, y, z, vertical velocity,
