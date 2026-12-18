@@ -141,8 +141,23 @@ export function ascent():Level {
       put(i%6?'grass':'rock',x,z,r.range(.42,1.49),i%7===1?'fern':i%5===1?'shrub':undefined,r.range(-3.14,3.14));
     }
   }
-  // A high line beside the walk-in path. Surface roles belong to the
-  // route, not the wall tags. The cord is tied beside the jump, below it.
+  // Permanent shoulders tie the high panel into the outer outcrops.
+  // Only the six-metre opening between the jambs clears on defeat.
+  for (const side of [-1,1]) {
+    solid('rock',side*6,28,6,side < 0 ? 9.6 : 10.4,4.6,'rock',-1);
+    solid('rock',side*17.5,28,17,side < 0 ? 13 : 11,6.8,'rock',-2);
+  }
+  // Two exits, one shrine. The POC drives the same GateController as the game.
+  const gate = box3(-3.2,0,-13.8,3.2,3.32,-13.2);
+  const shrine = { x:-3.46, y:0, z:5.3 };
+  put('stoneLantern',shrine.x,shrine.z,1,'shrine-bell',Math.PI-.23);
+  level.forts.push({ id:1, name:'Bandit camp', bossSpawnId:900, shrine, gate, entrances:[gate],
+    bounds:box3(-14,0,-14,14,8,14), courtyard:box3(-13,0,-13,13,8,13),
+    seal:[box3(-3.2,0,13.2,3.2,4.5,13.8), box3(-3,0,27.7,3,8,28.3)] });
+
+  // Append only: existing rock shapes depend on IDs, and adding grounded
+  // decor anywhere here would shift the shared torii brush sequence.
+  // The cord is tied beside the jump, below it.
   const wall=solid('wall',3.6,-34,7.2,5.1,2,'stone');
   const ledge=solid('platform',-6,-35,4,2.4,4,'stone');
   const start={x:7.4,y:0,z:-35.45}, end={x:-5.72,y:2.4,z:-35.4};
@@ -159,20 +174,5 @@ export function ascent():Level {
   mark('flags',-2,2.12,-34.87,-Math.PI/2,4);
   mark('chalk',-4,2.4,-35.5,Math.PI/2);
   mark('chalk',-5.35,2.4,-37,Math.PI,.94);
-  put('maple',-8.8,-31,1.2); put('pine',8.7,-31,1.4);
-  for (const x of [-9.3,-8.5,-7.7,8.4,9.1]) put('grass',x,-37,1.1,'fern');
-  // Permanent shoulders tie the high panel into the outer outcrops.
-  // Only the six-metre opening between the jambs clears on defeat.
-  for (const side of [-1,1]) {
-    solid('rock',side*6,28,6,side < 0 ? 9.6 : 10.4,4.6,'rock',-1);
-    solid('rock',side*17.5,28,17,side < 0 ? 13 : 11,6.8,'rock',-2);
-  }
-  // Two exits, one shrine. The POC drives the same GateController as the game.
-  const gate = box3(-3.2,0,-13.8,3.2,3.32,-13.2);
-  const shrine = { x:-3.46, y:0, z:5.3 };
-  put('stoneLantern',shrine.x,shrine.z,1,'shrine-bell',Math.PI-.23);
-  level.forts.push({ id:1, name:'Bandit camp', bossSpawnId:900, shrine, gate, entrances:[gate],
-    bounds:box3(-14,0,-14,14,8,14), courtyard:box3(-13,0,-13,13,8,13),
-    seal:[box3(-3.2,0,13.2,3.2,4.5,13.8), box3(-3,0,27.7,3,8,28.3)] });
   return level;
 }

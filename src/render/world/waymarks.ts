@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Decor, GameEvents, Level, Solid } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Rng } from '../../core/math';
-import { Forms } from './forms';
+import { Forms, stoneLedge } from './forms';
 
 const ink = '#262433', red = '#db3621', gold = '#e29f42', rice = '#fff2ce';
 const round = new T.CylinderGeometry(.5,.5,1,10);
@@ -48,14 +48,7 @@ export class Waymarks extends Forms {
       const support=solids.find(({box:{min,max}})=>Math.abs(max.y-y)<.025 && (alongX ?
         z>=min.z && z<=max.z && Math.abs((nx>0?max.x:min.x)-x)<.025 :
         x>=min.x && x<=max.x && Math.abs((nz>0?max.z:min.z)-z)<.025));
-      let trim=0;
-      if(support?.material==='stone') {
-        const {min,max}=support.box;
-        const broadFace=alongX === (max.z-min.z>max.x-min.x);
-        if(support.tag==='temple-wall') trim=broadFace ? .08 : 0;
-        else if(support.tag!=='temple-step') trim=broadFace ? .09 : .08;
-      }
-      this.chalk(r,trim/d.scale);
+      this.chalk(r,support,alongX);
     }
   }
 
@@ -150,8 +143,29 @@ export class Waymarks extends Forms {
     }
   }
 
-  private chalk(r: Rng, trim: number) {
-    const edge=trim+.009;
+  private chalk(r: Rng, support: Solid | undefined, alongX: boolean) {
+    // Marker scale changes brush size, not the dimensions of the masonry.
+    const bias=.003/this.scale;
+    const bands: { from:number; to:number; face:number }[]=[];
+    let top=0, base=0;
+    if (support?.material==='stone' && support.tag!=='temple-step') {
+      const {min,max}=support.box, height=max.y-min.y;
+      const broad=alongX === (max.z-min.z>max.x-min.x);
+      if (support.tag==='temple-wall') {
+        top=(broad ? .08 : 0)/this.scale;
+        base=height*.06/this.scale;
+        bands.push({from:0,to:base,face:top});
+      } else {
+        const ledge=stoneLedge(height,support.tag);
+        const face=broad ? ledge.broad : ledge.end;
+        const seam=(ledge.cap-ledge.halfTrim)/this.scale;
+        top=face.cap/this.scale;
+        base=(ledge.cap+ledge.halfTrim)/this.scale;
+        if (seam>0) bands.push({from:0,to:seam,face:top});
+        bands.push({from:seam,to:base,face:face.trim/this.scale});
+      }
+    }
+    bands.push({from:base,to:Infinity,face:0});
     // Broad smears with uneven pressure and dry skips between strokes.
     let x=-1.1;
     while (x<1.06) {
@@ -159,9 +173,17 @@ export class Waymarks extends Forms {
       const wear=1-Math.abs(x+width*.5)*.54;
       const depth=r.range(.12,.24)*wear, h=r.range(.105,.23)*wear;
       const color=r.pick(['#fff9e6','#fcebd6','#e9e3d9']);
-      this.stroke(color,9,(t,s)=>[x+t*width,.009,s<0 ? edge : -depth*r.range(.5,1)]);
-      this.stroke(color,9,(t,s)=>[x+t*width,s<0 ? .009 : -h*r.range(.55,1),edge]);
-      if (width>.16) this.stroke('#eee5d8',5,(t,s)=>[x+t*width,-h*(.84+t*.25)+s*.014*(1-t),edge+.003]);
+      this.stroke(color,9,(t,s)=>[x+t*width,bias,s<0 ? top : -depth*r.range(.5,1)]);
+      // Clip the same ragged stroke to each face. Never bridge the recess
+      // with a sloped triangle or extend the top out to the wider trim.
+      const ends=Array.from({length:10},()=>h*r.range(.55,1));
+      for (const {from,to,face} of bands) {
+        if (from>=h) continue;
+        this.stroke(color,9,(t,s)=>{
+          const end=ends[Math.round(t*9)];
+          return [x+t*width,s<0 ? -from : -Math.max(from,Math.min(end,to)),face+bias];
+        });
+      }
       x+=width+r.range(.006,.047);
     }
   }

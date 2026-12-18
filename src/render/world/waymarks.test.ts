@@ -34,23 +34,47 @@ it.each([0,Math.PI/2,-1.12,Math.PI])('attaches cloth, span and wrap to local axe
   const lip=bounds('chalk',yaw);
   expect(lip.min.z).toBeLessThan(-.08);
   expect(lip.min.y).toBeLessThan(-.08);
-  expect(lip.max.y).toBeCloseTo(.009,4);
-  expect(lip.max.z).toBeCloseTo(.012,4);
+  expect(lip.max.y).toBeCloseTo(.003,4);
+  expect(lip.max.z).toBeCloseTo(.003,4);
 });
 
-it('returns over both visible stone cap faces, not inside the overhang',()=>{
+it('ends chalk at the cap and hugs the cap, trim and bare wall independently',()=>{
   const level=ascent(), f=new Waymarks();
+  const ledge=level.solids.at(-1)!;
   const chalk=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='chalk');
   expect(chalk).toHaveLength(2);
   for (const d of chalk) {
+    const local=(g:T.BufferGeometry)=>g.translate(-d.pos.x,-d.pos.y,-d.pos.z).rotateY(-d.yaw);
+    f.solid(ledge);
+    const stone=new T.Mesh(local(f.geometry()),new T.MeshBasicMaterial({side:T.DoubleSide}));
+    const face=(y:number)=>new T.Raycaster(new T.Vector3(0,y,.25),new T.Vector3(0,0,-1))
+      .intersectObject(stone)[0].point.z;
+    const cap=face(-.01),trim=face(-.07),wall=face(-.14);
+    expect(cap).toBeGreaterThan(wall);
+    expect(trim).toBeGreaterThan(cap);
     f.marker(d,level.solids);
-    const g=f.geometry();
-    g.translate(-d.pos.x,-d.pos.y,-d.pos.z).rotateY(-d.yaw);
-    const p=g.attributes.position;
-    let visible=0;
-    for(let i=0;i<p.count;i++) if (p.getY(i)<-.04 && p.getZ(i)>.08) visible++;
-    expect(visible).toBeGreaterThan(30);
-    g.dispose();
+    const g=local(f.geometry()), p=g.attributes.position, ix=g.index!;
+    let edge=-Infinity;
+    const counts=[0,0,0];
+    for(let i=0;i<ix.count;i+=3) {
+      const ids=[ix.getX(i),ix.getX(i+1),ix.getX(i+2)];
+      const ys=ids.map(j=>p.getY(j)), zs=ids.map(j=>p.getZ(j));
+      if(Math.min(...ys)>.001) {
+        edge=Math.max(edge,...zs);
+        continue;
+      }
+      if(Math.max(...ys)===Math.min(...ys)) continue; // clipped to zero height
+      const mid=(Math.min(...ys)+Math.max(...ys))/2;
+      const band=mid>-.02 ? 0 : mid>-.12 ? 1 : 2;
+      const faceZ=[cap,trim,wall][band];
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual([-.02001,-.12001,-Infinity][band]);
+      expect(Math.max(...ys)).toBeLessThanOrEqual([.00001,-.01999,-.11999][band]);
+      expect(zs.every(z=>z>faceZ && z-faceZ<.004)).toBe(true);
+      counts[band]++;
+    }
+    expect(edge).toBeCloseTo(cap,4);
+    expect(counts.every(n=>n>0)).toBe(true);
+    g.dispose(); stone.geometry.dispose(); stone.material.dispose();
   }
 });
 
