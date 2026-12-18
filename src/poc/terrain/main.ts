@@ -148,7 +148,7 @@ function slopeOverlay(level: Level, mode = 1, preview: AscentPreview | null = nu
 
 function buildWorld(on: boolean): World {
   const t0 = performance.now();
-  const preview = ascentMode ? buildAscentPreview(ASCENT, seed, { landforms: on }) : null;
+  const preview = ascentMode ? buildAscentPreview(ASCENT, seed, { landforms: on, unsplitRiver: params.get('water') === 'unsplit' }) : null;
   const level = preview?.level ?? buildRiverValley(seed, on ? { landforms: valleyLandforms } : {});
   const buildMs = performance.now() - t0;
   const findings = validateLevel(level);
@@ -393,7 +393,7 @@ function updatePanel(): void {
       'Play (terrain playground: no enemies, no combat here): W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air; jump into a wall, Space again to wall-kick) · Shift tap dodge roll, hold Shift sprint · C or Ctrl sneak (slide when sprinting) · in the game also: left click sword · E shuriken · Q lock-on · X / R / F abilities',
       'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
       `Showcases (1–9, 0, Shift+1 …): ${showcase.map((f, k) => `${k === 9 ? 0 : k > 9 ? `⇧${k - 9}` : k + 1} ${f?.name ?? '—'}`).join(' · ')} · G overview from the south`,
-      'URL: ?level=ascent &view=1…7 or G, &lf=0, &ov=1…3, &grey=1, &play=1 (&at=x,z[,yawDeg]), &cam=x,y,z,lookX,lookY,lookZ, &clean=1',
+      'URL: ?level=ascent &view=1…7 or G, &lf=0, &ov=1…3, &grey=1, &play=1 (&at=x,z[,yawDeg]), &cam=x,y,z,lookX,lookY,lookZ, &clean=1, &water=unsplit (the river as ONE record, as cut 0: the BEFORE of the fold)',
     ]);
     if (params.get('clean') === '1') panel.classList.add('hidden');
     return;

@@ -91,6 +91,7 @@ function randomRun(lv: Level, f: AscentFall, rng: Rng): { gained: boolean; peak:
     const jump = rng.chance(air ? 0.05 : 0.12);
     const dodge = !jump && air && rng.chance(0.04);
     sim.step(input(yaw, { sprint: rng.chance(0.9), jump, dodge, holdJump: rng.chance(0.6) }), FIXED_DT);
+    if (m.pos.y - f.foot.y > peak && env.TRAIL && m.pos.y - f.foot.y > 6) console.log(`PEAK (${f.lip.x.toFixed(0)},${f.lip.z.toFixed(0)}) t ${t.toFixed(2)} ${m.mode} at (${m.pos.x.toFixed(1)},${m.pos.y.toFixed(1)},${m.pos.z.toFixed(1)}) from (${at.x.toFixed(1)},${at.z.toFixed(1)}) hp ${player.health?.hp ?? '?'}`);
     peak = Math.max(peak, m.pos.y - f.foot.y);
     if (gained(f, m.pos)) {
       if (env.TRAIL) console.log(`GAIN (${f.lip.x.toFixed(0)},${f.lip.z.toFixed(0)}) start (${at.x.toFixed(1)},${at.z.toFixed(1)}) t ${t.toFixed(2)} ${m.mode} at (${m.pos.x.toFixed(1)},${m.pos.y.toFixed(1)},${m.pos.z.toFixed(1)}) hp ${player.health?.hp ?? '?'}`);

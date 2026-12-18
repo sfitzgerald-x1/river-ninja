@@ -19,7 +19,7 @@ import { fbm, ridged, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
-import { deepWaterBoxes, RiverIndex } from './water';
+import { deepWaterBoxes, RIVER_MAX_SLOPE, RiverIndex, withFalls, type Fall } from './water';
 
 // ---------------------------------------------------------------------------------------------- tuning
 /** A cliff band per this much height between two levels (ceil); each band ≥ MIN_BAND. */
@@ -140,6 +140,16 @@ export function layoutRiver(layout: AscentLayout): { points: { x: number; y: num
   });
   // never rising downstream
   for (let i = 1; i < out.length; i++) out[i].y = Math.min(out[i].y, out[i - 1].y);
+  // every segment a gentle run (≤ RIVER_MAX_SLOPE − 0.5°) once the reach into a fall is cut short of its lip (by its
+  // half-width + 0.3 m): a too-steep run is lowered at its upstream end (the spring: 66 → 65.4)
+  const tan = Math.tan(((RIVER_MAX_SLOPE - 0.5) * Math.PI) / 180);
+  const hw = layout.river.width / 2;
+  for (let i = out.length - 2; i >= 0; i--) {
+    if (fallAfter.has(i)) continue;
+    let len = Math.hypot(out[i + 1].x - out[i].x, out[i + 1].z - out[i].z);
+    if (fallAfter.has(i + 1)) len = Math.max(0.5, len - (hw + 0.3));
+    out[i].y = Math.min(out[i].y, out[i + 1].y + tan * len);
+  }
   return { points: out, fallAfter };
 }
 
@@ -1295,7 +1305,8 @@ export interface AscentWater {
   /** THE LEVEL'S RIVER: the course split at every fall — each reach ends ≥ its half-width short of a lip (its round end
    *  cap reaches the lip, never past it) and the next starts in the plunge pool. No surface crosses a fall. */
   reaches: River[];
-  /** Every fall: its lip (upper surface), its foot (the pool's surface) and the flow direction (unit, x / z). */
+  /** Every fall (the pond spill included): its lip (upper surface), its foot (the pool's surface), the flow direction
+   *  (unit, x / z), half its width, its drop — `Level.falls` (World Art draws the waterfall from it). */
   falls: AscentFall[];
   /** South of this z (the tight valley's reveal) the river runs in a closed gorge outside the valley: no way on. */
   closedBelowZ: number | null;
@@ -1305,13 +1316,8 @@ export interface AscentWater {
   plunges: { x: number; z: number; drop: number; hazard: boolean }[];
 }
 
-export interface AscentFall {
-  lip: { x: number; y: number; z: number };
-  foot: { x: number; y: number; z: number };
-  dir: { x: number; z: number };
-  halfWidth: number;
-  drop: number;
-}
+/** A fall (the captain's `Fall`, `Level.falls`). */
+export type AscentFall = Fall;
 
 /** Split a course record at its falls (see `AscentWater.reaches`). */
 function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[]; falls: AscentFall[] } {
@@ -1363,17 +1369,19 @@ function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[];
     cur.w.push(river.widths[k]);
     cur.s.push(river.surfaceY[k]);
     close();
-    // the next reach starts in the plunge pool 2 m out from the foot (its round cap reaches back to the face; a centre
+    // the next reach starts in the plunge pool ≥ 2 m out from the foot (its round cap reaches back to the face; a centre
     // point at the foot would sit on the face's lowest vertices)
     const fx = P[k + 1].x;
     const fz = P[k + 1].y;
     let j = k + 1;
-    while (j + 1 < P.length && Math.hypot(P[j + 1].x - fx, P[j + 1].y - fz) < 2 && !fallAfter.has(j)) j++;
+    // (far enough that its round cap — radius its half-width — ends 0.5 m past the lip: no overlap with the upper reach)
+    const off = Math.max(2, river.widths[k + 1] / 2 - Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) + 0.5);
+    while (j + 1 < P.length && Math.hypot(P[j + 1].x - fx, P[j + 1].y - fz) < off && !fallAfter.has(j)) j++;
     if (j + 1 < P.length && !fallAfter.has(j)) {
       const nx = P[j + 1].x - P[j].x;
       const nz = P[j + 1].y - P[j].y;
       const nl = Math.hypot(nx, nz) || 1;
-      const need = 2 - Math.hypot(P[j].x - fx, P[j].y - fz);
+      const need = off - Math.hypot(P[j].x - fx, P[j].y - fz);
       const t = clamp(need / nl, 0, 1);
       startAt = { k: j, pt: { x: P[j].x + nx * t, y: P[j].y + nz * t }, s: river.surfaceY[j] + (river.surfaceY[j + 1] - river.surfaceY[j]) * t, w: river.widths[j] };
     }
@@ -1613,6 +1621,40 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // the carve made new line cells beside the channels: the rims again
   containmentRims(tc, info);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
+  // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
+  // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
+  for (let k = 1; k < reaches.length; k++) {
+    const rv = reaches[k];
+    const others = [...reaches.filter((_, j) => j !== k), pondRec].map((o) => new RiverIndex(o, 12));
+    for (let step = 0; step < 14 && rv.points.length >= 2; step++) {
+      const s0 = rv.points[0];
+      const hw = rv.widths[0] / 2;
+      const ring = [[0, 0], ...Array.from({ length: 16 }, (_, q) => [Math.cos((q / 16) * Math.PI * 2) * hw, Math.sin((q / 16) * Math.PI * 2) * hw])];
+      const clash = ring.some(([ox, oz]) =>
+        others.some((o) => {
+          const h = o.sample(s0.x + ox, s0.y + oz);
+          return !!h && h.dist <= h.halfWidth && Math.abs(h.surfaceY - rv.surfaceY[0]) > 0.25;
+        }),
+      );
+      if (!clash) break;
+      const s1 = rv.points[1];
+      const L = Math.hypot(s1.x - s0.x, s1.y - s0.y);
+      if (L <= 1.2) {
+        rv.points.shift();
+        rv.widths.shift();
+        rv.surfaceY.shift();
+        continue;
+      }
+      const t = 1 / L;
+      rv.points[0] = { x: s0.x + (s1.x - s0.x) * t, y: s0.y + (s1.y - s0.y) * t };
+      rv.surfaceY[0] = rv.surfaceY[0] + (rv.surfaceY[1] - rv.surfaceY[0]) * t;
+    }
+    // the bed under its new start
+    const s0 = rv.points[0];
+    tc.forEachIn(rectXZ(s0.x - 3, s0.y - 3, s0.x + 3, s0.y + 3), (i, x, z) => {
+      if (Math.hypot(x - s0.x, z - s0.y) <= 2.9) H[i] = Math.min(H[i], rv.surfaceY[0] - 0.5);
+    });
+  }
   // each reach that starts in a plunge pool: its first metres' bed under its surface (the pool reaches that far)
   for (const rv of reaches.slice(1)) {
     const s0 = rv.points[0];
@@ -2143,7 +2185,8 @@ export interface AscentPreview {
  * The ascent built by the terrain alone (relief + landforms + water + relief solids + a biome-planted forest + markers as
  * checkpoints at the stops): for the terrain POC and tests until the structures coder's `buildAscent` exists.
  */
-export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean; seals?: boolean } = {}): AscentPreview {
+/** `unsplitRiver` (POC only): emit the whole course as ONE record, as cut 0 did — the BEFORE frame of the fold. */
+export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean; seals?: boolean; unsplitRiver?: boolean } = {}): AscentPreview {
   const t0 = performance.now();
   const B = layout.bounds;
   const cs = 2;
@@ -2166,8 +2209,9 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const water = ascentWater(tc, layout, info);
   const t3 = performance.now();
   const b = new LevelBuilder('The Ascent (terrain preview)', tc.toData());
-  for (const rv of water.reaches) b.river(rv);
+  for (const rv of opts.unsplitRiver ? [water.river] : water.reaches) b.river(rv);
   b.river(water.pond);
+  // (`Level.falls` is the captain's — branch captain/level-falls; until it is on main the preview sets it via a shim)
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
   // the A1 river side's stones and step (stand-ins: the structures coder places the real ones at these points)
   const rsd = riverSide(layout);
@@ -2243,6 +2287,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed });
+  withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
   const t4 = performance.now();
   return { level, info, water, sites, biome, hookSolids, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
 }

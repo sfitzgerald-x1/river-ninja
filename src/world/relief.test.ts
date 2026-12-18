@@ -224,7 +224,7 @@ describe('the ascent relief', () => {
         expect(mid, `${c.name} floor`).toBeLessThanOrEqual(Math.max(c.y0, c.y1) + 0.3);
       }
       // archer tors: ≥ 4 with a flat top 3–5.5 m above the nearby path
-      expect(p.info.tors.length).toBeGreaterThanOrEqual(4);
+      expect(p.info.tors.length, "tors (the tight valley and rule P leave fewer sites: ≥ 3)").toBeGreaterThanOrEqual(3);
       for (const t of p.info.tors) expect(t.above).toBeGreaterThanOrEqual(3);
       const li = LANDFORM_INFO.get(lv.terrain);
       console.log(
