@@ -311,6 +311,22 @@ export interface Backdrop {
   /** Exponential fog density (mist), e.g. 0.006. */
   fog: number;
   seed: number;
+  /** Optional snow by altitude: world heights (m) where snow begins (`line`) and reaches full intensity (`full`), ramping
+   *  linearly between (full > line). Purely visual: World Art accumulates snow on up-facing surfaces and VFX draws falling
+   *  flakes, both reading `snowAt(level, y)` from core so they agree. Absent = no snow anywhere. */
+  snow?: { line: number; full: number };
+}
+
+/** A waterfall. `lip` = world point at the centre of the lip, at the upper water surface; `foot` = world point at the
+ *  plunge pool's water surface. `dir` = unit XZ direction of the incoming flow; `halfWidth` = half the sheet's width (m),
+ *  measured perpendicular to `dir`. `drop` (m) is redundant and kept for compatibility: it must equal `lip.y - foot.y`
+ *  and be > 0. */
+export interface Fall {
+  lip: Vec3;
+  foot: Vec3;
+  dir: { x: number; z: number };
+  halfWidth: number;
+  drop: number;
 }
 
 export interface Level {
@@ -320,6 +336,12 @@ export interface Level {
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
+  /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
+   *  a fall: an upper reach's last point is pulled back short of the lip (so its rounded cap stays behind it) and the lower
+   *  reach starts somewhere in the plunge pool, not necessarily at `foot`. `falls` supplies the ribbon + validator data the
+   *  reaches alone do not: renderers draw a near-vertical falling-water ribbon from `lip` to `foot` (foot may sit
+   *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
+  falls?: Fall[];
   decor: Decor[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
@@ -332,6 +354,10 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
+   *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
+   *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
+  sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
   /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
    *  physics, AI and validators never read these. Absent = none drawn. */
   paths?: LevelPath[];
@@ -954,6 +980,8 @@ export interface VfxSystem {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
   setGroundSampler?(sample: GroundSampler): void;
+  /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
+  setLevel?(level: Pick<Level, 'backdrop'>): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

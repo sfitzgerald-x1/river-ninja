@@ -3,13 +3,13 @@ import { Rng } from '../../core/math';
 
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
-export function boulder(w: number, h: number, d: number, seed: number, playable: boolean) {
+export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {
   const r = new Rng(seed), points: number[] = [], faces: number[] = [], patina: number[] = [];
   const add = (x: number, y: number, z: number, shade = 0) => {
     points.push(x,y,z); patina.push(shade);
   };
   const join = (i: number, k: number, n: number) => faces.push(i-n,i,k,i-n,k,k-n);
-  if (!playable) {
+  if (shape==='loose') {
     const shear = r.range(-.37,.37), pitch = r.range(-.18,.18);
     const cut = Array.from({length: 8}, () => r.range(.76,1.06));
     for (let row=0; row<4; row++) for (let j=0; j<8; j++) {
@@ -29,7 +29,9 @@ export function boulder(w: number, h: number, d: number, seed: number, playable:
     // including at the corners, and has only one contact surface on top.
     const rim: { x:number; z:number; lip:number; drop:number; shade:number; lean:number }[] = [];
     for (let side=0; side<4; side++) {
-      const plates=Math.max(2,Math.ceil((side%2 ? d : w)/r.range(.58,1.04)));
+      // A valley cut can be tens of metres long; reserve fine flakes for
+      // hand-sized holds and cap the triangulation cost of the rim.
+      const plates=Math.min(24,Math.max(2,Math.ceil((side%2 ? d : w)/r.range(.58,1.04))));
       const lean=r.range(.21,.54)*r.pick([-1,1]);
       for(let j=0;j<plates;j++) {
         const center=r.range(.28,.74), drop=r.range(.07,.43), shade=r.range(.28,1);
@@ -72,9 +74,9 @@ export function boulder(w: number, h: number, d: number, seed: number, playable:
         if (side%2) add(q,y,p,light); else add(p,y,-q,light);
       };
       for(let edge=-half;edge<half;) {
-        const length=Math.min(r.range(.42,1.17),half-edge);
+        const length=Math.min(r.range(.42,1.17)*Math.max(1,half/9),half-edge);
         const left=edge, right=edge+length, peak=edge+r.range(.16,.87)*length;
-        const y=h-r.range(.002,.042), base=h*r.range(.18,.76);
+        const y=h-r.range(.002,Math.min(.042,h*.15)), base=y*r.range(.18,.76);
         const tip=y-Math.min(.06,h*.14), gain=r.range(.54,1), i=patina.length;
         point(left,base,-.017,.09);
         point(peak,base+(tip-base)*.32,.037,.23);
@@ -91,7 +93,7 @@ export function boulder(w: number, h: number, d: number, seed: number, playable:
   }
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(points,3));
-  if (playable) {
+  if (shape!=='loose') {
     const wash=[];
     for(let i=0;i<patina.length;i++) wash.push(patina[i],.5+points[3*i]/w,.5+points[3*i+2]/d);
     g.setAttribute('patina', new T.Float32BufferAttribute(wash,3));
