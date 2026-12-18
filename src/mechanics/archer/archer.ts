@@ -21,7 +21,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
+import { angleDiff, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -113,6 +113,9 @@ interface FrozenScan {
   at: Vec3;
   groups: ScanGroup[];
   from: number;
+  /** close lane 6: the order the groups are served in; points still without a valid bearing (admitted when they get one) */
+  order: number[];
+  pending: Vec3[];
 }
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
@@ -333,6 +336,9 @@ export class ArcherActor implements EnemyActor {
     this.watchPts = []; // no facing of the previous watch list survives
     this.frozenScan = null;
     this.lastBearing.clear();
+    this.lastCovered.clear();
+    this.lastTried.clear();
+    this.servingLane = null;
   }
 
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
@@ -379,20 +385,110 @@ export class ArcherActor implements EnemyActor {
     if (u < L.postDwell) return null;
     const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
     const local = u - L.postDwell - i * L.watchDwell;
+    this.scanNow = t;
+    this.scanKey = null;
     let f = this.dwellGroups(i, Math.floor(t / cycle), local);
+    this.admitPending(f, local);
     if (!f.groups.length) return this.yaw;
+    // close lane 7: a lane's service attempt has a deadline (one group share from when it started) that survives
+    // regrouping; missed, the latch is released WITHOUT crediting the lane, and the next most overdue lane is served
+    if (this.servingLane && t > this.servingUntil + 1e-9) {
+      this.lastTried.set(this.servingLane, t);
+      this.servingLane = null;
+      if (f.from > 0) {
+        f.order = this.overdueOrder(f.groups);
+        f.from = local;
+      }
+    }
     let g = f.groups[this.shareIndex(f, local)];
     let iv = this.liveInterval(g);
     if (!iv) {
       // the active group's live bearings no longer fit one cone: regroup AT ONCE from where it stands; the remaining
-      // dwell is shared afresh between the new groups
+      // dwell is shared afresh between the new groups, the most overdue lane first
       f = this.regroup(i, f.cycle, local);
       if (!f.groups.length) return this.yaw;
       g = f.groups[this.shareIndex(f, local)];
       iv = this.liveInterval(g);
       if (!iv) return this.yaw;
     }
-    return this.groupHeading(g, iv);
+    const h = this.groupHeading(g, iv);
+    this.markCovered(i, this.yaw, t); // covered = its BODY faces the lane (not merely the request), so a regroup keeps serving it until then
+    this.scanKey = g.pts[0] ?? null;
+    return h;
+  }
+
+  /**
+   * Close lane 6: every LANE (watch point) remembers when the scan last covered it (its live / last valid bearing within
+   * the usable half-angle of the lookout's BODY yaw); this survives regrouping, so a regroup mid-dwell serves the new groups
+   * in order of their most overdue member instead of restarting at group zero.
+   */
+  private markCovered(i: number, h: number, t: number): void {
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    for (const q of this.watchPts[i] ?? []) {
+      const b = distXZ(this.pos, q) >= ARCHER_AI.watchCoincident ? yawToward(this.pos, q) : this.lastBearing.get(q);
+      if (b !== undefined && Math.abs(wrapAngle(b - h)) <= half + 1e-9) {
+        this.lastCovered.set(q, t);
+        if (q === this.servingLane) this.servingLane = null; // served: the next regroup picks the next most overdue lane
+      }
+    }
+  }
+  /** The lane a mid-dwell regroup is serving until the body has covered it (hysteresis: rapid regroups cannot flip it). */
+  private servingLane: Vec3 | null = null;
+  /** close lane 7: when the served lane's attempt expires; each lane's last missed attempt (round-robin over overdue lanes). */
+  private servingUntil = Infinity;
+  /**
+   * close lane 7: the turn direction is latched per served group — a request that flips across the lookout's back (it is
+   * shoved from side to side of its lane every frame) cannot hold its body still: while the same group is served, a
+   * request more than 90° away on the OTHER side keeps the body turning the way it started (one step at most π).
+   */
+  private scanKey: Vec3 | null = null;
+  private scanSteered = false;
+  private turnKey: Vec3 | null = null;
+  private turnSign = 0;
+  private readonly lastTried = new Map<Vec3, number>();
+  private scanNow = 0;
+  private readonly lastCovered = new Map<Vec3, number>();
+  /**
+   * Close lane 6: a point with no valid bearing when the dwell's groups were decided is PENDING; the moment it acquires one
+   * it is admitted — into the group it fits, or a new group — and the rest of the dwell is shared afresh, most overdue
+   * first (the other lanes keep their coverage times).
+   */
+  private admitPending(f: FrozenScan, local: number): void {
+    if (!f.pending.length) return;
+    let admitted = false;
+    for (const q of [...f.pending]) {
+      if (this.bearingOf(q) === null) continue;
+      f.pending.splice(f.pending.indexOf(q), 1);
+      const fit = f.groups.find((g) => this.liveInterval({ pts: [...g.pts, q] }));
+      if (fit) fit.pts.push(q);
+      else f.groups.push({ pts: [q] });
+      admitted = true;
+    }
+    if (admitted) {
+      f.from = local;
+      f.order = this.overdueOrder(f.groups);
+    }
+  }
+  /**
+   * Group indices, the group holding the lane being served first (kept until the body has covered it), else the group with
+   * the most overdue member (least recently covered; never covered first); the rest by how overdue they are.
+   */
+  private overdueOrder(groups: ScanGroup[]): number[] {
+    const covered = (q: Vec3) => this.lastCovered.get(q) ?? -Infinity;
+    const due = (g: ScanGroup) => Math.min(...g.pts.map(covered));
+    if (!this.servingLane || !groups.some((g) => g.pts.includes(this.servingLane!))) {
+      // the most overdue lane — a lane whose last attempt was missed ranks as if served then (so the others get their turn
+      // first; it is never credited as covered and comes round again)
+      const key = (q: Vec3) => Math.max(covered(q), this.lastTried.get(q) ?? -Infinity);
+      let best: Vec3 | null = null;
+      for (const g of groups) for (const q of g.pts) if (!best || key(q) < key(best)) best = q;
+      this.servingLane = best;
+      this.servingUntil = this.scanNow + this.lookout.watchDwell / Math.max(1, groups.length);
+    }
+    const serving = this.servingLane;
+    return groups
+      .map((_, k) => k)
+      .sort((a, b) => Number(!groups[a].pts.includes(serving!)) - Number(!groups[b].pts.includes(serving!)) || due(groups[a]) - due(groups[b]) || a - b);
   }
 
   /**
@@ -407,14 +503,19 @@ export class ArcherActor implements EnemyActor {
     return this.regroup(i, cycleNo, f && f.i === i && f.cycle === cycleNo ? local : 0);
   }
   private regroup(i: number, cycleNo: number, from: number): FrozenScan {
-    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups: this.liveGroups(i), from };
+    const groups = this.liveGroups(i);
+    const pending = (this.watchPts[i] ?? []).filter((q) => !groups.some((g) => g.pts.includes(q)));
+    // at a dwell's start the authored order; regrouped mid-dwell, the most overdue lane first (close lane 6)
+    const order = from > 0 ? this.overdueOrder(groups) : groups.map((_, k) => k);
+    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups, from, order, pending };
     return this.frozenScan;
   }
-  /** Which group's share of the dwell `local` falls in (the shares split the dwell from `from` — 0 unless regrouped mid-dwell). */
+  /** The group (index into f.groups) whose share of the dwell `local` falls in: the shares split the dwell from `from`
+   *  (0 unless regrouped / admitted mid-dwell), served in `order`. */
   private shareIndex(f: FrozenScan, local: number): number {
     const n = f.groups.length;
     const span = Math.max(1e-6, this.lookout.watchDwell - f.from);
-    return clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1);
+    return f.order[clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1)] ?? 0;
   }
   private frozenScan: FrozenScan | null = null;
   /** The last valid bearing of each watch point (kept while the lookout stands within watchCoincident of it). */
@@ -1039,7 +1140,10 @@ export class ArcherActor implements EnemyActor {
         this.watchT += ctx.dt;
         this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
         const y = this.scanYaw();
-        if (y !== null) this.wantYaw = y;
+        if (y !== null) {
+          this.wantYaw = y;
+          this.scanSteered = this.scanKey !== null;
+        }
         if (this.holdingAway) {
           this.retryReturnIn -= ctx.dt;
           if (distXZ(this.pos, this.post) <= 1) this.holdingAway = false;
@@ -1865,7 +1969,20 @@ export class ArcherActor implements EnemyActor {
           this.vel.z = 0;
         }
       }
-      if (!reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+      if (!reacting) {
+        let want = this.wantYaw;
+        if (this.scanSteered) {
+          const d = angleDiff(this.yaw, want);
+          if (this.turnKey !== this.scanKey) {
+            this.turnKey = this.scanKey;
+            this.turnSign = Math.sign(d);
+          } else if (this.turnSign !== 0 && Math.sign(d) === -this.turnSign && Math.abs(d) > Math.PI / 2) {
+            want = this.yaw + this.turnSign * Math.min(Math.abs(d + this.turnSign * 2 * Math.PI), Math.PI - 1e-6);
+          }
+        } else this.turnKey = null;
+        this.scanSteered = false;
+        this.yaw = wrapAngle(dampAngle(this.yaw, want, NINJA.turnRate, dt));
+      }
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     // airborne (a launch, a fall): never INTO a hazard it is not already in — the rise stops under a kill volume, a
