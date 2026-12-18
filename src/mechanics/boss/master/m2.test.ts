@@ -9,7 +9,7 @@ import { box3, distXZ } from '../../../core/math';
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
-import { fireLeavesPath } from './firepath';
+import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI, type ShogunMaster } from './master';
 import { motionStats } from './motion';
 import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';

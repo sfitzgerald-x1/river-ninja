@@ -127,6 +127,10 @@ export class HeavyActor implements EnemyActor {
   private readonly postYaw: number;
   // ESCORT (a living, engaged boss in its squad / fort): hold footwork, token rest, fire discipline (HEAVY.escort)
   private escortBoss: Actor | null = null;
+  private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
+  private stoodDown = false; // its boss was DEFEATED: weapon lowered, never attacks again this encounter
+  private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
+  private unlistenBoss: (() => void)[] = [];
   private escortRestUntil = -Infinity;
   private holdGoal: Vec3 | null = null;
   private holdGoalAt = -Infinity;
@@ -438,6 +442,12 @@ export class HeavyActor implements EnemyActor {
       this.unlistenDrop = ctx.events.on('dropStart', (e) => {
         if (e.ownerId !== this.id) this.pendingDrop = { ownerId: e.ownerId, from: { ...e.from }, to: { ...e.to }, radius: e.radius, duration: e.duration };
       });
+    if (!this.dead && !this.unlistenBoss.length) {
+      // its boss's end: on bossDefeated it stands down AT ONCE (inside the event: no strike is delivered on or after that
+      // frame); on bossDisengaged it resets to its post on its next step
+      this.unlistenBoss.push(ctx.events.on('bossDefeated', (e) => e.enemyId === this.groupBossId && this.lowerWeapon()));
+      this.unlistenBoss.push(ctx.events.on('bossDisengaged', (e) => e.enemyId === this.groupBossId && (this.resetDue = true)));
+    }
     this.now = ctx.time;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
@@ -447,6 +457,16 @@ export class HeavyActor implements EnemyActor {
     this.wish = { x: 0, z: 0 };
     if (this.dead) {
       this.deadTime += dt;
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
+    if (this.resetDue) this.resetPost(ctx);
+    if (this.stoodDown) {
+      // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack)
+      this.escortBoss = null;
+      if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -702,6 +722,49 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- escort
   /** A living, ENGAGED boss in its own squad (same group): then it fights as the boss's escort. */
+  /** The boss of its own group (any boss actor sharing its groupId), alive or not. */
+  private findGroupBossId(ctx: SimContext): number | null {
+    for (const a of ctx.actors) if (a !== this && a.kind === 'shogun' && isBossActor(a) && a.groupId === this.groupId && a.bossInfo().boss) return a.id;
+    return null;
+  }
+  /**
+   * THE BOSS'S HOOK (the Dragon Empress calls it for each living guard of her group BEFORE emitting `bossDefeated`, and
+   * with `restore: true` on an encounter reset): any wind-up or strike in progress is cancelled at once — nothing is
+   * delivered on or after this step — its melee token and reservations go back, and it stands down (weapon lowered,
+   * back to its post, no further attacks in this encounter). With `restore: true` it returns to its post with full HP
+   * and poise, unaware, ready to escort again when the boss re-engages. (The same happens on its own when it sees
+   * `bossDefeated` / `bossDisengaged` for its group's boss — idempotent.)
+   */
+  standDown(ctx: SimContext, opts?: { restore?: boolean }): void {
+    if (opts?.restore) this.resetPost(ctx);
+    else this.lowerWeapon();
+  }
+  private lowerWeapon(): void {
+    if (this.dead) return;
+    this.shoveUntil = -Infinity;
+    this.abortAttack();
+    if (this.action === 'stagger') this.endAction();
+    this.escortBoss = null;
+    this.stoodDown = true;
+  }
+  /**
+   * Its boss DISENGAGED (an encounter reset): full HP and poise, unaware, walking back to its post; a stand-down is
+   * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
+   */
+  private resetPost(ctx: SimContext): void {
+    this.resetDue = false;
+    if (this.dead) return;
+    this.abortAttack();
+    if (this.action === 'stagger') this.endAction();
+    this.health.hp = this.health.max;
+    this.poise = HEAVY.poise;
+    this.poiseIdle = 0;
+    this.stoodDown = false;
+    this.escortBoss = null;
+    this.lastKnown = null;
+    this.evadeTo = null;
+    this.becomeUnaware(ctx);
+  }
   private findEscortBoss(ctx: SimContext): Actor | null {
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.kind !== 'shogun' || !isBossActor(a)) continue;
@@ -816,7 +879,10 @@ export class HeavyActor implements EnemyActor {
       const d = distXZ(q, tp);
       return d >= E.holdMin - 0.05 && d <= E.holdMax + 0.05 && this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp);
     };
-    if (!this.holdGoal || ctx.time - this.holdGoalAt > 0.6 || !valid(this.holdGoal)) {
+    // a TIGHT retreat goal (a refined corridor point) is kept while its point and route stay valid: the periodic band
+    // search must not discard it and restart the samples from the current radius
+    const keepTight = this.holdTight && !!this.holdGoal && distXZ(this.pos, tp) < E.crowdMin && this.holdPointOk(ctx, this.holdGoal) && this.routeOk(ctx, this.holdGoal, tp);
+    if (!keepTight && (!this.holdGoal || ctx.time - this.holdGoalAt > 0.6 || !valid(this.holdGoal))) {
       const base = Math.atan2(boss.pos.x - tp.x, boss.pos.z - tp.z);
       const cur = clamp(distXZ(this.pos, tp), E.holdMin, E.holdMax);
       let best: Vec3 | null = null;
@@ -839,7 +905,7 @@ export class HeavyActor implements EnemyActor {
       this.holdTight = false;
     }
     const d = distXZ(this.pos, tp);
-    if (!this.holdGoal && d < E.crowdMin) {
+    if (!keepTight && !this.holdGoal && d < E.crowdMin) {
       // no band point (a corridor, a corner): the nearest point at least crowdMin away — shorter and angled retreats —
       // whose ROUTE is clear and never brings it closer to him
       let best: Vec3 | null = null;
@@ -872,9 +938,25 @@ export class HeavyActor implements EnemyActor {
             }
           }
         }
+        // no coarse sample survives (the space ends within 0.25 m): bisect from the CURRENT radius straight away from him
+        if (!best) {
+          far = d;
+          farA = away;
+          let lo = d;
+          let hi = Math.min(d + 0.25, E.crowdMin);
+          for (let it = 0; it < 6; it++) {
+            const mid = (lo + hi) / 2;
+            const q = { x: tp.x + Math.sin(away) * mid, y: this.pos.y, z: tp.z + Math.cos(away) * mid };
+            if (this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
+              lo = mid;
+              best = q;
+            } else hi = mid;
+          }
+          if (best && lo - d < 0.02) best = null; // nothing worth a step
+        }
         // refine the LAST sample on its bearing: bisect between the farthest valid radius and the next 0.25 m step
         // (capped at crowdMin), so the retreat ends as far out as the space really allows
-        if (best) {
+        else {
           let lo = far;
           let hi = Math.min(far + 0.25, E.crowdMin);
           for (let it = 0; it < 5; it++) {

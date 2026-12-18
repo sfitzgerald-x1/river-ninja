@@ -29,7 +29,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
-import { KNOCKDOWN, MOVE, NINJA, PHANTOM } from '../shared/tuning';
+import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 
 /** Phantom timings not in the tuning table. */
@@ -284,6 +284,9 @@ export class PhantomActor implements EnemyActor {
   private lastPortal: Vec3 | null = null;
   private leashOut = 0;
   private knockImmuneUntil = -Infinity;
+  private juggles = 0; // air hits that lifted it in this launch
+  private clock = 0; // the sim time of its last update (launchable() has no context)
+  private getUpFor: number = KNOCKDOWN.getUp; // this get-up's length (LAUNCH.landGetUp after a launch)
   /** Ground-leap fallback below its minimum range: the take-off point it walks to, re-picked every so often. */
   private takeoff: Vec3 | null = null;
   private takeoffAge = 0;
@@ -455,8 +458,24 @@ export class PhantomActor implements EnemyActor {
   }
 
   /** The launcher's cue asks the receiver (shared EnemyActor.launchable?): on its feet, physical, not in its leap. */
+  /** Is its body (at its current pose) in a kill volume / deep water it was not in at `before`? */
+  private hazardEntered(ctx: SimContext, before: Vec3): boolean {
+    const now = this.bounds();
+    const was = bodyBox({ pos: before, radius: R, height: H });
+    for (const k of ['killVolume', 'deepWater'] as const) if (ctx.physics.inZone(now, k) && !ctx.physics.inZone(was, k)) return true;
+    return false;
+  }
   launchable(): boolean {
-    return !this.dead && this.bodyPresent() && this.seq !== 'leap' && this.react !== 'down' && this.react !== 'getUp' && this.react !== 'launched';
+    return this.launchEligible(this.clock);
+  }
+  /** ONE launch-eligibility rule for the cue (launchable) and the receiver, decided BEFORE any sequence cancellation:
+   *  on its feet (grounded), fully physical (not vanishing, not in a portal tell, not bodyless / limbo), not in its leap,
+   *  not down / getting up / already launched, and outside the knockdown / launch immunity clock. */
+  private launchEligible(time: number): boolean {
+    if (this.dead || !this.grounded || !this.bodyPresent()) return false;
+    if (this.seq === 'vanish' || this.seq === 'gone' || this.seq === 'tell' || this.seq === 'leap' || this.seq === 'limbo') return false;
+    if (this.react === 'down' || this.react === 'getUp' || this.react === 'launched') return false;
+    return time >= this.knockImmuneUntil;
   }
 
   // ---------------------------------------------------------------- hits
@@ -472,7 +491,7 @@ export class PhantomActor implements EnemyActor {
     const downed = this.react === 'down' || this.react === 'getUp' || this.react === 'launched';
     const sweepDown = hit.kind === 'legSweep' && !downed && ctx.time >= this.knockImmuneUntil;
     // the LAUNCHER (light-light-heavy): a light enemy on its feet is thrown up — never out of its committed leap
-    const launchUp = launchOf(hit) > 0 && !downed && this.seq !== 'leap';
+    const launchUp = launchOf(hit) > 0 && this.launchEligible(ctx.time); // (an ineligible launch is an ordinary hit)
     const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed && !sweepDown;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
@@ -489,9 +508,20 @@ export class PhantomActor implements EnemyActor {
     // knocked down: further hits deal damage but never restart or extend it — their push still moves it (a sprint
     // slash, a fire burst), through the same forced-displacement guard as any knockback
     if (downed) {
-      if (hit.knockback.x !== 0 || hit.knockback.z !== 0 || hit.knockback.y > 0) {
-        this.vel = { ...hit.knockback };
-        this.grounded = false;
+      if (this.react === 'launched') {
+        // JUGGLE (the shared rule): up to LAUNCH.juggleMax air hits lift it, each by juggleVy × juggleFalloff^n; later
+        // ones only damage; horizontal knockback stays (the forced-move guard validates it)
+        this.vel.x = hit.knockback.x;
+        this.vel.z = hit.knockback.z;
+        if (this.juggles < LAUNCH.juggleMax) {
+          this.vel.y = LAUNCH.juggleVy * Math.pow(LAUNCH.juggleFalloff, this.juggles);
+          this.juggles++;
+        }
+      } else if (hit.knockback.x !== 0 || hit.knockback.z !== 0 || hit.knockback.y > 0) {
+        this.vel.x = hit.knockback.x;
+        this.vel.z = hit.knockback.z;
+        this.vel.y = this.grounded ? hit.knockback.y : Math.min(this.vel.y, hit.knockback.y); // never lifted in the air
+        this.grounded = this.grounded && hit.knockback.y <= 0;
       }
       this.becomeAlert(ctx, 'hit', revealAt);
       return { applied: true, damage: r.damage, killed: false, staggered: false };
@@ -506,6 +536,7 @@ export class PhantomActor implements EnemyActor {
       this.releaseMelee();
       this.react = 'launched';
       this.reactT = 0;
+      this.juggles = 0;
       this.vel = { x: hit.knockback.x, y: launchOf(hit), z: hit.knockback.z };
       this.grounded = false;
       this.flourish = 0;
@@ -527,7 +558,8 @@ export class PhantomActor implements EnemyActor {
     // every light hit flinches (no immunity); heavy hits — and any hit that breaks a teleport — stagger
     this.react = hit.heavy || interrupted ? 'stagger' : 'hurt';
     this.reactT = 0;
-    this.vel = { ...hit.knockback };
+    const airborne = !this.grounded;
+    this.vel = { x: hit.knockback.x, y: airborne ? Math.min(this.vel.y, hit.knockback.y) : hit.knockback.y, z: hit.knockback.z };
     this.grounded = false;
     this.flourish = 0;
     const p = ctx.player;
@@ -558,6 +590,7 @@ export class PhantomActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     const dt = ctx.dt;
+    this.clock = ctx.time;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -596,17 +629,19 @@ export class PhantomActor implements EnemyActor {
 
     if (this.react !== 'none') {
       this.reactT += dt;
-      const lim = this.react === 'hurt' ? NINJA.hurtTime : this.react === 'stagger' ? NINJA.staggerTime : this.react === 'down' ? KNOCKDOWN.down : KNOCKDOWN.getUp;
+      const lim = this.react === 'hurt' ? NINJA.hurtTime : this.react === 'stagger' ? NINJA.staggerTime : this.react === 'down' ? KNOCKDOWN.down : this.getUpFor;
       if (this.react === 'launched') {
         // until it lands (a frame of air at least), then it gets up
         if (this.grounded && this.reactT > 0.1) {
           this.react = 'getUp';
           this.reactT = 0;
+          this.getUpFor = LAUNCH.landGetUp;
         }
       } else if (this.reactT >= lim - 1e-9) {
         if (this.react === 'down') {
           this.react = 'getUp';
           this.reactT = 0;
+          this.getUpFor = KNOCKDOWN.getUp;
         } else {
           if (this.react === 'getUp') this.knockImmuneUntil = ctx.time + KNOCKDOWN.immunity;
           this.react = 'none';
@@ -1437,6 +1472,25 @@ export class PhantomActor implements EnemyActor {
       this.vel.z = 0;
       c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     }
+    // B1: the COLLISION-RESOLVED airborne footprint is checked on EVERY step — pure vertical motion included (a launch
+    // straight up under a kill volume / into deep water): a step that would put its body into a hazard it was not in is
+    // undone; a rising step stops at the last safe pose (vy = 0, then it falls) — and that fallback is revalidated
+    if (!this.dead && this.hazardEntered(ctx, pre) && (this.pos.y > pre.y + 1e-9 || this.pos.x !== pre.x || this.pos.z !== pre.z)) {
+      this.pos.x = pre.x;
+      this.pos.y = pre.y;
+      this.pos.z = pre.z;
+      this.vel.x = 0;
+      this.vel.z = 0;
+      if (this.vel.y > 0 || preVy > 0) this.vel.y = 0;
+      c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      if (this.hazardEntered(ctx, pre) && this.pos.y > pre.y + 1e-9) {
+        // (cannot happen with vy ≤ 0 — belt and braces: stay at the safe pose)
+        this.pos.x = pre.x;
+        this.pos.y = pre.y;
+        this.pos.z = pre.z;
+        this.vel.y = 0;
+      }
+    }
     this.grounded = c.grounded;
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever
@@ -1469,7 +1523,7 @@ export class PhantomActor implements EnemyActor {
     if (this.react === 'hurt') return clamp(this.reactT / NINJA.hurtTime, 0, 1);
     if (this.react === 'stagger') return clamp(this.reactT / NINJA.staggerTime, 0, 1);
     if (this.react === 'down') return clamp(this.reactT / KNOCKDOWN.down, 0, 1);
-    if (this.react === 'getUp') return clamp(this.reactT / KNOCKDOWN.getUp, 0, 1);
+    if (this.react === 'getUp') return clamp(this.reactT / this.getUpFor, 0, 1);
     switch (this.seq) {
       case 'vanish':
         return clamp(this.seqT / PHANTOM.vanishTime, 0, 1);

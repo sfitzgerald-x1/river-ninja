@@ -451,3 +451,94 @@ describe('H-ESCORT: heavies beside a boss', () => {
     void steps;
   });
 });
+
+describe('job 3.1: the escort follow-ups', () => {
+  it('S2: the corridor ends at z 3.43 — the refined retreat goal is KEPT (the guard reaches the end, ≈ 2.93 m)', () => {
+    const solids = [solid(box3(-1.85, 0, -20, -0.85, 3, 4.6)), solid(box3(0.85, 0, -20, 1.85, 3, 4.6)), solid(box3(-0.85, 0, 3.43, 0.85, 3, 4.6))];
+    const w = setup([spawn(302, at(0, 0, 2.35), Math.PI)], at(0, 0, 0), flatLevel(solids), 0);
+    const boss = new StubBoss(900, at(0, 0, -12));
+    const other = new StubBoss(901, at(0, 0, -15));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    for (const b of [boss, other]) {
+      sq.join(b as never);
+      sq.requestMelee(b.id);
+    }
+    w.run(10);
+    const d = distXZ(w.heavies[0].pos, w.player.pos);
+    console.log(`[escort] corridor ending at 3.43: ${d.toFixed(2)} m after 10 s`);
+    expect(d).toBeGreaterThanOrEqual(2.85);
+  });
+
+  it('HOOK: its boss DEFEATED one frame before the active frame of a strike — nothing is delivered; it stands down for good (control: it lands)', () => {
+    const run = (defeat: boolean) => {
+      const w = setup([spawn(301, at(0, 0, 2.2), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+      const boss = new StubBoss(900, at(0, 0, 9));
+      w.sim.add(boss);
+      w.run(0.05);
+      alertOn(w, w.heavies[0] as never);
+      const h = w.heavies[0] as unknown as { debugStartAttack(id: string, c: SimContext): boolean; debug(): { action: string }; actionT: number };
+      expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+      while (h.debug().action === 'windup' && (HEAVY.sweep.telegraph - h.actionT) / FIXED_DT > 1.01) w.step();
+      const t0 = w.sim.time;
+      if (defeat) {
+        boss.engaged = false;
+        (boss as unknown as { alive: () => boolean }).alive = () => false;
+        w.ctx().events.emit('bossDefeated', { enemyId: boss.id, fortId: -1, boss: 'dragonEmpress' });
+      }
+      w.run(defeat ? 6 : 1);
+      return { w, t0, hits: w.events('hit', (p) => p.attackerId === 301 && p.targetId === w.player.id).filter((e) => e.time >= t0 - 1e-9) };
+    };
+    expect(run(false).hits.length).toBeGreaterThan(0); // the control: that strike lands
+    const { w, t0, hits } = run(true);
+    expect(hits.length).toBe(0);
+    expect(w.events('enemyTelegraph').filter((e) => e.time > t0 + 1e-9).length).toBe(0);
+    expect(['idle', 'walk']).toContain(w.heavies[0].view().anim);
+  });
+
+  it('HOOK: its boss DISENGAGES (an encounter reset) — both guards are back at their posts with full HP and poise, unaware', () => {
+    const { w, boss } = escortWorld();
+    w.run(1.5);
+    for (const x of w.heavies) (x as unknown as { health: { hp: number } }).health.hp = 40;
+    w.ctx().events.emit('bossDisengaged', { enemyId: boss.id, fortId: -1 });
+    boss.engaged = false;
+    w.player.pos.z = -30; // the player is gone
+    w.run(8);
+    const posts = [at(-3, 0, 7), at(3, 0, 7)];
+    w.heavies.forEach((x, i) => {
+      expect(distXZ(x.pos, posts[i])).toBeLessThan(0.6);
+      expect(x.hp()).toBe(x.maxHp());
+      expect((x as unknown as { poise: number }).poise).toBe(HEAVY.poise);
+      expect(x.awareness()).toBe('unaware');
+    });
+  });
+
+  it('HOOK (called by the boss): standDown(ctx) mid wind-up delivers nothing; standDown(ctx, { restore: true }) → post, full HP and poise, unaware', () => {
+    const w = setup([spawn(301, at(0, 0, 2.2), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 9));
+    w.sim.add(boss);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const h = w.heavies[0] as unknown as { debugStartAttack(id: string, c: SimContext): boolean; standDown(c: SimContext, o?: { restore?: boolean }): void; health: { hp: number } };
+    expect(typeof h.standDown).toBe('function');
+    expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+    w.run(HEAVY.sweep.telegraph - 2 * FIXED_DT);
+    const t0 = w.sim.time;
+    h.standDown(w.ctx());
+    w.run(3);
+    expect(w.events('hit', (p) => p.attackerId === 301 && p.targetId === w.player.id).filter((e) => e.time >= t0 - 1e-9).length).toBe(0);
+    h.health.hp = 30;
+    h.standDown(w.ctx(), { restore: true });
+    w.player.pos.z = -30;
+    w.run(6);
+    const x = w.heavies[0];
+    expect(distXZ(x.pos, at(0, 0, 2.2))).toBeLessThan(0.6);
+    expect(x.hp()).toBe(x.maxHp());
+    expect((x as unknown as { poise: number }).poise).toBe(HEAVY.poise);
+    expect(x.awareness()).toBe('unaware');
+  });
+});

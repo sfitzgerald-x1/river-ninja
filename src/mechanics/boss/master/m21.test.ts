@@ -9,7 +9,7 @@ import { bodyBox } from '../../../core/physics';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
-import { fireLeavesPath } from './firepath';
+import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI } from './master';
 import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
 

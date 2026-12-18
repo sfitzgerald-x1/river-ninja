@@ -8,7 +8,7 @@ import { box3 } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
-import { fireLeavesPath } from './firepath';
+import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI } from './master';
 import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone } from './testkit';
 import { setup as heavySetup, alertOn, flatLevel, spawn as heavySpawn } from '../../heavy/testkit';

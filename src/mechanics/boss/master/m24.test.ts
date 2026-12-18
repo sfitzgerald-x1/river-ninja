@@ -8,7 +8,7 @@ import { box3, distXZ } from '../../../core/math';
 import { emptyInput } from '../../../core/input';
 import { fireField } from '../../shared/fire';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
-import { fireLeavesPath } from './firepath';
+import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI } from './master';
 import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall } from './testkit';
 
