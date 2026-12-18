@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
+import { StrokeWeight } from './paint';
 import { stroke, sweepBearing, swing } from './strikes';
 
 // The last stroke has unique radial expansion; leave the blade last.
@@ -66,6 +67,7 @@ export class Traces {
         ...T.UniformsUtils.clone(T.UniformsLib.fog),
         brush: { value: map },
         pigment: { value: new T.Color(vermilion ? 0x821f12 : 0x151317) },
+        strength: new StrokeWeight(),
       },
       vertexShader: `
         #include <fog_pars_vertex>
@@ -90,6 +92,7 @@ export class Traces {
         #include <fog_pars_fragment>
         uniform sampler2D brush;
         uniform vec3 pigment;
+        uniform float strength;
         varying vec2 st;
         varying float echo;
         void main(){
@@ -98,7 +101,7 @@ export class Traces {
           float broken=bristle.r+.18*bristle.a;
           float edge=d+.29*broken+.06*sin(st.x*10.);
           if(edge>.94 || broken+st.x*.37+edge*.091>.82)discard;
-          float pressure=mix(1.,.26,echo);
+          float pressure=mix(1.,.26,echo)*strength;
           gl_FragColor=vec4(pigment,pressure*(1.-st.x)*(.74-.42*d)*(.85+.36*bristle.b));
           #include <colorspace_fragment>
           #include <fog_fragment>
@@ -106,7 +109,8 @@ export class Traces {
     });
     this.mesh = new T.Mesh(g, material);
   }
-  update(v: CharacterView, rig: Rig, root: T.Group, time: number) {
+  update(v: CharacterView, rig: Rig, root: T.Group, time: number, weight?: StrokeWeight) {
+    const detail = weight ? weight.value : 1;
     const a = v.anim,
       wide = a === 'wideSlash' && v.animProgress <= 0.75,
       slash =
@@ -120,11 +124,13 @@ export class Traces {
         a === 'sweep' ||
         a === 'slam';
     const fast = rig.motion?.intensity ?? 0;
-    this.mesh.visible = !v.hidden && (slash || fast > 0.18 || a === 'dodge');
+    // Running echoes are secondary; never suppress an attack trail.
+    this.mesh.visible = !v.hidden && (slash || (detail > 0 && (fast > 0.18 || a === 'dodge')));
     if (!this.mesh.visible) {
       this.mode = '';
       return;
     }
+    this.mesh.material.uniforms.strength.value = slash ? 1 : detail;
     const dt = time - this.last;
     const retriggered = slash && (this.strike !== v.comboIndex || v.animProgress < this.progress);
     if (dt === 0 && this.mode === a && !retriggered) return;
