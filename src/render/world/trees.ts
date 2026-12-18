@@ -335,7 +335,10 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       tip.y += .61;
       g.stem(foot, tip, .018, .009, '#544d39', 3);
       g.stem(tip, tip.clone().add(radial(a, .044, .23)), .04, .021, '#5e4938', 4);
-    } else g.blade(foot, tip, a, r.range(.016, .048), r.pick(['#323638', '#282a2f', '#68645b']));
+    } else {
+      const tint=kind==='cover' && variant===1 ? ['#c9b254','#98aa58','#f4d679'] : ['#323638','#282a2f','#68645b'];
+      g.blade(foot, tip, a, r.range(.016, .048), r.pick(tint));
+    }
   }
   const geometry = g.finish();
   if (kind === 'cover') {
