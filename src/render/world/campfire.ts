@@ -91,8 +91,20 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
           p.x+=t*t*.21;
           float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
           p+=right*(x*width+.235*t*sin(phase-5.*t));
-          if(instanceMatrix[1].y>15.) p*=vec3(1.13,1.23,1.13);
-          fade=1.-smoothstep(64.,105.,d);
+          if(instanceMatrix[1].y>15.) {
+            // Keep the signal hearth legible under its plume from the
+            // overlook. Broaden the same depth-tested strokes at distance;
+            // ordinary cooking fires and the nearby light stay local.
+            float farWash=smoothstep(68.,148.,d);
+            p*=mix(vec3(1.13,1.23,1.13),vec3(2.8,2.25,2.8),farWash);
+            // Two outer strokes soften to a translucent ember wash,
+            // still behind intervening bamboo, never a screen-space flare.
+            if(k<1.5) {
+              p+=right*x*farWash*(1.75+.18*sin(clock*6.))*(1.-t*t);
+              p.y+=farWash*t*1.5;
+            }
+            fade=(1.-smoothstep(173.,190.,d))*(1.-(k<1.5?.73:.24)*farWash);
+          } else fade=1.-smoothstep(64.,105.,d);
         }
         gl_Position=projectionMatrix*viewMatrix*vec4(root+p*s,1.);
       }`,

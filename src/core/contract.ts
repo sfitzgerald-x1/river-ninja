@@ -1065,6 +1065,10 @@ export interface WorldRenderer {
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
+   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
+   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
+  restoreBell?(fortId: number, rung: boolean): void;
   dispose(): void;
 }
 

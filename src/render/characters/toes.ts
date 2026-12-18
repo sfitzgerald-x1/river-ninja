@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
+import type { StrokeWeight } from './paint';
 
 const flecks = 7;
 const life = 0.15;
@@ -31,12 +32,22 @@ export class ToeInk {
       new T.PointsMaterial({ size: 0.035, vertexColors: true, transparent: true, opacity: 0.64, depthWrite: false }),
     );
   }
-  update(v: CharacterView, rig: Rig, root: T.Group, time: number) {
+  update(v: CharacterView, rig: Rig, root: T.Group, time: number, weight?: StrokeWeight) {
+    const detail = weight ? weight.value : 1;
+    if (!detail) {
+      this.mesh.visible = false;
+      for (let i = 0; i < this.slots.length; i++) {
+        this.slots[i].down = false;
+        this.slots[i].at = -Infinity;
+      }
+      return;
+    }
     const live =
       v.grounded && !v.hidden && (v.anim === 'sprint' || v.anim === 'run') && (rig.motion?.intensity ?? 0) > 0.42;
     const attr = this.mesh.geometry.attributes.position;
     let index = 0;
-    for (const s of this.slots) {
+    for (let slot = 0; slot < this.slots.length; slot++) {
+      const s = this.slots[slot];
       const foot = this.point.setFromMatrixPosition(rig.parts[s.foot].matrixWorld);
       const down = live && foot.y < (s.down ? 0.12 : 0.046);
       if (down && !s.down) {
@@ -63,6 +74,7 @@ export class ToeInk {
     }
     this.mesh.visible = index > 0;
     if (index) {
+      this.mesh.material.opacity = 0.64 * detail;
       this.mesh.quaternion.copy(root.quaternion).invert();
       attr.needsUpdate = true;
       this.mesh.geometry.setDrawRange(0, index);
