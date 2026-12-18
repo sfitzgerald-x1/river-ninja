@@ -1,0 +1,150 @@
+import * as T from 'three';
+import {expect,it} from 'vitest';
+import type {LevelPath, Solid} from '../../core/contract';
+import {makeTestLevel} from '../../core/testLevel';
+import {box3} from '../../core/math';
+import {Heightfield,terrainFromFn} from '../../core/terrain';
+import {campfires} from './campfire';
+import {Forms} from './forms';
+import {Grove} from './grove';
+import {mapleLeaves} from './leaves';
+import {WalkingPaths} from './paths';
+
+const terrain=terrainFromFn(-18,-10,2,20,23,(x,z)=>x*.17+z*.12);
+const p=(x:number,z:number)=>({x,y:x*.17+z*.12,z});
+const earth:LevelPath={id:'road',width:4,points:[p(-5,-8),p(-5,4),p(3,12),p(3,16)],surface:'earth',main:true};
+const stone:LevelPath={id:'court',width:8,points:[p(3,16),p(3,23)],surface:'stone',main:true};
+
+it('keeps earth and flagstone independent across bends, unequal widths and overlapping joins',()=>{
+  const paths=new WalkingPaths([earth,stone]);
+  const map=paths.texture(terrain)!;
+  const {width,height}=map.image, data=map.image.data!;
+  const read=(x:number,z:number,k=0)=>data[2*(Math.floor((x+18)*width/38)+Math.floor((z+10)*height/44)*width)+k];
+  expect(read(-5,0)).toBeGreaterThan(240);
+  expect(read(-3.6,0)).toBeGreaterThan(165);
+  expect(read(-3.6,0)).toBeLessThan(210);
+  expect(read(-2.45,0)).toBe(0);
+  expect(read(-1,8)).toBeGreaterThan(240);
+  expect(read(-6,5)).toBeGreaterThan(150);
+  expect(read(3,16)).toBeGreaterThan(110);
+  expect(read(3,16,1)).toBeGreaterThan(110);
+  expect(read(6,18)).toBe(0);
+  expect(read(6,18,1)).toBeGreaterThan(160);
+  const reverse=new WalkingPaths([stone,earth]).texture(terrain)!;
+  expect(data.every((v,i)=>v===reverse.image.data![i])).toBe(true);
+  expect(paths.overlaps(-2.45,0,.45)).toBe(false);
+  expect(paths.overlaps(-2.45,0,.56)).toBe(true);
+  map.dispose(); reverse.dispose();
+});
+
+it('meets built ends without painting over decks, ignores degenerate input and gives main routes priority',()=>{
+  const stairs:LevelPath={...earth,surface:'stairs',points:[p(3,16),p(3,20)]};
+  const boards:LevelPath={...earth,surface:'boards',points:[p(3,20),p(3,30)]};
+  const empty:LevelPath={...earth,points:[p(5,5),p(5,5)]};
+  expect(new WalkingPaths().texture(terrain)).toBeUndefined();
+  expect(new WalkingPaths([stairs,boards,empty]).texture(terrain)).toBeUndefined();
+  const fine={...earth,points:[...earth.points.slice(0,-1),p(3,15.88),p(3,16)]};
+  const mixed=new WalkingPaths([fine,stairs,boards]);
+  expect(mixed.overlaps(3,24,0)).toBe(true);
+  const main=mixed.texture(terrain)!, side=new WalkingPaths([{...earth,main:false}]).texture(terrain)!;
+  const {width}=main.image, data=main.image.data!;
+  expect(data.subarray(2*width*27*6).some(v=>v!==0)).toBe(false);
+  expect(data.some((v,i)=>v>side.image.data![i]+45)).toBe(true);
+  main.dispose();side.dispose();
+});
+
+it('clips the whole bent approach at the deck and the reversed exit at the wider stair',()=>{
+  const approach:LevelPath={...earth,points:[p(-8,0),p(0,0),p(0,.6)]};
+  const deck:LevelPath={...earth,id:'deck',surface:'boards',points:[p(0,.6),p(0,6)]};
+  const stair:LevelPath={...earth,id:'step',surface:'stairs',points:[p(0,6),p(0,7)]};
+  const exit:LevelPath={...stone,width:4,points:[p(0,7),p(0,7.6),p(8,7.6)]};
+  const solids:Solid[]=[
+    {id:1,tag:'bridge',material:'wood',box:box3(-2,-.2,.6,2,.2,6)},
+    {id:2,tag:'temple-step',material:'stone',box:box3(-3,-.2,6,3,.38,7)},
+  ];
+  for(const parts of [[approach,deck,stair,exit],[exit,stair,deck,approach]]) {
+    const paths=new WalkingPaths(parts);
+    for(const built of [[],solids]) {
+      const map=paths.texture(terrain,built)!;
+      const {width,data}=map.image;
+      const read=(x:number,z:number,k=0)=>data![2*(Math.floor((x+18)*6)+Math.floor((z+10)*6)*width)+k];
+      expect(read(0,1.5)).toBe(0); // Was 186 from the penultimate, perpendicular stroke.
+      expect(read(0,.46)).toBeGreaterThan(140);
+      expect(read(0,7.11,1)).toBeGreaterThan(140);
+      expect(read(-3,1.5)).toBeGreaterThan(100); // Do not cut the approach beside the opening.
+      expect(read(3.5,6.5,1)).toBeGreaterThan(100);
+      for(const {box:{min,max}} of built) {
+        for(let j=Math.ceil((min.z+10)*6-.5);j<(max.z+10)*6-.5;j++) {
+          const start=2*(j*width+(min.x+18)*6),end=2*(j*width+(max.x+18)*6);
+          expect(data!.subarray(start,end).some(v=>v!==0)).toBe(false);
+        }
+      }
+      map.dispose();
+    }
+  }
+});
+
+it('clears even overhanging grass, fern, bush, reeds and cover but keeps the verge',()=>{
+  const level=makeTestLevel(); level.solids=[];level.paths=[earth];
+  level.zones=[{id:5,kind:'grass',box:box3(-6,0,0,-4,1.2,2)}];
+  level.decor=['grass','fern','bush','shrub','reeds','grass'].map((tag,i)=>({
+    id:i,kind:tag==='reeds'?'reeds':'grass',tag,pos:{x:i===5?0:-2.8,y:0,z:1},scale:1,yaw:i,seed:i,
+  }));
+  const grove=new Grove(level);
+  grove.update(new T.Vector3(0,1,0));
+  const visible=grove.meshes.filter(m=>m.count>0);
+  expect(visible.map(m=>m.name)).toEqual(['grass-0-near']);
+  expect(visible[0].count).toBe(1);
+  for(const m of grove.meshes){m.dispose();m.geometry.dispose();(m.material as T.Material).dispose()}
+});
+
+it('sweeps the petal carpet but keeps airborne leaves and off-path seed positions',()=>{
+  const level=makeTestLevel();level.terrain=terrain;
+  level.decor=[{kind:'blossom',seed:77,id:7,scale:2,pos:p(-5,0),yaw:0}];
+  const paths=new WalkingPaths([earth]);
+  const view=(mask:WalkingPaths)=>{
+    const {mesh,update}=mapleLeaves(level,mask); update(new T.Vector3(0,1,0),0);
+    const result=[];
+    for(let i=0;i<mesh.count;i++) {
+      const m=new T.Matrix4();mesh.getMatrixAt(i,m);
+      const e=m.elements;
+      result.push({air:e[1]>0,x:e[12],z:e[14],radius:e[0]});
+    }
+    mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();return result;
+  };
+  const before=view(new WalkingPaths()),after=view(paths);
+  expect(after.filter(a=>a.air)).toHaveLength(180);
+  expect(after.length).toBeLessThan(before.length);
+  expect(after).toEqual(before.filter(a=>a.air || !paths.overlaps(a.x,a.z,a.radius)));
+});
+
+it('seats irregular edging stones in sloping ground, below shin height',()=>{
+  const ground=new Heightfield(terrain),forms=new Forms();
+  for(let i=0;i<20;i++) forms.decor({kind:'rock',id:i,seed:i,pos:p(0,i),scale:.6,tag:'path-edge',yaw:i},ground);
+  const g=forms.geometry(),pos=g.attributes.position;
+  expect(pos.count).toBe(20*34);
+  const peaks=[];
+  for(let i=0;i<20;i++) {
+    const offsets=[];
+    for(let j=i*34;j<(i+1)*34;j++) offsets.push(pos.getY(j)-ground.height(pos.getX(j),pos.getZ(j)));
+    expect(Math.min(...offsets)).toBeLessThan(0);
+    expect(Math.max(...offsets)).toBeGreaterThan(.07);
+    expect(Math.max(...offsets)).toBeLessThan(.241);
+    peaks.push(Math.max(...offsets).toFixed(3));
+  }
+  expect(new Set(peaks).size).toBeGreaterThan(8);
+  g.dispose();
+});
+
+it('raises only the great sakura smoke above the canopy at 90 m',()=>{
+  const field=new T.Texture();
+  const fire={kind:'campfire' as const,id:1,seed:3,pos:p(0,0),scale:1,yaw:0};
+  const {mesh,update}=campfires([fire,{...fire,id:2,tag:'brazier'},
+    {...fire,id:3,pos:p(19,0)},{...fire,kind:'blossom',id:4,pos:p(-4,0),scale:2}],field)!;
+  update(new T.Vector3(0,1,-90),0);
+  expect(mesh.count).toBe(3);
+  expect(mesh.instanceMatrix.getComponent(0,5)).toBeGreaterThan(20);
+  expect(mesh.instanceMatrix.getComponent(1,5)).toBeCloseTo(4.2);
+  expect(mesh.instanceMatrix.getComponent(2,5)).toBeCloseTo(10.7);
+  field.dispose();mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
+});
