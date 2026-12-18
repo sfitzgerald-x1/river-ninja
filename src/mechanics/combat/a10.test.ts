@@ -183,15 +183,24 @@ describe('A10 THE STREAK, THE INK SPILL, THE BLEEDING BOSS', () => {
     expect(v1.find((v) => v.id === 'fire')!.cooldown).toBeCloseTo(fire0 - el - REWARD.spill.fire * mul, 1);
     expect(v1.find((v) => v.id === 'berserk')!.cooldown).toBeCloseTo(bers0 - el - REWARD.spill.berserk * mul, 1);
   });
-  it('the Phase spill while invisible is BANKED toward the refill that starts when the invisibility ends', () => {
+  it('the Phase invisibility\'s spill is paid only by a kill that took an OPENING: an ORDINARY kill adds REWARD.spill.phaseOrdinary (nothing); a FINISHER adds spill.phase × finisherMul', () => {
     const w = arena();
     w.step(view(w, ['ability3' as Action]));
     w.step(view(w), 3);
-    swipeKill(w, 70); // the swipe ends the invisibility (an attack): the bank was empty …
+    swipeKill(w, 70); // the swipe ends the invisibility: its refill runs
     const ph = () => w.kit.combat.hud().abilities!.find((v) => v.id === 'phase')!;
-    // … so the refill began at the attack; the kill then added 2 s straight to it
-    expect(ev(w, 'inkSpill')[0].phase).toBeCloseTo(REWARD.spill.phase, 6);
-    expect(ph().cooldown).toBeLessThan(ABILITY.phase.recharge - REWARD.spill.phase + 1e-6);
+    expect(ev(w, 'inkSpill')[0].phase).toBe((REWARD.spill as { phaseOrdinary?: number }).phaseOrdinary ?? 0);
+    const cd0 = ph().cooldown;
+    const d = new TrainingDummy(dummy(71, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 50, ...ALERT }));
+    validateFinishers(d);
+    w.sim.add(d);
+    markFinishable(d);
+    finish(w);
+    expect(d.alive()).toBe(false);
+    const sp = ev(w, 'inkSpill').at(-1)! as { phase: number };
+    expect(sp.phase).toBeCloseTo(REWARD.spill.phase * REWARD.spill.finisherMul, 6);
+    const el = (stepAt(REWARD.finisher.duration) + 4) * FIXED_DT;
+    expect(ph().cooldown).toBeCloseTo(cd0 - el - REWARD.spill.phase * REWARD.spill.finisherMul, 1);
   });
   it(`the BLEEDING BOSS: a sword hit on a boss that yields a bead heals ${REWARD.boss.heal} pip (heal source boss); at full health the bead is not asked for`, () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);

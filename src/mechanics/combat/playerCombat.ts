@@ -3067,7 +3067,11 @@ export class PlayerCombat implements PlayerCombatModule {
     ctx.events.emit('playerKill' as never, { targetId: h.targetId, weight: REWARD.streak.weight[before], tier, streak: this.streak.count, how } as never);
     ctx.events.emit('streak' as never, { count: this.streak.count, tier } as never);
     // (an ORDINARY kill speeds Berserk only from streak tier REWARD.spill.berserkFromTier; a finisher always does)
-    const g = inkSpill(this.ab, (how === 'finisher' ? REWARD.spill.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= REWARD.spill.berserkFromTier);
+    // (the Phase invisibility's spill is paid only by a kill that took an OPENING — a finisher or an assassination;
+    // an ordinary kill adds REWARD.spill.phaseOrdinary, nothing)
+    const opening = how === 'finisher' || how === 'assassination';
+    const S = REWARD.spill as typeof REWARD.spill & { phaseOrdinary?: number };
+    const g = inkSpill(this.ab, (how === 'finisher' ? S.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= S.berserkFromTier, opening ? S.phase : (S.phaseOrdinary ?? S.phase));
     ctx.events.emit('inkSpill' as never, { pos: h.pos, tier: before, fire: g.fire, phase: g.phase, berserk: g.berserk } as never);
     if (how === 'finisher') this.heal(ctx, self, REWARD.streak.finisherHeal[before], 'finisher');
     // STEALTH KILLS HEAL (user: "healing over time should be very slow, as to encourage killing stealthily for
@@ -3079,8 +3083,12 @@ export class PlayerCombat implements PlayerCombatModule {
     }
   }
 
+  /** (bench) pips each heal source ASKED for and actually GOT (the difference would have overhealed). */
+  readonly healStats = { finisher: { asked: 0, got: 0 }, boss: { asked: 0, got: 0 }, assassination: { asked: 0, got: 0 } };
   private heal(ctx: SimContext, self: PlayerActor, pips: number, source: 'finisher' | 'boss' | 'assassination'): void {
     const got = self.heal?.(pips) ?? 0;
+    this.healStats[source].asked += pips;
+    this.healStats[source].got += got;
     if (got > 0) ctx.events.emit('heal' as never, { amount: got, source } as never);
   }
 

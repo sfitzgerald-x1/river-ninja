@@ -52,9 +52,9 @@ export class StreakState {
 /**
  * INK SPILL: add `secs` of recharge to each ability (the seconds actually granted are returned): Fire toward its charge
  * in progress, the remainder carried into the next; the Phase invisibility's refill (banked while invisible, applied
- * when it ends); Berserk's cooldown — never while it is active, at most REWARD.spill.berserkCap off one cooldown.
+ * when it ends — `phaseBase` s: REWARD.spill.phase for a kill that took an opening, phaseOrdinary otherwise); Berserk's cooldown — never while it is active, at most REWARD.spill.berserkCap off one cooldown.
  */
-export function inkSpill(ab: AbilityState, mul: number, berserkOk = true): { fire: number; phase: number; berserk: number } {
+export function inkSpill(ab: AbilityState, mul: number, berserkOk = true, phaseBase: number = REWARD.spill.phase): { fire: number; phase: number; berserk: number } {
   const S = REWARD.spill;
   // FIRE
   let f = S.fire * mul;
@@ -74,7 +74,7 @@ export function inkSpill(ab: AbilityState, mul: number, berserkOk = true): { fir
   // PHASE (the invisibility charge)
   let phase = 0;
   if (ab.unlocked('phase') && ab.phaseCharge < 1) {
-    const p = S.phase * mul;
+    const p = phaseBase * mul;
     if (ab.stillLeft > 0) {
       const room = Math.max(0, ABILITY.phase.recharge - ab.phaseBank);
       phase = Math.min(p, room);

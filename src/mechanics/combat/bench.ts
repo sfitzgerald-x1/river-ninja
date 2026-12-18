@@ -22,7 +22,7 @@ import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { makeHit } from '../shared/damage';
 import { chestOf } from '../shared/targeting';
 import { finishable } from './reward';
-import { ABILITY, COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
+import { ABILITY, COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, REWARD, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -1209,6 +1209,12 @@ export interface FightResult {
   reward?: RewardStats;
   /** A10: the player's pips at the end of the fight. */
   hpEnd?: number;
+  /** A10: finisher windows opened / in reach / executed. */
+  windows?: WindowStats;
+  /** A10: the player's pips at the start of fights 2, 3, … of a gauntlet. */
+  hpAtFight?: number[];
+  /** A10: pips each heal source asked for and got. */
+  healStats?: Record<'finisher' | 'boss' | 'assassination', { asked: number; got: number }>;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -1267,8 +1273,32 @@ export function fight(o: FightOpts): FightResult {
   const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
+  const windows: WindowStats = { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, executed: 0 };
+  const openWin = new Map<number, { inRange: boolean }>();
+  const lastKind = new Map<number, string>();
+  let winSeen = 0;
+  const hpAtFight: number[] = [];
   let seen = log.length;
   for (let i = 0; i < maxSteps; i++) {
+    // A10: FINISHER WINDOWS — a target turning finishable (attributed to the player's last hit kind on it) and whether
+    // it was ever within REWARD.finisher.range (horizontal; a launched one within 2.5 m above his feet)
+    for (const e of log.slice(winSeen)) if (e.type === 'hit' && e.p.attackerId === player.id) lastKind.set(e.p.targetId as number, e.p.kind as string);
+    winSeen = log.length;
+    for (const e of wave) {
+      const fin = e.alive() && finishable(e);
+      const w = openWin.get(e.id);
+      if (fin && !w) {
+        const k = lastKind.get(e.id) ?? 'other';
+        const key = k === 'heavy' ? 'heavy' : k === 'legSweep' ? 'legSweep' : k === 'launcher' ? 'launcher' : 'other';
+        windows.opened[key]++;
+        openWin.set(e.id, { inRange: false });
+      } else if (!fin && w) {
+        if (w.inRange) windows.inRange++;
+        openWin.delete(e.id);
+      }
+      const ow = openWin.get(e.id);
+      if (ow && !ow.inRange && Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) <= REWARD.finisher.range + 1e-9 && e.pos.y - player.pos.y <= 2.5) ow.inRange = true;
+    }
     const living = wave.filter((e) => e.alive());
     if (!living.length) {
       if (waveNo + 1 >= waves) {
@@ -1281,6 +1311,7 @@ export function fight(o: FightOpts): FightResult {
       if (gapLeft <= 0) {
         waveNo++;
         gapLeft = -1;
+        hpAtFight.push(player.alive() ? player.hp() : 0);
         spawnWave(waveNo, { x: player.pos.x, z: player.pos.z });
         sim.step(emptyInput(), FIXED_DT);
         for (const e of wave) e.notice(ctx(), player.pos, 'group');
@@ -1357,6 +1388,13 @@ export function fight(o: FightOpts): FightResult {
     damage: damageBySource(log, pid),
     reward: rewardStats(log, pid, sim.time),
     hpEnd: player.alive() ? player.hp() : 0,
+    windows: (() => {
+      for (const w of openWin.values()) if (w.inRange) windows.inRange++;
+      windows.executed = log.filter((e) => (e.type as string) === 'finisher' && e.p.attackerId === pid).length;
+      return windows;
+    })(),
+    hpAtFight,
+    healStats: JSON.parse(JSON.stringify((kit.combat as unknown as { healStats: object }).healStats)),
   };
 }
 
@@ -1484,6 +1522,8 @@ export interface GauntletSummary {
   /** A9: median damage dealt per run by source. */
   damage: { melee: number; shuriken: number; fire: number };
   runs: number;
+  /** A10: every run's FightResult (per-run reports). */
+  results: FightResult[];
   wins: number;
   /** Median clear time of the wins (s), NaN without wins. */
   clear: number;
@@ -1537,7 +1577,7 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
     maxHealFinisher: Math.max(0, ...rw.map((x) => x.healed.finisher)),
   };
   return {
-    reward, damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
+    reward, damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, results: rs, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
 }
 /** One printable line for a GauntletSummary. */
 export const gauntletRow = (name: string, g: GauntletSummary): string =>
@@ -1617,3 +1657,139 @@ export const sneakBot =
       return i;
     };
   };
+
+// ------------------------------------------------------------------------------------------------ A10 finisher play
+/** How a bot PLAYS FOR THE FINISHER (bench standard §11.17: the 'Finish' prompt is a TELL — reaction time and a miss
+ *  chance; the window that follows the bot's OWN opener is anticipated). */
+export interface FinishPlay {
+  /** s from the prompt appearing to the press (± 0.04 s), and the share of prompts missed — for a window it did NOT open. */
+  react: number;
+  miss: number;
+  /** Open (launcher; with `slide`, also the slide's leg sweep) only below full health … */
+  openBelowFull: boolean;
+  /** … take a prompt only below full health (decent), or at any health (skilled: the streak rises). */
+  takeAtFull: boolean;
+  /** Also open with the slide's leg sweep on an isolated target 4.5–7 m away. */
+  slide: boolean;
+  /** FINISH EVERYTHING (the upper bound): open on every target in reach, isolated or not, at any health. */
+  every?: boolean;
+}
+export const DECENT_FINISH: FinishPlay = { react: 0.25, miss: 0.2, openBelowFull: true, takeAtFull: false, slide: false };
+export const SKILLED_FINISH: FinishPlay = { react: 0.15, miss: 0.05, openBelowFull: true, takeAtFull: true, slide: true };
+
+/**
+ * A10: wrap a bot with THE FINISHER PLAY. Openers (its own window, anticipated): the LAUNCHER (light, light, heavy) on
+ * an isolated target in reach, and with `slide` the leg sweep from a run; the press on the 'Finish' prompt — at once out
+ * of its own opener, else after `react` with a `miss` chance. Never into a telegraphed hit: no press while another enemy
+ * within 3 m is winding up; never beyond reach (the prompt only shows within REWARD.finisher.range).
+ */
+export const withFinishPlay =
+  (inner: BotMaker, cfg: FinishPlay): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let phase: 'idle' | 'l1' | 'l2' | 'launch' | 'run' | 'slide' | 'cut' = 'idle';
+    let at = -Infinity;
+    let lights = 0;
+    let openedAt = -Infinity; // when the bot's own opener connected (its window is anticipated)
+    let promptSince = -1;
+    let pressAt = Infinity;
+    return (s) => {
+      for (const e of s.events) {
+        if (e.type === 'swipe' && e.p.ownerId === s.me.id && (phase === 'l1' || phase === 'l2')) lights = Math.max(lights, (e.p.comboIndex as number) + 1);
+        if (e.type === 'hit' && e.p.attackerId === s.me.id && (e.p.kind === 'launcher' || e.p.kind === 'legSweep')) openedAt = s.t;
+      }
+      const near = nearest(s);
+      if (!near) {
+        phase = 'idle';
+        return bot(s);
+      }
+      const full = s.hp >= PLAYER.maxHp;
+      const danger = s.enemies.some((n) => n !== near && s.dist(n) < 3 && THREAT.has(n.anim));
+      // THE PROMPT
+      if (s.prompt === 'Finish') {
+        if (promptSince < 0) {
+          promptSince = s.t;
+          const own = s.t - openedAt < 1.5;
+          pressAt = own ? s.t : rng.next() < cfg.miss ? Infinity : s.t + cfg.react + (rng.next() * 2 - 1) * 0.04;
+        }
+        const want = cfg.every || cfg.takeAtFull || !full;
+        if (want && !danger && s.t >= pressAt - 1e-9) {
+          phase = 'idle';
+          promptSince = -1;
+          return s.aim(s.chest(near), [], ['attack']);
+        }
+      } else promptSince = -1;
+      // THE OPENERS
+      const alone = s.enemies.filter((n) => n !== near && Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length === 0;
+      const mayOpen = (cfg.every || !cfg.openBelowFull || !full) && (cfg.every || alone) && !danger && !THREAT.has(near.anim);
+      const d = s.dist(near);
+      if (phase === 'idle' && mayOpen && d < 2.2) {
+        phase = 'l1';
+        at = s.t;
+        lights = 0;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 'idle' && mayOpen && cfg.slide && d >= 4.5 && d <= 7 && s.me.anim !== 'hurt') {
+        phase = 'run';
+        at = s.t;
+      }
+      if (phase === 'l1' && lights >= 1 && s.t - at >= 0.26) {
+        phase = 'l2';
+        at = s.t;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 'l2' && lights >= 2 && s.t - at >= 0.26) {
+        phase = 'launch';
+        at = s.t;
+        return s.aim(s.chest(near), [], ['heavy']);
+      }
+      if (phase === 'run') {
+        if (d <= 5.5 && s.t - at >= 0.5) {
+          phase = 'slide';
+          at = s.t;
+          return s.aim(s.chest(near), ['forward', 'sprint', 'sneak'], ['sneak']);
+        }
+        if (s.t - at > 2 || danger) phase = 'idle';
+        else return s.aim(s.chest(near), ['forward', 'sprint']);
+      }
+      if (phase === 'slide') {
+        if (s.t - at >= COMBAT.slideAttack.minSlideTime + 0.03) {
+          phase = 'cut';
+          at = s.t;
+          return s.aim(s.chest(near), ['forward', 'sneak'], ['attack']);
+        }
+        return s.aim(s.chest(near), ['forward', 'sneak']);
+      }
+      if (phase !== 'idle' && s.t - at > 1.4) phase = 'idle'; // (the string fell apart: back to the inner bot)
+      if (phase !== 'idle') return s.aim(s.chest(near));
+      return bot(s);
+    };
+  };
+
+/**
+ * A10 per-run FINISHER WINDOWS (fight() records them): a window = a target turning finishable, attributed to the
+ * player's last hit kind on it (heavy stroke's stagger, the leg sweep's knockdown, the launcher), and whether it was ever
+ * within REWARD.finisher.range of the player.
+ */
+export interface WindowStats {
+  opened: { heavy: number; legSweep: number; launcher: number; other: number };
+  inRange: number;
+  executed: number;
+}
+
+/** A10: the per-run finisher accounting of a gauntlet row — medians and totals over its runs. */
+export const finishRow = (name: string, g: GauntletSummary): string => {
+  const rs = g.results;
+  const med = (xs: number[]) => {
+    const v = [...xs].sort((a, b) => a - b);
+    return v.length ? v[Math.floor(v.length / 2)] : NaN;
+  };
+  const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+  const W = (r: FightResult) => r.windows ?? { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, executed: 0 };
+  const hs = (r: FightResult) => r.healStats ?? { finisher: { asked: 0, got: 0 }, boss: { asked: 0, got: 0 }, assassination: { asked: 0, got: 0 } };
+  const healed = (r: FightResult) => hs(r).finisher.got + hs(r).assassination.got + hs(r).boss.got;
+  const over = (r: FightResult) => hs(r).finisher.asked - hs(r).finisher.got + hs(r).assassination.asked - hs(r).assassination.got + hs(r).boss.asked - hs(r).boss.got;
+  const at = (k: number) => rs.filter((r) => (r.hpAtFight ?? []).length > k).map((r) => r.hpAtFight![k]);
+  const kills = (r: FightResult) => r.kills;
+  return `${name.padEnd(36)} windows opened heavy/sweep/launcher/other ${sum(rs.map((r) => W(r).opened.heavy))}/${sum(rs.map((r) => W(r).opened.legSweep))}/${sum(rs.map((r) => W(r).opened.launcher))}/${sum(rs.map((r) => W(r).opened.other))} (totals) · in reach ${sum(rs.map((r) => W(r).inRange))} · executed ${sum(rs.map((r) => W(r).executed))} (median ${med(rs.map((r) => W(r).executed))}, max ${Math.max(0, ...rs.map((r) => W(r).executed))} / run; max share of a run's kills ${Math.max(0, ...rs.map((r) => (kills(r) ? W(r).executed / kills(r) : 0))).toFixed(2)}) · healed ${med(rs.map(healed))} / run (max ${Math.max(0, ...rs.map(healed))}) · would have overhealed ${sum(rs.map(over))} (total) · pips lost ${med(rs.map((r) => r.pipsLost))} · HP at the start of fight 2 / 3: median ${med(at(0))} / ${med(at(1))} (n ${at(0).length} / ${at(1).length})`;
+};

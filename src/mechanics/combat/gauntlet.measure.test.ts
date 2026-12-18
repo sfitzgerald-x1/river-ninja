@@ -18,8 +18,9 @@
 import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
+import * as PLAYER_MOD from '../player/player';
 import type { PlayerOptions } from '../shared/player';
-import { fight, phaseFarmBot, sneakBot, withFinisherReceivers, lowHpLoneTarget, withLaunchFinish, berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, finisherFisherBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, streakHolderBot, withAbilities, withAbilityMash } from './bench';
+import { DECENT_FINISH, finishRow, SKILLED_FINISH, withFinishPlay, withFinisherReceivers, berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, withAbilities, withAbilityMash } from './bench';
 import { FINISHER, STEALTH_HEAL } from './playerCombat';
 import { REWARD } from '../shared/tuning';
 
@@ -72,54 +73,51 @@ describe('the gauntlet gates', () => {
     console.log(['── A9 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g))].join('\n'));
     expect(rows).toHaveLength(9);
   }, 3_600_000);
-  it.runIf(MEASURE && env.A10 === '1')('A10 rows (40 seeds): the fodder-kill reward ON vs OFF, the stealth heal, sneak and farming rates — reported, the gates applied by hand', () => {
+  it.runIf(MEASURE && env.A10 === '1')('A10 session (40 seeds, three 4-squads): the reward with bots that PLAY for the finisher; the attribution row; finish-everything — reported, not tuned', () => {
     const n = 40;
     // (a blade without the enemies' E-FINISH takes a 'finisher' as an ordinary swipe: withFinisherReceivers emulates the
     // receiver rule on such a blade, and uses a real E-FINISH blade as it is)
     const blade = withFinisherReceivers(createNinja);
     const rows: [string, ReturnType<typeof runGauntlet>][] = [];
-    const run = (name: string, bot: Parameters<typeof runGauntlet>[0]['bot'], abilities: readonly ('berserk' | 'fire' | 'phase')[] = ALL, waves = 3) =>
-      rows.push([name, runGauntlet({ player, enemy: blade, bot, abilities, runs: n, waves })]);
-    const decent = () => withLaunchFinish(withAbilities(decentBot(hintFor())), lowHpLoneTarget);
-    const skilled = () => withLaunchFinish(withAbilities(skilledBot(hintFor())), lowHpLoneTarget);
+    const run = (name: string, bot: Parameters<typeof runGauntlet>[0]['bot'], abilities: readonly ('berserk' | 'fire' | 'phase')[] = ALL) =>
+      rows.push([name, runGauntlet({ player, enemy: blade, bot, abilities, runs: n })]);
+    const decent = () => withFinishPlay(withAbilities(decentBot(hintFor())), DECENT_FINISH);
+    const skilled = () => withFinishPlay(withAbilities(skilledBot(hintFor())), SKILLED_FINISH);
     run('MASHER (button every 4 frames) + all three', withAbilityMash(mash4Bot));
     run('SPAM + all three (taps)', withAbilityMash(spamBot));
-    run('DECENT + all three', decent());
-    run('SKILLED + all three', skilled());
-    run('SKILLED, no abilities', withLaunchFinish(skilledBot(hintFor()), lowHpLoneTarget), []);
-    run('FINISHER FISHER', finisherFisherBot);
-    run('STREAK HOLDER (decent, safe)', streakHolderBot);
-    run('FARMING (invisibility → assassinate) · 3', phaseFarmBot);
-    // the same rows with the WHOLE reward off: no finisher, no ink spill, no stealth heal
+    run('DECENT + all three (plays for it)', decent());
+    run('SKILLED + all three (plays for it)', skilled());
+    run('SKILLED, no abilities (plays for it)', withFinishPlay(skilledBot(hintFor()), SKILLED_FINISH), []);
+    run('FINISH EVERYTHING (skilled + all three)', withFinishPlay(withAbilities(skilledBot(hintFor())), { ...SKILLED_FINISH, every: true, openBelowFull: false }));
+    // ATTRIBUTION: DECENT with the reward OFF — with the HEALTH pick's regeneration, and with main's (8 s delay, 4 s a pip,
+    // also while engaged; the HEALTH pick's own test override)
     const sp = REWARD.spill as unknown as Record<string, number>;
     const keep = { ...sp };
+    const H = (PLAYER_MOD as unknown as { HEALTH_RULES?: { regenOnlyUnengaged: boolean; regenDelay: number; regenInterval: number } }).HEALTH_RULES;
+    const keepH = H ? { ...H } : null;
     FINISHER.on = false;
     STEALTH_HEAL.on = false;
     sp.fire = sp.phase = sp.berserk = 0;
     try {
-      run('MASHER + all three · reward OFF', withAbilityMash(mash4Bot));
-      run('SPAM + all three · reward OFF', withAbilityMash(spamBot));
       run('DECENT + all three · reward OFF', decent());
-      run('SKILLED + all three · reward OFF', skilled());
+      if (H) Object.assign(H, { regenOnlyUnengaged: false, regenDelay: 8, regenInterval: 4 });
+      run(`DECENT + all three · reward OFF · main's regen${H ? '' : ' (no HEALTH pick on this tree: same as above)'}`, decent());
     } finally {
       FINISHER.on = true;
       STEALTH_HEAL.on = true;
       Object.assign(sp, keep);
+      if (H && keepH) Object.assign(H, keepH);
     }
-    const med = (xs: number[]) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
-    // SNEAK: a camp of 5 unaware guards 12 m ahead, facing away, the player at 2 pips, no abilities — a patient
-    // stealth bot (to each back, crouched; it fights only once someone is alerted)
-    const camp = Array.from({ length: n }, (_, k) =>
-      fight({ player, enemy: blade, bot: sneakBot(decentBot(hintFor())), size: 5, radius: 4, approach: 12, unaware: true, startHp: 2, campYaw: 0, seed: 3001 + k, vary: true, maxTime: 90 }),
+    console.log(
+      [
+        '── A10 SESSION (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)',
+        ...rows.map(([k, g]) => gauntletRow(k, g)),
+        '── reward per row (medians per run)',
+        ...rows.map(([k, g]) => rewardRow(k, g)),
+        '── finisher windows and heals per run',
+        ...rows.map(([k, g]) => finishRow(k, g)),
+      ].join('\n'),
     );
-    const perMin = (heal: number, secs: number) => (secs > 0 ? (60 * heal) / secs : 0);
-    const sneakRow = `SNEAK camp (5 unaware, start 2 pips)       wins ${camp.filter((r) => r.won).length}/${n} · pips at the end median ${med(camp.map((r) => r.hpEnd ?? 0))} (min ${Math.min(...camp.map((r) => r.hpEnd ?? 0))}) · assassinations ${med(camp.map((r) => r.reward!.kills.assassination))} / run · healed by assassination ${med(camp.map((r) => r.reward!.healed.assassination))} / run (capped by the 5 pips) · ${med(camp.filter((r) => r.won).map((r) => perMin(r.reward!.healed.assassination, r.clear))).toFixed(2)} pips / min of camp`;
-    // FINISHER FARM: one 4-squad, the finisher fisher (kites, opens windows, finishes), up to 180 s, starting at 2 pips
-    const farm = Array.from({ length: n }, (_, k) =>
-      fight({ player, enemy: blade, bot: finisherFisherBot, size: 4, startHp: 2, seed: 4001 + k, vary: true, maxTime: 180 }),
-    );
-    const farmRow = `FINISHER FARM (one 4-squad, start 2 pips)  wins ${farm.filter((r) => r.won).length}/${n} · finishers ${med(farm.map((r) => r.reward!.finishers))} / run (max ${Math.max(...farm.map((r) => r.reward!.finishers))}) · healed by finishers ${med(farm.map((r) => r.reward!.healed.finisher))} / run (max ${Math.max(...farm.map((r) => r.reward!.healed.finisher))}) · ${med(farm.map((r) => perMin(r.reward!.healed.finisher, r.clear > 0 ? r.clear : 180))).toFixed(2)} pips / min · ended at full health in ${farm.filter((r) => (r.hpEnd ?? 0) >= 5).length}/${n} runs`;
-    console.log(['── A10 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g)), '── A10 reward per row (medians per run)', ...rows.map(([k, g]) => rewardRow(k, g)), '── A10 SNEAK / FARM', sneakRow, farmRow].join('\n'));
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(8);
   }, 3_600_000);
 });
