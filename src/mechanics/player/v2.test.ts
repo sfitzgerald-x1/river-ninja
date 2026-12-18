@@ -169,7 +169,8 @@ describe('c: safe ground over water, dynamic support, local search', () => {
     r.p.pos.y = -2;
     r.p.pos.z = 50;
     r.step();
-    expect(r.events('playerDamaged')).toHaveLength(1);
+    expect(r.events('playerDamaged')).toHaveLength(0); // (v5.0: water never hurts)
+    expect(r.p.hazardReturns).toBe(1);
     expect(Math.hypot(r.p.pos.x - onDeck.x, r.p.pos.z - onDeck.z)).toBeLessThan(0.01);
     expect(r.p.pos.y).toBeCloseTo(0.3, 1);
   });
@@ -180,12 +181,13 @@ describe('c: safe ground over water, dynamic support, local search', () => {
     it(`sloping ${bank} bank of the pool: the return lands within 3 m of where the player left dry ground`, () => {
       const r = rig(spawn, { yaw });
       let lastDry: Vec3 = { ...r.p.pos };
-      r.until(() => r.events('playerDamaged').length > 0, () => {
+      r.until(() => r.p.hazardReturns > 0, () => {
         const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z);
         if (!w || r.p.pos.y > w.surfaceY) lastDry = { ...r.p.pos };
         return { down: ['forward'], yaw, move: { x: 0, y: 0.5 } };
       }, 600);
-      expect(r.events('playerDamaged')).toHaveLength(1);
+      expect(r.p.hazardReturns).toBe(1);
+      expect(r.events('playerDamaged')).toHaveLength(0);
       expect(Math.hypot(r.p.pos.x - lastDry.x, r.p.pos.z - lastDry.z)).toBeLessThan(3);
       expect(overlaps(r.p.bounds(), POOL)).toBe(false);
     });
@@ -474,10 +476,10 @@ describe('water', () => {
     expect(r.p.pos.y).toBeCloseTo(0.2, 1);
     expect(r.p.pos.x).toBeGreaterThan(7.4);
   });
-  it("the pool's deepWater zone while submerged is still the hazard", () => {
+  it("the pool's deepWater zone while submerged is still boundary water (v5.0: returned, unhurt)", () => {
     const r = rig({ x: -8, y: -1.4, z: 50 }, { yaw: EAST });
-    r.until(() => r.events('playerDamaged').length > 0, { down: ['forward'], yaw: EAST }, 600);
-    expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
+    r.until(() => r.p.hazardReturns > 0, { down: ['forward'], yaw: EAST }, 600);
+    expect(r.p.hp()).toBe(PLAYER.maxHp);
     expect(r.p.body.isSafeSpot(r.p.pos)).toBe(true);
     expect(r.p.motor.mode).toBe('ground');
   });
@@ -490,22 +492,24 @@ describe('v2 review B1: sloping hazard banks', () => {
       ['south', { x: 0, y: 0, z: 24 }, 0],
       ['north', { x: 0, y: 0, z: 56 }, Math.PI],
     ] as const)
-      it(`slope ${slope}, ${bank} bank: one damage through 4 mercy intervals idle, return ≤ 3 m from the last dry pose`, () => {
+      it(`slope ${slope}, ${bank} bank: one return (no damage, v5.0) through 4 mercy intervals idle, return ≤ 3 m from the last dry pose`, () => {
         const r = rig(spawn, { yaw, level: bankLevel(slope) });
         let lastDry: Vec3 = { ...r.p.pos };
-        r.until(() => r.events('playerDamaged').length > 0, () => {
+        r.until(() => r.p.hazardReturns > 0, () => {
           const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z);
           if (r.p.motor.grounded && (!w || r.p.pos.y > w.surfaceY + 0.02)) lastDry = { ...r.p.pos };
           return { down: ['forward'], yaw };
         }, 900);
-        expect(r.events('playerDamaged')).toHaveLength(1);
+        expect(r.p.hazardReturns).toBe(1);
+        expect(r.events('playerDamaged')).toHaveLength(0);
         expect(Math.hypot(r.p.pos.x - lastDry.x, r.p.pos.z - lastDry.z)).toBeLessThanOrEqual(3);
         for (let i = 0; i < Math.ceil((4 * PLAYER.hurtInvuln + 1) / DT); i++) {
           r.step();
           expect(r.sim.physics.inZone(r.p.bounds(), 'deepWater')).toBe(false);
         }
-        expect(r.events('playerDamaged')).toHaveLength(1);
-        expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
+        expect(r.events('playerDamaged')).toHaveLength(0);
+        expect(r.p.hazardReturns).toBe(1);
+        expect(r.p.hp()).toBe(PLAYER.maxHp);
       });
 });
 
@@ -643,10 +647,11 @@ describe('v2 review S1: surface following is limited and collision-checked', () 
       expect(r.sim.physics.isFree(r.p.bounds()), `invalid pose at ${JSON.stringify(r.p.pos)} (${r.p.motor.mode})`).toBe(true);
       top = Math.max(top, r.p.pos.y);
       fell = Math.max(fell, top - r.p.pos.y);
-      if (r.p.motor.mode === 'swim' || r.events('playerDamaged').length) break;
+      if (r.p.motor.mode === 'swim' || r.p.hazardReturns) break;
     }
     expect(fell).toBeGreaterThan(10);
-    expect(r.p.motor.mode === 'swim' || r.events('playerDamaged').length > 0).toBe(true);
+    expect(r.p.motor.mode === 'swim' || r.p.hazardReturns > 0).toBe(true);
+    expect(r.events('playerDamaged')).toHaveLength(0);
   });
 });
 
