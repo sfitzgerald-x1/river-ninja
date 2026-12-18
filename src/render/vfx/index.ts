@@ -289,9 +289,12 @@ export class InkVfx implements VfxSystem {
       }
     }
     // The brush mark of the blow itself: one loaded stroke dragged across the line of the
-    // hit, bristles splitting off its tail, over a wet bloom of the target's pigment.
-    const mark = this.stroke('inkHit', e.pos, e.killed ? 0.38 : 0.3, e.targetId);
-    mark.dir.copy(this.v); mark.power = power; mark.color = color; mark.arc = (this.rand.next() - 0.5) * 0.7;
+    // hit, bristles splitting off its tail, over a wet bloom of the target's pigment. Only for
+    // ordinary hits: heavy, launcher, heavy-flagged, heavy-attacker, armour and assassination
+    // hits have their own marks.
+    const own = e.kind === 'heavy' || e.kind === 'launcher' || e.kind === 'assassination' || e.heavy
+      || color === gold || this.actor(e.attackerId)?.ninjaClass === 'heavy';
+    if (!own) this.inkMark(e, power, color);
     this.scatter(e.pos, this.v, 78 * power, 6 * power, 0.103 * power, color);
     this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
     this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
@@ -966,6 +969,17 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  private inkMark(e: GameEvents['hit'], power: number, color: T.Color) {
+    // Coalesce: a fresh mark replaces any recent one nearby, so a flurry stays one stroke
+    // and foreground hits never mask the next attacker.
+    for (const old of this.strokes) {
+      if (old.life && old.type === 'inkHit' && (old.id === e.targetId || old.pos.distanceToSquared(e.pos) < 2.25)) old.life = 0;
+    }
+    const mark = this.stroke('inkHit', e.pos, e.killed ? 0.38 : 0.3, e.targetId);
+    mark.dir.copy(e.dir).normalize(); mark.power = power; mark.color = color;
+    mark.arc = (this.rand.next() - 0.5) * 0.7;
+    mark.normal.x = Math.PI / 4 + mark.arc; // the last good screen angle of the blow
+  }
   /** A calligraphic hit mark: the stroke lands in the first third of its life,
    * then dries out (narrows and fades) while the wet bloom spreads beneath it. */
   private inkHit(s: Stroke, t: number) {
@@ -973,14 +987,20 @@ export class InkVfx implements VfxSystem {
     const p = s.from.copy(s.pos).addScaledVector(this.towardEye, Math.min(0.5, Math.max(0, this.depth(s.pos) * 0.12)));
     const depth = this.depth(p);
     if (depth < 0.6) return;
-    // At most about a third of the view: close-up hits never blot out the fight.
-    const r = Math.min(0.62 * s.power, depth * 0.3 / this.portalZoom);
-    this.v.copy(up).applyQuaternion(this.camera!.quaternion);
-    // Screen angle of the blow; the brush (long axis local x) cuts across it.
+    // The largest quad (the full stroke, 3.3 r) spans at most a third of the shorter
+    // screen side: its projected size is 3.3 r · zoom / (2 · depth) of that side.
+    const r = Math.min(0.62 * s.power, depth * 2 / (3 * 3.3 * this.portalZoom));
+    // Screen angle of the blow, projected at the impact: perspective matters for hits
+    // aimed into the screen off-centre. Keep the last good angle when it points at the eye.
+    const camera = this.camera!;
+    const a = this.v.copy(s.pos).project(camera), b = this.tangent.copy(s.pos).addScaledVector(s.dir, 0.5).project(camera);
+    const dx = (b.x - a.x) * camera.aspect, dy = b.y - a.y;
+    if (dx * dx + dy * dy > 1e-6 && a.z < 1 && b.z < 1) s.normal.x = Math.atan2(dy, dx) + s.arc;
+    // The brush (long axis local x) cuts across the blow.
     // Brush and Mist only: Rift and Spill stay reserved for armour seals and heavy splashes.
-    const across = Math.atan2(s.dir.dot(this.v), s.dir.dot(this.horizontal)) + Math.PI / 2 + s.arc;
+    const across = s.normal.x + Math.PI / 2;
     const sweep = 1 - (1 - Math.min(1, t * 3)) ** 3, dry = 0.55 + 0.45 * fade;
-    this.billboard(p, Stamp.Mist, r * (1.7 + 1.9 * t), r * (1.4 + 1.6 * t), s.arc * 4, s.color, 0.5 * fade);
+    this.billboard(p, Stamp.Mist, r * (1.7 + 1.3 * t), r * (1.4 + 1.1 * t), s.arc * 4, s.color, 0.5 * fade);
     this.billboard(p, Stamp.Brush, r * 3.3 * sweep, r * 0.72 * dry, across, ink, unit(fade * 1.7));
     if (s.color !== ink) this.billboard(p, Stamp.Brush, r * 2.7 * sweep, r * 0.34 * dry, across, s.color, unit(fade * 1.4));
   }
@@ -1392,7 +1412,7 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
