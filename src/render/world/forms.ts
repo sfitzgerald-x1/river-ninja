@@ -171,10 +171,34 @@ export class Forms extends Architecture {
     }
   }
 
-  solid(s: Solid) {
+  private lanternFoot(seed:number,ground?:Heightfield) {
+    // Cell corners and the boundary of the bounding square bound all
+    // bilinear heights across the turned plinth, even on a grid crease.
+    const {x,y,z}=this.origin, r=.49*this.scale;
+    let bottom=y-.21*this.scale;
+    if(ground) {
+      const {originX,originZ,cellSize}=ground.data;
+      const cuts=(c:number,o:number)=>{
+        const values=[c-r,c+r];
+        for(let i=Math.ceil((c-r-o)/cellSize);o+i*cellSize<c+r;i++) values.push(o+i*cellSize);
+        return values;
+      };
+      const zs=cuts(z,originZ);
+      for(const px of cuts(x,originX)) for(const pz of zs) bottom=Math.min(bottom,ground.height(px,pz)-.075);
+    }
+    this.toro(seed,(bottom-y)/this.scale);
+  }
+
+  solid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    if(s.tag==='toro') {
+      this.scale=Math.min(w,d)/.86;
+      this.origin.y=b.y-2.6*this.scale;
+      this.lanternFoot(s.id,ground);
+      return;
+    }
     if (this.landmark(s,w,h,d)) return;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
@@ -620,6 +644,15 @@ export class Forms extends Architecture {
       }
     }
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
+    if(d.kind==='stoneLantern' && d.tag==='toro') {
+      // The cylinder owns the full-height lantern. Legacy decor can only
+      // suggest a low wayside light, never an uncollidable pillar.
+      if(posts.some(({tag,box:{min,max}})=>tag==='toro' && Math.abs((min.x+max.x)/2-d.pos.x)<.002 &&
+        Math.abs((min.z+max.z)/2-d.pos.z)<.002)) return;
+      this.scale=Math.min(.36,d.scale);
+      if(this.scale>0) this.lanternFoot(d.seed,ground);
+      return;
+    }
     if (this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { ascent } from '../../poc/world-art/ascent';
-import { Heightfield } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { BODY_SIZE } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { isPortalPost, portalPosts } from './portal';
@@ -58,10 +58,18 @@ describe('ascent kit',()=>{
   });
   it('caps a mossy toro at 2.6 m with four amber windows and a buried foot',()=>{
     const forms=new Forms();
-    forms.decor({id:31,kind:'stoneLantern',tag:'toro',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:13});
+    const slope=new Heightfield(terrainFromFn(-2,-2,.25,17,17,(x,z)=>.69*x-.53*z));
+    const decor={id:31,kind:'stoneLantern' as const,tag:'toro',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:13};
+    forms.decor(decor,slope);
+    const small=forms.geometry();small.computeBoundingBox();
+    expect(small.boundingBox!.max.y).toBeLessThan(1);small.dispose();
+    const solid={id:13,tag:'toro',material:'stone' as const,shape:'cylinder' as const,
+      box:{min:{x:-.43,y:-.7,z:-.43},max:{x:.43,y:2.6,z:.43}}};
+    forms.solid(solid,slope);
+    forms.decor(decor,slope,[solid]);
     const g=forms.geometry();g.computeBoundingBox();
     expect(g.boundingBox!.max.y).toBeCloseTo(2.6,3);
-    expect(g.boundingBox!.min.y).toBeLessThan(-.1);
+    expect(g.boundingBox!.min.y).toBeLessThan(-.61);
     const c=g.attributes.color,p=g.attributes.position;
     const glowing=new Set<string>();let moss=0;
     for(let i=0;i<p.count;i++) {
@@ -73,6 +81,23 @@ describe('ascent kit',()=>{
     expect(glowing.size).toBeGreaterThanOrEqual(4);
     expect(moss).toBeGreaterThan(80);
     g.dispose();
+  });
+  it('backs all eight torii-walk lights with a single blocking cylinder and a buried plinth',()=>{
+    const physics=new PhysicsWorld(level),lights=level.solids.filter(s=>s.tag==='toro');
+    expect(lights).toHaveLength(8);
+    for(const s of lights) {
+      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-1;
+      const d=level.decor.find(d=>d.tag==='toro' && d.pos.x===x && d.pos.z===z)!;
+      const forms=new Forms();forms.solid(s,field);forms.decor(d,field,lights);
+      const g=forms.geometry();g.computeBoundingBox();
+      expect(g.boundingBox!.max.y).toBeCloseTo(max.y,4);
+      for(let j=0;j<12;j++) {
+        const dx=Math.cos(j*Math.PI/6),dz=Math.sin(j*Math.PI/6);
+        expect(g.boundingBox!.min.y).toBeLessThan(field.height(x+.49*dx,z+.49*dz));
+        expect(physics.raycast({x:x+.6*dx,y,z:z+.6*dz},{x,y,z})?.solid?.id).toBe(s.id);
+      }
+      g.dispose();
+    }
   });
   it('keeps the passage clear below the swept gate and successive torii',()=>{
     const portals=level.decor.filter(d=>d.kind==='torii'||d.tag==='temple-gate');

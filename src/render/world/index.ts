@@ -95,10 +95,10 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
-    const portalSolids = walls.filter(isPortalPost);
+    const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for (const s of walls) if (!upright(s)) {
-      batch(s.box.min, f => f.solid(s));
+      batch(s.box.min, f => f.solid(s,terrain));
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
@@ -120,7 +120,7 @@ export class InkWorldRenderer implements WorldRenderer {
         continue;
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
-        batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
+        batch(d.pos, f => f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids), d.kind==='rock');
       }
     }
     if (hanging.length) {

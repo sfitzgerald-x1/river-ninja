@@ -13,7 +13,7 @@ export const ascentViews:Record<string,[number,number,number,number,number,numbe
   pond:[-10.5,1.69,35,.42,.18,66],
   island:[-19,6.4,44,.88,.062,69], crossing:[.41,1.66,42,.028,.27,71],
   empress:[-5,1.66,114,.26,.105,64], ronin:[2.6,1.68,188,-.14,.063,62],
-  torii:[.74,1.62,244,-.037,.27,67], stairs:[4.3,1.65,275,-.18,.305,63],
+  toro:[.5,1.42,241,.44,.094,64], torii:[.74,1.62,244,-.037,.27,67], stairs:[4.3,1.65,275,-.18,.305,63],
   temple:[-4.6,1.69,302,.158,.24,62], summit:[-19,22.7,283,.38,-.22,58],
   hall:[-4.7,1.85,333,.36,.103,72], shrine:[-14,1.7,306,-.28,.176,66], trail:[-2.7,1.35,229,.2,.24,63],
 };
@@ -95,7 +95,11 @@ export function ascent():Level {
       if(j%3===0) put('stoneLantern',side*7,z,1,'ronin');
     }
     for(const z of [197,209,217]) put('mist',side*6,z,1.18,'ronin');
-    for(const z of [243,251,259,267,275,294.6,313,326]) put('stoneLantern',side*(z<275?3.45:5.86),z,1.16);
+    for(const z of [245,253,261,269,275,294.6,313,326]) {
+      const x=side*(z<275?3.45:5.86);
+      put('stoneLantern',x,z,z<275?1:1.16,z<275?'toro':undefined);
+      if(z<275) solid('toro',x,z,.86,3.1,.86,'stone',field.height(x,z)-.5).shape='cylinder';
+    }
     for(const z of [302,316,330]) solid('temple-wall',side*22,z,.79,2.7,14);
     solid('temple-wall',side*14,296,16.2,3.46,.88);
     solid('temple-wall',side*20,330,4,3,.78);

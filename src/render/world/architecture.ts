@@ -355,10 +355,10 @@ export abstract class Architecture {
 
   // A weathered tōrō, 2.6 m at unit scale. Turn the lotus foot and the
   // swept stone shade as rings; the carved corners rise above the eaves.
-  private toro(seed:number) {
+  protected toro(seed:number,base:number) {
     const dark='#4d5956', light='#929789', moss='#7b8b46', r=new Rng(seed);
     const shaft=new T.LatheGeometry([
-      [.49,-.21],[.49,.13],[.38,.21],[.34,.27],[.28,.33],[.21,.35],[.18,.49],
+      [.49,base],[.49,.13],[.38,.21],[.34,.27],[.28,.33],[.21,.35],[.18,.49],
       [.16,.93],[.21,.97],[.21,1.04],[.17,1.08],[.26,1.16],[.42,1.23],[.42,1.33],
     ].map(([x,y])=>new T.Vector2(x,y)),12);
     this.add(shaft,stone,0,0,0,1,1,1);shaft.dispose();
@@ -421,8 +421,6 @@ export abstract class Architecture {
       this.box(ink,0,4.65,0,9.3,.64,3.5);
       this.facade(4.84,8,2.33,3.1,false,false);
       this.roof(4.9,12,6,1.77,gold); this.roof(7.27,10.4,5.4,2.09,gold);
-    } else if(d.kind==='stoneLantern' && d.tag==='toro') {
-      this.toro(d.seed);
     } else if(d.kind==='stoneLantern') {
       for(const [y,w,h] of [[.09,.8,.18],[.26,.55,.17],[.73,.31,.83],[1.17,.69,.17],[1.29,.78,.1],[1.91,.8,.12]])
         this.add(round,stone,0,y,0,w,h,w);
