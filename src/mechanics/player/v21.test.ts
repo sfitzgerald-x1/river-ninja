@@ -46,7 +46,7 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
@@ -54,6 +54,13 @@ const GEOS: Geo[] = [
   { name: 'four-sided shaft (3 × 3 m)', solids: (h) => [P(5231, -3, -1, 1.5, 3, h, 3), P(5232, -3, -1, -4.5, 3, h, -3), P(5233, -3, -1, -3, -1.5, h, 1.5), P(5234, 1.5, -1, -3, 3, h, 1.5)], never: 7.5 },
   ...[2.5, 3, 4, 5].map((w, i) => ({ name: `alley ${w} m`, solids: (h: number) => alleyWalls(w, h).map((s, k) => ({ ...s, id: 5240 + i * 2 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, reach: w <= 4 ? 6.5 : undefined })),
   // a 5 m DYNAMIC platform in front of the wall, removed the moment a mantle starts (review of f13edf9, B)
+  // review of be3d141: B1 — a 3.5 m alley with a plain 6.4 m eave (0.5 m overhang) on the west wall, the far wall h
+  // (standing ON the eave is a real landing and rebases legitimately: only tops with no landing above 0.5 m count)
+  { name: 'eaved alley (6.4 m plain eave, far wall h)', solids: (h) => [P(5301, -4, -1, -10, -1.75, 5.9, 90), P(5302, -4, 5.9, -10, -1.25, 6.4, 90), P(5303, 1.75, -1, -10, 4, h, 90)], never: 7.5, noLanding: true },
+  // B2 — the 3 m alley with two 1.7 cm strips at 5 m on the west wall
+  { name: 'alley 3 m with two narrow strips at 5 m', solids: (h) => [P(5311, -3, -1, -10, -1.5, h, 90), P(5312, 1.5, -1, -10, 3, h, 90), P(5313, -1.5, 4.85, 23.11, -1.483, 5.05, 23.64), P(5314, -1.5, 4.85, 23.78, -1.483, 5.05, 24.35)], never: 7.5 },
+  // B3 — the platform present until a mantle starts, back at 4.955 m while it completes, then gone
+  { name: 'flickering 5 m platform before the wall', solids: (h) => [P(5321, -20, -1, 23, 20, h, 29)], never: 7.5, flicker: P(5322, -20, -1, 20, 20, 5, 23) },
   { name: 'disappearing 5 m platform before the wall', solids: (h) => [P(5271, -20, -1, 23, 20, h, 29)], never: 7.5, vanish: P(5272, -20, -1, 20, 20, 5, 23) },
   // the reviewer's 2 × 2 cm toe sliver at y 5.05 on the west wall of a 3 m alley (S1)
   { name: 'alley 3 m with a toe sliver at 5 m', solids: (h) => [P(5281, -3, -1, -10, -1.5, h, 90), P(5282, 1.5, -1, -10, 3, h, 90), P(5283, -1.5, 4.85, 23.12, -1.48, 5.05, 23.14)], never: 7.5 },
@@ -72,6 +79,8 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const solids = g.solids(h);
   const moving = g.moving ? solids.pop()! : null;
   let vanish = g.vanish ?? null;
+  let flick: 'before' | 'during' | 'after' = 'before';
+  let landedHigh = false;
   const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids) });
   const base: Action[] = rng.next() < 0.6 ? ['forward', 'sprint'] : ['forward'];
   let yaw = rng.range(-1.3, 1.3);
@@ -89,6 +98,12 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
     if (vanish) {
       if (r.p.motor.mode === 'mantle') vanish = null;
       r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
+    }
+    if (g.flicker) {
+      const f = g.flicker;
+      if (flick === 'before' && r.p.motor.mode === 'mantle') flick = 'during';
+      else if (flick === 'during' && r.p.motor.mode !== 'mantle') flick = 'after';
+      r.sim.physics.setDynamicSolids(flick === 'before' ? [f] : flick === 'during' ? [{ ...f, box: { min: { ...f.box.min }, max: { ...f.box.max, y: 4.955 } } }] : []);
     }
     if (moving) {
       const dx = Math.sin(i * (Math.PI / 60)) * 1;
@@ -114,7 +129,8 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
     }
     r.step({ down, pressed, yaw });
     maxY = Math.max(maxY, r.p.pos.y);
-    if (topped(r, h)) return { top: true, maxY };
+    if (g.noLanding && r.p.motor.grounded && r.p.pos.y > 0.5 && r.p.body.wallHistory.standTicks >= 2) landedHigh = true;
+    if (topped(r, h)) return { top: !landedHigh, maxY };
     if (i > jumpAt + 160 && r.p.motor.grounded && r.p.pos.y < 0.1) break;
   }
   return { top: false, maxY };

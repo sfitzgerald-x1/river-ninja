@@ -327,6 +327,7 @@ describe('e: climb, climb zone and ledge hang restore the air dash too', () => {
     expect(r.p.motor.mode).toBe('ledgeHang');
     expect(r.p.body.airDashAvailable).toBe(false);
     r.until(() => r.p.motor.mode === 'ground', { move: { x: 0, y: 1 } }, 120);
+    r.run(2, {}); // (review B3: the mantle's completion grounds; standing on the top restores, one step later)
     expect(r.p.body.airDashAvailable).toBe(true);
   });
   it('a climb zone restores both', () => {

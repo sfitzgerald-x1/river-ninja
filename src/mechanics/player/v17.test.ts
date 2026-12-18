@@ -16,7 +16,9 @@ import { inp, rig, type InputSpec, type Rig } from './testkit';
 
 const DT = FIXED_DT;
 const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
-const cane = (id: number, x: number, z: number, r = 0.17): Solid => ({ id, box: box3(x - r, 0, z - r, x + r, 6, z + r), material: 'bamboo' as Solid['material'], shape: 'cylinder' });
+// (bamboo is decor now — no colliders in the levels; these thin round stems stand for saplings / thin posts, with the
+//  groves' former cane radii 0.06–0.125 m, built here so no test depends on the level's canes)
+const cane = (id: number, x: number, z: number, r = 0.1): Solid => ({ id, box: box3(x - r, 0, z - r, x + r, 6, z + r), material: 'bamboo' as Solid['material'], shape: 'cylinder' });
 const GAITS: [string, InputSpec][] = [
   ['walk', { move: { x: 0, y: 0.4 } }],
   ['run', { down: ['forward'] }],
@@ -25,10 +27,11 @@ const GAITS: [string, InputSpec][] = [
 
 // ================================================================================================= bamboo
 describe('thin round stems (bamboo canes) deflect', () => {
+  for (const rad of [0.06, 0.125])
   for (const [gait, spec] of GAITS)
     for (const off of [0, 0.05, 0.1, 0.25, 0.4])
-      it(`a lone cane ${off} m off the line at ${gait}: never stops, keeps ≥ ${off <= 0.08 ? 80 : 85} % of its speed, heading unchanged`, () => {
-        const r = rig({ x: off, y: 0, z: -12 }, { level: flatLevel([cane(3001, 0, 0)]) });
+      it(`a lone ${rad} m stem ${off} m off the line at ${gait}: never stops, keeps ≥ ${off <= 0.08 ? 80 : 85} % of its speed, heading unchanged`, () => {
+        const r = rig({ x: off, y: 0, z: -12 }, { level: flatLevel([cane(3001, 0, 0, rad)]) });
         r.until(() => r.p.pos.z > -4, spec, 400);
         const v0 = r.p.body.speedXZ();
         let minV = Infinity;
@@ -78,7 +81,7 @@ describe('thin round stems (bamboo canes) deflect', () => {
     expect(r.p.pos.z).toBeGreaterThan(2);
   });
   it('a cane top is not a ledge: a double jump at a 3 m cane never hangs or mantles onto it', () => {
-    const tall = (id: number, x: number, z: number): Solid => ({ id, box: box3(x - 0.17, 0, z - 0.17, x + 0.17, 3, z + 0.17), material: 'bamboo' as Solid['material'], shape: 'cylinder' });
+    const tall = (id: number, x: number, z: number): Solid => ({ id, box: box3(x - 0.125, 0, z - 0.125, x + 0.125, 3, z + 0.125), material: 'bamboo' as Solid['material'], shape: 'cylinder' });
     for (const off of [0, 0.15, 0.3]) {
       const r = rig({ x: off, y: 0, z: -3 }, { level: flatLevel([tall(3301, 0, 0)]) });
       const seen = new Set<string>();
@@ -94,18 +97,31 @@ describe('thin round stems (bamboo canes) deflect', () => {
   });
 });
 
-describe('the bamboo-top repro on the real valley (bamboo review)', () => {
-  const v = valleyLevel();
-  const near = v.solids.some((o) => o.material === ('bamboo' as Solid['material']) && Math.hypot((o.box.min.x + o.box.max.x) / 2 - 41.034, (o.box.min.z + o.box.max.z) / 2 - 55.306) < 4);
-  it.skipIf(!near)('(41.034, 55.306) facing 3π/4, forward + jump held, Space at ticks 8 and 29: never hangs on / mantles onto a cane top', () => {
-    const sim = new Sim(v);
-    const p = createPlayer({ spawn: { x: 41.034, y: 60, z: 55.306 }, yaw: (3 * Math.PI) / 4 });
-    sim.add(p);
-    for (let i = 0; i < 120; i++) {
-      sim.step(inp({ down: ['forward', 'jump'], pressed: i === 8 || i === 29 ? ['jump'] : [], yaw: (3 * Math.PI) / 4 }), DT);
-      expect(['ledgeHang', 'mantle']).not.toContain(p.motor.mode);
-      const s = p.motor.grounded ? v.solids.find((o) => o.material === ('bamboo' as Solid['material']) && Math.abs(o.box.max.y - p.pos.y) < 0.05 && p.pos.x >= o.box.min.x && p.pos.x <= o.box.max.x && p.pos.z >= o.box.min.z && p.pos.z <= o.box.max.z) : undefined;
-      expect(s, `standing on cane ${s?.id} at tick ${i}`).toBeUndefined();
+describe('thin-stem tops are never ledges (the bamboo-top review repro, on a built grove)', () => {
+  // a grove built here (radii 0.06–0.125 m, 1.2–2.5 m apart, 4–7 m tall) — the level's bamboo has no colliders any more
+  const grove = (): Solid[] => {
+    const rng = new Rng(1);
+    const out: Solid[] = [];
+    let id = 3500;
+    for (let gx = -6; gx <= 6; gx += 1.8)
+      for (let gz = 4; gz <= 16; gz += 1.8) {
+        const x = gx + rng.range(-0.3, 0.3);
+        const z = gz + rng.range(-0.3, 0.3);
+        const r = rng.range(0.06, 0.125);
+        out.push({ id: id++, box: box3(x - r, 0, z - r, x + r, rng.range(4, 7), z + r), material: 'bamboo' as Solid['material'], shape: 'cylinder' });
+      }
+    return out;
+  };
+  it('forward + jump held, Space at ticks 8 and 29 (double jump), from 24 approaches into the grove: never hangs on / mantles onto / stands on a stem top', () => {
+    const stems = grove();
+    for (let k = 0; k < 24; k++) {
+      const yaw = (k / 24) * Math.PI * 2;
+      const r = rig({ x: Math.sin(yaw + Math.PI) * 4, y: 0, z: 10 + Math.cos(yaw + Math.PI) * 4 }, { yaw, level: flatLevel(stems) });
+      for (let i = 0; i < 120; i++) {
+        r.step({ yaw, down: ['forward', 'jump'], pressed: i === 8 || i === 29 ? ['jump'] : [] });
+        expect(['ledgeHang', 'mantle'], `approach ${k} tick ${i}`).not.toContain(r.p.motor.mode);
+        if (r.p.motor.grounded) expect(r.p.pos.y, `approach ${k} tick ${i}: standing on a stem top`).toBeLessThan(0.5);
+      }
     }
   });
 });

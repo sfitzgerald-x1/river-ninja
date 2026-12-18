@@ -46,6 +46,8 @@ export const LOCAL = {
   hangDrop: 0.1,
   /** m from the body centre to an overhanging slab's outer edge that can still be grabbed (an eave ≤ ≈ 1 m deep). */
   eaveReach: 0.9,
+  /** m/s of horizontal speed toward an eave that counts as intent to grab it with no stick (review S1). */
+  eaveMinSpeed: 2,
   /** Input (or velocity) counts as "toward the wall" above this dot product with −normal. */
   towardDot: 0.3,
   skidTime: 0.15,
@@ -310,6 +312,8 @@ export class Motor implements MotorView {
   private canCoyote = false;
   /** Consecutive grounded steps on STANDABLE support (see standable()); ≥ 2 (or a real landing) refreshes the budget. */
   private standTicks = 0;
+  /** This grounded stretch has STOOD (standTicks reached 2): walking off its edge keeps coyote time. Reset on landing. */
+  private stood = false;
   airJumpAvailable = true;
   airDashAvailable = true;
   private jumpCutArmed = false;
@@ -577,6 +581,7 @@ export class Motor implements MotorView {
     this.lockT = 0;
     this.freshReset();
     this.standTicks = 0; // (the reset itself refreshed; standing is then counted by groundTick)
+    this.stood = true;
     this.runUp = false;
     this.runSpeed = 0;
     this.climbZone = false;
@@ -848,7 +853,7 @@ export class Motor implements MotorView {
     // climb beneath a slab whose outer edge is within hand reach → hang on that edge (takes priority over a run up /
     // kick; a run up or climb that reaches the underside transfers to the edge instead of stalling under it)
     if (d.allowParkour && this.attachCd <= 0 && (this.mode === 'air' || this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'climb')) {
-      const L = this.eaveAhead();
+      const L = this.eaveAhead(k);
       if (L) this.eaveHang(L.ledge, L.hang, k);
     }
     if (this.mode !== 'ground') {
@@ -1925,6 +1930,13 @@ export class Motor implements MotorView {
       if (k.stick.y < -0.5) {
         this.attachCd = MOVE.ledgeRegrabDelay;
         this.wallJump(n, L.solid, k, 'ledge'); // S + Space: jump away
+        if (!L.solid.climbable) {
+          // off a PLAIN edge it is a wall move (review B1): its rise is bounded by the airtime's remaining liftCap, and
+          // it counts against the kicks (the hang never rebased the height origin — only standing does)
+          const rise = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+          this.vel.y = Math.min(this.vel.y, Math.sqrt(2 * MOVE.gravity * rise));
+          this.kicks++;
+        }
         return this.airMove(k);
       }
       this.jumpPending = false;
@@ -1953,7 +1965,20 @@ export class Motor implements MotorView {
       this.vel.y = 0;
       this.vaulting = false;
       this.mantlePath = [];
-      if (!this.standable(to)) {
+      // the tolerance only FINDS a candidate surface (review B3): settle onto the CURRENT support, collision-checked, and
+      // ground / refresh only when the feet end within 5 mm of it — else finish in the air (physics lands it normally)
+      let settled = false;
+      if (this.standable(to)) {
+        const sup = this.supportUnder(to);
+        if (sup !== null && to.y - sup <= 0.06 + EPS) {
+          const at = { x: to.x, y: sup + 0.001, z: to.z };
+          if (this.ctx.physics.isFree(this.bounds(this.mantleH, at))) {
+            this.pos.y = at.y;
+            settled = Math.abs(this.pos.y - sup) <= 0.005;
+          }
+        }
+      }
+      if (!settled) {
         // the landing surface is gone (a removed / moved platform): no ground, no refresh, no ground or coyote jump
         this.grounded = false;
         this.canCoyote = false;
@@ -1962,13 +1987,13 @@ export class Motor implements MotorView {
         this.setMode('air');
         return;
       }
-      this.standTicks = 2;
+      // settled on real support: grounded; the budget (fresh walls, height origin, double jump / air dash — R2) is
+      // restored by the standable rule on the next step that is still standing there (a one-tick platform gives none)
+      this.standTicks = 1;
+      this.stood = false;
       this.grounded = true;
-      this.airDashAvailable = true; // R2: a finished mantle restores the air dash
-      this.airJumpAvailable = true;
       this.flow(); // a vault / mantle keeps the chain's speed
       this.dryReset();
-      this.freshReset(); // (standing on the top — re-probed above: a new airtime starts here)
       this.applyQueued();
       this.setMode('ground');
       return;
@@ -1977,6 +2002,7 @@ export class Motor implements MotorView {
     const p = this.pathAt(s);
     const prev = { ...this.pos };
     if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(); // a (dynamic) solid moved in
+    if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(); // (re-checked: never mantle into a hazard)
     this.mantleS = s;
     this.pos.x = p.x;
     this.pos.y = p.y;
@@ -2093,16 +2119,47 @@ export class Motor implements MotorView {
    */
   private standable(p: Vec3): boolean {
     const ph = this.ctx.physics;
-    const at = (x: number, z: number): boolean => {
+    /** The walkable support id under (x, z) within 6 cm below the feet (a solid's id, −1 terrain), else null. */
+    const at = (x: number, z: number): number | null => {
       const g = ph.groundHeight(x, z, p.y + 0.05);
-      if (p.y - g.y > 0.06) return false;
-      return !!g.solid || ph.terrain.normal(x, z).y >= STEEP_NY;
+      if (p.y - g.y > 0.06) return null;
+      if (g.solid) return g.solid.id;
+      return ph.terrain.normal(x, z).y >= STEEP_NY ? -1 : null;
     };
-    if (at(p.x, p.z)) return true;
-    const r = BODY_R - 0.005; // (the body's own corners: core supports a box top under the full radius)
-    let n = 0;
-    for (const [dx, dz] of [[-r, -r], [-r, r], [r, -r], [r, r]]) if (at(p.x + dx, p.z + dz)) n++;
-    return n >= 2;
+    // the CENTRE over walkable support (keeps narrow beams, posts and wall tops)
+    if (at(p.x, p.z) !== null) return true;
+    // else ONE connected surface (one solid, or the terrain) under ≥ 30 % of the footprint area, reaching within half a
+    // radius of the centre — counting corner hits is out (review B2: two narrow strips on one side are not a floor)
+    const R = BODY_R;
+    const by = new Map<number, { n: number; near: boolean }>();
+    let total = 0;
+    for (let i = -3; i <= 3; i++)
+      for (let j = -3; j <= 3; j++) {
+        const dx = (i / 3) * R;
+        const dz = (j / 3) * R;
+        if (dx * dx + dz * dz > R * R + 1e-9) continue;
+        total++;
+        const id = at(p.x + dx, p.z + dz);
+        if (id === null) continue;
+        const e = by.get(id) ?? { n: 0, near: false };
+        e.n++;
+        if (Math.hypot(dx, dz) <= 0.5 * R + 1e-9) e.near = true;
+        by.set(id, e);
+      }
+    for (const e of by.values()) if (e.near && e.n >= 0.3 * total) return true;
+    return false;
+  }
+
+  /** The support height under the CENTRE of p (≤ 6 cm below the feet), else null. */
+  private supportUnder(p: Vec3): number | null {
+    const ph = this.ctx.physics;
+    let best: number | null = null;
+    const r = BODY_R - 0.005;
+    for (const [dx, dz] of [[0, 0], [-r, -r], [-r, r], [r, -r], [r, r]]) {
+      const g = ph.groundHeight(p.x + dx, p.z + dz, p.y + 0.05);
+      if (p.y - g.y <= 0.06 && (best === null || g.y > best)) best = g.y;
+    }
+    return best;
   }
 
   /** Standing on real ground: a fresh wall history, and (dry ground) the double jump and air dash back. */
@@ -2695,6 +2752,7 @@ export class Motor implements MotorView {
     let hang: Vec3 | null = { x: this.pos.x, y: L.top - LOCAL.hangDrop - STAND_HEIGHT, z: this.pos.z };
     if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) hang = ph.isFree(this.bounds(STAND_HEIGHT)) ? { ...this.pos } : null; // under an overhang: hang where we are
     if (!hang) return this.tryMantle(L, k);
+    if (this.inHazard(this.bounds(STAND_HEIGHT, hang))) return false; // (never hang inside a kill volume / hazard zone)
     const wasWall = this.mode === 'wallRun' || this.mode === 'climb' || this.mode === 'wallSlide';
     // a hang on a CLIMBABLE face restores both and makes walls fresh (water ruling e); on a sheer (plain) wall it
     // restores nothing — its mantle onto standable ground does (review B2.5: no refill from any plain-wall contact)
@@ -2739,14 +2797,14 @@ export class Motor implements MotorView {
 
   private tryMantle(L: Ledge, k: Ctl, vault = false, exitSpeed: number = MOVE.mantleExitSpeed): boolean {
     const path = this.planPath(L.dest, L.top + LOCAL.mantleClearance, L.normal, L.destH);
-    if (!path) return false;
+    if (!path) return false; // (planPath's samples are checked against hazard zones too: pathFree)
     // an occupied landing (where the move ENDS — beyond the wall for a vault): no vault / mantle, just collide / hang
     if (this.occupied(L.dest, L.destH) || this.occupied(path[path.length - 1], L.destH)) return false;
     this.mantlePath = path;
     this.mantleCum = [0];
     for (let i = 1; i < path.length; i++) this.mantleCum.push(this.mantleCum[i - 1] + dist3(path[i - 1], path[i]));
     this.lastValid = { ...path[0] };
-    this.airJumpAvailable = true;
+    // (no double-jump refill on ENTRY — review S2: only a supported completion restores it)
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.attachN = { ...L.normal };
@@ -2798,10 +2856,17 @@ export class Motor implements MotorView {
       for (let j = i === 1 ? 0 : 1; j <= n; j++) {
         const f = j / n;
         const p = { x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f), z: lerp(a.z, b.z, f) };
-        if (!ph.isFree(this.bounds(h, p))) return false;
+        const bb = this.bounds(h, p);
+        if (!ph.isFree(bb) || this.inHazard(bb)) return false; // (a grab / mantle never carries the body into a hazard)
       }
     }
     return true;
+  }
+
+  /** The box overlaps a kill volume or a deep-water hazard zone (review B4: no grab / transfer / mantle into one). */
+  private inHazard(b: Box3): boolean {
+    const ph = this.ctx.physics;
+    return ph.inZone(b, 'killVolume') || ph.inZone(b, 'deepWater');
   }
 
   /**
@@ -2958,12 +3023,27 @@ export class Motor implements MotorView {
    * overhang deeper than ≈ 1 m is not grabbed from the wall. The hang pose (outside the edge, facing the building), the
    * way there and a standing destination on top must all be free. Null when nothing qualifies.
    */
-  eaveAhead(): { ledge: Ledge; hang: Vec3 } | null {
+  eaveAhead(k: Ctl): { ledge: Ledge; hang: Vec3 } | null {
     const ph = this.ctx.physics;
-    let d: Vec3;
-    if (this.mode !== 'air') d = { x: -this.attachN.x, y: 0, z: -this.attachN.z };
-    else if (this.speedXZ() > 0.5) d = unitXZ(this.vel);
-    else d = forwardFromYaw(this.yaw);
+    const COS60 = 0.5;
+    // MOVEMENT INTENT toward the edge (review S1): attached — the wall (a climb / run up always transfers; an along-run
+    // or a cling only with the stick held toward its wall: a kick wins otherwise); in the air — the stick, or a
+    // horizontal velocity ≥ 2 m/s (not right after a wall kick: then only the stick counts). No facing fallback.
+    let ray: Vec3 | null = null;
+    let stickDir: Vec3 | null = k.wishMag > 0.1 ? { x: k.wish.x / k.wishMag, y: 0, z: k.wish.z / k.wishMag } : null;
+    let velOk = false;
+    if (this.mode !== 'air') {
+      const wn = this.mode === 'climb' ? this.attachN : (this.wallNormal ?? this.attachN); // (the wall being run / slid on)
+      const w = { x: -wn.x, y: 0, z: -wn.z };
+      const lifting = this.mode === 'climb' || (this.mode === 'wallRun' && this.runUp);
+      if (!lifting && !(stickDir && dotXZ(stickDir, w) >= COS60)) return null;
+      ray = w;
+      stickDir = w;
+    } else {
+      velOk = this.speedXZ() >= LOCAL.eaveMinSpeed && this.sinceWallKick > LOCAL.kickFlight;
+      ray = stickDir ?? (velOk ? unitXZ(this.vel) : null);
+    }
+    if (!ray) return null;
     const top = this.pos.y + this.height;
     const reach = LOCAL.eaveReach;
     const probe: Box3 = {
@@ -2979,32 +3059,41 @@ export class Motor implements MotorView {
       const T = b.max.y;
       if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
       if (!climbing && !o.climbable && T > edgeCap) continue;
-      // the edge along d: backward out of the slab (under it) or forward into it (about to pass under)
+      // the edge along the ray: backward out of the slab (under it) or forward into it (about to pass under); the
+      // normal comes from the same FINITE crossing (no zero normals on cardinal rays)
       const inside = boxContainsXZ(b, this.pos.x, this.pos.z);
-      const dir = inside ? { x: -d.x, z: -d.z } : { x: d.x, z: d.z };
-      let t = Infinity;
-      let nrm: Vec3 | null = null;
-      const tx = dir.x > 1e-6 ? ((inside ? b.max.x : b.min.x) - this.pos.x) / dir.x : dir.x < -1e-6 ? ((inside ? b.min.x : b.max.x) - this.pos.x) / dir.x : Infinity;
-      const tz = dir.z > 1e-6 ? ((inside ? b.max.z : b.min.z) - this.pos.z) / dir.z : dir.z < -1e-6 ? ((inside ? b.min.z : b.max.z) - this.pos.z) / dir.z : Infinity;
-      if (inside) {
-        t = Math.min(tx, tz);
-        nrm = tx < tz ? { x: Math.sign(dir.x), y: 0, z: 0 } : { x: 0, y: 0, z: Math.sign(dir.z) };
-      } else {
-        // entering: the later of the two slab-plane crossings, if it lands on the slab's face
-        const tt = Math.max(tx === Infinity ? -Infinity : tx, tz === Infinity ? -Infinity : tz);
-        if (!Number.isFinite(tt) || tt < 0) continue;
-        const ex = this.pos.x + dir.x * tt, ez = this.pos.z + dir.z * tt;
-        if (ex < b.min.x - 1e-6 || ex > b.max.x + 1e-6 || ez < b.min.z - 1e-6 || ez > b.max.z + 1e-6) continue;
-        t = tt;
-        nrm = tx >= tz ? { x: -Math.sign(dir.x), y: 0, z: 0 } : { x: 0, y: 0, z: -Math.sign(dir.z) };
+      const dir = inside ? { x: -ray.x, z: -ray.z } : { x: ray.x, z: ray.z };
+      const cross: { t: number; n: Vec3 }[] = [];
+      if (Math.abs(dir.x) > 1e-6) {
+        const px = inside ? (dir.x > 0 ? b.max.x : b.min.x) : dir.x > 0 ? b.min.x : b.max.x;
+        cross.push({ t: (px - this.pos.x) / dir.x, n: { x: inside ? Math.sign(dir.x) : -Math.sign(dir.x), y: 0, z: 0 } });
       }
+      if (Math.abs(dir.z) > 1e-6) {
+        const pz = inside ? (dir.z > 0 ? b.max.z : b.min.z) : dir.z > 0 ? b.min.z : b.max.z;
+        cross.push({ t: (pz - this.pos.z) / dir.z, n: { x: 0, y: 0, z: inside ? Math.sign(dir.z) : -Math.sign(dir.z) } });
+      }
+      if (!cross.length) continue;
+      let pick: { t: number; n: Vec3 };
+      if (inside) pick = cross.reduce((m, c) => (c.t < m.t ? c : m));
+      else {
+        pick = cross.reduce((m, c) => (c.t > m.t ? c : m));
+        if (pick.t < 0) continue;
+        const ex = this.pos.x + dir.x * pick.t, ez = this.pos.z + dir.z * pick.t;
+        if (ex < b.min.x - 1e-6 || ex > b.max.x + 1e-6 || ez < b.min.z - 1e-6 || ez > b.max.z + 1e-6) continue;
+      }
+      const t = pick.t;
+      const nrm: Vec3 | null = pick.n;
+      // intent toward the building through this edge: the stick within 60°, or the velocity ≥ eaveMinSpeed into it
+      const into = { x: -nrm.x, y: 0, z: -nrm.z };
+      const intent = (!!stickDir && dotXZ(stickDir, into) >= COS60) || (velOk && dotXZ(this.vel, into) >= LOCAL.eaveMinSpeed);
+      if (!intent) continue;
       if (!nrm || t > reach) continue;
       const ex = this.pos.x + dir.x * t, ez = this.pos.z + dir.z * t;
       // hang outside the edge, facing the building; the way out from under it and up must be free
       const hang = { x: ex + nrm.x * (BODY_R + 0.03), y: T - LOCAL.hangDrop - STAND_HEIGHT, z: ez + nrm.z * (BODY_R + 0.03) };
       if (nrm.x !== 0) hang.z = this.pos.z;
       else hang.x = this.pos.x;
-      if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) continue;
+      if (!ph.isFree(this.bounds(STAND_HEIGHT, hang)) || this.inHazard(this.bounds(STAND_HEIGHT, hang))) continue;
       const via = { x: hang.x, y: Math.min(this.pos.y, hang.y), z: hang.z };
       if (!this.pathFree([{ ...this.pos }, { x: via.x, y: this.pos.y, z: via.z }, hang], this.height)) continue;
       // a standing (or crouched) place on top, just inside the edge
@@ -3211,6 +3300,7 @@ export class Motor implements MotorView {
     if (solid) this.markWall(solid, n, 'jump');
     this.flow();
     this.yaw = yawOf(this.vel);
+    this.sinceWallKick = 0; // every jump off a wall (climb leap, ledge / eave jump-away) opens combat's drop window
     // (no double-jump refill from any wall: plan §10.4 / review B2)
     this.lastWallSolid = solid;
     this.lastWallN = { ...n };
@@ -3231,7 +3321,7 @@ export class Motor implements MotorView {
     this.fallT = 0;
     this.setMode('air');
     // stepping onto a too-steep slope is not leaving ground, and a toe on a sliver was never standing: no coyote jump
-    this.canCoyote = !this.steepN && this.standTicks >= 2;
+    this.canCoyote = !this.steepN && this.stood;
     this.airTime = 0;
     this.crawling = false;
     this.tryStand();
@@ -3277,8 +3367,10 @@ export class Motor implements MotorView {
     // only a STANDABLE landing refreshes the budget: at once after a real landing (vertical speed absorbed), else
     // after standTicks ≥ 2 grounded steps on standable support (groundTick) — never from a toe on a sliver
     this.standTicks = 0;
+    this.stood = false;
     if (impact >= LOCAL.minLandImpact && this.standable(this.pos)) {
       this.standTicks = 2;
+      this.stood = true;
       this.standRefresh();
     }
     this.leapT = 0;
@@ -3569,7 +3661,10 @@ export class Motor implements MotorView {
     // EVERY grounded step (landing, step-up, slide, a mantle's last frame, a bank out of the water, a snap) passes here;
     // the budget refreshes only on STANDABLE support held for ≥ 2 steps (the same predicate land() uses)
     this.standTicks = this.standable(this.pos) ? this.standTicks + 1 : 0;
-    if (this.standTicks >= 2) this.standRefresh();
+    if (this.standTicks >= 2) {
+      this.stood = true;
+      this.standRefresh();
+    }
     const dry = !water || this.pos.y > water.surfaceY + 0.02;
     if (!dry && sp < MOVE.skimMinSpeed) this.calmTick(); // standing / wading in water
     if (dry) {
