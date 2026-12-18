@@ -5,6 +5,35 @@ import { terrainFromFn } from '../../core/terrain';
 import { mapleLeaves } from './leaves';
 import { cultivar } from './nature';
 
+it('sheds from dense crowns across cell seams, not from isolated trees or the cliff above',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(-24,-24,1,49,49,()=>0);
+  level.decor=(['maple','blossom','bamboo','pine','pine','bamboo','pine'] as const).map((kind,id)=>({
+    kind,id,scale:1,seed:id,yaw:0,tag:id===3?'cedar':undefined,
+    pos:{x:id===5?-15:6+id,y:id===6?15:0,z:0},
+  }));
+  const {mesh,update}=mapleLeaves(level),eye=new T.Vector3();
+  update(eye,0);
+  const m=new T.Matrix4(),counts=[0,0,0,0,0];
+  for(let i=0;i<mesh.count;i++) {
+    mesh.getMatrixAt(i,m);
+    const e=m.elements;
+    if(e[1]===0) continue;
+    counts[e[3]]++;
+    if(e[3]===2) {
+      expect(e[13]+e[1]).toBeGreaterThan(6.7);
+      expect(Math.hypot(e[12]-2.6-8,e[14])).toBeLessThan(.851);
+    }
+  }
+  expect(counts).toEqual([28,12,2,3,3]);
+  const array=mesh.instanceMatrix.array;
+  update(eye.set(45,0,0),1);
+  expect(mesh.visible).toBe(false);
+  update(eye.set(7,0,0),2);
+  expect(mesh.instanceMatrix.array).toBe(array);
+  mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
+});
+
 it('shares the same six hardwood variants and a single bounded wind buffer', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(-16,-16,1,40,40,(x,z) => x*.27+z*.06);
