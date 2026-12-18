@@ -104,6 +104,17 @@ export interface ReliefInfo {
 const pl = (v: [number, number, number]) => ({ x: v[0], y: v[1], z: v[2] });
 
 /** Distance from (x, z) to segment a–b and the parameter of the nearest point. */
+/**
+ * The air gap between two grid cells EDGE TO EDGE (the Opus reviewer: not centre to centre, which overstates a diagonal
+ * gap by up to ≈ 1.4 m — the size of the 5 % margin): the centres' distance less each square cell's half-extent along
+ * the line between them, cs · (|û_x| + |û_z|) / 2 apiece. Axis-aligned that is one cell; on a diagonal √2 cells.
+ */
+export function edgeGap(dr: number, dc: number, cs: number): number {
+  const h = Math.hypot(dr, dc);
+  if (h === 0) return 0;
+  return Math.max(0, cs * (h - (Math.abs(dr) + Math.abs(dc)) / h));
+}
+
 function segNear(ax: number, az: number, bx: number, bz: number, x: number, z: number): { d: number; t: number } {
   const dx = bx - ax;
   const dz = bz - az;
@@ -514,6 +525,34 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const gr = groups[g0];
       shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[g0][i], gr.lo, gr.hi);
     }
+  // AN ARENA'S SHELF REACHES ONLY 4 m PAST ITS OWN FLOOR (the A2 "mesa": A2's shelf ran on north of its court and
+  // annex up the whole west valley floor as a flat bare plain, the thousand gates' cut wall standing in it as a
+  // free-standing block): beyond its floor in the climb's direction (north of its pads and annexes + 4 m), more than
+  // 4 m from every seed of its group (its paths and pads) and 30 m from its river, an arena's shelf (above the lowest
+  // arena's) gives way to the next shelf up — its escarpment then runs across the valley as one wall
+  {
+    const rp = layoutRiver(layout).points;
+    const arenasL = layout.stops.filter((s) => s.boss && s.pad);
+    for (const A of arenasL.slice(1, -1)) {
+      const P = A.pad!;
+      const ga = label[vidx((P.x0 + P.x1) / 2, (P.z0 + P.z1) / 2)];
+      if (ga + 1 >= G) continue;
+      const floorZ1 = Math.max(P.z1, ...(A.annex ?? []).map((q) => q.z1)) + 4;
+      const up = groups[ga + 1];
+      for (let r = 0; r < tc.rows; r++) {
+        const z = tc.vz(r);
+        if (z <= floorZ1) continue;
+        for (let c = 0; c < cols0; c++) {
+          const i = r * cols0 + c;
+          if (label[i] !== ga || dist[ga][i] <= 4) continue;
+          const x = tc.vx(c);
+          if (rp.some((q) => Math.hypot(q.x - x, q.z - z) < 30)) continue;
+          label[i] = ga + 1;
+          shelfY[i] = up.lo;
+        }
+      }
+    }
+  }
   // the valley SIDES take the group of the floor edge at the same z (a step meets the wall and runs straight up it —
   // where the ribs cut every ledge; a lower group's wall must never stand beside a higher group's floor)
   for (let r = 0; r < tc.rows; r++) {
@@ -2042,6 +2081,47 @@ export function mouthReaches(reaches: River[], pond: AscentLayout['pond']): Rive
   return out;
 }
 
+/**
+ * THE MOUTHS' BANKS ROUND (item 3 of the seam fix): within 12 m of every river mouth on the pond — a reach's end on its
+ * shoreline at its level — the dry ground (never the water, a path's floor, or within 14 m of a hard line) is rounded:
+ * twice, every vertex takes the mean of itself and its neighbours within a 2.5 m step. Returns the vertices moved.
+ */
+export function mouthRound(tc: TerrainComposer, info: ReliefInfo, reaches: readonly River[], pond: AscentLayout['pond']): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const q = (x: number, z: number) => ((x - pond.centre[0]) / pond.rx) ** 2 + ((z - pond.centre[1]) / pond.rz) ** 2;
+  const idx = reaches.map((r) => new RiverIndex(r, 12));
+  const mouths = reaches
+    .map((r) => r.points[r.points.length - 1])
+    .filter((p, k) => Math.abs(Math.sqrt(q(p.x, p.y)) - 1) < 0.05 && Math.abs(reaches[k].surfaceY[reaches[k].surfaceY.length - 1] - pond.surfaceY) < 0.02);
+  let moved = 0;
+  for (const m of mouths)
+    for (let pass = 0; pass < 2; pass++) {
+      const H0 = Float64Array.from(H);
+      tc.forEachIn(rectXZ(m.x - 12, m.y - 12, m.x + 12, m.y + 12), (i, x, z) => {
+        if (Math.hypot(x - m.x, z - m.y) > 12 || info.pathD[i] <= PATH_SHOULDER + 0.5 || info.containD[i] <= 14) return;
+        if (q(x, z) <= 1.02 || idx.some((ri) => {
+          const h = ri.sample(x, z);
+          return !!h && h.dist <= h.halfWidth + 0.5;
+        })) return;
+        const c = i % C;
+        let sum = H0[i];
+        let n = 1;
+        for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) {
+          if (j < 0 || j >= H0.length || Math.abs(H0[j] - H0[i]) > 2.5) continue;
+          sum += H0[j];
+          n++;
+        }
+        const v = sum / n;
+        if (Math.abs(v - H0[i]) > 0.01) {
+          H[i] = v;
+          moved++;
+        }
+      });
+    }
+  return moved;
+}
+
 export function ascentWaterHazards(water: AscentWater, hf: Heightfield, bounds: Box3): { box: Box3; tag: string }[] {
   const out: { box: Box3; tag: string }[] = [];
   const rect = (cx: number, cz: number, f: { x: number; z: number }, a0: number, a1: number, half: number, top: number, tag: string) => {
@@ -2304,6 +2384,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // drew a river sheet above the pond); its last 12 m ease down to that level and WIDEN to 1.8× so the shoreline
   // curves into the mouth; a reach leaving the pond starts at the shoreline the same way round
   const reaches = mouthReaches(split.reaches, layout.pond);
+  // the mouths' banks round into the water (no faceted wedge standing in the shallows)
+  mouthRound(tc, info, reaches, layout.pond);
   // THE POND'S OUTFLOW the same way round: a fall whose lip stands on the pond's edge (its spill) is fed by a short
   // outflow reach from the shoreline (0.5 m inside it) to the lip, at the pond's level — so every fall joins two reaches
   {
@@ -4057,7 +4139,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   // every landing T beyond the line (standable terrain, or a solid's top) within that radius: is the gap inside the
   // motor's air reach for S's run-up (straight level walkable ground behind S, away from T, ≤ 14 m) and the rise?
   // (one cell further than the reach: the gap is measured as the distance less a cell)
-  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
+  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
   const AR = Math.ceil(AIR_RAD / cs);
   const airDisk: [number, number, number][] = [];
   for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_RAD) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
@@ -4075,7 +4157,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     }
     return d;
   };
-  const airPair = (reached: Uint8Array, beyond: (i: number) => boolean): AirPair | null => {
+  const airPair = (reached: Uint8Array, beyond: (i: number) => boolean, arenaId = ''): AirPair | null => {
     const far = new Uint8Array(n);
     let any = false;
     for (let i = 0; i < n; i++)
@@ -4083,7 +4165,33 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         far[i] = 1;
         any = true;
       }
-    if (!any) return null;
+    // (and the solids beyond the line the air rule protects — the Empress pavilion's top from A2's low side — edge to
+    // edge: the launch cell's far edge to the solid's nearest point)
+    const solidsHere = lineSolids(layout).filter((so) => so.arena === arenaId);
+    let bestS: AirPair | null = null;
+    for (const so of solidsHere)
+      for (let i = 0; i < n; i++) {
+        if (!reached[i] || !stand[i] || hazard[i] || !Number.isNaN(water[i])) continue;
+        const x = vx(i);
+        const z = vz(i);
+        const R0 = so.rect;
+        const ddx = Math.max(R0.x0 - x, 0, x - R0.x1);
+        const ddz = Math.max(R0.z0 - z, 0, z - R0.z1);
+        const dd = Math.hypot(ddx, ddz);
+        if (dd > AIR_REACH_MAX_MIRROR + 4 || dd === 0) continue;
+        const gap = Math.max(0, dd - (cs / 2) * ((ddx + ddz) / dd));
+        const rise = so.top - g[i];
+        if (rise > 4 + 1e-9) continue;
+        const reach = airReachAny(rise, 'solid') * AIR_SAFETY;
+        if (reach <= 0) continue;
+        const hSlack = reach - gap;
+        if (!bestS || hSlack > bestS.hSlack) {
+          const tx = clamp(x, R0.x0, R0.x1);
+          const tz = clamp(z, R0.z0, R0.z1);
+          bestS = { leak: hSlack > 0, S: [x, +g[i].toFixed(2), z], T: [tx, +so.top.toFixed(2), tz], runUp: 14, onto: 'solid', gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +(4 - rise).toFixed(2) };
+        }
+      }
+    if (!any) return bestS;
     // (distance to the far side, to skip launch cells out of every reach)
     const dFar = new Float32Array(n).fill(1e6);
     for (let i = 0; i < n; i++) if (far[i]) dFar[i] = 0;
@@ -4115,7 +4223,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const ru = runUpAt(i, (dc * cs) / d, (dr * cs) / d);
         const reach = airReachAny(rise, onto) * AIR_SAFETY;
         if (reach <= 0) continue;
-        const gap = Math.max(0, d - cs);
+        const gap = edgeGap(dr, dc, cs);
         const hSlack = reach - gap;
         if (best && hSlack <= best.hSlack) continue;
         // (the flight must clear what lies between: nothing higher than 3.5 m over the higher end — the late double
@@ -4131,7 +4239,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         if (!best || hSlack > best.hSlack) best = { leak: hSlack > 0, S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], runUp: ru, onto, gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +((onto === 'terrain' ? 3.5 : 4) - rise).toFixed(2) };
       }
     }
-    return best;
+    return bestS && (!best || bestS.hSlack > best.hSlack) ? bestS : best;
   };
   // THE LIP RULE: every reached standable S on the low side within 30 m of a solid top T beyond the line (or of any
   // seal's top): T.y − S.y > lipReachMirror(gap) + LINE_TOP_MARGIN_MIRROR
@@ -4158,7 +4266,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
           const j = rr * C + cc;
           if (!isTop[j]) continue;
-          const gap = Math.max(0, Math.hypot(dr, dc) * cs - cs);
+          const gap = edgeGap(dr, dc, cs);
           const need = lipReachMirror(gap);
           if (need === -Infinity) continue;
           const slack = g[j] - g[i] - (need + LINE_TOP_MARGIN_MIRROR);
@@ -4278,7 +4386,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const rise = hj - g[i];
         if (rise > 4) continue;
         const reach = airReachAny(rise, kind[j] === 0 || wj ? 'terrain' : 'solid') * AIR_SAFETY;
-        if (Math.max(0, d - cs) > reach) continue;
+        if (edgeGap(dr, dc, cs) > reach) continue;
         const ftop = Math.max(g[i], hj) + 3.5;
         let fclear = true;
         for (let u = 1; u < d && fclear; u++) {
@@ -4325,7 +4433,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     }
     }
-    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
+    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond, id), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
     };
   for (const A of arenas.slice(0, -1)) {
     const p = A.pad!;
@@ -5769,6 +5877,19 @@ export function escarpmentFaces(terrain: TerrainData, layout: AscentLayout, info
   return out;
 }
 
+/** The Empress pavilion's body height over A2's floor (the world coder's `crimson-pavilion`, `arenas.ts`). */
+export const EMPRESS_PAVILION_H = 12.6;
+/**
+ * THE SOLIDS BEYOND A LINE that the air rule protects as landings (the Opus re-review of c6d6574: from past seal 1 the
+ * closure missed the Empress pavilion's roof by 0.26 m from a terrace edge, and from the roof went on past seal 2):
+ * A2's pavilion over its annex, its top at the court's y + EMPRESS_PAVILION_H. Each with the arena whose low side it
+ * must be out of reach from.
+ */
+export function lineSolids(layout: AscentLayout): { arena: string; rect: Rect; top: number }[] {
+  const a2 = layout.stops.find((q) => q.id === 'A2');
+  return a2?.annex?.length ? [{ arena: 'A2', rect: a2.annex[0], top: a2.y + EMPRESS_PAVILION_H }] : [];
+}
+
 /** The horizontal margin (m) every hard-line pair keeps beyond the motor's air reach × AIR_SAFETY (the lead's ruling). */
 export const AIR_MARGIN = 2;
 /** The least rise (m) from a launch to a landing `gap` m away (edge to edge) that no long jump makes, with AIR_MARGIN
@@ -5825,14 +5946,20 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
   };
   // (the gap is measured as the distance less a cell: the disk reaches one cell further, so every pair within the air
   // reach by that measure is seen)
-  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
+  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
   const AR = Math.ceil(RAD / cs);
   const disk: [number, number, number][] = [];
   for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
   let lowered = 0;
   const cut = new Uint8Array(N);
   const declared = reliefFeatures(info).list.filter((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment')).map((f) => f.rect);
+  const arenaStops = L.stops.filter((q) => q.boss && q.pad);
+  const solidsBy = lineSolids(L).map((so) => {
+    const st = arenaStops.find((q) => q.id === so.arena)!;
+    return { ...so, ga: info.shelfIndex((st.pad!.x0 + st.pad!.x1) / 2, (st.pad!.z0 + st.pad!.z1) / 2) };
+  });
   for (const ga of groups) {
+    const solidsHere = solidsBy.filter((so) => so.ga === ga);
     // the far side's standable dry ground at its shelf's height, within RAD of the line
     const far = new Uint8Array(N);
     let any = false;
@@ -5844,7 +5971,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       far[i] = 1;
       any = true;
     }
-    if (!any) continue;
+    if (!any && !solidsHere.length) continue;
     // (the launch cells: the low side's ground a walker reaches from its paths and pads — never a crest above a slide
     // band, which nobody stands on — the reach flood then judges the rest, jumps included)
     const walk = new Uint8Array(N);
@@ -5887,13 +6014,23 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       const z = tc.vz(r);
       if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1) || wet(x, z)) continue;
       let cap = Infinity;
-      for (const [dr, dc, d] of disk) {
+      for (const [dr, dc] of disk) {
         const rr = r + dr;
         const cc = c + dc;
         if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
         const j = rr * C + cc;
         if (!far[j]) continue;
-        cap = Math.min(cap, H[j] - safeRise(Math.max(0, d - cs)));
+        cap = Math.min(cap, H[j] - safeRise(edgeGap(dr, dc, cs)));
+      }
+      // (the solids beyond the line: edge to edge — the launch cell's far edge to the solid's nearest point)
+      for (const so of solidsHere) {
+        const R0 = so.rect;
+        const ddx = Math.max(R0.x0 - x, 0, x - R0.x1);
+        const ddz = Math.max(R0.z0 - z, 0, z - R0.z1);
+        const dd = Math.hypot(ddx, ddz);
+        if (dd > RAD) continue;
+        const gap = Math.max(0, dd - (dd > 0 ? (cs / 2) * ((Math.abs(ddx) + Math.abs(ddz)) / dd) : 0));
+        cap = Math.min(cap, so.top - safeRise(gap, 'solid'));
       }
       if (cap < H[i]) {
         H[i] = cap;
