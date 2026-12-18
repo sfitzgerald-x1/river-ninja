@@ -73,7 +73,7 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
   const ascent = (opts.camp ?? 'toll') === 'ascent';
   const deck = ascent ? ASCENT.deck : PLATFORM;
@@ -135,6 +135,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   let lastAtk = -99;
   let sideUntil = -1;
   let sideYaw = 0;
+  // the camper's deck step: a short sneak that never leaves the deck
+  let deckStep: { from: { x: number; z: number }; yaw: number; len: number; until: number } | null = null;
   let panicUntil = -1;
   let panicDir: Action = 'left';
   let lastRoll = -99;
@@ -242,18 +244,44 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
     if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
-      // on the perch with the King below: answer his cleaver tells (a step along the platform), else throw at him
-      const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
-      if (tell && tell.dur - (now - tell.t) <= 0.2 + kd / 20) {
-        // the platform is small: step toward its roomier side, across the cleaver's line
-        const cx = (deck.min.x + deck.max.x) / 2 - p.pos.x;
-        const cz = (deck.min.z + deck.max.z) / 2 - p.pos.z;
-        const away = awayYaw(k.pos);
-        const a = Math.sin(away + D90) * cx + Math.cos(away + D90) * cz >= 0 ? away + D90 : away - D90;
-        sideYaw = a;
-        sideUntil = now + 0.35;
-        return along(p, a, k);
+      // on the perch with the King below (a REAL camper: it stays up there). Room to the deck's edge along a yaw:
+      const room = (yaw: number): number => {
+        const dx = Math.sin(yaw);
+        const dz = Math.cos(yaw);
+        const tx = dx > 1e-6 ? (deck.max.x - p.pos.x) / dx : dx < -1e-6 ? (deck.min.x - p.pos.x) / dx : Infinity;
+        const tz = dz > 1e-6 ? (deck.max.z - p.pos.z) / dz : dz < -1e-6 ? (deck.min.z - p.pos.z) / dz : Infinity;
+        return Math.max(0, Math.min(tx, tz));
+      };
+      // his leap-up tell: drop off the FAR side (the only time a camper leaves the deck)
+      const leap = tells.find((t) => t.enemy === k.id && t.kind === 'slam' && !t.miss && now - t.t >= t.react && now - t.t < t.dur);
+      if (leap) {
+        deckStep = null;
+        sideYaw = awayYaw(k.pos);
+        sideUntil = now + 0.8;
+        return along(p, sideYaw, k, ['forward', 'sprint']);
       }
+      // a deck step under way: a sneak of ≤ 0.8 m, stopping short of the edge
+      if (deckStep) {
+        const moved = Math.hypot(p.pos.x - deckStep.from.x, p.pos.z - deckStep.from.z);
+        if (now < deckStep.until && moved < deckStep.len && room(deckStep.yaw) > 0.45) return along(p, deckStep.yaw, k, ['forward', 'sneak']);
+        deckStep = null;
+      }
+      // answer his cleaver tells: a short step across the cleaver's line toward the roomier side (or a jump in place)
+      const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
+      if (tell && tell.dur - (now - tell.t) <= 0.25 + kd / 20) {
+        const away = awayYaw(k.pos);
+        const [ra, rb] = [room(away + D90), room(away - D90)];
+        const yaw = ra >= rb ? away + D90 : away - D90;
+        const r = Math.max(ra, rb);
+        if (r < 0.9) return aimed(p, k, [], ['jump']); // cornered: a jump in place
+        deckStep = { from: { x: p.pos.x, z: p.pos.z }, yaw, len: Math.min(0.8, r - 0.5), until: now + 0.5 };
+        return along(p, yaw, k, ['forward', 'sneak']);
+      }
+      // keep off the edge: within 0.6 m of one, sneak back toward the deck's middle
+      const cx = (deck.min.x + deck.max.x) / 2;
+      const cz = (deck.min.z + deck.max.z) / 2;
+      const edge = Math.min(p.pos.x - deck.min.x, deck.max.x - p.pos.x, p.pos.z - deck.min.z, deck.max.z - p.pos.z);
+      if (edge < 0.6) return along(p, Math.atan2(cx - p.pos.x, cz - p.pos.z), k, ['forward', 'sneak']);
       if (n - lastAtk >= 24) {
         lastAtk = n;
         return aimed(p, k, [], ['throw']);
@@ -370,6 +398,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
     const inp = policy();
     w.step(inp);
+    opts.onStep?.(w);
     if (king) {
       // wall stuns only (a ledge teeter and a poise stagger are counted apart)
       wallStuns = king.wallStunCount;
