@@ -72,3 +72,17 @@ export async function measureWindow<T>(state: RunState, cleanup: () => T, next: 
   }
   return out;
 }
+
+/**
+ * Run `fn` with `cap.invulnerable` on — the attack workload exists only inside the measurement window — and put the
+ * previous value back on EVERY exit: success, a deadline, a driver failure, a throw.
+ */
+export async function invulnerableDuring<T>(cap: { invulnerable: boolean }, fn: () => Promise<T>): Promise<T> {
+  const before = cap.invulnerable;
+  cap.invulnerable = true;
+  try {
+    return await fn();
+  } finally {
+    cap.invulnerable = before;
+  }
+}

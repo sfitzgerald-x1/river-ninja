@@ -182,3 +182,80 @@ describe('measurement window through the driver hooks', () => {
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
   });
 });
+
+describe('the attack workload (cap.invulnerable)', () => {
+  it('an incoming hit LANDS (applied, damage dealt) but never kills; refill tops HP back up', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    const blow = { attackerId: 99, kind: 'shogunHeavy' as const, damage: 50, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: true };
+    cap.invulnerable = true;
+    try {
+      const r = player.receiveHit(blow, ctx);
+      expect(r.applied).toBe(true); // it lands: the attacker's landed-hit logic runs as in play
+      expect(r.killed).toBe(false);
+      expect(player.alive()).toBe(true);
+      expect(player.hp()).toBe(player.maxHp());
+      (player as unknown as { health: { hp: number } }).health.hp = 1; // a hazard took pips
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // off (and past the landed hit's mercy window): the same blow kills
+    (player as unknown as { health: { invuln: number } }).health.invuln = 0;
+    const r = player.receiveHit({ ...blow }, ctx);
+    expect(r.killed).toBe(true);
+  });
+});
+
+describe('the attack workload and REAL hazards (the test range deep-water pool)', () => {
+  it('a hazard costs a pip and returns the player to safe ground; refill restores HP; the stand point never picks the pool', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const { StandPoint } = await import('./engage');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    cap.player = null; // (this file's earlier test instrumented another player: instrument THIS one, as the page does)
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const damaged: number[] = [];
+    sim.events.on('playerDamaged', (e) => damaged.push(e.hp));
+    // into the pool (zone x −24…−12, z 44…56, y −4…−0.4)
+    const body = player as unknown as { pos: { x: number; y: number; z: number } };
+    body.pos.x = -18;
+    body.pos.z = 50;
+    body.pos.y = -1.5;
+    cap.invulnerable = true;
+    try {
+      // step until the hazard tick (the real hazard path, not an hp assignment), and look at HP RIGHT THEN — before
+      // any later heal (the return pose here is by a checkpoint, which heals on the next step)
+      for (let i = 0; i < 5 && !damaged.length; i++) sim.step(emptyInput(), FIXED_DT);
+      expect(damaged).toEqual([player.maxHp() - 1]);
+      expect(player.hp()).toBe(player.maxHp() - 1);
+      expect(player.alive()).toBe(true);
+      expect(sim.physics.inZone(player.bounds(), 'deepWater')).toBe(false); // returned to safe ground
+      // the workload's per-step refill tops up exactly what the hazard took
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // the stand point: never in the pool, and the pool itself is not a safe fallback
+    const stand = new StandPoint(sim.physics, level);
+    const floor = sim.physics.groundHeight(-18, 50).y;
+    expect(stand.safe(-18, 50, floor)).toBe(false);
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      const p = stand.near({ x: -18, y: floor, z: 50 }, yaw);
+      if (!p) continue;
+      const b = { min: { x: p.x - 0.35, y: p.y + 0.05, z: p.z - 0.35 }, max: { x: p.x + 0.35, y: p.y + 1.7, z: p.z + 0.35 } };
+      expect(sim.physics.inZone(b, 'deepWater') || sim.physics.inZone(b, 'killVolume')).toBe(false);
+    }
+  });
+});
