@@ -25,12 +25,12 @@ import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, Hit
 import { BOSS_NAMES } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
 import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge } from '../shared/hitbox';
@@ -39,6 +39,7 @@ import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
+import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 export const R = RONIN.radius;
 export const H = RONIN.height;
@@ -212,9 +213,11 @@ export class HollowRonin implements BossActor {
   }
 
   // ---------------------------------------------------------------- Actor / boss basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return this.boundsMemo.get(this.pos, R, H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.state !== 'dead';
   }
@@ -500,23 +503,22 @@ export class HollowRonin implements BossActor {
     // an UNREACHABLE player cannot hurt him: projectiles are cut out of the air (no evade, no exposure, no damage).
     // The one exception is deliberate: the opening hit on a DORMANT Ronin is the AMBUSH (it lands and engages him) —
     // from then on this rule applies.
-    if (hit.kind === 'shuriken' && (this.unreachable || (!this.engaged && this.state !== 'dormant' && this.attackerUnreachable(ctx, hit)))) {
+    if (isThrownHit(hit) && (this.unreachable || (!this.engaged && this.state !== 'dormant' && this.attackerUnreachable(ctx, hit)))) {
       return { applied: false, damage: 0, killed: false }; // cut: shared delivery emits the single `deflect`
     }
     // not physically there (vanishing / gone / early portal): the hit finds nothing
     if (this.presence < 0.5) return EVADED;
     const fireTick = hit.kind === 'fire' && poiseOf(hit) === 0;
-    // a burst's SPLASH is area denial he failed to leave: he takes it (only a direct fire hit makes him evade)
-    const splash = (hit as MechanicsHitInfo).splash === true;
     // AMBUSH: the first player hit (not a shuriken) on him while dormant, from behind or from above
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
     // the dormant opener from a thrower he cannot reach: the projectile guard arms at once ("every later one is cut")
-    if (this.state === 'dormant' && hit.kind === 'shuriken' && this.attackerUnreachable(ctx, hit)) {
+    if (this.state === 'dormant' && isThrownHit(hit) && this.attackerUnreachable(ctx, hit)) {
       this.unreachable = true; // the guard arms now; the reset clock is NOT preloaded (it still resets at unreachableReset)
     }
-    // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched
-    if (!ambush && !fireTick && !splash && this.poised()) {
+    // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched — a thrown Fire's burst SPLASH
+    // too (job 3.5b ruling): the evade is a teleport like any other, so Fire can FORCE one and open his exposed window
+    if (!ambush && !fireTick && this.poised()) {
       const src = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       const avoid = hit.kind === 'fire' ? { at: hit.pos, radius: COMBAT_FIRE_BURST } : undefined;
       const to = this.findEvadePoint(ctx, src, avoid);

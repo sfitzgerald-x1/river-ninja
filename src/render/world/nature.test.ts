@@ -27,6 +27,49 @@ it('fits a round woody stem to the narrowest and widest solids at ground, middle
   geometry.dispose(); material.dispose();
 });
 
+it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bole at 2–3 m with one shared draw per part',kind=>{
+  const stem=new Stem({id:21,tag:'trunk',material:'wood',box:box3(-.3,-.6,-.3,.3,6,.3)});
+  stem.fork(.5);
+  const trunk=bole(true).applyMatrix4(stem.transform),p=trunk.attributes.position;
+  let root=0,neck=0;
+  for(let i=0;i<p.count;i++) {
+    const r=Math.hypot(p.getX(i),p.getZ(i));
+    if(Math.abs(p.getY(i))<.16) root=Math.max(root,r);
+    if(p.getY(i)>1.9) neck=Math.max(neck,r);
+  }
+  expect(root).toBeGreaterThan(.29);
+  expect(neck).toBeLessThanOrEqual(.300001);
+  expect(Math.max(...Array.from({length:p.count},(_,i)=>p.getY(i)))).toBeCloseTo(6,4);
+  const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
+  const material=new T.MeshBasicMaterial(),key=cultivar(kind,42,8.6);
+  const forest=new Forest([{kind,stem,seed:42,matrix:new T.Matrix4()}],{variants:new Map([[key,[{geometry,material}]]]),dispose(){}});
+  forest.update(new T.Vector3(),130);
+  const [near,mid]=forest.meshes,m=new T.Matrix4();
+  expect(near.count).toBe(3);
+  for(let i=0;i<3;i++) {
+    near.getMatrixAt(i,m);
+    const pivot=new T.Vector3(0,.405,0).applyMatrix4(m);
+    expect(pivot.y).toBeGreaterThan(1.99);expect(pivot.y).toBeLessThan(2.8);
+    expect(Math.hypot(pivot.x,pivot.z)).toBeLessThan(.001);
+  }
+  forest.update(new T.Vector3(75,0,0),130);expect(mid.count).toBe(1);
+  trunk.dispose();geometry.dispose();material.dispose();near.dispose();mid.dispose();
+});
+
+it('retains all three old cherry grafts at 140 m without extending nearby ordinary cherries',()=>{
+  const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
+  const material=new T.MeshBasicMaterial();
+  const seed=6,variants=new Map([[cultivar('blossom',seed,16),[{geometry,material}]]]);
+  const trees=[1.9,1].map((s,id)=>({kind:'blossom' as const,seed,matrix:new T.Matrix4().makeScale(s,s,s),
+    stem:new Stem({id,tag:'trunk',material:'wood',box:box3(-.3,0,-.3,.3,5,.3)})}));
+  const forest=new Forest(trees,{variants,dispose(){}});
+  for(const [distance,count] of [[125,4],[140,3],[190,3],[191,0]]) {
+    forest.update(new T.Vector3(distance,0,0),130);
+    expect(forest.meshes[1].count).toBe(count);
+  }
+  for(const m of forest.meshes)m.dispose(); geometry.dispose();material.dispose();
+});
+
 it('uses stable variants, preserving decor yaw and scale across the two model batches', () => {
   const stem = new Stem({id: 12, tag: 'trunk', material: 'wood', box: box3(-.3, 0, -.3, .3, 5, .3)});
   const matrix = new T.Matrix4().makeRotationY(1.2).scale(new T.Vector3(.9, .9, .9));

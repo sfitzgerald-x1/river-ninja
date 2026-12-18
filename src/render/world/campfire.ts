@@ -54,7 +54,9 @@ export function campfires(decor: Decor[], field: T.Texture) {
             .69*t+5.7*beacon*t*t+(.045+.45*t)*sin(wave*1.23));
           float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
-          fade=(1.-smoothstep(65.+25.*beacon,142.,d))*smoothstep(.0,.08-.05*beacon,t)
+          // Hold the broad wash and dark key line at the far overlook;
+          // ordinary cooking fires and braziers still fade locally.
+          fade=(1.-smoothstep(65.+85.*beacon,142.+48.*beacon,d))*smoothstep(.0,.08-.05*beacon,t)
             *(1.-smoothstep(.32+.28*beacon,1.,t))*(1.+.76*beacon);
         }else{
           float phase=clock*(5.1+1.8*sin(4.*k))+k*2.39;
@@ -110,7 +112,8 @@ export function campfires(decor: Decor[], field: T.Texture) {
       for(let i=0;i<sites.length;i++) {
         const site=sites[i], d=eye.distanceToSquared(site.pos);
         if (d<best) { best=d; nearest=site; }
-        if (d>145*145) continue;
+        const range=heights[i]>15 ? 193 : 145;
+        if (d>range*range) continue;
         let slot=count;
         if (count===distance.length) {
           slot=0;

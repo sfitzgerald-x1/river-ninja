@@ -12,6 +12,7 @@ import {
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
+import { Silks } from './silks';
 import { KingStep } from './kingStep';
 import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
@@ -164,6 +165,9 @@ export class Rig {
   private master: boolean;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
+  private ghostTime = 0;
+  private iaiLoad = 0;
+  readonly silks?: Silks;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
@@ -292,11 +296,12 @@ export class Rig {
       this.parts[name] = o;
       return o;
     };
+    if (variant === 'dragonEmpress') this.silks = new Silks();
     const b = this.master;
     socket(
       'hood',
       'Head',
-      b ? 0.396 : variant === 'hollowRonin' ? 0.385 : 0.437,
+      b ? 0.396 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -355,8 +360,16 @@ export class Rig {
     const a = v.anim;
     if (this.fall?.active) return this.fall.clip;
     if (strafing(v)) return 'Sword_Idle';
+    if (this.silks && a !== 'dead') return 'Idle_Loop';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
+    // The travelling clips turn through the victim and bury the kasa.
+    // Keep the shoulders facing the target for the hand-led iai instead.
+    if (
+      this.variant === 'hollowRonin' &&
+      (a === 'portal' || a === 'windup' || a === 'attack' || a === 'thrust' || a === 'recover')
+    )
+      return 'Idle_Loop';
     if (this.king && a !== 'dead') return 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush')) return 'Sword_Dash';
     if (a === 'levitate' || (a === 'cast' && !throwing(v))) return 'Idle_Loop';
@@ -442,6 +455,9 @@ export class Rig {
     if (this.fall?.active) seconds = this.fall.seconds;
     else if (stroke(a)) seconds = 0.15;
     else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    // The silks supply the breathing motion. Stay on the held shoulder
+    // frame across charge resets so the VFX palm does not drift with IK.
+    else if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
     // leave it early and rise onto the same two world-space plants instead.
@@ -789,7 +805,7 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
-  pose(v: CharacterView, dt: number) {
+  pose(v: CharacterView, dt: number, clothDt = dt) {
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -905,6 +921,52 @@ export class Rig {
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
+    if (v.boss === 'hollowRonin' && this.drawn && a !== 'dead') {
+      this.ghostTime += dt;
+      const load =
+        a === 'windup'
+          ? smoothstep(0, 0.7, v.animProgress)
+          : a === 'portal'
+            ? 1
+            : a === 'thrust' || a === 'attack'
+              ? 1 - smoothstep(0, 0.83, v.animProgress)
+              : a === 'recover'
+                ? this.iaiLoad * (1 - smoothstep(0.24, 0.83, v.animProgress))
+                : 0;
+      if (a !== 'recover') this.iaiLoad = load;
+      if (v.grounded) this.scene.position.y -= (a === 'walk' ? 0.21 : 0.336) + 0.082 * load;
+      this.nodes.spine_01.rotateX(0.39 + 0.09 * load);
+      this.nodes.Head.rotateZ(0.145 + 0.055 * Math.sin(this.ghostTime * 1.94));
+      this.scene.updateMatrixWorld(true);
+      if (v.grounded) {
+        for (let i = 0; i < 2; i++) {
+          const s = i ? 1 : -1,
+            ball = i ? this.parts.footL : this.parts.footR;
+          const ankle = ball.parent!;
+          if (a === 'walk') {
+            this.point.setFromMatrixPosition(ankle.matrixWorld);
+            this.point.y += 0.21;
+            this.point.x += s * 0.125;
+            ankle.getWorldQuaternion(this.rot);
+            this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 0.85, 0, 1), this.rot);
+            continue;
+          }
+          this.rot
+            .setFromAxisAngle(up, 0.36 * s)
+            .multiply(this.rotation.setFromAxisAngle(this.wallAxis.set(1, 0, 0), 2.106));
+          this.point
+            .set(s * (0.564 + 0.026 * load), 0.014, 0.12 - (0.202 + 0.065 * load) * s)
+            .sub(
+              this.diff
+                .copy(ball.position)
+                .multiplyScalar(this.wallAxis.setFromMatrixColumn(ankle.matrixWorld, 1).length())
+                .applyQuaternion(this.rot),
+            );
+          this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 1.48, 0.12, 1), this.rot);
+        }
+      }
+    }
+    this.silks?.advance(this, v, this.contacts, dt, clothDt);
     if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
@@ -994,6 +1056,22 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
+    if (v.boss === 'hollowRonin') {
+      // Counter the hunch: the eye watches the target under the near rim.
+      const hood = this.parts.hood.matrixWorld;
+      this.point.setFromMatrixPosition(hood);
+      this.point.z *= 0.603;
+      this.point.y += 0.053;
+      hood
+        .makeRotationZ(0.193 + 0.035 * Math.sin(1.94 * this.ghostTime))
+        .multiply(this.toLocal.makeRotationX(-0.105))
+        .scale(this.diff.set(0.65, 0.54, 0.65))
+        .setPosition(this.point);
+      this.parts.offhand.matrixWorld.identity();
+      this.parts.sash.matrixWorld
+        .makeRotationY(0.104 * Math.sin(this.ghostTime * 2.2))
+        .setPosition(this.point.setFromMatrixPosition(this.parts.chest.matrixWorld));
+    }
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);

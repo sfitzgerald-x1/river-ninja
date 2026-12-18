@@ -27,7 +27,7 @@ export class Pond {
     this.mirror.position.y=2*this.y;
     this.scene.add(this.mirror);
     this.scene.background=new T.Color('#dae3e0');
-    const geometry=riverGeometry(r)[0].geo;
+    const geometry=riverGeometry(r);
     this.bounds=geometry.boundingBox!;
     this.mesh=new T.Mesh(geometry,new T.ShaderMaterial({
       fog:true, side:T.DoubleSide,
@@ -124,6 +124,9 @@ export class Pond {
     });
     this.last.makeScale(0,0,0);
   }
+
+  /** Warm the same scene and render target that will draw the reflection. */
+  warmExtra() { return { scene:this.scene, target:this.target }; }
 
   update(renderer:T.WebGLRenderer,camera:T.Camera,time:number) {
     this.mesh.material.uniforms.time.value=time;

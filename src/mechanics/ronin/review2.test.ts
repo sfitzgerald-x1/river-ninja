@@ -211,13 +211,13 @@ describe('S1 / S2 / S3 / S4', () => {
     expect(v.length).toBe(1);
     expect(v[0].time - t0).toBeLessThanOrEqual(RONIN_AI.lostStrikeWithin + 1e-6);
   });
-  it('S4: a poised Ronin takes a burst\'s SPLASH; a direct fire hit makes him evade', () => {
+  it('S4 (superseded by the job 3.5b ruling): a poised Ronin EVADES a burst\'s SPLASH as he evades a direct fire hit', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
     const h = makeHit(w.player, r, { kind: 'fire', damage: 18, poiseDamage: 25, knockback: 0 }) as MechanicsHitInfo;
     h.splash = true;
-    expect(deliverHit(w.ctx(), r, h).applied).toBe(true);
+    expect(deliverHit(w.ctx(), r, h).applied).toBe(false);
     const w2 = engaged();
     w2.run(0.3);
     expect(deliverHit(w2.ctx(), w2.ronin, makeHit(w2.player, w2.ronin, { kind: 'fire', damage: 18, poiseDamage: 25, knockback: 0 })).applied).toBe(false);
