@@ -6,7 +6,7 @@ import type { Rig } from './pose';
 
 const forward = new T.Vector3(0, 0, 1);
 export function arrowGeometry() {
-  // +Z along velocity. 0.80 m wooden shaft plus 0.13 m exposed head;
+  // +Z along velocity. 0.93 m overall: 0.80 m wooden shaft plus 0.13 m exposed head;
   // the arrow tip, not the middle of the shaft, is the impact point.
   const shapes = [
     new T.CylinderGeometry(0.012, 0.012, 0.8, 6).rotateX(Math.PI / 2).translate(0, 0, -0.53),

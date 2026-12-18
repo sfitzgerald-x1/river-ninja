@@ -1,10 +1,11 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterKind, type CharacterView, type AnimState } from '../../core/contract';
-import { clamp, yawOf } from '../../core/math';
+import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Joint } from './model';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
+import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { Bow, drawingBow } from './bow';
 
@@ -23,6 +24,9 @@ const actions: Partial<Record<AnimState, string>> = {
   wallRunUp: 'Climb_Up_Loop',
   wallSlide: 'Climb_Down_Loop',
   ledgeHang: 'Climb_Idle_Loop',
+  wallCling: 'Climb_Idle_Loop',
+  dropAttack: 'NinjaJump_Land',
+  dropLand: 'NinjaJump_Land',
   portal: 'Crouch_Idle_Loop',
   leapStrike: 'Sword_Dash',
   mantle: 'ClimbLedge',
@@ -58,6 +62,9 @@ const timed = new Set<AnimState>([
   'mantle',
   'vault',
   'land',
+  'wallCling',
+  'dropAttack',
+  'dropLand',
   'hurt',
   'stagger',
   'windup',
@@ -73,6 +80,8 @@ const armed = new Set<AnimState>([
   'chargeWindup',
   'chargeSpin',
   'assassinate',
+  'dropAttack',
+  'dropLand',
   'windup',
   'attack',
   'leapStrike',
@@ -102,6 +111,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private pitch?: T.AnimationAction;
   private bow?: Bow;
+  private heavy?: Heavy;
   private contacts = new Contacts();
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
@@ -116,6 +126,8 @@ export class Rig {
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
+  private clingYaw?: number;
+  private launchYaw = 0;
   private nodes: Record<string, T.Object3D> = {};
   private point = new T.Vector3();
   private diff = new T.Vector3();
@@ -188,6 +200,7 @@ export class Rig {
   constructor(
     private lib: Library,
     kind: CharacterKind,
+    variant?: CharacterView['ninjaClass'],
   ) {
     const { body, scene } = lib.instance();
     this.scene = scene;
@@ -196,7 +209,12 @@ export class Rig {
     this.boss = kind === 'shogun';
     this.scale = this.boss ? 1.325 : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
-    if (!this.boss) this.motion = new Motion(this.nodes);
+    if (variant === 'heavy') {
+      this.scale = 1.099;
+      this.heavy = new Heavy(this.nodes);
+      this.nodes.upperarm_l.scale.setScalar(1.1);
+      this.nodes.upperarm_r.scale.setScalar(1.1);
+    } else if (!this.boss) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -261,8 +279,13 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.heavy && a !== 'dead' && a !== 'assassinated')
+      return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
+    if (a === 'sit') return 'GroundSit_Idle_Loop';
+    if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
     if (a === 'swipe') return light[v.comboIndex % 3];
+    if (a === 'wallJump' && this.clingYaw !== undefined) return 'NinjaJump_Idle_Loop';
     if (a === 'wallRun' || a === 'wallJump')
       return a === 'wallRun' ? `WallRun_${right ? 'R' : 'L'}_Loop` : `WallRun_Jump_${right ? 'R' : 'L'}`;
     if (this.contacts.clip) return this.contacts.clip;
@@ -317,7 +340,14 @@ export class Rig {
       a === 'thrust' ||
       a === 'bowRelease' ||
       (a === 'throw' && !layer);
-    if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
+    if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (a === 'wallCling') seconds = 0;
+    // The first tenth of NinjaJump_Land unfolds the knees from a tuck.
+    // Use it during the dive; leave the compression and rise for impact.
+    else if (a === 'dropAttack') seconds = 0.096 * smoothstep(0.55, 1, p) * clip.duration;
+    else if (a === 'dropLand') seconds = (0.096 + 0.81 * smoothstep(0.055, 1, p)) * clip.duration;
+    else if (a === 'standUp') seconds = p * clip.duration;
+    else if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
     else if (this.contacts.clip) seconds = this.contacts.sample * clip.duration;
     else if (name.startsWith('Bow_')) {
       if (name === 'Bow_Notch') seconds = p * clip.duration;
@@ -350,7 +380,7 @@ export class Rig {
       // Switching between opposite walls in a single sample is a teleport,
       // not a transition: never blend a right-hand plant into a left one.
       const swapped = a === 'wallRun' && this.active?.getClip().name.startsWith('WallRun_');
-      this.fade = this.active && dt > 0 && !striking && !swapped ? 0 : 1;
+      this.fade = this.active && dt > 0 && !striking && !swapped && a !== 'wallCling' && a !== 'dropLand' ? 0 : 1;
       this.pitch?.stop();
       this.pitch = undefined;
       this.active?.stop();
@@ -360,7 +390,7 @@ export class Rig {
     }
     const rate = gait[name];
     if (rate) {
-      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale), 0.18, 2.65) : 1;
+      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale * (this.heavy ? 1.26 : 1)), 0.18, 2.65) : 1;
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
@@ -368,7 +398,7 @@ export class Rig {
     if (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)
       this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
     // A delayed render may sample the action for the first time at impact.
-    if (a === 'swipe' || a === 'airSwipe') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
+    if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     const act = this.active!;
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
@@ -440,6 +470,7 @@ export class Rig {
     } else {
       for (const key in c) {
         const bone = this.nodes[(key.startsWith('hand') ? 'lowerarm_' : 'calf_') + key.at(-1)];
+        if (v.anim === 'wallCling' && key === 'hand_l') continue;
         this.moveBone(bone, axis, r - this.contacts.clearance(key) - this.support(c[key], axis));
       }
     }
@@ -486,6 +517,109 @@ export class Rig {
     const offset = this.diff.setFromMatrixPosition(sword.matrixWorld).sub(grip);
     sword.matrixWorld.setPosition(grip.setFromMatrixPosition(handR.matrixWorld).add(offset));
   }
+  // Fold the ankles across one another for agura, then open the knees
+  // back into the UAL foot plants before the hips leave the ground.
+  private seated(v: CharacterView) {
+    const fold = v.anim === 'sit' ? 1 : 1 - smoothstep(0.02, 0.33, v.animProgress);
+    if (!fold) return;
+    for (let s = -1; s <= 1; s += 2) {
+      const hand = s < 0 ? this.nodes.hand_r : this.nodes.hand_l;
+      const wrist = this.point.setFromMatrixPosition(hand.matrixWorld);
+      wrist.lerp(
+        this.diff.set(0.245 * s, 0.285, this.scene.position.z - 0.117),
+        v.anim === 'sit' ? 1 : 1 - smoothstep(0, 0.16, v.animProgress),
+      );
+      this.contacts.solve(hand, wrist, false, this.wallAxis.set(s, -0.65, 0));
+      const foot = s < 0 ? this.nodes.foot_r : this.nodes.foot_l;
+      const ankle = this.point.setFromMatrixPosition(foot.matrixWorld);
+      ankle.lerp(
+        this.diff.set(-s * 0.042, s < 0 ? 0.102 : 0.166, this.scene.position.z + (s < 0 ? 0.081 : 0.045)),
+        fold,
+      );
+      this.contacts.solve(foot, ankle, false, this.wallAxis.set(s, 0.36, 0.48));
+      foot.parent!.getWorldQuaternion(this.rot);
+      this.rotation.setFromAxisAngle(this.wallAxis.copy(up).applyQuaternion(this.rot.invert()), -s * fold * 1.54);
+      foot.quaternion.premultiply(this.rotation);
+      foot.updateMatrixWorld(true);
+    }
+  }
+  // GroundSit_Exit plants the right palm behind the hip before pushing up.
+  // Lay the katana there, edge out, then follow the socket as the palm lifts.
+  private restingBlade(v: CharacterView) {
+    const p = v.anim === 'sit' ? 0 : v.animProgress;
+    const blade = this.parts.sword.matrixWorld;
+    blade.decompose(this.point, this.rot, this.diff);
+    const take = clamp((p - 0.16) / 0.086, 0, 1);
+    this.point.lerp(this.wallAxis.set(-0.306, 0.072, this.scene.position.z - 0.444), 1 - take);
+    this.point.y = Math.max(0.072, this.point.y);
+    const draw = clamp((p - 0.382) / 0.35, 0, 1);
+    this.rotation.setFromAxisAngle(up, -0.77);
+    this.rot.slerp(this.rotation, 1 - draw * draw * (3 - 2 * draw));
+    blade.compose(this.point, this.rot, this.diff);
+    this.parts.sash.matrixWorld.makeScale(0, 0, 0);
+    // The split tails would otherwise hang through the ground under the seat.
+    if (p < 0.54) this.parts.hips.matrixWorld.makeScale(0, 0, 0);
+  }
+  // A short three-point catch. Load the low leg under the pelvis, keep the
+  // high palm on the wall and throw the free arm back for the turn.
+  private kick(v: CharacterView) {
+    const holding = v.anim === 'wallCling';
+    const load = holding ? smoothstep(0, 0.11, v.animTime) : 1 - smoothstep(0, 0.084, v.animTime);
+    const release = holding ? 0 : smoothstep(0, 0.12, v.animTime);
+    const { handL, handR } = this.parts;
+    this.scene.position.y -= 0.103 * load;
+    this.scene.position.z -= 0.056 * (1 - release);
+    this.scene.updateMatrixWorld(true);
+    if (release === 1) return;
+    this.contacts.solve(
+      handL,
+      this.point.set(0.46, 1.06 - 0.21 * load, -0.37).lerp(this.diff.setFromMatrixPosition(handL.matrixWorld), release),
+      false,
+      this.wallAxis.set(1, 0, -1),
+    );
+    const free = holding ? 0 : smoothstep(0, 0.073, v.animTime);
+    if (free < 1) {
+      this.contacts.solve(
+        handR,
+        this.point.set(-0.27, 1.54, 0.27).lerp(this.diff.setFromMatrixPosition(handR.matrixWorld), free),
+      );
+      const highFoot = this.nodes.foot_l;
+      this.contacts.solve(
+        highFoot,
+        this.point.set(0.36, 0.59, 0.19).lerp(this.diff.setFromMatrixPosition(highFoot.matrixWorld), free),
+      );
+    }
+    const foot = this.nodes.foot_r;
+    const drive = holding ? 0 : Math.sin(Math.PI * release);
+    this.contacts.solve(
+      foot,
+      this.point
+        .set(-0.21, 0.22, 0.19)
+        .lerp(this.diff.setFromMatrixPosition(foot.matrixWorld), release)
+        .addScaledVector(this.wallAxis.set(0, -0.06, 0.43), drive),
+    );
+  }
+  // Reverse grip: drive the tip first and unfold into a low three-quarter
+  // guard on the way back up. The same final dive pose starts both recoveries.
+  private plunge(v: CharacterView) {
+    const landing = v.anim === 'dropLand';
+    const p = v.animProgress;
+    const draw = landing ? smoothstep(0.22, 0.96, p) : 0;
+    const tuck = landing ? 0 : 1 - smoothstep(0.5, 1, p);
+    const { handR, sword } = this.parts;
+    const wrist = this.point.set(-0.32, 0.704 - 0.084 * tuck + 0.156 * draw, 0.48 - 0.29 * draw);
+    this.contacts.solve(handR, wrist, false, this.diff.set(-1, 0.2, -0.25));
+    handR.quaternion
+      .copy(handR.parent!.getWorldQuaternion(this.rot).invert())
+      .multiply(this.rotation.setFromUnitVectors(up, this.diff.set(0.7, -0.27, 0.65).normalize()));
+    handR.updateMatrixWorld(true);
+    const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
+    grip.x += 0.056;
+    grip.z += 0.059;
+    const pitch = 1.56 - 1.39 * draw;
+    this.rot.setFromAxisAngle(this.diff.set(1, 0, 0), pitch);
+    sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
+  }
   private blade() {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
@@ -514,6 +648,7 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     this.contacts.restore();
+    this.heavy?.restore();
     this.motion?.restore(v, dt);
     this.motion?.update(v, dt);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
@@ -532,11 +667,23 @@ export class Rig {
     }
     const n = v.wallNormal,
       a = v.anim;
+    const cling = a === 'wallCling',
+      dive = a === 'dropAttack' || a === 'dropLand';
     const run = a === 'wallRun',
-      climb = a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang' || a === 'shimmy';
+      climb = cling || a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang' || a === 'shimmy';
     const right = !!n && n.x * Math.cos(v.yaw) - n.z * Math.sin(v.yaw) > 0;
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
+    if (cling) this.launchYaw = this.clingYaw = this.yaw;
+    else if (a !== 'wallJump') this.clingYaw = undefined;
+    else if (this.clingYaw !== undefined) {
+      // The motor releases wallNormal on take-off. Keep facing the plant
+      // for the first push, then unwind into the airborne facing direction.
+      // Unwrap consecutive targets, not the whole half-turn: steering a
+      // fraction past 180 degrees must not reverse the spin mid-kick.
+      this.launchYaw += angleDiff(this.launchYaw, v.yaw);
+      this.yaw = this.clingYaw + (this.launchYaw - this.clingYaw) * smoothstep(0.035, 0.215, v.animTime);
+    }
     if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
@@ -544,14 +691,20 @@ export class Rig {
     this.animate(v, dt, right);
     this.drawn =
       v.ninjaClass !== 'archer' &&
-      (armed.has(a) || this.boss) &&
+      (armed.has(a) || this.boss || !!this.heavy || a === 'sit' || a === 'standUp') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw');
     if (this.boss && a === 'alerted') this.roar(v.animProgress);
+    if (dive) {
+      const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
+      this.tilt(0.48 * lean, 0.24 * lean);
+    }
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
+    if (a === 'sit' || a === 'standUp')
+      this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
     if (this.boss) {
       this.scene.scale.x *= 0.79;
       this.scene.scale.z *= 0.82;
@@ -559,7 +712,12 @@ export class Rig {
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
+    if (this.heavy && this.drawn) {
+      this.heavy.pose(v, this, this.contacts, this.fade);
+      return;
+    }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
       const lower = Math.min(
@@ -614,7 +772,10 @@ export class Rig {
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)
         this.parts[j].matrixWorld.makeScale(0, 0, 0);
-    if (this.drawn) this.blade();
+    if (a === 'sit' || a === 'standUp') this.seated(v);
+    if (dive) this.plunge(v);
+    else if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
+    else if (this.drawn) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
