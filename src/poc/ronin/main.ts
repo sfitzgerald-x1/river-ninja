@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { GameEvents, InputState, Level } from '../../core/contract';
+import type { GameEvents, InputState, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { Input } from '../../core/input';
@@ -36,9 +36,19 @@ const ink = new InkCharacterRenderer();
 ink.init(stage.scene);
 const vfx = new InkVfx();
 vfx.init(stage.scene, stage.camera);
+// the game's REUSED VFX sampler (src/game/main.ts): one result object, valid until the next call — the VFX copies y /
+// normal at once, and the opening ring samples every frame, so the page's allocation profile stays honest
+const vfxGround = { y: 0, normal: { x: 0, y: 1, z: 0 } };
+const vfxGroundHit: { y: number; solid: Solid | null } = { y: 0, solid: null };
 vfx.setGroundSampler((x, z, nearY) => {
-  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
-  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5, vfxGroundHit);
+  vfxGround.y = g.y;
+  if (g.solid) {
+    vfxGround.normal.x = 0;
+    vfxGround.normal.y = 1;
+    vfxGround.normal.z = 0;
+  } else sim.physics.terrain.normalInto(x, z, vfxGround.normal);
+  return vfxGround;
 });
 const hud = new InkHud();
 

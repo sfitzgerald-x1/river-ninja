@@ -40,7 +40,6 @@ import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
-import { exposedLeftView } from '../boss/shared/exposed';
 
 export const R = RONIN.radius;
 export const H = RONIN.height;
@@ -1354,7 +1353,7 @@ export class HollowRonin implements BossActor {
       exposed: this.exposed(),
       // the REAL remaining window: the post-teleport window and / or what is left of the recovery (step-strike 1.0 s,
       // iai 1.1 s), whichever is longer
-      ...exposedLeftView(this.exposed(), this.exposedLeft()),
+      ...(this.exposed() && this.exposedLeft() > 0 ? { exposedLeft: this.exposedLeft() } : {}),
     };
   }
 
