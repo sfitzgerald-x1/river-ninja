@@ -22,7 +22,7 @@ import { boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrap
 import { bodyBox, type Body } from '../../core/physics';
 import { flightPath, solveShot, type ArrowParams } from './ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
-import { contactAllowed, noteContact } from '../bandit/common';
+import { clearContact as clearSquadContact, contactAllowed, noteContact } from '../bandit/common';
 import { fireReachFrom, type FirePathOptions } from '../shared/firepath';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
@@ -548,12 +548,14 @@ export class EmpressActor implements BossActor {
     const sq = this.squad ?? squadFor(c.physics, this.groupId);
     // her deliveries are each their own strike (five bolts of one fan never share the gate); a guard's are its own
     const by = mine ? -(1_000_000 + ++this.contactSeq) : hit.attackerId;
-    if (!contactAllowed(sq, by, c.time)) {
+    // the stamp is owned by the striking ACTOR OBJECT and read against the CURRENT sim: a stamp whose owner was removed or
+    // retired (a replaced group) has expired, a living guard's spacing stands (bandit/common, K-RESUME)
+    const owner: object = mine ? this : (c.actors.find((a) => a.id === hit.attackerId && a !== this) ?? this);
+    if (!contactAllowed(sq, by, c.time, c)) {
       this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
       return refused();
     }
-    noteContact(sq, by, c.time);
-    this.lastStamp = { t: c.time, by };
+    noteContact(sq, by, c.time, owner);
     const r = inner(hit, c);
     this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
     return r;
@@ -623,20 +625,14 @@ export class EmpressActor implements BossActor {
   }
   private adopted = false;
   /**
-   * EMP-RETIRE.1 (B2): the encounter's contact stamp (bandit/common's one-per-squad record, written only by her gate in
-   * her group) is cleared when SHE or a member that is no longer living / in the sim made it — a still-living guard's
-   * spacing stands. Done with the existing API: a stamp at −∞ never withholds anything.
+   * EMP-RETIRE.1 (B2), owner-aware since K-RESUME: her OWN contact stamp is cleared (bandit/common clearContact — only if
+   * she made it); a removed / retired guard's stamp expires by itself (contactAllowed reads the current ctx.actors), and a
+   * still-living guard's spacing stands.
    */
   private clearContact(ctx: SimContext): void {
-    const st = this.lastStamp;
-    if (!st || !this.squad) return;
-    const by = st.by;
-    const living = by >= 0 && by !== this.id && ctx.actors.some((a) => a.id === by && a !== this && a.alive());
-    if (living) return;
-    noteContact(this.squad, 0, -Infinity);
-    this.lastStamp = null;
+    if (this.squad) clearSquadContact(this.squad, this);
+    void ctx;
   }
-  private lastStamp: { t: number; by: number } | null = null;
   /**
    * VARIANT hook (default off: EMPRESS_AI.holdGuardsInOpening): is she alive and OPEN for damage right now — her landing
    * recovery, the broken-cast stun (falling or grounded), a poise-break stagger, her two-cut recovery? Her heavies ask it
@@ -653,7 +649,7 @@ export class EmpressActor implements BossActor {
   /** Would the gate admit a hit of hers now (no stamp)? */
   private gateOpen(ctx: SimContext): boolean {
     const sq = this.squad;
-    return !sq || contactAllowed(sq, -1, ctx.time);
+    return !sq || contactAllowed(sq, -1, ctx.time, ctx);
   }
 
   // ---------------------------------------------------------------- hits

@@ -264,3 +264,39 @@ describe('EMP-RETIRE: retire() leaves nothing behind; the fresh group is a level
     expect(disengaged).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('owner-aware contact stamps (bandit/common K-RESUME): a replaced group inherits no spacing', () => {
+  it("the bandit reviewer's court case: guard 701 slashes, the whole group is replaced on the next tick, the fresh 702's slash lands", () => {
+    const w = court({ heavies: true, playerAt: P0 });
+    w.step();
+    w.engage();
+    // a guard's REAL slash lands (the first admitted guard delivery)
+    let landed: Any | null = null;
+    for (let i = 0; i < 900 && !landed; i++) {
+      w.step();
+      heal(w);
+      landed = (w.empress.deliveries as Any[]).find((d) => d.attackerId !== w.empress.id && d.applied) ?? null;
+    }
+    expect(landed).not.toBeNull();
+    // the next tick: the group is replaced (retired, removed; fresh same-id members)
+    retireGroup(w, [w.empress, ...w.heavies]);
+    const fresh = spawnGroup(w);
+    fresh.empress.update(w.ctx());
+    e(w.player).health.invuln = 0;
+    const g702 = fresh.guards.find((g) => g.id !== landed!.attackerId) ?? fresh.guards[0];
+    const r = deliverHit(w.ctx(), w.player, makeHit(g702, w.player, { kind: 'enemySlash', damage: 1, knockback: 0 }) as HitInfo);
+    console.log(`owner-aware contact: guard ${landed!.attackerId} slashed at ${(landed!.t as number).toFixed(3)} s, replaced; fresh ${g702.id} at ${w.sim.time.toFixed(3)} s → ${JSON.stringify(r)}`);
+    expect(r.applied).toBe(true);
+  });
+
+  it('a LIVING guard keeps its spacing through her full reset (his death): another member inside the window is withheld', () => {
+    const w = court({ heavies: true, playerAt: P0 });
+    w.step();
+    w.engage();
+    e(w.player).health.invuln = 0;
+    expect(deliverHit(w.ctx(), w.player, makeHit(w.heavies[0], w.player, { kind: 'enemySlash', damage: 1, knockback: 0 }) as HitInfo).applied).toBe(true);
+    w.sim.events.emit('playerDied', { pos: { ...w.player.pos } });
+    e(w.player).health.invuln = 0;
+    expect(deliverHit(w.ctx(), w.player, makeHit(w.heavies[1], w.player, { kind: 'enemySlash', damage: 1, knockback: 0 }) as HitInfo).applied).toBe(false);
+  });
+});
