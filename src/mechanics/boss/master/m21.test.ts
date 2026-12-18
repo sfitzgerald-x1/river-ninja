@@ -39,8 +39,8 @@ describe('M2.1 review: the fire path', () => {
     for (const dz of [-0.2, 0, 0.2]) {
       const w = setup(at(2.5 + dz, 0, dz), masterSpawn(at(0, 0, 5)), doorwayLevel());
       w.run(0.05);
-      expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, freeAroundFrom: M.fire.patchRadius + 0.4 })).toBe(true);
-      expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, candidate: { pos: at(2.5, 0, 0), radius: M.fire.patchRadius }, freeAroundFrom: M.fire.patchRadius + 0.4 })).toBe(false);
+      expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect })).toBe(true);
+      expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, candidate: { pos: at(2.5, 0, 0), radius: M.fire.patchRadius } })).toBe(false);
     }
   });
   it("B2': a U-shaped layout (the only way round passes the player's spot): a patch at the bend is refused", () => {
@@ -49,7 +49,7 @@ describe('M2.1 review: the fire path', () => {
     const w = setup(at(-2, 0, 6.8), masterSpawn(at(2, 0, -5)), level);
     w.run(0.05);
     expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect })).toBe(true);
-    expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, candidate: { pos: at(0, 0, 7), radius: M.fire.patchRadius }, freeAroundFrom: M.fire.patchRadius + 0.4 })).toBe(false);
+    expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, candidate: { pos: at(0, 0, 7), radius: M.fire.patchRadius } })).toBe(false);
   });
   it("B2': a full-width kill strip is not a route", () => {
     const level = doorwayLevel();

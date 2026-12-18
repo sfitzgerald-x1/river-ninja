@@ -92,7 +92,7 @@ export const MASTER_AI = {
   feintTime: 0.36, // s in and back
   feintSpeed: 4.5,
   feintChancePerS: 0.5,
-  feintFollowChance: 0.5, // M2.1: a feint is followed by a real chain about half the time…
+  // (M2.4: EVERY admitted feint queues a full chain — see startFeint)
   feintFollow: [0.3, 0.6] as readonly number[], // …this long after it starts
   behindDeg: 100, // M2.1: a player this far off his facing inside behindRange…
   behindRange: 3,
@@ -1203,11 +1203,8 @@ export class ShogunMaster implements BossActor {
       this.preStepUntil = -Infinity;
       this.hesitateUntil = -Infinity;
       // some commits OPEN with a feint (always followed by the real chain): the feint still means something
-      if (d <= MASTER_AI.commitRange + 0.6 && ctx.time >= this.feintNext && !this.opening(p) && this.rng.chance(MASTER_AI.tempoFeint)) {
-        this.feintStart = ctx.time;
-        this.feintUntil = ctx.time + MASTER_AI.feintTime;
-        this.feintFollowAt = ctx.time + this.rng.range(MASTER_AI.feintFollow[0], MASTER_AI.feintFollow[1]);
-        this.feintNext = ctx.time + MASTER_AI.feintEvery + this.rng.range(0, 2);
+      if (d <= MASTER_AI.commitRange + 0.6 && this.feintAdmissible(ctx, p) && this.rng.chance(MASTER_AI.tempoFeint)) {
+        this.startFeint(ctx);
         return;
       }
       if (d <= MASTER_AI.commitRange) {
@@ -1248,11 +1245,8 @@ export class ShogunMaster implements BossActor {
     else this.circle(ctx, tp);
     this.wantYaw = yawToward(this.pos, tp);
     // a FEINT now and then (never into a real opening: a player in his own recovery is cut, not feinted)
-    if (!ready && d <= MASTER_AI.circleRange[1] + 0.6 && d >= MASTER_AI.circleRange[0] - 0.3 && ctx.time >= this.feintNext && !this.playerOpen(p) && this.rng.chance(MASTER_AI.feintChancePerS * dt)) {
-      this.feintStart = ctx.time;
-      this.feintUntil = ctx.time + MASTER_AI.feintTime;
-      this.feintFollowAt = this.rng.chance(MASTER_AI.feintFollowChance) ? ctx.time + this.rng.range(MASTER_AI.feintFollow[0], MASTER_AI.feintFollow[1]) : -1;
-      this.feintNext = ctx.time + MASTER_AI.feintEvery + this.rng.range(0, 2);
+    if (!ready && d <= MASTER_AI.circleRange[1] + 0.6 && d >= MASTER_AI.circleRange[0] - 0.3 && this.feintAdmissible(ctx, p) && this.rng.chance(MASTER_AI.feintChancePerS * dt)) {
+      this.startFeint(ctx);
       return;
     }
     if (this.cooldown > 0 || !this.grounded || !this.seen) return;
@@ -1338,6 +1332,21 @@ export class ShogunMaster implements BossActor {
     return this.inArena(g) ? g : tp;
   }
   /** Is the player in a real opening of his own (attacking / recovering / hurt)? Then he cuts, never feints. */
+  /** ONE admission rule for every feint (the footwork's and the tempo commit's): not before feintNext, never into a
+   *  real opening or the player's own recovery, never while a heavy / sprint attack of his is being watched for a whiff
+   *  (that is answered by the counter). */
+  private feintAdmissible(ctx: SimContext, p: Actor): boolean {
+    return ctx.time >= this.feintNext && !this.whiffWatch && !this.opening(p) && !this.playerOpen(p);
+  }
+  /** A feint: a half-step in with no tell — and a FULL CHAIN queued feintFollow s after it (every admitted feint). The
+   *  follow-up is dropped only if the player has escaped chain range by then, or a real action interrupted him (a
+   *  stagger, a counter, a roar…: setState clears the queue). */
+  private startFeint(ctx: SimContext): void {
+    this.feintStart = ctx.time;
+    this.feintUntil = ctx.time + MASTER_AI.feintTime;
+    this.feintFollowAt = ctx.time + this.rng.range(MASTER_AI.feintFollow[0], MASTER_AI.feintFollow[1]);
+    this.feintNext = ctx.time + MASTER_AI.feintEvery + this.rng.range(0, 2);
+  }
   /** A REAL opening: the player recovering from his own swing that MISSED him / a throw / a landing (not merely hurt;
    *  a player who is landing his swings on him is answered by the counter, not by a 0.5 s tell). */
   private opening(p: Actor): boolean {
@@ -1738,7 +1747,7 @@ export class ShogunMaster implements BossActor {
   pathSurvives(ctx: SimContext, c: Vec3 | null): boolean {
     const p = ctx.player;
     if (!p) return true;
-    return fireLeavesPath(ctx, p.pos, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null, freeAroundFrom: M.fire.patchRadius + 0.4 });
+    return fireLeavesPath(ctx, p.pos, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
   }
   /** The kick approaches stay unburnt: no patch reaching within 0.5 m of a tall, narrow column (a pillar to wall-kick). */
   private nearKickColumn(ctx: SimContext, c: Vec3): boolean {
@@ -1874,6 +1883,36 @@ export class ShogunMaster implements BossActor {
     return r;
   }
 
+  /**
+   * His own travel (the chain's close-in, the cut steps, footwork) stops at the player's BODY: never closer than the
+   * combined radii + 0.05 m centre to centre — so shared separation never has to push the player (no shove). A player
+   * passing through bodies (a dodge's i-frames) is not a wall. Tells and wedge ranges are unchanged.
+   */
+  private clipAtBody(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive() || passesThroughBodies(p)) return;
+    const pb = p.bounds();
+    if (pb.max.y < this.pos.y || pb.min.y > this.pos.y + MH) return;
+    const pr = (pb.max.x - pb.min.x) / 2;
+    const minGap = MR + pr + 0.05;
+    const dx = p.pos.x - this.pos.x;
+    const dz = p.pos.z - this.pos.z;
+    const d = Math.hypot(dx, dz) || 1e-6;
+    const ux = dx / d;
+    const uz = dz / d;
+    const toward = this.vel.x * ux + this.vel.z * uz; // m/s toward the player
+    // the player closing on him this step (walking into him) uses up the room too: he gives that little ground rather
+    // than be run into (a master is not shoved, and does not shove)
+    const pv = (p as unknown as { vel?: Vec3 }).vel;
+    const closing = pv ? Math.max(0, -(pv.x * ux + pv.z * uz)) : 0;
+    const allowed = (d - minGap) / ctx.dt - closing; // may be negative: then he steps back
+    // planted (feet still for the tell's last frames) he never steps IN — only the back-off a walking player forces
+    if (this.planted && allowed >= 0) return;
+    if (toward <= allowed) return;
+    const cut = toward - allowed;
+    this.vel.x -= ux * cut;
+    this.vel.z -= uz * cut;
+  }
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const nonPhysical = this.bodyless(); // no collision / separation of his own while he has no body
@@ -1969,6 +2008,7 @@ export class ShogunMaster implements BossActor {
       return;
     }
     this.vel.y = applyGravity(this.vel.y, dt);
+    if (this.state !== 'rush' && !nonPhysical) this.clipAtBody(ctx);
     const body: Body = { pos: this.pos, vel: this.state === 'rush' ? { x: 0, y: this.vel.y, z: 0 } : this.vel, radius: MR, height: MH };
     const before = { ...this.pos };
     const snap = snapStep(this.pos, this.vel, this.grounded);
