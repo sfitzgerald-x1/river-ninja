@@ -102,6 +102,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef TERRAIN
+        attribute vec3 paintMix;
+        varying vec3 surfaceMix;
+      #endif
       #ifdef WALKING_PATHS
         attribute float damp;
       #endif
@@ -111,6 +115,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       void main(){
         vec4 local=vec4(position,1.);
         tint=color.rgb;
+        #ifdef TERRAIN
+          surfaceMix=paintMix;
+        #endif
         #ifdef USE_INSTANCING
           // Only trunks and canes store a random seed in blue. Moving
           // instance batches (paper charms) need their original pigment.
@@ -148,6 +155,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         uniform vec2 snowBand;
       #endif
       #ifdef TERRAIN
+        varying vec3 surfaceMix;
         uniform sampler2D contactMap;
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
@@ -227,7 +235,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float shale=smoothstep(.36,.69,fine.b+.32*f.r);
           col=mix(col,vec3(.084,.156,.086),lichen*(.43+.26*bank)*(1.-road));
           col=mix(col,vec3(.43,.325,.202),bank*shale*.64*(1.-road));
-          col=mix(col,vec3(.15,.215,.257),slope);
+          // The wall takes its material from the same paint as the floor.
+          // On an incline wash the ochre and sage more deeply, without
+          // replacing painted earth or grass with blue slate.
+          vec3 soil=vec3(.43,.26,.121)*surfaceMix.r+vec3(.174,.294,.084)*surfaceMix.g;
+          vec3 hillside=soil*(.93+.34*grain+.29*pool)+vec3(.15,.215,.257)*surfaceMix.b;
+          float painted=dot(surfaceMix,vec3(1.));
+          col+=slope*(hillside-col*painted);
           #ifdef WALKING_PATHS
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
@@ -432,7 +446,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // Dark clefts fork along near-vertical bedding. Break the
             // repeated 2 m terrain grid with much wider, skewed plates.
             #ifdef TERRAIN
-              float sheer=1.-smoothstep(.29,.7,plane.y);
+              float sheer=surfaceMix.b*(1.-smoothstep(.29,.7,plane.y));
             #else
               float sheer=1.;
             #endif
