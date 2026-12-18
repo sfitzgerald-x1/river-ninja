@@ -55,9 +55,8 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
-  /** Hazard zones suppressed after a FAILED return (M-RETURN 3): only the ones that enclosed the player then, until he
-   *  has left each; every other hazard stays active. */
-  private suppressed = new Set<number>();
+  /** s: hazards are not processed (M-RETURN 2: after a return to an unvalidated spawn — no chain-hits). */
+  private hazardPauseT = 0;
   private warnedUnsafeSpawn = false;
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
@@ -157,7 +156,6 @@ export class Player implements PlayerActor {
   }
 
   respawn(pos: Vec3, ctx: SimContext): void {
-    this.suppressed.clear();
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;
@@ -308,11 +306,8 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    const hb = m.hazardBox(ctx.physics);
-    if (this.suppressed.size) for (const id of [...this.suppressed]) if (!this.hazardZones(ctx, b, hb).some((z) => z.id === id)) this.suppressed.delete(id);
-    const fell = m.pos.y < ctx.level.bounds.min.y + 2;
-    const touching = fell || ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(hb, 'deepWater');
-    if (touching && (fell || this.hazardZones(ctx, b, hb).some((z) => !this.suppressed.has(z.id)))) {
+    this.hazardPauseT = Math.max(0, this.hazardPauseT - dt);
+    if (this.hazardPauseT <= 0 && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
       if (this.health.invuln <= 0 && !this.berserk) {
         // (berserk: the hazard still returns him to safe ground, without costing a pip — ABILITY.berserk.hazardReturn)
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
@@ -404,22 +399,15 @@ export class Player implements PlayerActor {
   }
 
   /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
-  /** The hazard zones (kill volumes; deep water against the water-column box) the body overlaps now. */
-  private hazardZones(ctx: SimContext, b: { min: Vec3; max: Vec3 }, hb: { min: Vec3; max: Vec3 }): { id: number }[] {
-    const hit = (z: { box: { min: Vec3; max: Vec3 } }, q: { min: Vec3; max: Vec3 }) =>
-      q.min.x < z.box.max.x && q.max.x > z.box.min.x && q.min.y < z.box.max.y && q.max.y > z.box.min.y && q.min.z < z.box.max.z && q.max.z > z.box.min.z;
-    return ctx.level.zones.filter((z) => (z.kind === 'killVolume' && hit(z, b)) || (z.kind === 'deepWater' && hit(z, hb)));
-  }
-
   private returnToSafeGround(ctx: SimContext): void {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     const safe = m.safeReturn(ctx.physics);
     if (safe) return m.reset(safe, ctx.physics);
-    // nothing validates anywhere (shore, last safe ground, checkpoint and spawn, each with its rings) — a level bug: the
-    // player STAYS where he is; only the hazard zones that enclose him now are suppressed until he has left each (new
-    // hazards stay active); one dev warning
-    for (const z of this.hazardZones(ctx, m.bounds(), m.hazardBox(ctx.physics))) this.suppressed.add(z.id);
+    // nothing validates anywhere — a level bug (an unsafe spawn): the authored spawn AS AUTHORED (reset's placement is
+    // bounded: never lifted up a wall), a mercy window so a hazard there cannot chain-hit, and one dev warning
+    m.reset(ctx.level.spawns.player, ctx.physics);
+    this.hazardPauseT = PLAYER.hurtInvuln;
     if (!this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
       console.warn('[player] no safe return validates anywhere (shore, last safe ground, checkpoint, spawn): the level spawn is unsafe');
