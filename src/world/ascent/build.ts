@@ -10,10 +10,10 @@ import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove,
 import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { rectXZ } from '../terrain';
-import { deepWaterBoxes } from '../water';
 import { BOSS_IDS, buildArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, stop, type AscentPath, type PlannedClass } from './layout';
+import { mergedDeepWater } from './hazards';
 import { carveWater, flattenLayout, inCorridor, newComposer, placeholderRelief } from './relief';
 
 export const ASCENT_NAME = 'The Ascent';
@@ -437,7 +437,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     for (const sd of b.solids.slice(n0)) hookSolids.push(sd.id);
   }
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
-  for (const r of [rv.upper, rv.lower]) for (const box of deepWaterBoxes(r, b.hf, bounds)) b.zone('deepWater', box, 'river');
+  // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
+  for (const box of mergedDeepWater([rv.upper, rv.lower], [rv.pond, rv.channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed };
   const level = b.build(bounds, backdrop);
