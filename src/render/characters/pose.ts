@@ -343,8 +343,8 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
-    if (this.silks && a !== 'dead') return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
+    if (this.silks && a !== 'dead') return 'Idle_Loop';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
