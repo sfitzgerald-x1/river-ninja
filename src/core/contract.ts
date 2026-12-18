@@ -321,6 +321,21 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
+   *  physics, AI and validators never read these. Absent = none drawn. */
+  paths?: LevelPath[];
+}
+
+export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
+/** A walking path's centre line. `earth` and `stone` are painted as a terrain wash from the polyline and width; `stairs`
+ *  and `boards` are already solids (stair steps, bridges), so the wash only meets them cleanly. */
+export interface LevelPath {
+  id: string; // e.g. 'grove', 'toll-road', 'gate-stairs'
+  points: Vec3[]; // centre line on the ground, in walking order (≥ 2)
+  width: number; // m, typically 3–4
+  surface: PathSurface;
+  /** The critical path through the level: painted stronger than side paths and readable from ~30 m. */
+  main?: boolean;
 }
 
 export type ParkourMove = 'wallRun' | 'wallKick' | 'gap' | 'ledge' | 'mantle' | 'vine' | 'runUp' | 'shimmy' | 'drop';
