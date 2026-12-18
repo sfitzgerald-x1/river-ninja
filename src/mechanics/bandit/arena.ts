@@ -3,7 +3,7 @@
 //   (x −2.5 … 2.5, Fort.gate), crate stacks off two clear 16 m lanes that end in the palisade:
 //     LANE E: z = 2, from x = −2 east to the east palisade (x 14.7)      — bait a charge into the wall
 //     LANE N: x = −6, from z = −2 north to the north palisade (z 14.7)
-//   a cook fire at (−2, −6) with four sitting bandits around it (scene 1), a watch platform (a 3 m crate stack, NE),
+//   a cook fire at (−2, −6) with four sitting bandits around it (scene 1), a watch platform (a 3 m stack mid-yard, ≥ 12 m from the wall),
 //   Fort.entrances: the gate + three wall-top stretches (W, E, N) where henchmen vault in.
 import type { Decor, EnemySpawn, Fort, Level, Solid, Zone } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -28,6 +28,12 @@ export const CAMP = {
 } as const;
 
 /** The camp's solids (palisade + crate stacks + watch platform). Ids are allocated per call: identical calls, identical ids. */
+/**
+ * The watch platform (a perch: 3 m deck, 2.4 × 2.4 m — room for the King to leap onto it). Every point of it is ≥ 12 m
+ * inside the palisade's inner face.
+ */
+export const PLATFORM = { min: { x: 0, z: -2.4 }, max: { x: 2.4, z: 0 }, top: 3.0 } as const;
+
 export function campSolids(): Solid[] {
   let ids = 31_000;
   const S = (b: Box3, material: Solid['material'], tag: string, extra: Partial<Solid> = {}): Solid => ({ id: ids++, box: b, material, tag, group: CAMP.fortId, ...extra });
@@ -48,12 +54,10 @@ export function campSolids(): Solid[] {
     S(box3(2, 0, 9, 3.6, 1.2, 10.6), 'wood', 'crate'),
     S(box3(-14.4, 0, 6, -12, 2.0, 8), 'wood', 'crate'), // flush with the west palisade (no nook)
     S(box3(8.5, 0, -2.5, 10.5, 1.8, -0.8), 'wood', 'crate'), // beside lane E (south side)
-    // watch platform (NE corner, flush with the palisade: no nook a body could hide in): a 3 m climbable stack — a perch
-    S(box3(11.2, 0, 11.2, 14.4, 3.0, 14.4), 'wood', 'platform', { climbable: true }),
-    // its parapet: the palisade behind the platform rises to 4.6 m (1.6 m above the deck), so a blow on the deck never
-    // carries a body over the camp wall
-    S(box3(11.2, wh, h - t, h, 4.6, h), 'wood', 'palisade'),
-    S(box3(h - t, wh, 11.2, h, 4.6, h - t), 'wood', 'palisade'),
+    // watch platform: a 3 m climbable stack — a perch — in the MIDDLE of the yard, ≥ 12 m inside the palisade on every
+    // side (the containment rule: nothing within 12 m of the camp wall stands higher than the wall − 8 m, so no jump,
+    // wall run or blow from the deck carries a body out of the camp); south of lane E, east of the gate path
+    S(box3(PLATFORM.min.x, 0, PLATFORM.min.z, PLATFORM.max.x, PLATFORM.top, PLATFORM.max.z), 'wood', 'platform', { climbable: true }),
   ];
   return out;
 }

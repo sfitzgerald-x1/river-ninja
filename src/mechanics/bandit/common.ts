@@ -1,6 +1,6 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
-import type { Actor, AnimState, HitInfo, SimContext, ZoneKind } from '../../core/contract';
+import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
@@ -154,4 +154,51 @@ export const VAULT_LIFT = 1.2;
 export function vaultPoint(a: Vec3, b: Vec3, f: number): Vec3 {
   const arc = 4 * VAULT_LIFT * f * (1 - f);
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
+}
+
+/**
+ * Is a vault from `from` to `to` (the vaultPoint arc) clear of solids at every frame of `duration`, for a body of
+ * radius `r`, height `h`? The King's entry check and a henchman's mid-vault retarget use this same sweep.
+ */
+export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, duration: number, dt: number, r: number, h: number): boolean {
+  const n = Math.max(1, Math.ceil(duration / dt) + 1);
+  for (let k = 0; k <= n; k++) {
+    const q = vaultPoint(from, to, k / n);
+    if (!physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: r - 0.01, height: h - 0.04 }))) return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ the contact gate for THROWN things (K3 S1)
+/**
+ * A projectile whose hits on the player go through the squad's contact gate: at contact (before the hit is delivered)
+ * a cleaver checks the gate and records its contact under its thrower's id. A WITHHELD cleaver passes through the
+ * player harmlessly (delivered as evaded — the kit flies it on, exactly as through a dodge). Everything else of the
+ * projectile (view, cut(), flight preview, radius) is the kit's own.
+ */
+export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): ProjectileLike {
+  const update = (ctx: SimContext): void => {
+    const player = ctx.player;
+    if (!player) return p.update(ctx);
+    const gated = new Proxy(player, {
+      get(t, k) {
+        if (k === 'receiveHit')
+          return (hit: HitInfo, c: SimContext) => {
+            if (!contactAllowed(sq, ownerId, c.time)) return { applied: false, evaded: true, killed: false, damage: 0 };
+            noteContact(sq, ownerId, c.time);
+            return t.receiveHit(hit, c);
+          };
+        const v = Reflect.get(t, k, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    p.update({ ...ctx, player: gated, actors: ctx.actors.map((a) => (a === player ? gated : a)) });
+  };
+  return new Proxy(p, {
+    get(t, k) {
+      if (k === 'update') return update;
+      const v = Reflect.get(t, k, t);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
 }

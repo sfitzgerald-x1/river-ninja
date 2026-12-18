@@ -14,7 +14,7 @@ import { scriptedInput } from '../../core/input';
 import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
 import { MOVE } from '../shared/tuning';
-import { campLevel, kingSpawn } from './arena';
+import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { isBandit } from './bandit';
 import { isKing, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
@@ -58,7 +58,7 @@ interface Tell {
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
 export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
-  const start = kind === 'camper' ? at(12.6 + rng.range(-0.4, 0.4), 3.001, 12.6 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
+  const start = kind === 'camper' ? at((PLATFORM.min.x + PLATFORM.max.x) / 2 + rng.range(-0.4, 0.4), PLATFORM.top + 0.001, (PLATFORM.min.z + PLATFORM.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
   const w = setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
   const p = w.player as unknown as Player;
   const decent = kind === 'decent' || kind === 'camper';
@@ -174,9 +174,9 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       // on the perch with the King below: answer his cleaver tells (a step along the platform), else throw at him
       const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
       if (tell && tell.dur - (now - tell.t) <= 0.2 + kd / 20) {
-        // the platform is 3.2 m: step toward its roomier side, across the cleaver's line
-        const cx = 12.8 - p.pos.x;
-        const cz = 12.8 - p.pos.z;
+        // the platform is small: step toward its roomier side, across the cleaver's line
+        const cx = (PLATFORM.min.x + PLATFORM.max.x) / 2 - p.pos.x;
+        const cz = (PLATFORM.min.z + PLATFORM.max.z) / 2 - p.pos.z;
         const away = awayYaw(k.pos);
         const a = Math.sin(away + D90) * cx + Math.cos(away + D90) * cz >= 0 ? away + D90 : away - D90;
         sideYaw = a;

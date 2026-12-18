@@ -12,7 +12,7 @@ import { box3, boxContains, distXZ, type Vec3 } from '../../core/math';
 import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING } from '../shared/tuning';
-import { CAMP, campLevel, kingSpawn } from './arena';
+import { CAMP, campLevel, kingSpawn, PLATFORM } from './arena';
 import { aimedAt } from './botkit';
 import { CONTACT_SPACING, contactAllowed, noteContact } from './common';
 import { KING_AI } from './king';
@@ -26,8 +26,8 @@ const chestOf = (p: { pos: Vec3 }) => ({ x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.
 const godMode = (w: World) => ((w.player as unknown as { health: { invuln: number } }).health.invuln = 1);
 
 describe('K2 B1: a PERCHED target — the height rule bars ground attacks only', () => {
-  it('the reviewer repro: a real player at (11.4, 3.001, 12.2) on the watch platform throwing shurikens without moving draws a tell within 3 s, a cleaver at least every 4 s while he is below, and takes hits', () => {
-    const w = setupReal([kingSpawn()], at(11.4, 3.001, 12.2), campLevel(), Math.PI);
+  it('the reviewer repro (the platform moved mid-yard in K3: the same spot on its deck — 0.2 m in from its west edge): a real player on the watch platform throwing shurikens without moving draws a tell within 3 s, a cleaver at least every 4 s while he is below, and takes hits', () => {
+    const w = setupReal([kingSpawn()], at(PLATFORM.min.x + 0.2, PLATFORM.top + 0.001, PLATFORM.min.z + 1.0), campLevel(), Math.PI);
     w.run(0.2);
     const k = w.king();
     const p = w.player;
@@ -59,7 +59,7 @@ describe('K2 B1: a PERCHED target — the height rule bars ground attacks only',
 
   it('every cleaver he throws at the perch has a clear line from its release point (nothing thrown through the platform)', () => {
     // the player deep in the back corner of the platform: from most of the yard the stack itself hides his chest
-    const w = setup([kingSpawn()], at(13.9, 3.001, 13.9), campLevel(), Math.PI);
+    const w = setup([kingSpawn()], at(PLATFORM.max.x - 0.3, PLATFORM.top + 0.001, PLATFORM.min.z + 0.3), campLevel(), Math.PI);
     w.run(0.2);
     const k = w.king();
     const bad: string[] = [];
@@ -74,7 +74,7 @@ describe('K2 B1: a PERCHED target — the height rule bars ground attacks only',
   }, 120000);
 
   it('every second attack at the perch is a LEAP onto it when its top has room: he lands ON the platform (validated footprint), with the ring', () => {
-    const w = setup([kingSpawn()], at(12.4, 3.001, 12.4), campLevel(), Math.PI, { henchmen: false });
+    const w = setup([kingSpawn()], at((PLATFORM.min.x + PLATFORM.max.x) / 2, PLATFORM.top + 0.001, (PLATFORM.min.z + PLATFORM.max.z) / 2), campLevel(), Math.PI, { henchmen: false });
     w.run(0.2);
     const k = w.king();
     deliverHit(w.ctx(), k, makeHit(w.player, k, { kind: 'shuriken', damage: 1, knockback: 0 }));
@@ -197,14 +197,17 @@ describe('K2 B3: a wave vault is swept in full before an entry is admitted', () 
     const wave = (gateless: boolean) => {
       const lvl = campLevel({ extraSolids: blocks() });
       if (gateless) lvl.forts[0].gate = undefined; // a camp whose gate never shuts
-      const w = setup([kingSpawn()], at(0, 0, 0), lvl, 0);
+      const w = setup([kingSpawn()], at(-4, 0, 2), lvl, 0); // clear of the mid-yard platform
       w.run(0.5);
       const before = new Set(w.bandits().map((b) => b.id));
       w.king().debugSetHpFrac(0.6);
       w.run(KING_AI.waveWalkInAfter - 0.3);
       const early = w.bandits().filter((b) => !before.has(b.id)).length;
-      w.run(1.5);
-      return { w, early, fresh: w.bandits().filter((b) => !before.has(b.id)) };
+      const firstAt = new Map<number, Vec3>(); // where each one APPEARED (it walks on at once)
+      w.run(1.5, emptyInput(), () => {
+        for (const b of w.bandits()) if (!before.has(b.id) && !firstAt.has(b.id)) firstAt.set(b.id, { ...b.pos });
+      });
+      return { w, early, fresh: w.bandits().filter((b) => !before.has(b.id)), firstAt };
     };
     const shut = wave(false);
     expect(shut.w.gates.isClosed(CAMP.fortId)).toBe(true);
@@ -212,7 +215,7 @@ describe('K2 B3: a wave vault is swept in full before an entry is admitted', () 
     const open = wave(true);
     expect(open.early).toBe(0);
     expect(open.fresh).toHaveLength(K.henchmen.waveSizes[0]);
-    expect(open.fresh[0].pos.z).toBeLessThan(-11);
+    expect(open.firstAt.get(open.fresh[0].id)!.z).toBeLessThan(-11); // in through the gate
   });
 });
 

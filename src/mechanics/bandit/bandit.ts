@@ -14,7 +14,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 export const H = BODY_SIZE.ninja.height;
@@ -214,6 +214,7 @@ export class BanditActor implements EnemyActor {
   private fleeUntil = -Infinity;
   /** Updates received (tests: an actor added mid-step is updated exactly once that step). */
   updateCount = 0;
+  private vaultAborted = false;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
   private rejects: { nx: number; nz: number; until: number }[] = [];
   private walls: WallContact[] = [];
@@ -240,6 +241,8 @@ export class BanditActor implements EnemyActor {
 
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
+    // a body that has left takes no room anywhere (nothing can collide with or target it)
+    if (this.gone) return { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
     return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? BANDIT_AI.seatedHeight : H });
   }
   private lowPose(): boolean {
@@ -465,15 +468,48 @@ export class BanditActor implements EnemyActor {
     }
     return false;
   }
-  private freeLandingNear(ctx: SimContext, q: Vec3): Vec3 | null {
+  /**
+   * Mid-vault retarget (K3): from the CURRENT pose, the first alternate landing near the old one whose touchdown is
+   * supported (standable, within 0.4 m of the old landing's height), dry (no hazard), free of bodies, and whose remaining
+   * arc — the vaultPoint arc from here over the time left — is swept clear of solids. The vault then continues from
+   * here to there. False when there is none.
+   */
+  private retargetVault(ctx: SimContext): boolean {
+    const q = this.vaultTo!;
+    const left = Math.max(this.actionLen - this.actionT, ctx.dt);
     for (const r of [0.6, 0.9, 1.2, 1.5])
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
         const spot = standable(ctx.physics, q.x + Math.sin(a) * r, q.z + Math.cos(a) * r, q.y, R, H);
         if (!spot || Math.abs(spot.y - q.y) > 0.4 || this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, H)) continue;
-        return spot;
+        if (!vaultArcClear(ctx.physics, this.pos, spot, left, ctx.dt, R, H) || this.arcMeetsBody(ctx, this.pos, spot, left)) continue;
+        this.vaultFrom = { ...this.pos };
+        this.vaultTo = spot;
+        this.post = { ...spot };
+        this.setAction('vault', left);
+        return true;
       }
-    return null;
+    return false;
+  }
+  /** Would the vault arc from `a` to `b` over `duration` pass through a living body (the player under it)? */
+  private arcMeetsBody(ctx: SimContext, a: Vec3, b: Vec3, duration: number): boolean {
+    const n = Math.max(1, Math.ceil(duration / ctx.dt) + 1);
+    for (let k = 1; k <= n; k++) {
+      const q = vaultPoint(a, b, k / n);
+      const box = bodyBox({ pos: q, radius: R, height: H });
+      for (const o of ctx.actors) if (o !== this && o.alive() && boxesOverlap(box, o.bounds())) return true;
+    }
+    return false;
+  }
+  /** No safe landing: the vault is called off — it drops back out over the wall (leaves; the King requeues it). */
+  private abortVault(): void {
+    this.vaultAborted = true;
+    this.vaultFrom = this.vaultTo = null;
+    this.despawn();
+  }
+  /** Did its vault get called off (the King owes the arrival again)? */
+  wasVaultAborted(): boolean {
+    return this.vaultAborted;
   }
 
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
@@ -538,8 +574,12 @@ export class BanditActor implements EnemyActor {
     }
     this.now = ctx.time;
     this.updateCount++;
+    // GONE (despawned / fled / vault called off): fully inert until something prunes it from the actor list.
+    // TODO(captain): SimContext.spawnActor + a post-loop prune of actors flagged gone in core/sim.ts — then drop the
+    // King's own prune (king.ts pruneGone).
+    if (this.gone) return;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    if (!this.gone) this.squad.join(this);
+    this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
@@ -1152,13 +1192,14 @@ export class BanditActor implements EnemyActor {
         }
         break;
       case 'vault': {
+        // never land INSIDE a body (the player walked onto the landing): retarget from where it is NOW to a landing
+        // whose remaining arc is swept clear and whose touchdown is supported, dry and free — or ABORT the vault
+        if (this.landingTaken(ctx, this.vaultTo!) && !this.retargetVault(ctx)) {
+          this.abortVault();
+          break;
+        }
         const f = clamp(this.actionT / this.actionLen, 0, 1);
         const a = this.vaultFrom!;
-        // never land INSIDE a body (the player walked onto the landing): slide the landing to a free spot nearby
-        if (this.landingTaken(ctx, this.vaultTo!)) {
-          const alt = this.freeLandingNear(ctx, this.vaultTo!);
-          if (alt) this.vaultTo = alt;
-        }
         const b = this.vaultTo!;
         this.pos = vaultPoint(a, b, f); // the same arc the King's entry check swept
         this.vel = { x: 0, y: 0, z: 0 };

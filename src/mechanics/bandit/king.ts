@@ -25,14 +25,14 @@ import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rn
 import { bodyBox, type Body } from '../../core/physics';
 import { squadFor, Steering, type Squad } from '../enemies';
 import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
-import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory } from '../shared/enemy';
+import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
-import { BanditActor, createBanditActor, isBandit } from './bandit';
-import { addActor, CLEAVER_KIND, contactAllowed, hazardFor, noteContact, SlashEchoes, standable, supportedAt, vaultPoint } from './common';
+import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
+import { addActor, CLEAVER_KIND, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -378,6 +378,8 @@ export class BanditKing implements BossActor {
     this.abortAttack();
     this.phaseEvents = [];
     this.waveQueue = [];
+    this.waveSince = -Infinity;
+    this.nextWaveAt = -Infinity;
     this.cutCleavers();
     this.setState('dead', 0);
     this.vel = { x: 0, y: this.vel.y, z: 0 };
@@ -415,6 +417,8 @@ export class BanditKing implements BossActor {
     this.enraged = false;
     this.phaseEvents = []; // no bossPhase after bossDisengaged
     this.waveQueue = [];
+    this.waveSince = -Infinity; // a new fight's wave waits its own walk-in time
+    this.nextWaveAt = -Infinity;
     this.cutCleavers(); // nothing of the abandoned fight may land (B2)
     this.throwReadyAt = 0;
     this.perchThrows = 0;
@@ -451,6 +455,12 @@ export class BanditKing implements BossActor {
     for (let k = ctx.actors.length - 1; k > i; k--) {
       const a = ctx.actors[k];
       if (isBandit(a) && a.isGone()) ctx.actors.splice(k, 1);
+    }
+    // a henchman whose vault was called off (no safe landing) is owed again: it arrives with the next wave attempt
+    const aborted = this.henchmen.filter((h) => h.wasVaultAborted()).length;
+    if (aborted && this.engaged && this.alive()) {
+      this.waveQueue.unshift(aborted);
+      this.nextWaveAt = ctx.time + KING_AI.waveRetry;
     }
     this.henchmen = this.henchmen.filter((h) => !h.isGone());
   }
@@ -1206,7 +1216,9 @@ export class BanditKing implements BossActor {
       const dz = aim.z - origin.z;
       const l = Math.hypot(dx, dy, dz) || 1;
       const v = K.cleaverThrow.speed;
-      const c = throwShuriken(ctx, this.deps.shuriken, {
+      const sq = this.squad;
+      const factory: ShurikenFactory = sq ? (c2, spec) => gateProjectile(this.deps.shuriken(c2, spec), sq, this.id) : this.deps.shuriken;
+      const c = throwShuriken(ctx, factory, {
         kind: CLEAVER_KIND,
         radius: KING_AI.cleaverRadius,
         ownerId: this.id,
@@ -1318,13 +1330,7 @@ export class BanditKing implements BossActor {
 
   /** The vault a henchman flies (BanditActor.vaultIn's arc): every frame's body must be clear of solids. */
   private vaultClear(ctx: SimContext, from: Vec3, to: Vec3): boolean {
-    const n = Math.ceil(KING_AI.vaultTime / ctx.dt) + 1;
-    for (let k = 0; k <= n; k++) {
-      const f = k / n;
-      const q = vaultPoint(from, to, f);
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: q.x, y: q.y + 0.02, z: q.z }, radius: 0.35, height: 1.7 - 0.04 }))) return false;
-    }
-    return true;
+    return vaultArcClear(ctx.physics, from, to, KING_AI.vaultTime, ctx.dt, BANDIT_R, BANDIT_H);
   }
 
   /**
