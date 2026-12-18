@@ -76,11 +76,15 @@ const FRAME = 1 / 60;
 export class SlashEchoes {
   private readonly ids: number[];
   private held = false;
+  /** The echo members (their identity: a release strips only its own — never a same-id successor's, K9.4). */
+  private readonly echoes: { id: number; pos: Vec3; alive: () => boolean; owner: object }[];
   constructor(
     private readonly ownerId: number,
     count: number,
+    private readonly owner: object = {},
   ) {
     this.ids = Array.from({ length: count }, (_, k) => -(ownerId * 16 + k + 1));
+    this.echoes = this.ids.map((id) => ({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held, owner }));
   }
   /** May the owner's strikes land at all of `times` (each clear of every OTHER member's reservation)? Call it with no
    *  attack held (its own echoes released: they are no squad members then, so canSlash ignores them). */
@@ -96,18 +100,22 @@ export class SlashEchoes {
     this.held = true;
     sq.reserveSlash(this.ownerId, times[0]);
     for (let k = 1; k < times.length && k - 1 < this.ids.length; k++) {
-      const id = this.ids[k - 1];
-      sq.join({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held });
-      sq.reserveSlash(id, times[k]);
+      const m = this.echoes[k - 1];
+      sq.join(m);
+      sq.reserveSlash(m.id, times[k]);
     }
   }
+  /** Release (OBJECT-IDENTITY-safe: only what this owner and its own echo members hold). */
   release(sq: Squad | null): void {
     this.held = false;
     if (!sq) return;
-    sq.cancelSlash(this.ownerId);
-    for (const id of this.ids) {
-      sq.cancelSlash(id);
-      sq.members.delete(id);
+    const own = sq.members.get(this.ownerId);
+    if (!own || own === this.owner) sq.cancelSlash(this.ownerId);
+    for (const m of this.echoes) {
+      const cur = sq.members.get(m.id);
+      if (cur && cur !== m) continue;
+      sq.cancelSlash(m.id);
+      sq.members.delete(m.id);
     }
   }
 }
@@ -154,9 +162,26 @@ export function purgeStale(sq: Squad, actors: readonly Actor[]): void {
   const inSim = new Set<unknown>(actors);
   const ids = new Set(actors.map((a) => a.id));
   for (const [id, m] of [...sq.members]) {
-    const stale = id < 0 ? !ids.has(echoOwner(id)) : !inSim.has(m);
+    // an echo is its OWNER's (object identity when it carries one; else by its id)
+    const owner = (m as { owner?: object }).owner;
+    const stale = id < 0 ? (owner ? !inSim.has(owner) : !ids.has(echoOwner(id))) : !inSim.has(m);
     if (stale) purgeClaims(sq, id);
   }
+}
+/**
+ * K9.4 ADMISSION — one rule for every entry point that can engage, hurt, alert or spring an actor (update, receiveHit,
+ * notice, springGroup): an id's OWNER is the first actor with it admitted that is not dead, not retired and not inert;
+ * a later one while that owner is LIVE AND IN THE SIM is a duplicate (inert in every build). Death frees the id (a
+ * corpse does not block its replacement); an owner no longer in the sim is replaced (the newcomer purges its claims).
+ */
+const ID_OWNERS = new WeakMap<object, Map<number, { alive(): boolean }>>();
+export function admitId(ctx: SimContext, self: { readonly id: number; alive(): boolean }): boolean {
+  let reg = ID_OWNERS.get(ctx.physics);
+  if (!reg) ID_OWNERS.set(ctx.physics, (reg = new Map()));
+  const prev = reg.get(self.id);
+  if (prev && prev !== self && prev.alive() && ctx.actors.includes(prev as unknown as Actor)) return false;
+  reg.set(self.id, self);
+  return true;
 }
 /** A King's predecessor under the same id left echoes: they go (the newcomer has reserved none yet). */
 export function purgeEchoesOf(sq: Squad, ownerId: number): void {
@@ -221,8 +246,14 @@ export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, durat
  * player harmlessly (delivered as evaded — the kit flies it on, exactly as through a dodge). Everything else of the
  * projectile (view, cut(), flight preview, radius) is the kit's own.
  */
-export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): ProjectileLike {
+export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number, owner?: Actor): ProjectileLike {
   const update = (ctx: SimContext): void => {
+    // K9.4: a projectile whose OWNER OBJECT has left the sim (removed, retired) or is dead cuts itself — nothing of a
+    // replaced or fallen King lands on the player (removed the way a cut shuriken is: no impact)
+    if (owner && (!owner.alive() || !ctx.actors.includes(owner))) {
+      (p as ProjectileLike & { cut?: () => void }).cut?.();
+      return;
+    }
     const player = ctx.player;
     if (!player) return p.update(ctx);
     const gated = new Proxy(player, {

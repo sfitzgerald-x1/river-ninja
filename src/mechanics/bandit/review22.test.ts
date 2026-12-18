@@ -9,7 +9,8 @@ import { scriptedInput } from '../../core/input';
 import { createShogun } from '../boss';
 import { createCombatKit } from '../combat';
 import { squadFor } from '../enemies';
-import { CAMP, campLevel, kingSpawn } from './arena';
+import { CAMP, campLevel, kingSpawn, PLATFORM } from './arena';
+import { aimedAt } from './botkit';
 import { createBanditActor, isBandit, type BanditActor } from './bandit';
 import { echoOwner, KING_OF_SQUAD } from './common';
 import { isKing, withBanditKing, type BanditKing } from './king';
@@ -132,4 +133,99 @@ describe('K9.3: same ids across a re-spawn — one King per group', () => {
     expect(dupe.alive()).toBe(false);
     expect(squadFor(w.sim.physics, CAMP.groupId).members.get(650)).toBe(original);
   });
+});
+
+// K9.4 — the reviewer's probes (f15993bd, K9.3 review), pinned: an orphan cleaver, and admission at EVERY entry point.
+describe('K9.4: nothing of a removed King lands; a duplicate is inert from its first touch', () => {
+  it('BLOCKER 1: a cleaver launched by a King who is then REMOVED (same-id replacement, no retire) cuts itself — it never hits the player', () => {
+    let trials = 0;
+    for (const start of [at(PLATFORM.min.x + 0.2, PLATFORM.top + 0.001, PLATFORM.min.z + 1.0), at(4, 0, -6), at(-7, 0, 2), at(-8, 0, -5), at(4, 0, -8), at(10, 0, -7)]) {
+      const w = setupReal([kingSpawn()], start, campLevel(), Math.PI, { henchmen: false });
+      const old = w.king();
+      for (let n = 0; n < 450 && w.player.alive() && !w.sim.projectiles.some((p) => p.view().kind === 'cleaver'); n++) w.step(aimedAt(w.player, old, [], n % 24 === 12 ? ['throw'] : []));
+      const shot = w.sim.projectiles.find((p) => p.view().kind === 'cleaver');
+      if (!shot || !w.player.alive()) continue;
+      trials++;
+      const from = w.log.length;
+      w.sim.actors.splice(w.sim.actors.indexOf(old), 1);
+      const fresh = withBanditKing(createShogun, { henchmen: false })(kingSpawn(), w.sim.level, { shuriken: createCombatKit().shuriken }) as BanditKing;
+      w.sim.add(fresh);
+      for (let n = 0; n < 60 && w.player.alive(); n++) w.step();
+      const oldHits = w.log.slice(from).filter((e) => e.type === 'hit' && e.p.attackerId === old.id && e.p.targetId === w.player.id);
+      const oldImpacts = w.log.slice(from).filter((e) => e.type === 'projectileImpact' && e.p.projectileId === shot.view().id);
+      expect(oldHits).toHaveLength(0);
+      expect(oldImpacts).toHaveLength(0);
+      expect(w.sim.projectiles.includes(shot)).toBe(false);
+    }
+    console.log(`[k9.4] orphan cleaver: ${trials} launches replaced mid-flight, 0 hits`);
+    expect(trials).toBeGreaterThan(0);
+  });
+
+  for (const mode of ['test', 'production'] as const)
+    it(`BLOCKER 2 (${mode}): a duplicate King added as the real player's sword goes active is never hit, never engages (every offset 3–36 ticks)`, () => {
+      env.NODE_ENV = mode;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        let touched = 0;
+        for (let offset = 3; offset <= 36; offset++) {
+          const w = setupReal([kingSpawn()], at(-7, 0, 0), campLevel(), 0, { henchmen: false });
+          for (let n = 0; n < 15; n++) w.step();
+          w.step(scriptedInput([], ['attack'], [], 0));
+          for (let n = 1; n < offset; n++) w.step();
+          const dupe = withBanditKing(createShogun, { henchmen: false })({ ...kingSpawn(), id: 907, pos: at(-7, 0, 1.75), yaw: Math.PI }, w.sim.level, { shuriken: createCombatKit().shuriken }) as BanditKing;
+          const original = w.king();
+          const sq = squadFor(w.sim.physics, CAMP.groupId);
+          const roster = [...sq.members.entries()];
+          const from = w.log.length;
+          w.sim.add(dupe);
+          let threw = false;
+          try {
+            w.step();
+          } catch (e) {
+            threw = true;
+            expect(String(e)).toMatch(/second live Bandit King/);
+          }
+          if (mode === 'production') expect(threw).toBe(false);
+          if (threw) touched++;
+          const mine = w.log.slice(from).filter((e) => (e.p.targetId === dupe.id || e.p.enemyId === dupe.id || e.p.id === dupe.id));
+          expect(mine.map((e) => e.type)).toEqual([]);
+          expect(dupe.hp()).toBe(dupe.maxHp());
+          expect(dupe.alive()).toBe(false);
+          expect(KING_OF_SQUAD.get(sq)).toBe(original);
+          for (const [id, m] of roster) if (id > 0) expect(sq.members.get(id)).toBe(m);
+        }
+        if (mode === 'test') expect(touched).toBe(34);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+  for (const mode of ['test', 'production'] as const)
+    it(`BLOCKER 2 (${mode}): a LURKING duplicate bandit added on the tick the sword is active takes 0 damage, springs no ambush and leaves the roster to the original`, () => {
+      env.NODE_ENV = mode;
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const spec = spawn(677, at(10, 0, 7), 0, { groupId: CAMP.groupId, ambush: { at: at(10, 0, 5), radius: 1 } });
+        const w = setupReal([spec], at(-7, 0, 0), campLevel(), 0, { henchmen: false });
+        for (let n = 0; n < 15; n++) w.step();
+        const original = w.bandits()[0];
+        w.step(scriptedInput([], ['attack'], [], 0));
+        for (let n = 0; n < 3; n++) w.step();
+        const dupe = createBanditActor({ ...spec, pos: at(-7, 0, 1.75), yaw: Math.PI }, w.sim.level, { shuriken: createCombatKit().shuriken });
+        const from = w.log.length;
+        w.sim.add(dupe);
+        if (mode === 'production') expect(() => w.step()).not.toThrow();
+        else expect(() => w.step()).toThrow(/second live bandit 677/);
+        for (let n = 0; n < 30 && mode === 'production'; n++) w.step();
+        const sq = squadFor(w.sim.physics, CAMP.groupId);
+        expect(sq.members.get(original.id)).toBe(original);
+        expect(original.alive()).toBe(true);
+        expect(original.isLurking()).toBe(true);
+        expect(dupe.alive()).toBe(false);
+        expect(dupe.hp()).toBe(dupe.maxHp());
+        expect(w.log.slice(from).filter((e) => e.type === 'ambush' || (e.type === 'hit' && e.p.targetId === dupe.id))).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
 });
