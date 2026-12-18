@@ -9,7 +9,7 @@ import type { StealthProfile } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../shared/tuning';
-import { Motor } from './motor';
+import { LOCAL, Motor } from './motor';
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -150,6 +150,8 @@ export class Player implements PlayerActor {
       else m.step(ctx, ctx.input, FREE);
       return;
     }
+    // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
+    m.prepare(ctx.physics);
     this.regen(dt);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE)
@@ -191,22 +193,46 @@ export class Player implements PlayerActor {
   }
 
   /** Last safe ground, else the last checkpoint, else the level spawn — each re-validated where it actually lands. */
+  /**
+   * Hazard return: the last safe ground, validated as it will actually be placed; else the nearest valid spot on rings
+   * around it (0.5 m steps out to 3 m); else the last checkpoint; else the level spawn.
+   */
   private returnToSafeGround(ctx: SimContext): void {
     const m = this.body;
-    const cands = [{ ...m.lastSafe }, { ...this.respawnPoint }, { ...ctx.level.spawns.player }];
-    for (const c of cands) {
-      m.reset(c, ctx.physics);
-      if (m.isSafeSpot(m.pos)) return;
+    const ph = ctx.physics;
+    const base = m.lastSafe;
+    const cands: Vec3[] = [{ ...base }];
+    for (let r = 0.5; r <= 3 + 1e-9; r += 0.5) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const x = base.x + Math.cos(a) * r;
+        const z = base.z + Math.sin(a) * r;
+        cands.push({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z });
+      }
     }
+    cands.push({ ...this.respawnPoint }, { ...ctx.level.spawns.player });
+    for (const c of cands) {
+      const placed = m.placedSafe(c, ph);
+      if (placed) {
+        m.reset(placed, ph);
+        return;
+      }
+    }
+    m.reset(ctx.level.spawns.player, ph);
   }
 
   private moveNoise(landImpact: number): number {
     const m = this.body;
     let n = 0;
     const sp = m.speedXZ();
-    if (m.mode === 'ground' && m.grounded && !m.sneaking && sp >= 0.5) {
-      n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+    if (m.skimming) n = STEALTH.noiseSprint;
+    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
+      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
+      else n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+      if (m.wading) n *= LOCAL.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
+    else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }

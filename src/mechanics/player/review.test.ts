@@ -268,12 +268,11 @@ describe('S-directive: one-shot precedence', () => {
   const ATTACHED: { mode: string; spawn: Vec3; input: InputSpec; yaw?: number; ready: (r: Rig) => boolean }[] = [
     { mode: 'climb', spawn: { x: 15, y: 0, z: 78 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'climb' },
     { mode: 'ledgeHang', spawn: { x: 0.4, y: 0, z: 19 }, input: { down: ['forward', 'jump'], move: { x: 0, y: 0.4 } }, ready: (r) => r.p.motor.mode === 'ledgeHang' },
-    { mode: 'mantle', spawn: { x: 4, y: 0, z: 13 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'mantle' && r.p.motor.modeTime > 0.05 },
     { mode: 'wallRun', spawn: { x: 39, y: 0, z: 85 }, input: { down: ['forward', 'sprint'], yaw: EAST }, ready: (r) => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.1 },
   ];
   for (const a of ATTACHED)
     for (const which of ['snapYaw', 'snapTo'] as const)
-      it(`${which} ends ${a.mode}`, () => {
+      it(`${which} ends ${a.mode} (scripted mantle / vault / air dash: see v2.test.ts › f)`, () => {
         const r = combatRig(a.spawn);
         if (a.mode === 'ledgeHang') r.step({ ...a.input, pressed: ['jump'] });
         expect(r.until(() => a.ready(r), a.input, 300)).toBeGreaterThanOrEqual(0);
