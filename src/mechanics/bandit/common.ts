@@ -128,6 +128,14 @@ export function addActor(ctx: SimContext, a: Actor): void {
  * squad members closer than the spacing. At CONTACT (before the victim's mercy frames), a strike on the player is
  * WITHHELD when another member's strike reached him within CONTACT_SPACING. One record per squad.
  */
+/**
+ * K9 (BANDIT_KING.henchmen.holdInOpenings): the King's openings are his own — while he is in a stun, a teeter, a poise
+ * break or a recovery no henchman STARTS a wind-up (one already winding up finishes; they keep moving). The King
+ * registers his squad here; a henchman asks him LIVE, so the hold ends the moment his state leaves the opening: on the
+ * same tick for henchmen that update after him, on the next tick for any that update before him.
+ */
+export const KING_OF_SQUAD = new WeakMap<object, { inOpening(): boolean }>();
+
 export const CONTACT_SPACING = 0.25;
 const lastContact = new WeakMap<Squad, { t: number; by: number }>();
 /** Bench counters (tests read and reset them). */
