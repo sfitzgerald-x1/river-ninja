@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
+import { caneDepth } from './bamboo';
 
 /** Shared conservative bound for both draws; never drop a tree whose bark or
  * brush tips cross a frustum plane. Expanded when Grove attaches a crown. */
@@ -105,6 +106,7 @@ export class StemBatches {
       const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
+      if (bamboo) proxy.customDepthMaterial = caneDepth();
       proxy.layers.set(SHADOW_LAYER);
       proxy.castShadow = true;
       this.proxies[slot] = proxy;
