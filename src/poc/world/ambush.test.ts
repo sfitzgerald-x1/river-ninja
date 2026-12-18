@@ -8,10 +8,13 @@ import { ASCENT } from '../../world/ascent/layout';
 import { decorBlocking } from './sight';
 
 const EYE = 1.6;
+/** The game camera over the road: core's rig sits 3.1 m over the feet (6.3 m behind the player — tested here from the
+ *  road point itself, the nearer and harder case). */
+const CAM = 4.7;
 
 describe('the road ambushes (concealment)', () => {
   for (const seed of [1, 2, 3]) {
-    it(`seed ${seed}: no ambusher is visible from the road's centre line until the player is inside the trigger`, { timeout: 120_000 }, () => {
+    it(`seed ${seed}: no ambusher is visible from the road's centre line (the player's eye, the game camera's height) until the player is inside the trigger`, { timeout: 120_000 }, () => {
       const level = buildAscent(seed);
       const phys = new PhysicsWorld(level);
       const road = [...ASCENT.paths.find((p) => p.id === 'grove')!.points, ...ASCENT.paths.find((p) => p.id === 'toll-road')!.points];
@@ -32,8 +35,9 @@ describe('the road ambushes (concealment)', () => {
         for (const p of pts) {
           const d = Math.hypot(p.x - e.pos.x, p.z - e.pos.z);
           if (d > 40 || Math.hypot(p.x - trig.at.x, p.z - trig.at.z) <= trig.radius) continue;
-          const eye = { x: p.x, y: phys.groundHeight(p.x, p.z).y + EYE, z: p.z };
+          for (const h of [EYE, CAM])
           for (const dy of [1.2, 1.7]) {
+            const eye = { x: p.x, y: phys.groundHeight(p.x, p.z).y + h, z: p.z };
             const t = { x: e.pos.x, y: e.pos.y + dy, z: e.pos.z };
             rays++;
             if (!phys.lineOfSight(eye, t)) continue;

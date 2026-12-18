@@ -694,8 +694,9 @@ function placeEnemies(b: LevelBuilder): void {
   }
 }
 
-/** THE AMBUSHERS' SCREENS: a crescent of tall shrubs (decor 'grass' tag 'shrub', ≈ 2 m) between each ambusher and the
- *  road — bamboo stems are see-through at eye height, so the bush hides him from the road until he springs. */
+/** THE AMBUSHERS' SCREENS: a crescent of tall shrubs (decor 'grass' tag 'shrub', ≈ 2.6 m) between each ambusher and
+ *  the road — bamboo stems are see-through below their crowns, so the bush hides him from the road (at the player's
+ *  eye and from the game camera above and behind him) until he springs. */
 function ambushScreens(b: LevelBuilder): number {
   const road = [...path('grove').points, ...path('toll-road').points];
   let n = 0;
@@ -708,7 +709,7 @@ function ambushScreens(b: LevelBuilder): number {
       const a = toward + (da * Math.PI) / 180;
       const x = e.pos.x + Math.sin(a) * 1.5;
       const z = e.pos.z + Math.cos(a) * 1.5;
-      b.decorAt('grass', r3(x), r3(z), { scale: 2.2, yaw: r3(a), tag: 'shrub', y: r3(b.th(x, z)) });
+      b.decorAt('grass', r3(x), r3(z), { scale: 2.8, yaw: r3(a), tag: 'shrub', y: r3(b.th(x, z)) });
       n++;
     }
   }
