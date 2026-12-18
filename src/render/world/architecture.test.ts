@@ -56,6 +56,24 @@ describe('ascent kit',()=>{
     for(const finish of [2,3,4,5]) expect(c.array.some((v,i)=>i%4===3&&v===finish)).toBe(true);
     g.dispose(); (mesh.material as T.Material).dispose();
   });
+  it('caps a mossy toro at 2.6 m with four amber windows and a buried foot',()=>{
+    const forms=new Forms();
+    forms.decor({id:31,kind:'stoneLantern',tag:'toro',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:13});
+    const g=forms.geometry();g.computeBoundingBox();
+    expect(g.boundingBox!.max.y).toBeCloseTo(2.6,3);
+    expect(g.boundingBox!.min.y).toBeLessThan(-.1);
+    const c=g.attributes.color,p=g.attributes.position;
+    const glowing=new Set<string>();let moss=0;
+    for(let i=0;i<p.count;i++) {
+      const finish=Math.round(c.getW(i)*255);
+      if(finish===10) moss++;
+      if(finish===5 && p.getY(i)>1.3 && p.getY(i)<1.86)
+        glowing.add(`${Math.sign(p.getX(i))}:${Math.sign(p.getZ(i))}`);
+    }
+    expect(glowing.size).toBeGreaterThanOrEqual(4);
+    expect(moss).toBeGreaterThan(80);
+    g.dispose();
+  });
   it('keeps the passage clear below the swept gate and successive torii',()=>{
     const portals=level.decor.filter(d=>d.kind==='torii'||d.tag==='temple-gate');
     expect(portals.length).toBe(10);

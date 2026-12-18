@@ -353,6 +353,51 @@ export abstract class Architecture {
     return true;
   }
 
+  // A weathered tōrō, 2.6 m at unit scale. Turn the lotus foot and the
+  // swept stone shade as rings; the carved corners rise above the eaves.
+  private toro(seed:number) {
+    const dark='#4d5956', light='#929789', moss='#7b8b46', r=new Rng(seed);
+    const shaft=new T.LatheGeometry([
+      [.49,-.21],[.49,.13],[.38,.21],[.34,.27],[.28,.33],[.21,.35],[.18,.49],
+      [.16,.93],[.21,.97],[.21,1.04],[.17,1.08],[.26,1.16],[.42,1.23],[.42,1.33],
+    ].map(([x,y])=>new T.Vector2(x,y)),12);
+    this.add(shaft,stone,0,0,0,1,1,1);shaft.dispose();
+    for(const [h,w] of [[.13,.97],[.36,.53],[.99,.46],[1.26,.88],[1.86,.86]])
+      this.add(round,dark,0,h,0,w,.056,w);
+    for(let i=0;i<12;i++) {
+      const a=i*Math.PI/6,x=Math.cos(a),z=Math.sin(a);
+      this.add(bead,light,.306*x,.274,.306*z,.16,.187,.16);
+      if(r.chance(.5)) this.add(bead,moss,.38*x,.167,.38*z,.238,.102,.227);
+    }
+    this.box('#ffac52',0,1.59,0,.53,.51,.53);
+    const yaw=this.yaw;
+    for(let j=0;j<4;j++) {
+      this.yaw=yaw+j*Math.PI/2;
+      this.box(stone,.269,1.59,.269,.113,.57,.113);
+      for(const side of [-1,1]) {
+        this.box(dark,0,1.59,.276,.035,.59,.033,side*.785);
+        this.box(light,0,1.59+.236*side,.272,.536,.063,.068);
+      }
+      this.box(dark,0,1.59,.28,.164,.164,.042,Math.PI/4);
+      this.add(bead,gold,0,1.59,.314,.09,.09,.066);
+    }
+    this.yaw=yaw;
+    const shade=new T.LatheGeometry([[.06,1.84],[.64,1.912],[.67,2],[.48,2.021],[.28,2.108],[.12,2.256],[0,2.256]].map(([x,y])=>new T.Vector2(x,y)),24);
+    const p=shade.attributes.position;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),z=p.getZ(i),rise=.102*Math.cos(3*Math.atan2(x,z))**6*(Math.hypot(x,z)/.67)**3;
+      p.setY(i,p.getY(i)+rise);
+    }
+    this.add(shade,stone,0,0,0,1,1,1);shade.dispose();
+    this.add(round,dark,0,2.252,0,.31,.088,.31);
+    this.add(silk,stone,0,2.378,0,.248,.254,.248);
+    this.add(point,light,0,2.51,0,.143,.18,.143);
+    for(let i=0;i<19;i++) {
+      const a=r.range(-.84,1.44)+seed,d=r.range(.29,.57);
+      this.add(bead,moss,Math.sin(a)*d,2.015+.3*(.52-d)+.049*Math.cos(3*a)**6,Math.cos(a)*d,.23,.116,.18);
+    }
+  }
+
   protected ornament(d:Decor) {
     if(d.kind==='campfire' && d.tag==='brazier') {
       // Position at the lip. The flames stay in the common fire batch.
@@ -376,6 +421,8 @@ export abstract class Architecture {
       this.box(ink,0,4.65,0,9.3,.64,3.5);
       this.facade(4.84,8,2.33,3.1,false,false);
       this.roof(4.9,12,6,1.77,gold); this.roof(7.27,10.4,5.4,2.09,gold);
+    } else if(d.kind==='stoneLantern' && d.tag==='toro') {
+      this.toro(d.seed);
     } else if(d.kind==='stoneLantern') {
       for(const [y,w,h] of [[.09,.8,.18],[.26,.55,.17],[.73,.31,.83],[1.17,.69,.17],[1.29,.78,.1],[1.91,.8,.12]])
         this.add(round,stone,0,y,0,w,h,w);
