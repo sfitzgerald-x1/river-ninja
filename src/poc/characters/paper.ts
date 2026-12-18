@@ -73,6 +73,38 @@ export function paper(w: number, h: number) {
   return tex;
 }
 
+// A short run of masonry for judging actual surface contact in solo mode.
+export function contactWall(scene: T.Scene) {
+  const wall = new T.Group(),
+    rng = new Rng(276);
+  const tile = document.createElement('canvas');
+  tile.width = 256;
+  tile.height = 96;
+  const g = tile.getContext('2d')!;
+  g.fillStyle = '#f3f1eb';
+  g.fillRect(0, 0, 256, 96);
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = rng.chance(0.6) ? '#16223916' : '#75695917';
+    g.fillRect(rng.range(-18, 256), rng.range(0, 96), rng.range(1, 21), rng.range(0.3, 2));
+  }
+  const map = new T.CanvasTexture(tile);
+  map.colorSpace = T.SRGBColorSpace;
+  const shape = new T.BoxGeometry(1.19, 0.389, 0.22);
+  for (let row = -4; row <= 4; row++)
+    for (let i = -2; i <= 2; i++) {
+      const material = new T.MeshLambertMaterial({
+        map,
+        color: new T.Color(0xd8e1ea).multiplyScalar(rng.range(0.88, 1.12)),
+        emissive: 0xa0a4ae,
+      });
+      const brick = new T.Mesh(shape, material);
+      brick.position.set((i + (row % 2 ? 0.25 : -0.25)) * 1.2, row * 0.4, -0.11);
+      wall.add(brick);
+    }
+  scene.add(wall);
+  return wall;
+}
+
 export function shadows(scene: T.Scene) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
