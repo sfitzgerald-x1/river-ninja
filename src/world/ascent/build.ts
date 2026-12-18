@@ -793,7 +793,7 @@ export const ASCENT_CHECKPOINTS: [number, number][] = [
   [35, 80.95],
   [40, 163],
   [40, 208],
-  [12, 230],
+  [0, 240], // (was (12, 230): 2.8 m from the Temple shrine, the checkpoint event alternated — the lead, 19:08)
 ];
 
 // ------------------------------------------------------------------------------------------------ foliage
@@ -965,6 +965,30 @@ function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
 }
 
 /** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+/** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it): every rock solid — not a stepping stone, a
+ *  seal, a parkour face, nor a fall's own rock work within 14 m of its foot — whose footprint, or the metre round it,
+ *  meets water it stands up out of is dropped from the finished level. */
+function dropWetRocks(level: Level): number {
+  const phys = new PhysicsWorld(level);
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const falls = level.falls ?? [];
+  const wet = (s: Level['solids'][number]) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return false;
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (falls.some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14)) return false;
+    for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-6; x += 0.5)
+      for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-6; z += 0.5) {
+        const w = phys.waterAt(x, z);
+        if (w && s.box.max.y > w.surfaceY + 0.02) return true;
+      }
+    return false;
+  };
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => !wet(s));
+  return n0 - level.solids.length;
+}
+
 function dropCrowdedTrees(b: LevelBuilder): void {
   const rocks = b.solids.filter((s) => s.tag === 'rock' || s.material === 'rock');
   if (!rocks.length) return;
@@ -1536,6 +1560,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
   level.falls = water.falls;
+  dropWetRocks(level);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
