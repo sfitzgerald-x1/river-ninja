@@ -97,6 +97,16 @@ describe('combat variety', () => {
     expect(first).toBeLessThan(full - 0.4);
     expect(chained).toBeCloseTo(full, 0);
   });
+  it('lays the charge mark on a river surface that covers the floor under her', () => {
+    const { bus, vfx, scene } = harness();
+    vfx.setGroundSampler(() => ({ y: 0, normal: up }));
+    vfx.setLevel({ backdrop: {} as Level['backdrop'], rivers: [{ points: [{ x: -20, y: -10 }, { x: 20, y: -10 }], widths: [8, 8], surfaceY: [0.15, 0.15], flow: 1 }] });
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    vfx.update(0.05, [{ ...empress('levitate', 0), charge: 1 } as CharacterView], 1);
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh, m = new T.Matrix4();
+    expect(decals.count).toBeGreaterThan(70);
+    for (let i = 0; i < decals.count; i++) { decals.getMatrixAt(i, m); expect(m.elements[13]).toBeGreaterThan(0.19); }
+  });
   it('latches the arch side for the whole cast, so turning never flips a grown dragon across her', () => {
     const { bus, vfx, stamps } = harness();
     bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
@@ -335,12 +345,14 @@ describe('combat variety', () => {
       expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
     });
     // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
-    // camera-facing flames alike): no surviving fragment may fall inside a dark sector.
-    const survives = (clip: T.BufferAttribute, i: number, x: number, z: number) => {
-      const span = clip.getW(i);
+    // camera-facing flames alike): no surviving fragment may fall inside a dark sector. Same maths
+    // as ink.ts (signed distances to the two rays), with a stand-in for its one-pixel margin.
+    const survives = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
+      const start = clip.getZ(i), span = clip.getW(i);
       if (!(span > 0)) return true;
-      const d = ((Math.atan2(z - clip.getY(i), x - clip.getX(i)) - clip.getZ(i)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-      return d <= span;
+      const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
+      const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;
+      return span <= Math.PI ? fromStart >= margin && toEnd <= -margin : !(toEnd > -margin && fromStart < margin);
     };
     it('clips every fragment of every stamp, width and tilt included, out of a dark sector', () => {
       let inside = 0;
@@ -365,6 +377,26 @@ describe('combat variety', () => {
       }
       // The quads really do reach into the dark sectors; only the clip keeps them out.
       expect(inside).toBeGreaterThan(100);
+    });
+    it('discards a fragment lying exactly on a boundary ray', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      // 160 rays, ray 2 blocked: the live run on its far side starts exactly on ray 3 (6.75°).
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+        reach: Array.from({ length: 160 }, (_, i) => (i === 2 ? 0.5 : 3.2)) });
+      vfx.update(0.016, [], 0.016);
+      const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute;
+      let bounded = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        if (!(clip.getW(i) > 0)) continue;
+        bounded++;
+        for (const angle of [clip.getZ(i), clip.getZ(i) + clip.getW(i)]) for (const r of [2.4, 3.2, 4]) {
+          expect(survives(clip, i, point.x + r * Math.cos(angle), point.z + r * Math.sin(angle))).toBe(false);
+        }
+        // Just inside both rays, it draws.
+        const mid = clip.getZ(i) + clip.getW(i) / 2;
+        expect(survives(clip, i, point.x + 3.2 * Math.cos(mid), point.z + 3.2 * Math.sin(mid))).toBe(true);
+      }
+      expect(bounded).toBeGreaterThan(0);
     });
     it('leaves unclipped rings and lanes exactly as before: no clip, full flame widths', () => {
       for (const tell of [

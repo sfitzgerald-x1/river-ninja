@@ -185,10 +185,10 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
-        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip;'}
+        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
         void main() {
           dye = vec4(instanceColor, params.x);
-          ${volume ? '' : 'vClip = clip;'}
+          ${volume ? '' : 'vClip = clip; vRays = vec4(cos(clip.z), sin(clip.z), cos(clip.z + clip.w), sin(clip.z + clip.w));'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
           vec3 p = position;
@@ -227,11 +227,19 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
-        ${volume ? '' : 'varying vec4 vClip;'}
+        ${volume ? '' : 'varying vec4 vClip, vRays;'}
         void main() {
           ${volume ? '' : `
-          // Keep only [start, start + span] of the angle about the clip centre, in XZ.
-          if (vClip.w > 0. && mod(atan(world.z - vClip.y, world.x - vClip.x) - vClip.z, 6.2831853) > vClip.w) discard;`}
+          // Keep only the wedge [start, start + span] about the clip centre, in XZ. Signed distances
+          // to the two bounding rays (no atan), with a margin of about a pixel: a fragment that
+          // touches a boundary ray counts as outside, so nothing paints past a wall.
+          vec2 rel = world.xz - vClip.xy;
+          float margin = max(fwidth(world.x), fwidth(world.z));
+          float fromStart = vRays.x * rel.y - vRays.y * rel.x, toEnd = vRays.z * rel.y - vRays.w * rel.x;
+          bool inside = vClip.w <= 3.14159265
+            ? fromStart >= margin && toEnd <= -margin
+            : !(toEnd > -margin && fromStart < margin);
+          if (vClip.w > 0. && !inside) discard;`}
           vec3 col = dye.rgb;
           float a = dye.a;
           ${volume ? `
@@ -285,6 +293,8 @@ export class Batch {
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
+    // Ground decals (stains, burning ground, the Empress's charge mark) go down before every
+    // ribbon, drop and stamp, so tells and spray always paint over them.
     this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : drop ? 7 : 8;
     this.mesh.name = `Ink ${kind}`;
     scene.add(this.mesh);
