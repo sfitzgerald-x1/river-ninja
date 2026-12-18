@@ -343,6 +343,33 @@ export const kiteBot: BotMaker = () => {
   };
 };
 
+/**
+ * THROW THEN SWORD (deliberate play with the auto-target): open with up to three throws on cooldown while the nearest
+ * enemy is still more than 2.5 m away (the squads start 3 – 5 m out), then play `inner`.
+ */
+export const throwThenSword =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let next = 0;
+    let opened = false;
+    let thrown = 0;
+    return (s) => {
+      const near = nearest(s);
+      if (!near) return emptyInput();
+      if (!opened && s.ammo > 0 && thrown < 3 && s.dist(near) > 2.5) {
+        const fire = s.t >= next;
+        if (fire) {
+          next = s.t + COMBAT.throwCooldown + 0.02;
+          thrown++;
+        }
+        return s.aim(s.chest(near), [], fire ? ['throw'] : []);
+      }
+      opened = true;
+      return bot(s);
+    };
+  };
+
 // ------------------------------------------------------------------------------------------------ the fight
 export interface FightOpts {
   player: PlayerFactory;
@@ -380,6 +407,8 @@ export interface FightResult {
   throws: number;
   /** Drop attacks started (dropStart). */
   dives: number;
+  /** Enemies dead at the end. */
+  kills: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -476,6 +505,7 @@ export function fight(o: FightOpts): FightResult {
     timed: swipes.filter((e) => e.p.timed === true).length,
     throws: log.filter((e) => e.type === 'throw' && e.p.ownerId === pid).length,
     dives: log.filter((e) => (e.type as string) === 'dropStart' && e.p.ownerId === pid).length,
+    kills: enemies.filter((e) => !e.alive()).length,
   };
 }
 
@@ -513,6 +543,7 @@ export function row(name: string, rs: FightResult[]): string {
     `${rs.reduce((a, r) => a + r.ripostes, 0)}`.padStart(6),
     `${rs.reduce((a, r) => a + r.timed, 0)}`.padStart(6),
     `${rs.reduce((a, r) => a + r.dives, 0)}`.padStart(6),
+    `${rs.reduce((a, r) => a + r.kills, 0)}`.padStart(6),
   ].join(' │ ');
 }
-export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6), 'dives'.padStart(6)].join(' │ ');
+export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6), 'dives'.padStart(6), 'kills'.padStart(6)].join(' │ ');

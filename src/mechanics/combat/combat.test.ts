@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -613,7 +613,7 @@ describe('assassination', () => {
     const w = behind();
     w.settle();
     w.step(w.input(['sneak']), 10);
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     expect(w.events('assassinate')).toHaveLength(1);
     expect(w.ds[0].alive()).toBe(false);
   });
@@ -637,7 +637,7 @@ describe('assassination', () => {
     expect(w.p.pos.y).toBeGreaterThan(6.3);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.directives[0]).toMatchObject({ invulnerable: true, allowDodge: false, allowJump: false, setVelY: -COMBAT.assassinPlungeSpeed });
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -916,7 +916,7 @@ describe('review S6: the prompt shows only when the assassination can start', ()
     expect(w.kit.combat.phase()).toBe('swipe');
     expect(w.p.sneaking).toBe(true);
     expect(w.kit.combat.hud().prompt).toBeNull();
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     expect(w.events('assassinate')).toHaveLength(0);
     let n = 0;
     while (w.kit.combat.phase() !== 'idle' && n++ < 60) w.step(w.input(['sneak']));
@@ -926,7 +926,7 @@ describe('review S6: the prompt shows only when the assassination can start', ()
     expect(w.kit.combat.hud().prompt).toBeNull();
     w.step(w.input(['sneak']));
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     expect(w.events('assassinate')).toHaveLength(1);
   });
 });
@@ -984,6 +984,12 @@ describe('review S9: aim with the real kit', () => {
     return w;
   };
   it('within the assist cone the shuriken goes to the chest; well outside it flies along the camera ray and misses', () => {
+    // (the legacy crosshair assist, DEPTH.throwAuto off — auto-targeting is pinned in throw.test.ts)
+    const prevAuto = DEPTH.throwAuto;
+    DEPTH.throwAuto = false;
+    onTestFinished(() => {
+      DEPTH.throwAuto = prevAuto;
+    });
     const assisted = aimAt(deg(2.5));
     expect(assisted.events('hit')[0]?.targetId).toBe(50);
     const free = aimAt(deg(15));
@@ -1145,7 +1151,7 @@ describe('re-review S12: attacks can cut the tail of a dodge roll', () => {
     w.step(w.input(['forward'])); // tick 20
     expect(w.p.mode).toBe('dodge');
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.kit.combat.phase()).toBe('plunge');
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -1404,7 +1410,7 @@ describe('swim hardening (v2.1)', () => {
       step();
       expect(w.kit.combat.hud().prompt, mode).toBe(mode === 'air' ? 'Assassinate' : null);
       if (mode === 'air') continue;
-      step(['interact']);
+      step(['interact']); // (E is the shuriken now; `interact` is not read by combat at all)
       expect(w.kit.combat.phase()).toBe('idle');
       expect(w.events('assassinate')).toHaveLength(0);
       for (let n = 0; n < 5; n++) step();
@@ -1421,7 +1427,7 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
     w.settle();
     w.step(w.input(['sneak']), 10);
     w.clear();
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     const noise: number[] = [w.p.stealth().noiseRadius];
     while (w.kit.combat.phase() !== 'idle') {
       w.step(w.input(['sneak']));
@@ -1443,7 +1449,7 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running: audible right up to the press
     w.clear();
-    w.step(w.input(['forward'], ['interact']));
+    w.step(w.input(['forward'], ['attack']));
     const noise: number[] = [w.p.stealth().noiseRadius];
     n = 0;
     while (w.kit.combat.phase() !== 'idle' && n++ < 120) {
@@ -1546,7 +1552,7 @@ describe('jump-cancel step: no assassination prompt (the jump keeps priority)', 
     w.step(w.input([], ['attack'])); // a swipe (not yet sneaking); the sneak — and so the behind opening — comes during it
     w.step(w.input(['sneak'], [], ['attack']), from - 1);
     expect(w.kit.combat.phase()).toBe('swipe');
-    w.step(w.input(['sneak', 'jump', 'interact'], ['jump', 'interact']));
+    w.step(w.input(['sneak', 'jump', 'attack'], ['jump', 'attack']));
     expect(w.kit.combat.phase()).toBe('idle');
     expect(w.events('jump')).toHaveLength(1);
     expect(w.events('assassinate')).toHaveLength(0);

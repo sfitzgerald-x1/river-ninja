@@ -7,7 +7,7 @@
 // that needs them, so an interrupted action can never leave the motor locked.
 //
 // ACTION MACHINE (one at a time)                          OVERLAYS (independent)
-//   null ─attack / interact, assassination target→ assassinate ('behind': strike + ROOTED)      lock-on (Q / MMB)
+//   null ─attack (the prompt shows), assassination target→ assassinate ('behind': strike + ROOTED)      lock-on (Q / MMB)
 //                                                  plunge ('above') → strike → assassinate        shuriken throw (R / RMB)
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
@@ -25,6 +25,7 @@ import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, thr
 import { ARCHER, COMBAT, DROP, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
 import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
+import { AutoAim } from './autoAim';
 import { LockOn } from './lockOn';
 import { isCuttable } from './shuriken';
 
@@ -283,7 +284,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * The current throw, from its press: released (spawned) at COMBAT.throwStartup, its upper-body anim override lasts
    * COMBAT.throwAnimTime. `dir` = the aim captured at the press (camera ray); `released` once the shuriken left the hand.
    */
-  private throwing: { t: number; dir: Vec3; released: boolean } | null = null;
+  private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null } | null = null;
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
   private chargeNow = 0;
@@ -316,6 +317,13 @@ export class PlayerCombat implements PlayerCombatModule {
   private cues: ControlCue[] = [];
   /** Combat clock of the last wall kick (a 'wall' jump event). */
   private kickAt = -Infinity;
+  /** C4: the throw auto-target — one sticky pick shared by every thrown projectile (the Fire bolt reuses it). */
+  readonly autoAim = new AutoAim();
+  /** A throw is possible right now (ammo, cooldown, mode, nothing pending): the auto-target is kept fresh while it is. */
+  private throwPossible = false;
+  /** Combat clock of the last attack action started (swipe, spin, drop, assassination, throw): the one hook "any attack
+   *  ends X" rules (PHASE) read. */
+  lastAttackAt = -Infinity;
   /** Combat clock until which a locked player still faces the target after an attack / charge / throw. */
   private faceUntil = -Infinity;
   /** The camera yaw of this step's input (the charge step faces it). */
@@ -341,6 +349,8 @@ export class PlayerCombat implements PlayerCombatModule {
   constructor(private deps: PlayerCombatDeps) {}
 
   // ------------------------------------------------------------------------------------------ PlayerCombatModule
+  /** Chest of who a throw would hit now (lock in sight → auto pick), null when none or no throw is possible. */
+  private throwTargetNow: Vec3 | null = null;
   hud(): CombatHud & { affordances: ControlCue[] } {
     return {
       affordances: this.cues,
@@ -349,6 +359,7 @@ export class PlayerCombat implements PlayerCombatModule {
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : null,
       lockOn: this.lock.target ? chestOf(this.lock.target) : null,
+      throwTarget: this.throwTargetNow,
     };
   }
 
@@ -357,6 +368,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
     // wall-kick drop window, a queued dodge, the cues of the interrupted moment
     this.cues = [];
+    this.throwTargetNow = null;
     this.window = null;
     this.perfectAt = -Infinity;
     this.riposteUsed = true;
@@ -505,6 +517,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
+    // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
+    const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
+    this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
+    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input);
     this.handleThrow(ctx, self, motor);
     let d = this.directive(motor, pogo);
     // the dodge / jump lock of a whiff or a missed drop holds whatever action runs (B3); a dodge pressed in its last
@@ -570,7 +586,11 @@ export class PlayerCombat implements PlayerCombatModule {
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
     const throwReady = this.ammo > 0 && canThrowIn(motor.mode) && this.throwCd <= EPS && (!this.throwing || this.throwing.released) && !busy;
     const lockThrow = !!this.lock.target && this.lock.target.alive() && ctx.physics.lineOfSight(me, chestOf(this.lock.target));
-    if (throwReady && (throwable || lockThrow)) out.push('throw');
+    // the throw cue: a throw is possible and it would go somewhere (the lock, the auto pick, or — auto off — the cone)
+    // (re-judged after this step's throw: a throw just pressed or cooling down shows no mark)
+    const intended = throwReady && this.throwPossible ? this.autoAim.intended(ctx, motor.center(), this.lock.target) : null;
+    this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
+    if (throwReady && (DEPTH.throwAuto ? !!intended : throwable || lockThrow)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
@@ -876,6 +896,7 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   private startDrop(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+    this.lastAttackAt = this.clock;
     const g = airUnder(ctx, self, motor.pos);
     const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
     const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt);
@@ -905,7 +926,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const input = ctx.input;
     const a = this.action;
     // assassination replaces the swipe when the prompt shows (this.assassin is only set where it may start)
-    if (!a && this.assassin && (input.pressed.interact || input.pressed.attack)) {
+    // (attack only: E is the shuriken now; `interact` is gamepad-only and not read by combat)
+    if (!a && this.assassin && input.pressed.attack) {
       const { target, kind } = this.assassin;
       this.buffer = 0;
       this.chargeArmed = false;
@@ -1009,6 +1031,7 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean, rhythm: SwipeRhythm = 'normal'): void {
+    this.lastAttackAt = this.clock;
     const base: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[index];
     const spec = shapeSwipe(base, index, air, rhythm);
     const want = this.wantDir(ctx);
@@ -1086,6 +1109,7 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+    this.lastAttackAt = this.clock;
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
     const yaw = lt && lt.alive() ? yawToward(motor.pos, lt.pos) : motor.yaw;
@@ -1096,6 +1120,7 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** Emit `assassinate`, deliver the killing blow, then hold the ROOTED strike pose for COMBAT.assassinTime. */
   private assassinate(ctx: SimContext, self: PlayerActor, target: Actor, yaw: number, snapTo: Vec3 | null, lead = 0): void {
+    this.lastAttackAt = this.clock;
     ctx.events.emit('assassinate', { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()), yaw });
     deliverHit(
       ctx,
@@ -1313,6 +1338,17 @@ export class PlayerCombat implements PlayerCombatModule {
 
 
   // ------------------------------------------------------------------------------------------ shurikens
+  /** The throw direction: auto-targeted (lock → auto pick → straight along the aim, led) or, with DEPTH.throwAuto off,
+   *  the old crosshair-biased throwDirection. */
+  private throwDir(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null = this.autoAim.target): Vec3 {
+    if (!DEPTH.throwAuto) return throwDirection(ctx, self, origin, input, this.lock.target);
+    const keep = this.autoAim.target;
+    this.autoAim.target = auto;
+    const d = this.autoAim.direction(ctx, origin, input, this.lock.target);
+    this.autoAim.target = keep;
+    return d;
+  }
+
   private handleThrow(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const input = ctx.input;
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
@@ -1324,7 +1360,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
       this.ammo--;
       this.throwCd = COMBAT.throwCooldown;
-      th = this.throwing = { t: 0, dir: throwDirection(ctx, self, motor.center(), input, this.lock.target), released: false };
+      th = this.throwing = { t: 0, dir: this.throwDir(ctx, self, motor.center(), input), released: false, target: this.autoAim.target };
+      this.lastAttackAt = this.clock;
     }
     if (!th || th.released || th.t < COMBAT.throwStartup - EPS) return;
     const a = this.action;
@@ -1334,7 +1371,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
-    const dir = lt && lt.alive() ? throwDirection(ctx, self, chest, input, lt) : th.dir;
+    // aim taken at the press; a lock target — or the auto pick the press went to — is re-aimed (led) from the current chest
+    const dir = (lt && lt.alive()) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,

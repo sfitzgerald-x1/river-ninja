@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { decentBot, diveLoopBot, fight, fromAbove, HEADER, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { decentBot, diveLoopBot, fight, fromAbove, HEADER, throwThenSword, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -90,6 +90,22 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
       ['DIVE LOOP double jump', diveLoopBot(true), undefined],
     ] as [string, BotMaker, number | undefined][])
       lines.push(row(name, runCohort({ ...base, bot, size: 4, pillar })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('THROW (C4): KITE with the auto-target off / on, SKILLED and SKILLED throw-then-sword (ALL ON)', () => {
+    if (env.ONLY && !'THROW'.startsWith(env.ONLY)) return;
+    const lines = ['── THROW · 4-squad · 15 layouts (ALL ON; ammo 5, regen as tuned)', HEADER];
+    for (const [name, bot, auto] of [
+      ['KITE (auto off)', kiteBot, false],
+      ['KITE (auto on)', kiteBot, true],
+      ['SKILLED', skilledBot(hintFor()), true],
+      ['SKILLED throw → sword', throwThenSword(skilledBot(hintFor())), true],
+    ] as [string, BotMaker, boolean][]) {
+      Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: auto });
+      lines.push(row(name, runCohort({ ...base, bot, size: 4 })));
+    }
     Object.assign(DEPTH, DEFAULTS);
     console.log(lines.join('\n'));
     expect(true).toBe(true);

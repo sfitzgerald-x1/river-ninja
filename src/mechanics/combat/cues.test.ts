@@ -75,12 +75,12 @@ describe('control cues (combat.hud().affordances)', () => {
     expect(cues(w)).toContain('charge');
   });
 
-  it('throw: shurikens left and a hostile in the assist cone within 25 m (or locked); not when aiming away or empty', () => {
-    const w = makeArena(stub, AT(-20, -8), 0, [dummy(50, AT(-20, 12))]);
+  it('throw: shurikens left and a hostile the throw would go to (auto-target within throwAutoRange, or locked); not when aiming away or empty', () => {
+    const w = makeArena(stub, AT(-20, -8), 0, [dummy(50, AT(-20, 6))]);
     w.settle();
     w.step(look(w, chestOf(w.ds[0])));
     expect(cues(w)).toContain('throw');
-    w.step(look(w, { x: -10, y: 1, z: 12 }));
+    w.step(look(w, { x: 20, y: 1, z: -8 })); // looking 90° away: outside the auto-target cone
     expect(cues(w)).not.toContain('throw');
     for (let k = 0; k < COMBAT.shurikenMax; k++) {
       w.step(look(w, chestOf(w.ds[0]), [], ['throw']));

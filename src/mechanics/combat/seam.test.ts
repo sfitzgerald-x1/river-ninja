@@ -132,7 +132,7 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     expect(w.p.pos.y).toBeGreaterThan(6.3);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.ds[0].alive()).toBe(false);
@@ -389,7 +389,7 @@ describe('combat on the real parkour player', () => {
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     expect(w.m.mode).toBe('climb');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.m.mode).not.toBe('climb'); // let go
     n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -412,7 +412,7 @@ describe('combat on the real parkour player', () => {
     expect(w.m.mode).toBe('ledgeHang');
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.m.mode).not.toBe('ledgeHang');
     n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -454,7 +454,7 @@ describe('the POC plunge demo is reachable by parkour', () => {
     expect(w.ds[0].alive()).toBe(true);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
@@ -478,7 +478,7 @@ describe('silent assassinations on the real player (directive side; the motor-si
     const w = makeArena((o) => createPlayer(o), AT(0, 79.05, 6.45), Math.PI, [dummy(50, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
     w.settle();
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.kit.combat.phase() !== 'idle' && n++ < 120) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
@@ -491,7 +491,7 @@ describe('silent assassinations on the real player (directive side; the motor-si
     b.settle();
     b.step(b.input(['sneak']), 15);
     b.clear();
-    b.step(b.input(['sneak'], ['interact']));
+    b.step(b.input(['sneak'], ['attack']));
     n = 0;
     while (b.kit.combat.phase() !== 'idle' && n++ < 120) b.step(b.input(['sneak']));
     expect(b.events('assassinate')).toHaveLength(1);

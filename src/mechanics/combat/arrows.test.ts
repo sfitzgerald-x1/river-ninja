@@ -1,6 +1,6 @@
 // Combat v3a: archers' arrows through the kit's projectile factory, sword cuts against them (swept), the thicket
 // reveal signal combat gives the player, and player shurikens against the new classes.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import type { InputState, ProjectileLike } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -12,6 +12,7 @@ import { chestOf } from '../shared/targeting';
 import { StubPlayer } from '../shared/testing/stubs';
 import { ARCHER, COMBAT } from '../shared/tuning';
 import { createShuriken, isCuttable, STUCK_DIR_SPEED } from './shuriken';
+import { DEPTH } from './depth';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
 
 const stub = (o: PlayerOptions) => new StubPlayer(o);
@@ -331,7 +332,7 @@ describe('thicket reveal: what combat reports (the player decides `hidden`)', ()
     w.settle();
     w.step(w.input(['sneak']), 10);
     w.clear();
-    w.step(w.input(['sneak'], ['interact']));
+    w.step(w.input(['sneak'], ['attack']));
     let n = 0;
     while (w.kit.combat.phase() !== 'idle' && n++ < 90) w.step(w.input(['sneak']));
     expect(w.events('assassinate')).toHaveLength(1);
@@ -342,7 +343,7 @@ describe('thicket reveal: what combat reports (the player decides `hidden`)', ()
     const q = makeArena(stub, AT(0, 79.05, 6.45), Math.PI, [dummy(51, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
     q.settle();
     q.clear();
-    q.step(q.input([], ['interact']));
+    q.step(q.input([], ['attack']));
     n = 0;
     while (q.kit.combat.phase() !== 'idle' && n++ < 120) q.step();
     expect(q.events('assassinate')).toHaveLength(1);
@@ -444,6 +445,12 @@ describe('lock-on and thrown shurikens vs a distant archer on a 6 m wall', () =>
   });
 
   it('free aim at the archer 25 m away on the 6 m wall: the aim assist targets its chest and the shuriken lands (drop ≈ 0.32 m, uncompensated)', () => {
+    // (the legacy crosshair assist, DEPTH.throwAuto off — auto-targeting is pinned in throw.test.ts)
+    const prevAuto = DEPTH.throwAuto;
+    DEPTH.throwAuto = false;
+    onTestFinished(() => {
+      DEPTH.throwAuto = prevAuto;
+    });
     const w = perch(25);
     w.clear();
     w.step(aimAtArcher(w, ['throw']));
@@ -570,7 +577,7 @@ describe('an assassination cancels a throw still in the hand (review S5)', () =>
       w.clear();
       w.step(w.input(['sneak'], ['throw']));
       w.step(w.input(['sneak'], [], ['throw']), off - 1);
-      w.step(w.input(['sneak'], ['interact']));
+      w.step(w.input(['sneak'], ['attack']));
       w.step(w.input(['sneak']), 60);
       expect(w.events('assassinate')).toHaveLength(1);
       expect(w.events('throw')).toHaveLength(0);
@@ -585,7 +592,7 @@ describe('an assassination cancels a throw still in the hand (review S5)', () =>
       w.clear();
       w.step(w.input([], ['throw']));
       w.step(w.input([], [], ['throw']), off - 1);
-      w.step(w.input([], ['interact']));
+      w.step(w.input([], ['attack']));
       w.step(emptyInput(), 90);
       expect(w.events('assassinate'), `offset ${off}`).toHaveLength(1);
       expect(w.events('throw')).toHaveLength(0);
