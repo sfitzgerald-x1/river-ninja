@@ -81,10 +81,17 @@ export class Shuriken implements Cuttable {
       const h = segmentBox(this.pos, d, inflateBox(body, COMBAT.shurikenRadius));
       if (!h || h.t >= bestT) continue;
       // the inflated box reaches out by the shuriken's radius; thin cover can sit inside that margin, so the contact
-      // only counts when the entry point actually sees the body (no damage through a wall the body leans on)
+      // only counts when the entry point actually sees the body (no damage through a wall the body leans on). When it
+      // does not, the same segment may still cross the exposed REAL body further on: fall back to the uninflated box
+      // (the solid raycast t still competes, so cover in front of that direct hit wins)
       const entry = { x: this.pos.x + d.x * h.t, y: this.pos.y + d.y * h.t, z: this.pos.z + d.z * h.t };
-      if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry))) continue;
-      bestT = h.t;
+      let t = h.t;
+      if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry))) {
+        const direct = segmentBox(this.pos, d, body);
+        if (!direct || direct.t >= bestT) continue;
+        t = direct.t;
+      }
+      bestT = t;
       target = a;
     }
     if (target) {

@@ -10,6 +10,7 @@ import { throwShuriken } from '../shared/enemy';
 import { deg, swipePlaneNormal } from '../shared/hitbox';
 import type { MotorDirective, PlayerCombatModule } from '../shared/player';
 import { chestOf } from '../shared/targeting';
+import { findAssassinationTarget } from '../shared/perception';
 import { StubPlayer, TrainingDummy, type DummyOptions } from '../shared/testing/stubs';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { createCombatKit } from './kit';
@@ -1043,6 +1044,31 @@ describe('re-review B4: no shuriken damage through thin cover', () => {
       expect(imp[0].pos.z).toBeCloseTo(0.38, 2);
     });
   }
+  it('B5: a partially exposed body is still hit when the inflated entry is hidden (no tunnelling at 38 m/s)', () => {
+    const run = (withWall: boolean) => {
+      const w = arena(AT(-20, -6), 0, [dummy(50, AT(-20, 1))]);
+      if (withWall) w.sim.physics.setDynamicSolids([wall(9001, -21, 0, 0.57, -19.8, 3, 0.59)]);
+      w.settle();
+      w.clear();
+      const ctx = w.sim.context(emptyInput(), FIXED_DT);
+      const v = 38 / Math.SQRT2;
+      throwShuriken(ctx, createShuriken, { ownerId: 1, faction: 'player', pos: { x: -19.87, y: 1, z: 0.45 }, vel: { x: v, y: 0, z: v }, damage: 8, hitKind: 'shuriken', gravity: 0 });
+      w.step();
+      return w;
+    };
+    for (const withWall of [true, false]) {
+      const w = run(withWall);
+      expect(w.events('hit')).toHaveLength(1);
+      expect(w.ds[0].hp()).toBe(100 - 8);
+      const imp = w.events('projectileImpact')[0];
+      expect(imp.onEntity).toBe(true);
+    }
+    // with the wall the contact is on the REAL body (≈ (−19.67, 1, 0.65)), not the hidden inflated entry
+    const w = run(true);
+    const at = w.events('projectileImpact')[0].pos;
+    expect(at.x).toBeCloseTo(-19.65, 1);
+    expect(at.z).toBeCloseTo(0.65, 1);
+  });
   it('without the wall the same throw hits', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 0.9))]);
     w.settle();
@@ -1129,12 +1155,30 @@ describe('re-review S12: attacks can cut the tail of a dodge roll', () => {
     }
     expect(w.kit.combat.phase()).toBe('swipe'); // still running after the roll ended
   });
-  it('the assassination prompt follows the same rule', () => {
-    const w = arena(AT(-20, -1.2), 0, [dummy(50, AT(-20, 3.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+  it('the assassination prompt follows the same rule: an overhead opening appears exactly at the cancel point', () => {
+    // a 6 m platform ending at z 3.03; the unaware dummy stands below its edge; the player rolls off toward it
+    const w = arena(AT(-20, 0, 6.01), 0, [dummy(50, AT(-20, 4.5), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.sim.physics.setDynamicSolids([wall(9001, -23, 0, -3, -17, 6, 3.03)]);
     w.settle();
-    w.step(w.input(['forward'], ['dodge'])); // roll toward its back
-    w.step(w.input([]), 3);
-    expect(w.kit.combat.hud().prompt).toBeNull(); // rolling (not sneaking, i-frames): nothing
+    expect(w.p.pos.y).toBeGreaterThan(5.9);
+    expect(w.kit.combat.hud().prompt).toBeNull(); // too far back for an overhead opening
+    w.step(w.input(['forward'], ['dodge'])); // tick 0 of the roll
+    expect(w.p.mode).toBe('dodge');
+    const cancelTick = Math.ceil(MOVE.dodgeCancelFrom / FIXED_DT - 1e-6); // 20
+    for (let k = 1; k < cancelTick; k++) w.step(w.input(['forward']));
+    expect(w.p.mode).toBe('dodge');
+    expect(w.p.modeTime).toBeLessThan(MOVE.dodgeCancelFrom);
+    expect(w.kit.combat.hud().prompt).toBeNull(); // tick 19: the geometry is there, the roll is not cancellable yet
+    expect(findAssassinationTarget(w.sim.context(emptyInput(), FIXED_DT), w.p)).not.toBeNull();
+    w.step(w.input(['forward'])); // tick 20
+    expect(w.p.mode).toBe('dodge');
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    w.step(w.input([], ['interact']));
+    expect(w.kit.combat.phase()).toBe('plunge');
+    let n = 0;
+    while (w.ds[0].alive() && n++ < 60) w.step();
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.ds[0].alive()).toBe(false);
   });
 });
 
