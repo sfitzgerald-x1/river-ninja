@@ -149,6 +149,10 @@ export class Shogun implements BossActor {
   private phase: 1 | 2 | 3 = 1;
   private pendingRoars = 0;
   private defeatedEmitted = false;
+  /** (B-RESUME.2) the player's alive → dead transition, seen on his own update (the death reset, engaged or not) */
+  private playerWasAlive = true;
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
   private aware: Awareness = 'unaware';
   private ambushUsed = false;
   private staggerFor = 0;
@@ -282,8 +286,22 @@ export class Shogun implements BossActor {
     return { applied: true, damage: r.damage, killed: false, staggered };
   }
 
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living Shogun (his unbeaten group re-spawned on a resume): an engaged
+   * fight is cancelled (attack aborted, shockwaves cleared, `bossDisengaged` so the gate controller OPENS); an idle one
+   * only drops its shockwaves. After this nothing of the instance affects the sim. On a beaten Shogun: a no-op.
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    if (this.state === 'dead') return;
+    if (this.engaged) this.cancelFight(ctx);
+    else this.rings = [];
+  }
+
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
     this.physics = ctx.physics;
     if (!this.placed) {
@@ -297,12 +315,23 @@ export class Shogun implements BossActor {
       this.move(ctx, 0);
       return;
     }
+    // (B-RESUME.2) the player's DEATH resets the encounter in full even when he had ALREADY leashed out (not engaged at
+    // the moment of death): FULL health, phase 1, no roar owed. An engaged Shogun resets through cancelFight below.
+    {
+      const pAlive = !!ctx.player && ctx.player.alive();
+      if (this.playerWasAlive && !pAlive && ctx.player && !this.engaged) {
+        this.health.hp = this.health.max;
+        this.phase = 1;
+        this.pendingRoars = 0;
+      }
+      this.playerWasAlive = pAlive;
+    }
     // 1. Target validity and leash FIRST: nothing of an abandoned fight (attack, shockwave) may act this step.
     const target = this.target(ctx);
     const inYard = !!target && boxContains(this.courtyard, target.pos);
     if (this.engaged) {
       this.outside = inYard ? 0 : this.outside + dt;
-      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight(ctx);
+      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight(ctx, !!ctx.player && !ctx.player.alive());
     }
     // 2. Shockwaves of the fight in progress.
     this.updateRings(ctx);
@@ -1042,9 +1071,16 @@ export class Shogun implements BossActor {
     }
   }
 
-  /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. */
-  private cancelFight(ctx: SimContext): void {
+  /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. On the
+   *  player's DEATH (B-RESUME: the run goes on from the last shrine) the encounter resets in full — FULL health, phase 1,
+   *  no roar owed — so the player's return is a fresh fight; a ghosted or leashed player leaves his health as it is. */
+  private cancelFight(ctx: SimContext, playerDied = false): void {
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId }); // the gate re-opens
+    if (playerDied) {
+      this.health.hp = this.health.max;
+      this.phase = 1;
+      this.pendingRoars = 0;
+    }
     this.unreachable = 0;
     this.detour = null;
     this.detourTries = 0;

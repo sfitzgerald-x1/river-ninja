@@ -181,6 +181,39 @@ export function reserveInterval(sq: Squad, ownerId: number, from: number, to: nu
 export function cancelInterval(sq: Squad, ownerId: number): void {
   intervals.get(sq)?.delete(ownerId);
 }
+/**
+ * (B-RESUME) A FRESH actor taking its squad finds a DIFFERENT member under its own id — its predecessor, removed by the
+ * game's resume (the unbeaten boss's whole group re-spawned from the same spawns): drop every claim keyed by that id so
+ * the fresh actor inherits nothing — melee / throw / climb tokens, ring slot, slash reservation, the squad's intervals,
+ * this module's teleport lock / priority and strike interval. Call BEFORE `join`.
+ */
+export function purgePredecessor(sq: Squad, self: { id: number; groupId?: number }, ctx: SimContext): void {
+  const prev = sq.members.get(self.id);
+  if (!prev || prev === (self as unknown)) return;
+  // (B-RESUME.2 D) a predecessor is a member whose actor is no longer in the sim or was RETIRED; a LIVE actor with the
+  // same id is a spawn-contract violation — rejected, never stripped of its claims
+  if (ctx.actors.includes(prev as unknown as Actor) && !(prev as unknown as { retired?: boolean }).retired) {
+    rejectDuplicateId(self, prev as unknown as { id: number; groupId?: number }, sq.groupId);
+    return;
+  }
+  releaseClaimsOf(sq, self.id);
+}
+/** Every claim keyed by `id` in `sq`: melee / throw / climb tokens, ring slot, slash reservation, the squad's intervals,
+ *  this module's teleport lock / priority and strike interval (the retire of an actor, or its removed predecessor). */
+export function releaseClaimsOf(sq: Squad, id: number): void {
+  sq.release(id);
+  sq.cancelSlash(id);
+  sq.releaseIntervalsOf(id);
+  releaseTeleportLock(sq, id);
+  cancelInterval(sq, id);
+}
+/** (B-RESUME.2 D) Two LIVE actors with one id in one squad: thrown in dev / tests; in a production build logged, and the
+ *  live actor keeps its claims. */
+export function rejectDuplicateId(fresh: { id: number; groupId?: number }, live: { id: number; groupId?: number }, squadGroup: number): void {
+  const msg = `same-id live duplicate: actor id ${fresh.id} (group ${fresh.groupId ?? '?'}) joins squad ${squadGroup}, where actor id ${live.id} (group ${live.groupId ?? '?'}) is still live — a spawn id must be unique`;
+  if (import.meta.env?.PROD) console.error(msg);
+  else throw new Error(msg);
+}
 /** May `id` land a strike at `at` (not within `spacing` of another owner's reserved window)? */
 export function intervalAllows(sq: Squad, id: number, at: number, spacing = 0.25): boolean {
   const m = intervals.get(sq);
@@ -297,6 +330,10 @@ export class PhantomActor implements EnemyActor {
   private readonly fort: Fort | null;
   private gateClosed = false;
   private unlistenGate: (() => void) | null = null;
+  /** (B-RESUME.2) the player's alive → dead transition is seen on its own update (a death reset; a living leash is not) */
+  private playerWasAlive = true;
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
 
   // reactions / death
   private react: React = 'none';
@@ -597,8 +634,52 @@ export class PhantomActor implements EnemyActor {
     this.unlistenGate = null;
   }
 
+  /**
+   * (B-RESUME.2) The PLAYER DIED while its group's boss is alive and unbeaten: the phantom is RE-SEATED like the boss —
+   * its sequence aborted (portals closed, reservations and tokens released), queued alarms dropped, FULL health,
+   * unaware, walking back to its post. Only a death does this: a living player leashing the boss changes nothing. A
+   * phantom that died stays dead; a beaten boss's phantoms are left as they are.
+   */
+  private onPlayerDeath(ctx: SimContext): void {
+    if (this.dead) return;
+    const boss = ctx.actors.find((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId && !!(a as { bossInfo?: unknown }).bossInfo);
+    if (!boss) return;
+    this.abortSequence(ctx);
+    this.react = 'none';
+    this.shoutIn = null;
+    this.health.hp = this.health.max;
+    this.becomeUnaware(ctx);
+  }
+
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living actor (an unbeaten boss's group re-spawned on a resume): its
+   * sequence is cancelled (portals closed, no strike), every claim of its id released, its listeners dropped. After
+   * this nothing of the instance affects the sim. On a dead phantom: a no-op (it holds nothing).
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    if (!this.dead) {
+      this.cancelSequence(ctx, 'death');
+      if (this.seq === 'limbo') {
+        this.seq = 'none';
+        this.endSequence(ctx);
+      }
+      this.releaseSquad();
+      if (this.squad) releaseClaimsOf(this.squad, this.id);
+      this.shoutIn = null;
+    }
+    // its squad membership (only while it is still this instance's)
+    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
+    this.unlisten?.();
+    this.unlisten = null;
+    this.unlistenGate?.();
+    this.unlistenGate = null;
+  }
+
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
     if (!this.placed) {
@@ -606,13 +687,23 @@ export class PhantomActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    {
+      // (B-RESUME.2) the player's death: re-seat (its group's boss is resetting too); while he is dead no alarm is raised
+      const pAlive = !!ctx.player && ctx.player.alive();
+      if (this.playerWasAlive && !pAlive && ctx.player) this.onPlayerDeath(ctx);
+      if (!pAlive && ctx.player) this.shoutIn = null;
+      this.playerWasAlive = pAlive;
+    }
     if (this.fort && !this.unlistenGate && !this.dead) {
       const fortId = this.fort.id;
       this.unlistenGate = ctx.events.on('gate', (e) => {
         if (e.fortId === fortId) this.gateClosed = e.closed;
       });
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      purgePredecessor(this.squad, this, ctx); // (B-RESUME) a re-spawned group inherits nothing of the removed one
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
