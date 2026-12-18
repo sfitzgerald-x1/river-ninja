@@ -56,6 +56,9 @@ export class RunStudy {
     this.hud.dead = !won;
     this.hud.run = { ...result, state: won ? 'won' : 'dead', result };
     this.zones.length = 0;
+    this.reveal();
+    this.player.berserk = false;
+    this.hud.abilities![0].active = 0;
     this.bus.emit('runEnd', { result, rank: null });
   }
   up(key: string) { this.held.delete(key); }

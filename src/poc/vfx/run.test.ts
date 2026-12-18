@@ -40,6 +40,18 @@ function powers() {
   return { bus, hud, study, player, shots, advance };
 }
 
+it.each(['KeyK', 'KeyC', 'KeyB'])('clears active abilities before publishing runEnd via %s', key => {
+  const { bus, hud, study, player, advance } = powers();
+  study.key('KeyX'); study.key('KeyF'); advance(30);
+  expect(player.berserk && player.phased && hud.hidden).toBe(true);
+  const end = vi.fn(() => {
+    expect(player).toMatchObject({ berserk: false, phased: false, hidden: false });
+    expect(hud.hidden).toBe(false);
+    expect(hud.abilities!.some(a => a.active)).toBe(false);
+  });
+  bus.on('runEnd', end); study.key(key); expect(end).toHaveBeenCalledOnce();
+});
+
 it('shows 5 s Berserk before starting the 30 s cooldown, excluding pause', () => {
   const { hud, study, player, advance } = powers(), skill = hud.abilities![0];
   study.key('KeyX'); advance(240); expect(player.berserk).toBe(true); expect(skill.active).toBeCloseTo(1);

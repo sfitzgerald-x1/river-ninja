@@ -354,9 +354,17 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => study?.up(e.code), listeners);
 window.addEventListener('blur', () => { cancelAttack(); study?.releaseDirections(); }, listeners);
 canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
+let lockFailedAt = -Infinity;
+const lockDenied = () => { lockFailedAt = performance.now(); };
+document.addEventListener('pointerlockerror', lockDenied, listeners);
 canvas.addEventListener('mousedown', e => {
   if (study && view.run?.state !== 'running') { study.key('KeyR'); return; }
-  if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
+  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+    try { canvas.requestPointerLock()?.catch(lockDenied); }
+    catch { lockDenied(); }
+    // Mirror game input: capture first, but keep clicks playable during denials.
+    if (performance.now() - lockFailedAt > 1500) return;
+  }
   if (e.button <= 2) action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'Mouse0');
 }, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
