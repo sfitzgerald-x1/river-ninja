@@ -7,6 +7,7 @@ import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
   BODY_SIZE,
+  FIXED_DT,
   type CharacterKind,
   type CharacterView,
   type AnimState,
@@ -413,17 +414,8 @@ export class Rig {
       ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack' || a === 'leapStrike')
     )
       return (this.strike = 'Sword_Dash');
-    if (throwing(v) && v.kind === 'player') {
-      // Combat overrides anim, but not the motor's posture or velocity.
-      const speed = Math.hypot(v.vel.x, v.vel.z);
-      if (!v.grounded) return v.vel.y > 0 ? actions.jump! : actions.fall!;
-      if (v.height < 1.3) return speed > 0.3 ? actions.sneak! : actions.crouch!;
-      if (speed < 0.3) return 'Idle_Loop';
-      if (speed <= 4) return actions.walk!;
-      return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint)
-        ? actions.sprint!
-        : actions.run!;
-    }
+    if (this.castBase) return actions[this.castBase] ?? 'Idle_Loop';
+    if (throwing(v) && v.kind === 'player') return actions[this.locomotion(v)] ?? 'Idle_Loop';
     if (a === 'windup') {
       const hint = v.telegraph;
       if (!hint) this.strike = 'Sword_Heavy_A';
@@ -436,6 +428,51 @@ export class Rig {
     if (a === 'idle' && v.height < 1.3) return 'Crouch_Idle_Loop';
     return actions[a] ?? (this.boss ? 'Sword_Idle' : 'Idle_Loop');
   }
+  private locomotion(v: CharacterView): AnimState {
+    if (!v.grounded) return v.vel.y > 0 ? 'jump' : 'fall';
+    const speed = Math.hypot(v.vel.x, v.vel.z);
+    if (v.height < 1.3) return speed > 0.3 ? 'sneak' : 'crouch';
+    if (speed < 0.3) return 'idle';
+    if (speed <= 4) return 'walk';
+    return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint) ? 'sprint' : 'run';
+  }
+  // A cast replaces both motor fields with its own 150 ms upper-body cue.
+  // Carry the underlying clip clock across the override, including the
+  // apex. Use simulation time: several displays can share one motor tick.
+  private castBase?: AnimState;
+  private baseTime = 0;
+  private baseAnim?: AnimState;
+  private sampledAt = 0;
+  private previousY = 0;
+  private previousVy = 0;
+  private sampleBase(v: CharacterView, time: number) {
+    const elapsed = Math.max(0, time - this.sampledAt);
+    this.sampledAt = time;
+    let base: AnimState | undefined;
+    if (v.anim === 'cast' && v.aim) {
+      base = this.locomotion(v);
+      if (base === 'jump' && this.baseAnim === 'doubleJump') base = 'doubleJump';
+    }
+    this.castBase = base;
+    if (!base) this.baseTime = v.animTime;
+    else if (base === this.baseAnim) this.baseTime += elapsed;
+    else {
+      this.baseTime = 0;
+      // A 30 Hz sample can lose the very first planted tick. If the
+      // previous fall would already have crossed this floor on that tick,
+      // keep the extra stride time rather than lagging until the next stop.
+      if (
+        v.grounded &&
+        this.baseAnim === 'fall' &&
+        elapsed > 1.5 * FIXED_DT &&
+        this.previousY + this.previousVy * FIXED_DT <= v.pos.y
+      )
+        this.baseTime = elapsed - FIXED_DT;
+    }
+    this.previousY = v.pos.y;
+    this.previousVy = v.vel.y;
+    this.baseAnim = base ?? v.anim;
+  }
   private strokeY = 0;
   private strokeZ = 0;
   private flight = 0;
@@ -447,7 +484,7 @@ export class Rig {
       clip = this.lib.clips.get(name)!;
     const p = clamp(v.animProgress, 0, 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
-    let seconds = v.animTime * (this.boss ? 0.77 : 1);
+    let seconds = this.castBase ? this.baseTime : v.animTime * (this.boss ? 0.77 : 1);
     const layer = throwing(v) && v.kind === 'player';
     const striking =
       a === 'attack' ||
@@ -549,7 +586,7 @@ export class Rig {
     const rate = gait[name];
     if (rate) {
       const pace = speed > 0.02 ? clamp(speed / (rate * this.scale * (this.heavy ? 1.26 : 1)), 0.18, 2.65) : 1;
-      this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
+      this.clock = changed ? (this.castBase ? this.baseTime : v.animTime) * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
     // Don't stand the hips up under a seated chest on the first frame of
@@ -838,7 +875,7 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
-  pose(v: CharacterView, dt: number, clothDt = dt) {
+  pose(v: CharacterView, dt: number, clothDt = dt, time?: number) {
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -854,8 +891,10 @@ export class Rig {
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
-    this.motion?.restore(v, dt);
-    this.motion?.update(v, dt);
+    if (this.abilities) this.sampleBase(v, time ?? this.sampledAt + dt);
+    this.motion?.restore(this.castBase ?? v.anim, dt);
+    this.abilities?.sample(v, dt, time);
+    this.motion?.update(v, dt, this.abilities?.stance);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
     if (this.restoreTorso) {
       this.nodes.spine_01.quaternion.copy(this.chestRest);

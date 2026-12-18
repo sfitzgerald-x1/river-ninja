@@ -7,6 +7,7 @@ import type {
   GroundSampler,
   ProjectileView,
 } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
@@ -234,7 +235,7 @@ class ActorInk {
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';
     if (!this.root.visible) return;
-    this.rig.pose(v, dt, clothDt);
+    this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
@@ -386,18 +387,24 @@ export class InkCharacterRenderer implements CharacterRenderer {
       else lib.dispose();
     });
   }
+  private lastSync = 0;
   private offFire?: () => void;
   private offStep?: () => void;
-  attach(events: EventBus<GameEvents>) {
+  attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
-    this.offFire = events.on('abilityUsed', (e) => this.actors.get(e.ownerId)?.rig.abilities?.use(e));
+    // The game can give us the exact end of this step, even when scaled.
+    // Event-only viewers assume the first fixed tick since their last pose.
+    this.offFire = events.on('abilityUsed', (e) =>
+      this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
+    );
     this.offStep = events.on('teleport', (e) => {
       if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
     });
   }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
+    this.lastSync = time;
     if (!this.library) return;
     const seen = this.actorIDs;
     seen.clear();

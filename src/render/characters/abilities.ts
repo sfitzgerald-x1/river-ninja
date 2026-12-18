@@ -28,7 +28,12 @@ export class PlayerAbilities {
   private delta = new T.Matrix4();
   private muzzle = new T.Vector3();
   private aim = new T.Vector3();
+  private now = 0;
+  private releaseAt = -Infinity;
   private release = Infinity;
+  private berserkEnd = NaN;
+  stance = 0;
+  private stepAt = NaN;
   private casting = false;
   private fired = false;
   private landing = Infinity;
@@ -69,8 +74,18 @@ export class PlayerAbilities {
     for (let i = 0; i < this.joints.length; i++) this.joints[i].quaternion.copy(this.saved[i]);
     this.applied = false;
   }
-  use(e: GameEvents['abilityUsed']) {
-    if (e.id !== 'fire') return;
+  use(e: GameEvents['abilityUsed'], time = NaN) {
+    if (e.id === 'phase') {
+      // Only a committed directional step publishes `to`. A teleport on
+      // its own can be a hazard return or respawn, not an ability.
+      this.stepAt = e.to ? time : NaN;
+      return;
+    }
+    if (e.id === 'berserk') {
+      this.berserkEnd = time + 5;
+      return;
+    }
+    this.releaseAt = time;
     // Same point as the VFX release flick and the first 60 Hz bolt. The
     // motor has already moved by the time the first non-cast view arrives.
     this.aim.copy(e.dir);
@@ -78,12 +93,14 @@ export class PlayerAbilities {
     this.fired = true;
   }
   vanish(e: GameEvents['teleport']) {
+    this.departed = Number.isFinite(this.stepAt);
+    this.start = this.stepAt;
+    this.stepAt = NaN;
     this.from.copy(e.from);
     this.bearing = Math.atan2(e.to.x - e.from.x, e.to.z - e.from.z);
     this.duration = e.duration;
-    this.start = NaN;
-    this.departed = true;
     this.landing = Infinity;
+    this.releaseAt = -Infinity;
     this.casting = this.fired = false;
     this.release = Infinity;
   }
@@ -92,16 +109,24 @@ export class PlayerAbilities {
   // player may already have run a metre past `to`; use the live root there.
   blink(v: CharacterView, time: number) {
     this.launching = false;
+    this.stepAt = NaN;
     if (!this.departed) return 0;
-    if (Number.isNaN(this.start)) this.start = time;
     if (v.presence !== 0 || v.anim === 'dead') {
       this.departed = false;
-      if (v.presence === undefined || v.presence === 1) this.landing = 0;
+      if (v.presence === undefined || v.presence === 1) this.landing = Math.max(0, time - this.start - this.duration);
       return 0;
     }
     const t = (time - this.start) / this.duration;
-    this.launching = t < 0.62;
-    return 0.97 * (1 - smoothstep(0.1, 0.62, t));
+    // Reserve the latter half of the vanish for completely empty paper.
+    this.launching = t < 0.5 - 1e-6;
+    return this.launching ? 0.97 * (1 - smoothstep(0.06, 0.5, t)) : 0;
+  }
+  sample(v: CharacterView, dt: number, time?: number) {
+    this.now = time ?? this.now + dt;
+    if (!v.berserk) this.berserkEnd = NaN;
+    else if (Number.isNaN(this.berserkEnd)) this.berserkEnd = this.now + 5;
+    // Neutral for the last 30 Hz frame, including the spine and arms.
+    this.stance = v.berserk ? smoothstep(0.035, 0.27, this.berserkEnd - this.now) : 0;
   }
   private rotate(spine: T.Object3D, pitch: number, yaw: number) {
     this.q.copy(spine.parent!.getWorldQuaternion(this.turn)).invert();
@@ -121,7 +146,7 @@ export class PlayerAbilities {
     const spine = this.bones.spine_01;
     const blade = rig.parts.sword.matrixWorld;
     this.pivot.setFromMatrixPosition(spine.matrixWorld);
-    const angle = sign * over * (a === 'heavyAttack' ? 0.36 : 0.53);
+    const angle = sign * over * this.stance * (a === 'heavyAttack' ? 0.36 : 0.53);
     this.rotate(spine, 0, angle);
     this.delta.makeRotationY(angle);
     this.delta.setPosition(this.goal.copy(this.pivot).applyMatrix4(this.delta).negate().add(this.pivot));
@@ -193,22 +218,24 @@ export class PlayerAbilities {
       if (this.casting || this.fired) {
         // Convert exactly once, even across a pause. Do not leave the hand
         // behind as the runner advances past the world-space launch point.
-        if (this.fired) this.muzzle.sub(v.pos);
+        if (!this.fired || !Number.isFinite(this.releaseAt)) this.releaseAt = this.now;
+        const age = Math.max(0, this.now - this.releaseAt);
+        if (this.fired) this.muzzle.sub(v.pos).addScaledVector(v.vel, age);
         else
           this.muzzle
             .copy(this.aim)
             .multiplyScalar(0.4)
             .addScaledVector(up, 0.6 * v.height);
         this.muzzle.applyAxisAngle(up, -rig.yaw);
-        this.release = 0;
-      } else this.release += dt;
-      if (!free) this.release = Infinity;
+      }
+      if (!free) this.releaseAt = -Infinity;
+      this.release = Math.max(0, this.now - this.releaseAt);
       this.casting = this.fired = false;
     }
     const fire = this.casting || this.release < 0.205;
     const blink = this.launching || (this.landing < 0.21 && free);
     if (!free) this.landing = Infinity;
-    const rage = v.berserk && moving && !rig.motion?.rolling && v.height > 1.35;
+    const rage = this.stance > 0 && moving && !rig.motion?.rolling && v.height > 1.35;
     // On a return from an attack, let the outgoing arm blend carry the
     // first frame. The five-second flag still cuts the stance immediately.
     this.stanceTime = rage && !blink && !fire ? this.stanceTime + dt : 0;
@@ -245,7 +272,7 @@ export class PlayerAbilities {
       this.goal.set(0.47, launch ? 0.52 : 0.96, launch ? 0.46 : -0.43);
       this.arm(ik, rig.parts.handL, weight, 1);
     } else {
-      const rage = smoothstep(0, 0.12, this.stanceTime);
+      const rage = this.stance * smoothstep(0, 0.12, this.stanceTime);
       this.sink(rig, ik, rage * 0.105);
       this.goal.set(-0.49, 0.65, -0.36);
       this.arm(ik, rig.parts.handR, 0.79 * rage, -1);

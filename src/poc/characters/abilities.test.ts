@@ -32,9 +32,78 @@ function range() {
   const player = createPlayer({ spawn: { x: 0, y: 0, z: -11 }, yaw: 0, combat });
   sim.add(player);
   renderer.sync([], 0, 0);
-  renderer.attach(sim.events);
+  renderer.attach(sim.events, () => sim.time + FIXED_DT);
   return { sim, player, actor: () => renderer['actors'].get(player.id)! };
 }
+
+it.each([43, 44])('keeps a blank beat on a 30 Hz Step after missing tick %i', (start) => {
+  const { sim, player, actor } = range();
+  let hidden = false;
+  for (let tick = 0; tick < start + 10; tick++) {
+    sim.step(scriptedInput(['forward'], tick === start ? ['ability3'] : []), FIXED_DT);
+    if (tick % 2 || tick === start) continue;
+    const v = player.view();
+    renderer.sync([v], 1 / 30, sim.time);
+    if (tick >= start && !actor().root.visible) {
+      expect(v.presence).toBe(0);
+      expect(actor().scarf.mesh.visible).toBe(false);
+      hidden = true;
+    }
+  }
+  expect(hidden && actor().root.visible).toBe(true);
+});
+
+it('ages the imprint from the scaled step even when rendering resumes late', () => {
+  const { sim, player, actor } = range();
+  const dt = FIXED_DT * 0.4;
+  renderer.attach(sim.events, () => sim.time + dt);
+  for (let tick = 0; tick < 65; tick++) {
+    sim.step(scriptedInput(['forward'], tick === 54 ? ['ability3'] : []), dt);
+    if (tick >= 48 && tick < 57) continue;
+    renderer.sync([player.view()], FIXED_DT, sim.time);
+    if (tick === 57) expect(actor().rig.abilities!.launching).toBe(true);
+    if (tick === 62) expect(actor().root.visible).toBe(false);
+  }
+});
+
+it.each([false, true])('does not stamp a Step silhouette on respawn (stationary Phase: %s)', (veil) => {
+  const { sim, player, actor } = range();
+  sim.step(scriptedInput([], []), FIXED_DT);
+  const v = player.view();
+  renderer.sync([v], FIXED_DT, sim.time);
+  if (veil) sim.events.emit('abilityUsed', { ownerId: v.id, id: 'phase', pos: v.pos, dir: v.vel });
+  sim.events.emit('teleport', { actorId: v.id, phase: 'vanish', from: v.pos, to: v.pos, duration: 0.1 });
+  renderer.sync([{ ...v, presence: 0 }], FIXED_DT, sim.time + FIXED_DT);
+  expect(actor().root.visible || actor().scarf.mesh.visible).toBe(false);
+});
+
+it.each([true, false])('ages Fire through three missed release ticks (event clock: %s)', (clock) => {
+  const { sim, player, actor } = range();
+  if (!clock) renderer.attach(sim.events);
+  const continuous = new Rig(renderer['library']!, 'player');
+  let fired = -1;
+  let tick = 0;
+  sim.events.on('abilityUsed', (e) => {
+    if (e.id === 'fire') {
+      fired = tick;
+      continuous.abilities!.use(e);
+    }
+  });
+  for (; tick <= 60; tick++) {
+    sim.step(scriptedInput(['forward', 'sprint'], tick === 44 ? ['ability2'] : []), FIXED_DT);
+    const v = player.view();
+    continuous.pose(v, FIXED_DT);
+    if (fired >= 0 && tick - fired < 3) continue;
+    const late = tick === fired + 3 && fired >= 0;
+    renderer.sync([v], late ? 4 * FIXED_DT : FIXED_DT, sim.time);
+    if (late) {
+      const palm = (r: Rig) => new Vector3(0, 0.085, 0).applyMatrix4(r.parts.handR.matrixWorld);
+      expect(palm(actor().rig).distanceTo(palm(continuous))).toBeLessThan(0.02);
+    }
+  }
+  expect(fired).toBeGreaterThan(0);
+  continuous.dispose();
+});
 
 // Like game/main, sample the latest directive at the interpolated body root.
 const rates = [30, 60, 144];
@@ -125,6 +194,75 @@ it.each(rates)('plants the Step crouch at the old portal, cuts, then lands at th
   }
   expect(launch && gap && landing).toBe(true);
   expect(actor().rig.parts.hood.matrixWorld.elements[13]).toBeGreaterThan(1.15);
+});
+
+it.each(rates)('eases out of Berserk before the first ordinary idle sample at %i Hz', (hz) => {
+  const { sim, player, actor } = range();
+  const reference = new Rig(renderer['library']!, 'player');
+  let previous = 0,
+    max = 0,
+    expired = false,
+    frame = 0;
+  for (let tick = 0; tick < 315; tick++) {
+    sim.step(scriptedInput([], tick === 10 ? ['ability1'] : []), FIXED_DT);
+    for (; frame * 60 < (tick + 1) * hz; frame++) {
+      const v = player.view();
+      renderer.sync([v], 1 / hz, sim.time);
+      reference.pose({ ...v, berserk: false }, 1 / hz);
+      const offset = reference.parts.hips.matrixWorld.elements[13] - actor().rig.parts.hips.matrixWorld.elements[13];
+      if (tick === 288) expect(offset).toBeGreaterThan(0.1);
+      if (tick > 289) {
+        max = Math.max(max, Math.abs(offset - previous));
+        if (!v.berserk && !expired) {
+          expect(offset).toBe(0);
+          expect(previous).toBe(0);
+          expired = true;
+        }
+      }
+      previous = offset;
+    }
+  }
+  expect(expired).toBe(true);
+  expect(max).toBeLessThan(0.026);
+  reference.dispose();
+});
+
+it.each(rates)('keeps the actual jumping and falling shoes through an airborne cast at %i Hz', (hz) => {
+  for (const [takeoff, when] of [
+    [30, 3],
+    [30, 7],
+    [30, 11],
+    [30, 15],
+    [31, 15],
+  ]) {
+    const { sim, player, actor } = range();
+    const compare = new Sim(graveyard());
+    const plain = createPlayer({ spawn: { x: 0, y: 0, z: -11 }, yaw: 0, combat: createCombatKit().combat });
+    compare.add(plain);
+    const control = new Rig(renderer['library']!, 'player');
+    let frame = 0,
+      drift = 0,
+      casts = 0;
+    for (let tick = 0; tick < 76; tick++) {
+      const jump: Action[] = tick === takeoff ? ['jump'] : [];
+      sim.step(scriptedInput(['forward', ...jump], tick === takeoff + when ? ['ability2'] : jump), FIXED_DT);
+      compare.step(scriptedInput(['forward', ...jump], jump), FIXED_DT);
+      for (; frame * 60 < (tick + 1) * hz; frame++) {
+        const v = player.view();
+        if (v.anim === 'cast' && !v.grounded) casts++;
+        renderer.sync([v], 1 / hz, sim.time);
+        control.pose(plain.view(), 1 / hz);
+        for (const key of ['hips', 'thighL', 'thighR', 'footL', 'footR'] as const) {
+          const a = new Vector3().setFromMatrixPosition(actor().rig.parts[key].matrixWorld);
+          const b = new Vector3().setFromMatrixPosition(control.parts[key].matrixWorld);
+          drift = Math.max(drift, a.distanceTo(b));
+        }
+      }
+    }
+    control.dispose();
+    expect(casts).toBeGreaterThan(0);
+    expect(drift, `cast ${when} ticks after take-off`).toBeLessThan(0.002);
+  }
 });
 
 it.each(['attack', 'heavy'] as const)(
