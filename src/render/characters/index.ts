@@ -34,6 +34,7 @@ class ActorInk {
   private blinking = false;
   private coats: T.ShaderMaterial[];
   private pending = 0;
+  private clothDebt = 0;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
   // Only quiet, grounded poses are eligible. Forget eligibility while a
@@ -61,7 +62,7 @@ class ActorInk {
       quiet &&
       this.lastAnim === v.anim &&
       (!planted || (v.yaw === this.lastYaw && this.root.position.equals(v.pos))) &&
-      this.pending + dt <= 0.067 &&
+      this.pending + this.clothDebt + dt <= 0.067 &&
       (v.presence ?? 1) === 1 &&
       this.previousPresence === 1 &&
       this.root.position.distanceToSquared(v.pos) <= 0.36
@@ -76,12 +77,14 @@ class ActorInk {
     }
     this.lastAnim = quiet ? v.anim : undefined;
     this.lastYaw = v.yaw;
-    // A long frame after a skip may still exceed the cloth substep budget.
-    // Keep the excess for the next sample instead of silently losing time.
-    // A pause still refreshes appearance but cannot spend a hitch remainder.
-    const step = dt > 0 ? Math.min(0.067, this.pending) : 0;
-    this.pending -= step;
-    this.update(v, step, time);
+    // Pose and effects consume all elapsed time once. Only cloth carries
+    // substep debt; a paused redraw spends neither clock.
+    const elapsed = dt > 0 ? this.pending : 0;
+    this.pending -= elapsed;
+    this.clothDebt += elapsed;
+    const clothDt = dt > 0 ? Math.min(0.067, this.clothDebt) : 0;
+    this.clothDebt -= clothDt;
+    this.update(v, elapsed, time, clothDt);
   }
   constructor(
     readonly kind: CharacterKind,
@@ -131,7 +134,7 @@ class ActorInk {
     }
     scene.add(this.root, this.scarf.mesh);
   }
-  update(v: CharacterView, dt: number, time: number) {
+  private update(v: CharacterView, dt: number, time: number, clothDt: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
     const fallen = this.kind === 'player' && v.anim === 'dead';
@@ -181,9 +184,9 @@ class ActorInk {
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';
     if (!this.root.visible) return;
-    this.rig.pose(v, dt);
+    this.rig.pose(v, dt, clothDt);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
-    this.pelt?.update(this.rig, v, dt, time);
+    this.pelt?.update(this.rig, v, clothDt, time);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
@@ -199,7 +202,7 @@ class ActorInk {
     if (this.scarf.mesh.visible) {
       const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
-      this.scarf.update(v, this.neck, this.rig.yaw, dt, time, plane);
+      this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane);
     }
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);

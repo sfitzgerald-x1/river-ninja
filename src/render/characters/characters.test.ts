@@ -180,6 +180,7 @@ describe('3D character renderer', () => {
     await renderer.ready;
     const me = hero();
     const spy = vi.spyOn(Scarf.prototype, 'update');
+    const poses = vi.spyOn(Rig.prototype, 'pose');
     try {
       renderer.sync([me], 0.1, 0.1);
       const scarf = spy.mock.instances[0] as unknown as Scarf;
@@ -197,7 +198,10 @@ describe('3D character renderer', () => {
       expect(deltas.slice(0, 3)).toEqual([0.067, 0, 0]);
       expect(deltas[3]).toBeCloseTo(0.033 + FIXED_DT, 9);
       expect(positions).not.toEqual(before);
+      expect(poses.mock.calls.map(([, dt]) => dt)).toEqual([0.1, 0, 0, FIXED_DT]);
+      expect(poses.mock.calls.map(([, , step]) => step)).toEqual(deltas);
     } finally {
+      poses.mockRestore();
       spy.mockRestore();
       renderer.dispose();
     }
