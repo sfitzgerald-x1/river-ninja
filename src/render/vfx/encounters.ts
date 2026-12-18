@@ -768,8 +768,8 @@ export class Encounters {
     // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
     // (half-diagonal 1.38 × `heart`).
     let heart = 1.6;
-    while (heart > 0.2 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
-    if (heart > 0.2) {
+    while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
+    if (heart > 0.15) {
       this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
       this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
     }

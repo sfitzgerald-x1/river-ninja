@@ -29,11 +29,21 @@ const level = (fn: (x: number, z: number) => number, solids: Solid[] = []) => ({
 
 /** Combat's own verdict: would its 3.5 m burst at `at` hit a standard body (0.6 × 1.7 m) standing at (x, z)?
  * `feet` gives the body's real footing (e.g. a platform top); else it stands on the highest support in reach. */
-function combatHits(physics: PhysicsWorld, at: Vec3, x: number, z: number, feet?: (x: number, z: number) => number) {
-  const g = feet ? feet(x, z) : physics.groundHeight(x, z, at.y + 3.5).y;
-  const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
-  const body = { id: 90, faction: 'enemy', alive: () => true, bounds: () => box } as unknown as Actor;
-  return targetsInSphere({ actors: [body], physics } as unknown as SimContext, at, 3.5, () => true).length === 1;
+type Feet = (x: number, z: number) => number | number[];
+function combatHits(physics: PhysicsWorld, at: Vec3, x: number, z: number, feet?: Feet) {
+  // Where a stacked column has several standable layers (a deck over a floor), the ring (one plane) is honest only
+  // if combat hits a ninja on EVERY layer whose body would touch the sphere.
+  const f = feet ? feet(x, z) : physics.groundHeight(x, z, at.y + 3.5).y, layers = Array.isArray(f) ? f : [f];
+  let touched = false;
+  for (const g of layers) {
+    const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
+    const q = [Math.max(box.min.x, Math.min(at.x, box.max.x)), Math.max(box.min.y, Math.min(at.y, box.max.y)), Math.max(box.min.z, Math.min(at.z, box.max.z))];
+    if (Math.hypot(q[0] - at.x, q[1] - at.y, q[2] - at.z) > 3.5) continue;
+    touched = true;
+    const body = { id: 90, faction: 'enemy', alive: () => true, bounds: () => box } as unknown as Actor;
+    if (targetsInSphere({ actors: [body], physics } as unknown as SimContext, at, 3.5, () => true).length !== 1) return false;
+  }
+  return touched;
 }
 
 /** Burst at `at`, then at each listed moment read every ring the burst emitted (its ink ring: width 0.18). */
@@ -65,7 +75,7 @@ function emittedRings(lvl: Level, at: Vec3, times: number[]) {
 /** Check one frame's ink ring against combat: every drawn angle hits across the ring's band; ≥ 95 % of the
  * angles where combat hits across the band (on all sub-rays of that angle) are drawn. Ring angle θ runs along
  * X·cosθ − Z·sinθ. */
-function judge(physics: PhysicsWorld, at: Vec3, r: number, arcs: [number, number][], feet?: (x: number, z: number) => number) {
+function judge(physics: PhysicsWorld, at: Vec3, r: number, arcs: [number, number][], feet?: Feet) {
   const band = [r * (1 - 0.18), r * (1 + 0.18 * 1.44 * 0.038)];
   const drawn = (theta: number) => arcs.some(([s, a]) => ((((theta - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a + 1e-9);
   const hitsAt = (theta: number) => band.every(rr => combatHits(physics, at, at.x + rr * Math.cos(theta), at.z - rr * Math.sin(theta), feet));
@@ -134,6 +144,42 @@ describe('Ink Fire burst against combat’s targetsInSphere', () => {
       }
     }
     expect(platformShown).toBeGreaterThan(50);
+  });
+  it('a deck over a floor, top ninja blocked: no ink there (the one below is hittable, but the ring cannot say which)', () => {
+    // A deck 1.9–2.2 m up from 0.7 m east: combat cannot reach a ninja standing on it (the deck is in the way) but
+    // hits one standing under it.
+    const deck = { id: 1, box: { min: { x: 0.7, y: 1.9, z: -2 }, max: { x: 5, y: 2.2, z: 2 } }, material: 'wood' } as Solid;
+    const layers: Feet = (x, z) => (x >= 0.7 && x <= 5 && Math.abs(z) <= 2 ? [2.2, 0] : [0]);
+    const at = { x: 0, y: 0.5, z: 0 };
+    const { physics, frames } = emittedRings(level(() => 0, [deck]), at, [0.1, 0.15, 0.2, 0.3, 0.4]);
+    expect(combatHits(physics, at, 2.8, 0, () => 2.2)).toBe(false); // on top: blocked
+    expect(combatHits(physics, at, 2.8, 0, () => 0)).toBe(true); // underneath: hit
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      const { lies, clear, shown } = judge(physics, at, f.r, f.arcs, layers);
+      expect(lies).toBe(0);
+      if (clear) expect(shown / clear).toBeGreaterThanOrEqual(0.95);
+    }
+  });
+  it('a deck over a floor behind a low wall, top ninja hit: no ink claiming the floor below it', () => {
+    // A deck 1.9–2.2 m up from 2.2 m east, a 1.3 m wall at x 1.0–1.2: combat hits a ninja on the deck over the
+    // wall, not one under the deck behind the wall.
+    const deck = { id: 1, box: { min: { x: 2.2, y: 1.9, z: -2 }, max: { x: 5, y: 2.2, z: 2 } }, material: 'wood' } as Solid;
+    const wall = { id: 2, box: { min: { x: 1.0, y: 0, z: -3 }, max: { x: 1.2, y: 1.3, z: 3 } }, material: 'stone' } as Solid;
+    const layers: Feet = (x, z) => (x >= 2.2 && x <= 5 && Math.abs(z) <= 2 ? [2.2, 0] : [0]);
+    const at = { x: 0, y: 0.5, z: 0 };
+    const { physics, frames } = emittedRings(level(() => 0, [deck, wall]), at, [0.1, 0.15, 0.2, 0.3, 0.4]);
+    expect(combatHits(physics, at, 2.8, 0, () => 2.2)).toBe(true); // on the deck: hit
+    expect(combatHits(physics, at, 2.8, 0, () => 0)).toBe(false); // under it, behind the wall: missed
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      const { lies } = judge(physics, at, f.r, f.arcs, layers);
+      expect(lies).toBe(0);
+      // Out over the deck (east), the ring never claims the spot.
+      if (f.r * 0.82 <= 2.8 && f.r >= 2.8) {
+        expect(f.arcs.some(([s, a]) => ((((0 - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a)).toBe(false);
+      }
+    }
   });
   it('a ridge and a low wall: cut at the ridge, drawn over the low wall', () => {
     const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;

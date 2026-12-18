@@ -57,8 +57,9 @@ const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
-/** Body checks per frame for all Ink Fire burst masks together: 5 radial steps of one 96-sector mask. */
-const burstChecksPerFrame = 5 * 2 * 96;
+/** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
+ * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
+const burstChecksPerFrame = 10 * 2 * 96;
 type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
@@ -613,40 +614,74 @@ export class InkVfx implements VfxSystem {
     if (!(this.physics ?? this.levelPhysics())) { mask.open(at); return; }
     mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
   }
-  /** Judge radial samples of `mask` up to sample `upTo` (all rays), at least `want` new ones, within the frame's
-   * shared budget (`burstBudget` body checks across every burst this frame: a catch-up frame never spikes). */
-  private burstFill(mask: BurstMask, upTo: number, want: number) {
+  /**
+   * Judge every live burst's mask outward within the frame's shared budget, ROUND-ROBIN by radial step: each turn
+   * gives one step (all rays) to the burst furthest behind its expanding front, so three bursts landing together
+   * all show their inner rings at once and keep up together, and a catch-up frame never spikes.
+   */
+  private burstFillAll(simDt: number) {
     const physics = this.physics ?? this.levelPhysics();
-    if (!physics || mask.next > mask.steps) return;
-    const n2 = 2 * mask.sectors, afford = Math.floor(this.burstBudget / n2);
-    if (afford <= 0) return;
-    const last = Math.min(mask.steps, Math.max(upTo, mask.next + want - 1), mask.next + afford - 1);
-    this.burstBudget -= (last - mask.next + 1) * n2;
+    if (!physics) return;
+    for (;;) {
+      let pick: Stroke | undefined, lag = -Infinity;
+      for (const s of this.strokes) {
+        if (s.type !== 'burst' || !s.life) continue;
+        const mask = this.burstCovers[s.slot];
+        if (mask.next > mask.steps) continue;
+        const t = unit((s.age + simDt) / s.life), want = Math.ceil(s.radius * (1 - (1 - t) ** 4) / mask.dr) + 2;
+        const behind = want - mask.next;
+        if (behind >= 0 && behind > lag) { lag = behind; pick = s; }
+      }
+      if (!pick) return;
+      const mask = this.burstCovers[pick.slot], cost = 2 * mask.sectors;
+      if (this.burstBudget < cost) return;
+      this.burstBudget -= cost;
+      this.burstStep(physics, mask);
+    }
+  }
+  /** Judge radial sample `mask.next` on every ray of `mask`. */
+  private burstStep(physics: PhysicsWorld, mask: BurstMask) {
     const at = this.burstAt; at.x = mask.cx; at.y = mask.cy; at.z = mask.cz;
     this.losFrom.x = at.x; this.losFrom.y = at.y; this.losFrom.z = at.z;
-    const half = mask.width / 2, dr = mask.dr;
-    for (let j = mask.next; j <= last; j++) {
-      if (j === 0) {
-        if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
-        continue;
-      }
+    const n2 = 2 * mask.sectors, half = mask.width / 2, j = mask.next, r = j * mask.dr;
+    if (j === 0) {
+      if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
+    } else {
       for (let q = 0; q < n2; q++) {
         const a = q * half;
-        if (this.bodyHit(physics, at, at.x + Math.cos(a) * j * dr, at.z - Math.sin(a) * j * dr)) mask.rays[q] |= 1 << j;
+        if (this.bodyHit(physics, at, at.x + Math.cos(a) * r, at.z - Math.sin(a) * r)) mask.rays[q] |= 1 << j;
       }
     }
-    mask.next = last + 1;
+    mask.next = j + 1;
     mask.settle();
   }
-  /** Would combat's burst at `at` hit a standard body standing at (x, z)? */
+  /**
+   * Is the spot (x, z) one the burst can hurt, for the ring drawn there? Every standable layer in that column
+   * whose body would touch the 3.5 m sphere is judged (a deck over a floor is two layers; a layer counts only if a
+   * 1.7 m body fits under the one above it), and the spot is lit only if ALL of them are hittable: the ring is one
+   * plane and cannot show which layer it means, so it never claims a layer combat would miss.
+   */
   private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
-    // Stand the body where an actor would stand: on the highest support within the sphere's vertical reach (a 2.2 m
-    // stone platform's top, a terrace), never inside a solid.
-    const g = physics.groundHeight(x, z, at.y + 3.5, this.groundOut).y;
-    const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
-    if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) > 3.5) return false;
+    let fromY = at.y + 3.5, ceiling = Infinity, any = false;
+    for (let layer = 0; layer < 4; layer++) {
+      const support = physics.groundHeight(x, z, fromY, this.groundOut), g = support.y, solid = support.solid;
+      const below = g + 1.7 < at.y - 3.5; // this layer and everything under it is out of the sphere's reach
+      if (below) break;
+      if (ceiling - g >= 1.7) {
+        const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
+        if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5) {
+          any = true;
+          if (!this.layerHit(physics, at, x, z, g)) return false;
+        }
+      }
+      if (!solid) break; // the terrain: nothing below it
+      ceiling = solid.box.min.y; fromY = ceiling - 1e-3;
+    }
+    return any;
+  }
+  /** combat's clearPath for a standard body standing at (x, g, z): any of its four points in clear sight. */
+  private layerHit(physics: PhysicsWorld, at: Vec3, x: number, z: number, g: number) {
     const to = this.losTo;
-    // clearPath's points: centre, near top, near feet, and the point nearest the origin (inset).
     for (let j = 0; j < 4; j++) {
       to.x = j === 3 ? clamp(at.x, x - 0.25, x + 0.25) : x;
       to.z = j === 3 ? clamp(at.z, z - 0.25, z + 0.25) : z;
@@ -1265,13 +1300,7 @@ export class InkVfx implements VfxSystem {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': {
-        // Judge the mask outward ahead of the front (four radial samples a frame, more if a slow frame jumps).
-        const mask = this.burstCovers[s.slot], reach = s.radius * (1 - (1 - t) ** 4);
-        this.burstFill(mask, Math.ceil(reach / mask.dr) + 2, 4);
-        this.encounters!.burst(s.pos, s.radius, t, mask);
-        break;
-      }
+      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot]); break;
       case 'rageEnd': {
         const who = this.actor(s.id);
         if (who) this.encounters!.berserkEnd(who.pos, who.height, t);
@@ -1714,6 +1743,7 @@ export class InkVfx implements VfxSystem {
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;

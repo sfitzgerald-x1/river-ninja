@@ -1965,16 +1965,16 @@ describe('player abilities', () => {
   it('keeps each overlapping burst’s own mask: a second, open-ground impact does not repaint the first', () => {
     const { physics, level } = world();
     const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
-    // Let the first burst's mask finish filling outward (a few radial samples a frame).
-    for (let f = 1; f <= 8; f++) vfx.update(1 / 160, [player], f / 160);
-    expect((covers[0] as unknown as { next: number }).next).toBeGreaterThan(28);
-    const first = Array.from(covers[0].bits);
-    expect(Math.min(...first)).toBeLessThan((1 << 28) - 1); // clipped by the ridge
+    // A few frames in, the first burst has judged out past the ridge.
+    for (let f = 1; f <= 20; f++) vfx.update(1 / 160, [player], f / 160);
+    const first = covers[0] as unknown as { next: number; rays: Uint32Array; bits: Uint32Array };
+    const judged = first.next, known = (1 << judged) - 1, before = Array.from(first.rays, r => r & known);
+    expect(Math.min(...Array.from(first.bits))).toBeLessThan((1 << (judged - 1)) - 1); // clipped by the ridge
     // A second bolt lands in the open 0.05 s later, while the first is still burning.
     bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 8, vel: up, kind: 'fireBolt' });
     bus.emit('projectileImpact', { pos: { x: -5, y: 0.3, z: 5 }, projectileId: 8, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
     vfx.update(0.05, [player], 0.1);
-    expect(Array.from(covers[0].bits)).toEqual(first);
+    expect(Array.from(first.rays, r => r & known)).toEqual(before); // its judged samples are untouched
     // The first burst's rings are still arcs (clipped), the second's whole.
     const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), arcs = { first: [] as number[], second: [] as number[] };
     for (let i = 0; i < ribbons.count; i++) {
@@ -1984,32 +1984,45 @@ describe('player abilities', () => {
     expect(arcs.first.length).toBeGreaterThan(0); expect(Math.max(...arcs.first)).toBeLessThan(2 * Math.PI - 1e-3);
     expect(arcs.second.every(a => Math.abs(a - 2 * Math.PI) < 1e-6)).toBe(true);
   });
-  it('shares one per-frame budget across every burst’s fill: a catch-up frame never spikes, and nothing unjudged shows', () => {
+  it('shares one per-frame budget round-robin: a catch-up frame never spikes, and three bursts all show at once', () => {
     const { physics, level } = world();
-    const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    const { bus, vfx, ribbons, stamps, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
     for (const [id, x] of [[8, -4], [9, 4]] as const) {
       bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: id, vel: up, kind: 'fireBolt' });
       bus.emit('projectileImpact', { pos: { x, y: 0.3, z: 4 }, projectileId: id, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
     }
-    const probe = vi.spyOn(physics, 'groundHeight');
-    vfx.update(0.1, [player], 0.1); // one 100 ms catch-up frame with three bursts wanting most of their masks
-    expect(probe.mock.calls.length).toBeLessThanOrEqual(5 * 2 * 96 + 1); // the shared budget (+ a centre check)
-    // Whatever is drawn lies inside judged cells only.
-    const judged = covers.slice(0, 3).map(c => (c as unknown as { next: number }).next - 1);
-    expect(Math.min(...judged)).toBeLessThan(28); // not all filled yet…
-    const m = new T.Matrix4();
-    for (let i = 0; i < ribbons.count; i++) {
-      ribbons.getMatrixAt(i, m);
-      const slot = Math.hypot(m.elements[12], m.elements[14]) < 1 ? 0 : m.elements[12] < 0 ? 1 : 2;
-      expect(new T.Vector3().setFromMatrixColumn(m, 0).length() * (1 + 0.18 * 1.44 * 0.038)).toBeLessThanOrEqual(judged[slot] * 0.125 + 1e-6);
+    // A view from above and behind all three, so their flames and flash are in front of the camera.
+    const camera = (vfx as unknown as { camera: T.PerspectiveCamera }).camera;
+    camera.position.set(0, 9, 14); camera.lookAt(0, 0, 2); camera.updateMatrixWorld();
+    const checks = vi.spyOn(vfx as unknown as { bodyHit: () => boolean }, 'bodyHit');
+    const budget = 10 * 2 * 96 + 3; // ten radial steps of one mask, plus each burst's centre
+    const slotOf = (m: T.Matrix4) => (Math.hypot(m.elements[12], m.elements[14]) < 1 ? 0 : m.elements[12] < 0 ? 1 : 2);
+    const shown = [Infinity, Infinity, Infinity], m = new T.Matrix4();
+    // A 100 ms catch-up frame first, then 60 Hz.
+    let now = 0.1; vfx.update(0.1, [player], now);
+    for (;;) {
+      expect(checks.mock.calls.length).toBeLessThanOrEqual(budget);
+      const judged = covers.slice(0, 3).map(c => Math.min(28, (c as unknown as { next: number }).next - 1));
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const slot = slotOf(m);
+        // Nothing drawn outside judged cells.
+        const width = Math.abs(ribbons.geometry.getAttribute('params').getW(i));
+        expect(new T.Vector3().setFromMatrixColumn(m, 0).length() * (1 + width * 1.44 * 0.038)).toBeLessThanOrEqual(judged[slot] * 0.125 + 1e-6);
+        shown[slot] = Math.min(shown[slot], now);
+      }
+      // Its flames and flash count as showing too (they fill in from the centre first).
+      const centres = [[0, 0], [-4, 4], [4, 4]];
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        const d = centres.map(([x, z]) => Math.hypot(m.elements[12] - x, m.elements[14] - z)), near = d.indexOf(Math.min(...d));
+        if (d[near] < 3.6 && m.elements[13] > 0) shown[near] = Math.min(shown[near], now);
+      }
+      if (now > 0.3) break;
+      checks.mockClear(); now += 1 / 60; vfx.update(1 / 60, [player], now);
     }
-    // …and later frames keep judging, each within the same budget.
-    const judgedNow = () => covers.slice(0, 3).reduce((sum, c) => sum + Math.min(29, (c as unknown as { next: number }).next), 0);
-    for (let f = 1; f <= 6; f++) {
-      const before = judgedNow(); probe.mockClear(); vfx.update(1 / 60, [player], 0.1 + f / 60);
-      expect(probe.mock.calls.length).toBeLessThanOrEqual(5 * 2 * 96 + 3);
-      expect(judgedNow() - before).toBe(5); // the whole budget goes on judging while cells are still wanted
-    }
+    // Every burst is on screen within ~100 ms of landing (the round-robin keeps them all moving).
+    for (const at of shown) expect(at).toBeLessThanOrEqual(0.1 + 1 / 60 + 1e-9);
   });
   it('draws the burst whole where there is no physics or level (study pages)', () => {
     const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
