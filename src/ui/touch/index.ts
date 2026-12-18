@@ -85,7 +85,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     };
   });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, ended = false, locked = false;
+  let active = coarse.matches, disabled = false, ended = false, locked = false, targeted = false;
   layer.hidden = !active;
   document.body.appendChild(layer);
 
@@ -188,6 +188,12 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      const aimed = !!hud.throwTarget || !!hud.lockOn;
+      if (targeted !== aimed) {
+        // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe.
+        targeted = aimed;
+        keys.throw.classList.toggle('targeted', aimed); keys.ability2.classList.toggle('targeted', aimed);
+      }
       if (locked !== !!hud.lockOn) {
         locked = !!hud.lockOn;
         keys.lock.setAttribute('aria-pressed', String(locked));
