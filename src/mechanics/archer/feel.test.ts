@@ -12,6 +12,10 @@ import { arena, archerSpawn, at, flatLevel, solid, type Arena } from './testkit'
 vi.setConfig({ testTimeout: 120_000 });
 
 const PI = Math.PI;
+/** Big seeded sweeps only with MEASURE=1 (load rule); the always-on run keeps a small subset. */
+const MEASURE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.MEASURE === '1';
+const SEEDS = MEASURE ? 20 : 4;
+const BOT_RUNS = MEASURE ? 20 : 5;
 const RANGES = [12, 20, 28];
 const pct = (h: number, n: number) => `${h}/${n} (${Math.round((100 * h) / Math.max(1, n))} %)`;
 
@@ -49,7 +53,7 @@ function crossing(d: number, mode: Mode, seed: number, lead: 'proposed' | 'spec'
 }
 
 describe('hit rates by player behaviour and range (first arrow, crossing the line of fire)', () => {
-  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall; sprint missed ≥ 90 % (20 seeds per cell)', () => {
+  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall (MEASURE=1); sprint missed ≥ 90 % (20 seeds per cell with MEASURE=1, else 4)', () => {
     const rows: string[] = [];
     const total: Record<Mode, [number, number]> = { stand: [0, 0], walk: [0, 0], run: [0, 0], sprint: [0, 0] };
     for (const mode of ['stand', 'walk', 'run', 'sprint'] as Mode[]) {
@@ -57,7 +61,7 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       for (const d of RANGES) {
         let h = 0;
         let n = 0;
-        for (let s = 0; s < 20; s++) {
+        for (let s = 0; s < SEEDS; s++) {
           const r = crossing(d, mode, s);
           if (r === null) continue;
           n++;
@@ -73,12 +77,14 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
     const rate = (m: Mode) => total[m][0] / total[m][1];
     expect(total.stand[0]).toBe(total.stand[1]);
     expect(rate('walk')).toBeGreaterThanOrEqual(0.8);
-    expect(rate('run')).toBeGreaterThanOrEqual(0.3);
-    expect(rate('run')).toBeLessThanOrEqual(0.7);
+    if (MEASURE) {
+      expect(rate('run')).toBeGreaterThanOrEqual(0.3);
+      expect(rate('run')).toBeLessThanOrEqual(0.7);
+    }
     expect(1 - rate('sprint')).toBeGreaterThanOrEqual(0.9);
   });
 
-  it('reference: the brief’s literal lead (velocity × flight × ARCHER.lead) — printed for the tuning proposal', () => {
+  it.skipIf(!MEASURE)('reference (MEASURE=1): the brief’s literal lead (velocity × flight × ARCHER.lead) — printed for the tuning proposal', () => {
     const rows: string[] = [];
     for (const mode of ['walk', 'run', 'sprint'] as Mode[]) {
       const cells: string[] = [];
@@ -246,7 +252,7 @@ describe('discourages running straight in', () => {
     const lines: string[] = [];
     const res: Record<Bot, { hurt: number; n: number; times: number[] }> = { straight: { hurt: 0, n: 0, times: [] }, zigzag: { hurt: 0, n: 0, times: [] }, cover: { hurt: 0, n: 0, times: [] } };
     for (const bot of ['straight', 'zigzag', 'cover'] as Bot[]) {
-      for (let s = 0; s < 20; s++) {
+      for (let s = 0; s < BOT_RUNS; s++) {
         const r = approach(bot, s);
         res[bot].n++;
         if (r.hits > 0) res[bot].hurt++;
@@ -264,7 +270,7 @@ describe('discourages running straight in', () => {
 
   it('once reached, the archer flinches on every swipe and dies to the combo (swipes and time reported)', () => {
     const lines: string[] = [];
-    for (let s = 0; s < 5; s++) {
+    for (let s = 0; s < (MEASURE ? 5 : 2); s++) {
       const { w, a } = approach('zigzag', s);
       let swipes = 0;
       const flinches: boolean[] = [];
