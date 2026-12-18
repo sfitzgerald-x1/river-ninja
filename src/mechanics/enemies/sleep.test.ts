@@ -851,3 +851,42 @@ describe('E-SLEEP.3 (review): stateless id ownership, rejected actors in no rost
     }
   });
 });
+
+describe('E-SLEEP.3 (review) 2a: with activation ON, a distant rejected duplicate does not change the original (core #206: bookkeeping by actor)', () => {
+  it('600 ticks: the original\'s update count and every view frame are the same with and without the duplicate 65 m away', () => {
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const prev = env.NODE_ENV;
+    env.NODE_ENV = 'production';
+    const err = console.error;
+    console.error = () => undefined;
+    try {
+      const run = (dup: boolean) => {
+        const x = setupActivated([spawn(1951, at(0, 0, 0), 0, { groupId: 95 })], at(0, 0, 92), wideFlat());
+        const n = x.ninjas[0];
+        x.run(0.05);
+        if (dup) x.sim.add(createNinja(spawn(1951, at(0, 0, -65), 0, { groupId: 95 }), x.sim.level, { shuriken: stubShuriken }) as NinjaActor);
+        const u = n.update.bind(n);
+        let ticks = 0;
+        n.update = (c) => {
+          ticks++;
+          u(c);
+        };
+        const frames: string[] = [];
+        for (let i = 0; i < 600; i++) {
+          x.step(emptyInput());
+          const v = n.view();
+          frames.push(JSON.stringify([v.pos, v.yaw, v.anim, v.animTime]));
+        }
+        return { ticks, frames };
+      };
+      const a = run(false);
+      const b = run(true);
+      if (LOG) console.log(`[sleep 3] activation on, duplicate 65 m away: original updates ${a.ticks} / ${b.ticks}; differing frames ${a.frames.filter((f, i) => b.frames[i] !== f).length}`);
+      expect(b.ticks).toBe(a.ticks);
+      expect(b.frames).toEqual(a.frames);
+    } finally {
+      env.NODE_ENV = prev;
+      console.error = err;
+    }
+  });
+});
