@@ -91,7 +91,7 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
-  waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach) up to this, up or down
+  waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
   /** The uphill sample of the lip exception must be within this of the footprint support (m). */
@@ -424,6 +424,9 @@ export class Motor implements MotorView {
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
   private skimRun = false;
+  /** M-WATER.1: the surface rise taken at water JOINS in this run — ONE LOCAL.waterRunStep budget per run, reset only
+   *  where a new run starts (a cascade landing, an airborne interval or a further join never resets it). */
+  private skimJoinUp = 0;
   private swimCalmT = 0;
   private swimRestored = false;
   private mantleS = 0;
@@ -1192,6 +1195,7 @@ export class Motor implements MotorView {
     if (!this.skimRun) {
       this.skimRun = true;
       this.skimT = 0;
+      this.skimJoinUp = 0;
     }
     this.wading = false;
     this.pos.y = surfaceY;
@@ -1269,8 +1273,12 @@ export class Motor implements MotorView {
     const dy = w.surfaceY - this.pos.y;
     // (the step tolerance only where the water RECORD changes under him — a join; within one record a steep surface is
     // rapids / a fall and keeps the skimFollowSlope limit: review S1)
+    // A step DOWN at a join keeps its own LOCAL.waterRunStep; a step UP comes out of ONE waterRunStep budget per run
+    // (skimJoinUp) — never a staircase of joins (review B1: +0.15 m at every join climbed 9.3 m in one run).
     const join = ph.waterAt(from.x, from.z)?.river !== w.river;
-    const maxDy = Math.max(MOVE.skimFollowSlope * run, join ? LOCAL.waterRunStep : 0) + 1e-4;
+    const grade = MOVE.skimFollowSlope * run;
+    const allowance = dy > 0 ? LOCAL.waterRunStep - this.skimJoinUp : LOCAL.waterRunStep;
+    const maxDy = Math.max(grade, join ? allowance : 0) + 1e-4;
     if (dy < -maxDy) {
       // over a lip (waterfall, steep rapids): airborne, fall
       this.skimming = false;
@@ -1291,6 +1299,7 @@ export class Motor implements MotorView {
       if (!c.grounded) this.setMode('air');
       return;
     }
+    if (join && dy > grade + 1e-4) this.skimJoinUp += dy;
     this.pos.y = w.surfaceY;
     this.grounded = true;
     this.footT -= dt;
