@@ -386,6 +386,9 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
+   *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
+  plantAt?: number;
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
