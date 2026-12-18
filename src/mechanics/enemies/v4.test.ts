@@ -599,6 +599,23 @@ describe('v4.1 — review fixes (B1, B2, S1–S6)', () => {
     expect(reWind).toBeGreaterThanOrEqual(NINJA_AI.alertFlourish - 1e-6);
     expect(reWind).toBeGreaterThanOrEqual(freshWind - 2 / 60);
   });
+  it('S5b (v4.2): ordinary occlusion mid-fight (a dynamic wall for 1 s, the player NOT hidden) does not replay the reaction', () => {
+    const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, 0.6, 3, 3, 0.8), 'wood'), tag: 'gate' }]);
+    w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(n.awareness()).toBe('alert');
+    w.sim.physics.setDynamicSolids([]);
+    let reacted = false;
+    w.run(1.5, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (n.view().anim === 'alerted') reacted = true;
+    });
+    expect(reacted).toBe(false);
+  });
   it('S6: interval expiry is self-contained — a squad with no blades expires and frees intervals without any tick', () => {
     const sq = new Squad(84);
     let alive = true;

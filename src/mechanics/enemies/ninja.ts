@@ -13,7 +13,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
@@ -188,6 +188,8 @@ export class NinjaActor implements EnemyActor {
   /** Respawn detection (S9): the player's position last step, and a 'playerRespawn' seen on the bus. */
   private prevPlayerPos: Vec3 | null = null;
   private prevPerceivedAt = -Infinity;
+  /** Unseen while his stealth profile hid him (phased / hidden / untargetable) since the last sighting (S5b). */
+  private lostToStealth = false;
   private respawned = false;
   private listening = false;
   private unlisten: (() => void) | null = null;
@@ -928,10 +930,12 @@ export class NinjaActor implements EnemyActor {
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
-      // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him (beyond the tracking grace) reacts as to a fresh
-      // detection — the same 'alerted' reaction becomeAlert plays — before any new wind-up; an attack already under
-      // way when he vanished is not affected
-      if (lostBefore && this.aware === 'alert' && this.action === 'none') this.reactToSighting();
+      // REAPPEARANCE (v4.1 S5b): an alert blade that had LOST him to his STEALTH (phased / hidden, beyond the tracking
+      // grace) reacts as to a fresh detection — the same 'alerted' reaction becomeAlert plays — before any new wind-up;
+      // an attack already under way when he vanished is not affected. Ordinary occlusion mid-fight (a gate post, a
+      // squad-mate's angle) does not replay it (v4.2: heavies' gate-fight fingerprints unchanged)
+      if (lostBefore && this.lostToStealth && this.aware === 'alert' && this.action === 'none') this.reactToSighting();
+      this.lostToStealth = false;
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time, KNOW.sight);
       if (this.aware === 'alert') {
@@ -940,6 +944,8 @@ export class NinjaActor implements EnemyActor {
       }
     } else {
       this.sinceSeen += dt;
+      const st = stealthOf(p);
+      if (st.hidden || st.phased || st.untargetable) this.lostToStealth = true;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     }
     switch (this.aware) {
