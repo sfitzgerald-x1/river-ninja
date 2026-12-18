@@ -81,7 +81,7 @@ export class Sim {
     const pl = this.player;
     const end = this.time + ctx.dt; // every update this step simulates up to here
     for (const a of this.actors) {
-      const sleepy = pl !== null && a !== pl && a.faction !== 'player' && a.canSleep?.() === true;
+      const sleepy = pl !== null && a !== pl && a.faction !== 'player' && a.canSleep?.(ctx) === true;
       if (!sleepy) {
         this.dormant.delete(a);
         this.lastUpdate.set(a, end);
