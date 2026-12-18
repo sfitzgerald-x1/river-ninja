@@ -61,6 +61,9 @@ export interface GroveSpec {
   cz: number;
   rx: number;
   rz: number;
+  /** The grove's extent: an ellipse (default, a thin fringe toward its rim) or a box (full density up to its sides —
+   *  for a grove whose accept rule bounds it, e.g. a valley floor wall to wall). */
+  shape?: 'ellipse' | 'box';
   /** Authored paths carved through the grove besides the two meandering ones (e.g. the critical path). */
   paths?: [number, number][][];
   /** Width of the authored paths (default BAMBOO.pathWidth). */
@@ -115,6 +118,43 @@ function valueNoise(x0: number, z0: number, x1: number, z1: number, cell: number
     const a = k[j * nx + i] + (k[j * nx + i + 1] - k[j * nx + i]) * s(fu);
     const c = k[(j + 1) * nx + i] + (k[(j + 1) * nx + i + 1] - k[(j + 1) * nx + i]) * s(fu);
     return a + (c - a) * s(fv);
+  };
+}
+
+/**
+ * The distance from (x, z) to a set of polylines, exact within `margin` m (beyond it: some value > margin): the segments
+ * are bucketed in a 4 m grid by their bounding box grown by `margin`, so a query tests only the segments near it.
+ */
+function nearPolys(polys: [number, number][][], margin: number): (x: number, z: number) => number {
+  const C = 4;
+  const cells = new Map<number, number[]>();
+  const segs: [number, number, number, number][] = [];
+  const key = (i: number, j: number) => i * 100003 + j;
+  for (const poly of polys)
+    for (let k = 0; k + 1 < poly.length; k++) {
+      const [ax, az] = poly[k];
+      const [bx, bz] = poly[k + 1];
+      const id = segs.push([ax, az, bx, bz]) - 1;
+      for (let i = Math.floor((Math.min(ax, bx) - margin) / C); i <= Math.floor((Math.max(ax, bx) + margin) / C); i++)
+        for (let j = Math.floor((Math.min(az, bz) - margin) / C); j <= Math.floor((Math.max(az, bz) + margin) / C); j++) {
+          const kk = key(i, j);
+          const l = cells.get(kk);
+          if (l) l.push(id);
+          else cells.set(kk, [id]);
+        }
+    }
+  return (x, z) => {
+    const l = cells.get(key(Math.floor(x / C), Math.floor(z / C)));
+    if (!l) return margin + 1;
+    let best = margin + 1;
+    for (const id of l) {
+      const [ax, az, bx, bz] = segs[id];
+      const ex = bx - ax;
+      const ez = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+      best = Math.min(best, Math.hypot(x - (ax + ex * t), z - (az + ez * t)));
+    }
+    return best;
   };
 }
 
@@ -202,11 +242,15 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     }
     return false;
   };
+  // (the footpaths' distance by a segment grid: only the segments within reach of a cane are tested)
+  const maxR = trunkHalfWidth('bamboo', 2);
+  const nearAA = nearPolys([along, across], B.pathWidth / 2 + maxR + 0.2);
+  const nearP = nearPolys(spec.paths ?? [], Math.max(spec.pathWidth ?? B.pathWidth, B.pathWidth) / 2 + maxR + 0.2);
   for (let t = 0; t < tries; t++) {
     const x = spec.cx + rng.range(-spec.rx, spec.rx);
     const z = spec.cz + rng.range(-spec.rz, spec.rz);
     const { u, v } = toLocal(x, z);
-    const rr = Math.hypot(u / L, v / S);
+    const rr = spec.shape === 'box' ? Math.max(Math.abs(u) / L, Math.abs(v) / S) : Math.hypot(u / L, v / S);
     const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
     let dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
     if (spec.flank && spec.lanes?.length) {
@@ -240,7 +284,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     // the footpaths stay cane-free (every cane's surface ≥ half the path width + 10 cm from the line), the clearings open
     const half = (c: Cane) => B.pathWidth / 2 + c.r + 0.1;
     const halfA = (c: Cane) => Math.max(spec.pathWidth ?? B.pathWidth, B.pathWidth) / 2 + c.r + 0.1;
-    if (canes.some((c) => segDistXZ(along, c.x, c.z) < half(c) || segDistXZ(across, c.x, c.z) < half(c) || (spec.paths ?? []).some((pp) => segDistXZ(pp, c.x, c.z) < halfA(c)))) continue;
+    if (canes.some((c) => nearAA(c.x, c.z) < half(c) || nearP(c.x, c.z) < halfA(c))) continue;
     if (canes.some((c) => clearings.some((cl) => Math.hypot(c.x - cl.x, c.z - cl.z) < cl.r + 0.05))) continue;
     if (spec.lanes && canes.some((c) => spec.lanes!.some((l) => segDistXZ(l.points, c.x, c.z) < l.half))) continue;
     let ok = true;

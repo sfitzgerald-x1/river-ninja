@@ -216,7 +216,9 @@ export function drawOpeningMap(canvas: HTMLCanvasElement, w: number, h: number, 
     for (let k = 1; k < road.points.length; k++) if (Math.hypot(road.points[k].x - fire.pos.x, road.points[k].z - fire.pos.z) < Math.hypot(road.points[best].x - fire.pos.x, road.points[best].z - fire.pos.z)) best = k;
     const toFire = len(road.points.slice(0, best + 1));
     const all = len(road.points);
-    g.fillText(`road: gate → glade ${toFire.toFixed(0)} m · glade → reveal ${(all - toFire).toFixed(0)} m`, lx, ly);
+    g.fillText(`road: gate → glade ${toFire.toFixed(0)} m`, lx, ly);
+    ly += 18;
+    g.fillText(`        glade → reveal ${(all - toFire).toFixed(0)} m`, lx, ly);
     ly += 18;
     if (toll) g.fillText(`toll road → the camp's bridge ${len(toll.points).toFixed(0)} m`, lx, ly);
     ly += 18;
