@@ -1,6 +1,7 @@
 // C3 — SPRINT ATTACK and SLIDE ATTACK (plan §11.7, COMBAT.sprintAttack / slideAttack) on the real player + motor.
 import { describe, expect, it } from 'vitest';
 import type { Action } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { createPlayer } from '../player';
 import { poiseOf } from '../shared/damage';
@@ -182,5 +183,33 @@ describe('SLIDE ATTACK (real player)', () => {
     w.settle();
     slideFor(w, S.minSlideTime);
     expect(cues(w)).toContain(CUE_SLIDE);
+  });
+});
+
+describe('R5 S3: the sprint attack and the dodge', () => {
+  useDepth(ALL_ON);
+  const S = COMBAT.sprintAttack;
+  it('no dodge at any point of it (tick 5, tick 7, in its recovery); a miss runs the full recovery + whiff costs, a hit the shorter recoveryHit', () => {
+    for (const tick of [5, 7, 12]) {
+      const w = makeArena(real, AT(-20, -30), 0);
+      w.settle();
+      sprintFor(w, 1.0);
+      w.step(w.input(RUN, ['attack']));
+      w.step(emptyInput(), tick - 1);
+      w.step(w.input(['back'], ['dodge']));
+      expect(w.m.mode, `dodge at tick ${tick}`).not.toBe('dodge');
+    }
+    const length = (hit: boolean) => {
+      const w = makeArena(real, AT(-20, -30), 0, hit ? [dummy(50, AT(-20, -24.5), { hp: 999 })] : []);
+      w.settle();
+      sprintFor(w, hit ? 0.35 : 1.0);
+      w.step(w.input(RUN, ['attack']));
+      let n = 1;
+      while (w.kit.combat.phase() === 'swipe' && n++ < 120) w.step();
+      if (hit) expect(w.events('hit').some((h) => h.targetId === 50)).toBe(true);
+      return n * FIXED_DT;
+    };
+    expect(length(false)).toBeCloseTo(S.startup + S.active + S.recovery + DEPTH.whiffRecoverExtra, 1);
+    expect(length(true)).toBeCloseTo(S.startup + S.active + S.recoveryHit, 1);
   });
 });

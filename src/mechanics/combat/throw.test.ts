@@ -282,3 +282,31 @@ describe('R3: stealth throws — an enemy that has not noticed you is auto-targe
     expect(whoAt({ ds: [n] } as never, throwTarget(w))?.id).toBe(900);
   });
 });
+
+describe('R5 S1: the throw mark on a steadily moving target (the path swept against its predicted box)', () => {
+  useDepth(ALL_ON);
+  it('a 6 m/s strafer at 8 / 10 / 14 / 18 m: marked exactly when the throw hits it', () => {
+    let marked = 0;
+    let hit = 0;
+    for (const d of [8, 10, 14, 18]) {
+      for (let k = 0; k < 8; k++) {
+        const w = makeArena(real, AT(-20, 0), 0);
+        const s = new Strafer(dummy(50, AT(-20 + (k - 4) * 0.4, d), { hp: 9999 }), k % 2 ? 6 : -6);
+        w.sim.add(s);
+        w.settle(2);
+        const c = chestOf(w.p);
+        const t = chestOf(s);
+        const yaw = Math.atan2(t.x - c.x, t.z - c.z);
+        w.step(view(w, yaw));
+        const m = throwTarget(w);
+        // (the strafer moves one step after combat computed the mark: within one step's travel)
+        if (m && Math.hypot(m.x - chestOf(s).x, m.z - chestOf(s).z) < 6 * FIXED_DT + 1e-6) marked++;
+        w.step(view(w, yaw, [], ['throw']));
+        w.step(view(w, yaw), 90);
+        if (w.events('hit').some((h) => h.targetId === 50)) hit++;
+      }
+    }
+    expect(hit).toBeGreaterThanOrEqual(30);
+    expect(marked).toBeGreaterThanOrEqual(hit - 1);
+  });
+});

@@ -26,7 +26,7 @@ import { ARCHER, COMBAT, DROP, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/t
 import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
-import { LockOn } from './lockOn';
+import { hiddenButAlive, LockOn } from './lockOn';
 import { isCuttable } from './shuriken';
 
 /**
@@ -536,14 +536,15 @@ export class PlayerCombat implements PlayerCombatModule {
     // below PHANTOM.hittablePresence the lock is kept but every lock point combat uses (swipe yaw, lunge sizing, throw
     // aim, faceYaw, the HUD lock point) is FROZEN at its chest when last seen; live again on the first visible step
     const lt0 = this.lock.target;
-    const unseen = !!lt0 && lt0.alive() && (lt0.view().presence ?? 1) < PHANTOM.hittablePresence;
+    const unseen = !!lt0 && hiddenButAlive(ctx, lt0);
+    this.lock.heldPoint = unseen && this.lockSeen ? this.lockSeen : null;
     this.lock.update(ctx, self, unseen);
     const lt1 = this.lock.target;
     if (!lt1) {
       this.lockSeen = null;
       this.lockUnseen = false;
     } else if (lt1 !== lt0 || !unseen) {
-      this.lockUnseen = (lt1.view().presence ?? 1) < PHANTOM.hittablePresence;
+      this.lockUnseen = hiddenButAlive(ctx, lt1);
       if (!this.lockUnseen || !this.lockSeen) this.lockSeen = chestOf(lt1);
     } else this.lockUnseen = true;
     const a = this.action;
@@ -692,6 +693,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     // the press would not swing at all: an assassination / plunge or a drop attack takes it (review S2)
     if (!a && (this.assassin || (air && this.dropReady(ctx, self, motor)))) return false;
+    // R5 S2: while the next press would be a SPRINT / SLIDE attack the cue is suppressed (its own planner is not
+    // previewed yet)
+    if (!a && ((canSlideAttack(motor) && !this.slideCutUsed) || (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS))) return false;
     const index = Math.min(2, a?.kind === 'swipe' ? a.index + 1 : this.nextIndex());
     // the SPEC the next press would really start: the combo step and how the press lands in the rhythm window
     let rhythm: SwipeRhythm = 'normal';
@@ -783,6 +787,8 @@ export class PlayerCombat implements PlayerCombatModule {
             a.spec = { ...a.spec, recovery: a.spec.recovery + DEPTH.whiffRecoverExtra };
             this.lockUntil = Math.max(this.lockUntil, this.clock - over + DEPTH.whiffDodgeLock);
           }
+          // S3: a sprint attack that CONNECTED has the shorter planted recovery (a miss keeps the full one + the whiff costs)
+          if (a.move === 'sprint' && a.connected) a.spec = { ...a.spec, recovery: COMBAT.sprintAttack.recoveryHit };
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
         if (a.t >= swipeTotal(a.spec) - EPS) {
@@ -1153,7 +1159,14 @@ export class PlayerCombat implements PlayerCombatModule {
     let bestT = Infinity;
     for (const a of ctx.actors) {
       if (a === self || !a.alive() || a.faction === self.faction) continue;
-      const h = segmentBox(o, d, inflateBox(a.bounds(), COMBAT.shurikenRadius));
+      // (R5 S1) the body where it will be when the throw reaches it: its box advanced by its velocity × flight time
+      const v = (a as { vel?: Vec3 }).vel;
+      let box = inflateBox(a.bounds(), COMBAT.shurikenRadius);
+      if (v) {
+        const tFly = Math.hypot(a.pos.x - o.x, a.pos.z - o.z) / COMBAT.shurikenSpeed;
+        box = { min: { x: box.min.x + v.x * tFly, y: box.min.y, z: box.min.z + v.z * tFly }, max: { x: box.max.x + v.x * tFly, y: box.max.y, z: box.max.z + v.z * tFly } };
+      }
+      const h = segmentBox(o, d, box);
       if (h && h.t < bestT) {
         bestT = h.t;
         best = a;
@@ -1167,7 +1180,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The lock target if it is alive and in the world. */
   private lockLive(ctx: SimContext): Actor | null {
     const lt = this.lock.target;
-    return lt && lt.alive() && ctx.actors.includes(lt) ? lt : null;
+    // (an unseen lock target — a phantom mid-teleport is not alive() — stays the lock: aimed at its saved point)
+    return lt && (lt.alive() || this.lockUnseen) && ctx.actors.includes(lt) ? lt : null;
   }
 
   /**
@@ -1302,7 +1316,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
-    const yaw = lt && lt.alive() ? yawToward(motor.pos, this.lockAimPos(lt)) : motor.yaw;
+    const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : motor.yaw;
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
     this.chargeArmed = false;
     ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
@@ -1509,12 +1523,19 @@ export class PlayerCombat implements PlayerCombatModule {
     // B1 (review of ecb1701): every drop is measured from the motor's CURRENT FEET — one legal riser (≤ snapDown) per
     // tick, and the next riser only once the motor has snapped the feet down onto the new tread
     const feet = motor.pos.y;
-    const tickDrop = MOVE.snapDown - 0.02;
+    // one tick's descent: across an EDGE (a kerb, a riser) the motor's own allowance — snapDown plus its standing
+    // tolerance (a walkable 0.30 m kerb is one legal step); down a continuous SLOPE a margin under it (the motor follows
+    // a slope sample by sample, and a full snapDown per tick launches it)
+    const edgeDrop = MOVE.snapDown + 0.002;
+    const slopeDrop = MOVE.snapDown * 0.8;
     // a change between consecutive samples larger than a walkable slope explains is an EDGE (never interpolated across)
     const edgeJump = stepLen * WALK_GRADE + 0.02;
     let prev = foot(motor.pos.x, motor.pos.z);
     let prevS = 0;
     let run = dist;
+    // the inset footprint can already sit a riser below the feet the motor stands on (its full-radius support still
+    // overlaps the tread behind): that drop is an edge already being crossed, not slope
+    let edgeSum = Math.max(0, feet - prev);
     for (let kk = 1; kk <= n; kk++) {
       const sk = (span * kk) / n;
       const x = motor.pos.x + f.x * sk;
@@ -1524,14 +1545,18 @@ export class PlayerCombat implements PlayerCombatModule {
       if (!settled && dep > 0) slow = true;
       const ledge = prev - g > MOVE.snapDown + 0.002 || feet - g > LEDGE_DROP + sk * WALK_GRADE || (!deepHere && dep > WATER_EDGE);
       if (ledge) return { run: Math.max(0, Math.min(run, prevS - LEDGE_PROBE)), stop: true, slow };
-      if (prevS < run && feet - g > tickDrop) {
-        if (prev - g > edgeJump) run = Math.min(run, prevS); // an edge: stop before it this tick
-        else {
-          // a continuous slope descending faster than one tick may follow: stop where the drop reaches tickDrop
-          const d0 = feet - prev;
-          const d1 = feet - g;
-          run = Math.min(run, prevS + ((sk - prevS) * Math.max(0, tickDrop - d0)) / Math.max(1e-6, d1 - d0));
-        }
+      if (prevS < run) {
+        if (prev - g > edgeJump) {
+          // an edge: the whole tick's drop (edges and slope together) within the motor's step allowance
+          if (feet - g > edgeDrop) run = Math.min(run, prevS);
+          else edgeSum += prev - g;
+        } else if (feet - g - edgeSum > slopeDrop) {
+          // a continuous slope descending faster than one tick may follow (edges already crossed do not count):
+          // stop where the slope part of the drop reaches slopeDrop
+          const d0 = feet - prev - edgeSum;
+          const d1 = feet - g - edgeSum;
+          run = Math.min(run, prevS + ((sk - prevS) * Math.max(0, slopeDrop - d0)) / Math.max(1e-6, d1 - d0));
+        } else if (feet - g > edgeDrop) run = Math.min(run, prevS);
       }
       prev = g;
       prevS = sk;
@@ -1668,7 +1693,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
     // aim taken at the press; a lock target — or the auto pick the press went to — is re-aimed (led) from the current chest
-    const dir = (lt && lt.alive() && (this.throwLock(ctx) || this.lockUnseen)) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
+    const dir = (lt && (this.lockUnseen || (lt.alive() && this.throwLock(ctx)))) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -1732,7 +1757,9 @@ export class PlayerCombat implements PlayerCombatModule {
           allowTurn: false,
           // (the absolute whiff lock is applied to every directive in update()); a slide attack is committed through its
           // active frames
-          allowDodge: a.move !== 'slide' || recovering,
+          // (the sprint attack: no dodge at all — not before its active frames end, hit or miss, and its recovery is planted:
+          // recoveryHit after a hit, the full recovery + whiff costs after a miss; the slide attack: after its active frames)
+          allowDodge: a.move === 'sprint' ? false : a.move !== 'slide' || recovering,
           // ground: the jump-cancel point; air: double jump in recovery; a special move: no jump-cancel
           allowJump: a.move ? false : a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS,
           allowParkour: recovering,

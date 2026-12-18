@@ -314,3 +314,29 @@ describe('R4: an UNSEEN lock target is aimed at where it was last seen (presence
     expect(runs[2]).toBe(runs[0]);
   });
 });
+
+describe('R5 B2: a walkable 0.30 m kerb is one legal step; 0.31 m stops the step', () => {
+  useDepth(ALL_ON);
+  // a platform ending at z 0 (its top `h`), flat ground below; the run-up for sprint / slide is on the platform
+  const kerb = (h: number) => (l: Level) => l.solids.push(wall(9985, -24, 0, -14, -16, h, 0) as never);
+  for (const h of [0.3, 0.31]) {
+    it(`kerb ${h} m: all seven moves ${h <= 0.3 ? 'travel their full distance, never airborne' : 'stop at the edge'}`, () => {
+      const rows: string[] = [];
+      for (const m of MOVES) {
+        const f = flatRef(m);
+        const sprinting = m === 'sprint' || m === 'slide';
+        const w = makeArena(real, AT(-20, sprinting ? -12 : -0.6, h), 0, [], kerb(h));
+        const t = play(w, m, -0.6);
+        rows.push(`${m} ${t.dist.toFixed(2)}/${f.toFixed(2)}`);
+        if (h <= 0.3) {
+          expect(t.dist / f, `${m}: ${t.dist.toFixed(3)} vs ${f.toFixed(3)}`).toBeGreaterThanOrEqual(0.95);
+          expect(t.airborne, `${m} airborne`).toBe(0);
+        } else {
+          expect(w.p.pos.y, `${m} stays on the platform`).toBeGreaterThan(h - 0.01);
+          expect(w.p.pos.z, `${m}`).toBeLessThan(0.05);
+        }
+      }
+      console.log(`[kerb ${h}] ${rows.join(' · ')}`);
+    });
+  }
+});
