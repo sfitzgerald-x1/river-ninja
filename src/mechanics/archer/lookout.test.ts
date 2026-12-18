@@ -401,7 +401,7 @@ describe('lookout: the stealth answers stay possible', () => {
     for (const r of results) if (r.imp) expect(r.geometry).toBe(true);
     expect(results.filter((r) => r.imp && r.turned).length).toBeGreaterThanOrEqual(2);
     console.log(`bypass after a real throw: ${bypass}/${GUARDED_VINES.length}`);
-    // a POSTED lookout looks at a distraction for lookout.distractDwell without walking: the route is unwatched ≥ 5.8 s
+    // a POSTED lookout looks at a distraction for ARCHER.distractDwell without walking: the route is unwatched ≥ 5.8 s
     // and the far-side throw opens ≥ 2 of 3 routes (the Kurokawa gatehouse roof has no throw surface from this spot); a
     // route-side throw keeps the route watched
     for (const wdw of windows) expect(wdw).toBeGreaterThanOrEqual(5.8);

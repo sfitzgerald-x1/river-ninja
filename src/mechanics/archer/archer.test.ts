@@ -5,6 +5,7 @@ import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ, yawOf } from '../../core/math';
 import { bodyBox } from '../../core/physics';
+import { jumpArc } from '../shared/kinematics';
 import { deliverHit, makeHit } from '../shared/damage';
 import { hasCorpse, throwShuriken } from '../shared/enemy';
 import { assassinationOpening } from '../shared/perception';
@@ -1352,28 +1353,67 @@ describe('posted lookouts keep to their post surface (last re-review)', () => {
 });
 
 describe('a posted lookout and distractions', () => {
-  it('looks at a distraction for distractDwell without walking; a second one restarts the dwell once, a third does not; then a full scan before the next', () => {
+  /** A thrown projectile's impact near it (what the projectileImpact listener records). */
+  const impact = (a: ArcherActor, p: Vec3) => ((a as unknown as { distraction: Vec3 | null }).distraction = { ...p });
+  const posted = () => {
     const w = arena([archerSpawn(995, at(0, 0, 18), PI)], at(0, 0, -40), { player: 'stub' });
     const a = w.archers[0];
     a.setWatch([at(-6, 0, 6)]);
     w.run(0.3);
+    return { w, a };
+  };
+
+  it('looks at an IMPACT for ARCHER.distractDwell without walking; a second one restarts the dwell once, a third does not; then a full scan before the next', () => {
+    const { w, a } = posted();
     const home = { ...a.pos };
-    const dwell = a.lookout.distractDwell;
-    const noise = (x: number) => a.notice(w.ctx(), at(x, 0, 12), 'noise');
-    noise(6);
+    const dwell = ARCHER.distractDwell;
+    impact(a, at(6, 0, 12));
+    w.step();
     expect(a.awareness()).toBe('suspicious');
     w.run(2);
-    noise(-6); // restarts the dwell (once)
+    impact(a, at(-6, 0, 12)); // restarts the dwell (once)
     w.run(2);
-    noise(6); // ignored: the dwell restarted already
+    impact(a, at(6, 0, 12)); // ignored: the dwell restarted already
     w.run(dwell - 2 - 0.2);
     expect(a.awareness()).toBe('suspicious'); // still in the restarted dwell (2 + dwell after the first)
     w.run(0.5);
     expect(a.awareness()).toBe('unaware');
     expect(distXZ(a.pos, home)).toBeLessThan(0.3); // never walked
-    noise(6); // inside the following full scan sweep: ignored
+    impact(a, at(6, 0, 12)); // inside the following full scan sweep: ignored
     w.step();
     expect(a.awareness()).toBe('unaware');
+  });
+
+  it('B1: optimal throwing for 60 s (an impact every step it could matter, incl. the expiry frame): turned away at most 2 × distractDwell + one frame at a time, then at least one full scan', () => {
+    const { w, a } = posted();
+    const runs: { start: number; end: number }[] = [];
+    let cur = -1;
+    w.run(60, () => {
+      impact(a, at(6, 0, 12)); // every step
+      return w.input();
+    }, () => {
+      const inDwell = a.awareness() === 'suspicious';
+      if (inDwell && cur < 0) cur = w.sim.time;
+      if (!inDwell && cur >= 0) {
+        runs.push({ start: cur, end: w.sim.time });
+        cur = -1;
+      }
+    });
+    if (cur >= 0) runs.push({ start: cur, end: w.sim.time });
+    const longest = Math.max(...runs.map((r) => r.end - r.start));
+    const gaps = runs.slice(1).map((r, i) => r.start - runs[i].end);
+    console.log(`B1 optimal throwing: ${runs.length} dwells, longest ${longest.toFixed(2)} s, shortest gap ${gaps.length ? Math.min(...gaps).toFixed(2) : '—'} s (scan cycle ${a.scanCycle().toFixed(1)} s)`);
+    expect(longest).toBeLessThanOrEqual(2 * ARCHER.distractDwell + FIXED_DT + 1e-6);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(a.scanCycle() - FIXED_DT - 1e-6);
+  });
+
+  it('B1: footstep / sprint noise never starts a distraction dwell for a posted lookout (it looks toward the sound the usual way)', () => {
+    const { w, a } = posted();
+    for (let k = 0; k < 20; k++) {
+      a.notice(w.ctx(), at(4, 0, 10), 'noise');
+      w.run(0.5);
+      expect((a as unknown as { distractUntil: number }).distractUntil).toBe(-Infinity);
+    }
   });
 });
 
@@ -1381,7 +1421,7 @@ describe('the LAUNCHER (L, L, H): launched', () => {
   const launchHit = (w: Arena, a: ArcherActor, extra: Record<string, unknown> = {}) =>
     deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 6, knockback: 1, heavy: true }), launch: LAUNCH.vy, ...extra } as never);
 
-  it('thrown up LAUNCH.vy (≈ 1.4 m apex), cannot act, draw aborted, token and jab reservation released; lands into getUp (LAUNCH.landGetUp); then the shared knockdown immunity: a second launch only flinches', () => {
+  it('thrown up LAUNCH.vy (apex and air time from LAUNCH.vy, gravity and the fixed step), cannot act, draw aborted, token and jab reservation released; lands into getUp (LAUNCH.landGetUp); then the shared knockdown immunity: no second launch', () => {
     const w = arena([archerSpawn(990, at(0, 0, 14), PI)], at(0, 0, 0));
     w.run(0.1);
     w.alertAll();
@@ -1400,10 +1440,11 @@ describe('the LAUNCHER (L, L, H): launched', () => {
       if (landedAt < 0 && a.view().anim === 'getUp') landedAt = w.sim.time - t0;
       return a.view().anim !== 'launched' && a.view().anim !== 'getUp' && landedAt >= 0;
     });
-    console.log(`launched: apex ${apex.toFixed(2)} m, landed into getUp after ${landedAt.toFixed(2)} s`);
-    expect(apex).toBeGreaterThan(1.1);
-    expect(apex).toBeLessThan(1.8);
-    expect(landedAt).toBeGreaterThan(0.4);
+    const arc = jumpArc(LAUNCH.vy, false);
+    console.log(`launched: apex ${apex.toFixed(2)} m (expected ${arc.apex.toFixed(2)}), landed into getUp after ${landedAt.toFixed(2)} s (air time ${arc.airTime.toFixed(2)})`);
+    expect(apex).toBeGreaterThan(arc.apex - 0.1);
+    expect(apex).toBeLessThan(arc.apex + 0.1);
+    expect(Math.abs(landedAt - arc.airTime)).toBeLessThanOrEqual(3 * FIXED_DT);
     expect(w.releases().length).toBe(0); // the draw was aborted
     expect(a.knockdown().immune).toBeGreaterThan(2.5);
     // inside the shared immunity: a second launch is an ordinary (heavy) hit — no second launch
@@ -1418,6 +1459,7 @@ describe('the LAUNCHER (L, L, H): launched', () => {
     w.run(0.2);
     const a = w.archers[0];
     launchHit(w, a);
+    // the rises come from LAUNCH.juggleVy × juggleFalloff^n (asserted below)
     const after: number[] = [];
     let fourthUnchanged = false;
     for (let k = 0; k < 4; k++) {
@@ -1432,6 +1474,34 @@ describe('the LAUNCHER (L, L, H): launched', () => {
     for (let k = 0; k < 3; k++) expect(after[k]).toBeCloseTo(LAUNCH.juggleVy * LAUNCH.juggleFalloff ** k, 6);
     expect(fourthUnchanged).toBe(true);
     expect(a.alive()).toBe(true);
+  });
+});
+
+describe('launch safety (B3, S2)', () => {
+  it('B3: launched from a 3.10 m tower under a kill volume starting at 5.65 m: the rise stops under it, it lands safely', () => {
+    const level = flatLevel([solid(box3(-2, 0, 4, 2, 3.1, 8))], [{ id: 7980, kind: 'killVolume', box: box3(-6, 5.65, 0, 6, 9, 12) }]);
+    const w = arena([archerSpawn(996, at(0, 3.1, 6), PI)], at(0, 3.1, 4.6), { level, player: 'stub' });
+    w.run(0.2);
+    const a = w.archers[0];
+    deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 3, knockback: 1, heavy: true }), launch: LAUNCH.vy } as never);
+    let top = 0;
+    w.run(2, undefined, () => {
+      top = Math.max(top, a.bounds().max.y);
+    });
+    console.log(`B3: head reached ${top.toFixed(2)} m under a kill volume at 5.65 m; alive ${a.alive()}`);
+    expect(a.alive()).toBe(true);
+    expect(top).toBeLessThanOrEqual(5.65 + 0.05);
+  });
+
+  it('S2: a first launcher hit on an archer that is already FALLING does not reverse its fall', () => {
+    const w = arena([archerSpawn(997, at(0, 6, 6), PI)], at(0, 0, 0), { player: 'stub' });
+    const a = w.archers[0];
+    w.step();
+    w.run(0.2);
+    expect(a.vel.y).toBeLessThan(0);
+    deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 3, knockback: 1, heavy: true }), launch: LAUNCH.vy } as never);
+    expect(a.vel.y).toBeLessThanOrEqual(0);
+    expect(a.view().anim).not.toBe('launched');
   });
 });
 
