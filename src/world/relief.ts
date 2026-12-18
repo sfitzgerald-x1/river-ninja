@@ -1740,7 +1740,7 @@ export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: read
         const m = q.boss ? 24 : 6;
         return [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])].some((r) => x > r.x0 - m && x < r.x1 + m && z > r.z0 - m && z < r.z1 + m) || Math.hypot(x - q.centre[0], z - q.centre[1]) < m + 4;
       });
-    if (!k) k = falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16);
+    if (!k) k = falls.some((f) => Math.hypot(f.x - x, f.z - z) < 7); // (the lip and the pool; the gorge walls beside a fall are roughened too — the user's frame)
     if (!k) k = cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
     if (!k) k = sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12);
     if (!k)
