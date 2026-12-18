@@ -451,3 +451,157 @@ describe('H-ESCORT: heavies beside a boss', () => {
     void steps;
   });
 });
+
+describe('job 3.1: the escort follow-ups', () => {
+  it('S2: the corridor ends at z 3.43 — the refined retreat goal is KEPT (the guard reaches the end, ≈ 2.93 m)', () => {
+    const solids = [solid(box3(-1.85, 0, -20, -0.85, 3, 4.6)), solid(box3(0.85, 0, -20, 1.85, 3, 4.6)), solid(box3(-0.85, 0, 3.43, 0.85, 3, 4.6))];
+    const w = setup([spawn(302, at(0, 0, 2.35), Math.PI)], at(0, 0, 0), flatLevel(solids), 0);
+    const boss = new StubBoss(900, at(0, 0, -12));
+    const other = new StubBoss(901, at(0, 0, -15));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    for (const b of [boss, other]) {
+      sq.join(b as never);
+      sq.requestMelee(b.id);
+    }
+    w.run(10);
+    const d = distXZ(w.heavies[0].pos, w.player.pos);
+    console.log(`[escort] corridor ending at 3.43: ${d.toFixed(2)} m after 10 s`);
+    expect(d).toBeGreaterThanOrEqual(2.85);
+  });
+
+  it('HOOK: its boss DEFEATED one frame before the active frame of a strike — nothing is delivered; it stands down for good (control: it lands)', () => {
+    const run = (defeat: boolean) => {
+      const w = setup([spawn(301, at(0, 0, 2.2), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+      const boss = new StubBoss(900, at(0, 0, 9));
+      w.sim.add(boss);
+      w.run(0.05);
+      alertOn(w, w.heavies[0] as never);
+      const h = w.heavies[0] as unknown as { debugStartAttack(id: string, c: SimContext): boolean; debug(): { action: string }; actionT: number };
+      expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+      while (h.debug().action === 'windup' && (HEAVY.sweep.telegraph - h.actionT) / FIXED_DT > 1.01) w.step();
+      const t0 = w.sim.time;
+      if (defeat) {
+        boss.engaged = false;
+        (boss as unknown as { alive: () => boolean }).alive = () => false;
+        w.ctx().events.emit('bossDefeated', { enemyId: boss.id, fortId: -1, boss: 'dragonEmpress' });
+      }
+      w.run(defeat ? 6 : 1);
+      return { w, t0, hits: w.events('hit', (p) => p.attackerId === 301 && p.targetId === w.player.id).filter((e) => e.time >= t0 - 1e-9) };
+    };
+    expect(run(false).hits.length).toBeGreaterThan(0); // the control: that strike lands
+    const { w, t0, hits } = run(true);
+    expect(hits.length).toBe(0);
+    expect(w.events('enemyTelegraph').filter((e) => e.time > t0 + 1e-9).length).toBe(0);
+    expect(['idle', 'walk']).toContain(w.heavies[0].view().anim);
+  });
+
+  it('HOOK: its boss DISENGAGES (an encounter reset) — both guards are back at their posts with full HP and poise, unaware', () => {
+    const { w, boss } = escortWorld();
+    w.run(1.5);
+    for (const x of w.heavies) (x as unknown as { health: { hp: number } }).health.hp = 40;
+    w.ctx().events.emit('bossDisengaged', { enemyId: boss.id, fortId: -1 });
+    boss.engaged = false;
+    w.player.pos.z = -30; // the player is gone
+    w.run(8);
+    const posts = [at(-3, 0, 7), at(3, 0, 7)];
+    w.heavies.forEach((x, i) => {
+      expect(distXZ(x.pos, posts[i])).toBeLessThan(0.6);
+      expect(x.hp()).toBe(x.maxHp());
+      expect((x as unknown as { poise: number }).poise).toBe(HEAVY.poise);
+      expect(x.awareness()).toBe('unaware');
+    });
+  });
+
+  it('HOOK (called by the boss): standDown(ctx) mid wind-up delivers nothing; standDown(ctx, { restore: true }) → post, full HP and poise, unaware', () => {
+    const w = setup([spawn(301, at(0, 0, 2.2), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 9));
+    w.sim.add(boss);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const h = w.heavies[0] as unknown as { debugStartAttack(id: string, c: SimContext): boolean; standDown(c: SimContext, o?: { restore?: boolean }): void; health: { hp: number } };
+    expect(typeof h.standDown).toBe('function');
+    expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+    w.run(HEAVY.sweep.telegraph - 2 * FIXED_DT);
+    const t0 = w.sim.time;
+    h.standDown(w.ctx());
+    w.run(3);
+    expect(w.events('hit', (p) => p.attackerId === 301 && p.targetId === w.player.id).filter((e) => e.time >= t0 - 1e-9).length).toBe(0);
+    h.health.hp = 30;
+    h.standDown(w.ctx(), { restore: true });
+    w.player.pos.z = -30;
+    w.run(6);
+    const x = w.heavies[0];
+    expect(distXZ(x.pos, at(0, 0, 2.2))).toBeLessThan(0.6);
+    expect(x.hp()).toBe(x.maxHp());
+    expect((x as unknown as { poise: number }).poise).toBe(HEAVY.poise);
+    expect(x.awareness()).toBe('unaware');
+  });
+});
+
+describe('job 3.2: the stood-down guard', () => {
+  it('B3: its boss defeated during its alert flourish, in a 1.3 m doorway 4 m from its post — it still walks home', () => {
+    const level = flatLevel([solid(box3(-5, 0, 2.9, -0.65, 3, 3.1)), solid(box3(0.65, 0, 2.9, 5, 3, 3.1))]);
+    const w = setup([spawn(301, at(0, 0, 7), Math.PI)], at(0, 0, -4), level, 0);
+    const boss = new StubBoss(900, at(0, 0, 12));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0];
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 3.0 }); // in the doorway, its post 4 m away
+    alertOn(w, h as never);
+    w.step();
+    expect((h as unknown as { flourish: number }).flourish).toBeGreaterThan(0);
+    (h as unknown as { standDown(c: SimContext): void }).standDown(w.ctx());
+    w.run(8);
+    expect(distXZ(h.pos, at(0, 0, 7))).toBeLessThan(0.6);
+  });
+  it('S1: stood down mid-thrust at z 3.75 with a patch at z 4.30 on the way to its post (z 5): 0 frames in fire', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 12));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as { pos: Vec3; debugStartAttack(id: string, c: SimContext): boolean; standDown(c: SimContext): void; debug(): { action: string } };
+    alertOn(w, h as never);
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 3.75 });
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 4.3), radius: 0.45, duration: 30, hitKind: 'enemyFire' });
+    h.debugStartAttack('thrust', w.ctx());
+    for (let i = 0; i < 60 && h.debug().action === 'windup'; i++) w.step();
+    h.standDown(w.ctx());
+    let inFire = 0;
+    for (let i = 0; i < 360; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+    }
+    expect(inFire).toBe(0);
+  });
+});
+
+describe('job 3.3: a stood-down guard and fire on its way home', () => {
+  it('a persistent 0.45 m patch on the direct path to its post: after 3 s at the edge it sidesteps round and gets home, never in fire', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, -6), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as { pos: Vec3; standDown(c: SimContext): void };
+    alertOn(w, h as never);
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 2.5 });
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 3.6), radius: 0.45, duration: 60, hitKind: 'enemyFire' });
+    h.standDown(w.ctx());
+    let inFire = 0;
+    let home = -1;
+    for (let i = 0; i < Math.round(12 / FIXED_DT) && home < 0; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+      if (distXZ(h.pos, at(0, 0, 5)) < 0.6) home = w.sim.time;
+    }
+    console.log(`[escort] stood-down guard home past a persistent patch at ${home.toFixed(2)} s`);
+    expect(inFire).toBe(0);
+    expect(home).toBeGreaterThan(0);
+  });
+});

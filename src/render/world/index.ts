@@ -6,6 +6,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
 import { Pond, stillWater } from './pond';
+import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
@@ -95,14 +96,15 @@ export class InkWorldRenderer implements WorldRenderer {
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost);
+    for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
-      if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
+      if (rubble || (s.material==='rock' && (s.tag==='runnable'||s.tag==='grab'))) batch(s.box.min, f => {
         if(rubble) f.scree(s, terrain);
-        if(s.material==='rock') f.moss(s);
+        if(s.material==='rock') f.moss(s,terrain);
       }, true);
     }
     for (const d of level.decor) {
@@ -142,7 +144,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     this.hearth = campfires(level.decor,field);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
-    if (level.decor.some(d => d.kind === 'maple' || (d.kind === 'blossom' && d.scale>=1.65))) {
+    if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
       this.leaves = mapleLeaves(level, paths);
       this.root.add(this.leaves.mesh);
     }
@@ -177,7 +179,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    for (const m of [...level.rivers.flatMap(r => stillWater(r) ? [] : riverMeshes(r, field, b)), mist(level, field)]) {
+    const falls=level.falls??[];
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls));
+    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }

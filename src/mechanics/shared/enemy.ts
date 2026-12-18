@@ -16,6 +16,13 @@ export interface EnemyActor extends Actor {
    * 'group' / 'hit' / 'boss' → alert immediately; 'noise' / 'body' → suspicious, investigate `at`.
    */
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void;
+  /**
+   * Optional (the LAUNCHER, plan §11.10): can a launch hit throw this enemy into the air RIGHT NOW? True only when
+   * it is a light class, grounded, has a body, and is outside its knockdown / launch immunity. Enemies that cannot
+   * be launched at all (majors; classes without a 'launched' reaction) do not implement it — combat shows the
+   * launcher cue only when this exists and returns true.
+   */
+  launchable?(): boolean;
 }
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';

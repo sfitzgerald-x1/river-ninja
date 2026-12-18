@@ -574,18 +574,27 @@ function frame(now: number) {
   }
   if (study === 'momentum' || study === 'strokes') cast.sync(views, dt / 2, time / 2);
   else cast.sync(views, dt, time);
-  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0.25 : v.kind === 'player' ? 0.1 / 0.45 : 0);
+  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0 : v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
     .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
       const archer = v.anim === 'bowRelease';
       const f = archer ? v.aim! : forwardFromYaw(v.yaw),
-        d = archer ? 0.91 + v.animTime * 12 : 0.74 + (v.animProgress - release(v)) * 4;
+        d =
+          v.boss === 'banditKing'
+            ? 0.9 + v.animTime * 15
+            : archer
+              ? 0.91 + v.animTime * 12
+              : 0.74 + (v.animProgress - release(v)) * 4;
       return {
         id: v.id,
         kind: v.boss === 'banditKing' ? ('cleaver' as const) : archer ? ('arrow' as const) : ('shuriken' as const),
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
-        pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
+        pos: {
+          x: v.pos.x + d * f.x,
+          y: v.boss === 'banditKing' ? 2 : archer ? 1.32 + d * f.y : 1,
+          z: v.pos.z + d * f.z,
+        },
         vel: f,
         spin: archer || v.boss === 'banditKing' ? 0 : time * 23,
         stuck: v.animProgress === 1,
