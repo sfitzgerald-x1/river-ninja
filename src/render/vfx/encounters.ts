@@ -407,10 +407,12 @@ export class Encounters {
     this.brush(this.p, Stamp.Spill, 0.69, 0.69, this.t * 5, orange);
     this.brush(this.p, Stamp.Star, 0.91, 0.71, angle, bone);
   }
-  /** The Hollow Ronin's opening right after a teleport: the seal over his head, and on the ground at his feet a
-   * pale frost ring that drains as the window closes, so the cue reads at a glance from anywhere around him.
-   * `ground` is the floor under him; without it (other bosses' openings) only the seal is drawn. */
-  exposed(pos: Vec3, height: number, fraction: number, ground?: number) {
+  /** A boss's opening right after a teleport: the seal over his head with a countdown arc. For the Hollow Ronin
+   * (`floor` given: the floor under him and its normal) also a heavy dark brush ring laid on that floor, with a
+   * frost countdown on it, and a frost flash racing out across it as the window opens (`opened` s ago), so the
+   * window reads at a glance from chase-camera distance. `fraction` is the share of the window left; pass 1 when
+   * the producer publishes no time left (a steady ring, never a guessed countdown). */
+  exposed(pos: Vec3, height: number, fraction: number, floor?: { y: number; normal: Vec3 }, opened = Infinity) {
     const p = this.p.copy(pos); p.y += height + 0.35;
     const remaining = unit(fraction);
     this.brush(p, Stamp.Mist, 1.42, 1.1, 0, steel, 0.84);
@@ -420,38 +422,56 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.54, 0.11, i * 0.79, bone);
     }
     this.ring(p, 0.38, this.eye, this.right, 1.57, -tau * remaining, 0.088, bone);
-    if (ground === undefined) return;
-    // The ground ring: a dark wash, then frost draining clockwise with the time left.
-    const g = this.center.copy(pos); g.y = ground;
+    if (!floor) return;
+    // On the floor's own plane: normal from the sampler, axis = +X laid onto it.
+    const n = this.axis.copy(floor.normal as T.Vector3).normalize();
+    const a = this.side.copy(x).projectOnPlane(n).normalize();
+    const g = this.center.set(pos.x, floor.y, pos.z);
     const pulse = 0.85 + 0.15 * Math.sin(this.t * 10);
-    this.ring(g, 1.2, y as T.Vector3, x as T.Vector3, 0, tau, 0.3, wraith, 0.8, 0.05);
-    this.ring(g, 1.16, y as T.Vector3, x as T.Vector3, this.t * 0.6, tau * remaining, 0.16, ice, pulse, 0.06);
-    this.ring(g, 1.2, y as T.Vector3, x as T.Vector3, this.t * 0.6, tau * remaining, 0.045, frost, pulse, 0.065);
+    this.ring(g, 1.3, n, a, 0, tau, 0.42, wraith, 0.95, 0.05);
+    this.ring(g, 1.24, n, a, this.t * 0.6, tau * remaining, 0.2, ice, pulse, 0.06);
+    this.ring(g, 1.3, n, a, this.t * 0.6, tau * remaining, 0.05, frost, 1, 0.065);
+    if (opened < 0.35) {
+      // The window opening: a frost ring racing out from the dark one and fading.
+      const k = opened / 0.35;
+      this.ring(g, 1.3 + 0.8 * k, n, a, 0, tau, 0.12 * (1 - k) + 0.03, frost, 1 - k, 0.07);
+    }
   }
-  /** A teleporting Hollow Ronin comes apart into the same spirit ink as his body: slate and indigo strands
-   * unravelling up out of a cold wash (vanish), or winding back down into him (arrival), with a few blue wisps.
-   * Drawn exactly where the mechanics put the portal. */
+  /** The Shogun's teleport: a cold steel wash and blue flame curls, pulled inwards as he goes; arrival reverses them. */
   spectral(pos: Vec3, strength: number, arriving: boolean) {
     const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
-    this.brush(p, Stamp.Mist, 2.7, 3.9, 0, wraith, strength);
-    this.brush(p, Stamp.Rift, 1.6, 3.6, 0.27, slate, strength);
-    this.brush(p, Stamp.Rift, 0.9, 3.2, 0.25, ice, 0.85 * strength);
-    this.brush(p, Stamp.Rift, 0.4, 2.9, 0.24, frost, strength);
-    this.brush(p, Stamp.Brush, 3.0, 0.14, 1.84, bone, 0.8 * strength);
-    // Unravelling strands: long thin ink pulls spiralling up and outward as he goes (inward as he comes).
-    for (let i = 0; i < 10; i++) {
-      const u = i / 10, angle = i * 2.4 + t * 0.6;
-      const radius = strength * (0.35 + 0.55 * u);
+    this.brush(p, Stamp.Mist, 2.78, 3.87, 0, steel, strength);
+    this.brush(p, Stamp.Rift, 1.64, 3.54, 0.27, ice, strength);
+    this.brush(p, Stamp.Brush, 3.3, 0.17, 1.84, bone, strength);
+    for (let i = 0; i < 16; i++) {
+      const angle = i * 2.4 + t, radius = strength * (0.63 + 0.19 * Math.cos(i));
       this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
-      this.p.y += 0.35 + 2.1 * u;
-      this.brush(this.p, Stamp.Brush, 1.1 - 0.45 * u, 0.11 + 0.06 * (i % 2), 1.2 + 0.5 * Math.sin(angle), i % 3 ? slate : wraith, strength);
+      this.p.y += 0.42 + i * 0.114;
+      this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
     }
-    // Blue wisps, fewer and cooler than before: the spirit fire on his body.
-    for (let i = 0; i < 8; i++) {
-      const angle = i * 2.4 + t, radius = strength * (0.55 + 0.2 * Math.cos(i));
+  }
+  /** The Hollow Ronin's teleport: he comes apart into the same spirit ink as his body. Slate is the pigment: a
+   * dark indigo wash, a broad slate rift and slate / indigo strands unravelling up and out as he goes (winding
+   * back in as he arrives); cold colour is only a narrow frost seam down the rift and four small wisps. Drawn
+   * exactly where the mechanics put the portal; every portal of his (feints included) takes this same path. */
+  roninPortal(pos: Vec3, strength: number, arriving: boolean) {
+    const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
+    this.brush(p, Stamp.Mist, 2.6, 3.8, 0, wraith, strength);
+    this.brush(p, Stamp.Rift, 1.5, 3.6, 0.27, slate, strength);
+    this.brush(p, Stamp.Rift, 0.22, 3.0, 0.25, frost, strength);
+    this.brush(p, Stamp.Brush, 2.6, 0.12, 1.84, bone, 0.7 * strength);
+    for (let i = 0; i < 12; i++) {
+      const u = i / 12, angle = i * 2.4 + t * 0.6;
+      const radius = strength * (0.35 + 0.6 * u);
       this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
-      this.p.y += 0.5 + i * 0.22;
-      this.brush(this.p, Stamp.Rise, 0.48, 1.15, -0.18 + 0.44 * Math.sin(angle), i % 2 ? blue : ice, 0.85 * strength);
+      this.p.y += 0.3 + 2.3 * u;
+      this.brush(this.p, Stamp.Brush, 1.15 - 0.45 * u, 0.12 + 0.06 * (i % 2), 1.2 + 0.5 * Math.sin(angle), i % 3 ? slate : wraith, strength);
+    }
+    for (let i = 0; i < 4; i++) {
+      const angle = i * 2.4 + t, radius = strength * (0.5 + 0.15 * Math.cos(i));
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.8 + i * 0.4;
+      this.brush(this.p, Stamp.Rise, 0.28, 0.75, -0.18 + 0.44 * Math.sin(angle), ice, 0.6 * strength);
     }
   }
   /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
@@ -547,15 +567,25 @@ export class Encounters {
    * from the palm over the first quarter of its life and then drying. Purely visual: the bolts' own origin and
    * hit volumes are untouched. */
   handoff(from: Vec3, to: Vec3, t: number) {
-    const a = this.p.copy(from).project(this.camera), b = this.w.copy(to).project(this.camera);
-    if (a.z > 1 || b.z > 1) return;
-    const angle = Math.atan2(b.y - a.y, (b.x - a.x) * this.camera.aspect);
-    const reach = unit(t * 4), fade = unit(1.6 * (1 - t)), len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) * reach;
-    if (len < 0.02) return;
-    const mid = this.axis.copy(to).sub(from).multiplyScalar(reach / 2).add(from);
-    this.brush(mid, Stamp.Brush, len * 1.1, 0.16, angle, scarlet, fade);
-    this.brush(mid, Stamp.Brush, len, 0.08, angle, orange, fade);
-    this.brush(mid, Stamp.Brush, len * 0.8, 0.035, angle, ember, fade);
+    const reach = unit(t * 4), fade = unit(1.6 * (1 - t));
+    // The drawn-out tip, then both ends on screen. The stroke is a camera-facing quad, so it is sized and placed
+    // from the PROJECTED segment: centred where the two projected ends meet halfway, at the segment's middle
+    // depth, and exactly as long on screen as the segment is: never past either end at an oblique angle.
+    const tip = this.cross.copy(to).sub(from).multiplyScalar(reach).add(from);
+    const a = this.p.copy(from).project(this.camera), b = this.w.copy(tip).project(this.camera);
+    if (a.z > 1 || b.z > 1 || a.z < -1 || b.z < -1) return;
+    const mid = this.axis.copy(from).add(tip).multiplyScalar(0.5);
+    const depth = -mid.applyMatrix4(this.camera.matrixWorldInverse).z;
+    if (depth <= 0) return;
+    const half = Math.tan(T.MathUtils.degToRad(this.camera.fov) / 2) / this.camera.zoom;
+    const dx = (b.x - a.x) * this.camera.aspect, dy = b.y - a.y;
+    const len = depth * half * Math.hypot(dx, dy);
+    if (len < 0.01) return;
+    const angle = Math.atan2(dy, dx);
+    mid.set((a.x + b.x) / 2 * depth * half * this.camera.aspect, (a.y + b.y) / 2 * depth * half, -depth).applyMatrix4(this.camera.matrixWorld);
+    this.brush(mid, Stamp.Brush, len, 0.16, angle, scarlet, fade);
+    this.brush(mid, Stamp.Brush, len * 0.92, 0.08, angle, orange, fade);
+    this.brush(mid, Stamp.Brush, len * 0.75, 0.035, angle, ember, fade);
   }
   flyingCleaver(pos: Vec3, vel: Vec3) {
     const p = this.p.copy(pos);

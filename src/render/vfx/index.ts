@@ -53,6 +53,8 @@ const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = 
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 /** Spirit ink: the Hollow Ronin's cold blue-grey cuts and his phantoms' blinks. */
 const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
+/** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
+const roninInk = new T.Color('#4a5a70');
 type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
@@ -87,6 +89,13 @@ export class InkVfx implements VfxSystem {
   private bossActor = -1;
   private exposedAt?: number;
   private exposureProgress = 0;
+  /** The longest the current opening has been seen to have left (s), when the mechanics publish it. */
+  private exposedSpan = 0;
+  private floorNormal = new T.Vector3(0, 1, 0);
+  private floorAt = { y: 0, normal: this.floorNormal as Vec3 };
+  /** Enemy spawn id → its squad (groupId), and the squads the Hollow Ronin leads, from the level's spawns. */
+  private squads = new Map<number, number>();
+  private roninSquads = new Set<number>();
   private stepper = -1;
   private veiled = -1;
   private rushing = false;
@@ -156,7 +165,14 @@ export class InkVfx implements VfxSystem {
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
-  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts'>>) { this.level = level; }
+  setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>) {
+    this.level = level;
+    this.squads.clear(); this.roninSquads.clear();
+    for (const e of level.spawns?.enemies ?? []) {
+      this.squads.set(e.id, e.groupId);
+      if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
+    }
+  }
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
@@ -560,7 +576,11 @@ export class InkVfx implements VfxSystem {
   private spirit(id: number) {
     const a = this.actor(id);
     if ((a?.boss ?? (id === this.bossActor ? this.boss : undefined)) === 'hollowRonin') return true;
-    return this.boss === 'hollowRonin' && a?.ninjaClass === 'phantom';
+    if (a?.ninjaClass !== 'phantom') return false;
+    // A phantom of HIS squad (same groupId as his spawn in the level). Without the level's spawns (study pages),
+    // fall back to "his fight is on".
+    const squad = this.squads.get(id);
+    return squad !== undefined ? this.roninSquads.has(squad) : this.boss === 'hollowRonin';
   }
   // Throws and impacts may share a render tick, and producers reuse snapshot
   // arrays. Store only the thrower class by projectile id, not a borrowed view.
@@ -627,7 +647,8 @@ export class InkVfx implements VfxSystem {
         }
         const s = this.stroke(e.phase, pos, Math.max(0.01, e.duration), e.actorId);
         s.portalId = e.portalId ?? 0;
-        if (actor?.kind === 'shogun' || e.actorId === this.bossActor) s.color = spectral;
+        if ((actor?.boss ?? (e.actorId === this.bossActor ? this.boss : undefined)) === 'hollowRonin') s.color = roninInk;
+        else if (actor?.kind === 'shogun' || e.actorId === this.bossActor) s.color = spectral;
         else if (this.spirit(e.actorId)) s.color = frost; // the Ronin's phantoms blink in his cold ink
         s.pos.y += 1.05;
       }),
@@ -847,9 +868,11 @@ export class InkVfx implements VfxSystem {
   }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
-    if (s.color === spectral) {
+    if (s.color === spectral || s.color === roninInk) {
       this.p.copy(s.pos); this.p.y -= 1.05;
-      this.encounters!.spectral(this.p, opening ? 0.45 + 0.55 * t : 1 - t * t, opening);
+      const strength = opening ? 0.45 + 0.55 * t : 1 - t * t;
+      if (s.color === roninInk) this.encounters!.roninPortal(this.p, strength, opening);
+      else this.encounters!.spectral(this.p, strength, opening);
       return;
     }
     // The seam faces the camera, the whirl at its foot stays in the world. Even a steep
@@ -889,7 +912,11 @@ export class InkVfx implements VfxSystem {
     }
   }
   private portalBurst(s: Stroke) {
-    if (s.color === spectral) {
+    if (s.color === roninInk) {
+      this.scatter(s.pos, up, 24, 2.4, 0.095, coldInk, Stamp.Brush, true);
+      this.scatter(s.pos, up, 6, 2.7, 0.07, spectral, Stamp.Brush, true);
+      this.scatter(s.pos, up, 8, 1.1, 0.84, indigo, Stamp.Mist, true);
+    } else if (s.color === spectral) {
       this.scatter(s.pos, up, 28, 2.7, 0.091, spectral, Stamp.Brush, true);
       this.scatter(s.pos, up, 8, 1.1, 0.84, indigo, Stamp.Mist, true);
     } else if (s.type === 'vanish') {
@@ -1437,11 +1464,25 @@ export class InkVfx implements VfxSystem {
     this.rushing = a.anim === 'rush'; this.bossFoot.copy(a.pos);
     if (a.id === this.enraged) fx.rage(a.pos, a.height);
     if (a.exposed) {
+      const opening = this.exposedAt === undefined;
       this.exposedAt ??= time;
-      this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
       const ronin = (a.boss ?? this.boss) === 'hollowRonin';
-      const floor = ronin ? this.sample?.(a.pos.x, a.pos.z, a.pos.y)?.y ?? a.pos.y : undefined;
-      fx.exposed(a.pos, a.height, 1 - this.exposureProgress, floor);
+      // The time left, when the mechanics publish it: the countdown drains from that, over the longest stretch the
+      // window has been seen to have (a recovery can extend it). Unknown for the Ronin: a steady ring, never a guess.
+      const left = (a as CharacterView & { exposedLeft?: number }).exposedLeft;
+      if (left !== undefined && Number.isFinite(left)) {
+        if (opening || left > this.exposedSpan) this.exposedSpan = Math.max(left, 1e-3);
+        this.exposureProgress = 1 - unit(left / this.exposedSpan);
+      } else if (ronin) this.exposureProgress = 0;
+      else this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
+      let floor: { y: number; normal: Vec3 } | undefined;
+      if (ronin) {
+        // Copy the sample at once (a sampler may reuse its result object).
+        const g = this.sample?.(a.pos.x, a.pos.z, a.pos.y);
+        this.floorNormal.set(g?.normal.x ?? 0, g?.normal.y ?? 1, g?.normal.z ?? 0);
+        this.floorAt.y = g?.y ?? a.pos.y; floor = this.floorAt;
+      }
+      fx.exposed(a.pos, a.height, 1 - this.exposureProgress, floor, time - this.exposedAt);
     }
     if (a.telegraph === 'fire') {
       if ((a.boss ?? this.boss) === 'dragonEmpress') {
@@ -1618,7 +1659,7 @@ export class InkVfx implements VfxSystem {
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
-        this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === spectral || s.color === frost ? 'spectral' : 'portal');
+        this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
       }
       if (s.type !== 'mark' || (s.id === this.bossActor && this.feintOpen)) continue;
       const p = project(s.pos); if (!p.visible) continue;
