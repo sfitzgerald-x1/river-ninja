@@ -37,14 +37,13 @@ export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; s
   const empress = enemies.find((e): e is EmpressActor => e instanceof EmpressActor)!;
   const heavies = enemies.filter((e) => !(e instanceof EmpressActor));
   let cameraYaw = o.playerYaw ?? 0;
-  const step = (input: InputState = emptyInput()) => {
-    input.cameraYaw = cameraYaw;
-    sim.step(input, FIXED_DT);
-  };
-  const run = (seconds: number, input: InputState | ((t: number) => InputState) = emptyInput(), each?: () => boolean | void) => {
+  /** Inputs carry their own camera yaw (`input()` uses the court's camera, set with setCamera; bots aim their own). */
+  const step = (input: InputState = scriptedInput([], [], [], cameraYaw)) => sim.step(input, FIXED_DT);
+  const DEFAULT = emptyInput();
+  const run = (seconds: number, input: InputState | ((t: number) => InputState) = DEFAULT, each?: () => boolean | void) => {
     const n = Math.round(seconds / FIXED_DT);
     for (let i = 0; i < n; i++) {
-      step(typeof input === 'function' ? input(sim.time) : input);
+      step(typeof input === 'function' ? input(sim.time) : input === DEFAULT ? scriptedInput([], [], [], cameraYaw) : input);
       if (each?.() === true) return;
     }
   };

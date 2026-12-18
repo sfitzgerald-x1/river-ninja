@@ -1,0 +1,394 @@
+// Scripted player bots for the Dragon Empress fairness bench (test-only). REAL player + REAL combat kit, base kit only;
+// one cohort adds a stand-in BERSERK (5 s invincible, 30 s cooldown) since the player module has no abilities yet.
+//   spam    — mashes the sword at the nearest enemy (the Empress first), walks in, never dodges
+//   skilled — frame-exact answers: fan → a sideways roll as the bolts arrive, then out of the burning band; line → steps
+//             off it during the tell; ring → rolls outward through the thin flame; burning ground → walks out; heavy
+//             tells as the heavy bench (cleave: sidestep; sweep / shove / two-cut: roll through; thrust: roll sideways);
+//             breaks a levitation with 3 shurikens when it has them; punishes every landing (combo; a charge spin into a
+//             broken cast) — and the heavies' recoveries when she is out of reach
+//   decent  — skilled with 0.25 s ± 0.04 reactions and 20 % of the tells missed
+import type { Action, Actor, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, type Vec3 } from '../../core/math';
+import { isHeavy, type HeavyActor } from '../heavy/heavy';
+import type { Player } from '../player';
+import { fireField } from '../shared/fire';
+import { chestOf, yawToward } from '../shared/targeting';
+import { COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
+import type { EmpressActor, LineEffect, RingEffect } from './empress';
+import { court, type Court } from './testkit';
+
+const DT = FIXED_DT;
+
+/** Camera-relative input aimed at `target` (camera behind the player; the real kit reads cameraPos / aimDir). */
+function aimedAt(from: Actor, target: Vec3, chest: Vec3, down: Action[] = [], pressed: Action[] = [], released: Action[] = []): InputState {
+  const yaw = yawToward(from.pos, target);
+  const i = scriptedInput(down, pressed, released, yaw);
+  const c = chestOf(from);
+  const fwd = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+  i.cameraPos = { x: c.x - fwd.x * 3, y: c.y + 1, z: c.z - fwd.z * 3 };
+  i.aimDir = norm3(sub3(chest, i.cameraPos));
+  return i;
+}
+
+export type BotKind = 'spam' | 'decent' | 'skilled';
+
+export interface FightResult {
+  won: boolean;
+  died: boolean;
+  t: number;
+  pipsLost: number;
+  pipsBy: Record<string, number>;
+  empressHp: number;
+  heaviesKilled: number;
+  casts: number;
+  breaks: number;
+  shurikensThrown: number;
+  shurikenHitsOnHer: number;
+  berserks: number;
+  deflected: number;
+}
+
+export interface FightOptions {
+  heavies?: boolean;
+  maxTime?: number;
+  berserk?: boolean;
+  trace?: (line: string) => void;
+}
+
+/** One fight in the POC court. Win = the Empress defeated; loss = the player died (or maxTime). */
+export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightResult {
+  const rng = new Rng(0xe3 + seed * 7919);
+  const start = { x: rng.range(-6, 6), y: 0, z: rng.range(-9, -5) };
+  const w: Court = court({ heavies: o.heavies ?? true, playerAt: start });
+  const p = w.real as Player;
+  const E: EmpressActor = w.empress;
+  const fire = fireField(w.sim.physics);
+  w.run(0.05);
+  w.engage();
+  const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
+  // ---- the stand-in berserk: invincible for 5 s, 30 s cooldown (the hits return not-applied, as the shared rule says)
+  let berserkUntil = -1;
+  let berserkReady = 0;
+  let berserks = 0;
+  let deflected = 0;
+  if (o.berserk) {
+    const pl = p as unknown as { receiveHit(h: unknown, c: unknown): unknown };
+    const orig = pl.receiveHit.bind(pl);
+    pl.receiveHit = (h, c) => {
+      if (w.sim.time < berserkUntil) {
+        deflected++;
+        return { applied: false, damage: 0, killed: false };
+      }
+      return orig(h, c);
+    };
+  }
+  // ---- what the bot perceives: tells (with reaction delay / misses for the decent bot)
+  type Tell = { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number };
+  const tells: Tell[] = [];
+  const slow = kind === 'decent';
+  w.sim.events.on('enemyTelegraph', (e) => o.trace?.(`  TELL ${w.sim.time.toFixed(2)} ${e.enemyId} ${e.kind} ${e.duration.toFixed(2)} d=${distXZ(p.pos, w.enemies.find((x) => x.id === e.enemyId)!.pos).toFixed(1)}`));
+  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: slow && rng.next() < 0.2, react: slow ? 0.25 + rng.range(-0.04, 0.04) : 0 }));
+  /** Effects (line / ring) the bot noticed: missed ones are ignored, noticed ones only after the reaction delay. */
+  const noticed = new Map<object, { at: number; miss: boolean }>();
+  const sees = (e: object): boolean => {
+    let n = noticed.get(e);
+    if (!n) noticed.set(e, (n = { at: w.sim.time + (slow ? 0.25 + rng.range(-0.04, 0.04) : 0), miss: slow && rng.next() < 0.2 }));
+    return !n.miss && w.sim.time >= n.at;
+  };
+  const boltNotice = new Map<number, { at: number; miss: boolean }>();
+  let pips = 0;
+  const pipsBy: Record<string, number> = {};
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId !== p.id) return;
+    let by = e.attackerId === E.id ? `empress/${e.kind}` : `heavy/${e.kind}`;
+    if (e.attackerId === E.id && e.kind === 'enemyFire') {
+      // which fire: a bolt, a line lighting, the ring, or a burn tick (standing in a patch)
+      const src = lastSource(e.pos);
+      by = `empress/${src}`;
+    }
+    pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act}`);
+  });
+  const lastSource = (pos: Vec3): string => {
+    if (w.events('projectileImpact', (q) => q.onEntity === true).some((q) => Math.abs(q.time - w.sim.time) < 1e-9)) return 'bolt';
+    if (E.effects.some((e) => e.kind === 'ring')) return fire.burns(w.ctx(), p.pos, 'player') ? 'burn' : 'ring';
+    if (fire.burns(w.ctx(), p.pos, 'player')) return 'burn';
+    void pos;
+    return 'line';
+  };
+  w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
+  let thrown = 0;
+  let herHits = 0;
+  w.sim.events.on('throw', (e) => {
+    if (e.ownerId === p.id) thrown++;
+  });
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.targetId === E.id && e.kind === 'shuriken') herHits++;
+  });
+  let n = 0;
+  let lastAtk = -99;
+  let lastThrow = -99;
+  let holdCharge = 0;
+  let dodgeHold = 0;
+  let dodgeDir: Action[] = [];
+  let sidestepUntil = -1;
+  let sideSign = 1;
+  let rollOutAt = -1;
+  const heavies = w.heavies as unknown as HeavyActor[];
+  const living = () => w.enemies.filter((e) => e.alive());
+
+  /** Move keys (camera = toward `face`) that walk the player toward world point `to`. */
+  const keysToward = (face: Vec3, to: Vec3): Action[] => {
+    const yaw = yawToward(p.pos, face);
+    const dx = to.x - p.pos.x;
+    const dz = to.z - p.pos.z;
+    const fw = forwardFromYaw(yaw);
+    const rt = rightFromYaw(yaw);
+    const f = dx * fw.x + dz * fw.z;
+    const r = dx * rt.x + dz * rt.z;
+    const out: Action[] = [];
+    if (f > 0.3) out.push('forward');
+    else if (f < -0.3) out.push('back');
+    if (r > 0.3) out.push('right');
+    else if (r < -0.3) out.push('left');
+    return out;
+  };
+  const at = (face: Vec3, down: Action[] = [], pressed: Action[] = [], released: Action[] = []) => aimedAt(p, face, { x: face.x, y: face.y + 1.2, z: face.z }, down, pressed, released);
+  const herChest = () => chestOf(E);
+  const burningAt = (q: Vec3) => fire.burns(w.ctx(), q, 'player');
+  /** The nearest non-burning spot within 4 m (8 directions × 1.5 / 2.5 / 3.5 m), or null. */
+  const safeSpot = (avoid?: (q: Vec3) => boolean): Vec3 | null => {
+    let best: Vec3 | null = null;
+    let bd = Infinity;
+    for (const r of [1.5, 2.5, 3.5])
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const q = { x: p.pos.x + Math.sin(a) * r, y: p.pos.y, z: p.pos.z + Math.cos(a) * r };
+        if (burningAt(q) || avoid?.(q)) continue;
+        if (Math.abs(q.x) > 16 || Math.abs(q.z) > 14) continue;
+        const d = r + distXZ(q, E.pos) * 0.01;
+        if (d < bd) {
+          bd = d;
+          best = q;
+        }
+      }
+    return best;
+  };
+
+  const spamPolicy = (): InputState => {
+    const t = E.alive() ? E : living().sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (!t) return scriptedInput([]);
+    const go: Action[] = distXZ(p.pos, t.pos) > 2.0 ? ['forward'] : [];
+    return n % 7 === 0 ? at(t.pos, go, ['attack']) : at(t.pos, go);
+  };
+
+  const policy = (): InputState => {
+    n++;
+    const now = w.sim.time;
+    if (kind === 'spam') return spamPolicy();
+    const d = E.debug();
+    // 0. finishing a dodge roll: keep the direction for a few frames
+    if (dodgeHold > 0) {
+      dodgeHold--;
+      return at(E.pos, dodgeDir);
+    }
+    // the stand-in berserk: pressed as she lands (the punish window) when it is ready
+    if (o.berserk && now >= berserkReady && (d.act === 'recover' || d.act === 'drop' || d.act === 'stagger') && distXZ(p.pos, E.pos) < 6) {
+      berserkUntil = now + 5;
+      berserkReady = now + 5 + 30;
+      berserks++;
+    }
+    const invincible = now < berserkUntil;
+    // 1. THREATS (skipped while invincible: berserk lets him stand in it)
+    if (!invincible) {
+      // 1a. the ring closing on him: roll outward through the flame when it is about to reach him
+      for (const e of E.effects) {
+        if (e.kind !== 'ring' || !sees(e)) continue;
+        const ring = e as RingEffect;
+        const r = E.ringRadius(ring, now);
+        const dd = distXZ(p.pos, ring.centre);
+        if (dd < r && r - dd < 1.4 + 0.5 && !ring.hitIds.has(p.id) && rollOutAt < now) {
+          rollOutAt = now + 0.6;
+          dodgeDir = keysToward(E.pos, { x: p.pos.x + (p.pos.x - ring.centre.x) * 10 + 0.01, y: 0, z: p.pos.z + (p.pos.z - ring.centre.z) * 10 });
+          if (!dodgeDir.length) dodgeDir = ['back'];
+          dodgeHold = 18;
+          return at(E.pos, dodgeDir, ['dodge']);
+        }
+      }
+      // 1b. a fire line's tell under him: step off it (away from the line, on his side)
+      for (const e of E.effects) {
+        if (e.kind !== 'line' || e.lit || !sees(e)) continue;
+        const L = e as LineEffect;
+        const dx = L.b.x - L.a.x;
+        const dz = L.b.z - L.a.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l;
+        const nz = dx / l;
+        const side = (p.pos.x - L.a.x) * nx + (p.pos.z - L.a.z) * nz;
+        if (Math.abs(side) <= EMPRESS.line.halfWidth + 1.2) {
+          const s = side >= 0 ? 1 : -1;
+          const goal = { x: p.pos.x + nx * s * 4, y: 0, z: p.pos.z + nz * s * 4 };
+          return at(E.pos, [...keysToward(E.pos, goal), 'sprint']);
+        }
+      }
+      // 1c. fan bolts coming at him: a sideways roll as they arrive
+      for (const id of E.boltIds()) {
+        let bn = boltNotice.get(id);
+        if (!bn) boltNotice.set(id, (bn = { at: now + (slow ? 0.25 + rng.range(-0.04, 0.04) : 0), miss: slow && rng.next() < 0.2 }));
+        if (bn.miss || now < bn.at) continue;
+        const pr = w.sim.projectiles.find((q) => q.id === id);
+        if (!pr) continue;
+        const v = pr.view();
+        const rel = sub3(chestOf(p), v.pos);
+        const sp = Math.hypot(v.vel.x, v.vel.y, v.vel.z) || 1;
+        const along = (rel.x * v.vel.x + rel.y * v.vel.y + rel.z * v.vel.z) / sp;
+        if (along <= 0) continue;
+        const miss = Math.hypot(rel.x - (v.vel.x / sp) * along, rel.z - (v.vel.z / sp) * along);
+        if (miss > 1.2) continue;
+        const tti = along / sp;
+        if (tti <= (LEAD + 1) * DT) {
+          dodgeDir = [n % 2 ? 'left' : 'right'];
+          dodgeHold = 22;
+          return at(E.pos, dodgeDir, ['dodge']);
+        }
+      }
+      // 1d. heavy tells / her two-cut (as the heavy bench answers them)
+      const urgent = tells
+        .filter((t) => {
+          const e = w.enemies.find((x) => x.id === t.enemy);
+          return !!e && e.alive() && !t.miss && t.kind !== 'fire' && now - t.t >= t.react && now - t.t < t.dur + 0.3;
+        })
+        .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+      if (urgent) {
+        const owner = w.enemies.find((x) => x.id === urgent.enemy)!;
+        const left = urgent.dur - (now - urgent.t);
+        // a heavy's strike reaches far (the thrust lunges 5 m): answer every heavy tell within 8 m; her two-cut within 4 m
+        const close = distXZ(p.pos, owner.pos) < (owner === E ? 4 : urgent.kind === 'thrust' ? 8.5 : 5.5);
+        if (close) {
+          holdCharge = 0;
+          if (urgent.kind === 'slam' && left > -0.15) {
+            if (sidestepUntil < now) {
+              sidestepUntil = now + left + 0.15;
+              sideSign = n % 2 ? 1 : -1;
+            }
+            return at(owner.pos, [sideSign > 0 ? 'right' : 'left']);
+          }
+          const dodging = p.motor.mode === 'dodge';
+          if ((urgent.kind === 'sweep' || urgent.kind === 'slash') && left <= LEAD * DT && left > 0 && !dodging) {
+            dodgeDir = owner === E ? ['back'] : ['forward'];
+            dodgeHold = 12;
+            return at(owner.pos, dodgeDir, ['dodge']);
+          }
+          if (urgent.kind === 'thrust' && left <= LEAD * DT && left > 0 && !dodging) {
+            dodgeDir = ['right'];
+            dodgeHold = 12;
+            return at(owner.pos, dodgeDir, ['dodge']);
+          }
+          if (left > 0) return at(owner.pos, distXZ(p.pos, owner.pos) < 3 ? ['back'] : []);
+        }
+      }
+      // 1e. standing in burning ground: walk out
+      if (burningAt(p.pos)) {
+        const s = safeSpot();
+        if (s) return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
+      }
+    }
+    // 2. OFFENCE
+    const dE = distXZ(p.pos, E.pos);
+    const cooled = now - lastThrow >= COMBAT.throwCooldown + 0.02;
+    // 2a. break a levitation with three shurikens (lock-on first so the auto-target does not pick a heavy)
+    if ((d.act === 'rise' || d.act === 'charge') && p.hud().shuriken >= 3 - d.shurikenHits && dE <= 19 && cooled) {
+      const lockOnHer = (p.hud() as { lockOn?: Vec3 | null }).lockOn;
+      if (!lockOnHer || distXZ(lockOnHer, E.pos) > 1) {
+        lastThrow = now - COMBAT.throwCooldown + 2 * DT;
+        return aimedAt(p, E.pos, herChest(), [], ['lock']);
+      }
+      lastThrow = now;
+      return aimedAt(p, E.pos, herChest(), [], ['throw']);
+    }
+    // 2b. punish her when she is open
+    const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
+    if (open && E.alive()) {
+      if (dE > 1.9) return at(E.pos, ['forward', 'sprint']);
+      const left = d.act === 'drop' ? EMPRESS.levitate.breakStun - d.actT : d.act === 'stagger' ? EMPRESS.staggerTime - d.actT : 0.6;
+      if (holdCharge > 0) {
+        holdCharge += DT;
+        if (holdCharge >= 0.95 || left < 0.25) {
+          holdCharge = 0;
+          return at(E.pos, [], [], ['attack']);
+        }
+        return at(E.pos, ['attack']);
+      }
+      if (kind === 'skilled' && left >= 1.1) {
+        holdCharge = DT;
+        return at(E.pos, ['attack'], ['attack']);
+      }
+      if (n - lastAtk >= 9) {
+        lastAtk = n;
+        return at(E.pos, [], ['attack']);
+      }
+      return at(E.pos, []);
+    }
+    holdCharge = 0;
+    // 2c. a heavy in its recovery / stagger close by: punish it
+    const hOpen = heavies.filter((h) => h.alive() && (h.view().anim === 'recover' || h.view().anim === 'stagger')).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (hOpen && distXZ(hOpen.pos, p.pos) < 6) {
+      if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
+      if (n - lastAtk >= 9) {
+        lastAtk = n;
+        return at(hOpen.pos, [], ['attack']);
+      }
+      return at(hOpen.pos, []);
+    }
+    // 2d. otherwise: close on her to ~5 m (so her landing is in reach), keeping off fire and off the heavies' noses
+    const nearH = heavies.filter((h) => h.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    if (nearH && distXZ(nearH.pos, p.pos) < 4) {
+      // step away from the heavy, sideways relative to her so he does not back into the fire or the wall
+      const away = { x: p.pos.x + (p.pos.x - nearH.pos.x) * 3, y: 0, z: p.pos.z + (p.pos.z - nearH.pos.z) * 3 };
+      const ok = !burningAt({ x: p.pos.x + (p.pos.x - nearH.pos.x) * 0.5, y: p.pos.y, z: p.pos.z + (p.pos.z - nearH.pos.z) * 0.5 });
+      if (ok) return at(E.pos, keysToward(E.pos, away));
+    }
+    if (dE > 5) {
+      const step = { x: p.pos.x + (E.pos.x - p.pos.x) * 0.3, y: 0, z: p.pos.z + (E.pos.z - p.pos.z) * 0.3 };
+      if (!burningAt(step)) return at(E.pos, ['forward']);
+      const s = safeSpot();
+      return s ? at(E.pos, keysToward(E.pos, s)) : at(E.pos, []);
+    }
+    if (dE < 3.5 && d.act === 'move') return at(E.pos, ['back']);
+    return at(E.pos, []);
+  };
+
+  let t = 0;
+  let lastTrace = '';
+  const maxT = o.maxTime ?? 180;
+  for (let k = 0; k < Math.round(maxT / DT) && E.alive() && p.alive(); k++) {
+    w.step(policy());
+    t += DT;
+    if (o.trace) {
+      const d = E.debug();
+      const s = `${d.act}`;
+      if (s !== lastTrace) o.trace(`${w.sim.time.toFixed(2)} ${s} E(${E.pos.x.toFixed(1)},${E.pos.y.toFixed(1)},${E.pos.z.toFixed(1)}) P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) d=${distXZ(E.pos, p.pos).toFixed(1)} cd? choice=${JSON.stringify(d.lastChoice)} hp=${E.hp()}`);
+      lastTrace = s;
+    }
+  }
+  return {
+    won: !E.alive(),
+    died: !p.alive(),
+    t,
+    pipsLost: pips,
+    pipsBy,
+    empressHp: E.hp(),
+    heaviesKilled: heavies.filter((h) => !h.alive()).length,
+    casts: E.stats.casts.fan + E.stats.casts.line + E.stats.casts.ring,
+    breaks: E.stats.breaks,
+    shurikensThrown: thrown,
+    shurikenHitsOnHer: herHits,
+    berserks,
+    deflected,
+  };
+}
+
+void isHeavy;
+void HEAVY;

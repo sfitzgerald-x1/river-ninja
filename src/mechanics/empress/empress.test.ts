@@ -84,7 +84,7 @@ describe('the cast loop and its tells', () => {
 });
 
 /** Frames (relative to `ref`) at which pressing / starting `act` avoids every Empress hit until `until`. */
-function windowOf(make: () => Court, ref: (w: Court) => number | null, act: (w: Court, k: number) => (frame: number) => ReturnType<Court['input']>, ks: number[], horizon: number) {
+function windowOf(make: () => Court, ref: (w: Court) => number | null, act: (w: Court, k: number) => (frame: number) => ReturnType<Court['input']>, ks: number[], horizon: number, hurt: (w: Court) => boolean = (w) => empressHits(w).length > 0) {
   const ok: number[] = [];
   for (const k of ks) {
     const w = make();
@@ -99,7 +99,7 @@ function windowOf(make: () => Court, ref: (w: Court) => number | null, act: (w: 
       }
       return base >= 0 ? drive(frame - base) : w.input();
     });
-    if (base >= 0 && empressHits(w).length === 0) ok.push(k);
+    if (base >= 0 && !hurt(w)) ok.push(k);
   }
   let best = 0;
   let run = 0;
@@ -125,15 +125,15 @@ describe('avoidance windows with the real player (≥ 8 consecutive input frames
     expect(hitF).toBeGreaterThan(castF);
     const flight = hitF - castF;
     const ks = Array.from({ length: flight + 1 }, (_, i) => i); // press k frames after the release
-    const r = windowOf(
-      () => forced('fan'),
-      (w) => (w.empress.debug().act === 'cast' ? 1 : null),
-      (w, k) => (fr) => (fr === k ? w.input(['left'], ['dodge']) : fr === k + 1 ? w.input(['left'], [], ['dodge']) : fr > k && fr < k + 30 ? w.input(['left']) : w.input()),
-      ks,
-      5,
-    );
-    console.log(`FAN: release → impact ${flight} frames; a left dodge pressed ${JSON.stringify(r.ok)} frames after the release avoids it (${r.best} consecutive)`);
-    expect(r.best).toBeGreaterThanOrEqual(8);
+    // a sideways roll through the volley, then out of the burning band (the patches the bolts leave behind him) toward her
+    const dodge = (w: Court, k: number) => (fr: number) =>
+      fr === k ? w.input(['left'], ['dodge']) : fr === k + 1 ? w.input(['left'], [], ['dodge']) : fr > k && fr < k + 24 ? w.input(['left']) : fr >= k + 24 && fr < k + 70 ? w.input(['forward', 'left']) : w.input();
+    const boltHit = (w: Court) => w.events('projectileImpact', (p) => p.onEntity === true).length > 0 || empressHits(w).some((e) => e.p.damage === EMPRESS.fan.damage && w.events('projectileImpact').some((i) => Math.abs(i.time - e.time) < 1e-9));
+    const bolts = windowOf(() => forced('fan'), (w) => (w.empress.debug().act === 'cast' ? 1 : null), dodge, ks, 5, boltHit);
+    const all = windowOf(() => forced('fan'), (w) => (w.empress.debug().act === 'cast' ? 1 : null), dodge, ks, 5);
+    console.log(`FAN: release → impact ${flight} frames; a left dodge pressed ${bolts.ok.length ? `${Math.min(...bolts.ok)}–${Math.max(...bolts.ok)}` : 'never'} frames after the release clears the bolts (${bolts.best} consecutive); with the walk out of the burning band no pip at all: ${all.best} consecutive`);
+    expect(bolts.best).toBeGreaterThanOrEqual(8);
+    expect(all.best).toBeGreaterThanOrEqual(8);
   });
 
   it('line: stepping off (back, away from her) started anywhere in a ≥ 8-frame window of the 0.5 s tell avoids it', () => {
@@ -397,11 +397,11 @@ describe('mobility safety, squad, events, stealth rules', () => {
     const w = court({ heavies: false, playerAt: P0, stub: true });
     w.run(0.1);
     w.engage();
-    w.run(5);
+    w.run(5, () => w.input(), () => (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5));
     const p = w.player as unknown as { stealth(): unknown };
     p.stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
     const rings0 = w.empress.stats.casts.ring;
-    w.run(10);
+    w.run(10, () => w.input(), () => (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5));
     expect(w.empress.debug().engaged).toBe(true);
     expect(w.empress.stats.casts.ring - rings0).toBe(1);
     expect(w.events('bossDisengaged').length).toBe(0);

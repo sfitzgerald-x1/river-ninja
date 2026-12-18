@@ -66,6 +66,22 @@ export const EMPRESS_AI = {
   respawnJump: 6,
 } as const;
 
+/**
+ * The tunable numbers she reads (defaults = shared EMPRESS). Tests / the fairness bench may override them to measure a
+ * tuning proposal (`Object.assign(TUNE, …)` then `resetTune()`); game code never writes it.
+ */
+export const TUNE = {
+  hp: EMPRESS.hp as number,
+  damageTakenMul: EMPRESS.damageTakenMul as number,
+  breakShurikens: EMPRESS.levitate.breakShurikens as number,
+  breakStun: EMPRESS.levitate.breakStun as number,
+  landRecover: EMPRESS.levitate.landRecover as number,
+  castCooldown: EMPRESS.castCooldown as number,
+  openMul: 1.5, // damage × while staggered / a broken cast
+};
+const TUNE0 = { ...TUNE };
+export const resetTune = (): void => void Object.assign(TUNE, TUNE0);
+
 export type Pattern = 'fan' | 'line' | 'ring';
 type Act = 'dormant' | 'move' | 'dash' | 'hop' | 'rise' | 'charge' | 'cast' | 'descend' | 'recover' | 'cutTell' | 'cutRecover' | 'stagger' | 'flinch' | 'drop' | 'home' | 'hover' | 'dead';
 
@@ -120,7 +136,7 @@ export class EmpressActor implements BossActor {
   readonly groupId: number;
   /** A major enemy: never assassinated (perception.isMajorEnemy); the first unaware hit is an AMBUSH. */
   readonly major = true;
-  readonly health = new Health(EMPRESS.hp);
+  readonly health = new Health(TUNE.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -323,9 +339,9 @@ export class EmpressActor implements BossActor {
         poiseMul = AMBUSH.bossPoiseMul;
       }
     }
-    const open = this.act === 'stagger' ? 1.5 : 1;
+    const open = this.act === 'stagger' || this.act === 'drop' ? TUNE.openMul : 1; // a poise break or a broken cast opens her up
     const legSweep = (hit.kind as string) === 'legSweep';
-    const r = this.health.damage(hit.damage * EMPRESS.damageTakenMul * mul * open);
+    const r = this.health.damage(hit.damage * TUNE.damageTakenMul * mul * open);
     if (p && hit.attackerId === p.id) this.lastKnown = { ...p.pos };
     if (!this.engaged) this.engage(ctx);
     if (r.killed) {
@@ -337,7 +353,7 @@ export class EmpressActor implements BossActor {
     if (this.levitating()) {
       if (hit.kind === 'shuriken') this.shurikenHits++;
       const fireBurst = hit.kind === 'fire' && hit.damage >= 10;
-      if (this.shurikenHits >= EMPRESS.levitate.breakShurikens || (hit.kind === 'drop' && hit.heavy) || fireBurst) {
+      if (this.shurikenHits >= TUNE.breakShurikens || (hit.kind === 'drop' && hit.heavy) || fireBurst) {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
       }
@@ -388,7 +404,7 @@ export class EmpressActor implements BossActor {
     this.castQueue = [];
     this.unland('cast');
     this.shurikenHits = 0;
-    this.castCd = EMPRESS.castCooldown;
+    this.castCd = TUNE.castCooldown;
     this.setAct('drop');
     this.vel = { x: 0, y: 0, z: 0 };
     void ctx;
@@ -486,7 +502,7 @@ export class EmpressActor implements BossActor {
         break;
       case 'recover':
         if (this.perceived) this.wantYaw = yawToward(this.pos, this.perceived);
-        if (this.actT >= EMPRESS.levitate.landRecover - 1e-9) this.setAct('move');
+        if (this.actT >= TUNE.landRecover - 1e-9) this.setAct('move');
         break;
       case 'cutTell':
         this.cutStep(ctx);
@@ -506,7 +522,7 @@ export class EmpressActor implements BossActor {
       case 'drop':
         // a broken cast: she falls (gravity) and lies stunned for breakStun
         this.levH = 0;
-        if (this.actT >= EMPRESS.levitate.breakStun - 1e-9) {
+        if (this.actT >= TUNE.breakStun - 1e-9) {
           this.poise = EMPRESS.poise;
           this.setAct('move');
         }
@@ -578,15 +594,25 @@ export class EmpressActor implements BossActor {
   private behave(ctx: SimContext): void {
     if (!this.perceived) {
       // lost (phased / out of sight): ONE ring on his last known position, then hold the court centre, hovering low
-      if (this.lastKnown && !this.lostRingDone && this.castCd <= 0 && this.grounded) {
-        this.lostRingDone = true;
-        if (this.startCast(ctx, ['ring'], this.lastKnown)) return;
+      if (this.lastKnown && !this.lostRingDone) {
+        if (this.castCd <= 0 && this.grounded && this.startCast(ctx, ['ring'], this.lastKnown)) {
+          this.lostRingDone = true;
+          return;
+        }
+        if (this.playerPhased(ctx)) {
+          this.wantYaw = yawToward(this.pos, this.lastKnown); // waits for her cast to come round, facing the spot
+          return;
+        }
       }
-      if (this.lostRingDone || this.playerPhased(ctx)) {
+      if (this.playerPhased(ctx)) {
         this.setAct('hover');
         return;
       }
-      if (this.lastKnown) this.moveTo(ctx, this.lastKnown, EMPRESS.runSpeed * 0.6, 3);
+      // merely out of sight (behind a pillar, over the wall): she goes to look, staying in her court
+      if (this.lastKnown) {
+        const g = { x: clamp(this.lastKnown.x, this.court.min.x + 1, this.court.max.x - 1), y: this.pos.y, z: clamp(this.lastKnown.z, this.court.min.z + 1, this.court.max.z - 1) };
+        this.moveTo(ctx, g, EMPRESS.runSpeed * 0.6, 1.5);
+      }
       return;
     }
     const P = this.perceived;
@@ -1053,7 +1079,7 @@ export class EmpressActor implements BossActor {
           }
           this.castQueue = [];
         }
-        this.castCd = EMPRESS.castCooldown;
+        this.castCd = TUNE.castCooldown;
         this.castsDone++;
         this.setAct('descend');
       }
@@ -1207,7 +1233,7 @@ export class EmpressActor implements BossActor {
 
   // ---------------------------------------------------------------- lost: hover at the court centre
   private hover(ctx: SimContext): boolean {
-    if (this.perceived) {
+    if (this.perceived || !this.playerPhased(ctx)) {
       this.levH = 0;
       this.pos.y = this.baseY;
       this.setAct('move');
@@ -1269,7 +1295,7 @@ export class EmpressActor implements BossActor {
     const dt = ctx.dt;
     if (!this.dead && this.act !== 'flinch' && this.act !== 'stagger' && this.act !== 'drop') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, 8, dt));
     if (kinematic) return;
-    const rooted = this.act !== 'move' && this.act !== 'home';
+    const rooted = this.act !== 'move' && this.act !== 'home' && this.act !== 'hover';
     const want = rooted ? { x: 0, z: 0 } : this.wish;
     const rate = (this.grounded ? 40 : 20) * dt;
     const dx = want.x - this.vel.x;
@@ -1318,7 +1344,7 @@ export class EmpressActor implements BossActor {
       case 'hop':
         return clamp(this.actT / EMPRESS_AI.hopTime, 0, 1);
       case 'recover':
-        return clamp(this.actT / EMPRESS.levitate.landRecover, 0, 1);
+        return clamp(this.actT / TUNE.landRecover, 0, 1);
       case 'cutTell':
         return clamp(this.actT / EMPRESS.twoCut.telegraph, 0, 1);
       case 'cutRecover':
@@ -1326,7 +1352,7 @@ export class EmpressActor implements BossActor {
       case 'stagger':
         return clamp(this.actT / EMPRESS.staggerTime, 0, 1);
       case 'drop':
-        return clamp(this.actT / EMPRESS.levitate.breakStun, 0, 1);
+        return clamp(this.actT / TUNE.breakStun, 0, 1);
       case 'dead':
         return clamp(this.deadTime / NINJA.corpseTime, 0, 1);
       default:
