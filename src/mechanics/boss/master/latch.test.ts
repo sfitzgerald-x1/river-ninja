@@ -88,3 +88,44 @@ describe('job 3.7b: thrown Fire never displaces a boss', () => {
     expect(Math.hypot(push().x - p0.x, push().z - p0.z)).toBeGreaterThan(0);
   });
 });
+
+describe('job 3.8b: the latch ends on reachability only after a GROUNDED 0.5 s dwell', () => {
+  const hop = (w: ReturnType<typeof setup>, groundFrames: number) => {
+    // down onto reachable floor for `groundFrames`, then back up onto the pillar (a hop)
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    for (let i = 0; i < groundFrames; i++) w.step();
+    Object.assign(w.player.pos, { x: 8, y: 4.6, z: -8 });
+    w.run(0.5);
+  };
+  it('touching reachable ground for 1 frame, or 0.3 s, and hopping back: still latched, 520 HP; an airborne pass never counts', () => {
+    const w = perched();
+    w.run(8); // home
+    const engaged0 = w.events('bossEngaged').length;
+    hop(w, 1);
+    hop(w, 18);
+    // airborne above reachable floor for 1 s
+    Object.assign(w.player.pos, { x: 4, y: 0.74, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = false;
+    for (let i = 0; i < 60; i++) {
+      w.player.pos.y = 0.74;
+      (w.player as unknown as { grounded: boolean }).grounded = false;
+      w.step();
+    }
+    Object.assign(w.player.pos, { x: 8, y: 4.6, z: -8 });
+    w.run(0.5);
+    for (let k = 0; k < 4; k++) deliverHit(w.ctx(), w.master, makeHit(w.player, w.master, { kind: 'shuriken', damage: 6, poiseDamage: 4, heavy: false, knockback: 0 }));
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    expect(w.events('bossEngaged').length).toBe(engaged0);
+    expect(w.master.hp()).toBe(M.hp);
+  });
+  it('standing 0.5 s on reachable ground ends it: exactly one bossEngaged', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    w.run(1.5);
+    expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
+  });
+});
+
