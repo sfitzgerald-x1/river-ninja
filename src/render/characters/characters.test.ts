@@ -232,7 +232,8 @@ describe('3D character renderer', () => {
     }
   });
   it('updates King fury and bristle immediately while only the fur links carry hitch debt', async () => {
-    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
     renderer.init(scene);
     await renderer.ready;
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
@@ -2410,6 +2411,34 @@ describe('3D character renderer', () => {
     scarf.dispose();
     brush.dispose();
   });
+  it.each([30, 60, 144])('opens the sprint stroke to the chase camera and away from either wall at %i Hz', (hz) => {
+    const brush = brushTexture();
+    const v = hero();
+    const neck = new T.Vector3(0, 1.42, 0);
+    v.vel.z = 12.5;
+    for (const side of [0, -1, 1]) {
+      const scarf = new Scarf(washes(brush), true, false);
+      const rig = new Rig(library, 'player');
+      v.anim = side ? 'wallRun' : 'sprint';
+      v.grounded = !side;
+      v.wallNormal = side ? { x: side, y: 0, z: 0 } : null;
+      for (let i = 0; i < 2 * hz; i++) {
+        v.animTime = i / hz;
+        v.pos.z += v.vel.z / hz;
+        rig.pose(v, 1 / hz);
+        neck.set(0, 0, -0.24).applyMatrix4(rig.parts.neck.matrixWorld).add(v.pos);
+        scarf.update(v, neck, 0, 1 / hz, v.animTime);
+        if (i < hz) continue;
+        // Measure the solid stroke before the dry, fragment-discarded tip.
+        const stroke = scarf.points[22];
+        expect((stroke.x - neck.x) * (side || -1)).toBeGreaterThan(side ? 0.5 : 0.65);
+        expect(neck.z - scarf.points.at(-1)!.z).toBeGreaterThan(side ? 2.2 : 2.45);
+      }
+      rig.dispose();
+      scarf.dispose();
+    }
+    brush.dispose();
+  });
   it('constrains the entire scarf ribbon while sprinting along either wall', () => {
     const brush = brushTexture(),
       scarf = new Scarf(washes(brush), true, false),
@@ -2896,6 +2925,58 @@ describe('3D character renderer', () => {
     expect(r.parts.sword.matrixWorld.elements[13]).toBeGreaterThan(0.67);
     r.dispose();
   });
+  it.each([false, true])(
+    'follows the closest hearth in world space (named: %s) and goes dark out of range',
+    async (named) => {
+      const renderer = new InkCharacterRenderer();
+      const scene = new T.Scene();
+      const group = new T.Group();
+      group.position.x = 1;
+      const lamp = new T.PointLight(0xff8034, 8, 5);
+      lamp.position.set(1, 0.7, 0);
+      const other = new T.PointLight(0xffffff, 8, 5);
+      other.position.x = named ? 0 : 3;
+      if (named) lamp.name = 'hearth-light';
+      group.add(other, lamp);
+      scene.add(group);
+      renderer.init(scene);
+      await renderer.ready;
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'ninja',
+        ninjaClass: 'bandit',
+        anim: 'sit',
+        pos: { x: 0, y: 0, z: 0 },
+      };
+      renderer.sync([v], FIXED_DT, 1);
+      const coat = scene.getObjectByName('ninja')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      const light: T.Vector4 = coat.material.uniforms.hearth.value;
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      lamp.intensity = 4;
+      renderer.sync([v], FIXED_DT, 2);
+      expect(light.w).toBeCloseTo(0.42);
+      // The nearest usable fallback must survive init, even if it was visited
+      // before the named lamp. No new traversal when the hearth goes dark.
+      other.position.set(1.5, 0.7, 0);
+      lamp.intensity = 0;
+      renderer.sync([v], FIXED_DT, 3);
+      expect(light.x).toBe(2.5);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.intensity = 8;
+      lamp.position.z = 10;
+      renderer.sync([v], FIXED_DT, 4);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.position.z = 0;
+      renderer.sync([v], FIXED_DT, 5);
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      group.position.z = 10;
+      renderer.sync([v], FIXED_DT, 6);
+      expect(light.w).toBe(0);
+      renderer.dispose();
+    },
+  );
   it('keeps the bandit kit and untinted skin from camp sit through combat on a reused blade ID', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -2905,12 +2986,21 @@ describe('3D character renderer', () => {
     renderer.sync([v], FIXED_DT, 0);
     const blade = scene.getObjectByName('ninja')!;
     const kit = model('ninja', 'bandit');
+    // The King's rope, bronze and fur must fit the original grunt batch.
+    expect(kit.index!.count / 3).toBeLessThan(8718);
+    const { swatch } = kit.attributes;
+    const pigments = new Set<number>();
+    for (let i = 0; i < swatch.count; i++) pigments.add(swatch.getY(i));
+    expect([...pigments]).toEqual(expect.arrayContaining([11, 20, 21]));
     v.ninjaClass = 'bandit';
     for (const anim of ['sit', 'standUp', 'run', 'swipe'] as const) {
       v.anim = anim;
       renderer.sync([v], FIXED_DT, 1);
       const root = scene.getObjectByName('ninja')!;
       expect(root).not.toBe(blade);
+      // Coat and skin with their hulls, plus the trail during a swipe.
+      const draws = root.children.filter((o) => o instanceof T.Mesh && o.visible);
+      expect(draws).toHaveLength(anim === 'swipe' ? 5 : 4);
       const coat = root.children[0] as T.Mesh;
       expect(coat.geometry.attributes.swatch.array).toEqual(kit.attributes.swatch.array);
       const skin = root.children.find((o) => o instanceof T.SkinnedMesh && !o.material.defines.HULL) as T.SkinnedMesh<
