@@ -178,6 +178,21 @@ it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding wit
   release(grove);
 });
 
+it('leaves sky between bamboo blades and tapers the last metre of both LODs',()=>{
+  for(const near of [true,false]) {
+    const g=plantGeometry('bamboo',3,near),p=g.attributes.position;
+    let middle=0,top=0;
+    for(let i=0;i<p.count;i++) {
+      const width=Math.hypot(p.getX(i),p.getZ(i));
+      if(p.getY(i)>7.4) top=Math.max(top,width);
+      else middle=Math.max(middle,width);
+      expect(g.attributes.uv.getX(i)).toBeLessThan(.15); // no opaque fan cards
+    }
+    expect(top).toBeLessThan(middle*.79);
+    g.dispose();
+  }
+});
+
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {
   for (const kind of ['pine', 'blossom', 'bamboo', 'grass', 'reeds', 'bush'] as const) {
     const near = plantGeometry(kind, 0, true), far = plantGeometry(kind, 0, false);

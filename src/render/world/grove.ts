@@ -243,14 +243,15 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const materials = new Map<boolean, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const materials = new Map<boolean | 'bamboo', T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     this.activeStands = Array.from(this.stands.values());
     for (const stand of this.activeStands) {
       if (stand.kind === 'bamboo') this.bambooStands.push(stand);
-      const blossom = stand.kind === 'blossom' || stand.kind === 'maple';
+      const blossom = stand.kind==='bamboo' ? 'bamboo' : stand.kind === 'blossom' || stand.kind === 'maple';
       if (!materials.has(blossom)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-        const stamp = fanBrush(blossom);
+        if(blossom==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
+        const stamp = fanBrush(blossom===true);
         material.map = stamp;
         material.alphaTest = .15;
         material.addEventListener('dispose', () => stamp.dispose());
@@ -261,7 +262,7 @@ export class Grove {
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
-      const { map, alphaTest } = materials.get(kind === 'blossom' || kind === 'maple')!;
+      const { map, alphaTest } = materials.get(kind==='bamboo'?'bamboo':kind === 'blossom' || kind === 'maple')!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
