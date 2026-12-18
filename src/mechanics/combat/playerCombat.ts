@@ -24,7 +24,7 @@ import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverrid
 import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, DROP, MOVE, STEALTH } from '../shared/tuning';
 import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, FORCED_MIN_HEIGHT } from './drop';
-import { DEPTH, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
+import { DEPTH, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { LockOn } from './lockOn';
 import { isCuttable } from './shuriken';
 
@@ -78,6 +78,11 @@ interface SwipeAction {
   step: number;
   /** The lunge is still being forced (ground swipes, until the end of the active frames, a ledge or leaving the ground). */
   driving: boolean;
+  /** DEPTH.footPlant: the step's total distance (m) and duration (s); after it the body is planted. */
+  stepDist: number;
+  stepT: number;
+  /** The motor left the ground during the swipe: no more forcing at all (not even the plant). */
+  loose: boolean;
   /** The soft / locked target chosen at the start: the lunge re-aims its speed at it every step and stops dead at it. */
   target: Actor | null;
   /** The blade has struck its target: the lunge stops (never chase a body the hit knocked back). */
@@ -778,7 +783,12 @@ export class PlayerCombat implements PlayerCombatModule {
     const lungeScale = (base.startup + base.active) / (spec.startup + spec.active);
     const step = air ? 0 : rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step * lungeScale;
     this.chargeArmed = this.holding;
-    this.action = { kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false };
+    const lungeTime = spec.startup + spec.active;
+    const stepFrac = rhythm === 'riposte' ? DEPTH.stepFrac.riposte : DEPTH.stepFrac.swipe[index];
+    this.action = {
+      kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, stepDist: step * lungeTime, stepT: stepFrac * lungeTime, loose: air,
+      target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false,
+    };
     this.last = { rhythm, whiffed: false, air, index };
     if (!air) {
       this.prevActiveEnd = this.clock + spec.startup + spec.active;
@@ -848,6 +858,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * Returns the horizontal velocity to force this step, or null.
    */
   private swipeDrive(ctx: SimContext, self: PlayerActor, motor: MotorView): { x: number; z: number } | null {
+    if (DEPTH.footPlant) return this.footwork(ctx, self, motor);
     const a = this.action;
     if (a?.kind !== 'swipe' || !a.driving) return null;
     const lungeEnd = a.spec.startup + a.spec.active;
@@ -870,6 +881,66 @@ export class PlayerCombat implements PlayerCombatModule {
     const t = a.target;
     if (t) speed = !a.struck && t.alive() && ctx.actors.includes(t) ? stepTowardTarget(self, t, a.step, Math.max(lungeEnd - a.t, ctx.dt)) : 0;
     return { x: f.x * speed, z: f.z * speed };
+  }
+
+  /**
+   * DEPTH.footPlant — the commanded horizontal velocity of the current action: a swipe's / spin's ONE front-loaded step
+   * (ease-out, its whole distance inside stepT) and then zero (planted) until the action ends; while charging, the
+   * player's own move input at the charge move speed, a run-in braked at chargeBrake. Only on the ground (never in the
+   * air or in the water: no forcing at all there).
+   */
+  private footwork(ctx: SimContext, self: PlayerActor, motor: MotorView): { x: number; z: number } | null {
+    const a = this.action;
+    if (!a) return null;
+    const onFoot = motor.grounded && motor.mode !== 'swim';
+    if (a.kind === 'swipe') {
+      if (a.loose) return null;
+      if (!onFoot) {
+        a.driving = false;
+        a.loose = true; // once off the ground (or in the water) the swipe is never forced again
+        return null;
+      }
+      if (!a.driving) return { x: 0, z: 0 };
+      if (a.t >= a.stepT - EPS) {
+        a.driving = false;
+        return { x: 0, z: 0 };
+      }
+      const f = forwardFromYaw(a.yaw);
+      const ahead = ctx.physics.groundHeight(motor.pos.x + f.x * LEDGE_PROBE, motor.pos.z + f.z * LEDGE_PROBE, motor.pos.y + 0.5).y;
+      if (motor.pos.y - ahead > LEDGE_DROP) {
+        a.driving = false;
+        return { x: 0, z: 0 };
+      }
+      let v = stepVelocity(a.stepDist, a.stepT, a.t, ctx.dt);
+      const t = a.target;
+      if (t) v = !a.struck && t.alive() && ctx.actors.includes(t) ? stepTowardTarget(self, t, v, ctx.dt) : 0;
+      if (a.struck) a.driving = false;
+      return { x: f.x * v, z: f.z * v };
+    }
+    if (a.kind === 'spin') {
+      if (motor.mode === 'swim') return null; // the spin works in the water but requests no drive there
+      const s = COMBAT.spin;
+      const T = DEPTH.stepFrac.spin * s.active;
+      const f = forwardFromYaw(a.yaw);
+      if (a.t < T - EPS) {
+        const v = stepVelocity(spinFor(a.charge).speed * s.active, T, a.t, ctx.dt);
+        return { x: f.x * v, z: f.z * v };
+      }
+      return onFoot ? { x: 0, z: 0 } : null;
+    }
+    if (a.kind === 'windup') {
+      if (!onFoot) return null;
+      const m = moveDirWorld(ctx.input);
+      const base = (this.lock.target ? MOVE.strafeSpeed : MOVE.runSpeed) * COMBAT.chargeMoveScale;
+      const want = { x: m.x * base, z: m.z * base };
+      const dx = want.x - motor.vel.x;
+      const dz = want.z - motor.vel.z;
+      const gap = Math.hypot(dx, dz);
+      const max = DEPTH.chargeBrake * ctx.dt;
+      if (gap <= max) return want;
+      return { x: motor.vel.x + (dx / gap) * max, z: motor.vel.z + (dz / gap) * max };
+    }
+    return null;
   }
 
   // ------------------------------------------------------------------------------------------ hits
@@ -1027,6 +1098,7 @@ export class PlayerCombat implements PlayerCombatModule {
           // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
           allowParkour: motor.mode === 'air' && motor.vel.y < 0,
           anim: { anim: 'chargeWindup', time: a.t, progress: this.chargeNow, charge: this.chargeNow },
+          ...(this.drive ? { setVelXZ: this.drive } : {}),
         };
       case 'spin': {
         const s = COMBAT.spin;
@@ -1044,7 +1116,10 @@ export class PlayerCombat implements PlayerCombatModule {
           anim: { anim: 'chargeSpin', time: a.t, progress: clamp(a.t / (s.active + s.recovery), 0, 1), charge: a.charge },
         };
         if (a.first) d.snapYaw = a.yaw;
-        if (active) {
+        if (DEPTH.footPlant) {
+          if (this.drive) d.setVelXZ = this.drive;
+          if (active) d.noise = STEALTH.noiseAttack;
+        } else if (active) {
           if (motor.mode !== 'swim') {
             // the spin's drive; not requested in the water (the spin itself works there as on the ground)
             const f = forwardFromYaw(a.yaw);

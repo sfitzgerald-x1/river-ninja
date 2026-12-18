@@ -15,7 +15,7 @@ import { STRIKE_PROGRESS } from './playerCombat';
 import { canThrowIn, type MotorDirective, type MotorView } from '../shared/player';
 import { LOCK_SWITCH_MARGIN } from './lockOn';
 import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
-import { DEPTH, swipeTiming, type SwipeRhythm } from './depth';
+import { DEPTH, stepVelocity, swipeTiming, type SwipeRhythm } from './depth';
 import { createShuriken } from './shuriken';
 
 /** Flat meadow arena with the StubPlayer (pure combat-logic tests; seam tests run both players in seam.test.ts). */
@@ -123,19 +123,18 @@ describe('shadow swipe', () => {
     w.tap('attack');
     w.step(emptyInput(), 20);
     const gap = 2.6 - w.p.pos.z - 0.7; // vs. where the dummy stood (the hit knocks it back)
-    // the lunge closes in at the speed that would reach strike distance by the end of the active frames, and stops
-    // on the very tick the blade connects (first active frame): it never passes strike distance
+    // FOOT PLANT: the step is front-loaded and stops at strike distance — never past it — and then the feet stay put
     const s0 = COMBAT.swipes[0];
-    const lungeV = Math.min(s0.step, (2.6 - 0.7 - COMBAT.strikeDistance) / (s0.startup + s0.active));
-    expect(w.p.pos.z - z0).toBeCloseTo(lungeV * stepAt(s0.startup) * FIXED_DT, 2);
+    expect(w.p.pos.z - z0).toBeGreaterThan(0.3);
     expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.02);
-    expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.35);
+    expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.1);
     expect(w.events('hit')).toHaveLength(1); // closed in and landed
-    // no target: the full step along the camera forward
+    // no target: the first step of the ease-out curve along the camera forward
     const v = arena(AT(-20, 0), 0);
     v.settle();
     v.step(v.input([], ['attack']));
-    expect(v.p.vel.z).toBeCloseTo(COMBAT.swipes[0].step, 5);
+    const lungeTime = s0.startup + s0.active;
+    expect(v.p.vel.z).toBeCloseTo(stepVelocity(s0.step * lungeTime, DEPTH.stepFrac.swipe[0] * lungeTime, 0, FIXED_DT), 5);
   });
 
   it('a swipe pressed while running at a dummy 3 m away closes in and lands', () => {
@@ -165,9 +164,13 @@ describe('shadow swipe', () => {
     expect(d[0]).toMatchObject({ snapYaw: 0, moveScale: COMBAT.swipeMoveScale, allowTurn: false, allowDodge: true, allowJump: false });
     expect(d[0].anim).toMatchObject({ anim: 'swipe', comboIndex: 0 });
     for (const x of d.slice(1)) expect(x.snapYaw).toBeUndefined();
-    // the lunge is held through startup + active, never in recovery
-    expect(d.slice(0, rec).every((x) => x.setVelXZ !== undefined)).toBe(true);
-    expect(d.slice(rec).every((x) => x.setVelXZ === undefined)).toBe(true);
+    // FOOT PLANT: one front-loaded step (moving velocities inside stepFrac of startup + active), then planted (an explicit
+    // zero) through the active frames and the whole recovery; nothing once the swipe is over
+    const stepEnd = stepAt(DEPTH.stepFrac.swipe[0] * (s0.startup + s0.active));
+    const speed = (x: (typeof d)[number]) => Math.hypot(x.setVelXZ!.x, x.setVelXZ!.z);
+    expect(d.slice(0, stepEnd).every((x) => x.setVelXZ !== undefined && speed(x) > 0)).toBe(true);
+    expect(d.slice(stepEnd, end).every((x) => x.setVelXZ !== undefined && speed(x) === 0)).toBe(true);
+    expect(d[end].setVelXZ).toBeUndefined();
     expect(d[act - 1].noise).toBeUndefined();
     expect(d[act].noise).toBe(STEALTH.noiseAttack);
     expect(d[rec].noise).toBeUndefined();
@@ -315,8 +318,10 @@ describe('circular charge attack', () => {
     expect(d[0]).toMatchObject({ gravityScale: sp.gravityScale, allowDodge: false, allowJump: false });
     expect(d[0].setVelXZ).toBeDefined();
     expect(d[1].snapYaw).toBeUndefined();
-    expect(d[rec - 1].setVelXZ).toBeDefined();
-    expect(d[rec].setVelXZ).toBeUndefined(); // recovery
+    // FOOT PLANT: the spin's drive is one front-loaded step inside stepFrac of its active frames, then planted (zero)
+    const stepEnd = stepAt(DEPTH.stepFrac.spin * sp.active);
+    expect(Math.hypot(d[stepEnd - 1].setVelXZ!.x, d[stepEnd - 1].setVelXZ!.z)).toBeGreaterThan(0);
+    expect(d.slice(stepEnd, stepAt(sp.active + sp.recovery)).every((x) => x.setVelXZ?.x === 0 && x.setVelXZ?.z === 0)).toBe(true);
     expect(d[cancel - 1].allowDodge).toBe(false);
     expect(d[cancel].allowDodge).toBe(true); // cancellable from cancelFrom into recovery
     expect(d[0].anim).toMatchObject({ anim: 'chargeSpin', progress: 0 });
@@ -541,7 +546,8 @@ describe('shuriken', () => {
     w.settle();
     const ctx = w.sim.context(emptyInput(), FIXED_DT);
     // an enemy shuriken hanging in front of the player (slow), registered in the kit
-    const s = throwShuriken(ctx, w.kit.shuriken, { ownerId: 900, faction: 'enemy', pos: { x: -20, y: 1.1, z: 1.6 }, vel: { x: 0, y: 0, z: -0.1 }, damage: 1, hitKind: 'enemyShuriken', life: 5 });
+    // (beyond the swipe's front-loaded step, so the player does not walk into it before the blade is out)
+    const s = throwShuriken(ctx, w.kit.shuriken, { ownerId: 900, faction: 'enemy', pos: { x: -20, y: 1.1, z: 2.6 }, vel: { x: 0, y: 0, z: -0.1 }, damage: 1, hitKind: 'enemyShuriken', life: 5 });
     expect(w.kit.projectiles()).toContain(s);
     w.clear();
     w.tap('attack');
@@ -817,10 +823,13 @@ describe('review S4: the swipe lunge is constrained', () => {
     w.settle();
     const z0 = w.p.pos.z;
     w.step(w.input([], ['attack']));
-    w.ds[0].pos.z = 2.0; // it stepped in: already at strike distance
+    const afterFirst = w.p.pos.z;
+    // it stepped in: the player is now already at strike distance of it
+    w.ds[0].pos.z = afterFirst + 0.7 + COMBAT.strikeDistance;
     w.step(w.input([], [], ['attack']));
     w.step(emptyInput(), 20);
-    expect(w.p.pos.z - z0).toBeLessThan(0.15);
+    expect(afterFirst - z0).toBeGreaterThan(0); // the first step of the step had already happened
+    expect(w.p.pos.z - afterFirst).toBeLessThan(0.05); // re-aimed: no further step
     expect(w.events('hit')).toHaveLength(1);
   });
   it('stops forcing once airborne', () => {
@@ -841,13 +850,19 @@ describe('review S4: the swipe lunge is constrained', () => {
     expect(w.events('swipe')[0].dir.z).toBeCloseTo(-1, 5);
     w.step(w.input(['back'], [], ['attack']), 3);
     expect(w.p.vel.z).toBeLessThan(0);
-    // forward-facing lunge at a target, then the player pulls back: the lunge holds, recovery hands control back
-    const v = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 2.6))]);
+    // forward-facing lunge at a target, then the player pulls back: the step holds, the feet stay planted through the
+    // recovery (FOOT PLANT), and the stick moves him again once the swipe is over
+    const v = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 3.2))]);
     v.settle();
     v.step(v.input([], ['attack']));
-    v.step(v.input(['back'], [], ['attack']), 3);
+    v.step(v.input(['back'], [], ['attack']));
     expect(v.p.vel.z).toBeGreaterThan(0);
     v.step(v.input(['back']), 12);
+    expect(v.kit.combat.phase()).toBe('swipe');
+    expect(v.p.vel.z).toBe(0);
+    let n = 0;
+    while (v.kit.combat.phase() !== 'idle' && n++ < 60) v.step(v.input(['back']));
+    v.step(v.input(['back']), 4);
     expect(v.p.vel.z).toBeLessThan(0);
   });
 });

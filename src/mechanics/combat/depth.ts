@@ -12,9 +12,9 @@ export const DEPTH = {
   // B. RHYTHM — the next swipe pressed between timedWindowStart and timedWindowEnd after the current swipe's active
   // frames end is TIMED (faster start-up, more damage; only a timed third swipe is the heavy finisher). A press before
   // the window ('mash') still chains, slower; after it ('late') it is a plain swipe. The first swipe is always normal.
-  // OFF by default until src/mechanics/enemies/review3.test.ts B13 presses its combo in rhythm (its 10- / 12-frame
-  // presses are mashes now); the bench's ALL ON tables measure it on
-  rhythm: false,
+  // ON: B13 (enemies review3) presses its combo in the timed window since b58f2d6; a timed swipe keeps the full step
+  // distance, so playing in rhythm never connects worse than mashing (footwork.test.ts)
+  rhythm: true,
   timedWindowStart: 0.1,
   timedWindowEnd: 0.22,
   timedStartupMul: 0.6,
@@ -32,10 +32,34 @@ export const DEPTH = {
   /** Lunge speed cap (m/s) toward the riposte target (stops at strike distance), and how far away a target may be (m). */
   riposteStep: 24, // a dash: over its 0.11 s start-up + active it closes up to 2.6 m before the blade lands
   riposteRange: 4.5,
+
+  // F. FOOT PLANT (user: "the character can slide on his feet towards the enemy, almost like you are on ice"): every
+  // attack's forward travel is ONE front-loaded step — the whole distance inside the first `stepFrac` of start-up +
+  // active (spin: of its active frames), on an ease-out curve (fastest at the push-off, zero speed at the plant) — and
+  // then the body is PLANTED: zero commanded horizontal velocity for the rest of the swing and its whole recovery.
+  // The distance per attack is unchanged (a timed swipe keeps the full distance); with a target the step still stops
+  // at strike distance. While charging the body moves only by the player's own move input (charge move speed), and a
+  // run-in brakes to it at `chargeBrake` m/s² (from a 12.5 m/s sprint to a stop in 0.125 s).
+  footPlant: true,
+  stepFrac: { swipe: [0.4, 0.4, 0.4] as [number, number, number], riposte: 0.4, spin: 0.4 },
+  chargeBrake: 100,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */
-export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false };
+export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false };
+
+/**
+ * The ease-out step: of a total `dist` covered over `T` s (displacement s(τ) = dist · (1 − (1 − τ/T)²), speed falling
+ * linearly to 0 at T), the velocity that moves exactly s(t0 + dt) − s(t0) in the step [t0, t0 + dt].
+ */
+export function stepVelocity(dist: number, T: number, t0: number, dt: number): number {
+  if (dt <= 0 || T <= 0 || t0 >= T) return 0;
+  const s = (tau: number) => {
+    const u = Math.min(1, Math.max(0, tau / T));
+    return dist * (1 - (1 - u) * (1 - u));
+  };
+  return (s(t0 + dt) - s(t0)) / dt;
+}
 
 /** How a swipe was pressed (rhythm) — 'normal' is the first swipe of a combo, an air swipe, or everything with rhythm off. */
 export type SwipeRhythm = 'normal' | 'timed' | 'mash' | 'late' | 'riposte';
