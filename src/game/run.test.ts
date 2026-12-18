@@ -192,5 +192,9 @@ describe('levelLink: the shared game link opens the level that was played', () =
     expect(levelLink(base, new URLSearchParams('level=ascent&seed=3&yaw=1&test=1'))).toBe(`${base}?level=ascent&seed=3`);
     expect(levelLink(`${base}?ref=x`, new URLSearchParams('level=ascent'))).toBe(`${base}?ref=x&level=ascent`);
   });
+  it('a VITE_GAME_URL override with a fragment or its own level/seed: params set before the fragment, never duplicated', () => {
+    expect(levelLink(`${base}#play`, new URLSearchParams('level=ascent&seed=2'))).toBe(`${base}?level=ascent&seed=2#play`);
+    expect(levelLink(`${base}?level=valley&seed=9`, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
+  });
 });
 

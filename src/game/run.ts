@@ -184,13 +184,19 @@ export class EndClock {
 }
 
 /** The game link a scored run shares: `base` plus only the parameters that choose the LEVEL a reader must play to
- *  "beat my time" (`level=ascent` and its effective seed). Practice / debug parameters (`at`, `yaw`, `test`, …) are never
- *  copied. The river valley (the default) adds nothing. */
+ *  "beat my time" (`level=ascent` and its effective seed), set (not appended) on the base's query, before any fragment.
+ *  Practice / debug parameters (`at`, `yaw`, `test`, …) are never copied. The river valley (the default) adds nothing. */
 export function levelLink(base: string, q: URLSearchParams): string {
   if (q.get('level') !== 'ascent') return base;
   const seed = Math.floor(Number(q.get('seed') ?? 1));
-  const out = new URLSearchParams({ level: 'ascent' });
-  if (Number.isFinite(seed) && seed > 1) out.set('seed', String(seed));
-  return `${base}${base.includes('?') ? '&' : '?'}${out.toString()}`;
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return base;
+  }
+  url.searchParams.set('level', 'ascent');
+  if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
+  else url.searchParams.delete('seed');
+  return url.toString();
 }
-
