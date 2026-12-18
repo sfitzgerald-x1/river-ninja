@@ -5,7 +5,6 @@ import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { MOVE } from '../shared/tuning';
-import { LOCAL } from './motor';
 import { rig, type InputSpec, type Rig } from './testkit';
 import { box3 } from '../../core/math';
 
@@ -182,7 +181,7 @@ describe('2: carving at sprint speed', () => {
 });
 
 describe('3: response', () => {
-  it(`run → sprint speed within 0.25 s after sprint engages (sprintAccel ${LOCAL.sprintAccel} m/s²)`, () => {
+  it(`run → sprint speed within 0.25 s after sprint engages (sprintAccel ${MOVE.sprintAccel} m/s²)`, () => {
     const r = field();
     U(r, () => r.p.body.speedXZ() >= MOVE.runSpeed - 1e-6, { down: ['forward'] }, 60);
     const n = U(r, () => r.p.body.speedXZ() >= MOVE.sprintSpeed - 1e-6, SPRINT_X, 60);
