@@ -104,22 +104,22 @@ export function mantle(b: Brush) {
   }
 }
 
-// A single bound cord like the King's, but smaller, with an off-centre
-// knot. Lift the diagonal strands clear of the overlapping chest plates.
+// Hitch the front over the raised knee of the slash. Tie the short ends
+// behind the opposite hip, out of the path of either trouser leg.
 export function campCord(b: Brush) {
-  b.joint = 'hips';
+  b.joint = 'sash';
   const count = 20;
   for (let i = 0; i < count; i++) {
     const a = (2 * PI * i) / count,
       x = cos(a),
       z = sin(a),
-      y = 0.047 - 0.021 * x;
+      y = 0.099;
     b.loft(
       rope,
       [
-        [0.213 * x - 0.032 * z, y - 0.041, 0.179 * z + 0.032 * x, 0.024],
-        [0.226 * x, y, 0.19 * z, 0.044],
-        [0.213 * x + 0.032 * z, y + 0.041, 0.179 * z - 0.032 * x, 0.024],
+        [0.228 * x - 0.032 * z, y - 0.041, 0.2 * z + 0.032 * x, 0.024],
+        [0.242 * x, y, 0.213 * z, 0.044],
+        [0.228 * x + 0.032 * z, y + 0.041, 0.2 * z - 0.032 * x, 0.024],
       ],
       6,
       0.002,
@@ -130,14 +130,15 @@ export function campCord(b: Brush) {
     b.loft(
       rope,
       [
-        [0.085, 0.081, 0.19, 0.019],
-        [0.08 + s * 0.022, 0.038, 0.218, 0.043],
-        [0.082 + s * 0.035, -0.018, 0.216, 0.021],
-        [0.079 + s * 0.055, -0.08 + s * 0.023, 0.23, 0.018],
-        [0.08 + s * 0.062, -0.12 + s * 0.023, 0.239, 0.031],
+        [-0.225, 0.12, -0.062, 0.019],
+        [-0.254, 0.082, -0.07 + s * 0.022, 0.043],
+        [-0.252, 0.039, -0.073 + s * 0.024, 0.021],
+        [-0.259, -0.011 + s * 0.015, -0.091 + s * 0.033, 0.018],
+        [-0.269, -0.044 + s * 0.015, -0.106 + s * 0.041, 0.031],
       ],
       6,
       0.003,
+      [0, 0, 1],
     );
   }
 }

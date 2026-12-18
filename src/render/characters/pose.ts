@@ -1159,10 +1159,24 @@ export class Rig {
       this.point.setScalar(this.trim);
       for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point);
     }
+    if (this.variant === 'bandit' && !this.fall?.active) this.fitCord();
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
+
+  // The front braid rides up with the higher knee. Shear in pelvis space so
+  // the rear knot stays low and the strands don't rotate through the armour.
+  private fitCord() {
+    const { hips, thighL, thighR, sash } = this.parts;
+    const up = this.point.setFromMatrixColumn(hips.matrixWorld, 1).normalize();
+    const left = this.diff.setFromMatrixColumn(thighL.matrixWorld, 1).normalize().dot(up);
+    const right = this.diff.setFromMatrixColumn(thighR.matrixWorld, 1).normalize().dot(up);
+    const lift = smoothstep(-0.85, 0.1, Math.max(left, right));
+    this.toLocal.makeShear(0.15 * lift, 0, 0, 0, 0, 0.42 * lift).setPosition(0, 0.12 * lift, 0);
+    sash.matrixWorld.multiplyMatrices(hips.matrixWorld, this.toLocal);
+  }
+
   dispose() {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.scene);
