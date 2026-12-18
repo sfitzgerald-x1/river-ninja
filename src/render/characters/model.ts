@@ -2,6 +2,7 @@ import * as T from 'three';
 import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
+import { warlord } from './brute';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -96,6 +97,21 @@ export class Brush {
       14,
       line,
     );
+  }
+  // Forged profiles: keep holes open on both faces and carry the colour
+  // around the cut, including the inside of the hanging eye.
+  forge(color: number, points: [number, number][], depth: number, eye = false) {
+    const outline = new T.Shape(points.map(([z, y]) => new T.Vector2(-z, y)));
+    if (eye) outline.holes.push(new T.Path().absarc(-0.923, -0.071, 0.047, 0, 2 * Math.PI, false));
+    const g = new T.ExtrudeGeometry(outline, { depth, bevelEnabled: false, curveSegments: 8 });
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      this.idx.push(this.pos.length / 3);
+      this.pos.push(p.getZ(i) - depth / 2, p.getY(i), -p.getX(i));
+      this.uv.push(p.getY(i) + 0.2, -p.getX(i));
+      this.swatch.push(joints.indexOf(this.joint), color, 0.005);
+    }
+    g.dispose();
   }
   geometry() {
     const g = new T.BufferGeometry();
@@ -491,7 +507,8 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     return b.geometry();
   }
   if (variant === 'banditKing' || variant === 'bandit') {
-    bandit(b, variant === 'banditKing');
+    if (variant === 'banditKing') warlord(b);
+    else bandit(b);
     return b.geometry();
   }
   if (variant === 'dragonEmpress' || variant === 'hollowRonin') {

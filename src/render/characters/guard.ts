@@ -92,8 +92,19 @@ export class Guard {
 
   update(v: CharacterView, dt: number, scale: number) {
     // A sprint in the motion viewer is a full run, not a fighting stance.
+    const brute = v.boss === 'banditKing';
+    // The King's committed flurry translates the actor even during the
+    // swing. Keep stepping instead of letting the sword clip slide him.
+    const brawl =
+      brute &&
+      (v.anim === 'stagger' ||
+        v.anim === 'throw' ||
+        v.attackPhase === 'startup' ||
+        v.attackPhase === 'recovery' ||
+        (v.attackPhase === 'active' && v.anim === 'attack'));
     const active =
-      v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && Math.hypot(v.vel.x, v.vel.z) < 5));
+      v.grounded &&
+      (brawl || v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && Math.hypot(v.vel.x, v.vel.z) < 5));
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     if (((active || windup) && this.prior === 'recover') || (windup && this.active)) this.transfer = 0;
     else if (active || windup)
@@ -104,7 +115,7 @@ export class Guard {
     const returning = active && !this.active && carry;
     // A single idle tick between attacks may never reach the renderer.
     // Begin from the last displayed boots on *any* grounded wind-up entry.
-    const leaving = this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
+    const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
     if (leaving || returning) {
       // With both boots gathered, plant the slam's left heel first. The
       // right knee rises in the clip and cannot support the second step.
@@ -129,7 +140,7 @@ export class Guard {
     // The attack finishes in a wide, sideways lunge. Get a foot under the
     // hips while the motor is still stationary, not after it starts walking.
     const gathered = this.recovery >= 0.92;
-    this.recovery = v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
+    this.recovery = !active && v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
     this.prior = v.anim;
     this.active = active;
     if (!active) return;
@@ -182,7 +193,7 @@ export class Guard {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         side = i ? -1 : 1;
-      const lateral = side * (0.151 - 0.035 * Math.abs(this.lateral));
+      const lateral = side * ((brute ? 0.398 : 0.151) - 0.035 * Math.abs(this.lateral));
       const depth = 0.116 + side * (0.101 - 0.068 * Math.min(1, speed / 1.55));
       b.goal.set(
         v.pos.x + scale * (cos * lateral + sin * depth),

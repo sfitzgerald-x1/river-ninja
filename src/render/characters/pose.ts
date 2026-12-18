@@ -866,7 +866,7 @@ export class Rig {
         a === 'shadowStep') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
-      !(a === 'windup' && v.telegraph === 'throw');
+      !(a === 'windup' && v.telegraph === 'throw' && v.boss !== 'banditKing');
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
     if (dive) {
@@ -908,6 +908,22 @@ export class Rig {
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
+    if (v.boss === 'banditKing' && a !== 'dead') {
+      const charge = a === 'rush' ? 1 : v.telegraph === 'rush' ? smoothstep(0, 0.82, v.animProgress) : 0;
+      const stagger = a === 'stagger' ? Math.sin(v.animTime * 18) * Math.exp(-1.7 * v.animTime) : 0;
+      const load =
+        a === 'recover'
+          ? 1 - smoothstep(0, 0.52, v.animProgress)
+          : v.telegraph === 'slam'
+            ? smoothstep(0.14, 0.91, v.animProgress)
+            : 0;
+      const hack = a === 'attack' ? Math.sin(v.animProgress * Math.PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
+      if (this.guard?.active) this.scene.position.y -= 0.153 + 0.18 * charge + 0.205 * load + 0.088 * Math.abs(hack);
+      this.nodes.spine_01.rotateX(0.083 + 0.42 * charge + 0.18 * load);
+      this.nodes.spine_01.rotateY(0.62 * hack + 0.24 * stagger);
+      this.nodes.Head.rotateY(1.1 * stagger);
+      this.scene.updateMatrixWorld(true);
+    }
     if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
@@ -1001,6 +1017,11 @@ export class Rig {
       const cloth = this.guard.cloth;
       this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(cloth));
       this.parts.sash.matrixWorld.multiply(this.toLocal.makeRotationZ(cloth));
+    }
+    if (v.boss === 'banditKing') {
+      this.parts.sash.matrixWorld
+        .copy(this.parts.chest.matrixWorld)
+        .multiply(this.toLocal.makeRotationY(this.guard!.cloth));
     }
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') {
       this.guard!.carry(this.parts.handR, this.parts.sword, this.contacts);

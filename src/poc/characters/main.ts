@@ -569,7 +569,7 @@ function frame(now: number) {
   }
   if (study === 'momentum' || study === 'strokes') cast.sync(views, dt / 2, time / 2);
   else cast.sync(views, dt, time);
-  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0.25 : v.kind === 'player' ? 0.1 / 0.45 : 0);
+  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0 : v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
     .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {

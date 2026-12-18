@@ -3041,6 +3041,36 @@ describe('3D character renderer', () => {
     g.dispose();
     r.dispose();
   });
+  it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const { handL, handR, footL, footR, sword, offhand } = r.parts;
+    r.pose(v, FIXED_DT);
+    expect(handR.matrixWorld.elements[13] - handL.matrixWorld.elements[13]).toBeGreaterThan(0.38);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.86);
+    const anchor = new T.Vector3().setFromMatrixPosition(footL.matrixWorld);
+    for (let i = 0; i < 3; i++) {
+      v.anim = 'attack';
+      v.comboIndex = i;
+      v.animProgress = 0.5;
+      v.attackPhase = 'active';
+      r.pose(v, FIXED_DT);
+      expect((i === 1 ? offhand : sword).matrixWorld.elements[10]).toBeGreaterThan(0.94);
+      expect(new T.Vector3().setFromMatrixPosition(footL.matrixWorld).distanceTo(anchor)).toBeLessThan(0.003);
+    }
+    v.anim = 'slam';
+    v.grounded = false;
+    v.animProgress = 0.34;
+    r.pose(v, FIXED_DT);
+    expect(sword.matrixWorld.elements[9]).toBeGreaterThan(0.95);
+    expect(offhand.matrixWorld.elements[9]).toBeGreaterThan(0.95);
+    v.anim = 'rush';
+    v.grounded = true;
+    r.pose(v, FIXED_DT);
+    expect(sword.matrixWorld.elements[10]).toBeLessThan(-0.75);
+    expect(offhand.matrixWorld.elements[10]).toBeLessThan(-0.75);
+    r.dispose();
+  });
   it('keeps both cleavers in their own hands and releases only the thrown one', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
@@ -3055,7 +3085,7 @@ describe('3D character renderer', () => {
           ['offhand', 'handL'],
         ] as const) {
           const m = r.parts[weapon].matrixWorld;
-          if (a === 'throw' && i > 2 && weapon === 'sword') expect(m.determinant()).toBe(0);
+          if (a === 'throw' && weapon === 'sword') expect(m.determinant()).toBe(0);
           else
             expect(
               new T.Vector3()

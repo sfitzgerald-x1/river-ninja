@@ -8,7 +8,7 @@ import type {
 } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
-import { cleaver } from './regalia';
+import { butcher } from './brute';
 import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
@@ -105,6 +105,8 @@ class ActorInk {
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
+    this.wash.fury.value =
+      this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
     this.wash.updraft.value.set(
       floating && v.anim === 'levitate'
         ? smoothstep(0.02, 0.62, v.animProgress)
@@ -196,7 +198,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private thrownCleaver() {
     if (!this.axe) {
       const b = new Brush();
-      cleaver(b);
+      butcher(b);
       const g = b.geometry().translate(0, -0.068, -0.54);
       const dyes = g.getAttribute('swatch');
       const colors = new T.BufferAttribute(new Float32Array(dyes.count * 3), 3);
