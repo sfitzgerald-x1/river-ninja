@@ -129,6 +129,8 @@ export interface PlayerCombatDeps {
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
 /** A ground swipe may be cancelled by a jump from the combo chain point (never inside its active frames). */
+/** The cut sweep stops this fraction of a step short of the projectile's first impact (never at / past the surface). */
+const CUT_T_EPS = 1e-4;
 const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
@@ -384,6 +386,11 @@ export class PlayerCombat implements PlayerCombatModule {
       const { target, kind } = this.assassin;
       this.buffer = 0;
       this.chargeArmed = false;
+      // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
+      if (this.throwing && !this.throwing.released) {
+        this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1);
+        this.throwing = null;
+      }
       if (kind === 'behind') {
         const snap = assassinationSnap(target, BODY_SIZE.player.radius);
         this.assassinate(ctx, self, target, snap.yaw, snap.pos);
@@ -539,7 +546,7 @@ export class PlayerCombat implements PlayerCombatModule {
         landed = landed || res.applied;
         if (t === a.target) a.struck = true;
       }
-      this.cutShurikens(ctx, self, w.center, (p) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -COMBAT.shurikenRadius), max: addScaled3(p, { x: 1, y: 1, z: 1 }, COMBAT.shurikenRadius) }, w));
+      this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w));
       if (a.air && landed && !a.pogo && motor.mode !== 'swim') {
         a.pogo = true;
         return true;
@@ -554,7 +561,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (!a.once.first(t.id)) continue;
         deliverHit(ctx, t, makeHit(self, t, { kind: 'spin', damage: sp.damage, knockback: COMBAT.spin.knockback, heavy: sp.heavy, poiseDamage: sp.poise, from: motor.pos }));
       }
-      this.cutShurikens(ctx, self, c, (p) => p.y >= band.yMin && p.y <= band.yMax && Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) <= sp.radius);
+      this.cutShurikens(ctx, self, c, (p, r) => p.y + r >= band.yMin && p.y - r <= band.yMax && Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) <= sp.radius + r);
     }
     return false;
   }
@@ -564,18 +571,36 @@ export class PlayerCombat implements PlayerCombatModule {
     return facingWedge(motor.center(), a.yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
   }
 
-  /** Destroy live, flying enemy shurikens inside the active volume and in sight of the blade; emit `deflect` at each. */
-  private cutShurikens(ctx: SimContext, self: PlayerActor, origin: Vec3, inside: (p: Vec3) => boolean): void {
+  /**
+   * Destroy live, flying enemy projectiles (shurikens AND arrows) the active volume touches this step, in sight of the
+   * blade; emit `deflect` at each (no damage, no ricochet). SWEPT: the player acts before projectiles move, so the test
+   * covers the path the projectile is about to fly this step ([pos, pos + vel·dt], sampled at ≤ its radius) — a fast
+   * arrow (34 m/s, 0.57 m per step) cannot slip between two frames of a correctly timed swipe.
+   */
+  private cutShurikens(ctx: SimContext, self: PlayerActor, origin: Vec3, inside: (p: Vec3, r: number) => boolean): void {
     const list = this.deps.projectiles?.();
     if (!list) return;
     for (const p of list) {
       if (!p.alive() || !isCuttable(p)) continue;
       const v = p.view();
-      if (v.stuck || v.owner === self.faction || !inside(v.pos) || !ctx.physics.lineOfSight(origin, v.pos)) continue;
-      p.cut();
-      ctx.events.emit('deflect', { attackerId: self.id, targetId: p.id, pos: v.pos });
+      if (v.stuck || v.owner === self.faction) continue;
+      // only the part of this step's flight it can actually reach: up to its first impact (a wall, the terrain, or the
+      // body it would hit — the player's own included), never past it: the blade intercepts BEFORE the impact
+      const f = p.flightPreview(ctx);
+      if (!f || f.tMax <= 0) continue;
+      const reach = Math.max(0, f.tMax - CUT_T_EPS);
+      const len = Math.hypot(f.d.x, f.d.y, f.d.z) * reach;
+      const n = Math.max(1, Math.ceil(len / Math.max(0.05, p.radius)));
+      for (let i = 0; i <= n; i++) {
+        const q = addScaled3(f.from, f.d, (reach * i) / n);
+        if (!inside(q, p.radius) || !ctx.physics.lineOfSight(origin, q)) continue;
+        p.cut();
+        ctx.events.emit('deflect', { attackerId: self.id, targetId: p.id, pos: q });
+        break;
+      }
     }
   }
+
 
   // ------------------------------------------------------------------------------------------ shurikens
   private handleThrow(ctx: SimContext, self: PlayerActor, motor: MotorView): void {

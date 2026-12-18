@@ -132,7 +132,7 @@ export function contactShadows(scene: T.Scene, cast: CharacterView[]) {
   const m = new T.Matrix4();
   return () => {
     for (let i = 0; i < cast.length; i++) {
-      const actor = cast[i], size = actor.height / (1 + Math.max(0, actor.pos.y) * 0.32);
+      const actor = cast[i], size = actor.height * (actor.presence ?? 1) / (1 + Math.max(0, actor.pos.y) * 0.32);
       m.makeScale(size * 0.93, 1, size * 0.52).setPosition(actor.pos.x + 0.1, 0.006, actor.pos.z + 0.06);
       shade.setMatrixAt(i, m);
     }

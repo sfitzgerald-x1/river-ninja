@@ -169,6 +169,136 @@ describe('motion ink', () => {
   });
 });
 
+describe('phantoms and archers', () => {
+  const from = v3(-2, 0, -4), to = v3(2, 0, -5);
+  it('anchors the slash at the phase endpoint, freezes the tell with simulation time and bursts on exit', () => {
+    const { vfx, bus, stamps, ribbons, drops } = harness();
+    const m = new T.Matrix4();
+    for (const phase of ['vanish', 'appear'] as const) {
+      bus.emit('playerRespawn', { pos });
+      bus.emit('teleport', { actorId: 2, phase, from, to, duration: 0.5 });
+      vfx.update(0.2, [], 0.2);
+      stamps.getMatrixAt(1, m);
+      const point = phase === 'appear' ? to : from;
+      expect(m.elements[12]).toBeCloseTo(point.x); expect(m.elements[14]).toBeCloseTo(point.z);
+      vfx.update(0.6, [], 0.2); expect(ribbons.count).toBe(2);
+      vfx.update(0.01, [], 0.51); expect(ribbons.count).toBe(0); expect(drops.count).toBeGreaterThan(20);
+      vfx.update(0.6, [], 1.11); expect(drops.count + stamps.count).toBe(0);
+    }
+  });
+
+  it.each([-1, 1])('points behind the camera without mirroring side %s, then clears on kill', side => {
+    const { vfx, bus, ctx } = harness();
+    const translate = vi.fn(); ctx.translate = translate;
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from, to: v3(side, 0, 8), duration: 0.5 });
+    vfx.update(0.1, [], 0.1); vfx.drawScreen(ctx, 1280, 720, 0.1, vi.fn());
+    const [x, y] = translate.mock.calls[0];
+    expect(Math.sign(x - 640)).toBe(side); expect(y).toBeGreaterThan(480); expect(y).toBeLessThan(720 - 160);
+    translate.mockClear();
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, kind: 'swipe', dir: up, heavy: false, killed: true, damage: 1 });
+    vfx.drawScreen(ctx, 1280, 720, 0.1, vi.fn()); expect(translate).not.toHaveBeenCalled();
+  });
+
+  it('turns a directly rearward threat down even with a little elevation', () => {
+    const { vfx, bus, ctx } = harness();
+    const translate = vi.fn(), rotate = vi.fn(); ctx.translate = translate; ctx.rotate = rotate;
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from, to: v3(0, 0, 8), duration: 0.5 });
+    vfx.update(0.1, [], 0.1); vfx.drawScreen(ctx, 1120, 660, 0.1, vi.fn());
+    const [x, y] = translate.mock.calls[0];
+    expect(x).toBe(560); expect(y).toBeGreaterThan(425); expect(y).toBeLessThan(500);
+    expect(rotate.mock.calls[0][0]).toBeCloseTo(Math.PI / 2);
+  });
+
+  it.each([-0.01, 0, 0.01])('keeps signed elevation at camera-space z=%s and reserves the HUD', z => {
+    const { vfx, bus, ctx } = harness();
+    const translate = vi.fn(), rotate = vi.fn(); ctx.translate = translate; ctx.rotate = rotate;
+    for (const y of [3, -3, 0]) {
+      translate.mockClear(); rotate.mockClear();
+      bus.emit('teleport', { actorId: 2, phase: 'appear', from, to: v3(0, y - 1.05, z), duration: 0.5 });
+      vfx.update(0, [], 0); vfx.drawScreen(ctx, 1120, 660, 0, vi.fn());
+      const [px, py] = translate.mock.calls[0];
+      expect(px).toBe(560);
+      if (y > 0) expect(py).toBe(27);
+      else { expect(py).toBeGreaterThan(425); expect(py).toBeLessThan(500); }
+      expect(rotate.mock.calls[0][0]).toBeCloseTo(y > 0 ? -Math.PI / 2 : Math.PI / 2);
+    }
+  });
+
+  it.each([0.18, 0.4, 0.85, 1.5, 3])('caps portal paint and burst at %s m without losing the eye', depth => {
+    const { vfx, bus, camera, stamps, drops, ctx } = harness();
+    camera.aspect = 1120 / 660; camera.updateProjectionMatrix();
+    const translate = vi.fn(); ctx.translate = translate;
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from, to: v3(0, -1.05, -depth), duration: 0.5 });
+    const m = new T.Matrix4(), zoom = camera.projectionMatrix.elements[5];
+    for (let frame = 1; frame <= 41; frame++) {
+      vfx.update(1 / 60, [], frame / 60);
+      if (frame === 26) {
+        vfx.drawScreen(ctx, 1120, 660, frame / 60, vi.fn());
+        expect(translate).toHaveBeenCalledWith(560, 330); // projected glint, not an edge flick
+        if (depth < 0.65) expect(stamps.count + drops.count).toBe(0);
+        else {
+          expect(stamps.count).toBeGreaterThanOrEqual(6);
+          if (depth <= 1.5) expect(stamps.geometry.getAttribute('params').getX(2)).toBeLessThan(0.16);
+        }
+      }
+      for (const mesh of [stamps, drops]) {
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, m);
+          const z = -m.elements[14];
+          const fraction = Math.max(Math.hypot(m.elements[0], m.elements[1]), Math.hypot(m.elements[4], m.elements[5])) * zoom / (2 * z);
+          const seam = mesh === stamps && frame < 30 && i < 6;
+          expect(z).toBeGreaterThanOrEqual(0.65);
+          expect(fraction).toBeLessThanOrEqual(seam ? 0.62 : 0.13);
+        }
+      }
+    }
+  });
+
+  it('prioritises an arrival even with 80 live awareness marks', () => {
+    const { vfx, bus, stamps, ctx } = harness();
+    for (let enemyId = 10; enemyId < 90; enemyId++) bus.emit('awareness', { enemyId, pos, level: 'alert' });
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from, to, duration: 0.5 });
+    vfx.update(0.1, [], 0.1);
+    const project = vi.fn(() => ({ x: 0, y: 0, visible: false }));
+    vfx.drawScreen(ctx, 1120, 660, 0.1, project);
+    expect(project).toHaveBeenCalledTimes(79); expect(stamps.count).toBeGreaterThanOrEqual(6);
+  });
+
+  it('attaches a drawn bow glint to the archer until release', () => {
+    const { vfx, bus, stamps } = harness();
+    const actor = windup(); actor.ninjaClass = 'archer'; actor.anim = 'bowDraw';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'throw', duration: 0.9 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(3);
+    actor.anim = 'bowRelease'; vfx.update(0, [actor], 0.1); expect(stamps.count).toBe(0);
+  });
+
+  it('expires an event-only arrow without snapshots', () => {
+    const { vfx, bus, stamps } = harness();
+    bus.emit('throw', { kind: 'arrow', projectileId: 32, ownerId: 3, pos: from, vel: v3(24, 0, -19) });
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(1);
+    vfx.update(0.1, [], 2.1); expect(stamps.count).toBe(0);
+  });
+
+  it.each(['stick', 'cut', 'despawn', 'embedded'])('tracks the actual falling arrow and removes its trail on %s', end => {
+    const { bus, vfx, stamps, drops } = harness();
+    const arrow = { kind: 'arrow', owner: 'enemy', pos: to, vel: v3(24, -7, -19), id: 31, spin: 0, stuck: false } as const;
+    bus.emit('throw', { kind: 'arrow', projectileId: 31, ownerId: 3, pos: from, vel: v3(24, 0, -19) });
+    vfx.update(0.01, [], 0, [arrow]); vfx.update(0.01, [], 2.1, [arrow]); expect(stamps.count).toBe(1);
+    const m = new T.Matrix4(); stamps.getMatrixAt(0, m);
+    expect(m.elements[13] + m.elements[1] / 2).toBeCloseTo(to.y);
+    expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(to.x);
+    if (end === 'cut') bus.emit('deflect', { attackerId: 1, targetId: 31, pos: to });
+    if (end === 'stick') bus.emit('projectileImpact', { projectileId: 31, normal: up, pos: to, onEntity: false });
+    vfx.update(0.02, [], 2.12, end === 'embedded' ? [{ ...arrow, vel: v3(0, -0.001, 0), stuck: true }] : []);
+    const tiles = stamps.geometry.getAttribute('params');
+    const types = Array.from({ length: stamps.count }, (_, i) => tiles.getY(i));
+    if (end === 'cut') { expect(types).toContain(Stamp.Star); expect(types).toContain(Stamp.Brush); }
+    if (end === 'stick') { expect(types).toContain(Stamp.Mist); expect(types).not.toContain(Stamp.Star); }
+    if (end === 'despawn' || end === 'embedded') expect(stamps.count + drops.count).toBe(0);
+    vfx.update(0.7, [], 2.82, []); expect(stamps.count + drops.count).toBe(0);
+  });
+});
+
 describe('InkVfx', () => {
   it('aligns ribbons to the attack plane and reverses consecutive sweeps', () => {
     const { bus, vfx, ribbons } = harness();
