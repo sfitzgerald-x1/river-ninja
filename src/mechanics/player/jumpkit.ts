@@ -153,7 +153,7 @@ export function highJump(sim: Sim, p: Player, o: HighJumpOpts): JumpResult & { p
 // ================================================================================================= wall run (M-WALL)
 /** Best-known exit timings (ticks after leaving the wall) measured by wallReach.ts: for the farthest reach the double
  *  jump goes at the apex of the exit (or at once when the exit has no rise) and the air dash late. */
-export const WALL_EXIT_TIMING = { kick: { dj: 26, dash: 50 }, jumpOff: { dj: 18, dash: 44 } } as const;
+export const WALL_EXIT_TIMING = { kick: { dj: 34, dash: 58 }, jumpOff: { dj: 6, dash: 42 } } as const;
 
 export interface WallRunOpts {
   /** The runnable face on the ground plane: he runs from `from` toward `to` (the side he approaches from is the side he runs on). */
@@ -162,7 +162,8 @@ export interface WallRunOpts {
    *  already running on it (a chained section). Default 'jump'. */
   entry?: 'sprint' | 'run' | 'jump' | 'onWall';
   /** 'kick': Space mid-run (a kick away), then steer at `target`; 'jumpOff': run off the face's end, then steer at
-   *  `target`; 'toWall': kick at `target` (a point on the opposite face, ahead) and run on it; 'none': only the run. */
+   *  `target`; 'toWall': kick, steer at `target` (default: 45° across, forward) and run on the opposite face; 'none':
+   *  only the run. */
   exit: 'kick' | 'jumpOff' | 'toWall' | 'none';
   /** Where the exit heads (world x / z). Required except for 'none'. */
   target?: { x: number; z: number };
@@ -192,6 +193,8 @@ export interface WallRunResult {
   standing: boolean;
   /** Where the feet ended. */
   ended: Vec3;
+  /** The pose he left the (first) wall at (null: he never ran / never left). */
+  exitAt: Vec3 | null;
   /** The first pose he stood on after leaving the wall (null: none — 'toWall' / 'none', or he never landed). */
   firstGround: Vec3 | null;
   /** He touched water (feet at or below a surface) after the run began. */
@@ -234,6 +237,7 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
   let onWall = false;
   let wet = false;
   let firstGround: Vec3 | null = null;
+  let exitAt: Vec3 | null = null;
   const y0 = p.pos.y;
   let i = 0;
   for (; i < (o.maxTicks ?? 600); i++) {
@@ -255,6 +259,7 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
     }
     if (running && m.mode !== 'wallRun') {
       left = i;
+      exitAt = { ...p.pos };
       ranAlong = along(p.pos) - runA0;
       runDy = p.pos.y - runY0;
       runTime = (i - runStart) * DT;
@@ -263,8 +268,11 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
       if (dj !== null && i === left + dj) pressed.push('jump');
       if (dash !== null && i === left + dash) pressed.push('dodge');
     }
-    let yaw = running ? runYaw : left >= 0 && o.target ? yawTo(p, o.target) : approachYaw;
-    if (running && kicked && o.target) yaw = yawTo(p, o.target);
+    // ('toWall' without a target: 45° across the slot, forward along the wall)
+    const across = Math.atan2(u.x - n.x, u.z - n.z);
+    const exitYaw = o.target ? yawTo(p, o.target) : across;
+    let yaw = running ? runYaw : left >= 0 && (o.target || o.exit === 'toWall') ? exitYaw : approachYaw;
+    if (running && kicked) yaw = exitYaw;
     const rising = !m.grounded && p.vel.y > 0 && m.mode !== 'wallRun';
     const down: Action[] = ['forward', ...(sprint ? (['sprint'] as Action[]) : []), ...(pressed.includes('jump') || (rising && runStart < 0) ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
     sim.step(inp({ yaw, down, pressed }), DT);
@@ -290,5 +298,5 @@ export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
     runDy = p.pos.y - runY0;
     runTime = (i - runStart) * DT;
   }
-  return { ran: runStart >= 0, ranAlong, runDy, runTime, onWall, standing: p.motor.grounded && p.motor.mode === 'ground', ended: { ...p.pos }, firstGround, wet, mode: p.motor.mode, ticks: i };
+  return { ran: runStart >= 0, ranAlong, runDy, runTime, onWall, standing: p.motor.grounded && p.motor.mode === 'ground', ended: { ...p.pos }, exitAt, firstGround, wet, mode: p.motor.mode, ticks: i };
 }

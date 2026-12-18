@@ -68,28 +68,29 @@ export function minFaceHeight(entry: 'sprint' | 'jump') {
 // ================================================================================================= 2. exits
 /** The run over a pit (floor far below): the deck, the standard face 40 m long. */
 const pit = (extra: Solid[] = []) => [DECK(), face(), ...extra];
-/** The feet height at the moment of a kick at `kickAfter` (and where along) — the reference for the landing levels. */
-export function kickPoint(kickAfter = 0.45) {
-  const { res } = runOn(pit(), { entry: 'jump', exit: 'none', floor: -30 });
-  // the run is near-flat: interpolate the feet height at kickAfter from the run (start y + dy × t / T)
-  return { y: res.runDy * Math.min(1, kickAfter / Math.max(res.runTime, 1e-6)), runTime: res.runTime };
+/** The feet height where he leaves the face for an exit (the reference for the landing levels). */
+const exitY = new Map<string, number>();
+export function exitHeight(exit: 'kick' | 'jumpOff', len = 40): number {
+  const key = `${exit}|${len}`;
+  const c = exitY.get(key);
+  if (c !== undefined) return c;
+  const { res } = runOn([DECK(), face(len)], { wall: { from: { x: 1, z: 0 }, to: { x: 1, z: len } }, entry: 'jump', exit, target: exit === 'kick' ? { x: -20, z: 20 } : { x: 1, z: len + 20 }, double: false, dash: false, floor: -30 });
+  const y = res.exitAt?.y ?? NaN;
+  exitY.set(key, y);
+  return y;
 }
-/** Kick away: a landing deck parallel to the face at distance `D` (its edge at x = 1 − D), top `level` relative to the
- *  feet at the kick; can he land standing on it? (`full`: with the double jump and dash, else the kick alone) */
-export function kickLands(D: number, rel: number, full: boolean, j?: Jitter): boolean {
-  const k = kickPoint();
-  const top = k.y + 1.0 + rel; // (the run's feet: ≈ 1 m above the deck after the jump entry — measured below as y0)
-  const solids = pit([W(-40, -40, -10, 1 - D, top, 60, { material: 'stone' })]);
+/** Kick away: a landing deck parallel to the face at distance `D` (its edge at x = 1 − D), top `rel` relative to the
+ *  feet at the kick; can he land standing on it? (`full`: with the double jump and dash at these ticks, else the kick alone) */
+export function kickLands(D: number, rel: number, full: boolean, j?: Jitter, djTick?: number, dashTick?: number): boolean {
+  const top = exitHeight('kick') + rel;
+  const solids = pit([W(-40, -40, 6, 1 - D, top, 70, { material: 'stone' })]); // (beyond the approach deck)
   const r = rig(start(30), { level: level(solids, -30) });
-  const y0 = r.p.pos.y;
-  const res = wallRun(r.sim, r.p, { wall: FACE, entry: 'jump', exit: 'kick', target: { x: 1 - D - 6, z: 20 }, double: full, dash: full, jitter: j });
-  void y0;
+  const res = wallRun(r.sim, r.p, { wall: FACE, entry: 'jump', exit: 'kick', target: { x: 1 - D - 6, z: 20 }, double: full, dash: full, djTick, dashTick, jitter: j });
   return !!res.firstGround && res.firstGround.x < 1 - D + 1e-6 && Math.abs(res.firstGround.y - top) < 0.1;
 }
 /** Jump off the face's END (a face `len` long), then a deck after `G` m along, top `rel` relative to the run's feet. */
 export function jumpOffLands(G: number, rel: number, full: boolean, len = 8, j?: Jitter, djTick?: number, dashTick?: number): boolean {
-  const run = runOn([DECK(), face(len)], { entry: 'jump', exit: 'none', floor: -30 });
-  const top = run.res.ended.y + rel;
+  const top = exitHeight('jumpOff', len) + rel;
   const solids = [DECK(), face(len), W(-6, -40, len + G, 6, top, len + G + 30, { material: 'stone' })];
   const r = rig(start(30), { level: level(solids, -30) });
   const res = wallRun(r.sim, r.p, { wall: { from: { x: 1, z: 0 }, to: { x: 1, z: len } }, entry: 'jump', exit: 'jumpOff', target: { x: -1, z: len + G + 8 }, double: full, dash: full, djTick, dashTick, jitter: j });
@@ -106,16 +107,27 @@ export function bisect(ok: (x: number) => boolean, lo: number, hi: number, res =
   return Math.round(lo * 100) / 100;
 }
 
+/** THE GORGE (the level's required section): an approach deck ending at z 0 (top 0), a runnable face along the whole gap
+ *  (z −2 … G + 4), the far deck from z = G (top `rel`), a pit between. Does he cross it — wall run, then (full) the
+ *  double jump and dash once the run ends — and stand on the far deck? */
+export function gorgeCrosses(G: number, entry: 'sprint' | 'run' | 'jump', full: boolean, rel = 0, j?: Jitter): boolean {
+  const solids = [W(-12, -40, -20, 1, 0, 0, { material: 'stone' }), W(1, -40, -2, 1.6, 10, G + 4), W(-12, -40, G, 1, rel, G + 30, { material: 'stone' })];
+  // (the approach: 30° to the face, aimed at its point z −0.5 — the deck's edge is 0.5 m further on)
+  const r = rig({ x: 1 - 3.5, y: 0, z: -0.5 - 6.06 }, { level: level(solids, -30) });
+  const res = wallRun(r.sim, r.p, { wall: { from: { x: 1, z: -2 }, to: { x: 1, z: G + 4 } }, entry, exit: 'jumpOff', target: { x: -1, z: G + 8 }, double: full, dash: full, aimAlong: 1.5, jitter: j });
+  return !!res.firstGround && res.firstGround.z >= G - 1e-6 && Math.abs(res.firstGround.y - rel) < 0.1;
+}
+
 // ================================================================================================= 3. wall → opposite wall
 /** A slot of width `w` (faces x = 1 and x = 1 − w), `h` tall, over a pit; run-kick-run up to `n` exchanges: how many
  *  runs he chained, the feet height of each run's start, the highest feet. */
-export function slot(w: number, n = 8, h = 30, kickAfter = 0.3) {
+export function slot(w: number, n = 8, h = 30, kickAfter = 0.3, j?: Jitter) {
   const solids = [DECK(), face(60, h), W(1 - w - 0.6, -40, 4, 1 - w, h, 60)];
   const r = rig(start(30), { level: level(solids, -30) });
   const ys: number[] = [];
   let maxY = r.p.pos.y;
   let side = 0;
-  let res = wallRun(r.sim, r.p, { wall: FACE, entry: 'jump', exit: 'toWall', kickAfter, target: { x: 1 - w, z: r.p.pos.z + 6 } });
+  let res = wallRun(r.sim, r.p, { wall: FACE, entry: 'jump', exit: 'toWall', kickAfter, jitter: j });
   if (res.ran) ys.push(res.ended.y);
   maxY = Math.max(maxY, res.ended.y);
   let runs = res.ran ? 1 : 0;
@@ -125,7 +137,8 @@ export function slot(w: number, n = 8, h = 30, kickAfter = 0.3) {
     ys.push(r.p.pos.y);
     const x = side ? 1 - w : 1;
     const other = side ? 1 : 1 - w;
-    res = wallRun(r.sim, r.p, { wall: { from: { x, z: r.p.pos.z }, to: { x, z: 60 } }, entry: 'onWall', exit: 'toWall', kickAfter, target: { x: other, z: r.p.pos.z + 6 } });
+    void other;
+    res = wallRun(r.sim, r.p, { wall: { from: { x, z: r.p.pos.z - 1 }, to: { x, z: 60 } }, entry: 'onWall', exit: 'toWall', kickAfter, jitter: j && { ...j, seed: (j.seed ?? 1) * 31 + runs } });
     maxY = Math.max(maxY, r.p.pos.y);
   }
   return { runs, ys, maxY };
@@ -144,21 +157,25 @@ export function feature(kind: 'ledge' | 'pilaster', at = 1.0) {
   const { res } = runOn([face(), ...extra], { entry: 'jump', exit: 'none' });
   return { ranAlong: res.ranAlong, time: res.runTime };
 }
-/** A face leaning `deg` off vertical ('out': overhanging toward him, 'in': leaning back), built as 0.5 m courses. */
-export function tilted(deg: number, dir: 'in' | 'out') {
+/** A face leaning `deg` off vertical ('out': overhanging toward him, 'in': leaning back), built as `course`-m courses
+ *  (axis-aligned boxes: the only shape the motor runs on), the lowest course from below the ground to `course`. */
+export function tilted(deg: number, dir: 'in' | 'out', course = 2) {
   const solids: Solid[] = [];
-  const s = Math.tan((deg * Math.PI) / 180) * 0.5 * (dir === 'out' ? -1 : 1);
-  for (let k = -2; k < 20; k++) solids.push(W(1 + Math.max(0, k) * s, k * 0.5, 0, 1.6 + Math.max(0, k) * s + 2, (k + 1) * 0.5, 40));
+  const s = Math.tan((deg * Math.PI) / 180) * course * (dir === 'out' ? -1 : 1);
+  solids.push(W(1, -40, 0, 3.6, course, 40));
+  for (let k = 1; k < 12; k++) solids.push(W(1 + k * s, k * course, 0, 3.6 + k * s, (k + 1) * course, 40));
   const { res } = runOn(solids, { entry: 'jump', exit: 'none' });
   return { ranAlong: res.ranAlong, time: res.runTime };
 }
-/** A curved face of radius `R` ('concave': curving toward him, 'convex': away), built as 1 m plan segments. */
-export function curved(R: number, kind: 'concave' | 'convex') {
-  const solids: Solid[] = [];
-  for (let z = 0; z < 30; z += 1) {
-    const sag = R - Math.sqrt(Math.max(0, R * R - (z - 3) * (z - 3)));
-    const x = 1 + (kind === 'concave' ? -sag : sag) * (z > 3 ? 1 : 0);
-    solids.push(W(x, -40, z, x + 3, 10, z + 1));
+/** A curved face of radius `R` ('concave': curving toward him, 'convex': away), built as `seg`-m plan segments
+ *  (axis-aligned boxes), straight for the first 3 m. */
+export function curved(R: number, kind: 'concave' | 'convex', seg = 2) {
+  const solids: Solid[] = [W(1, -40, 0, 4, 10, 3)];
+  for (let z = 3; z < 30; z += seg) {
+    const c = z + seg / 2 - 3;
+    const sag = R - Math.sqrt(Math.max(0, R * R - c * c));
+    const x = 1 + (kind === 'concave' ? -sag : sag);
+    solids.push(W(x, -40, z, x + 3, 10, z + seg));
   }
   const { res } = runOn(solids, { entry: 'jump', exit: 'none' });
   return { ranAlong: res.ranAlong, time: res.runTime };
