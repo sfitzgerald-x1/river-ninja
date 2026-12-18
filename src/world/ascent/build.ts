@@ -459,7 +459,7 @@ function vergePlanting(b: LevelBuilder, rng: Rng): { plants: number; canes: numb
       const k = ((x - C.x) * dx + (z - C.z) * dz) / L2;
       if (k <= 0 || k >= 1) return false;
       const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
-      return lat < (DECOR_SIZE.bamboo.w / 2) * scale + 0.5 && b.th(x, z) + h > C.y + (t.y - C.y) * k - 0.5;
+      return lat < (DECOR_SIZE.bamboo.w / 2) * scale + 1.2 && b.th(x, z) + h > C.y + (t.y - C.y) * k - 0.5; // (1.2 m: the game camera sits ± 0.5 m off the spawn axis)
     });
   const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
   const bad = (x: number, z: number, clear: number) => wetAt(b, x, z, 0.3) || nearSolid(b, x, z, clear) || inArena(x, z) || Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + 1 || onAnyPath(x, z, 0.25);
@@ -1131,7 +1131,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     out.push(r);
   }
   // a second pass for the canes no band piece covers (the far bank, a shelf beside the river gorge): one zone round each
-  // 6 m cell with ≥ 3 of them, following its ground (≤ 3 m of relief), off the road, the water, the clearings and solids
+  // 6 m cell with ≥ 2 of them, following its ground (≤ 3 m of relief), off the road, the water, the clearings and solids
   const covered = (c: { x: number; z: number }) => out.some((r) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1);
   const cells = new Map<string, { x: number; z: number }[]>();
   for (const c of canes) {
@@ -1140,7 +1140,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     cells.set(k, [...(cells.get(k) ?? []), c]);
   }
   for (const [, cs] of [...cells].sort((p, q) => (p[0] < q[0] ? -1 : 1))) {
-    if (cs.length < 3) continue;
+    if (cs.length < 2) continue;
     let r = rectXZ(r3(Math.min(...cs.map((c) => c.x)) - 0.5), r3(Math.min(...cs.map((c) => c.z)) - 0.5), r3(Math.max(...cs.map((c) => c.x)) + 0.5), r3(Math.max(...cs.map((c) => c.z)) + 0.5));
     if (r.x1 - r.x0 < 1 || r.z1 - r.z0 < 1) continue;
     if (out.some((o) => o.x0 < r.x1 && o.x1 > r.x0 && o.z0 < r.z1 && o.z1 > r.z0)) continue;
@@ -1439,10 +1439,25 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     return leg ? LEGS.indexOf(leg) : 0;
   };
   const add = (id: string, name: string, x: number, z: number, yaw: number, skip = skipAt(x, z)) => {
-    // feet on the highest ground under the body's footprint (a section on a sloping road stands clear of it)
-    const top0 = phys.terrainHeight(x, z) + 6;
-    const g = Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => phys.groundHeight(x + dx, z + dz, top0).y));
-    out.push({ id, name, pos: { x: r3(x), y: r3(g + FEET_LIFT), z: r3(z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
+    // feet on the highest ground under the body's footprint (a section on a sloping road stands clear of it) — at the
+    // nearest spot along its facing (± 1.5 m) where that is the ground under its centre too (a level stand)
+    const foot = (px: number, pz: number) => {
+      const top0 = phys.terrainHeight(px, pz) + 6;
+      const g = Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => phys.groundHeight(px + dx, pz + dz, top0).y));
+      return { g, level: g - phys.groundHeight(px, pz, top0).y <= 0.04 };
+    };
+    let best = { x, z, ...foot(x, z) };
+    for (let k = 1; k <= 6 && !best.level; k++)
+      for (const sgn of [-1, 1]) {
+        const px = x + Math.sin(yaw) * 0.25 * k * sgn;
+        const pz = z + Math.cos(yaw) * 0.25 * k * sgn;
+        const f = foot(px, pz);
+        if (f.level) {
+          best = { x: px, z: pz, ...f };
+          break;
+        }
+      }
+    out.push({ id, name, pos: { x: r3(best.x), y: r3(best.g + FEET_LIFT), z: r3(best.z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
   };
   /** The point `s` metres along a path (negative: from its end), facing along it. */
   const along = (id: string, s: number): [number, number, number] => {
