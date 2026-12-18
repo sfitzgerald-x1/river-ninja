@@ -17,6 +17,7 @@ import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime } from './run';
+import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -27,6 +28,13 @@ const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
 const touch = createTouchControls(input, stage.canvas);
 input.camera = cam;
+
+// Debug starts (user: "test the other sections without having to play linearly while debugging locally"): ?at=<section>
+// moves the player spawn, skips the bosses behind it and opens their seals. Must run before the player / enemies exist.
+const params = new URLSearchParams(location.search);
+const DEBUG_UI = import.meta.env.DEV || params.has('debug');
+const debugStart = resolveDebugStart(params, level, sim.physics);
+if (debugStart) applyDebugStart(level, debugStart);
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -94,6 +102,7 @@ const groundSampler: GroundSampler = (x, z, nearY) => {
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 };
 vfx?.setGroundSampler?.(groundSampler);
+vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
@@ -232,7 +241,7 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
-    if (hv.run.shareUrl) {
+    if (hv.run.shareUrl && !debugStart) { // a practice (debug) start is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
     }
@@ -266,6 +275,7 @@ const loop = new Loop({
   },
 });
 loop.start();
+if (debugStart || DEBUG_UI) mountDebugMenu();
 // step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
@@ -290,4 +300,47 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run'
   ctx.fillStyle = '#151515';
   ctx.fillText('R · Space · click — run again', w / 2, h * 0.9, w - 32);
   ctx.restore();
+}
+
+/** Debug section menu: backquote (`) toggles a list of jump targets; picking one reloads the page with ?at=<id>.
+ *  Also shows a small "practice start" tag while a debug start is active. Dev server, or any build with ?debug. */
+function mountDebugMenu(): void {
+  if (debugStart) {
+    const tag = document.createElement('div');
+    tag.className = 'rn-debug-tag';
+    tag.textContent = `Practice start: ${debugStart.name} — not a scored run (\` for sections)`;
+    tag.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);font:12px Georgia,serif;color:rgba(21,21,21,.7);background:rgba(242,238,228,.7);padding:2px 10px;border-radius:3px;pointer-events:none;z-index:20';
+    document.body.appendChild(tag);
+  }
+  if (!DEBUG_UI) return;
+  const panel = document.createElement('div');
+  panel.className = 'rn-debug-menu';
+  panel.hidden = true;
+  panel.style.cssText = 'position:fixed;top:12px;left:12px;max-height:80vh;overflow:auto;z-index:30;background:rgba(242,238,228,.96);border:1px solid #151515;padding:10px 12px;font:14px Georgia,serif;color:#151515;min-width:260px';
+  const title = document.createElement('div');
+  title.textContent = 'Jump to section ( ` closes )';
+  title.style.cssText = 'font-weight:bold;margin-bottom:6px';
+  panel.appendChild(title);
+  // probe the pristine level: a debug start has already moved the spawn, so read the sections from the URL-less level
+  for (const s of debugSections(level, sim.physics)) {
+    const a = document.createElement('a');
+    const q = new URLSearchParams(location.search);
+    if (s.id === 'start') q.delete('at');
+    else q.set('at', s.id);
+    q.delete('yaw');
+    a.href = `${location.pathname}?${q.toString()}`;
+    a.textContent = `${s.id} — ${s.name}`;
+    a.style.cssText = 'display:block;padding:3px 0;color:#151515;text-decoration:none' + (debugStart?.id === s.id ? ';font-weight:bold' : '');
+    panel.appendChild(a);
+  }
+  const hint = document.createElement('div');
+  hint.textContent = 'Or type ?at=x,z (world metres) in the URL.';
+  hint.style.cssText = 'margin-top:6px;font-size:12px;opacity:.7';
+  panel.appendChild(hint);
+  document.body.appendChild(panel);
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Backquote' || e.repeat) return;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden && document.pointerLockElement) document.exitPointerLock();
+  });
 }
