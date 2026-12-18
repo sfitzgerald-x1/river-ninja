@@ -22,7 +22,7 @@
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS (still held ≥ MOVE.sprintHold → sprint), sprint = X,
 // sneak / slide = C or Ctrl, attack = LMB / F, throw = RMB / R, interact (assassinate) = E, lock = Q / MMB.
-import type { Actor, AnimState, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, AnimState, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
 import type { PlayerCamera, StealthProfile } from './perception';
@@ -183,6 +183,8 @@ export interface CombatHud {
   prompt: string | null;
   /** Chest position of the lock-on target (HUD reticle), else null. */
   lockOn: Vec3 | null;
+  /** Combat's control cues this step: attack, charge, throw, lockOn, switchTarget, assassinate, plunge, cutArrow, dodge. */
+  affordances?: ControlCue[];
 }
 
 export type InterruptReason = 'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour';
@@ -224,6 +226,11 @@ export interface PlayerHud extends CombatHud {
   maxHp: number;
   hidden: boolean;
   dead: boolean;
+  /**
+   * What the player can do RIGHT NOW, for the HUD's control cues (HudView.affordances). The Player merges the motor's
+   * cues (movement, parkour, water) with the combat module's `CombatHud.affordances` (attack, lock, assassinate…).
+   */
+  affordances?: ControlCue[];
 }
 
 /** The player as other mechanics see it (enemies, boss, HUD assembly). Implemented by src/mechanics/player. */

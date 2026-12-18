@@ -17,6 +17,8 @@ import type { Vec3 } from '../../core/math';
 import { isPlayerActor } from './player';
 
 export const BODY_WEIGHT: Record<CharacterKind, number> = { player: 1, ninja: 1, shogun: 10 };
+/** A body's push weight: its own `bodyWeight` if it declares one (the heavy samurai: 3), else its kind's. */
+export const bodyWeightOf = (a: Actor): number => (a as { bodyWeight?: number }).bodyWeight ?? BODY_WEIGHT[a.kind];
 
 /** True while `a` ignores body contact both ways (a player in dodge i-frames). Use it when clipping your own planned
  *  travel (lunges, dashes) against other bodies, so the rule matches applySeparation. */
@@ -46,7 +48,7 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contac
   if (!self.alive() || passesThrough(self)) return out;
   const sb = self.bounds();
   const sr = (sb.max.x - sb.min.x) / 2;
-  const sw = BODY_WEIGHT[self.kind];
+  const sw = bodyWeightOf(self);
   for (const o of ctx.actors) {
     if (o === self || !o.alive() || passesThrough(o) || opts.ignore?.(o)) continue;
     const ob = o.bounds();
@@ -64,7 +66,7 @@ function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contac
       dz = Math.cos(a);
       d = 1;
     }
-    const ow = BODY_WEIGHT[o.kind];
+    const ow = bodyWeightOf(o);
     out.push({ nx: dx / d, nz: dz / d, depth, yielding: sw >= ow * 5 ? 0 : ow / (sw + ow) });
   }
   return out;

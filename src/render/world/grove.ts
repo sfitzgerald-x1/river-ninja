@@ -13,8 +13,8 @@ export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math
 
 // World rounds decor and both collider faces separately to millimetres. A
 // reconstructed centre can differ by half a millimetre on either axis.
-export function upright({ tag, box: { min, max } }: Solid) {
-  return tag === 'trunk' && max.y - min.y > Math.max(max.x - min.x, max.z - min.z);
+export function upright({ material, tag, box: { min, max } }: Solid) {
+  return material !== 'vine' && tag === 'trunk' && max.y - min.y > Math.max(max.x - min.x, max.z - min.z);
 }
 
 function trunkCenters(level: Level, stems: Stem[]) {
@@ -110,7 +110,7 @@ class Stand {
   }
 
   update(eye: T.Vector3) {
-    const near = small(this.kind) || this.kind === 'thicket' ? 21 : 42, far = small(this.kind) || this.kind === 'thicket' ? 64 : this.variant === 3 ? horizonDistance : 190;
+    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizonDistance : 190;
     this.near.count = this.far.count = 0;
     for (const m of this.transforms) {
       const e = m.elements;
@@ -157,6 +157,21 @@ export class Grove {
       const key = `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
       const matrix = this.stands.get(key)!.place(p, scale, yaw);
+      if (kind === 'bamboo') {
+        // Scale independently of trunk radius. The crown's lower branches
+        // attach to the solid, with the leaning leader above its top.
+        const top = rigid ? rigid.box.max.y-p.y : 6.8*scale;
+        const height = T.MathUtils.clamp(top/.85,6,12);
+        const breadth = .81+.33*Math.abs(Math.sin(seed*17.41));
+        matrix.makeRotationY(yaw).scale(new T.Vector3(breadth,height/8,breadth));
+        // Shear above the first branch instead of tipping the trunk out of
+        // collision at player height. Each crown has a distinct 2–8° rake.
+        const rake = Math.tan((5 + 3*Math.sin(seed*2.31))*Math.PI/180)*height/8;
+        const dx=rake*Math.cos(yaw), dz=-rake*Math.sin(yaw);
+        matrix.elements[4]=dx; matrix.elements[6]=dz;
+        const root = rigid ? 4.1 : 0;
+        matrix.setPosition(p.x-root*dx,p.y,p.z-root*dz);
+      }
       if (rigid) this.crowns.push({ kind, stem: rigid, matrix });
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom') {
         const radius = .344 * scale;
@@ -182,16 +197,8 @@ export class Grove {
         plant(kind === 'grass' && d.tag === 'bush' ? 'bush' : kind, pos, scale, yaw, seed);
       }
     }
-    for (const zone of level.zones) if (zone.kind === 'thicket') {
-      const { min, max } = zone.box, rng = new Rng(zone.id);
-      for (let x = min.x; x < max.x; x += 2.1) for (let z = min.z; z < max.z; z += 2.2) {
-        const px = x + rng.range(0, Math.min(1.8,max.x-x));
-        const pz = z + rng.range(0, Math.min(1.9,max.z-z));
-        const y = Math.max(min.y,terrain.height(px,pz));
-        if (y >= max.y) continue;
-        plant('thicket', { x:px, y, z:pz }, rng.range(.8,1.4), rng.range(0,6.28), zone.id);
-      }
-    }
+    // Thickets describe stealth, not extra stems. Leave walkways exactly
+    // where World placed them; the authored trees supply all overhead cover.
     for (const zone of coverZones) {
       const { min, max } = zone.box, r = new Rng(zone.id);
       for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {

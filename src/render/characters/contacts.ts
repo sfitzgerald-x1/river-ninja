@@ -125,7 +125,7 @@ export class Contacts {
         }
       } else if (foot.y < 0.016) dy = 0.016 - foot.y;
       this.target.set((dx * cos - dz * sin) * w, dy, (dx * sin + dz * cos) * w);
-      this.solve(ankle, this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)));
+      this.solve(ankle, this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)), state.braking && w === 1);
     }
   }
   update(v: CharacterView, yaw: number) {
@@ -225,7 +225,7 @@ export class Contacts {
   // Law of cosines: write the upper link and reachable endpoint to scratch.
   // Keeping the triangle math separate from the matrix updates lets the JIT
   // inline the scalar vector operations without boxing intermediate results.
-  private triangle(goal: T.Vector3) {
+  private triangle(goal: T.Vector3, braking: boolean, pole?: T.Vector3) {
     const a = this.start,
       b = this.mid;
     const bend = this.pole.subVectors(b, a);
@@ -235,16 +235,24 @@ export class Contacts {
     const l1 = Math.sqrt(l1sq),
       l2 = Math.sqrt(l2sq);
     const axis = this.axis.subVectors(goal, a);
+    // Interpolation can move the hip beyond a planted ankle's reach before
+    // the pivot step starts. Lift vertically first, preserving the world XZ.
+    if (braking && axis.y < 0) {
+      const reach = l1 + l2 - 0.001;
+      const drop = Math.sqrt(Math.max(0, reach * reach - axis.x * axis.x - axis.z * axis.z));
+      axis.y = Math.max(axis.y, -drop);
+    }
     const distance = Math.sqrt(axis.lengthSq());
     const d = clamp(distance, Math.abs(l1 - l2) + 0.001, l1 + l2 - 0.001);
     axis.multiplyScalar(1 / (distance || 1));
     const along = (l1sq - l2sq + d * d) / (2 * d);
+    if (pole) bend.copy(pole);
     bend.addScaledVector(axis, -bend.dot(axis));
     const k = Math.sqrt(Math.max(0, l1sq - along * along) / (bend.lengthSq() || 1));
     bend.multiplyScalar(k).addScaledVector(axis, along);
     axis.multiplyScalar(d).add(a);
   }
-  private solve(wrist: T.Object3D, goal: T.Vector3) {
+  solve(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3) {
     const lower = wrist.parent!,
       upper = lower.parent!;
     this.save(upper);
@@ -254,7 +262,7 @@ export class Contacts {
     const a = this.start.setFromMatrixPosition(upper.matrixWorld),
       b = this.mid.setFromMatrixPosition(lower.matrixWorld),
       c = this.end.setFromMatrixPosition(wrist.matrixWorld);
-    this.triangle(goal);
+    this.triangle(goal, braking, pole);
     this.rotate(upper, this.delta.subVectors(b, a), this.pole);
     b.setFromMatrixPosition(lower.matrixWorld);
     c.setFromMatrixPosition(wrist.matrixWorld);

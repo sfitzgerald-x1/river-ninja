@@ -101,15 +101,68 @@ function dressStudy() {
 
 if (!valley) dressStudy();
 // Preview isolated seasonal placements without changing the integrated level.
+const campView=valley==='clearing' || valley==='hearth' || valley==='approach';
+if (campView && !level.decor.some(d=>d.kind==='campfire')) {
+  const x=-54,z=-253;
+  const inside=(px:number,pz:number) => Math.hypot(px-x,pz-z)<16;
+  level.decor=level.decor.filter(d=>!inside(d.pos.x,d.pos.z) && (d.kind!=='house'|| Math.hypot(d.pos.x-x,d.pos.z-z)>52));
+  level.solids=level.solids.filter(s=>Math.hypot(s.box.min.x-x,s.box.min.z-z)>47 ||
+    (s.tag==='trunk' && !inside(s.box.min.x,s.box.min.z)));
+  const y=terrain.height(x,z), radius=.72;
+  const rng = new Rng(9124);
+  // Frame the glade with a broken screen of canes, away from the path.
+  for(let i=0;i<50;i++) {
+    const a=rng.range(-.16,2.76), radius=rng.range(10,18);
+    if(a>.96 && a<1.48) continue;
+    const bx=x+radius*Math.cos(a),bz=z+radius*Math.sin(a);
+    level.decor.push({id:831000+i,kind:'bamboo',scale:rng.range(.8,1.51),yaw:a,seed:i,
+      pos:{x:bx,y:terrain.height(bx,bz),z:bz}});
+  }
+  level.decor.push({id:830001,seed:310,kind:'blossom',scale:2,yaw:.32,pos:{x,y,z}},
+    {id:830002,seed:182,kind:'campfire',scale:1.12,yaw:0,pos:{x:x+3,y:terrain.height(x+3,z-4),z:z-4}});
+  level.solids.push({id:830003,tag:'trunk',material:'wood',shape:'cylinder',climbable:true,
+    box:{min:{x:x-radius,y:y-.35,z:z-radius},max:{x:x+radius,y:y+11.18,z:z+radius}}});
+}
+const fire=level.decor.find(d=>d.kind==='campfire');
 if (valley === 'autumn') {
   const trees = [[-49,-264,.84],[-60,-259,1.14],[-51,-254,.91],[-62,-264,.78],[-48,-261,1.22],[-59,-253,.94]];
   trees.forEach(([x,z,scale], i) => level.decor.push({
-    id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: 422+i,
+    id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: i === 5 ? 428 : 422+i,
   }));
 }
-if (valley === 'thicket') level.zones.push({ id: 800018, kind: 'thicket', box: {
-  min: { x: 42, y: 0, z: -5 }, max: { x: 63, y: 12, z: 23 },
-} });
+const fixtureGrove=query.get('fixture')==='1';
+if (fixtureGrove && (valley === 'thicket' || valley === 'canopy' || valley === 'path')) {
+  // Isolated World spacing study. Scatter around a winding aisle, leaving
+  // a small glade and at least 1.3 m centre-to-centre in the surrounding stand.
+  const inside = (x:number,z:number) => x>38 && x<65 && z>-13 && z<24;
+  level.solids = level.solids.filter(s => s.tag!=='trunk' || !inside((s.box.min.x+s.box.max.x)/2,(s.box.min.z+s.box.max.z)/2));
+  level.decor = level.decor.filter(d => !inside(d.pos.x,d.pos.z) || d.kind==='grass');
+  const rng = new Rng(8782), planted: {x:number;z:number}[] = [];
+  for(let i=0; i<980; i++) {
+    const x=rng.range(39,64), z=rng.range(-12,23);
+    if (Math.abs(x-52-1.5*Math.sin(z*.22)) < 1.32 || Math.hypot(x-50,z-9)<3.4) continue;
+    if (level.solids.some(s => s.tag!=='trunk' && x>s.box.min.x-.2 && x<s.box.max.x+.2 && z>s.box.min.z-.2 && z<s.box.max.z+.2)) continue;
+    if (planted.some(p => Math.hypot(x-p.x,z-p.z)<1.33)) continue;
+    const y=terrain.height(x,z), h=rng.range(6,12), radius=rng.range(.06,.125);
+    const id=810000+i;
+    level.solids.push({ id, tag:'trunk', material:'bamboo', shape:'cylinder', box:{
+      min:{x:x-radius,y:y-.6,z:z-radius}, max:{x:x+radius,y:y+.85*h,z:z+radius},
+    }});
+    level.decor.push({ id, seed:id, kind:'bamboo', pos:{x,y,z}, scale:h/8, yaw:rng.range(0,6.28) });
+    planted.push({x,z});
+  }
+  level.zones=level.zones.filter(z => z.kind!=='grass' || z.box.min.x>64 || z.box.max.x<39 || z.box.min.z>23 || z.box.max.z< -12);
+  level.zones.push({id:800018,kind:'thicket',box:{min:{x:39,y:0,z:-12},max:{x:64,y:12,z:23}}});
+}
+// A thin solid plus the existing wider interaction zone should paint just
+// one strand. Inspect the crease and silhouette at climbing distance.
+const vine = level.solids.find(s => s.material === 'vine');
+const ivyZone = vine ?? level.zones.find(z => z.kind === 'climb' && z.tag === 'vine');
+if ((valley === 'ivy' || valley==='vine-route') && !vine && ivyZone) {
+  const { min, max } = ivyZone.box;
+  level.solids.push({ id: 800019, material: 'vine', climbable: true,
+    box: { min: { ...min, x: max.x-.18 }, max: { ...max } } });
+}
 // Optional fixture for pre-gate valley revisions, where entrance 0 is the throat.
 if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= fort.entrances[0];
 world.init(level, stage.scene, stage.renderer);
@@ -185,8 +238,48 @@ const physics = valley ? new PhysicsWorld(level) : null;
 let stop = 0;
 function visit(name: string) {
   overlay.classList.add('hidden');
+  if (fire) {
+    const {x,y,z}=fire.pos;
+    if(name==='clearing') return frame(x-4.2,y+1.6,z-16.3,.14,.316,69);
+    if(name==='hearth') return frame(x+.52,y+1.21,z-3.35,-.22,.016,64);
+    if(name==='approach') return frame(x-15.3,y+2.1,z-21,.56,.214,54);
+  }
   if (name === 'autumn') return frame(-54, terrain.height(-54,-272)+1.83, -272, .04, .214, 68);
+  if (name==='hillside') return frame(166.32,terrain.height(166.32,-246.36)+1.7,-246.36,.7,-.93,75);
+  if (name==='rock93') return frame(-64.7,terrain.height(-64.7,-68)+1.76,-68,.74,-.217,62);
+  if (!fixtureGrove && ['thicket','canopy','path'].includes(name)) {
+    const zone=level.zones.find(z => z.kind==='thicket' && z.box.min.x<43 && z.box.max.x>42 && z.box.min.z<42 && z.box.max.z>40);
+    const grove=level.zones.find(z=>z.kind==='thicket')?.box;
+    const x=zone?42.6:grove?(grove.min.x+grove.max.x)*.5:52;
+    const z=zone?41:grove?(grove.min.z+grove.max.z)*.5:2;
+    return frame(x,terrain.height(x,z)+1.68,z,.18,name==='canopy'?.71:.06,69);
+  }
   if (name === 'thicket') name = 'canes';
+  if (name === 'canopy') return frame(52,terrain.height(52,2)+1.55,2,.36,.67,73);
+  if (name === 'path') return frame(51,terrain.height(51,-6)+1.61,-6,.26,.08,69);
+  if (name === 'vault') return frame(-18.1,terrain.height(-18.1,166)+1.66,166,.51,-.12,63);
+  if ((name === 'ivy' || name==='vine-route') && ivyZone) {
+    const { min, max } = ivyZone.box;
+    const alongX = max.x-min.x > max.z-min.z;
+    const x=(min.x+max.x)/2, y=(min.y+max.y)/2, z=(min.z+max.z)/2;
+    const blocked = level.solids.some(s => s.material!=='vine' && s.box.min.y<y && s.box.max.y>y &&
+      (alongX ? s.box.min.x<x && s.box.max.x>x && Math.abs(s.box.max.z-min.z)<.2 :
+        s.box.min.z<z && s.box.max.z>z && Math.abs(s.box.max.x-min.x)<.2));
+    const back = (blocked ? 1 : -1)*(name==='ivy'?1.63:6.5);
+    return frame(x+(alongX ? 0 : back),y,z+(alongX ? back : 0),alongX ? (blocked ? Math.PI : 0) : (blocked ? -1.57 : 1.57),.19,66);
+  }
+  if (name === 'vines') return frame(56.1, 7.23, 38, 1.36, .46, 66);
+  if (name === 'clump') {
+    const clump = level.solids.filter(s => s.tag === 'trunk' && s.material === 'bamboo')
+      .sort((a,b) => (b.box.max.x-b.box.min.x) - (a.box.max.x-a.box.min.x))[0];
+    if (clump) {
+      const { min, max } = clump.box;
+      return frame((min.x+max.x)/2-2.35, min.y+2.8, (min.z+max.z)/2-2.35, Math.PI/4, -.29, 63);
+    }
+  }
+  if (name === 'boulders') return frame(-81.4, terrain.height(-81.4,-94)+2.8, -94, -.735, -.287, 58);
+  if (name === 'stepping') return frame(-5.9, 2.93, -128.3, 1.16, -.215, 61);
+  if (name === 'overview') return frame(0, 560, -560, 0, -.751, 50);
   if (name === 'vista') return frame(-47, 65, -53, .83, -.43, 65);
   stop = Math.max(0, Object.keys(stops).indexOf(name));
   const [x, z, yaw, pitch] = Object.values(stops)[stop];

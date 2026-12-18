@@ -2,6 +2,25 @@ import * as T from 'three';
 import type { Backdrop, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 
+/** A viewer can supply its own fog until it restores the original density.
+ * Never stack survey attenuation on top of that override. */
+export function surveyFog(fog: T.FogExp2) {
+  const base = fog.density;
+  let applied = base;
+  return (height: number, overview?: boolean) => {
+    if (fog.density !== applied && fog.density !== base) return;
+    fog.density = applied = surveyDensity(base, height, overview);
+  };
+}
+
+/** Keep ground-level contrast intact. A survey camera can opt in explicitly;
+ * otherwise thin the mist progressively on the climb to a whole-valley view. */
+export function surveyDensity(base: number, height: number, overview?: boolean) {
+  if (overview !== undefined) return overview ? base * .12 : base;
+  const high = T.MathUtils.smoothstep(height, 75, 215);
+  return T.MathUtils.lerp(base, Math.min(base, .27 / Math.max(1,height)), high);
+}
+
 // Only the atmosphere follows the eye. The passes and peaks are stationary geometry.
 export function skydome(b: Backdrop) {
   const sky = new T.Mesh(new T.SphereGeometry(2000, 36, 18), new T.ShaderMaterial({
@@ -11,7 +30,7 @@ export function skydome(b: Backdrop) {
       accent: { value: new T.Color(b.accent) }, paper: { value: new T.Color(b.paper) },
     },
     vertexShader: `varying vec3 ray;
-      void main(){ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      void main(){ray=position; gl_Position=(projectionMatrix*modelViewMatrix*vec4(position,1.)).xyww;}`,
     fragmentShader: `
       varying vec3 ray;
       uniform vec3 sun,accent,paper;
