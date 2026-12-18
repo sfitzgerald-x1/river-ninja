@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run && vite build",
-    "shot": "node scripts/shot.mjs"
+    "shot": "node scripts/shot.mjs",
+    "build:single": "node scripts/single-file.mjs dist/river-ninja.html --param debug"
   },
   "devDependencies": {
     "@gltf-transform/core": "^4.5.1",
