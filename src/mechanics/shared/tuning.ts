@@ -673,7 +673,7 @@ export const REACH = {
 export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
-    cooldown: 30, // s, counted from the moment berserk ENDS (AbilityView.active shows the 5 s, then cooldown the 30)
+    cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
     damageMul: 1, // no damage boost: invincibility is the whole ability
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
@@ -703,7 +703,8 @@ export const ABILITY = {
     distance: 6, // m in the stick direction (camera-relative)
     minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
     vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
-    iframes: 0.2, // s invulnerable from the press
+    iframes: 0.2, // s invulnerable from the press: EXACTLY 12 ticks at 60 Hz
+    iframeGap: 0.15, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves without i-frames; a dodge waits it out
     safeDrop: 4, // m: standable, hazard-free ground within this below the end point (air phases allowed)
     keepSpeed: true,
     // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
@@ -782,7 +783,7 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
+  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0; see `fireTail`): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
@@ -797,6 +798,7 @@ export const EMPRESS = {
   castCooldown: 3.2,
   twoCut: { telegraph: 0.5, gap: 0.35, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
   guards: 2, // heavy samurai — the user's spec; they take TURNS (she holds one of the squad's two melee tokens while engaged) and none starts a wind-up while her fire is in the air
+  fireTail: 1.5, // s after her last fire lands before a guard may start a wind-up. Measured (E7, 20 seeds, two full guards, hp 300): 1.0 → decent 55 %, skilled 95 % (95 % of wins losing ≤ 2 pips); 1.5 → decent 70 %, skilled 90 % (78 %), spam 0 in both
   leash: 26,
 } as const;
 
