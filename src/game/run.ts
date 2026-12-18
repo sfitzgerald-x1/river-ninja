@@ -44,6 +44,14 @@ export function shareText(r: RunResult): string {
       `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · not one death`,
       'One life. Can you beat my time?',
     ].join('\n');
+  if (r.bosses >= BOSS_ORDER.length)
+    // the Shogun fell in the same step the player died (a death takes precedence: the run is not completed)
+    return [
+      `I cut down all four bosses, but fell as the Shogun fell. 🗡️`,
+      '',
+      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · ${time}`,
+      'One life. So close. Can you finish it?',
+    ].join('\n');
   const down = BOSS_ORDER.slice(0, r.bosses).map((b) => mid(BOSS_NAMES[b]));
   const next = mid(BOSS_NAMES[BOSS_ORDER[Math.min(r.bosses, BOSS_ORDER.length - 1)]]);
   const story = down.length

@@ -92,6 +92,7 @@ describe('RunTracker (four-boss run, share to X)', () => {
     bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } });
     t.step(1 / 60);
     expect(t.view().state).toBe('dead');
+    expect(shareText(t.view().result!)).toContain('I cut down all four bosses, but fell as the Shogun fell.');
   });
 
   it('formats times and encodes the intent', () => {
@@ -113,7 +114,21 @@ describe('RunTracker (four-boss run, share to X)', () => {
     const win = shareText(r(4, true));
     expect(win).toContain('I climbed the whole valley and cut down all four bosses. The Shogun fell at 7:42.3.');
     expect(win).toContain('▰▰▰▰ 4/4 bosses · 58 kills · not one death');
-    // X counts every link as 23 characters, plus the separating space
-    for (const t of [shareText(r(0)), shareText(r(3)), win]) expect([...t].length + 24).toBeLessThanOrEqual(280);
+    expect(shareText(r(4))).toContain('I cut down all four bosses, but fell as the Shogun fell.');
+    // X's weighting: a link counts 23; characters outside its light-weight ranges (▰ ▱ · and emoji) count 2; newlines 1
+    const LINK = 'https://example.test/river-ninja';
+    const weight = (text: string): number => {
+      let w = 0;
+      for (const part of text.split(LINK)) for (const ch of [...part]) {
+        const c = ch.codePointAt(0)!;
+        const light = c <= 0x10ff || (c >= 0x2000 && c <= 0x200d) || (c >= 0x2010 && c <= 0x201f) || (c >= 0x2032 && c <= 0x2037);
+        w += light ? 1 : 2;
+      }
+      return w + 23 * (text.split(LINK).length - 1);
+    };
+    for (const res of [r(0), r(1), r(2), r(3), r(4), r(4, true)]) {
+      const posted = new URL(shareIntentUrl({ ...res, kills: 999, time: 5999.9 }, LINK)).searchParams.get('text')!;
+      expect(weight(posted)).toBeLessThanOrEqual(280);
+    }
   });
 });
