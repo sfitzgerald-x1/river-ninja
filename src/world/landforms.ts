@@ -369,6 +369,8 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
   const h0 = pooled('h0', (k) => new Float64Array(k), n);
   h0.set(tc.heights);
   const siteD = siteField(tc, ctx.sites, pooled('siteD', (k) => new Float32Array(k), n));
+  // protected ground (e.g. the ascent's seal cliffs) counts as a site: no height change, no solid
+  if (opts.protect) for (let r = 0; r < tc.rows; r++) for (let c = 0; c < tc.cols; c++) if (opts.protect(tc.vx(c), tc.vz(r))) siteD[r * tc.cols + c] = -1;
   prof('sites', t0);
   const mask = pooled('mask', (k) => new Float32Array(k), n);
   for (let i = 0; i < n; i++) mask[i] = smooth01(siteD[i] / SITE_BLEND);
@@ -378,6 +380,14 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
   const riverX = riverXByZ(ctx.river);
   const cs = tc.cellSize;
   const cols = tc.cols;
+  // the reference ground the terraces, set pieces and gullies measure heights from: the river surface at the same z
+  // (a valley along its river), or the caller's floor (the ascent: its shelf elevations)
+  const ref = pooled('ref', (k) => new Float32Array(k), n);
+  for (let r = 0; r < tc.rows; r++) {
+    const z = tc.vz(r);
+    const sz = surfZ(z);
+    for (let c = 0; c < cols; c++) ref[r * cols + c] = opts.floorRef ? opts.floorRef(tc.vx(c), z) : sz;
+  }
   // base slope (4 m baseline) of the pre-landform terrain
   const slope0 = pooled('slope0', (k) => new Float32Array(k), n);
   for (let r = 0; r < tc.rows; r++)
@@ -411,10 +421,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     riverLen: [],
   };
   STATES.set(ctx, st);
-  for (let r = 0; r < tc.rows; r++) {
-    const sz = surfZ(tc.vz(r));
-    for (let c = 0; c < cols; c++) st.low[r * cols + c] = h0[r * cols + c] - sz < LOW_GROUND ? 1 : 0;
-  }
+  for (let i = 0; i < n; i++) st.low[i] = h0[i] - ref[i] < LOW_GROUND ? 1 : 0;
   const H = tc.heights;
 
   prof('slope0', t0);
@@ -430,13 +437,12 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
   prof('noise', t0);
   for (let r = 0; r < tc.rows; r++) {
     const z = tc.vz(r);
-    const sz = surfZ(z);
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c;
       const m = mask[i];
       if (m <= 0) continue;
       const x = tc.vx(c);
-      const v = h0[i] - sz;
+      const v = h0[i] - ref[i];
       const s0 = slope0[i];
       // terraces: wobbling bed contours, gated by low-frequency noise (unterraced stretches = natural ramps)
       const wob = wobF(c, r);
@@ -469,7 +475,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     for (let c = 4; c < cols - 4; c += 3) {
       const i = r * cols + c;
       // open, gentle ground near the paths (within NEAR_PATH of a site), on the valley floor or its lower sides
-      if (slope0[i] < 9 && siteD[i] > 20 && siteD[i] < NEAR_PATH && edge[i] > 22 && h0[i] - surfZ(tc.vz(r)) < LOW_GROUND && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
+      if (slope0[i] < 9 && siteD[i] > 20 && siteD[i] < NEAR_PATH && edge[i] > 22 && h0[i] - ref[i] < LOW_GROUND && interior(tc.vx(c), tc.vz(r)) > 0.99) cand.push(i);
     }
   shuffle(cand, rng);
   const dirs: [number, number][] = [
@@ -535,7 +541,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
       x += side * 2;
       const i = sample(x);
       if (i < 0) break;
-      if (h0[i] - surfZ(z0) > 6 || slope0[i] > 24) {
+      if (h0[i] - ref[i] > 6 || slope0[i] > 24) {
         headX = x + side * 4;
         break;
       }
@@ -998,7 +1004,7 @@ function wedge(a: Box3, b: Box3): boolean {
   return false;
 }
 
-function placeRocks(b: LevelBuilder, ctx: LandformCtx): void {
+function placeRocks(b: LevelBuilder, ctx: LandformCtx, opts: LandformOptions = {}): void {
   const t0 = performance.now();
   const st = STATES.get(ctx);
   if (!st) return;
@@ -1096,7 +1102,7 @@ function placeRocks(b: LevelBuilder, ctx: LandformCtx): void {
 
   prof('r:risers', t0);
   // --- river: stepping-stone crossings and rapids rocks
-  riverRocks(P, st, ctx.river, rng, features, lines);
+  if (!opts.noStones) riverRocks(P, st, ctx.river, rng, features, lines);
 
   prof('r:river', t0);
   // --- boulder fields laid out as flow lines (vault, jump, climb)
@@ -1623,12 +1629,18 @@ export interface LandformOptions {
   noGullies?: boolean;
   noRiver?: boolean;
   noSlots?: boolean;
+  /** Skip the river stones (stepping stones, rapids rocks). */
+  noStones?: boolean;
+  /** Reference ground for terraces / set pieces / gullies (default: the river surface at the same z). */
+  floorRef?: (x: number, z: number) => number;
+  /** Ground the pass must leave alone like a site (no height change, no solid). */
+  protect?: (x: number, z: number) => boolean;
 }
 
 export function createLandforms(opts: LandformOptions = {}): LandformHook {
   return {
     shapeTerrain: (tc, ctx) => shapeTerrain(tc, ctx, opts),
-    placeRocks: opts.noRocks ? undefined : placeRocks,
+    placeRocks: opts.noRocks ? undefined : (b, ctx) => placeRocks(b, ctx, opts),
   };
 }
 
