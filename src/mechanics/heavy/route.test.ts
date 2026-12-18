@@ -198,4 +198,17 @@ describe('job 3.7a: a proper way ROUND a fire', () => {
     expect(res.inFire).toBe(0);
     expect(res.home).toBeGreaterThan(0);
   });
+  it('the Empress order: restored NEAR its post, THEN moved to (−4, 0, 2) and a radius-1.2 patch lit at (−4, 0, 4): home within 8 s, never in fire', () => {
+    const post = at(-4, 0, 6);
+    const { w, h } = restored(court(), at(-4, 0, 6), post);
+    h.standDown(w.ctx(), { restore: true });
+    w.ctx().events.emit('bossDisengaged', { enemyId: 900, fortId: 77, boss: 'dragonEmpress' } as never);
+    w.step();
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    ignite(w, at(-4, 0, 4), 1.2);
+    const res = walkHome(w, h, post, -12);
+    console.log(`[route] Empress order (moved after the restore): home ${res.home.toFixed(2)} s, in fire ${res.inFire}`);
+    expect(res.inFire).toBe(0);
+    expect(res.home).toBeGreaterThan(0);
+  });
 });
