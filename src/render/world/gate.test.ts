@@ -122,19 +122,19 @@ it('keeps the actual rendered volumes inside disjoint half-spans, including all 
   expect(count).toBe(4);
 });
 
-it('starts on the supplied catch-up tick and reopens on a frozen victory frame without moving a frozen close',()=>{
+it('starts on the supplied catch-up tick and follows only sim time in both directions',()=>{
   const door=new SwingGate(gate,{courtyard},material),[leaf]=door.leaves;
   const open=leaf.rotation.y;
   expect(leaf.visible).toBe(false);
-  door.update(15-8/60);door.closing(.9,15);door.update(15,8/60);
+  door.update(15-8/60);door.closing(.9,15);door.update(15);
   expect(leaf.visible).toBe(true);expect(leaf.rotation.y).toBe(open);
-  for(let i=0;i<120;i++) door.update(15,1/60);
+  for(let i=0;i<120;i++) door.update(15);
   expect(leaf.rotation.y).toBe(open);
   door.update(15.45);expect(leaf.rotation.y).toBeCloseTo(-Math.PI/4);
   door.update(15.8);expect(leaf.rotation.y).toBeLessThan(-.04);
   door.update(15.9);door.closed=true;door.closed=false;
   for(let i=1;i<=120;i++) {
-    door.update(15.9,1/60);
+    door.update(15.9+i/60);
     if(i===27) expect(leaf.rotation.y).toBeCloseTo(-Math.PI/4);
   }
   expect(leaf.rotation.y).toBe(open);expect(door.impact.visible).toBe(false);
@@ -149,8 +149,14 @@ it('uses real frame time for the actual end screen, where sim.time and dt both s
   try {
     const door=new SwingGate(gate,{courtyard},material),[leaf]=door.leaves;
     door.closing(.9);door.update(.9);door.closed=true;door.closed=false;
-    now+=450;door.update(.9,0);expect(leaf.rotation.y).toBeCloseTo(-Math.PI/4);
-    now+=450;door.update(.9,0);expect(leaf.visible).toBe(false);
+    now+=450;door.update(1.0125); // quarter speed: only 112.5 ms of sim elapsed
+    const angle=leaf.rotation.y;
+    expect(angle).toBeCloseTo(-Math.PI/2*.04296875,6);
+    now+=5000;door.update(1.0125); // ordinary pause
+    expect(leaf.rotation.y).toBe(angle);expect(door.impact.visible).toBe(true);
+    door.endRun();
+    now+=337.5;door.update(1.0125);expect(leaf.rotation.y).toBeCloseTo(-Math.PI/4);
+    now+=450;door.update(1.0125);expect(leaf.visible).toBe(false);
     expect(door.impact.visible).toBe(false);
   } finally { clock.mockRestore(); }
 });

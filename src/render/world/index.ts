@@ -309,6 +309,10 @@ export class InkWorldRenderer implements WorldRenderer {
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
+  endRun(_victory: boolean) {
+    for (const gate of this.gates.values()) gate.endRun();
+  }
+
   setGateClosing(fortId: number, seconds: number, at?: number) {
     this.gates.get(fortId)?.closing(seconds,at);
   }
@@ -322,7 +326,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
-    for (const gate of this.gates.values()) gate.update(time,dt);
+    for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);

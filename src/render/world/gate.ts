@@ -44,8 +44,7 @@ export class SwingGate {
   private target=0;
   private solid=false;
   private animated=false;
-  private openingTime=0;
-  private lastFrame=0;
+  private endedAt?:number;
   private struck=-Infinity;
 
   constructor(gate:Box3, fort:Doorway, material:T.Material) {
@@ -119,27 +118,23 @@ export class SwingGate {
     this.from=this.amount;
     this.target=target;
     this.start=at;
-    this.openingTime=0;
-    if(!target) this.lastFrame=performance.now();
+    if(!target && this.endedAt!==undefined) this.endedAt=performance.now();
     this.duration=Math.max(0,seconds);
     this.place(this.duration ? this.from : target);
   }
 
-  update(time:number,dt?:number) {
-    // Closing is authoritative sim time, including multi-tick render gaps.
-    // On victory the sim stops. Advance the non-solid return and its dust
-    // with the later clock, never adding a render frame to a sim tick.
+  endRun() {
+    this.endedAt??=performance.now();
+  }
+
+  update(time:number) {
+    // Both directions follow sim time through pause, slow motion and hit stop.
     if(time<this.time) { this.start+=time-this.time;this.struck+=time-this.time; }
     this.time=time;
-    if(!this.target && (this.duration||this.impact.visible)) {
-      // game/main also zeros dt at end-of-run. Only a non-solid return
-      // may use wall time; a paused close must stay on the exact sim tick.
-      const now=performance.now();
-      const elapsed=dt===0 ? (now-this.lastFrame)/1000 : dt??0;
-      this.lastFrame=now;
-      this.openingTime=Math.max(time-this.start,this.openingTime+Math.max(0,elapsed));
-      time=this.start+this.openingTime;
-    }
+    // Only the explicit end screen freezes the sim permanently. Finish an
+    // opening and its dust from the final tick, never a closing swing.
+    if(this.endedAt!==undefined && !this.target && (this.duration||this.impact.visible))
+      time+=(performance.now()-this.endedAt)/1000;
     if(this.duration) {
       const t=(time-this.start)/this.duration;
       const ease=T.MathUtils.smoothstep(t,0,1);
