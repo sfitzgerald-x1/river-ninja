@@ -1,11 +1,11 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
-import { glint, streak } from './brush';
+import { crescent, glint, streak } from './brush';
 
 // Stamp values also classify the ballistic particles; only soft washes, highlights and spills need masks.
-// Ghost is a volume-only particle. Its otherwise unused atlas slot holds the phantom's torn silhouette.
-export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost }
+// Volume-only particles leave atlas space for the phantom tear and the player's brush and seal.
+export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost, Rise = Bead, Seal = Shard }
 const tau = Math.PI * 2;
 
 function paper(w: number, h: number) {
@@ -53,6 +53,29 @@ function rift(c: CanvasRenderingContext2D) {
   }
 }
 
+/** Push a loaded brush up from the ground. Unlike the phantom's double-ended slit,
+ * the stroke plants a broad heel and accelerates to a long hooked, split tip. */
+function rise(c: CanvasRenderingContext2D) {
+  const rand = new Rng(811);
+  for (let i = 0; i < 96; i++) {
+    const core = i === 0, dry = !core && i % 6 === 0;
+    const x = core ? 0 : rand.range(-102, 102), w = core ? 65 : rand.range(0.4, 6);
+    const start = core ? 0 : rand.range(0, 0.35), end = core ? 1 : rand.range(0.54, 1);
+    c.globalCompositeOperation = dry ? 'destination-out' : 'source-over';
+    c.globalAlpha = core ? 1 : rand.range(0.28, 1);
+    c.beginPath();
+    for (let side = -1; side <= 1; side += 2) {
+      for (let j = 0; j <= 36; j++) {
+        const t = start + (end - start) * (side < 0 ? j : 36 - j) / 36;
+        const bend = 55 * t ** 4 - 28 * Math.sin(Math.PI * t);
+        const pressure = (0.73 + 2.7 * t) * (1 - t) ** 1.56;
+        c.lineTo(bend + (x + side * w) * pressure + rand.range(-1.4, 1.4), 116 - 237 * t + rand.range(-2, 2));
+      }
+    }
+    c.fill();
+  }
+}
+
 function atlas() {
   const c = paper(1024, 512), rand = new Rng(227);
   for (let tile = 0; tile < 8; tile++) {
@@ -71,6 +94,8 @@ function atlas() {
         break;
       case Stamp.Star: glint(c, 0, 0, 107, 'white'); break;
       case Stamp.Rift: rift(c); break;
+      case Stamp.Rise: rise(c); break;
+      case Stamp.Seal: crescent(c, 103, -1.3, 6.02, 32, 'white', 74); break;
       case Stamp.Spill:
         spatter(c, rand, 39, 82);
         for (let i = 0; i < 17; i++) {

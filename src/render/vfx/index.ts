@@ -13,7 +13,8 @@ const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926');
-type Type = 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
+type Type = 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -30,7 +31,7 @@ const ghostPose = [
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
-  color = ink; tile = Stamp.Bead; portal = false;
+  color = ink; tile = Stamp.Bead; depthGuard = false;
 }
 
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
@@ -111,9 +112,9 @@ export class InkVfx implements VfxSystem {
       const j = (this.next + i) % this.strokes.length, old = this.strokes[j];
       if (!old.life) { slot = j; break; }
       if (markSlot < 0 && old.type === 'mark') markSlot = j;
-      if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark' && old.type !== 'appear') slot = j;
+      if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark' && old.type !== 'appear' && old.type !== 'spawn') slot = j;
     }
-    if (slot < 0 && type === 'appear') slot = markSlot;
+    if (slot < 0 && (type === 'appear' || type === 'spawn')) slot = markSlot;
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
@@ -123,14 +124,14 @@ export class InkVfx implements VfxSystem {
   private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
     const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
     f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
-    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.portal = false;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0; f.depthGuard = false;
     return f;
   }
-  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead, portal = false) {
+  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead, depthGuard = false) {
     const rand = this.rand;
     for (let i = 0; i < count; i++) {
       const f = this.particle(pos, tile, color, size * (0.19 + rand.next() ** 2), rand.range(0.21, 0.56));
-      f.portal = portal;
+      f.depthGuard = depthGuard;
       f.vel.set(rand.range(-1, 1), rand.range(-0.42, 1.1), rand.range(-1, 1)).addScaledVector(dir, rand.range(0.2, 1.8));
       f.vel.multiplyScalar(speed * rand.range(0.26, 1));
       f.stretch = tile === Stamp.Mist ? 1.4 : tile === Stamp.Spark ? 9 : rand.range(1.15, 3.52);
@@ -176,6 +177,13 @@ export class InkVfx implements VfxSystem {
     this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
     this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
     this.scatter(e.pos, this.v, 9, 2.9, 0.62, color, Stamp.Mist);
+    if (this.actor(e.attackerId)?.ninjaClass === 'heavy') {
+      const splash = this.stroke('crush', e.pos, 0.32);
+      splash.arc = this.horizontal.dot(this.v) < 0 ? 0.55 : -0.55;
+      this.scatter(e.pos, this.v, 26, 5.7, 0.16, indigo, Stamp.Brush, true);
+      this.scatter(e.pos, this.v, 18, 4.4, 0.118, cobalt, Stamp.Shard, true);
+      this.shake(0.62);
+    }
     if (color === gold) this.sparks(e.pos, this.v);
     // Only stamp a known supporting surface. Midair hits have no reliable ground Y in GameEvents.
     if (actor?.grounded) {
@@ -339,6 +347,12 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
+      bus.on('playerSpawn', e => {
+        this.cancel('spawn', -1);
+        const s = this.stroke('spawn', e.pos, e.duration);
+        this.ground(s, 0.035);
+        s.dir.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+      }),
       bus.on('teleport', e => {
         this.cancel('mark', e.actorId);
         if (e.phase === 'vanish') this.cancel('tell', e.actorId);
@@ -451,6 +465,57 @@ export class InkVfx implements VfxSystem {
   private depth(pos: T.Vector3) {
     return this.towardEye.dot(this.camera!.position) - this.towardEye.dot(pos);
   }
+  /** A rising brush and vermilion seal. Split the loaded stroke behind the
+   * emerging silhouette, then pinch shut just as the scarf unfurls. */
+  private entrance(s: Stroke, t: number) {
+    const reach = 1 - (1 - unit(t / 0.24)) ** 2;
+    const snap = T.MathUtils.smoothstep(t, 0.78, 1);
+    const split = T.MathUtils.smoothstep(t, 0.18, 0.68), part = split * (1 - snap);
+    // Paint the heel across the actual slope so the cut meets the ground in a
+    // spray of ink, not a hard horizontal line where the plane hits terrain.
+    const p = this.p.copy(s.pos);
+    this.v.copy(this.horizontal).projectOnPlane(s.normal).normalize();
+    this.tangent.crossVectors(s.normal, this.v);
+    const pool = reach * (1 - snap);
+    p.addScaledVector(this.tangent, 0.43);
+    this.m.makeBasis(this.v, this.tangent, s.normal).scale(this.scale.set(4.89 * pool, 3.3 * pool, 1)).setPosition(p);
+    this.decals!.add(this.m, ink, pool, Stamp.Spill);
+    this.m.makeBasis(this.v, this.tangent, s.normal).scale(this.scale.set(3.7 * pool, 1.45 * pool, 1)).setPosition(p);
+    this.decals!.add(this.m, ink, pool, Stamp.Brush);
+    // Keep the plane behind the body even when orbiting during the reveal.
+    p.copy(s.pos).addScaledVector(this.towardEye, -0.47);
+    p.y += 1.77;
+    const scale = unit(0.46 * this.depth(p) / this.portalZoom);
+    const seal = scale * (2.1 + 1.12 * reach + t * 0.34);
+    const vermilion = unit(6 * t) * (1 - T.MathUtils.smoothstep(t, 0.5, 0.83));
+    this.billboard(p, Stamp.Mist, seal, seal, 0, paper, 0.71 * vermilion);
+    this.billboard(p, Stamp.Seal, seal, seal, 0.87 - 2.1 * t, red, vermilion);
+    const length = scale * 3.46 * reach * (1 - snap * snap);
+    const width = scale * (1.61 - 0.79 * part) * (1 - snap);
+    const opacity = unit((1 - t) * 8) * reach;
+    for (let side = -1; side <= 1; side += 2) {
+      p.copy(s.pos).addScaledVector(this.towardEye, -0.47);
+      p.addScaledVector(this.horizontal, scale * (side * 0.77 * part + 0.18 * (1 - reach)));
+      p.y += length * 0.465;
+      const angle = 0.12 - side * (0.04 + 0.18 * part);
+      this.billboard(p, Stamp.Rise, width, length, angle, ink, opacity);
+      p.addScaledVector(this.horizontal, -side * width * 0.15);
+      this.billboard(p, Stamp.Rise, width * 0.27, length * 0.95, angle, red, vermilion);
+    }
+    // Throw ink from the advancing tip, then from the two edges as they close.
+    const count = Math.floor(reach * 32 + split * 18 + snap * 42);
+    while (s.count < count) {
+      const i = s.count++, side = i % 2 ? 1 : -1;
+      const f = this.particle(s.pos, i % 4 ? Stamp.Bead : Stamp.Brush, i % 5 ? ink : red,
+        this.rand.range(0.032, 0.112), this.rand.range(0.38, 0.77));
+      f.depthGuard = true;
+      f.pos.y += (i < 32 ? i / 32 : this.rand.next()) * 2.64;
+      f.pos.addScaledVector(this.horizontal, side * (0.15 + part * 0.67));
+      f.vel.copy(this.horizontal).multiplyScalar(side * this.rand.range(0.54, 3.2));
+      f.vel.addScaledVector(s.dir, this.rand.range(-0.7, 1.3));
+      f.vel.y += this.rand.range(0.24, 2.57); f.stretch = this.rand.range(1.3, 3.8); f.gravity = 5;
+    }
+  }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
     // The seam faces the camera, the whirl at its foot stays in the world. Even a steep
@@ -481,7 +546,7 @@ export class InkVfx implements VfxSystem {
       const i = s.count++, side = i % 2 ? -1 : 1;
       const f = this.particle(p, i % 4 ? Stamp.Bead : Stamp.Brush, opening && i % 5 === 0 ? red : ink,
         this.rand.range(0.028, 0.085), this.rand.range(0.14, 0.32));
-      f.portal = true;
+      f.depthGuard = true;
       f.pos.addScaledVector(this.horizontal, side * (opening ? 0.14 : this.rand.range(0.45, 0.95)));
       f.pos.y += this.rand.range(-0.95, 0.98) * reach;
       f.vel.copy(this.horizontal).multiplyScalar(side * (opening ? 1 : -1) * this.rand.range(1.35, 3.8));
@@ -534,7 +599,15 @@ export class InkVfx implements VfxSystem {
   private drawStroke(s: Stroke, time: number, dt: number) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
+      case 'spawn': this.entrance(s, t); break;
       case 'appear': case 'vanish': this.portal(s, t); break;
+      case 'crush': {
+        const size = Math.min(1.45 + 3.51 * (1 - fade ** 4), Math.max(0, 1.18 * this.depth(s.pos) / this.portalZoom));
+        this.billboard(s.pos, Stamp.Spill, size, size * 0.81, s.arc, indigo, fade);
+        this.billboard(s.pos, Stamp.Brush, size, 0.54 * fade, s.arc, cobalt, fade);
+        this.billboard(s.pos, Stamp.Brush, size * 0.85, 0.19 * fade, s.arc, paper, fade);
+        break;
+      }
       case 'swipe': {
         const reach = 1 - 0.5 * (1 - unit(s.age / 0.087)) ** 3;
         const tail = unit((t - 0.4) / 0.62) ** 2;
@@ -623,6 +696,18 @@ export class InkVfx implements VfxSystem {
       }
       case 'tell': {
         const kind = this.actor(s.id)?.ninjaClass;
+        if (kind === 'heavy') {
+          // Two cold edges, wide enough to read separately at the fort gate.
+          const span = Math.min(1.67 + 2.35 * t * t, Math.max(0, 0.75 * this.depth(s.pos) / this.portalZoom));
+          this.billboard(s.pos, Stamp.Star, span * 1.19, span * 0.83, 0.18, indigo, 1);
+          this.billboard(s.pos, Stamp.Star, span, span * 0.67, 0.18, cobalt, 1);
+          this.billboard(s.pos, Stamp.Star, span * 0.85, span * 0.54, 0.18, paper, 1);
+          for (let side = -1; side <= 1; side += 2) {
+            p.copy(s.pos); p.y += span * 0.022 * side;
+            this.billboard(p, Stamp.Brush, span * 0.75, span * 0.06, 0.03, paper, 0.95);
+          }
+          break;
+        }
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
@@ -700,11 +785,12 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      s.age += s.type === 'trail' || s.type === 'tell' || portal ? simDt : dt;
+      s.age += s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' ? simDt : dt;
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
       if (s.age >= s.life && !(s.type === 'trail' && projectiles)) {
         if (portal) this.portalBurst(s);
+        if (s.type === 'spawn') this.entrance(s, 1); // emit the last flecks even on a long frame
         s.life = 0; continue;
       }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
@@ -741,10 +827,10 @@ export class InkVfx implements VfxSystem {
       }
       f.pos.addScaledVector(f.vel, dt); f.pos.y -= f.gravity * dt * dt * 0.5; f.vel.y -= f.gravity * dt;
       // Re-evaluate each fragment after integration; a leap burst can cross the eye.
-      const depth = f.portal ? this.depth(f.pos) : Infinity;
+      const depth = f.depthGuard ? this.depth(f.pos) : Infinity;
       if (depth <= 0.65) continue;
-      const visibility = f.portal ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
-      const limit = f.portal ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
+      const visibility = f.depthGuard ? T.MathUtils.smoothstep(depth, 0.65, 3.5) : 1;
+      const limit = f.depthGuard ? 0.12 * depth / (this.portalZoom * f.stretch) : Infinity;
       if (f.tile === Stamp.Mist) {
         const size = Math.min(f.size * (1.72 - fade), limit * 2);
         this.billboard(f.pos, f.tile, size * f.stretch, size, f.rotation, f.color, 0.49 * fade * visibility);
