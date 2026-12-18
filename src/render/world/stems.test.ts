@@ -4,7 +4,7 @@ import { buildRiverValley } from '../../world';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Grove } from './grove';
-import { SHADOW_LAYER, Stem, StemBatches } from './stems';
+import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
 
 const tree = (x: number, z: number, bamboo = false) => ({
   id: z, tag: 'trunk', material: bamboo ? 'bamboo' as const : 'wood' as const,
@@ -48,6 +48,35 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   }
   expect(worst).toBeLessThan(.01);
   g.dispose(); release(batches.meshes);
+});
+
+it('fits the production valley hardwoods to their full blocking cylinders, from root to top',()=>{
+  const level=buildRiverValley();
+  level.zones=[];
+  level.decor=level.decor.filter(d=>d.kind==='maple'||d.kind==='blossom');
+  const grove=new Grove(level), bark=bole(true), v=new T.Vector3();
+  let overhang=0, gap=0, tallest=0, count=0;
+  for(const {stem,scenery,matrix} of grove.trees) {
+    if(scenery || !stem.forked) continue;
+    count++;
+    const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+    const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
+    tallest=Math.max(tallest,max.y-matrix.elements[13]);
+    let top=-Infinity;
+    for(let i=0;i<bark.attributes.position.count;i++) {
+      v.fromBufferAttribute(bark.attributes.position,i).applyMatrix4(stem.transform);
+      top=Math.max(top,v.y);
+      const r=Math.hypot(v.x-cx,v.z-cz);
+      overhang=Math.max(overhang,r-radius);
+      gap=Math.max(gap,radius-r);
+    }
+    expect(top).toBeCloseTo(max.y,4);
+  }
+  expect(count).toBeGreaterThan(0);
+  expect(tallest).toBeGreaterThan(6);
+  expect(overhang).toBeLessThan(.00001);
+  expect(gap).toBeLessThan(.04);
+  bark.dispose();release(grove.meshes);
 });
 
 it('draws one stem per authored cane, with or without legacy valley colliders',()=>{

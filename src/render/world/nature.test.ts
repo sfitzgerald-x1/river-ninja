@@ -29,7 +29,7 @@ it('fits a round woody stem to the narrowest and widest solids at ground, middle
 
 it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bole at 2–3 m with one shared draw per part',kind=>{
   const stem=new Stem({id:21,tag:'trunk',material:'wood',box:box3(-.3,-.6,-.3,.3,6,.3)});
-  stem.fork(0,1,.5,42);
+  stem.fork(.5);
   const trunk=bole(true).applyMatrix4(stem.transform),p=trunk.attributes.position;
   let root=0,neck=0;
   for(let i=0;i<p.count;i++) {
@@ -37,7 +37,9 @@ it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bo
     if(Math.abs(p.getY(i))<.16) root=Math.max(root,r);
     if(p.getY(i)>1.9) neck=Math.max(neck,r);
   }
-  expect(root).toBeGreaterThan(neck*1.7);
+  expect(root).toBeGreaterThan(.29);
+  expect(neck).toBeLessThanOrEqual(.300001);
+  expect(Math.max(...Array.from({length:p.count},(_,i)=>p.getY(i)))).toBeCloseTo(6,4);
   const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
   const material=new T.MeshBasicMaterial(),key=cultivar(kind,42,8.6);
   const forest=new Forest([{kind,stem,seed:42,matrix:new T.Matrix4()}],{variants:new Map([[key,[{geometry,material}]]]),dispose(){}});
