@@ -124,6 +124,11 @@ export interface InputState {
   /** Camera position and unit view direction (for aiming shurikens along the screen centre). */
   cameraPos: Vec3;
   aimDir: Vec3;
+  /** The camera's vertical field of view (radians) and the stage's aspect ratio (width / height), as the HUD projector
+   *  uses them this step. Mechanics use them to tell which actors are on screen (auto-targeting: the mark must be on an
+   *  enemy the HUD can show). Optional: absent in scripted inputs and tests, where a 60° / 16:9 view is assumed. */
+  fovY?: number;
+  aspect?: number;
 }
 
 /** World-space horizontal move direction (length 0..1) from camera-relative input. */
@@ -752,7 +757,10 @@ export interface AbilityView {
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
   time: number;
+  /** Score kills: each enemy (spawn id) counts once; a kill at kill-streak tier 1/2/3 weighs 1.5/2/3 (may be fractional). */
   kills: number;
+  /** Deaths during the run (each resumes at the last shrine reached; user: "track deaths over the run"). */
+  deaths?: number;
   /** Bosses defeated (4 = completed). */
   bosses: number;
   completed: boolean;
@@ -765,6 +773,8 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** Deaths so far this run. */
+  deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
   bosses: number;
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
@@ -987,6 +997,13 @@ export interface Actor {
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
    */
   canSleep?(): boolean;
+  /**
+   * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
+   * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
+   * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit
+   * `bossDisengaged`, so the gate controller opens. Optional; actors without it are simply removed.
+   */
+  retire?(ctx: SimContext): void;
 }
 
 /** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
@@ -1048,6 +1065,14 @@ export interface WorldRenderer {
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
+   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
+   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
+  restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1102,6 +1127,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

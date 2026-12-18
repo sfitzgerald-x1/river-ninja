@@ -6,13 +6,37 @@ import { Heightfield } from '../core/terrain';
 import { escapeAnalysis } from './landforms';
 import { RiverIndex } from './water';
 import { buildAscentPreview, containmentReport, designatedOpen, foliageCoverage, reliefFeatures, sheerFaces, sightClearance, valleySections, viewAxis, VIEW_LANE } from './relief';
-import { ascent1ADraft } from './relief.draft';
+import { ascent1ADraft, VALLEY_CROSSINGS } from './relief.draft';
 import { validateLevel } from './validate';
 
 vi.setConfig({ testTimeout: 120_000 });
 const L = ascent1ADraft();
 
 describe('the tight valley (cut 1A)', () => {
+  it('the road is never in the river: every road point ≥ the water beside it + 0.1 m (0.3 m within 6 m past the bridge) outside the declared crossings', () => {
+    for (const seed of [1, 2, 3]) {
+      const p = buildAscentPreview(L, seed);
+      const hf = new Heightfield(p.level.terrain);
+      const rivs = p.level.rivers.map((r) => new RiverIndex(r, 8));
+      const bad: string[] = [];
+      for (const q of L.paths) {
+        if (q.id !== 'grove' && q.id !== 'toll-road') continue;
+        for (const v of q.points) {
+          const c = VALLEY_CROSSINGS.find((k) => Math.hypot(v[0] - k.x, v[2] - k.z) < k.reach);
+          if (c) continue;
+          const nearBridge = VALLEY_CROSSINGS.some((k) => k.kind === 'bridge' && Math.hypot(v[0] - k.x, v[2] - k.z) < k.reach + 6);
+          for (const ri of rivs) {
+            const h = ri.sample(v[0], v[2]);
+            if (!h || h.dist > h.halfWidth + 2) continue;
+            const g = hf.height(v[0], v[2]);
+            if (g < h.surfaceY + (nearBridge ? 0.3 : 0.1)) bad.push(`seed ${seed} ${q.id} (${v[0].toFixed(1)}, ${v[2].toFixed(1)}) ground ${g.toFixed(2)} water ${h.surfaceY.toFixed(2)}`);
+          }
+        }
+      }
+      expect(bad).toEqual([]);
+    }
+  });
+
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: floor 12 → 30–50 m wall to wall, walls and gate hold, no rock on the floor, bamboo wall to wall`, () => {
       const p = buildAscentPreview(L, seed);

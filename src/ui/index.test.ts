@@ -153,3 +153,30 @@ it('projects a visible target only and adds the assassination binding once', () 
   expect(translate).not.toHaveBeenCalledWith(320, 240);
   expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
 });
+
+it('marks the throw auto-target at its projected position, hides it with no target, and lets lock-on win', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null,
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null, throwTarget: target } as HudView & { throwTarget: typeof target | null };
+  const translate = vi.fn(), arc = vi.fn();
+  const c = new Proxy({ translate, arc, globalAlpha: 1 }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const pip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  draw(0);
+  expect(project).toHaveBeenCalledWith(target);
+  expect(translate).toHaveBeenCalledWith(430, 287);
+  expect(pip()).toBe(1);
+  // No target: no mark.
+  view.throwTarget = null; draw(0.1);
+  expect(translate).not.toHaveBeenCalledWith(430, 287); expect(pip()).toBe(0);
+  // A lock-on target wins the throw, and shows only as lock-on.
+  view.throwTarget = target; view.lockOn = target; draw(0.2);
+  expect(pip()).toBe(0);
+  // Off screen: nothing drawn.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(pip()).toBe(0);
+});

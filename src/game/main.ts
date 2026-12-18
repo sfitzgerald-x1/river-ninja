@@ -133,6 +133,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
+vfx?.setWeatherCover?.(world.weatherCover?.() ?? []); // drawn roofs and eaves: no snow under them
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
@@ -221,6 +222,9 @@ function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    // the projection the HUD marks with, so mechanics' auto-target only picks enemies the player can see marked
+    i.fovY = (stage.camera.fov * Math.PI) / 180;
+    i.aspect = stage.camera.aspect;
     if (!run.running && !awaitingStart) {
       // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
       // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
