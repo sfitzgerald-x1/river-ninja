@@ -144,7 +144,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     this.hearth = campfires(level.decor,field);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
-    if (level.decor.some(d => d.kind === 'maple' || (d.kind === 'blossom' && d.scale>=1.65))) {
+    if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
       this.leaves = mapleLeaves(level, paths);
       this.root.add(this.leaves.mesh);
     }
