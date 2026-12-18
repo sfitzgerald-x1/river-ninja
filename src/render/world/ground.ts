@@ -1,0 +1,87 @@
+import * as T from 'three';
+import type { TerrainData } from '../../core/contract';
+
+/** Match Heightfield.height, including the inside of saddles. In a cell the only
+ * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
+ * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
+ * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
+export function ground(data: TerrainData, material: T.Material) {
+  const { cols, rows, heights, cellSize, paint } = data;
+  const positions: number[] = [], colors: number[] = [], index: number[] = [];
+  const tones = ['#e3dacf', '#ede9dc', '#adb7bf', '#f7f5ee', '#d9cfbd'].map(c => new T.Color(c));
+  const steps = new Uint16Array(heights.length);
+  let finest = 1;
+  for (let i = 0; i < heights.length; i++) {
+    const col = i % cols, row = Math.floor(i / cols);
+    positions.push(data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
+    const crease = col && row && col < cols - 1 && row < rows - 1 ?
+      (heights[i - 1] + heights[i + 1] + heights[i - cols] + heights[i + cols] - 4 * heights[i]) / cellSize : 0;
+    const k = 1 - Math.min(.41, Math.max(0, crease * .3));
+    const tone = tones[paint?.[i] ?? 0] ?? tones[0];
+    colors.push(tone.r * k, tone.g * k, tone.b * k);
+    if (col === cols - 1 || row === rows - 1) continue;
+    const twist = heights[i] - heights[i + 1] - heights[i + cols] + heights[i + cols + 1];
+    let n = 1;
+    while (Math.abs(twist) > 4 * .049 * n * n) n *= 2;
+    steps[i] = n;
+    finest = Math.max(finest, n);
+  }
+
+  // The original row-major grid stays at the start of both arrays. Key only
+  // added vertices, at half the finest pitch to include transition centres.
+  const extra = new Map<number, number>(), scale = 2 * finest;
+  function vertex(i: number, u: number, v: number) {
+    if ((u === 0 || u === 1) && (v === 0 || v === 1)) return i + u + v * cols;
+    const key = ((Math.floor(i / cols) + v) * scale * cols + i % cols + u) * scale;
+    const cached = extra.get(key);
+    if (cached !== undefined) return cached;
+    const a = (1 - u) * (1 - v), b = u * (1 - v), c = (1 - u) * v, d = u * v;
+    const id = positions.length / 3;
+    positions.push(positions[i * 3] + u * cellSize,
+      a * heights[i] + b * heights[i + 1] + c * heights[i + cols] + d * heights[i + cols + 1],
+      positions[i * 3 + 2] + v * cellSize);
+    for (let k = 3 * i; k < 3 * i + 3; k++) {
+      colors.push(a * colors[k] + b * colors[k + 3] + c * colors[k + 3 * cols] + d * colors[k + 3 * cols + 3]);
+    }
+    extra.set(key, id);
+    return id;
+  }
+
+  function fan(i: number, center: number, u: number, v: number, du: number, dv: number, count: number) {
+    let prev = vertex(i, u, v);
+    for (let j = 1; j <= count; j++) {
+      const next = vertex(i, u + du * j / count, v + dv * j / count);
+      index.push(center, prev, next);
+      prev = next;
+    }
+  }
+  for (let i = 0; i < steps.length; i++) {
+    const n = steps[i];
+    if (!n) continue;
+    const s = 1 / n;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const u = x * s, v = y * s;
+      const left = x === 0 && i % cols !== 0 ? Math.max(1, steps[i - 1] / n) : 1;
+      const bottom = y === n - 1 ? Math.max(1, steps[i + cols] / n) : 1;
+      const right = x === n - 1 ? Math.max(1, steps[i + 1] / n) : 1;
+      const top = y === 0 && i >= cols ? Math.max(1, steps[i - cols] / n) : 1;
+      if (Math.max(left, bottom, right, top) === 1) {
+        const a = vertex(i, u, v), b = vertex(i, u, v + s);
+        const c = vertex(i, u + s, v + s), d = vertex(i, u + s, v);
+        index.push(a, b, d, b, c, d);
+      } else {
+        const center = vertex(i, u + s / 2, v + s / 2);
+        fan(i, center, u, v, 0, s, left);
+        fan(i, center, u, v + s, s, 0, bottom);
+        fan(i, center, u + s, v + s, 0, -s, right);
+        fan(i, center, u + s, v, -s, 0, top);
+      }
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+  g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return new T.Mesh(g, material);
+}

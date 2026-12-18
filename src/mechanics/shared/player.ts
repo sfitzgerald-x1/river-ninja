@@ -76,8 +76,10 @@ export const canAttackIn = (m: MotorMode): boolean => m === 'ground' || m === 'a
  */
 export const canStartAttack = (motor: Pick<MotorView, 'mode' | 'modeTime'>): boolean =>
   canAttackIn(motor.mode) || (motor.mode === 'dodge' && motor.modeTime >= MOVE.dodgeCancelFrom - 1e-9);
-/** Modes in which a shuriken may be thrown (also while sliding, wall-running, climbing or hanging). */
-export const canThrowIn = (m: MotorMode): boolean => m !== 'dodge' && m !== 'airDash' && m !== 'mantle' && m !== 'hurt' && m !== 'dead';
+/** Modes in which a shuriken may be thrown: ground, air, slide, wall run and swim — not while both hands are busy
+ *  (climbing, hanging from a ledge, sliding down a wall, mantling) or during a dodge / air dash / hurt / death. */
+export const canThrowIn = (m: MotorMode): boolean =>
+  m !== 'dodge' && m !== 'airDash' && m !== 'mantle' && m !== 'hurt' && m !== 'dead' && m !== 'climb' && m !== 'ledgeHang' && m !== 'wallSlide';
 
 /** Animation override supplied by combat while an action plays. */
 export interface AnimOverride {

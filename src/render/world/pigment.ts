@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
 import { inkUniforms, inkWash } from '../ink/material';
-import type { Backdrop, River, TerrainData } from '../../core/contract';
+import type { Backdrop, River } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { brush, pigment, sheet, wash } from '../ink/brush';
 
@@ -132,24 +132,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
   return material;
 }
 
-export function ground(data: TerrainData, material: T.Material) {
-  const { cols, rows, heights, cellSize, paint } = data;
-  const g = new T.PlaneGeometry(1, 1, cols - 1, rows - 1), a = g.attributes.position;
-  const colors = new Float32Array(a.count * 3);
-  const tones = ['#e3dacf', '#ede9dc', '#adb7bf', '#f7f5ee', '#d9cfbd'].map(c => new T.Color(c));
-  for (let i = 0; i < a.count; i++) {
-    const col = i % cols, row = Math.floor(i / cols);
-    a.setXYZ(i, data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
-    const crease = col && row && col < cols - 1 && row < rows - 1 ?
-      (heights[i - 1] + heights[i + 1] + heights[i - cols] + heights[i + cols] - 4 * heights[i]) / cellSize : 0;
-    const k = 1 - Math.min(.41, Math.max(0, crease * .3));
-    const tone = tones[paint?.[i] ?? 0] ?? tones[0];
-    colors.set([tone.r * k, tone.g * k, tone.b * k], 3 * i);
-  }
-  g.setAttribute('color', new T.BufferAttribute(colors, 3));
-  g.computeVertexNormals();
-  return new T.Mesh(g, material);
-}
+export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
 export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
@@ -175,23 +158,37 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      // A broad translucent wash, a loaded edge and one stray bristle. Travel
+      // downstream, but let the brush lift independently on each strand.
+      float current(float center, float width, float phase, float period, float drift) {
+        float s=river.y-time*flow*drift;
+        float wave=s*.57+phase;
+        float pulse=sin(s*6.283/period+phase)+.48*sin(wave*.69-phase);
+        float load=smoothstep(-.18,1.29,pulse);
+        float d=river.x-center+.134*sin(wave*.74)+.046*sin(wave*1.86)+.02*sin(s*1.73+phase);
+        float aa=max(.001,fwidth(d)*.55), tip=width*load;
+        float wash=1.-smoothstep(0.,tip*6.+aa,abs(d+1.8*tip));
+        float edge=1.-smoothstep(.1*tip,tip+aa,abs(d));
+        float hair=1.-smoothstep(0.,.27*tip+aa,abs(d-tip*(1.9+.71*sin(wave))));
+        return load*(.26*wash+.64*edge+.4*hair);
+      }
       void main(){
-        float s=river.y-time*flow;
-        float turbulence=texture2D(field,vec2(river.x*.9,river.y*.085-time*.025)).r-.5;
-        float x=river.x, bank=smoothstep(.46,.99,abs(x));
-        float pool=texture2D(field,vec2(x*.42,s*.018)).r-.5;
-        vec3 col=mix(vec3(.46,.59,.71),vec3(.95,.95,.89),.61+.47*pool+.22*bank);
-        // Three unequal currents on each side, separated by unpainted water.
-        float crossFlow=x+.044*sin(s*.29+x*6.)+.027*sin(s*.59+x*3.)+.013*pool;
-        float strand=abs(crossFlow);
-        float dist=min(abs(strand-.77),min(abs(strand-.53),abs(strand-.18)));
-        float burden=smoothstep(-.43,.47,sin(.71*s+11.*x)+.5*sin(s*1.09)+pool);
-        float tip=.002+.008*burden;
-        float aa=max(.001,fwidth(crossFlow)*.55);
-        float ink=(1.-smoothstep(tip*.2,tip+aa,dist))*burden;
-        ink+=.49*(1.-smoothstep(0.,.003+aa,abs(dist-.021)))*burden;
-        ink+=.54*(1.-smoothstep(0.,.009+aa,abs(abs(x)-.966+.018*turbulence)));
-        col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.91));
+        float x=river.x, s=river.y-time*flow;
+        float tooth=texture2D(field,vec2(x*.89,s*.073)).r-.5;
+        float bloom=texture2D(field,vec2(x*.16,river.y*.012)+.07*tooth).r;
+        float pools=smoothstep(.47,.7,bloom+.28*tooth+.068*sin(river.y*.66+x*3.));
+        vec3 col=mix(vec3(.82,.88,.89),vec3(.28,.47,.61),.6*pools+.17*abs(x)+.18*tooth);
+        float ink=current(-.69,.018,.29,7.4,.74)+current(-.37,.029,3.7,10.1,1.06)
+          +current(.04,.013,1.57,5.6,1.24)+current(.32,.033,5.36,9.3,.93)+current(.65,.021,2.46,6.5,.81);
+        // Bank eddies stay in place while the tips curl around them.
+        float bend=river.y+step(0.,x)*3.7;
+        vec2 q=vec2((abs(x)-.82)*6.,(fract(bend/8.3)-.5)*3.6);
+        float r=length(q)+.15*tooth;
+        float arc=.5+.5*sin(atan(q.y,q.x+.0001)+r*4.-time*.94);
+        float eddy=(1.-smoothstep(.015,.067+fwidth(r),abs(r-.79)))*arc;
+        ink+=.61*eddy+.22*(1.-smoothstep(0.,.58,r));
+        ink+=.53*(1.-smoothstep(0.,.012+fwidth(x),abs(abs(x)-.966+.038*tooth)));
+        col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>

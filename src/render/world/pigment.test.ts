@@ -2,7 +2,7 @@ import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { riverSample } from '../../core/physics';
 import { makeTestLevel } from '../../core/testLevel';
-import { terrainFromFn } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { ground, riverMesh } from './pigment';
 
 // Geometry tests need no WebGL or canvas and protect the renderer → physics alignment.
@@ -17,6 +17,30 @@ describe('ink terrain', () => {
       expect(position.getY(i)).toBeCloseTo(data.heights[i]);
       expect(normal.getY(i)).toBeGreaterThan(.9);
     }
+  });
+
+  it('stitches a steep bilinear saddle to planar neighbours within 5 cm of collision', () => {
+    const data = terrainFromFn(-2, 4, 2, 3, 3, (x, z) => Math.min(x, 0) * Math.min(z - 6, 0) - x - z + 5);
+    const terrain = new Heightfield(data), mesh = ground(data, new T.MeshBasicMaterial());
+    const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+    let error = 0;
+    for (let x = -2; x <= 2; x += .125) for (let z = 4; z <= 8; z += .125) {
+      ray.ray.origin.set(x, 12, z);
+      const hit = ray.intersectObject(mesh)[0];
+      error = Math.max(error, Math.abs(hit.point.y - terrain.height(x, z)));
+    }
+    expect(error).toBeLessThanOrEqual(.05);
+    // Each interior edge, including saddle-to-flat transitions, belongs to two triangles.
+    const index = mesh.geometry.index!, pos = mesh.geometry.attributes.position;
+    const edges = new Map<string, number>();
+    for (let i = 0; i < index.count; i++) {
+      const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1);
+      const x = (pos.getX(a) + pos.getX(b)) / 2, z = (pos.getZ(a) + pos.getZ(b)) / 2;
+      if (Math.abs(x) === 2 || z === 4 || z === 8) continue;
+      const key = `${Math.min(a, b)}:${Math.max(a, b)}`;
+      edges.set(key, (edges.get(key) ?? 0) + 1);
+    }
+    expect(new Set(edges.values())).toEqual(new Set([2]));
   });
 
   it('matches riverSample on slopes, inner and outer bends, banks and round caps', () => {
