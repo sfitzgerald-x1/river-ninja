@@ -284,11 +284,11 @@ export class Player implements PlayerActor {
     this.passThrough.clear();
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
+    this.health.reset();
     // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
-    // him near where he respawned, never back to an older shoreline / checkpoint)
+    // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
     this.lastPhysics = ctx.physics;
     this.resetHazardReturnAnchors();
-    this.health.reset();
     this.deadTime = 0;
     this.regenT = 0;
     this.perfectSerial = -1;
@@ -315,8 +315,17 @@ export class Player implements PlayerActor {
    * Idempotent; no event, no heal, no change to velocity, abilities or health. When nothing near validates (in the air
    * over a pit, in deep water…) nothing changes: the previous anchors stay, so this call never makes a hazard lethal.
    * Uses the physics of the last simulated step; before any step it takes effect at the start of the next one.
+   * - DEAD: ignored (the corpse is never an anchor; `respawn` calls it once he is alive again).
+   * - Standing inside the CURRENT plain checkpoint's radius, `checkpointId` is kept (the anchors still move), so calling
+   *   it every tick there is harmless — no re-emitted id.
+   * - Called AIRBORNE, wall-running, climbing or mid-mantle: the anchors go to the valid ground BELOW the body (lower than
+   *   the ledge he is on, if any) — the search starts from the feet's column, not from the ledge.
+   * - ORDER: call it after the player is PLACED and alive. A zero-duration `playerSpawn` queued and then this hook
+   *   called before the next step does not work — the pending reset runs at the start of that step, BEFORE the pending
+   *   spawn places him — so call it after the step that placed him (or use `respawn`, which does it itself).
    */
   resetHazardReturnAnchors(): void {
+    if (!this.alive()) return;
     const ph = this.lastPhysics;
     if (!ph) {
       this.pendingAnchorReset = true;
@@ -327,8 +336,11 @@ export class Player implements PlayerActor {
     if (!pose) return;
     this.respawnPoint = { ...pose };
     // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
-    //  same id he held before included, takes over and emits its id once; this call itself emits nothing)
-    this.checkpointId = null;
+    //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
+    //  stands inside the current one's radius it stays current, so a caller calling this every tick there is harmless)
+    const cur = this.checkpointId === null ? null : ph.level.checkpoints.find((c) => c.id === this.checkpointId && !c.shrine);
+    const inside = !!cur && distXZ(cur.pos, this.body.pos) <= PLAYER.checkpointRadius && Math.abs(cur.pos.y - this.body.pos.y) <= PLAYER.checkpointRadius;
+    if (!inside) this.checkpointId = null;
   }
   private lastPhysics: SimContext['physics'] | null = null;
   private pendingAnchorReset = false;
