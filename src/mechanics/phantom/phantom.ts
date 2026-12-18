@@ -285,6 +285,7 @@ export class PhantomActor implements EnemyActor {
   private leashOut = 0;
   private knockImmuneUntil = -Infinity;
   private juggles = 0; // air hits that lifted it in this launch
+  private lastSafeCol: { x: number; z: number } | null = null; // the last column with no hazard under it
   private clock = 0; // the sim time of its last update (launchable() has no context)
   private getUpFor: number = KNOCKDOWN.getUp; // this get-up's length (LAUNCH.landGetUp after a launch)
   /** Ground-leap fallback below its minimum range: the take-off point it walks to, re-picked every so often. */
@@ -458,6 +459,13 @@ export class PhantomActor implements EnemyActor {
   }
 
   /** The launcher's cue asks the receiver (shared EnemyActor.launchable?): on its feet, physical, not in its leap. */
+  /** Is there a kill volume / deep water in the column under its feet at `p` (down to the ground there)? */
+  private columnHazard(ctx: SimContext, p: Vec3): boolean {
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05).y;
+    const bottom = Number.isFinite(g) ? g - 0.1 : p.y - 30;
+    const col = { min: { x: p.x - R, y: bottom, z: p.z - R }, max: { x: p.x + R, y: p.y + H, z: p.z + R } };
+    return ctx.physics.inZone(col, 'killVolume') || ctx.physics.inZone(col, 'deepWater');
+  }
   /** Is its body (at its current pose) in a kill volume / deep water it was not in at `before`? */
   private hazardEntered(ctx: SimContext, before: Vec3): boolean {
     const now = this.bounds();
@@ -1475,6 +1483,27 @@ export class PhantomActor implements EnemyActor {
     // B1: the COLLISION-RESOLVED airborne footprint is checked on EVERY step — pure vertical motion included (a launch
     // straight up under a kill volume / into deep water): a step that would put its body into a hazard it was not in is
     // undone; a rising step stops at the last safe pose (vy = 0, then it falls) — and that fallback is revalidated
+    // B1 (job 3.2): AIRBORNE horizontal travel (a juggle's carry, a knockback) never takes its LANDING COLUMN over a
+    // hazard it was not already above (the blades' push rule): the horizontal part is undone, the vertical kept
+    if (!this.dead && !c.grounded && (this.pos.x !== pre.x || this.pos.z !== pre.z) && this.columnHazard(ctx, this.pos) && !this.columnHazard(ctx, pre)) {
+      this.pos.x = pre.x;
+      this.pos.z = pre.z;
+      this.vel.x = 0;
+      this.vel.z = 0;
+    }
+    // a DESCENT into a hazard it was not in (it got above one some other way): it is put back over its last safe column
+    // to land there — never frozen in mid-air
+    if (!this.dead && this.hazardEntered(ctx, pre) && this.pos.y < pre.y - 1e-9 && this.pos.x === pre.x && this.pos.z === pre.z && this.lastSafeCol) {
+      const sx = this.lastSafeCol.x;
+      const sz = this.lastSafeCol.z;
+      const back = { x: sx, y: this.pos.y, z: sz };
+      if (Math.hypot(sx - pre.x, sz - pre.z) <= 2.5 && ctx.physics.isFree(bodyBox({ pos: back, radius: R, height: H }))) {
+        this.pos.x = sx;
+        this.pos.z = sz;
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+    }
     if (!this.dead && this.hazardEntered(ctx, pre) && (this.pos.y > pre.y + 1e-9 || this.pos.x !== pre.x || this.pos.z !== pre.z)) {
       this.pos.x = pre.x;
       this.pos.y = pre.y;
@@ -1492,6 +1521,7 @@ export class PhantomActor implements EnemyActor {
       }
     }
     this.grounded = c.grounded;
+    if (!this.dead && !this.columnHazard(ctx, this.pos)) this.lastSafeCol = { x: this.pos.x, z: this.pos.z };
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever
     this.steer.observeWalls(rejected ? [...c.walls, { normal: { x: -rejected.x, y: 0, z: -rejected.z }, solid: null }] : c.walls);

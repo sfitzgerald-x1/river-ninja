@@ -58,7 +58,7 @@ describe('M2.4: the start exemption', () => {
 });
 
 describe('M2.4: his travel stops at the player\'s body', () => {
-  it('200 chain runs (standing, and walking toward him): the centre gap never drops below the combined radii', () => {
+  it('200 chain runs (standing, and walking toward him): his travel never closes the gap; a walking player overlaps ≤ 8 cm in passing', () => {
     let worst = Infinity;
     const worstBy = [Infinity, Infinity];
     let worstState = '';
@@ -81,7 +81,11 @@ describe('M2.4: his travel stops at the player\'s body', () => {
       }
     }
     console.log(`[m24] worst centre gap minus combined radii over 200 runs: ${worst.toFixed(3)} m (standing ${worstBy[0].toFixed(3)}, walking ${worstBy[1].toFixed(3)}; ${worstState})`);
-    expect(worst).toBeGreaterThanOrEqual(-1e-6);
+    // standing: HIS travel never closes the gap (≥ combined radii); walking in: since job 3.2 B2 he gives at most
+    // yieldPerChain of ground, then holds it — the walking player's own separation resolves the contact (≤ 8 cm in
+    // passing)
+    expect(worstBy[0]).toBeGreaterThanOrEqual(-1e-6);
+    expect(worstBy[1]).toBeGreaterThanOrEqual(-0.08);
   });
 });
 

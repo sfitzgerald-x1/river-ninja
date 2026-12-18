@@ -84,6 +84,8 @@ export const MASTER_AI = {
   commitRange: 3.0,
   hesitateMax: 0.3,
   hesitateOnce: true as boolean,
+  yieldPerChain: 0.3, // m he gives to a body pressing into him, per chain / contact (job 3.2 B2)
+  yieldReset: 0.5, // s without contact before the budget is fresh
   tempoFeint: 0.25, // M2.2: share of tempo commits that open with a feint (the real chain follows it)
   plantCut1: 0.12 as number | null, // M2.2: a fixed plant before the chain's FIRST cut (null: the seeded plant range)
   cutAhead: 0, // M2.2 knob: cut 1 measured from the end of its own step up to this far — 0 (M2.3): with 0.8 the roll
@@ -295,6 +297,8 @@ export class ShogunMaster implements BossActor {
   private feintStart = -Infinity;
   private feintNext = 0;
   private hesitateUntil = -Infinity;
+  private yieldUsed = 0; // m of ground given to a body pressing into him (this chain / this contact)
+  private contactAt = -Infinity; // the last step the player was in (near) contact
   private exchangeEndedAt = -Infinity; // M2.2: the end of his last exchange (the tempo clock)
   private hesitated = false; // M2.2: a hesitation already spent in this exchange
   private spinCut = false; // the chain's tell turns fast (the answer to a player behind him)
@@ -1375,6 +1379,7 @@ export class ShogunMaster implements BossActor {
   // ---------------------------------------------------------------- the chain
   private startChain(ctx: SimContext, spin = false): void {
     this.spinCut = spin;
+    this.yieldUsed = 0; // a new chain: a fresh yield budget
     this.feintUntil = -Infinity;
     this.feintFollowAt = -1;
     this.preStepUntil = -Infinity;
@@ -1889,6 +1894,7 @@ export class ShogunMaster implements BossActor {
    * passing through bodies (a dodge's i-frames) is not a wall. Tells and wedge ranges are unchanged.
    */
   private clipAtBody(ctx: SimContext): void {
+    if (ctx.time - this.contactAt > MASTER_AI.yieldReset) this.yieldUsed = 0; // a new contact: a fresh budget
     const p = ctx.player;
     if (!p || !p.alive() || passesThroughBodies(p)) return;
     const pb = p.bounds();
@@ -1905,9 +1911,27 @@ export class ShogunMaster implements BossActor {
     // than be run into (a master is not shoved, and does not shove)
     const pv = (p as unknown as { vel?: Vec3 }).vel;
     const closing = pv ? Math.max(0, -(pv.x * ux + pv.z * uz)) : 0;
-    const allowed = (d - minGap) / ctx.dt - closing; // may be negative: then he steps back
+    if (d < minGap + 0.15) this.contactAt = ctx.time;
+    let allowed = (d - minGap) / ctx.dt - closing; // may be negative: then he steps back
+    if (allowed < 0) {
+      // the back-off is CAPPED (yieldPerChain per chain / contact) and only onto safe footing inside his arena; when he
+      // cannot give ground he holds it and the player's separation resolves the contact
+      const back = Math.min(-allowed * ctx.dt, Math.max(0, MASTER_AI.yieldPerChain - this.yieldUsed));
+      const to = { x: this.pos.x - ux * back, y: this.pos.y, z: this.pos.z - uz * back };
+      if (back <= 1e-6 || !this.inArena(to) || !this.footOk(ctx, to)) allowed = 0;
+      else {
+        allowed = -back / ctx.dt;
+        this.yieldUsed += back;
+      }
+    }
     // planted (feet still for the tell's last frames) he never steps IN — only the back-off a walking player forces
-    if (this.planted && allowed >= 0) return;
+    if (this.planted && allowed >= 0) {
+      if (toward > 0) {
+        this.vel.x -= ux * toward;
+        this.vel.z -= uz * toward;
+      }
+      return;
+    }
     if (toward <= allowed) return;
     const cut = toward - allowed;
     this.vel.x -= ux * cut;
@@ -1966,7 +1990,21 @@ export class ShogunMaster implements BossActor {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
       }
-      if (this.state !== 'counterStep' && this.state !== 'dodge') applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: MR, height: MH }, this.grounded);
+      if (this.state !== 'counterStep' && this.state !== 'dodge') {
+        // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
+        // inside his arena, judged from the LAST SAFE pose (this one); otherwise the push is undone — he is the heavier
+        // body and the player's own separation resolves the contact (the player slides off him)
+        const sepFrom = { ...this.pos };
+        applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: MR, height: MH }, this.grounded);
+        const moved = distXZ(sepFrom, this.pos);
+        if (moved > 1e-9) {
+          if (this.yieldUsed + moved > MASTER_AI.yieldPerChain + 1e-9 || !this.inArena(this.pos) || !this.footOk(ctx, this.pos)) {
+            this.pos.x = sepFrom.x;
+            this.pos.y = sepFrom.y;
+            this.pos.z = sepFrom.z;
+          } else this.yieldUsed += moved;
+        }
+      }
       if (this.vel.x !== 0 || this.vel.z !== 0) {
         const next = { x: this.pos.x + this.vel.x * dt, y: this.pos.y, z: this.pos.z + this.vel.z * dt };
         if (!this.stepOk(ctx, this.pos, next) || (free && fireField(ctx.physics).burns(ctx, next, 'enemy') && !fireField(ctx.physics).burns(ctx, this.pos, 'enemy'))) {

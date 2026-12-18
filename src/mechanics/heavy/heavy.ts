@@ -745,6 +745,8 @@ export class HeavyActor implements EnemyActor {
     this.abortAttack();
     if (this.action === 'stagger') this.endAction();
     this.escortBoss = null;
+    this.flourish = 0; // (job 3.2 B3) no rooting state survives a stand-down
+    this.cooldown = 0;
     this.stoodDown = true;
   }
   /**
@@ -761,6 +763,7 @@ export class HeavyActor implements EnemyActor {
     this.poiseIdle = 0;
     this.stoodDown = false;
     this.escortBoss = null;
+    this.flourish = 0; // (job 3.2 B3)
     this.lastKnown = null;
     this.evadeTo = null;
     this.becomeUnaware(ctx);
@@ -1428,8 +1431,10 @@ export class HeavyActor implements EnemyActor {
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
         this.vel.x = 0;
         this.vel.z = 0;
-      } else if (this.escortBoss && this.burnsPlayerSide(ctx, { x: nx, y: this.pos.y, z: nz }) && !this.burnsPlayerSide(ctx, this.pos)) {
-        this.vel.x = 0; // an escort waits at the fire's edge
+      } else if ((this.escortBoss || this.stoodDown || this.groupBossId !== null) && this.burnsPlayerSide(ctx, { x: nx, y: this.pos.y, z: nz }) && !this.burnsPlayerSide(ctx, this.pos)) {
+        // a boss's guard (escorting, stood down or walking home) waits at the fire's edge — independent of whether its
+        // boss is still engaged (job 3.2 S1)
+        this.vel.x = 0;
         this.vel.z = 0;
         this.fireBlocked = true;
       }

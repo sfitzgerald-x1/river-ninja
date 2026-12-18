@@ -103,3 +103,24 @@ describe('job 3.1: juggling (S1)', () => {
     expect(o.ph.vel.y).toBeCloseTo(Math.min(vy0, 9), 6);
   });
 });
+
+describe('job 3.2: B1 — the juggle never carries it over a hazard, and a descent never enters one', () => {
+  for (const kind of ['killVolume', 'deepWater'] as const) {
+    it(`a ${kind} slab at y 1.86–1.94 m beside it: launched, juggled sideways toward it, then straight up — never in it, alive`, () => {
+      const { w, ph } = one([{ id: 7200, kind, box: box3(0.6, 1.86, 2.5, 4, 1.94, 5.5) }]);
+      hitIt(w, ph, { launch: LAUNCH.vy }, 0.01);
+      let overlap = 0;
+      const tick = () => {
+        w.step();
+        if (w.sim.physics.inZone(ph.bounds(), kind)) overlap++;
+      };
+      for (let i = 0; i < 8; i++) tick();
+      hitIt(w, ph, { knockback: { x: 6, y: 0, z: 0 } } as never, 0.01); // a juggle with a sideways carry
+      for (let i = 0; i < 10; i++) tick();
+      hitIt(w, ph, { knockback: { x: 0, y: 0, z: 0 } } as never, 0.01); // a zero-horizontal juggle
+      for (let i = 0; i < steps(2); i++) tick();
+      expect(overlap).toBe(0);
+      expect(ph.alive()).toBe(true);
+    });
+  }
+});

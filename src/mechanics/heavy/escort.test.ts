@@ -542,3 +542,41 @@ describe('job 3.1: the escort follow-ups', () => {
     expect(x.awareness()).toBe('unaware');
   });
 });
+
+describe('job 3.2: the stood-down guard', () => {
+  it('B3: its boss defeated during its alert flourish, in a 1.3 m doorway 4 m from its post — it still walks home', () => {
+    const level = flatLevel([solid(box3(-5, 0, 2.9, -0.65, 3, 3.1)), solid(box3(0.65, 0, 2.9, 5, 3, 3.1))]);
+    const w = setup([spawn(301, at(0, 0, 7), Math.PI)], at(0, 0, -4), level, 0);
+    const boss = new StubBoss(900, at(0, 0, 12));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0];
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 3.0 }); // in the doorway, its post 4 m away
+    alertOn(w, h as never);
+    w.step();
+    expect((h as unknown as { flourish: number }).flourish).toBeGreaterThan(0);
+    (h as unknown as { standDown(c: SimContext): void }).standDown(w.ctx());
+    w.run(8);
+    expect(distXZ(h.pos, at(0, 0, 7))).toBeLessThan(0.6);
+  });
+  it('S1: stood down mid-thrust at z 3.75 with a patch at z 4.30 on the way to its post (z 5): 0 frames in fire', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 12));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as { pos: Vec3; debugStartAttack(id: string, c: SimContext): boolean; standDown(c: SimContext): void; debug(): { action: string } };
+    alertOn(w, h as never);
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 3.75 });
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 4.3), radius: 0.45, duration: 30, hitKind: 'enemyFire' });
+    h.debugStartAttack('thrust', w.ctx());
+    for (let i = 0; i < 60 && h.debug().action === 'windup'; i++) w.step();
+    h.standDown(w.ctx());
+    let inFire = 0;
+    for (let i = 0; i < 360; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+    }
+    expect(inFire).toBe(0);
+  });
+});
