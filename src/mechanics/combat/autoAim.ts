@@ -1,10 +1,13 @@
-// THROW AUTO-TARGET (plan §11.9; user: "shurikens should auto lock on the nearest eligible enemy when within range"):
-// ONE sticky pick state per player, kept every step while a throw is possible. The shuriken uses it today; the Fire
-// ability's bolt reuses the same instance (a second projectile type, the same target choice).
+// THROW AUTO-TARGET (plan §11.9; T1, user: "shuriken and fireball should auto lock on the enemy in your line of sight
+// with some margin of error, if no good candidate is found, it should then auto lock on the nearest valid enemy
+// instead"): the shared two-tier pickThrowTarget — ONE sticky pick and ONE range (COMBAT.throwAutoRange) for the
+// shuriken AND Fire (T1.1 ruling: E and R on one step go to the same enemy, and the mark is that enemy), kept every
+// step either weapon could fire. Allocation-free per step: the eligibility filter fills a reused actor list inside a
+// reused context object.
 import type { Actor, InputState, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { chestOf, pickThrowTarget, throwAim } from '../shared/targeting';
-import { PHANTOM } from '../shared/tuning';
+import { COMBAT, PHANTOM } from '../shared/tuning';
 
 /** What the auto-target reads from the input: the camera ray. */
 export type View = Pick<InputState, 'cameraPos' | 'aimDir'>;
@@ -12,14 +15,28 @@ export type View = Pick<InputState, 'cameraPos' | 'aimDir'>;
 export class AutoAim {
   /** The current pick (shared pickThrowTarget, sticky through `prev`), or null. */
   target: Actor | null = null;
+  /** (reused every step: the filtered actor list and the context that carries it) */
+  private readonly buf: Actor[] = [];
+  private readonly scan = {} as SimContext;
+
+  /** @param range the weapon's reach from the chest (the shuriken's by default). */
+  constructor(readonly range: number = COMBAT.throwAutoRange) {}
 
   /** Re-pick from `origin` (the throwing hand / chest) with the camera `view`; the previous pick is the sticky candidate. */
   update(ctx: SimContext, player: Actor, origin: Vec3, view: View, eligible?: (a: Actor) => boolean): Actor | null {
-    const scan = eligible ? { ...ctx, actors: ctx.actors.filter(eligible) } : ctx;
+    let scan = ctx;
+    if (eligible) {
+      this.buf.length = 0;
+      for (const a of ctx.actors) if (eligible(a)) this.buf.push(a);
+      Object.assign(this.scan, ctx);
+      (this.scan as { actors: Actor[] }).actors = this.buf;
+      scan = this.scan;
+    }
     const prev = this.target && this.target.alive() && scan.actors.includes(this.target) ? this.target : null;
-    const pick = pickThrowTarget(scan, player, origin, view, prev);
-    // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked
-    this.target = pick && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
+    const pick = pickThrowTarget(scan, player, origin, view, prev, this.range);
+    // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked —
+    // with an eligibility filter the prefilter already guarantees it (no second check, no view() call)
+    this.target = pick && !eligible && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
     return this.target;
   }
 

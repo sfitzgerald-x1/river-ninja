@@ -129,35 +129,44 @@ interface FrozenTerrain {
   p8?: string; // the window's paint as bytes, base64
 }
 
-/** The smallest vertex window outside which `a` (cols × rows, row-major) just repeats the window's nearest edge. */
-function edgeWindow(a: ArrayLike<number>, cols: number, rows: number): [number, number, number, number] {
-  const rowEq = (r: number, q: number): boolean => {
-    for (let c = 0; c < cols; c++) if (!Object.is(a[r * cols + c], a[q * cols + c])) return false;
-    return true;
-  };
-  const colEq = (c: number, q: number): boolean => {
-    for (let r = 0; r < rows; r++) if (!Object.is(a[r * cols + c], a[r * cols + q])) return false;
-    return true;
-  };
-  let r0 = 0;
-  while (r0 < rows - 2 && rowEq(r0, r0 + 1)) r0++;
-  let r1 = rows - 1;
-  while (r1 > r0 + 1 && rowEq(r1, r1 - 1)) r1--;
-  let c0 = 0;
-  while (c0 < cols - 2 && colEq(c0, c0 + 1)) c0++;
-  let c1 = cols - 1;
-  while (c1 > c0 + 1 && colEq(c1, c1 - 1)) c1--;
-  return [c0, r0, c1, r1];
+interface Span {
+  lo: number;
+  hi: number;
+  /** every line along this axis is equal: any two adjacent lines describe the array, so the span is free to move */
+  free: boolean;
 }
-function union(a: [number, number, number, number], b: [number, number, number, number]): [number, number, number, number] {
-  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+
+/** Along one axis of `a` (cols × rows, row-major): the smallest span of lines outside which the lines just repeat the span's nearest edge. */
+function edgeSpan(a: ArrayLike<number>, cols: number, rows: number, axis: 'row' | 'col'): Span {
+  const n = axis === 'row' ? rows : cols;
+  const eq = (i: number, j: number): boolean => {
+    if (axis === 'row') {
+      for (let c = 0; c < cols; c++) if (!Object.is(a[i * cols + c], a[j * cols + c])) return false;
+    } else {
+      for (let r = 0; r < rows; r++) if (!Object.is(a[r * cols + i], a[r * cols + j])) return false;
+    }
+    return true;
+  };
+  let lo = 0;
+  while (lo < n - 1 && eq(lo, lo + 1)) lo++;
+  if (lo >= n - 1) return { lo: 0, hi: 1, free: true }; // constant along this axis
+  let hi = n - 1;
+  while (hi > lo + 1 && eq(hi, hi - 1)) hi--;
+  return { lo, hi, free: false };
+}
+/** One span valid for both (a superset of a valid span is valid; a free span takes the other's). */
+function joinSpans(x: Span, y: Span | null): Span {
+  if (!y || y.free) return x;
+  if (x.free) return y;
+  return { lo: Math.min(x.lo, y.lo), hi: Math.max(x.hi, y.hi), free: false };
 }
 
 /** `level` as a JSON string that `thawLevel` restores exactly. Decor and renderer-only terrain data are not stored. */
 export function freezeLevel(level: Level): string {
   const t = level.terrain;
-  let win = edgeWindow(t.heights, t.cols, t.rows);
-  if (t.paint) win = union(win, edgeWindow(t.paint, t.cols, t.rows));
+  const rowSpan = joinSpans(edgeSpan(t.heights, t.cols, t.rows, 'row'), t.paint ? edgeSpan(t.paint, t.cols, t.rows, 'row') : null);
+  const colSpan = joinSpans(edgeSpan(t.heights, t.cols, t.rows, 'col'), t.paint ? edgeSpan(t.paint, t.cols, t.rows, 'col') : null);
+  const win: [number, number, number, number] = [colSpan.lo, rowSpan.lo, colSpan.hi, rowSpan.hi];
   const [c0, r0, c1, r1] = win;
   const wc = c1 - c0 + 1;
   const wr = r1 - r0 + 1;

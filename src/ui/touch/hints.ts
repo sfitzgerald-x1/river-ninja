@@ -1,10 +1,7 @@
 import type { CharacterView, HudView } from '../../core/contract';
 
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
-  'shuriken' | 'boss' | 'player' | 'affordances'> & {
-  /** Who a throw (shuriken or Fire) would hit now, when mechanics publish it: the buttons mark that they will land. */
-  throwTarget?: HudView['lockOn'];
-};
+  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget'>;
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
 type Lesson = 'heavy' | 'throw';

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
-import { Rng } from '../../core/math';
+import { Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
@@ -75,6 +75,7 @@ export function outcrops(walls:readonly Solid[]) {
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
   private plasterRun = false;
+  gateOpenings:Box3[]=[];
   private colors: number[] = [];
   protected origin = new T.Vector3();
   protected scale = 1;
@@ -259,7 +260,18 @@ export class Forms extends TollKit {
       return;
     }
     this.plasterRun=s.tag==='temple-wall';
+    const start=this.points.length;
     const built=this.tollSolid(s,w,h,d,r) || this.landmark(s,w,h,d);
+    // The 12 mm lap hides wall-to-wall joints. Stop it flush where the
+    // wall meets a moving leaf instead, preserving every other corner.
+    if(this.plasterRun) for(const {min,max} of this.gateOpenings) {
+      const span=max.x-min.x>=max.z-min.z?'x':'z',normal=span==='x'?'z':'x';
+      if(a.y>=max.y||b.y<=min.y||a[normal]>=max[normal]||b[normal]<=min[normal]) continue;
+      const left=Math.abs(b[span]-min[span])<.001;
+      if(!left&&Math.abs(a[span]-max[span])>=.001) continue;
+      for(let i=start+(span==='x'?0:2);i<this.points.length;i+=3)
+        this.points[i]=left?Math.min(this.points[i],min[span]):Math.max(this.points[i],max[span]);
+    }
     this.plasterRun=false;
     if (built) return;
     // The grove crossing has a shallow exposed shoulder. Pond and range
@@ -844,6 +856,26 @@ export class Forms extends TollKit {
       case 'boat':
         this.add(stone, timber, 0, .23, 0, 1.48, .64, 4.83);
         this.box(ink, 0, .46, 0, 1.05, .11, 3.55); break;
+    }
+  }
+
+  // The toll gate stands on the open bank, not between wall returns.
+  // Tie the two hinges to timber piles outside the clear span. Bake into
+  // the bridge cell so the open doorway never costs a separate draw.
+  tollJambs({min,max}:Box3) {
+    const alongX=max.x-min.x>=max.z-min.z, h=max.y-min.y;
+    const depth=Math.min(max.x-min.x,max.z-min.z);
+    this.yaw=alongX?0:Math.PI/2;this.scale=1;
+    for(const sign of [-1,1]) {
+      const edge=sign<0?min:max;
+      this.origin.set(alongX?edge.x+sign*.17:(min.x+max.x)/2,min.y,
+        alongX?(min.z+max.z)/2:edge.z+sign*.17);
+      this.box(timber,0,h/2-.12,0,.34,h+.48,depth);
+      this.box(ink,0,h+.14,0,.34,.095,depth+.07);
+      for(const f of [.14,.5,.86]) {
+        this.box(ink,0,h*f,0,.34,.19,depth+.04);
+        this.box('#ca9a65',0,h*f,0,.34,.045,depth+.055);
+      }
     }
   }
 

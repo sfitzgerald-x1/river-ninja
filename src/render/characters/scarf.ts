@@ -87,7 +87,7 @@ export class Scarf {
             float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
             // Vertical sections keep the two hems ordered even in tight
             // bends; a rotating ribbon normal folds the gold seam over itself.
-            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
+            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence*(width/.148);
           #else
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
@@ -175,10 +175,13 @@ export class Scarf {
   ) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
+    const size = v.boss === 'shogun' ? v.height / 2 : 1;
     if (this.cape && v.boss === 'shogun') {
+      this.mesh.material.uniforms.width.value = 0.148 * size;
       this.capeFront.set(Math.sin(yaw), 0, Math.cos(yaw));
       // The airborne wrist trails the shoulder before the spawn salute.
-      this.capeBack = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
+      this.capeBack =
+        this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204) * size;
       this.slipstream = damp(this.slipstream, v.anim === 'rush' ? 1 : 0, v.anim === 'rush' ? 28 : 6, dt);
     }
     yaw += this.turnLag;
@@ -189,7 +192,7 @@ export class Scarf {
         ? 3.34
         : v.kind === 'shogun'
           ? v.boss
-            ? 2.53
+            ? 2.53 * size
             : 2.96
           : v.kind === 'player'
             ? 3.04
@@ -339,7 +342,7 @@ export class Scarf {
         );
         if (this.cape) {
           const snap = v.anim === 'rush' ? 1 : wind * 0.67;
-          const side = f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
+          const side = size * f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
           const length = len * f * (0.58 + snap * 0.41);
           this.goal.set(
             pts[0].x + (dx * length) / d + right.x * side,
@@ -375,7 +378,7 @@ export class Scarf {
       this.relax(v, surface, floor, clearPlayer);
     }
     this.mesh.position.copy(neck);
-    this.writeSpline();
+    this.writeSpline(size !== 1);
   }
   private park(neck: T.Vector3) {
     this.delta.subVectors(neck, this.points[0]);
@@ -425,7 +428,7 @@ export class Scarf {
         }
       }
   }
-  private writeSpline() {
+  private writeSpline(scaledMaster: boolean) {
     const pts = this.points;
     const { position, along } = this.mesh.geometry.attributes;
     const columns = position.count / ribbonCount;
@@ -449,7 +452,10 @@ export class Scarf {
         // Span the back of both shoulders before joining the wind chain.
         const u = i / (ribbonCount - 1);
         const pinned = 1 - smoothstep(0, 0.34, u);
-        p.addScaledVector(this.right, pinned * (0.392 - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
+        // Let the wind turn the free end, not the clasp. A hard bank can
+        // otherwise open a paper gap between the mantle and shoulder.
+        const span = scaledMaster ? 0.247 : 0.392;
+        p.addScaledVector(this.right, pinned * (span - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
         p.y -= 0.037 * pinned;
         // Braking a rush can send the free end past the hilt. Keep each
         // vertical section behind the cuirass, with room for the folds to
