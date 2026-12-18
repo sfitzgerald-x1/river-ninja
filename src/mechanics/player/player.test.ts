@@ -158,13 +158,13 @@ describe('player seam (shared.test.ts reference, against createPlayer)', () => {
     expect(p.motor.mode).toBe('dodge');
   });
 
-  it('hazards cost one pip and return the player to safe ground; they kill only at 0 HP', () => {
+  it('v5.0: boundary water (a deepWater zone) costs nothing and returns the player to safe ground', () => {
     const { sim, p } = rig();
     p.pos.x = -18; // the deep pool of the test stream ('deepWater' zone)
     p.pos.y = -2;
     p.pos.z = 50;
     sim.step(emptyInput(), FIXED_DT);
-    expect(p.hp()).toBe(PLAYER.maxHp - PLAYER.hazardDamage);
+    expect(p.hp()).toBe(PLAYER.maxHp);
     expect(p.alive()).toBe(true);
     expect(Math.hypot(p.pos.x + 15, p.pos.z)).toBeLessThan(0.1);
   });
@@ -243,10 +243,10 @@ describe('receiveHit flow + health', () => {
   // B1: the return point keeps a margin from the hazard; the mercy window protects; nothing re-damages
   const POOL = box3(-24, -4, 44, -12, -0.4, 56); // the test stream's 'deepWater' pool
   const overlapsPool = (b: ReturnType<typeof box3>) => b.min.x < POOL.max.x && b.max.x > POOL.min.x && b.min.y < POOL.max.y && b.max.y > POOL.min.y && b.min.z < POOL.max.z && b.max.z > POOL.min.z;
-  it('B1: walking into the deep pool costs one pip and returns to safe ground outside the pool margin; no further damage', () => {
+  it('B1 / v5.0: walking into the deep pool returns him to safe ground outside the pool margin; no damage at all', () => {
     const r = moveRig({ x: -18, y: 0, z: 36 });
-    r.until(() => r.events('playerDamaged').length > 0, { down: ['forward'] }, 400);
-    expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
+    r.until(() => r.p.hazardReturns > 0, { down: ['forward'] }, 400);
+    expect(r.p.hp()).toBe(PLAYER.maxHp);
     const back = { ...r.p.pos };
     expect(r.p.body.isSafeSpot(back)).toBe(true);
     // margin measured against the zone box for the standing body (0.5 m sideways, 0.1 m below the feet): a bank above
@@ -258,28 +258,34 @@ describe('receiveHit flow + health', () => {
       r.step();
       expect(overlapsPool(r.p.bounds())).toBe(false);
     }
-    expect(r.events('playerDamaged')).toHaveLength(1);
-    expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
+    expect(r.events('playerDamaged')).toHaveLength(0);
+    expect(r.p.hazardReturns).toBe(1);
+    expect(r.p.hp()).toBe(PLAYER.maxHp);
   });
 
   it('B1: when the only recent ground is a 0.6 m rock beside the pool, the return falls back to a valid spot', () => {
     const r = moveRig({ x: -11.6, y: -0.8, z: 50 }, { level: (l) => l.solids.push({ id: 990, box: box3(-11.95, -1.4, 49.6, -11.25, -0.8, 50.4), material: 'rock', tag: 'rock' }) });
     expect(r.p.pos.y).toBeCloseTo(-0.8, 1);
     expect(r.p.body.isSafeSpot(r.p.pos)).toBe(false); // deep river around it, and inside the pool margin
-    r.until(() => r.events('playerDamaged').length > 0, { down: ['right'] }, 120); // camera yaw 0: right = −X, into the pool
-    expect(r.events('playerDamaged')).toHaveLength(1);
+    r.until(() => r.p.hazardReturns > 0, { down: ['right'] }, 120); // camera yaw 0: right = −X, into the pool
+    expect(r.events('playerDamaged')).toHaveLength(0);
+    expect(r.p.hazardReturns).toBe(1);
     expect(r.p.body.isSafeSpot(r.p.pos)).toBe(true);
     expect(Math.hypot(r.p.pos.x - r.sim.level.spawns.player.x, r.p.pos.z - r.sim.level.spawns.player.z)).toBeLessThan(0.1);
     for (let i = 0; i < Math.ceil((PLAYER.hurtInvuln + 1) / FIXED_DT); i++) r.step();
-    expect(r.events('playerDamaged')).toHaveLength(1);
+    expect(r.events('playerDamaged')).toHaveLength(0);
+    expect(r.p.hazardReturns).toBe(1);
   });
 
-  it('hazards respect the mercy window and kill only at 0 HP', () => {
+  it('v5.0: at 1 HP, walking into the deep pool for 400 ticks: returned again and again, never hurt, never dead', () => {
     const r = moveRig({ x: -18, y: 0, z: 36 });
     r.p.health.hp = 1;
-    r.until(() => !r.p.alive(), { down: ['forward'] }, 400);
-    expect(r.p.alive()).toBe(false);
-    expect(r.events('playerDied')).toHaveLength(1);
+    r.run(400, { down: ['forward'] });
+    expect(r.p.alive()).toBe(true);
+    expect(r.p.hp()).toBeGreaterThanOrEqual(1); // (regen may restore it; nothing takes it)
+    expect(r.events('playerDied')).toHaveLength(0);
+    expect(r.events('playerDamaged')).toHaveLength(0);
+    expect(r.p.hazardReturns).toBeGreaterThan(1);
   });
 });
 
