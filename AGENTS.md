@@ -64,6 +64,10 @@ use `GreyboxWorld` / `GreyboxCharacters` (or the real renderers once merged).
 
 ## Validation (every delivery)
 
+Browsers: screenshots/tests run ONLY in Playwright's headless shell (`scripts/shot.mjs`, or `chromium.launch({ headless: true })`).
+Never launch a headed browser, never `channel: 'chrome'` (the user's own Chrome app), never drive the OS mouse/keyboard —
+the user is using this machine. Install once if missing: `npx playwright install chromium-headless-shell`.
+
 ```
 npm install
 npm run check                 # tsc --noEmit && vitest run && vite build — must pass
