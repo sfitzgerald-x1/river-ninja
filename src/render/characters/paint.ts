@@ -1,24 +1,40 @@
 import * as T from 'three';
+import { inkUniforms, inkWash } from '../ink';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
 export function brushTexture() {
   let seed = 5021;
   const noise = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-  const n = 256,
-    data = new Uint8Array(n * n);
+  // R: split bristles (cloth, hulls and smears). G: two overlapping passes
+  // across a light ramp, dragged by groups of bristles, B: broad water stains,
+  // A: paper tooth. A single seeded texture is shared by all rigs and passes.
+  const n = 512,
+    data = new Uint8Array(4 * n * n);
+  const row = Array.from({ length: n }, () => noise() - 0.5);
   for (let x = 0; x < n; x++) {
     const hair = noise() ** 3;
     let broken = noise();
     for (let y = 0; y < n; y++) {
       if (noise() < 0.07) broken = noise();
-      data[x + n * y] = Math.min(
+      const i = (x + n * y) * 4;
+      data[i] = Math.min(
         255,
         22 + 90 * noise() + 135 * hair * broken + 50 * broken + 28 * Math.sin(x * 0.27 + y * 0.055),
       );
+      const fibre = row[y] * 0.13 + row[y >> 2] * 0.095 + row[y >> 4] * 0.072;
+      const value = x / n + fibre + 0.052 * Math.sin(y * 0.063 + x * 0.012) + 0.038 * noise();
+      data[i + 1] = (value > 0.42 ? 105 : 0) + (value > 0.767 ? 111 : 0) + 35 * noise();
+      data[i + 2] =
+        117 +
+        52 * Math.sin(y * 0.046 + Math.cos(x * 0.027)) +
+        32 * Math.sin(x * 0.12 + y * 0.081) +
+        36 * Math.sin(x * 0.031 + Math.sin(y * 0.01) * 3) +
+        18 * noise();
+      data[i + 3] = 255 * noise();
     }
   }
-  const map = new T.DataTexture(data, n, n, T.RedFormat);
+  const map = new T.DataTexture(data, n, n, T.RGBAFormat);
   map.wrapS = map.wrapT = T.RepeatWrapping;
   map.magFilter = T.LinearFilter;
   map.minFilter = T.LinearMipMapLinearFilter;
@@ -53,69 +69,121 @@ export const common = `
   }
 `;
 
-// Each vertex belongs rigidly to one group in the joint hierarchy. This batches
-// hundreds of separate lacquer plates, stitches and cloth strokes into two draws.
-export function paint(u: Washes, joints: T.Matrix4[], hull: boolean) {
-  return new T.ShaderMaterial({
-    uniforms: { ...u, bones: { value: joints } },
+// The skin and batched accessories share pigments. Use Three's own four-weight
+// skinning path for UAL and a smaller rigid socket palette for the armour.
+export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = false) {
+  const mat = new T.ShaderMaterial({
+    uniforms: { ...u, sockets: { value: joints } },
     side: hull ? T.BackSide : T.FrontSide,
-    defines: hull ? { HULL: 1 } : {},
+    defines: { ...(hull ? { HULL: 1 } : {}), SKIN_TINT: redSkin ? '1.0' : '0.0' },
     fog: true,
     vertexShader: `
       #include <fog_pars_vertex>
-      uniform mat4 bones[${joints.length}];
+      #include <skinning_pars_vertex>
+      uniform mat4 sockets[${joints.length}];
+      varying vec3 rest;
       uniform float charge;
       attribute vec3 swatch;
       varying vec3 dye,n;
+      varying float grazing;
       varying vec2 st;
       void main(){
-        mat4 joint=bones[int(swatch.x)];
-        vec3 p=(joint*vec4(position,1.)).xyz;
-        vec3 norm=normalize(transpose(inverse(mat3(joint)))*normal);
-        #ifdef HULL
-          float glow=(swatch.y==5. || swatch.y==6.)?charge:0.;
-          p+=norm*(swatch.z+glow*.033)*(.95+.2*sin(position.y*137.+position.x*91.)+.14*sin(position.z*201.));
+        rest=position;
+        dye=swatch; st=uv;
+        #ifdef USE_SKINNING
+          #include <beginnormal_vertex>
+          #include <skinbase_vertex>
+          #include <skinnormal_vertex>
+          #include <begin_vertex>
+          #include <skinning_vertex>
+          vec3 p=transformed;
+          vec3 norm=normalize(objectNormal);
+          dye.y=SKIN_TINT;
+        #else
+          mat4 joint=sockets[int(swatch.x)];
+          vec3 p=(joint*vec4(position,1.)).xyz;
+          vec3 norm=normalize(mat3(joint)*normal);
         #endif
         n=mat3(modelMatrix)*norm;
-        dye=swatch; st=uv;
+        #ifdef HULL
+          float glow=(swatch.y==5. || swatch.y==6.)?charge:0.;
+          float pressure=1.36-.65*n.y-.45*dot(n,vec3(-.67,.56,.49));
+          float tip=smoothstep(0.,.18,min(fract(uv.y),1.-fract(uv.y)));
+          float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
+          // Vary pressure by orientation; split bristles only on trailing edges.
+          float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
+          p+=norm*(swatch.z*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
+        #endif
         vec4 mvPosition=modelViewMatrix*vec4(p,1.);
+        grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader:
       common +
+      inkWash +
       `
+      varying vec3 rest;
       varying vec3 dye,n;
+      varying float grazing;
       void main(){
         #ifdef HULL
-          if(dye.z<=0.) discard;
+          vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
           float glow=(abs(dye.y-5.5)<.6)?charge:0.;
+          if(dye.z<=0. || (glow<.15 && broken.r+.17*broken.a>.421-.066*n.y)) discard;
           finishInk(mix(vec3(.035,.023,.026),vec3(1.,.55,.08),glow));
         #else
           float k=floor(dye.y+.5);
           vec3 N=normalize(n);
-          float grain=texture2D(brush,st+vec2(.055*sin(st.y*6.+st.x*2.),0.)).r-.39;
-          grain+=.61*(texture2D(brush,st*vec2(2.3,1.7)).r-.39);
-          grain+=.5*(texture2D(brush,vec2(st.y*2.8,st.x*2.1)).r-.39);
-          float l=dot(N,normalize(vec3(-.56,.79,.48)))+.38*grain;
-          float v=.13+.28*step(-.28,l)+.32*step(.27,l)+.27*step(.78,l);
-          float rim=smoothstep(.72,.96, dot(N,normalize(vec3(.45,.66,-.61))));
-          vec3 ink=mix(vec3(.016,.012,.021),vec3(.227,.215,.219),v*v)+.39*grain*v+.178*rim;
+          // The bristles follow the loft. Cross-grain paper and the broader
+          // pool disturb the striations so the stroke breaks rather than shines.
+          float tooth=texture2D(brush,st*vec2(.97,.5),-1.75).a-.5;
+          vec2 drag=vec2(st.x+.028*sin(5.7*st.y+st.x*4.)+.091*st.y,st.y);
+          vec4 mark=texture2D(brush,drag*vec2(1.1,.51),-1.35);
+          // Long oblique sweeps across several adjacent muscle groups. The
+          // map is registered to the garment before the skeleton moves it.
+          vec2 paperUV=vec2(rest.y-.24*rest.x,.8*rest.x+.42*rest.z+.31*rest.y);
+          float poolA=texture2D(brush,paperUV*vec2(.127,.42)).b;
+          float poolB=texture2D(brush,vec2(paperUV.y-.24*poolA,paperUV.x)*vec2(.18,.076)).b;
+          float stain=.74*poolA+.51*poolB-.617;
+          float fibre=(mark.r-.39)*.57;
+          float grain=.49*tooth+.13*(mark.a-.5);
+          float l=.414+.264*dot(N,normalize(vec3(-.56,.78,.42)))+.87*stain+.26*fibre;
+          float ramp=texture2D(brush,vec2(clamp(l,.02,.98),drag.x),-3.65).g;
+          float v=clamp(ramp*.77+.23*l+.49*fibre+.11*grain,0.,1.);
+          float pool=1.-smoothstep(.03,.43, grazing+.14*fibre+.073*grain);
+          vec3 paper=vec3(1.,.965,.894), carbon=vec3(.037,.033,.041);
+          vec3 ink=carbon+vec3(.117,.114,.113)*v*v+grain*(.052+.075*v);
           vec3 col=ink;
-          if(k==1.) col=mix(vec3(.27,.004,.005),vec3(1.,.108,.074),v)+grain*vec3(.47,.14,.095)+rim*.15;
-          if(k==2. || k==6.) {
-            float glint=pow(abs(dot(N,normalize(vec3(-.38,.54,.79)))),18.)+.5*rim;
-            col=mix(vec3(.22,.10,.01),vec3(1.,.69,.085),v)+vec3(.49,.52,.34)*(glint+grain);
-            col+=vec3(.12,.13,.12)*step(.76,l);
+          if(k==1.) col=mix(vec3(.35,.017,.023),vec3(.973,.14,.084),v)+stain*.095;
+          if(k==2. || k==6.) col=mix(vec3(.45,.239,.044),vec3(.989,.772,.308),v)+stain*.137;
+          if(k==5.) col=mix(vec3(.206,.201,.19),paper,v);
+          if(k==8.) col=ink*.61;
+          // Second, broken pass of a nearly dry brush. Reserve paper on the
+          // leading edge and leave tiny islands in the dark half-tones.
+          float dragline=smoothstep(.445,.61,mark.b+.36*fibre+.127*grain);
+          float reserve=smoothstep(.033,.32,fibre+grain*.3)*(.29+.71*dragline);
+          vec3 sharedWash=loadInk(rest*1.52,sRGBTransferEOTF(vec4(col,1.)).rgb,sRGBTransferEOTF(vec4(.32*col,1.)).rgb,l,pool);
+          col=mix(col,sRGBTransferOETF(vec4(sharedWash,1.)).rgb,.58);
+          col=mix(col,paper,reserve*(.17+.83*v)*(k==0.? .18:.28));
+          if(pool>.79 && grain+.55*fibre>.24 && n.y<.2) discard;
+          col=mix(col,carbon,smoothstep(.215,.48,-fibre-.29*grain)*(.25+.49*dragline));
+          col=mix(col,carbon,pool*(k==1.?.63:.85));
+          // Larger, irregular flooded regions group individual muscles into
+          // one connected ink silhouette instead of a lit mannequin.
+          if(k==0.){
+            float bloom=smoothstep(.02,.25,stain+.27*fibre+.07*grain);
+            col=mix(carbon,col,.28+.63*bloom);
+            col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
-          if(k==3.) col=vec3(.027,.017,.024)+grain*.03;
-          if(k==4.) col=vec3(1.,.99,.916);
-          if(k==5.) col=vec3(.18,.19,.22)+v*vec3(.74,.72,.66)+grain*.22;
+          if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
+          if(k==4.) col=paper;
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);
-          if(k==7.) col=vec3(.23,.0,.0)+vec3(.74,.04,.0)*exp(-abs(st.y-.48)*9.);
-          if(k==8.) col=ink*.54;
+          if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
           finishInk(col);
         #endif
       }`,
   });
+  Object.assign(mat.uniforms, inkUniforms(mat, 0.9, 3));
+  return mat;
 }

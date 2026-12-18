@@ -1,6 +1,8 @@
 import * as T from 'three';
 import type { CharacterKind } from '../../core/contract';
 
+// The costume is an indexed mesh. The named sockets are children of UAL
+// bones, sampled together for two batched draws (wash and broken outline).
 export const joints = [
   'hips',
   'chest',
@@ -9,23 +11,21 @@ export const joints = [
   'sword',
   'sash',
   'upperR',
-  'lowerR',
-  'handR',
-  'thighR',
-  'shinR',
-  'footR',
   'upperL',
-  'lowerL',
-  'handL',
-  'thighL',
+  'shinR',
   'shinL',
-  'footL',
+  'bootR',
+  'bootL',
+  'thighR',
+  'thighL',
+  'armR',
+  'armL',
 ] as const;
 export type Joint = (typeof joints)[number];
-export const sides = ['R', 'L'] as const;
 const [ink, red, gold, black, ivory, silver, bladeGold, ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 type Point = [number, number, number];
 type Ring = [number, number, number, number, number?];
+
 const tau = Math.PI * 2;
 const { cos, sin } = Math;
 
@@ -37,6 +37,7 @@ class Brush {
   private uv: number[] = [];
   private swatch: number[] = [];
   private idx: number[] = [];
+
   private seams: [number, number][] = [];
   loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0]) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
@@ -123,7 +124,7 @@ function mask(b: Brush, boss: boolean, enemy: boolean) {
       w * sin(angle) * k,
       h + y,
       z + (d + 0.007) * cos(angle) * k,
-      (boss ? 0.039 : 0.026) * Math.pow(1 - Math.abs(u), 0.74) + 0.0001,
+      (boss ? 0.045 : 0.036) * Math.pow(1 - Math.abs(u), 0.74) + 0.0001,
       0.009,
     ]);
   }
@@ -135,13 +136,13 @@ function hood(b: Brush, c: number) {
   b.loft(
     c,
     [
-      [0, 0.004, -0.446, 0.003],
-      [0, 0.03, -0.4, 0.21, 0.195],
-      [0, 0.044, -0.24, 0.351, 0.313],
-      [0, 0.045, -0.04, 0.392, 0.356],
-      [0, 0.05, 0.14, 0.373, 0.344],
-      [0, 0.061, 0.25, 0.342, 0.292],
-      [0, 0.061, 0.284, 0.325, 0.274],
+      [0, 0.004, -0.355, 0.003],
+      [0, 0.03, -0.298, 0.213, 0.218],
+      [0, 0.044, -0.165, 0.343, 0.316],
+      [0, 0.045, -0.04, 0.39, 0.357],
+      [0, 0.05, 0.14, 0.362, 0.344],
+      [0, 0.062, 0.235, 0.342, 0.292],
+      [0, 0.061, 0.309, 0.318, 0.254],
       [0, 0.061, 0.27, 0.3, 0.25],
       [0, 0.048, 0.19, 0.249, 0.21],
     ],
@@ -155,17 +156,28 @@ function hood(b: Brush, c: number) {
       c,
       [
         [x, 0.305, 0.02, 0.131, 0.045],
-        [x, 0.36, -0.17, 0.111, 0.042],
-        [x, 0.37, -0.31, 0.074, 0.028],
-        [x, 0.301, -0.48, 0.033, 0.017],
-        [x * 0.7, 0.23 + i * 0.038, -0.57 + i * 0.055, 0.001],
+        [x, 0.36, -0.108, 0.111, 0.042],
+        [x, 0.37, -0.211, 0.074, 0.028],
+        [x, 0.334, -0.306, 0.033, 0.017],
+        [x * 1.86 - 0.102, 0.244 + i * 0.051, -0.374 + i * 0.016, 0.001],
       ],
       8,
       0.004,
     );
   }
-  b.oval(c, 0.087, 0.293, -0.532, 0.014, 0.016, 0.052, 0, 6);
-  b.oval(c, 0.124, 0.287, -0.584, 0.008, 0.008, 0.02, 0, 6);
+  // A swept brow tightens the opening at the inner edge of the eye cut.
+  b.loft(
+    c,
+    [
+      [-0.326, 0.068, 0.215, 0.001],
+      [-0.195, 0.098, 0.336, 0.037, 0.028],
+      [0, 0.164, 0.344, 0.044, 0.035],
+      [0.266, 0.229, 0.216, 0.001],
+    ],
+    9,
+    0.003,
+    [0, 1, 0],
+  );
   mask(b, false, c === red);
 }
 
@@ -219,14 +231,15 @@ function kabuto(b: Brush) {
 
 function armor(b: Brush) {
   b.joint = 'hips';
-  for (let i = 0; i < 3; i++) lamella(b, 0, -0.35 + i * 0.14, 0, 0.792 - i * 0.064, 0.177, 0.52 - i * 0.045);
+  for (let i = 0; i < 4; i++) lamella(b, 0, -0.456 + i * 0.15, 0, 0.893 - i * 0.059, 0.2, 0.63 - i * 0.044);
   b.joint = 'chest';
-  b.oval(ink, 0, 0.4, 0, 0.609, 0.55, 0.41);
+  b.oval(ink, 0, 0.34, 0, 0.609, 0.64, 0.41);
+  for (let i = 0; i < 3; i++) lamella(b, 0, -0.22 + i * 0.142, 0.004, 0.591, 0.163, 0.425);
   for (let i = 0; i < 4; i++)
     b.plate(gold, 0, 0.078 + i * 0.149, 0, 0.567 + i * 0.022, 0.174, 0.412 + i * 0.016, 1.025);
   for (const s of [-1, 1]) {
     for (let i = 0; i < 3; i++)
-      lamella(b, s * (0.864 - 0.064 * i), 0.518 + 0.137 * i, 0, 0.412 - i * 0.035, 0.166, 0.523 - i * 0.041);
+      lamella(b, s * (0.56 - 0.037 * i), 0.518 + 0.137 * i, 0, 0.278 - i * 0.015, 0.166, 0.414 - i * 0.031);
     b.oval(gold, 0.358 * s, 0.624, 0.409, 0.11, 0.11, 0.061);
     b.loft(
       ink,
@@ -259,9 +272,9 @@ function sword(b: Brush, boss: boolean) {
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
     const u = i / 9,
-      w = i === 9 ? 0.001 : 0.049 * k;
+      w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = k * (0.121 * u * u + (i === 9 ? 0.036 : 0));
+      y = k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
@@ -277,31 +290,35 @@ export function model(kind: CharacterKind) {
   if (boss) armor(b);
   else {
     hood(b, c);
-    b.joint = 'chest';
-    b.loft(
-      c,
-      [
-        [0, -0.12, 0, 0.02],
-        [0, -0.055, 0, 0.178, 0.129],
-        [0, 0.14, 0, 0.148, 0.127],
-        [0, 0.334, 0, 0.217, 0.17],
-        [0, 0.443, 0, 0.153, 0.125],
-        [0, 0.47, 0, 0.02],
-      ],
-      16,
-    );
-    b.plate(shadow, 0, 0.046, 0, 0.179, 0.073, 0.147, 0.95, 0.004);
+    b.joint = 'hips';
+    b.plate(shadow, 0, 0.018, 0, 0.188, 0.096, 0.153, 0.97, 0.004);
+    for (const side of [-1, 1]) {
+      b.loft(
+        c,
+        [
+          [0, 0.074, 0, 0.14, 0.12],
+          [side * 0.05, 0.023, -0.046, 0.133, 0.103],
+          [side * 0.12, -0.12, -0.088, 0.106, 0.093],
+          [side * 0.19, -0.24, -0.158, 0.07, 0.037],
+          [side * 0.14, -0.324, -0.263, 0.002],
+        ],
+        12,
+        0.007,
+      );
+    }
     b.joint = 'sash';
     b.loft(
-      c,
+      black,
       [
-        [0, 0.09, -0.092, 0.131, 0.087],
-        [0, 0.07, -0.258, 0.077, 0.046],
-        [0, -0.021, -0.42, 0.001],
+        [0.167, 0.106, 0.185, 0.024],
+        [0.175, 0.047, 0.068, 0.031],
+        [0.187, -0.09, -0.255, 0.031],
+        [0.22, -0.235, -0.618, 0.02],
       ],
-      9,
-      0.004,
+      10,
+      0.007,
     );
+    b.oval(gold, 0.166, 0.095, 0.16, 0.036, 0.032, 0.026);
   }
   b.joint = 'neck';
   const k = boss ? 2.16 : 1;
@@ -320,56 +337,85 @@ export function model(kind: CharacterKind) {
     b.loft(i === 1 && scarf === ink ? shadow : scarf, fold, 8, 0.006, [0, 1, 0]);
   }
   b.oval(scarf, 0, 0, -0.237 * k, 0.114 * k, 0.101 * k, 0.112 * k);
-  for (const side of sides) {
-    for (const limb of ['upper', 'lower', 'thigh', 'shin'] as const) {
-      const leg = limb === 'thigh' || limb === 'shin';
-      const proximal = limb === 'upper' || limb === 'thigh';
-      const w = (leg ? 0.118 : 0.082) * (boss ? 2.06 : 1) * (proximal ? 1 : 0.78);
-      b.joint = `${limb}${side}`;
+  for (const side of ['L', 'R'] as const) {
+    const sign = side === 'R' ? -1 : 1;
+    b.joint = `upper${side}`;
+    if (boss) {
+      for (let i = 0; i < 3; i++) lamella(b, 0, 0.015 + i * 0.076, 0, 0.141 - i * 0.011, 0.089, 0.142 - i * 0.012);
+    } else {
       b.loft(
         c,
         [
-          [0, -0.15, 0, 0.004],
-          [0, -0.02, 0, w * 0.91],
-          [0, 0.29, 0, w],
-          [0, 0.77, 0, w * 0.74],
-          [0, 1, 0, w * 0.68],
-          [0, 1.1, 0, 0.005],
+          [0, -0.058, 0, 0.012],
+          [0, -0.016, 0, 0.079],
+          [0, 0.048, 0, 0.096],
+          [0, 0.168, 0, 0.087],
+          [0, 0.231, 0, 0.069],
+          [0, 0.255, 0, 0.028],
         ],
-        10,
+        14,
+        0.007,
       );
-      if (boss) {
-        if (limb === 'upper')
-          for (let i = 0; i < 3; i++) lamella(b, 0, 0.18 + i * 0.28, 0, 0.357 - i * 0.022, 0.362, 0.407 - i * 0.019);
-        else for (let i = 0; i < 3; i++) b.plate(gold, 0, 0.14 + i * 0.262, 0, w * 1.105, 0.235, w * 1.15, 0.93);
-      } else if (!proximal) {
-        for (let i = 0; i < 2; i++)
-          b.plate(c === red ? red : shadow, 0, 0.44 + i * 0.17, 0, w * 0.989, 0.145, w * 0.984, 0.918, 0.003);
-      }
+      b.loft(
+        c,
+        [
+          [0, 0.05, 0, 0.07],
+          [-0.022 * sign, 0.159, -0.055, 0.044],
+          [-0.049 * sign, 0.181, -0.092, 0.02],
+          [-0.062 * sign, 0.212, -0.092, 0.001],
+        ],
+        7,
+        0.004,
+      );
     }
-    b.joint = `hand${side}`;
-    b.oval(boss ? gold : c, 0, 0, 0, boss ? 0.16 : 0.084);
-    if (!boss) {
-      const s = side === 'R' ? -1 : 1;
-      b.oval(c, 0.078 * s, 0.029, -0.084, 0.009, 0.012, 0.027, 0, 6);
-      b.oval(c, 0.107 * s, 0.033, -0.137, 0.006, 0.006, 0.012, 0, 6);
+    if (boss) {
+      b.joint = `boot${side}`;
+      b.oval(ink, 0, 0.061, 0.009, 0.09, 0.146, 0.072);
+      for (let i = 0; i < 3; i++)
+        b.oval(gold, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
     }
-    b.joint = `foot${side}`;
-    const f = boss ? 2.25 : 1;
-    b.loft(
-      boss ? ink : c,
-      [
-        [0, 0.062 * f, -0.096 * f, 0.002],
-        [0, 0.071 * f, -0.039 * f, 0.073 * f, 0.067 * f],
-        [0, 0.072 * f, 0.043 * f, 0.081 * f, 0.071 * f],
-        [0, 0.044 * f, 0.155 * f, 0.068 * f, 0.038 * f],
-        [0, 0.059 * f, 0.244 * f, 0.001],
-      ],
-      10,
-    );
+    b.joint = `arm${side}`;
     if (boss)
       for (let i = 0; i < 3; i++)
-        b.oval(gold, 0, 0.151 - i * 0.019, 0.019 + i * 0.144, 0.182, 0.151 - i * 0.015, 0.099);
+        b.plate(gold, 0, 0.039 + i * 0.065, 0, 0.082 - i * 0.007, 0.059, 0.083 - i * 0.007, 0.96);
+    else
+      for (let i = 0; i < 3; i++)
+        b.plate(shadow, 0, 0.117 + i * 0.045, 0, 0.063 - i * 0.006, 0.037, 0.064 - i * 0.005, 0.97, 0.002);
+    b.joint = `thigh${side}`;
+    if (boss) {
+      for (let i = 0; i < 4; i++) lamella(b, 0, 0.055 + i * 0.069, 0, 0.147, 0.094, 0.161);
+    } else {
+      // Broad hakama fold breaking to a fine point behind the knee.
+      b.loft(
+        c,
+        [
+          [0, -0.021, 0, 0.053],
+          [0, 0.061, 0, 0.116],
+          [0, 0.216, 0.016, 0.121, 0.127],
+          [0, 0.307, 0.008, 0.093, 0.1],
+          [0, 0.348, 0, 0.068],
+          [0, 0.365, 0, 0.01],
+        ],
+        14,
+        0.007,
+      );
+      for (let i = 0; i < 2; i++)
+        b.loft(
+          c,
+          [
+            [0, 0.151, 0, 0.087],
+            [sign * 0.04, 0.232, 0.093, 0.062],
+            [sign * 0.042, 0.303, 0.103, 0.026],
+            [sign * 0.074, 0.328 + i * 0.043, 0.122 + i * 0.009, 0.001],
+          ],
+          7,
+          0.003,
+        );
+    }
+    b.joint = `shin${side}`;
+    if (boss)
+      for (let i = 0; i < 4; i++)
+        b.plate(gold, 0, 0.065 + i * 0.068, 0, 0.092 - i * 0.005, 0.062, 0.108 - i * 0.005, 0.94);
   }
   sword(b, boss);
   return b.geometry();
