@@ -135,9 +135,8 @@ try {
   await shot('rotated');
   await send('touchEnd');
   await page.goto(url + '?target&abilities', { waitUntil: 'networkidle' });
-  await hint.waitFor();
-  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
-  await shot('shuriken');
+  // The lesson can expire during a slow WebGL load. Only the HUD harness tests its lifetime.
+  if (await hint.isVisible()) await shot('shuriken');
   await button('sneak').tap();
   await expectText('#held', 'sneak');
   await expectText('.touch-hint', 'Tap — Assassinate');
@@ -192,21 +191,26 @@ try {
   await page.evaluate(async () => {
     const { createTouchControls } = await import('/src/ui/touch/index.ts');
     const { Input } = await import('/src/core/input.ts');
+    const { ABILITY_ORDER } = await import('/src/core/contract.ts');
     const canvas = document.querySelector('canvas');
     const input = new Input(canvas);
     const touch = createTouchControls(input, canvas);
     window.sample = () => input.sample();
-    window.hud = (state, count, cooldown, shuriken = 5, nearby = false, fire = 3, phase = 1, active = 0) => touch.update({
-      run: { state }, paused: false, dead: state === 'dead', prompt: null, lockOn: null,
-      shuriken, affordances: nearby ? ['throw'] : [],
-      abilities: [
-        { id: 'berserk', active }, { id: 'fire', charges: fire, chargesMax: 3 },
-        { id: 'phase', charges: phase, chargesMax: 1, active },
-      ].map((a, i) => ({ ...a, unlocked: i < count, cooldown, cooldownMax: 8 })),
-    });
+    window.hud = (state, count, cooldown, shuriken = 5, nearby = false, fire = 3, phase = 1, active = 0) => {
+      const slots = [{ active }, { charges: fire, chargesMax: 3 }, { charges: phase, chargesMax: 1, active }];
+      touch.update({
+        run: { state }, paused: false, dead: state === 'dead', prompt: null, lockOn: null,
+        shuriken, affordances: nearby ? ['throw'] : [],
+        abilities: ABILITY_ORDER.map((id, i) => ({ id, ...slots[i], unlocked: i < count, cooldown, cooldownMax: 8 })),
+      });
+    };
   });
+  // No render loop here: only explicit HUD updates can advance or expire the lesson.
+  await page.evaluate(() => window.hud('running', 0, 0, 1, false));
+  assert.equal(await hint.isVisible(), false);
   await page.evaluate(() => window.hud('running', 0, 0, 1, true));
-  await hint.waitFor();
+  assert.equal(await hint.isVisible(), true);
+  assert.equal(await hint.textContent(), 'Tap to throw (auto-aims)');
   await button('throw').tap();
   const thrown = await page.evaluate(() => window.sample());
   assert.ok(thrown.pressed.throw && !thrown.pressed.attack);
@@ -292,7 +296,7 @@ try {
   });
   assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, Berserk, Fire pips, half Phase + invisibility, cooldowns, restart, desktop.');
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, lost ends + reused IDs, zoom guards, rotation reset + reacquisition, shuriken count + hint, tap assassination, Berserk, Fire pips, half Phase + invisibility, cooldowns, restart, desktop, no page errors.');
 } finally {
   await browser.close();
   await server.close();
