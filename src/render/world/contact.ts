@@ -6,7 +6,7 @@ import { brush, dab, sheet } from '../ink/brush';
 
 /** A baked wash of ambient ink under grounded objects. Map in XZ so it hugs the heightfield,
  * including sloping banks. No shadow passes, frame-to-frame jitter or hovering decals. */
-export function contact(level: Level) {
+export function contact(level: Level, field: T.CanvasTexture) {
   const data = level.terrain, terrain = new Heightfield(data), r = new Rng(level.backdrop.seed);
   const w = terrain.maxX - data.originX, h = terrain.maxZ - data.originZ;
   const c = sheet(Math.min(2048, w * 8), Math.min(2048, h * 8));
@@ -58,7 +58,29 @@ export function contact(level: Level) {
       c.restore();
     }
   }
-  const map = new T.CanvasTexture(c.canvas);
-  map.flipY = false;
+  // Collapse the multiply layers to coverage before mipmapping. A stores
+  // the broad height-dependent stain; the fine scuffs are too small to bake.
+  // Use raw bytes: canvas premultiplication would damage the other channels.
+  const { width, height } = c.canvas;
+  const pixels = c.getImageData(0, 0, width, height).data;
+  const source = field.image as HTMLCanvasElement;
+  const pool = source.getContext('2d')!.getImageData(0, 0, source.width, source.height).data;
+  const sample = (t: number, size: number) => Math.floor((t - Math.floor(t)) * size);
+  for (let row = 0; row < height; row++) {
+    const z = data.originZ + (row + .5) * h / height;
+    for (let col = 0; col < width; col++) {
+      const x = data.originX + (col + .5) * w / width, y = terrain.height(x, z) * .014;
+      const u = sample(x * .033 + y, source.width), v = sample(-z * .033 - y, source.height);
+      const i = 4 * (col + row * width), light = pixels[i] / 255;
+      pixels[i + 1] = 255 * T.MathUtils.smoothstep(light - pixels[i + 1] / 255, .04, .65);
+      pixels[i + 2] = 255 * T.MathUtils.smoothstep(light - pixels[i + 2] / 255, .12, .75);
+      pixels[i] = 255 * (.27 + .73 * light * light);
+      pixels[i + 3] = pool[4 * (u + source.width * v)];
+    }
+  }
+  const map = new T.DataTexture(new Uint8Array(pixels.buffer), width, height);
+  map.generateMipmaps = true;
+  map.magFilter = T.LinearFilter; map.minFilter = T.LinearMipmapLinearFilter;
+  map.needsUpdate = true;
   return { contactMap: { value: map }, bounds: { value: new T.Vector4(data.originX, data.originZ, w, h) } };
 }

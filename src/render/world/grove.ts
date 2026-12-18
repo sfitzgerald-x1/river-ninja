@@ -4,7 +4,7 @@ import type { Level, Zone } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
-import { plantGeometry, type Plant } from './trees';
+import { horizonCrown, plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
@@ -99,13 +99,17 @@ class Stand {
     return [this.near, this.far];
   }
 
-  update(eye: T.Vector3) {
-    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : 190;
+  update(eye: T.Vector3, distant?: T.InstancedMesh) {
+    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : distant ? 130 : 190;
     this.near.count = this.far.count = 0;
     for (const m of this.transforms) {
       const e = m.elements;
       const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
-      if (d2 > far * far) continue;
+      if (d2 > far * far) {
+        // A solid trunk remains batched out to the camera's far plane.
+        if (distant) distant.setMatrixAt(distant.count++, m);
+        continue;
+      }
       const mesh = d2 <= near * near ? this.near : this.far;
       mesh.setMatrixAt(mesh.count++, m);
     }
@@ -122,13 +126,15 @@ class Stand {
 
 export class Grove {
   private stands = new Map<string, Stand>();
+  private horizon = new Map<Plant, T.InstancedMesh>();
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
   constructor(level: Level) {
-    const trunks = trunkCenters(level);
+    const trunks = trunkCenters(level), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
       const rigid = (kind === 'pine' || kind === 'blossom' || kind === 'bamboo') && trunks.has(treeKey(p.x, p.z));
+      if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
       const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
       const span = slope ? 8 : small(kind) ? 24 : 60;
       const key = `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
@@ -162,7 +168,7 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const materials = new Map<boolean, T.Material>(), templates = new Map<string, T.BufferGeometry>();
+    const materials = new Map<boolean, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     for (const stand of this.stands.values()) {
       const blossom = stand.kind === 'blossom';
       if (!materials.has(blossom)) {
@@ -176,11 +182,29 @@ export class Grove {
       }
       this.meshes.push(...stand.build(materials.get(blossom)!, templates, terrain));
     }
+    // One draw per species across all distant stands, not one per spatial bucket.
+    for (const [kind, size] of paired) {
+      const { map, alphaTest } = materials.get(kind === 'blossom')!;
+      const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
+      const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
+      // A level-spanning batch surrounds the eye: no per-metre sphere rebuild.
+      mesh.frustumCulled = false;
+      mesh.name = `${kind}-horizon`;
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      mesh.count = 0;
+      this.horizon.set(kind, mesh);
+      this.meshes.push(mesh);
+    }
   }
 
   update(eye: T.Vector3) {
     if (this.eye.distanceToSquared(eye) < 1) return;
     this.eye.copy(eye);
-    for (const stand of this.stands.values()) stand.update(eye);
+    for (const mesh of this.horizon.values()) mesh.count = 0;
+    for (const stand of this.stands.values()) stand.update(eye, stand.variant === 3 ? this.horizon.get(stand.kind) : undefined);
+    for (const mesh of this.horizon.values()) {
+      mesh.visible = mesh.count > 0;
+      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
