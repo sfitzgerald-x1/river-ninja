@@ -275,14 +275,23 @@ export class Player implements PlayerActor {
       // (no hazard processing while dead: a body that dies in / falls into deep water or a kill volume just sinks / stays)
       if (this.autoRespawn && this.deadTime >= PLAYER.respawnDelay - 1e-9) this.respawn(this.respawnPoint, ctx);
       else m.step(ctx, ctx.input, FREE);
+      this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated while dead — its ability clocks still run)
       return;
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
     m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
     this.regen(dt);
     this.checkpoints(ctx);
-    // 2. combat decides (not consulted while hurt: the directive is FREE)
-    const d = (this.directive = m.mode === 'hurt' ? FREE : this.combat.update(ctx, this, m));
+    // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
+    const consulted = m.mode !== 'hurt';
+    const d = (this.directive = consulted ? this.combat.update(ctx, this, m) : FREE);
+    if (!consulted) this.hooks().tickClocks?.(ctx);
+    // 3. motor
+    const res = m.step(ctx, ctx.input, d);
+    // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
+    // snapTo) — in this same step, BEFORE anything the Player derives from combat for it (the ability flags below,
+    // the stealth profile, the view, i-frames read by later actors' hits) is read
+    if (consulted) this.hooks().afterMotor?.(ctx, this, m);
     this.berserk = !!d.berserk;
     const wasPhased = this.phased;
     this.phased = !!d.phased;
@@ -290,8 +299,6 @@ export class Player implements PlayerActor {
     // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player
     // returns to the last pose he stood in while phased that overlapped no living body
     if (wasPhased && !this.phased && this.lastClear && this.wedged(ctx)) this.unwedgeT = 3;
-    // 3. motor
-    const res = m.step(ctx, ctx.input, d);
     if (res.dodgeStarted) {
       // the dodge cancels the combat action: its anim / invulnerability / noise must not linger (abilities do)
       this.directive = this.berserk || this.phased ? { ...FREE, ...(this.berserk ? { berserk: true, invulnerable: true } : {}), ...(this.phased ? { phased: true } : {}) } : FREE;
@@ -363,6 +370,14 @@ export class Player implements PlayerActor {
   }
 
   /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
+  /** The optional combat hooks (shared PlayerCombatModule.afterMotor / tickClocks; typed here until the shared types land). */
+  private hooks(): {
+    afterMotor?: (ctx: SimContext, self: Player, motor: Motor) => void;
+    tickClocks?: (ctx: SimContext) => void;
+  } {
+    return this.combat as never;
+  }
+
   private spawnStep(ctx: SimContext): void {
     const m = this.body;
     if (this.pendingSpawn) {
@@ -377,6 +392,7 @@ export class Player implements PlayerActor {
     const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
     m.prepare(ctx.physics, ctx.dt);
     m.step(ctx, none, FREE);
+    this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.directive = FREE;
     this.hidden = true;
     this.noise = 0;
