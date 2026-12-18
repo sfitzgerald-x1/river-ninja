@@ -930,3 +930,22 @@ describe('leadPoint: the projectile speed', () => {
     expect(slow.x).toBeGreaterThan(fast.x * 1.4);
   });
 });
+
+describe('MOTOR_REACH.air: the measured air reach and its safe lookup', () => {
+  it('max rounds toward MORE reach, comfort toward LESS; terrain above the double jump is never landed on', async () => {
+    const { airReach, MOTOR_REACH, AIR_REACH_MAX } = await import('./motorReach');
+    expect(airReach(2, 0, 'solid', 'max')).toBeCloseTo(24.36, 2);
+    expect(airReach(0, 0, 'solid', 'max')).toBeCloseTo(15.57, 2);
+    // between grid points: max takes the next larger run-up and the next lower rise; comfort the opposite
+    expect(airReach(1, 0.5, 'solid', 'max')).toBeCloseTo(24.36, 2);
+    expect(airReach(1, 0.5, 'solid', 'comfort')).toBeCloseTo(14.9, 2);
+    expect(airReach(14, 4, 'terrain', 'max')).toBe(0);
+    expect(airReach(14, 3.75, 'terrain', 'max')).toBeCloseTo(16.61, 2);
+    expect(airReach(14, 4.01, 'solid', 'max')).toBe(0);
+    let top = 0;
+    for (const t of [MOTOR_REACH.air.maxSolid, MOTOR_REACH.air.maxTerrain]) for (const row of t) for (const v of row) top = Math.max(top, v);
+    expect(AIR_REACH_MAX).toBeCloseTo(top, 2);
+    // monotone in rise for max (reach never grows with the landing's height)
+    for (const row of MOTOR_REACH.air.maxSolid) for (let k = 1; k < row.length; k++) expect(row[k]).toBeLessThanOrEqual(row[k - 1] + 1e-9);
+  });
+});
