@@ -54,6 +54,8 @@ export interface FightOptions {
   heavies?: boolean;
   maxTime?: number;
   berserk?: boolean;
+  /** With heavies: how many fight (1 removes the second guard from the court; a measurement for the design). */
+  heavyCount?: number;
   trace?: (line: string) => void;
 }
 
@@ -65,6 +67,12 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   const p = w.real as Player;
   const E: EmpressActor = w.empress;
   const fire = fireField(w.sim.physics);
+  if ((o.heavies ?? true) && o.heavyCount === 1) {
+    const extra = w.heavies[1];
+    w.sim.actors = w.sim.actors.filter((a) => a !== extra);
+    w.heavies.splice(1, 1);
+    w.enemies.splice(w.enemies.indexOf(extra), 1);
+  }
   w.run(0.05);
   w.engage();
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;

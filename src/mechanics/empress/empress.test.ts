@@ -110,6 +110,30 @@ function windowOf(make: () => Court, ref: (w: Court) => number | null, act: (w: 
   return { ok, best };
 }
 
+describe('phase 2', () => {
+  it('at ≤ 50 % HP: one levitation (1.6 s charge) casts two patterns back to back; bossInfo().phase is 2', () => {
+    const w = court({ heavies: false, playerAt: P0 });
+    w.run(0.1);
+    w.engage();
+    w.empress.health.damage(EMPRESS.hp / 2 + 1);
+    expect(w.empress.bossInfo().phase).toBe(2);
+    const casts = () => w.empress.stats.casts.fan + w.empress.stats.casts.line + w.empress.stats.casts.ring;
+    let rises = 0;
+    let last = '';
+    w.run(8, () => w.input(), () => {
+      const a = w.empress.debug().act;
+      if (a === 'rise' && last !== 'rise') rises++;
+      last = a;
+      (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+      return rises === 1 && a === 'recover';
+    });
+    expect(rises).toBe(1);
+    expect(casts()).toBe(2);
+    const tel = firstTell(w).find((t) => Math.abs((t.p.duration as number) - (EMPRESS.levitate.rise + 1.6)) < 1e-9);
+    expect(tel).toBeDefined();
+  });
+});
+
 describe('avoidance windows with the real player (≥ 8 consecutive input frames)', () => {
   it('fan bolts: a sideways dodge roll pressed in a ≥ 8-frame window before impact avoids them', () => {
     // baseline impact frame (standing still), counted from the cast release
