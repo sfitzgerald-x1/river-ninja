@@ -621,6 +621,11 @@ export interface CharacterView {
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
+  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
