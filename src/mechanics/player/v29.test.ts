@@ -4,6 +4,7 @@
 // untouched. Numbers pinned from the measurement kit dir8.ts (before → after in the commit message).
 import { describe, expect, it } from 'vitest';
 import { alternate, analogTrace, angDiff, fresh, keys, oneHeld, releaseGap, turnTo, yawFor, yawOfVel, type Gait } from './dir8';
+import { analogExactTrace, climbableApproaches, dodgeAfterRelease, drift, hangTap, hash, keyboardTrace, sideFixtures, vineLeap } from './dir8b';
 import { LOCAL } from './motor';
 
 const GAITS: Gait[] = ['walk', 'run', 'sprint'];
@@ -44,11 +45,10 @@ describe('M-8DIR: keyboard 8-way', () => {
     });
   for (const g of ['run', 'sprint'] as Gait[])
     for (const first of ['W', 'D'] as const)
-      it(`${g}: releasing W and D 1–5 ticks apart (${first} first) stops along the diagonal — no facing or velocity snap; the stop is unchanged`, () => {
+      it(`${g}: releasing W and D 1–5 ticks apart (${first} first): the FACING stays on the diagonal (no snap); the body brakes as on main`, () => {
         for (const gap of [1, 2, 3, 5]) {
           const r = releaseGap(first, gap, g);
           expect(r.face, `${gap} ticks: facing`).toBeLessThan(5);
-          expect(r.vel, `${gap} ticks: velocity`).toBeLessThan(5);
         }
         // (the stop itself: the same brake as before — distance within the gap's extra travel)
         expect(releaseGap(first, 1, g).ticks).toBe(g === 'run' ? 9 : 12);
@@ -68,17 +68,58 @@ describe('M-8DIR: keyboard 8-way', () => {
     expect(angDiff(r.p.yaw, y0)).toBeGreaterThan(5);
   });
   for (const g of ['run', 'sprint'] as Gait[]) it(`${g}: W + D ↔ W every 20 ticks for 2 s — no wobble`, () => expect(alternate(g)).toBe(0));
-  it('a dodge pressed during the release grace goes along the diagonal', () => {
+  it('a dodge pressed during the release grace goes along the keys held NOW (the cardinal), as on main', () => {
+    expect(angDiff(dodgeAfterRelease(), yawFor('D'))).toBeLessThan(0.01);
+  });
+  it('a FRESH key press cancels the grace (W + D → W → D: the facing leaves the diagonal at once)', () => {
     const r = fresh();
-    r.run(60, keys('WD', 'run'));
-    r.step(keys('D', 'run')); // W released: grace
-    r.step({ down: ['right', 'dodge'], pressed: ['dodge'] });
-    const ev = r.events('dodge').at(-1)!;
-    expect(angDiff(Math.atan2(ev.dir.x, ev.dir.z), yawFor('WD'))).toBeLessThan(5);
+    r.run(60, keys('WD', 'sprint'));
+    r.step(keys('W', 'sprint'));
+    r.run(3, keys('D', 'sprint'));
+    expect(angDiff(r.p.yaw, yawFor('WD'))).toBeGreaterThan(5);
+  });
+  it('reset() forgets the keyboard history (a respawn after W + D)', () => {
+    const r = fresh();
+    r.run(30, keys('WD', 'run'));
+    r.p.body.reset({ x: 5, y: 0, z: 5 }, r.sim.physics, 0);
+    const m = r.p.body as unknown as { kbPrev: unknown; kbFaceYaw: unknown };
+    expect(m.kbPrev).toBe(null);
+    expect(m.kbFaceYaw).toBe(null);
+  });
+  it('MotorView.moveIntent: the unit direction of the keys held now (zero when none)', () => {
+    const r = fresh();
+    r.run(5, keys('WD', 'run'));
+    const d = yawFor('WD');
+    expect(r.p.body.moveIntent.x).toBeCloseTo(Math.sin(d), 6);
+    expect(r.p.body.moveIntent.z).toBeCloseTo(Math.cos(d), 6);
+    r.step(keys('D', 'run')); // (grace: the FACING holds; the intent is the key held now)
+    expect(angDiff(Math.atan2(r.p.body.moveIntent.x, r.p.body.moveIntent.z), yawFor('D'))).toBeLessThan(1e-6);
+    r.step({});
+    expect(r.p.body.moveIntent).toEqual({ x: 0, z: 0 });
   });
   it('analog input is untouched: a stick sweep traces the same positions as before (pinned)', () => {
     const t = analogTrace();
     expect(t.length).toBe(3477);
     expect([...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)).toBe(1898625293);
   });
+});
+
+// M-8DIR 2 (review of db0daba): the grace is FACING-ONLY — every trace below was measured on main's motor (before
+// M-8DIR, origin/main 5940a39) with dir8b.ts and must match exactly; db0daba failed every one of them.
+describe('M-8DIR 2: propulsion and parkour decisions are exactly main\'s', () => {
+  it('sprint W + D, release D holding W: the sideways drift equals main\'s (−0.1723 m; db0daba −0.909 m)', () => {
+    expect(drift()).toBeCloseTo(-0.1723153810408764, 6);
+  });
+  it('a kill volume 0.40 m and a deck edge 0.20 m beyond the body\'s side: no pip, no drop (as on main)', () => {
+    const o = sideFixtures();
+    expect(o.killPip).toBe(false);
+    expect(o.dropped).toBe(false);
+  });
+  it('on a vine: W + D for five ticks, release D, W + Space → the same as main (leaps up, stays attached)', () => expect(vineLeap()).toBe('climb>mantle z 3.65'));
+  it('hanging on the 4.1 m house: tap W + D on hang tick 4, then hold only D → keeps hanging (as on main)', () => expect(hangTap()).toBe('ledgeHang'));
+  it('168 W + D approaches to a climbable wall with a late D release: the first attached mode of every one equals main\'s', () => {
+    expect(hash(climbableApproaches().join(','))).toBe(1898145829);
+  });
+  it('a mixed keyboard script (turns, staggered releases, jumps): the position trace equals main\'s', () => expect(hash(keyboardTrace())).toBe(2475681765));
+  it('analog sticks at exact axis / diagonal values: the position trace equals main\'s', () => expect(hash(analogExactTrace())).toBe(682323392));
 });
