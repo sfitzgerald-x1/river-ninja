@@ -145,6 +145,8 @@ interface SwipeAction {
   baseTotal: number;
   /** The end of its active frames has been seen (the rhythm window is opened from that moment). */
   activeDone: boolean;
+  /** V2.4: the slide cut's body yaw on its first active frame (the wedge's heading is clamped around it). */
+  cutYaw0?: number;
   /** A step in another direction than the facing (the wide arc's sidestep, the back slash's hop), and from when (s). */
   stepYaw?: number;
   stepFrom?: number;
@@ -2028,9 +2030,18 @@ export class PlayerCombat implements PlayerCombatModule {
   wedgeOf(a: SwipeAction, motor: MotorView): Wedge {
     // the slide attack's blade sweeps low: from the feet up to COMBAT.slideAttack.yMax
     const c = a.move === 'slide' ? { x: motor.pos.x, y: motor.pos.y + a.spec.halfHeight, z: motor.pos.z } : motor.center();
-    // V2.3 B3: the slide cut's wedge FOLLOWS THE BODY — on every active frame it is evaluated along the motor's current
-    // yaw (the player may keep steering the slide; the cut sweeps wherever the body faces)
-    return facingWedge(c, a.move === 'slide' ? motor.yaw : a.yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
+    // V2.3 B3: the slide cut's wedge FOLLOWS THE BODY — on every active frame along the motor's current yaw — V2.4:
+    // CLAMPED to ± DEPTH.slideCutTurnMax of the body's yaw on the cut's FIRST active frame (crawl steering under a low
+    // ceiling snaps the yaw to the stick; one cut must never sweep the whole ring)
+    let yaw = a.yaw;
+    if (a.move === 'slide') {
+      if (a.cutYaw0 === undefined && inActive(a.t, a.spec)) a.cutYaw0 = motor.yaw;
+      const y0 = a.cutYaw0 ?? motor.yaw;
+      const lim = (DEPTH.slideCutTurnMax * Math.PI) / 180;
+      const off = Math.atan2(Math.sin(motor.yaw - y0), Math.cos(motor.yaw - y0));
+      yaw = y0 + clamp(off, -lim, lim);
+    }
+    return facingWedge(c, yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
   }
 
   /**

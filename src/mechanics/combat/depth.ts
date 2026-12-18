@@ -61,6 +61,10 @@ export const DEPTH = {
   // §11.10a: a sprint / slide attack whose camera (or lock) bearing is more than this many degrees off the run's
   // velocity is refused — the press is a plain swipe along the camera (Infinity: always turn and strike).
   specialRefuseDeg: 100,
+
+  // V2.4: the slide cut's wedge follows the body, CLAMPED to ± this many degrees of the body's yaw on the cut's first
+  // active frame (a crawl that snaps the yaw to the stick must not turn one cut into a 360° attack)
+  slideCutTurnMax: 25,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */

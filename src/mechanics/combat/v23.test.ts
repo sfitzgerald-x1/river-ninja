@@ -139,3 +139,44 @@ describe('V2.3 S: water below a deck edge does not stop a step that cannot reach
   });
 });
 void COMBAT;
+
+describe('V2.4: the slide cut follows the body, clamped to ± DEPTH.slideCutTurnMax of its first active frame', () => {
+  useDepth(ALL_ON);
+  const ringCut = (spin: boolean) => {
+    const w = makeArena(real, AT(-20, -25), 0);
+    w.settle();
+    for (let k = 0; k < stepAt(1.0); k++) w.step(look(w, w.input(['forward', 'sprint']), 0));
+    w.step(look(w, w.input(['forward', 'sprint', 'sneak'], ['sneak']), 0));
+    w.step(look(w, w.input(['forward', 'sprint', 'sneak']), 0), 8);
+    expect(w.m.mode).toBe('slide');
+    // a ring of 24 dummies, 2.0 m around where the cut will happen (placed now: they would block the run-up)
+    const c = { ...w.p.pos };
+    for (let k = 0; k < 24; k++) {
+      const a = (k * 2 * Math.PI) / 24;
+      w.sim.add(new TrainingDummy(dummy(70 + k, AT(c.x + Math.sin(a) * 2.0, c.z + 0.5 + Math.cos(a) * 2.0), { hp: 9999 })));
+    }
+    w.step(look(w, w.input(['forward', 'sprint', 'sneak'], ['attack']), 0));
+    const yaw = w.p.yaw;
+    const heads: number[] = [];
+    for (let k = 0; k < 25; k++) {
+      // the crawl's yaw snap simulated (the reviewer's repro): W → S on cut tick 6 — the body snaps 180° and stays there
+      if (spin && k >= 6) (w.m as unknown as { yaw: number }).yaw = yaw + Math.PI;
+      const v = w.kit.combat.activeVolume(w.m);
+      const y0 = (w.kit.combat as unknown as { action?: { cutYaw0?: number } }).action?.cutYaw0;
+      if (v && 'wedge' in v && y0 !== undefined) heads.push(angDiff(yawOfDir(v.wedge.dir), y0));
+      w.step(look(w, w.input(['sprint', 'sneak']), 0));
+    }
+    const hit = new Set(w.events('hit').filter((h) => h.kind === 'legSweep').map((h) => h.targetId));
+    return { hit: hit.size, heads };
+  };
+  it('W → S on cut tick 6 (the crawl snap turns the body 180°): every heading within ± 25° of the first active frame; at most one clamp-width more than the open cut', () => {
+    const open = ringCut(false);
+    const r = ringCut(true);
+    expect(r.heads.length).toBeGreaterThan(1);
+    // (heads: each active frame's heading off the cut's first-frame body yaw)
+    for (const h of r.heads) expect(h * (180 / Math.PI)).toBeLessThanOrEqual(25 + 1e-6);
+    console.log(`[V2.4] ring of 24: no spin ${open.hit} hit; spun ${r.hit} hit (heading offsets ${r.heads.map((h) => ((h * 180) / Math.PI).toFixed(1)).join(', ')}°)`);
+    // (25° of extra sweep at 2 m covers ≈ 1.7 dummies of the 24)
+    expect(r.hit).toBeLessThanOrEqual(open.hit + 2);
+  });
+});
