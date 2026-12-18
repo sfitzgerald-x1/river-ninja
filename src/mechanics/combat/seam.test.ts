@@ -588,6 +588,30 @@ describe('a queued attack never eats the jump-cancel (real player)', () => {
     }
   }
 
+  // hit-stop (0.1× steps) between the buffered attack and the jump leaves the buffer nearly spent on the jump step: it
+  // must survive the one deferred step and become the air swipe
+  for (const [k, attackAt, hit, jumpAt] of [
+    [0, 2, [5, 6, 7], 13],
+    [1, 2, [5, 6, 7], 13],
+    [2, 6, [9, 10, 11], 17],
+  ] as [number, number, number[], number][]) {
+    it(`combo entry ${k}: an attack buffered at tick ${attackAt} with hit-stop on ${hit.join(', ')} survives the jump at ${jumpAt} and becomes an air swipe`, () => {
+      const { w } = entry(k);
+      const jumpsBefore = w.events('jump').length;
+      for (let t = 1; t <= jumpAt + 1; t++) {
+        const pressed: Act[] = t === attackAt ? ['attack'] : t === jumpAt ? ['jump'] : [];
+        const released: Act[] = t === attackAt + 1 ? ['attack'] : [];
+        w.step(w.input([...pressed], pressed, released), 1, hit.includes(t) ? 0.1 * FIXED_DT : FIXED_DT);
+        if (t === jumpAt) {
+          expect(w.kit.combat.phase()).toBe('idle');
+          expect(w.events('jump').length - jumpsBefore).toBe(1);
+        }
+      }
+      expect(w.kit.combat.phase()).toBe('swipe');
+      expect(w.events('swipe').at(-1)).toMatchObject({ air: true });
+    });
+  }
+
   it("the finisher's recovery cannot be skipped on the ground by any jump + attack timing", () => {
     const fin = cancelAt(0) + cancelAt(1); // the finisher starts here; its normal end is fin + total(2)
     const normal = fin + total(2);

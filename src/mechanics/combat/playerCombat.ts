@@ -158,6 +158,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private holdT = 0;
   private chargeArmed = false;
   private buffer = 0;
+  /** The attack buffer survives the one step deferred by a jump-cancel (it must not expire before start() sees it). */
+  private carryAttack = false;
   // combo
   private lastIndex: number | null = null;
   private sinceSwipe = Infinity;
@@ -203,6 +205,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
+    this.carryAttack = false;
     this.lastIndex = null;
     this.assassin = null;
     this.drive = null;
@@ -231,7 +234,8 @@ export class PlayerCombat implements PlayerCombatModule {
       }
     } else this.regenT = 0;
     this.throwCd = Math.max(0, this.throwCd - dt);
-    this.buffer = Math.max(0, this.buffer - dt);
+    if (this.carryAttack) this.carryAttack = false;
+    else this.buffer = Math.max(0, this.buffer - dt);
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
     this.jumpPressT += dt;
     if (input.pressed.jump && this.action?.kind === 'swipe') this.jumpPressT = 0;
@@ -270,9 +274,11 @@ export class PlayerCombat implements PlayerCombatModule {
     // buffer and becomes an air swipe next step) — otherwise a pending attack would eat the jump and loop ground swipes
     const jumpCancelled = this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
-    this.assassin = this.action === null ? this.opening(ctx, self, motor) : null;
+    // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
+    this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
     if (!jumpCancelled) this.start(ctx, self, motor);
+    else if (this.buffer > EPS) this.carryAttack = true;
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     if (!this.holding && this.action?.kind !== 'windup') this.chargeArmed = false;
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;

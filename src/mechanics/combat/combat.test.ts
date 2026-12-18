@@ -1477,3 +1477,31 @@ describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only o
     expect(w.kit.combat.comboIndex()).toBe(1); // the next press continues the combo
   });
 });
+
+describe('jump-cancel step: no assassination prompt (the jump keeps priority)', () => {
+  it('E + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, E not replayed', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
+    w.settle();
+    w.setCamera(Math.PI); // the swipe goes the other way (-Z), away from the dummy
+    w.clear();
+    const s0 = COMBAT.swipes[0];
+    const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    w.step(w.input([], ['attack'])); // a swipe (not yet sneaking); the sneak — and so the behind opening — comes during it
+    w.step(w.input(['sneak'], [], ['attack']), from - 1);
+    expect(w.kit.combat.phase()).toBe('swipe');
+    w.step(w.input(['sneak', 'jump', 'interact'], ['jump', 'interact']));
+    expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.events('jump')).toHaveLength(1);
+    expect(w.events('assassinate')).toHaveLength(0);
+    expect(w.kit.combat.hud().prompt).toBeNull();
+    expect(w.m.grounded).toBe(false); // already airborne on the cancel step
+    w.step(w.input(['sneak']));
+    expect(w.events('assassinate')).toHaveLength(0); // E is not replayed
+    // control: the same opening once the swipe has simply ended on the ground shows the prompt
+    let n = 0;
+    while (!w.m.grounded && n++ < 90) w.step(w.input(['sneak']));
+    w.step(w.input(['sneak']), 3);
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+  });
+});
