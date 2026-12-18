@@ -203,7 +203,8 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     Object.assign(DEPTH, DEFAULTS);
     const ALL3 = ['berserk', 'fire', 'phase'] as const;
     const med = (xs: number[]) => { const v = [...xs].sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : NaN; };
-    const lines = ['── GAUNTLET2 · distinct seeds (vary) · splash 18/25 · Berserk cooldown from the effect\'s end'];
+    const lines = [`── GAUNTLET2 · distinct seeds (vary, reaction delay 0–${Number(env.REACT_MAX ?? 3)} frames) · splash 18/25 · Berserk cooldown from the effect's end`];
+    const react = Number(env.REACT_MAX ?? 3);
     const run = (name: string, bot: BotMaker, waves: number, n: number, abil: readonly ('berserk' | 'fire' | 'phase')[] = ALL3) => {
       let berserks = 0;
       const counted: BotMaker = (rng) => {
@@ -213,7 +214,7 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
           return b(s);
         };
       };
-      const rs = Array.from({ length: n }, (_, k) => fight({ ...base, bot: counted, size: 4, waves, radius: LAYOUTS_[k % 15][0], offset: LAYOUTS_[k % 15][1], seed: 1001 + k, vary: true, abilities: [...abil] }));
+      const rs = Array.from({ length: n }, (_, k) => fight({ ...base, bot: counted, size: 4, waves, radius: LAYOUTS_[k % 15][0], offset: LAYOUTS_[k % 15][1], seed: 1001 + k, vary: true, reactMax: react, abilities: [...abil] }));
       const won = rs.filter((r) => r.won);
       const fightOf = (r: (typeof rs)[number]) => (r.won ? waves : Math.min(waves, Math.floor(r.kills / 4) + 1));
       const deaths: Record<number, number> = {};

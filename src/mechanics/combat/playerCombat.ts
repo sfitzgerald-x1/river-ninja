@@ -1466,7 +1466,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const vel = { x: dir.x * sp, y: dir.y * sp, z: dir.z * sp };
     const bodies: { a: Actor; box: Box3; v: Vec3 }[] = [];
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || (bolt && bodyless(a))) continue;
+      if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) continue;
       bodies.push({ a, box: inflateBox(a.bounds(), radius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
     }
     let p = { ...o };
@@ -2304,8 +2304,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
-    // aim taken at the press; a lock target — or the auto pick the press went to — is re-aimed (led) from the current chest
-    const dir = (lt && (this.lockUnseen || (lt.alive() && this.throwLock(ctx)))) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
+    // Only a still-bodied, present auto pick is re-led. The unseen explicit lock keeps its frozen last-seen line.
+    const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
+    const dir = (lt && (this.lockUnseen || this.throwLock(ctx))) || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -2400,7 +2401,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (d) d.invulnerable = true;
     }
     if (d) {
-      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input);
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, (a) => !bodyless(a));
       this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
