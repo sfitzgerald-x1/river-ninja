@@ -1587,6 +1587,7 @@ export class Motor implements MotorView {
       return this.dodgeStep(k);
     }
     let speed = this.speedXZ();
+    const startedCrawling = this.crawling; // (the slide branch already steered on the tick the slide becomes a crawl)
     if (!this.crawling) {
       this.slideT += dt;
       if (k.wishMag > 0.1) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
@@ -1602,7 +1603,7 @@ export class Motor implements MotorView {
       //  active frames and the recovery; an ordinary crawl keeps its snap to the stick)
       const cut = d.anim?.anim === 'slideAttack';
       if (k.wishMag > 0.1 && !cut) this.slideYaw = yawOf(k.wish);
-      else if (k.wishMag > 0.1 && (d.anim?.time ?? Infinity) < COMBAT.slideAttack.startup - EPS) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
+      else if (k.wishMag > 0.1 && startedCrawling && (d.anim?.time ?? Infinity) < COMBAT.slideAttack.startup - EPS) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
       speed = MOVE.slideEndSpeed;
       if (this.canStand()) return this.endSlide(k);
     }
