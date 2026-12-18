@@ -292,12 +292,17 @@ export const COMBAT = {
   shurikenStuckTime: 4,
   shurikenRadius: 0.18,
   aimRange: 60, // camera ray length for the aim point
-  // AUTO-TARGET (user: "shurikens should auto lock on the nearest eligible enemy when within range"): with no lock-on,
-  // a throw goes to the best eligible hostile — alive, visible from the chest, within throwAutoRange and within
-  // throwAutoConeDeg of the camera's heading (so never someone behind you). Best = nearest, with enemies near the
-  // screen centre counted as closer (score = distance × (1 + angle / cone)). The pick is sticky (throwAutoSwitch).
+  // AUTO-TARGET (user: "shuriken and fireball should auto lock on the enemy in your line of sight with some margin of
+  // error, if no good candidate is found, it should then auto lock on the nearest valid enemy instead"): with no
+  // lock-on, a throw / Fire bolt goes (1) to the valid hostile closest to the aim ray within the AIM cone, else (2) to
+  // the NEAREST valid hostile on screen (within throwAutoConeDeg of the camera's heading: never someone behind the
+  // camera). Valid = alive, visible from the chest, in range. Sticky inside a tier (throwAutoSwitch). See
+  // shared/targeting.ts pickThrowTarget.
+  throwAimConeDeg: 9, // tier 1: half-angle around the aim ray (3D, from the camera)…
+  throwAimMargin: 1.2, // …plus this many metres of margin at the target's distance (atan(margin / distance)): near enemies need no pixel aim
+  throwAimMaxDeg: 25, // …capped here
   throwAutoRange: 20, // m
-  throwAutoConeDeg: 65, // half-angle around the camera heading (horizontal)
+  throwAutoConeDeg: 65, // tier 2: half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
   throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate
   throwLeadSpeedCap: 9, // m/s of the target's velocity that the throw leads (a sprinting target can out-run it)

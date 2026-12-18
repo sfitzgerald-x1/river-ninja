@@ -151,50 +151,87 @@ function isOblivious(a: Actor): boolean {
 }
 
 /**
- * AUTO-TARGET for a throw with no lock-on (COMBAT.throwAuto*): the eligible hostile with the lowest score, where
- * score = distance × (1 + headingAngle / cone) — the nearest, with enemies near the screen centre counted as closer.
- * Eligible: alive, within throwAutoRange of `origin` (the chest), within throwAutoConeDeg of the camera HEADING
- * (horizontal, so pitch does not matter and nobody behind the player qualifies) and visible from `origin`.
- * An enemy that has NOT noticed the player (awareness 'unaware' or 'suspicious') is eligible only within
- * throwAutoUnawareDeg of the crosshair (3D, from the camera): aim decides in stealth, the auto-lock serves fights.
- * `prev` (last step's pick) is kept while it stays eligible unless a rival scores below throwAutoSwitch × its score,
- * so the pick does not flicker. Combat calls it every step while a throw is possible and reports
- * CombatHud.throwTarget; a lock-on target always overrides it.
+ * AUTO-TARGET for a throw or a Fire bolt with no lock-on (user: "shuriken and fireball should auto lock on the enemy in
+ * your line of sight with some margin of error, if no good candidate is found, it should then auto lock on the nearest
+ * valid enemy instead"). Two tiers; a tier-1 candidate always beats a tier-2 one:
+ *   1. AIM: the valid hostile closest to the camera's aim ray (3D angle camera → chest), within
+ *      throwAimConeDeg + atan(throwAimMargin / distance from the camera), capped at throwAimMaxDeg — a fixed cone plus
+ *      a margin in metres, so a near enemy does not need a pixel-perfect aim. Best = smallest angle.
+ *   2. NEAREST: else the nearest valid hostile within throwAutoConeDeg of the camera HEADING (horizontal: what is on
+ *      screen; nobody behind the camera, so the HUD mark is always visible). Best = smallest distance from `origin`.
+ * Valid: alive, hostile, within `range` of `origin` (the chest) and visible from `origin`. An enemy that has NOT
+ * noticed the player (awareness 'unaware' / 'suspicious') is valid only in tier 1 and only within throwAutoUnawareDeg
+ * of the aim ray: aim decides in stealth, a throw aimed past a patrol still flies where it is aimed.
+ * `prev` (last step's pick) is kept while it stays valid IN THE SAME TIER as the best candidate unless that candidate
+ * scores below throwAutoSwitch × its score, so the pick does not flicker; a new tier-1 candidate replaces a tier-2
+ * `prev` at once. Combat calls it every step while a throw is possible and reports CombatHud.throwTarget; a lock-on
+ * target always overrides it. Allocation-free apart from Actor.bounds().
  */
-export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null): Actor | null {
-  const cone = (COMBAT.throwAutoConeDeg * Math.PI) / 180;
-  const unaware = (COMBAT.throwAutoUnawareDeg * Math.PI) / 180;
+const _chest: Vec3 = { x: 0, y: 0, z: 0 };
+let _tier = 0; // of the last throwScore() call: 1 aim, 2 nearest, 0 not valid
+function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, hx: number, hz: number, range: number, a: Actor, beatTier: number, beatScore: number): number {
+  _tier = 0;
+  if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
+  const b = a.bounds();
+  const cx = (b.min.x + b.max.x) / 2;
+  const cy = b.min.y + (b.max.y - b.min.y) * 0.6;
+  const cz = (b.min.z + b.max.z) / 2;
+  const dx = cx - origin.x;
+  const dy = cy - origin.y;
+  const dz = cz - origin.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist > range) return Infinity;
+  // 3D angle off the aim ray, from the camera
+  const ex = cx - view.cameraPos.x;
+  const ey = cy - view.cameraPos.y;
+  const ez = cz - view.cameraPos.z;
+  const el = Math.hypot(ex, ey, ez);
+  const aim = el < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (ex * view.aimDir.x + ey * view.aimDir.y + ez * view.aimDir.z) / el)));
+  const oblivious = isOblivious(a);
+  const tol = Math.min((COMBAT.throwAimMaxDeg * Math.PI) / 180, (COMBAT.throwAimConeDeg * Math.PI) / 180 + Math.atan2(COMBAT.throwAimMargin, Math.max(el, 1e-6)));
+  let tier = 0;
+  let score = Infinity;
+  if (aim <= (oblivious ? Math.min(tol, (COMBAT.throwAutoUnawareDeg * Math.PI) / 180) : tol)) {
+    tier = 1;
+    score = aim + dist * 1e-4; // the angle decides; distance only breaks ties
+  } else if (!oblivious) {
+    const flat = Math.hypot(dx, dz);
+    const head = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * hx + dz * hz) / flat)));
+    if (head <= (COMBAT.throwAutoConeDeg * Math.PI) / 180) {
+      tier = 2;
+      score = dist;
+    }
+  }
+  if (tier === 0) return Infinity;
+  // the sight line is the expensive part: only for a candidate that could win
+  if (beatTier !== 0 && (tier > beatTier || (tier === beatTier && score >= beatScore))) return Infinity;
+  _chest.x = cx;
+  _chest.y = cy;
+  _chest.z = cz;
+  if (!ctx.physics.lineOfSight(origin, _chest)) return Infinity;
+  _tier = tier;
+  return score;
+}
+
+export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null, range: number = COMBAT.throwAutoRange): Actor | null {
   const hl = Math.hypot(view.aimDir.x, view.aimDir.z);
   const hx = hl > 1e-6 ? view.aimDir.x / hl : 0;
   const hz = hl > 1e-6 ? view.aimDir.z / hl : 1;
-  const scoreOf = (a: Actor): number => {
-    if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
-    const chest = chestOf(a);
-    const dx = chest.x - origin.x;
-    const dz = chest.z - origin.z;
-    const dist = len3(sub3(chest, origin));
-    if (dist > COMBAT.throwAutoRange) return Infinity;
-    const flat = Math.hypot(dx, dz);
-    const ang = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * hx + dz * hz) / flat)));
-    if (ang > cone) return Infinity;
-    // STEALTH: an enemy that has not noticed the player is only auto-targeted when the crosshair is ON it, so a throw
-    // aimed past a patrol still flies where it is aimed (distraction throws) and the first stealth shot is deliberate
-    if (isOblivious(a) && angleTo(view.cameraPos, view.aimDir, chest) > unaware) return Infinity;
-    if (!ctx.physics.lineOfSight(origin, chest)) return Infinity;
-    return dist * (1 + ang / cone);
-  };
   let best: Actor | null = null;
+  let bestTier = 0;
   let bestScore = Infinity;
   for (const a of ctx.actors) {
-    const s = scoreOf(a);
-    if (s < bestScore) {
-      bestScore = s;
+    const s = throwScore(ctx, player, origin, view, hx, hz, range, a, bestTier, bestScore);
+    if (_tier !== 0) {
       best = a;
+      bestTier = _tier;
+      bestScore = s;
     }
   }
-  if (prev && prev !== best) {
-    const ps = scoreOf(prev);
-    if (ps < Infinity && bestScore >= ps * COMBAT.throwAutoSwitch) return prev;
+  if (prev && best && prev !== best) {
+    const ps = throwScore(ctx, player, origin, view, hx, hz, range, prev, 0, Infinity);
+    // sticky inside a tier (the + 0.02 keeps two near-zero aim angles from trading places every frame)
+    if (_tier === bestTier && bestScore + 0.02 >= (ps + 0.02) * COMBAT.throwAutoSwitch) return prev;
   }
   return best;
 }
