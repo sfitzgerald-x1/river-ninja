@@ -1,6 +1,7 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
+import type { PlayerCombatModule } from '../mechanics/shared/player';
 import type { Actor, BossId, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
@@ -42,9 +43,10 @@ let kit = createCombatKit();
 export const components = {
   // ?test=1 loads the greybox test range instead (handy for checking a single mechanic).
   buildLevel: (): Level => (new URLSearchParams(location.search).has('test') ? makeTestLevel() : buildRiverValley()),
-  createPlayer(sim: Sim, level: Level): Actor {
+  /** `wrapCombat` (optional): an input-mapping layer around the combat module (the steering movement's SteerDriver). */
+  createPlayer(sim: Sim, level: Level, wrapCombat?: (c: PlayerCombatModule) => PlayerCombatModule): Actor {
     kit = createCombatKit();
-    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
+    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: wrapCombat ? wrapCombat(kit.combat) : kit.combat });
     sim.add(p); // player first: enemies see this step's player state
     // subscribe the player to game events now, so a playerSpawn emitted before the first fixed step is not lost
     (p as { bindEvents?: (events: Sim['events']) => void }).bindEvents?.(sim.events);

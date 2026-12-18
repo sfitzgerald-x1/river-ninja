@@ -14,6 +14,7 @@ import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
+import { SteerDriver } from '../steer';
 import { components } from './registry';
 import { RunTracker, formatRunTime } from './run';
 
@@ -28,7 +29,11 @@ const touch = createTouchControls(input, stage.canvas);
 input.camera = cam;
 
 // --- mechanics ---------------------------------------------------------------------------------
-const player = components.createPlayer(sim, level);
+// STEERING MOVEMENT (user: "Movement yes"): W runs the way the character faces, A/D steer in arcs, S turns around;
+// the camera and mouse-look stay exactly as they were. The driver maps the raw camera-relative input onto the motor
+// each step (camera fields untouched) and hands combat the raw stick + the true camera yaw: attacks go where you look.
+const steer = new SteerDriver(level.spawns.playerYaw);
+const player = components.createPlayer(sim, level, (c) => steer.wrapCombat(c));
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 prepareNav(sim.physics);
@@ -116,7 +121,7 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
-  'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
+  'W run · A/D steer · S turn around · mouse look · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
   'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
   'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Fire · F Phase',
@@ -158,7 +163,7 @@ const loop = new Loop({
     }
     prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
-    let si = i;
+    let si = steer.map(i, player, dt);
     if (spawnT > 0 || awaitingStart) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
