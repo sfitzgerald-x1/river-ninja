@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Level } from '../core/contract';
+import type { DecorKind, Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { deepWaterBoxes } from './water';
@@ -404,6 +404,21 @@ describe('validateLevel', () => {
         }
     }, /patrol leg 0 .* \d+° grade/);
   });
+
+  it('route markers hang anywhere inside the bounds: a flag line 5 m up passes; one outside the level bounds fails', () => {
+    const lv = buildRiverValley(1);
+    const p = lv.spawns.player;
+    const mk = (id: number, x: number, y: number, z: number) => ({ id, kind: 'routeMarker' as DecorKind, pos: { x, y, z }, yaw: 0, scale: 4, seed: 1, tag: 'flags' });
+    const ok = structuredClone(lv);
+    ok.decor.push(mk(99401, p.x + 4, p.y + 5, p.z));
+    expect(validateLevel(ok).filter((m) => /decor 99401/.test(m))).toEqual([]);
+    const high = structuredClone(lv);
+    high.decor.push(mk(99402, p.x + 4, lv.bounds.max.y + 10, p.z));
+    expect(validateLevel(high).some((m) => /decor 99402 \(routeMarker\).*height outside level\.bounds/.test(m))).toBe(true);
+    const off = structuredClone(lv);
+    off.decor.push(mk(99403, lv.bounds.max.x + 10, p.y + 5, p.z));
+    expect(validateLevel(off).some((m) => /decor 99403 \(routeMarker\): outside level\.bounds/.test(m))).toBe(true);
+  }, 120000);
 
   it('slivers: a 0.1 m strip with an open top beside a wall is reported; a flush vine is not', () => {
     const lv = buildRiverValley(1);

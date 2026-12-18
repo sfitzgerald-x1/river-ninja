@@ -309,6 +309,12 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       continue;
     }
     if (d.kind === 'mist') continue;
+    // route markers hang where the line needs them (banners on walls, flag lines over gaps): any finite height inside
+    // the level's vertical bounds, no ground contact
+    if ((d.kind as string) === 'routeMarker') {
+      if (!Number.isFinite(d.pos.y) || d.pos.y < B.min.y || d.pos.y > B.max.y) out.push(`decor ${d.id} (routeMarker) ${fmt(d.pos)}: height outside level.bounds`);
+      continue;
+    }
     // a brazier's fire sits on its bronze stand, 0.885 × scale above the floor (World Art)
     if (d.kind === 'campfire' && d.tag === 'brazier') {
       const floor = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y).y;
