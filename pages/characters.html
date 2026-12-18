@@ -7,7 +7,37 @@
     <link rel="stylesheet" href="../src/style.css" />
   </head>
   <body>
-    <canvas id="game"></canvas>
+    <canvas id="game" aria-label="Animated ink characters"></canvas>
+    <header>
+      <a href="../index.html" title="All builds"
+        ><svg viewBox="0 0 42 42" aria-hidden="true">
+          <path fill="#b82419" d="M2 0L40 2 41 40 0 42Z" />
+          <path fill="#fff7df" d="M11 7Q17 25 5 36Q11 23 8 9M18 9L22 6L21 30L17 32M28 6L32 8Q30 29 34 35L27 33Z" /></svg
+        >River Ninja</a
+      >
+      <span>Motion studies</span>
+      <button id="help">Controls &nbsp; H</button>
+    </header>
+    <div id="names">
+      <div>River Ninja<small></small></div>
+      <div>Red Ninja<small></small></div>
+      <div>Shogun<small></small></div>
+    </div>
+    <nav aria-label="Animation controls">
+      <div class="group">
+        <button id="prev" aria-label="Previous pose">‹</button
+        ><select id="state" aria-label="Pose"></select
+        ><button id="next" aria-label="Next pose">›</button>
+      </div>
+      <div class="group">
+        <button id="pause">Pause</button><button id="flip">Flip</button><button id="run">Run across</button>
+      </div>
+      <div class="group">
+        <button id="out" aria-label="Zoom out">−</button><output id="zoom"></output
+        ><button id="in" aria-label="Zoom in">+</button>
+      </div>
+      <label>Charge <input type="range" id="charge" min="0" max="100" step="5" value="65" /></label>
+    </nav>
     <script type="module" src="../src/poc/characters/main.ts"></script>
   </body>
 </html>
