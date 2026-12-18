@@ -3,6 +3,8 @@ import { expect, it } from 'vitest';
 import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
 import { waterfall } from './falls';
+import { riverMeshes } from './pigment';
+import { makeTestLevel } from '../../core/testLevel';
 import { riverGeometry } from './river';
 
 const fall:Fall={lip:{x:-12,y:20,z:-56},foot:{x:-11.4,y:8,z:-57.4},dir:{x:-.486,z:-.874},halfWidth:5,drop:12};
@@ -33,6 +35,25 @@ it('never infers a cascade from a steep reach, even a short height jump',()=>{
     const g=riverGeometry(course([[0,0,0],[1,rise,0]]));
     expect(g.index!.count).toBe(0);g.dispose();
   }
+});
+
+it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reach widths',halfWidth=>{
+  const field=new T.Texture(), b=makeTestLevel().backdrop;
+  const f:Fall={lip:{x:0,y:9,z:0},foot:{x:0,y:1,z:1.5},dir:{x:0,z:1},drop:8,halfWidth};
+  const upper={...course([[0,9,-28],[0,9,-7]]),widths:[4,12]};
+  const lower={...course([[0,1,9.5],[0,1,32]]),widths:[11,4]};
+  const [head]=riverMeshes(upper,field,b,[f]), [pool]=riverMeshes(lower,field,b,[f]);
+  const [sheet,mist]=waterfall(f,field,[upper,lower]);
+  const p=sheet.geometry.attributes.position;
+  for(let j=0;j<4;j++) {
+    expect(p.getX(j)).toBeCloseTo(halfWidth,5);
+    expect(p.getX(p.count-4+j)).toBeCloseTo(-halfWidth,5);
+  }
+  for(let i=0;i<p.count;i+=4) expect(Math.hypot(p.getX(i),p.getZ(i)+7)).toBeLessThan(6);
+  expect(head.material.defines.CREST).toBe(true);
+  expect(pool.material.defines.PLUNGE).toBe(true);
+  expect(pool.material.uniforms.span.value).toBe(halfWidth);
+  for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
 });
 
 it('draws only explicit curtains, plumb below the lip, with spray at the authored foot',()=>{
