@@ -10,7 +10,9 @@ import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { HEAVY } from '../shared/tuning';
-import { at, flatLevel, setup, solid, spawn, type World } from './testkit';
+import { terrainFromFn } from '../../core/terrain';
+import { emptyInput } from '../../core/input';
+import { at, flatLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
 class StubBoss implements Actor {
   readonly kind = 'shogun' as const;
@@ -208,6 +210,95 @@ describe('job 3.7a: a proper way ROUND a fire', () => {
     ignite(w, at(-4, 0, 4), 1.2);
     const res = walkHome(w, h, post, -12);
     console.log(`[route] Empress order (moved after the restore): home ${res.home.toFixed(2)} s, in fire ${res.inFire}`);
+    expect(res.inFire).toBe(0);
+    expect(res.home).toBeGreaterThan(0);
+  });
+  it('the guard STARTS IN SHALLOW WATER (her court: a 3 m channel along z 0.5–3.5, the bed 0.2 m down, its banks sloping up): the route is found, home within 8 s, never in fire', () => {
+    const post = at(-4, 0, 6);
+    const level = court();
+    // the bed: 0.2 m down for |z − 2| ≤ 1.2, sloping back up to 0 at |z − 2| = 1.5 (a 0.5 m terrain grid)
+    level.terrain = terrainFromFn(-60, -60, 0.5, 241, 241, (_x, z) => {
+      const d = Math.abs(z - 2);
+      return d <= 1.2 ? -0.2 : d >= 1.5 ? 0 : -0.2 * (1.5 - d) / 0.3;
+    });
+    // and SHALLOW water in it (wadeable, not a deepWater zone: ordinary walkable ground for the route)
+    level.rivers.push({ points: [{ x: -19, y: 2 }, { x: 19, y: 2 }], widths: [3, 3], surfaceY: [-0.05, -0.05], flow: 0.6 });
+    const { w, h } = restored(level, at(-4, 0, 6), post);
+    expect(w.sim.physics.waterAt(-4, 2)?.depth ?? 0).toBeGreaterThan(0.1);
+    h.standDown(w.ctx(), { restore: true });
+    w.step();
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    ignite(w, at(-4, 0, 4), 1.2);
+    const res = walkHome(w, h, post, -12);
+    console.log(`[route] channel bank: home ${res.home.toFixed(2)} s, in fire ${res.inFire}`);
+    expect(res.inFire).toBe(0);
+    expect(res.home).toBeGreaterThan(0);
+  });
+});
+
+describe('job 3.8: separation never pushes a boss guard into fire or out of its court; a body never stalls the way home', () => {
+  function realWorld(level: Level, extra: ReturnType<typeof spawn>[] = []) {
+    const w = setupReal([spawn(301, at(-4, 0, 6), Math.PI), ...extra], at(10, 0, -10), level, 0);
+    const boss = new StubBoss(900, at(3, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    return { w, h: w.heavies[0] as unknown as G };
+  }
+  const walkInto = (w: World, target: Vec3, frames: number, probe: () => void) => {
+    for (let i = 0; i < frames; i++) {
+      const p = w.player.pos;
+      w.step({ ...emptyInput(), move: { x: 0, y: 1 }, cameraYaw: Math.atan2(target.x - p.x, target.z - p.z) });
+      probe();
+    }
+  };
+  it('BLOCKER: a radius-1.209 patch on its post; the restored guard settled at its edge; the real player walks straight into him for 4 s → 0 frames in fire', () => {
+    const { w, h } = realWorld(court());
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2.5 });
+    ignite(w, at(-4, 0, 6), 1.209);
+    h.standDown(w.ctx(), { restore: true });
+    w.run(3); // settles at the fire's edge (≈ 1 cm outside it)
+    Object.assign(w.player.pos, { x: -4, y: 0, z: 1.5 });
+    const fire = fireField(w.sim.physics);
+    let inFire = 0;
+    let moved = 0;
+    const p0 = { ...h.pos };
+    let closest = Infinity;
+    walkInto(w, h.pos, 240, () => {
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+      moved = Math.max(moved, distXZ(h.pos, p0));
+      closest = Math.min(closest, distXZ(h.pos, w.player.pos));
+    });
+    console.log(`[route] pushed toward a patch on its post: in fire ${inFire}, max displacement ${moved.toFixed(2)} m, closest ${closest.toFixed(2)} m`);
+    expect(closest).toBeLessThan(R + 0.45); // the player really presses him
+    expect(inFire).toBe(0);
+  });
+  it('BLOCKER: at the x −4.9 court edge a body pressing a returning guard outward → 0 frames outside the court', () => {
+    const { w, h } = realWorld(court(-4.9));
+    Object.assign(h.pos, { x: -4.39, y: 0.001, z: 4 }); // 1 cm inside the court's inset edge
+    h.standDown(w.ctx(), { restore: true });
+    Object.assign(w.player.pos, { x: -3.65, y: 0, z: 4 }); // overlapping him from +x
+    let outside = 0;
+    walkInto(w, h.pos, 180, () => {
+      if (h.pos.x - R < -4.9 - 1e-6) outside++;
+    });
+    expect(outside).toBe(0);
+  });
+  it('SHOULD: a stood-down squad-mate at (−5.5, 0, 3.1) beside the left tangent: the guard tries the other side and gets home within 8 s', () => {
+    const level = court();
+    const w = setup([spawn(301, at(-4, 0, 6), Math.PI), spawn(302, at(-5.5, 0, 3.1), Math.PI)], at(50, 0, -50), level, 0);
+    const boss = new StubBoss(900, at(3, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies.find((x) => x.id === 301) as unknown as G;
+    const mate = w.heavies.find((x) => x.id === 302) as unknown as G;
+    mate.standDown(w.ctx());
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    ignite(w, at(-4, 0, 4), 1.2);
+    h.standDown(w.ctx(), { restore: true });
+    const res = walkHome(w, h, at(-4, 0, 6), -12, 8);
+    console.log(`[route] squad-mate beside the left tangent: home ${res.home.toFixed(2)} s, in fire ${res.inFire}`);
     expect(res.inFire).toBe(0);
     expect(res.home).toBeGreaterThan(0);
   });
