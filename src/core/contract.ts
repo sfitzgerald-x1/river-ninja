@@ -157,6 +157,12 @@ export interface Solid {
   tag?: string;
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
+  /**
+   * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
+   * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,
+   * so you collide with the visible bark and not the box corners. Wall contacts report the radial normal.
+   */
+  shape?: 'box' | 'cylinder';
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */

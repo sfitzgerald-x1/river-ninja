@@ -5,6 +5,63 @@ import type { Level, River, Solid, Zone, ZoneKind } from './contract';
 import { MAX_WALK_SLOPE_DEG } from './contract';
 import type { Box3, Vec3 } from './math';
 import { boxesOverlap, segmentBox } from './math';
+
+/** Does solid `s` overlap box `b`? Boxes by AABB; 'cylinder' solids by circle-vs-rect in x/z (plus the y range). */
+export function solidOverlaps(s: Solid, b: Box3): boolean {
+  if (!boxesOverlap(s.box, b)) return false;
+  if (s.shape !== 'cylinder') return true;
+  const cx = (s.box.min.x + s.box.max.x) / 2;
+  const cz = (s.box.min.z + s.box.max.z) / 2;
+  const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
+  const px = Math.max(b.min.x, Math.min(cx, b.max.x));
+  const pz = Math.max(b.min.z, Math.min(cz, b.max.z));
+  return (px - cx) ** 2 + (pz - cz) ** 2 < r * r;
+}
+
+/** Horizontal unit normal pointing from a cylinder solid's axis toward (x, z). */
+function radialNormal(s: Solid, x: number, z: number): Vec3 {
+  const dx = x - (s.box.min.x + s.box.max.x) / 2;
+  const dz = z - (s.box.min.z + s.box.max.z) / 2;
+  const l = Math.hypot(dx, dz) || 1;
+  return { x: dx / l, y: 0, z: dz / l };
+}
+
+/** Segment vs vertical cylinder (inscribed in s.box): entry t in [0,1] and normal, or null. */
+function segmentCylinder(from: Vec3, d: Vec3, s: Solid): { t: number; normal: Vec3 } | null {
+  const cx = (s.box.min.x + s.box.max.x) / 2;
+  const cz = (s.box.min.z + s.box.max.z) / 2;
+  const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
+  const ox = from.x - cx;
+  const oz = from.z - cz;
+  const inY = (t: number) => {
+    const y = from.y + d.y * t;
+    return y >= s.box.min.y - 1e-9 && y <= s.box.max.y + 1e-9;
+  };
+  // starts inside the cylinder (within its height): hit at t=0
+  if (ox * ox + oz * oz <= r * r && inY(0)) return { t: 0, normal: radialNormal(s, from.x, from.z) };
+  const a = d.x * d.x + d.z * d.z;
+  let best: { t: number; normal: Vec3 } | null = null;
+  if (a > 1e-12) {
+    const bq = 2 * (ox * d.x + oz * d.z);
+    const c = ox * ox + oz * oz - r * r;
+    const disc = bq * bq - 4 * a * c;
+    if (disc >= 0) {
+      const t = (-bq - Math.sqrt(disc)) / (2 * a);
+      if (t >= 0 && t <= 1 && inY(t)) best = { t, normal: radialNormal(s, from.x + d.x * t, from.z + d.z * t) };
+    }
+  }
+  // caps (top / bottom)
+  if (Math.abs(d.y) > 1e-12) {
+    for (const [y, ny] of [[s.box.max.y, 1], [s.box.min.y, -1]] as const) {
+      const t = (y - from.y) / d.y;
+      if (t < 0 || t > 1 || (best && t >= best.t)) continue;
+      const x = from.x + d.x * t - cx;
+      const z = from.z + d.z * t - cz;
+      if (x * x + z * z <= r * r) best = { t, normal: { x: 0, y: ny, z: 0 } };
+    }
+  }
+  return best;
+}
 import { Heightfield } from './terrain';
 
 /** A moving body: vertical box of half-width `radius` (x/z) and `height`; `pos` is FEET. */
@@ -115,10 +172,10 @@ export class PhysicsWorld {
         for (const s of arr) {
           if (this.marks.get(s) === st) continue;
           this.marks.set(s, st);
-          if (boxesOverlap(s.box, b)) out.push(s);
+          if (solidOverlaps(s, b)) out.push(s);
         }
       }
-    for (const s of this.dynamic) if (boxesOverlap(s.box, b)) out.push(s);
+    for (const s of this.dynamic) if (solidOverlaps(s, b)) out.push(s);
     return out;
   }
 
@@ -260,6 +317,48 @@ export class PhysicsWorld {
       break;
     }
     if (hit) {
+      if (hit.shape === 'cylinder') {
+        // Round stem: push the body's footprint out of the circle along the radial direction (so a body slides
+        // AROUND a trunk instead of catching on box corners) and cancel only the velocity component into the stem.
+        const cx = (hit.box.min.x + hit.box.max.x) / 2;
+        const cz = (hit.box.min.z + hit.box.max.z) / 2;
+        const r = Math.min(hit.box.max.x - hit.box.min.x, hit.box.max.z - hit.box.min.z) / 2;
+        const px = Math.max(bb.min.x, Math.min(cx, bb.max.x));
+        const pz = Math.max(bb.min.z, Math.min(cz, bb.max.z));
+        const dist = Math.hypot(px - cx, pz - cz);
+        const ox = body.pos.x;
+        const oz = body.pos.z;
+        let pushed = false;
+        if (dist > 1e-6) {
+          const nx = (px - cx) / dist;
+          const nz = (pz - cz) / dist;
+          const push = r - dist + EPS;
+          body.pos.x += nx * push;
+          body.pos.z += nz * push;
+          if (this.querySolids(bodyBox(body)).some((s) => s.box.max.y > body.pos.y + EPS)) {
+            body.pos.x = ox;
+            body.pos.z = oz;
+          } else {
+            pushed = true;
+            const vn = body.vel.x * nx + body.vel.z * nz;
+            if (vn < 0) {
+              body.vel.x -= vn * nx;
+              body.vel.z -= vn * nz;
+              c.impact.x += vn * nx;
+              c.impact.z += vn * nz;
+            }
+            c.walls.push({ normal: { x: nx, y: 0, z: nz }, solid: hit });
+          }
+        }
+        if (!pushed) {
+          // centre inside the footprint (or the push is blocked): undo this axis' step
+          body.pos[ax] -= d;
+          c.walls.push({ normal: radialNormal(hit, body.pos.x, body.pos.z), solid: hit });
+          c.impact[ax] = body.vel[ax];
+          body.vel[ax] = 0;
+        }
+        return;
+      }
       if (d > 0) body.pos[ax] = hit.box.min[ax] - body.radius - EPS;
       else body.pos[ax] = hit.box.max[ax] + body.radius + EPS;
       const normal = { x: 0, y: 0, z: 0 };
@@ -334,7 +433,7 @@ export class PhysicsWorld {
     ];
     for (const [p, n] of probes) {
       const s = this.querySolids(p)[0];
-      if (s) c.walls.push({ normal: n, solid: s });
+      if (s) c.walls.push({ normal: s.shape === 'cylinder' ? radialNormal(s, body.pos.x, body.pos.z) : n, solid: s });
     }
   }
 
@@ -347,7 +446,7 @@ export class PhysicsWorld {
     };
     let best: RayHit | null = null;
     for (const s of this.querySolids(q)) {
-      const h = segmentBox(from, d, s.box);
+      const h = s.shape === 'cylinder' ? segmentCylinder(from, d, s) : segmentBox(from, d, s.box);
       if (h && (!best || h.t < best.t)) best = { t: h.t, normal: h.normal, solid: s, point: { x: from.x + d.x * h.t, y: from.y + d.y * h.t, z: from.z + d.z * h.t } };
     }
     // terrain march
