@@ -807,3 +807,111 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------- v4.3 review fixes
+describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealth veto', () => {
+  const pushX = (w: ReturnType<typeof setup>, n: NinjaActor, kb: Vec3) => {
+    const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+    h.knockback = { ...kb };
+    return deliverHit(w.ctx(), n, h);
+  };
+  it('B-a: a natural slash tell on a 3 m deck, the player then across the gap: the lunge never drops more than TACTICS.pushMaxDrop', () => {
+    const decks = [solid(box3(-10, 0, -5, 0, 3, 8)), solid(box3(1.9, 0, -5, 10, 3, 8))];
+    const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), flatLevel(decks));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let struck = false;
+    let minY = Infinity;
+    for (let i = 0; i < 100; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      const a = n.debug().action;
+      // during the tell he steps across the gap onto the other deck (same height), in the blade's view
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { x: 2.3, y: 3.001, z: 0 };
+      }
+      if (a === 'strike') struck = true;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y); // (a later pursuit drop link is legal)
+    }
+    if (LOG) console.log(`[v4.3 B-a] strike ${struck}, lowest feet in strike / recover ${minY.toFixed(3)} m`);
+    expect(moved && struck).toBe(true);
+    expect(n.debug().lastKnown?.x).toBeCloseTo(2.3, 1); // the lunge aimed across the gap
+    expect(minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop);
+  });
+  it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    pushX(w, n, { x: -9, y: 0, z: 0 }); // primes any cache with the distant water
+    w.run(0.6, emptyInput(), () => (w.player.health.invuln = 5));
+    const x = n.pos.x;
+    w.sim.physics.level.zones = [zone('killVolume', box3(x + 0.49, -0.2, -3, x + 3, 2, 3))];
+    n['flinchImmunity'] = 0;
+    pushX(w, n, { x: 9, y: 0, z: 0 });
+    let inZone = false;
+    w.run(0.6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
+    });
+    expect(n.alive()).toBe(true);
+    expect(inZone).toBe(false);
+  });
+  it('S-a: overlapping water zones do not pin a blade — a push travels toward the union\'s exit', () => {
+    const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(-4, -1, -3, 0.12, 0.5, 3)), zone('deepWater', box3(-0.12, -1, -3, 4, 0.5, 3))]));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n['backstepCd'] = 99;
+    const z0 = n.pos.z;
+    pushX(w, n, { x: 0, y: 0, z: 9 });
+    let maxZ = z0;
+    w.run(2.3, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      maxZ = Math.max(maxZ, n.pos.z);
+    });
+    if (LOG) console.log(`[v4.3 S-a] pushed ${(maxZ - z0).toFixed(3)} m through overlapping water`);
+    expect(maxZ - z0).toBeGreaterThan(1.5);
+  });
+  it('S-b: one HIDDEN frame while cover already blocks the view is no stealth loss (no replay); a hidden veto in the open still replays', () => {
+    const run = (wall: boolean, hiddenFrames: number, dist: number) => {
+      const w = setup([spawn(900, at(0, 0, dist), PI)], at(0, 0, 0), flatLevel());
+      w.run(0.05);
+      const n = w.ninjas[0];
+      n.notice(w.ctx(), w.player.pos, 'group');
+      w.run(1, emptyInput(), () => (w.player.health.invuln = 5));
+      if (wall) w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, dist / 2 - 0.1, 3, 3, dist / 2 + 0.1), 'wood'), tag: 'gate' }]);
+      const st = w.player.stealth.bind(w.player);
+      let k = 0;
+      w.player.stealth = () => (k < hiddenFrames ? { ...st(), hidden: true } : st());
+      let reacted = false;
+      w.run(1, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+        k++;
+      });
+      const latched = n['lostToStealth'] as boolean;
+      w.player.stealth = st;
+      w.sim.physics.setDynamicSolids([]);
+      w.run(1.5, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.view().anim === 'alerted') reacted = true;
+      });
+      return { reacted, latched };
+    };
+    // cover + one hidden frame inside the reveal range: cover blocked the view, not his stealth → no loss, no replay
+    expect(run(true, 1, 1.8)).toEqual({ reacted: false, latched: false });
+    // hidden beyond the reveal range in the open: the profile itself vetoed the sighting → a stealth loss is recorded
+    const w = setup([spawn(900, at(0, 0, 8), PI)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true });
+    w.run(0.4, emptyInput(), () => (w.player.health.invuln = 5));
+    expect(distXZ(n.pos, w.player.pos)).toBeGreaterThan(2.5); // still outside the reveal range
+    expect(n['lostToStealth']).toBe(true);
+  });
+});
