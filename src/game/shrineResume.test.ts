@@ -117,7 +117,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     const key = { level: 'test', seed: 0 };
     const level = shrineLevel();
     const g = boot(level);
-    const store = new RunStore(mem, key, false, () => 0, 'tab-1');
+    const store = new RunStore(mem, key, false, null); // (no locks: the single-writer fallback)
     store.load();
     walkToShrine(g);
     for (let i = 0; i < 60; i++) step(g, ['forward']);
@@ -130,7 +130,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
 
     // reload: a new page, a fresh level and sim
     const level2 = shrineLevel();
-    const store2 = new RunStore(mem, key, false, () => 0, 'tab-2');
+    const store2 = new RunStore(mem, key, false, null);
     const saved = store2.load()!;
     expect(saved).toMatchObject({ shrine: SHRINE.id, time: r.time });
     applySaveToLevel(level2, saved);

@@ -22,7 +22,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePoint, shrinesOf } from './resume';
-import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -53,14 +53,17 @@ const storage = ((): SaveStorage | null => {
     return null;
   }
 })();
-const store = new RunStore(storage, levelKey(params), PRACTICE);
-if (params.has('newrun')) {
-  store.clear(false); // a fresh run that saves as it goes; drop the param so a reload resumes it
+// one writer at a time (Web Locks): the tab holding `river-ninja.run.<level>.<seed>` saves; others play unsaved
+const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks ?? null;
+const store = new RunStore(storage, levelKey(params), PRACTICE, locks);
+const NEW_RUN = params.has('newrun');
+if (NEW_RUN) {
+  store.clear(false); // a fresh run (done once this tab is the writer) that saves as it goes; a reload then resumes it
   const q = new URLSearchParams(location.search);
   q.delete('newrun');
   history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
 }
-const saved: RunSave | null = params.has('newrun') ? null : store.load();
+const saved: RunSave | null = NEW_RUN ? null : store.load();
 // the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
 const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
 const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
@@ -244,6 +247,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       if (pt.name) toast(pt.name);
     }
     runLive = true;
+    if (store.role === 'reader') readerNotice();
     hideBootVeil();
   }
   awaitingStart = false;
@@ -302,13 +306,26 @@ function writeSave(): void {
 }
 // unload flushes always land when anything changed (no time throttle: a reload right after an event save must keep the
 // newer clock, kills and pickups)
-window.addEventListener('pagehide', () => writeSave());
-// another tab wrote or cleared this run: this tab goes stale and never writes over it (no rollback, no resurrection)
-window.addEventListener('storage', (e) => store.observe(e.key, e.newValue));
-store.onStale = () => toast('This run continues in another tab; progress here is not saved');
+window.addEventListener('pagehide', () => {
+  writeSave(); // the final flush, then let the next tab become the writer
+  store.release();
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) void store.acquire(); // back from the bfcache: ask for the lock again
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') writeSave();
 });
+const readerNotice = () =>
+  toast(NEW_RUN ? 'A new run here, but another tab holds this run: progress here isn’t saved' : 'This run continues in another tab; progress here isn’t saved');
+// (the lock answers during loading, behind the boot veil: show the notice once the run starts)
+store.onReader = () => runLive && readerNotice();
+store.onConflict = () => {
+  // the previous writer saved after this page read the save: start again from the newest one (before the run starts)
+  if (!runLive) location.reload();
+  else toast('This run moved on in another tab; progress here isn’t saved');
+};
+void store.acquire();
 
 /** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
 function stepShrines(): void {
@@ -383,7 +400,8 @@ if (DEBUG_UI)
         sim.context(emptyInput(), FIXED_DT),
       ),
     save: () => buildSave(),
-    stored: () => store.load(),
+    stored: () => new RunStore(storage, levelKey(params), false).load(),
+    role: () => store.role,
   };
 
 // a brief game-side toast (shrine names); the ink HUD has no slot for it yet

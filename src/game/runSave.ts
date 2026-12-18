@@ -1,8 +1,8 @@
 // The run save (user: "Reloading the site should start you back at the last checkpoint with the latest timer"). Owned by
 // the captain. Pure: no DOM, no three; the game passes `localStorage` (or nothing) as the storage.
 //
-// One run per level and seed; every page session writes ONLY its own key `river-ninja.run.<level>.<seed>.<session>` (see
-// RunStore: no two tabs ever write the same key, so there is no read-then-write race). It holds everything a resume needs: the last village
+// One save per level and seed (`river-ninja.run.<level>.<seed>`), written by ONE tab at a time (RunStore: the Web Locks
+// API picks the writer; other tabs play but never save). It holds everything a resume needs: the last village
 // shrine reached (and its validated resume pose), the run clock, kills (+ the spawn ids already counted), deaths, the
 // bosses beaten, the bells rung and abilities granted, the spawn ids that stay dead and the spent pickups.
 //   - practice starts (?at=…) never read or write it (RunStore with practice = true is inert);
@@ -54,39 +54,8 @@ export interface RunSave {
   /** Spent pickup ids. */
   spent: number[];
   savedAt: number;
-  /** Per-session monotonic revision (stamped by RunStore). */
+  /** Monotonic revision of the stored record (stamped by RunStore: each write is the stored rev + 1). */
   rev?: number;
-  /** The page session that wrote it (stamped by RunStore). */
-  session?: string;
-  /** The run's lineage: created at a fresh start, inherited by every page that resumes it (stamped by RunStore). */
-  runId?: string;
-  /** The newest clear the writing session knew of (ms): a record whose floor is below the newest clear anywhere is dead
-   *  (written by a tab that had not seen that clear). Stamped by RunStore. */
-  floor?: number;
-}
-
-/** What a clear leaves behind in the clearing session's key: a tombstone. `at` (ms) becomes the floor every live run
- *  must have seen. */
-export interface ClearedRecord {
-  cleared: true;
-  rev: number;
-  session: string;
-  at: number;
-}
-
-export type StoredRecord = { kind: 'none' } | { kind: 'save'; save: RunSave } | { kind: 'cleared'; rev: number; session: string; at: number };
-
-/** Classify a stored value: a run save, a clear tombstone, or nothing usable (absent, corrupt, another level). */
-export function readRecord(raw: string | null, key: { level: string; seed: number }): StoredRecord {
-  if (!raw) return { kind: 'none' };
-  try {
-    const o = JSON.parse(raw) as Partial<ClearedRecord>;
-    if (o && o.cleared === true && fin(o.rev)) return { kind: 'cleared', rev: o.rev, session: typeof o.session === 'string' ? o.session : '', at: fin(o.at) ? o.at : 0 };
-  } catch {
-    return { kind: 'none' };
-  }
-  const save = parseSave(raw, key);
-  return save ? { kind: 'save', save } : { kind: 'none' };
 }
 
 /** Run progress order: more bosses, then more shrines, then more time. >0 when `a` is further along than `b`. */
@@ -167,116 +136,116 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     spent,
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
     rev: fin(o.rev) ? o.rev : 0,
-    session: typeof o.session === 'string' ? o.session : '',
-    runId: typeof o.runId === 'string' ? o.runId : 'legacy',
-    floor: fin(o.floor) ? o.floor : 0,
   };
 }
 
 export const serializeSave = (s: RunSave): string => JSON.stringify(s);
 
-const newId = (): string => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+/** The part of the Web Locks API the store uses (`navigator.locks`). */
+export interface LockManagerLike {
+  request(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
+}
 
-/** One stored record with its key. */
-interface Found {
-  key: string;
-  rec: StoredRecord;
+/** Keys earlier builds wrote for this level + seed: per-session keys `<saveKey>.<session>` (round 4). */
+function isSessionKey(base: string, k: string): boolean {
+  return k.startsWith(base + '.') && !k.slice(base.length + 1).includes('.');
 }
 
 /**
- * The run save for one level + seed, race-free across tabs. Inert for practice starts, after a close (victory / New run)
- * and once STALE.
+ * Migration from earlier builds: the furthest live run among the single key and any per-session keys. A run is live
+ * unless a clear newer than what its writer knew exists (their own `floor` / tombstone `at` fields; used here only).
+ */
+export function pickMigrated(values: readonly (string | null)[], key: { level: string; seed: number }): RunSave | null {
+  let floor = 0;
+  const saves: { save: RunSave; floor: number }[] = [];
+  for (const raw of values) {
+    if (!raw) continue;
+    let o: { cleared?: unknown; at?: unknown; floor?: unknown };
+    try {
+      o = JSON.parse(raw) as typeof o;
+    } catch {
+      continue;
+    }
+    if (o && o.cleared === true) {
+      floor = Math.max(floor, fin(o.at) ? o.at : 0);
+      continue;
+    }
+    const save = parseSave(raw, key);
+    if (!save) continue;
+    const f = fin(o.floor) ? o.floor : 0;
+    floor = Math.max(floor, f);
+    saves.push({ save, floor: f });
+  }
+  let best: RunSave | null = null;
+  for (const c of saves) if (c.floor >= floor && (!best || compareProgress(c.save, best) > 0)) best = c.save;
+  return best;
+}
+
+export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'single';
+
+/**
+ * The run save for one level + seed, with ONE writer at a time (no cross-tab merging: localStorage has no
+ * compare-and-set).
  *
- * WRITES: each page session writes only its OWN key, `<saveKey>.<session>`: a save `{ …run, rev, session, runId, floor,
- * savedAt }` or a tombstone `{ cleared, rev, session, at }`. Two tabs never write the same key, so localStorage's lack of
- * compare-and-set cannot lose another tab's revision. Writes are deduped (an identical snapshot is not rewritten), never
- * throttled by time.
- *
- * LOAD: read every key of this level + seed (and the pre-session legacy key). The floor is the newest clear anywhere (a
- * tombstone's `at`, or a save's inherited `floor`); saves below it are dead (written by a tab that never saw that clear:
- * no resurrection). Of the live saves, the most advanced run wins (bosses, then shrines, then time): a stale tab's
- * older snapshot can never shadow the active run. Dead records and superseded tombstones of other sessions are
- * garbage-collected (deleting a dead record is harmless even if its tab rewrites it: the rewrite is dead too).
- *
- * STALE: the window `storage` event (observe) marks this tab stale when another session clears after this tab's floor,
- * or writes this run's lineage at least as far along as this tab: it stops writing.
- *
- * FINISH (victory) clears only a run this tab still owns: no other session has written this run's lineage since this tab
- * last read it, and no newer clear exists. Otherwise it writes no tombstone (only drops its own key). New run / ?newrun
- * (clear) is an unconditional fresh start.
+ * - Every page READS the save at boot (load; synchronous, so the level can be built from it).
+ * - acquire(): `navigator.locks.request(<saveKey>, { ifAvailable: true })`, held for the page's lifetime (release() on
+ *   pagehide). The holder is THE writer: it saves, clears (victory, New run, ?newrun) and migrates old keys. A tab that
+ *   does not get the lock plays but never writes (`reader`). Closing the writer frees the lock; the next tab opened
+ *   becomes the writer and loads the latest save.
+ * - If the save changed between this page's boot read and getting the lock (the previous writer's last flush), the
+ *   store does not write over it: `onConflict` fires (the game reloads before the run starts) and the role is `reader`.
+ * - No navigator.locks: `single`, a best-effort single writer (load, save, clear; no cross-tab guarantee).
+ * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; storage
+ *   failures (private mode, quota) never throw. Ordering uses the record's monotonic `rev`, never the wall clock.
  */
 export class RunStore {
+  role: StoreRole;
   private lastBody: string | null = null;
   private closed = false;
-  private stale = false;
-  private legacyDropped = false;
-  private rev = 0;
-  /** The run lineage this tab plays (from the loaded run, or new at a fresh start). */
-  runId = newId();
-  /** The newest clear this tab knows of (ms). */
-  private floor = 0;
-  /** Other sessions' revisions of this run's lineage, as this tab last saw them (ownership check). */
-  private readonly seen = new Map<string, number>();
-  /** This tab's latest snapshot (to judge whether another tab is further along). */
-  private mine: Pick<RunSave, 'bosses' | 'shrines' | 'time'> | null = null;
-  /** Called once when another tab's write / clear makes this one stale. */
-  onStale: (() => void) | null = null;
+  /** What load() picked at boot (serialized), to detect a write between the boot read and the lock. */
+  private bootPick: string | null = null;
+  private loaded = false;
+  /** ?newrun / New run asked for before the lock was granted: done when it is. */
+  private newRunPending = false;
+  private releaseLock: (() => void) | null = null;
+  /** The lock was not available: another tab is the writer. */
+  onReader: (() => void) | null = null;
+  /** The save changed between this page's boot read and getting the lock. */
+  onConflict: (() => void) | null = null;
 
   constructor(
     private readonly storage: SaveStorage | null,
     readonly key: { level: string; seed: number },
     readonly practice: boolean,
-    private readonly now: () => number = () => Date.now(),
-    readonly session: string = newId(),
-  ) {}
+    private readonly locks: LockManagerLike | null = null,
+  ) {
+    this.role = practice || !storage ? 'practice' : locks ? 'pending' : 'single';
+  }
 
+  get name(): string {
+    return saveKey(this.key);
+  }
+
+  /** May this tab write right now? */
   get active(): boolean {
-    return !!this.storage && !this.practice && !this.closed && !this.stale;
+    return (this.role === 'writer' || this.role === 'single') && !this.closed;
   }
 
-  /** True once another tab has advanced or cleared this run: this tab no longer writes. */
-  get isStale(): boolean {
-    return this.stale;
-  }
-
-  /** This session's own key. */
-  get ownKey(): string {
-    return `${saveKey(this.key)}.${this.session}`;
-  }
-
-  private ours(k: string | null): boolean {
-    const base = saveKey(this.key);
-    return k === base || (!!k && k.startsWith(base + '.') && !k.slice(base.length + 1).includes('.'));
-  }
-
-  private scan(): Found[] {
-    const out: Found[] = [];
+  private get(k: string): string | null {
     try {
-      const keys: string[] = [];
-      for (let i = 0; i < this.storage!.length; i++) {
-        const k = this.storage!.key(i);
-        if (k && this.ours(k)) keys.push(k);
-      }
-      for (const k of keys) out.push({ key: k, rec: readRecord(this.storage!.getItem(k), this.key) });
+      return this.storage!.getItem(k);
     } catch {
-      /* storage blocked (private mode, sandboxed iframe): nothing stored */
+      return null; // storage blocked
     }
-    return out;
   }
 
-  /** The newest clear across `found`, and the most advanced live run above it. */
-  private static pick(found: Found[]): { floor: number; best: RunSave | null } {
-    let floor = 0;
-    for (const f of found) {
-      if (f.rec.kind === 'cleared') floor = Math.max(floor, f.rec.at);
-      else if (f.rec.kind === 'save') floor = Math.max(floor, f.rec.save.floor ?? 0);
+  private set(k: string, v: string): boolean {
+    try {
+      this.storage!.setItem(k, v);
+      return true;
+    } catch {
+      return false; // quota / blocked: the run goes on unsaved
     }
-    let best: RunSave | null = null;
-    for (const f of found) {
-      if (f.rec.kind !== 'save' || (f.rec.save.floor ?? 0) < floor) continue;
-      if (!best || compareProgress(f.rec.save, best) > 0) best = f.rec.save;
-    }
-    return { floor, best };
   }
 
   private remove(k: string): void {
@@ -287,118 +256,142 @@ export class RunStore {
     }
   }
 
-  /** The most advanced live run for this level + seed (null: none, or cleared). Adopts its lineage and floor. */
+  private sessionKeys(): string[] {
+    const out: string[] = [];
+    try {
+      for (let i = 0; i < this.storage!.length; i++) {
+        const k = this.storage!.key(i);
+        if (k && isSessionKey(this.name, k)) out.push(k);
+      }
+    } catch {
+      /* blocked */
+    }
+    return out;
+  }
+
+  /** The run to resume now: the single key, or (old builds) the furthest live run among it and per-session keys. */
+  private pick(): RunSave | null {
+    const extra = this.sessionKeys();
+    const main = this.get(this.name);
+    if (!extra.length) return parseSave(main, this.key);
+    return pickMigrated([main, ...extra.map((k) => this.get(k))], this.key);
+  }
+
+  /** Read the save (any role but practice). Call once at boot, before building the level. */
   load(): RunSave | null {
-    if (!this.storage || this.practice) return null;
-    const found = this.scan();
-    const { floor, best } = RunStore.pick(found);
-    this.floor = Math.max(this.floor, floor);
-    this.seen.clear();
-    if (best) {
-      this.runId = best.runId ?? 'legacy';
-      for (const f of found) if (f.rec.kind === 'save' && f.rec.save.runId === this.runId && f.rec.save.session) this.seen.set(f.rec.save.session, f.rec.save.rev ?? 0);
-      this.mine = best;
+    if (this.role === 'practice') return null;
+    const s = this.pick();
+    this.loaded = true;
+    this.bootPick = s ? serializeSave(s) : null;
+    return s;
+  }
+
+  /** Ask for the writer lock (once, at boot; again after a bfcache restore). Resolves with the role. */
+  acquire(): Promise<StoreRole> {
+    if (this.role === 'practice' || this.role === 'single' || !this.locks) {
+      if (this.role === 'single') this.becomeWriter();
+      return Promise.resolve(this.role);
     }
-    // garbage-collect other sessions' dead records and superseded tombstones (never the picked run, never the newest clear
-    // unless a live save carries its floor)
-    const floorCarried = found.some((f) => f.rec.kind === 'save' && (f.rec.save.floor ?? 0) >= floor && f.rec.save.session !== undefined);
-    for (const f of found) {
-      if (f.key === this.ownKey) continue;
-      if (f.rec.kind === 'save' && f.rec.save !== best && (f.rec.save.floor ?? 0) < floor) this.remove(f.key);
-      else if (f.rec.kind === 'cleared' && (f.rec.at < floor || (f.rec.at === floor && floorCarried))) this.remove(f.key);
-      else if (f.rec.kind === 'none') this.remove(f.key); // corrupt / foreign-version leftovers
-    }
-    return best;
+    this.role = 'pending';
+    return new Promise<StoreRole>((resolve) => {
+      this.locks!.request(this.name, { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          this.role = 'reader';
+          this.onReader?.();
+          resolve(this.role);
+          return;
+        }
+        this.role = 'writer';
+        this.becomeWriter();
+        resolve(this.role);
+        if (this.role !== 'writer') return; // a conflict: hand the lock straight back (for the reloaded page)
+        // hold the lock until release() (pagehide) or the page goes away
+        return new Promise<void>((done) => (this.releaseLock = done));
+      }).catch(() => {
+        this.role = 'reader'; // the lock manager failed: never write without the guarantee
+        resolve(this.role);
+      });
+    });
   }
 
-  private goStale(): void {
-    if (this.stale) return;
-    this.stale = true;
-    this.onStale?.();
-  }
-
-  /** Write `s` to this session's own key. Returns whether it was written (false: inert, unchanged, or storage refused). */
-  write(s: RunSave): boolean {
-    if (!this.active) return false;
-    const body = serializeSave({ ...s, savedAt: 0, rev: 0, session: '', runId: '', floor: 0 });
-    if (body === this.lastBody) return false;
-    const rev = this.rev + 1;
-    try {
-      this.storage!.setItem(this.ownKey, serializeSave({ ...s, savedAt: this.now(), rev, session: this.session, runId: this.runId, floor: this.floor }));
-    } catch {
-      return false; // quota / blocked: the run goes on unsaved
-    }
-    this.rev = rev;
-    this.lastBody = body;
-    this.mine = s;
-    if (!this.legacyDropped) {
-      this.legacyDropped = true; // the pre-session shared key (older builds): superseded by this session's own key
-      this.remove(saveKey(this.key));
-    }
-    return true;
-  }
-
-  private tombstone(): void {
-    const at = Math.max(this.now(), this.floor + 1);
-    const tomb: ClearedRecord = { cleared: true, rev: ++this.rev, session: this.session, at };
-    try {
-      this.storage!.setItem(this.ownKey, JSON.stringify(tomb));
-    } catch {
-      /* blocked storage: nothing to clear */
-    }
-    this.floor = at;
-    this.lastBody = null;
-  }
-
-  /** New run / ?newrun: an unconditional fresh start (a tombstone newer than every run). `close` (default) also stops
-   *  writing (New run right before the reload, whose pagehide must not write the old run back); ?newrun keeps saving the
-   *  new run, under a new lineage. Practice never touches the save. */
-  clear(close = true): void {
-    if (this.practice || !this.storage) return;
-    this.tombstone();
-    this.runId = newId();
-    this.seen.clear();
-    this.mine = null;
-    this.stale = false;
-    if (close) this.closed = true;
-  }
-
-  /** Victory: clear the run only if this tab still owns it. Returns whether it cleared. Always stops writing. */
-  finish(): boolean {
-    if (this.practice || !this.storage) return false;
-    const owned = !this.stale && this.owns();
-    if (owned) this.tombstone();
-    else this.remove(this.ownKey); // a stale victory leaves the active run alone (its own result screen still shows)
-    this.closed = true;
-    return owned;
-  }
-
-  /** No newer clear anywhere, and no other session has written this lineage past what this tab saw. */
-  private owns(): boolean {
-    for (const f of this.scan()) {
-      if (f.key === this.ownKey) continue;
-      if (f.rec.kind === 'cleared' && f.rec.at > this.floor) return false;
-      if (f.rec.kind !== 'save') continue;
-      const o = f.rec.save;
-      if ((o.floor ?? 0) > this.floor) return false; // a run started after a clear this tab never saw
-      if (o.runId === this.runId && o.session && (o.rev ?? 0) > (this.seen.get(o.session) ?? -1)) return false;
-    }
-    return true;
-  }
-
-  /** The window `storage` event: another tab wrote or cleared a key of this level + seed. */
-  observe(key: string | null, newValue: string | null): void {
-    if (this.practice || !this.storage || !this.ours(key) || key === this.ownKey || newValue === null) return;
-    const r = readRecord(newValue, this.key);
-    if (r.kind === 'cleared') {
-      if (r.at > this.floor) this.goStale(); // cleared after this tab's floor: never write the old run back
+  private becomeWriter(): void {
+    if (this.newRunPending) {
+      this.newRunPending = false;
+      this.wipe();
       return;
     }
-    if (r.kind !== 'save') return;
-    const o = r.save;
-    if ((o.floor ?? 0) > this.floor) return this.goStale(); // a fresh run began after a clear this tab never saw
-    if (o.runId !== this.runId) return;
-    if (!this.mine || compareProgress(o, this.mine) >= 0) this.goStale(); // another tab is at least as far along this run
+    if (this.loaded && this.role === 'writer') {
+      const now = this.pick();
+      if ((now ? serializeSave(now) : null) !== this.bootPick) {
+        // the previous writer flushed after this page read the save: never overwrite it with an older run
+        this.role = 'reader';
+        this.onConflict?.();
+        return;
+      }
+    }
+    // migration: an old build's per-session keys become the single key, then go (bounded keys)
+    const extra = this.sessionKeys();
+    if (extra.length) {
+      const best = this.pick();
+      if (best) this.set(this.name, serializeSave({ ...best, rev: (best.rev ?? 0) + 1 }));
+      else this.remove(this.name);
+      for (const k of extra) this.remove(k);
+    } else {
+      const raw = this.get(this.name);
+      if (raw && !parseSave(raw, this.key)) this.remove(this.name); // an old tombstone / corrupt record
+    }
+  }
+
+  /** Let go of the writer lock (pagehide, after the final flush). */
+  release(): void {
+    this.releaseLock?.();
+    this.releaseLock = null;
+    if (this.role === 'writer') this.role = 'pending';
+  }
+
+  /** Write `s` as the writer. Returns whether it was written (false: not the writer, closed, unchanged, or refused). */
+  write(s: RunSave): boolean {
+    if (!this.active) return false;
+    const body = serializeSave({ ...s, savedAt: 0, rev: 0 });
+    if (body === this.lastBody) return false;
+    const stored = parseSave(this.get(this.name), this.key);
+    const raw = serializeSave({ ...s, savedAt: Date.now(), rev: (stored?.rev ?? 0) + 1 });
+    if (!this.set(this.name, raw)) return false;
+    this.lastBody = body;
+    this.bootPick = serializeSave(parseSave(raw, this.key)!); // what a re-acquire (bfcache restore) must find unchanged
+    return true;
+  }
+
+  private wipe(): void {
+    this.remove(this.name);
+    for (const k of this.sessionKeys()) this.remove(k);
+    this.lastBody = null;
+    this.bootPick = null;
+  }
+
+  /** New run / ?newrun: an unconditional fresh start in the writer (asked before the lock: done once it is granted; a
+   *  reader cannot clear). `close` (default) also stops writing (New run right before the reload, whose pagehide must not
+   *  write the old run back); ?newrun keeps saving the new run. Returns whether the save was (or will be) cleared. */
+  clear(close = true): boolean {
+    if (this.role === 'practice') return false;
+    let cleared = false;
+    if (this.active) {
+      this.wipe();
+      cleared = true;
+    } else if (this.role === 'pending') {
+      this.newRunPending = true;
+      cleared = true;
+    }
+    if (close) this.closed = true;
+    return cleared;
+  }
+
+  /** Victory: the writer clears the save; any other tab writes nothing. Always stops writing. */
+  finish(): boolean {
+    const cleared = this.active;
+    if (cleared) this.wipe();
+    this.closed = true;
+    return cleared;
   }
 }
 
