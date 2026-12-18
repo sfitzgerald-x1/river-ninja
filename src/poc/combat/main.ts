@@ -1,21 +1,445 @@
-// POC page: Combat & Weapons — placeholder (3D greybox test range) until its worker lands the real proof of concept.
+// POC page: Combat & Weapons (3D). A playable third-person arena on the test range meadow:
+// shadow-swipe combo, charge spin, shurikens, lock-on, sneak / plunge assassinations, enemy shurikens to dodge or cut.
+// Player = StubPlayer (until the movement module lands) + the real combat kit. Greybox world + characters; the POC draws
+// its own sword trails, hit volumes (F1) and a text HUD on the 2D overlay.
+import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import { GreyboxWorld } from '../../core/greybox';
+import type { CharacterView, GameEvents, Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
+import { emptyInput, Input } from '../../core/input';
+import { Loop } from '../../core/loop';
+import { cross3, norm3, sub3, type Vec3 } from '../../core/math';
+import { PALETTE as P } from '../../core/palette';
+import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
+import { createCombatKit, type CombatKitEx } from '../../mechanics/combat';
+import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
+import { chestOf } from '../../mechanics/shared/targeting';
+import { StubPlayer, TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { NINJA } from '../../mechanics/shared/tuning';
 
 const stage = createStage();
-const level = makeTestLevel();
+const level: Level = makeTestLevel();
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
+const chars = new GreyboxCharacters();
+chars.init(stage.scene);
 const cam = new ThirdPersonCamera();
-cam.snap(level.spawns.player, 0);
-pocOverlay('Combat & Weapons', ['Coming soon: this proof of concept is being rebuilt for 3D.']);
-const frame = (t: number) => {
-  cam.yaw = t * 0.00008;
-  cam.follow(level.spawns.player, 1 / 60, null);
-  stage.applyCamera(cam);
-  stage.renderer.render(stage.scene, stage.camera);
-  requestAnimationFrame(frame);
-};
-requestAnimationFrame(frame);
+const input = new Input(stage.canvas);
+input.camera = cam;
+
+const SPAWN = { x: -16, y: 0, z: -7 };
+/** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
+const SENTRY_ID = 70;
+
+interface World {
+  sim: Sim;
+  kit: CombatKitEx;
+  player: StubPlayer;
+  dummies: TrainingDummy[];
+}
+
+let W: World;
+let sentryOn = true;
+let sentryT = 2;
+let debug = false;
+let slowT = 0;
+let slowScale = 1;
+let trauma = 0;
+const prevPos = new Map<number, Vec3>();
+const floaters: { pos: Vec3; text: string; color: string; t: number }[] = [];
+const eventLog: string[] = [];
+const trails: { mesh: THREE.Mesh; t: number; life: number }[] = [];
+
+function build(): World {
+  const sim = new Sim(level);
+  const kit = createCombatKit();
+  const player = new StubPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
+  sim.add(player); // the player first: enemies see this step's state
+  const ninja = (id: number, x: number, z: number) => new TrainingDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
+  const dummies = [
+    ninja(50, -20, 2),
+    ninja(51, -16, 3.5),
+    ninja(52, -12, 2),
+    new TrainingDummy({ id: 60, kind: 'shogun', pos: { x: -25, y: 0, z: 9 }, yaw: Math.PI, hp: 320, damageTakenMul: 0.5, reviveAfter: 5 }),
+    // unaware, back turned to the spawn: sneak up behind it (C) and press E
+    new TrainingDummy({ id: 61, pos: { x: -27, y: 0, z: -3 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
+    // unaware at the foot of the rock steps (top block 2.9 m at x 0.4, z 20.8): climb the steps and drop on it
+    new TrainingDummy({ id: 62, pos: { x: 0.4, y: 0, z: 23.1 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
+    // the sentry (throws enemy shurikens)
+    new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
+  ];
+  for (const d of dummies) sim.add(d);
+  sim.events.onAny((t, p) => onEvent(t, p as never));
+  return { sim, kit, player, dummies };
+}
+
+function reset(): void {
+  W = build();
+  prevPos.clear();
+  floaters.length = 0;
+  eventLog.length = 0;
+  slowT = 0;
+  trauma = 0;
+  cam.snap(SPAWN, 0);
+}
+
+// ---------------------------------------------------------------------------------------------- events → POC feedback
+const fmt = (v: Vec3) => `${v.x.toFixed(1)},${v.y.toFixed(1)},${v.z.toFixed(1)}`;
+function onEvent<K extends keyof GameEvents>(type: K, e: GameEvents[K]): void {
+  const any = e as Record<string, unknown>;
+  switch (type) {
+    case 'timeScale': {
+      const ts = e as GameEvents['timeScale'];
+      slowScale = ts.scale;
+      slowT = Math.max(slowT, ts.duration);
+      break;
+    }
+    case 'shake':
+      trauma = Math.min(1, trauma + (e as GameEvents['shake']).trauma);
+      break;
+    case 'hit': {
+      const h = e as GameEvents['hit'];
+      floaters.push({ pos: { ...h.pos, y: h.pos.y + 0.6 }, text: `${Math.round(h.damage)}${h.killed ? '!' : ''}`, color: h.kind === 'enemyShuriken' ? P.enemyRed : h.heavy ? P.sun : P.ink, t: 0 });
+      break;
+    }
+    case 'deflect':
+      floaters.push({ pos: { ...(e as GameEvents['deflect']).pos }, text: 'cut', color: P.wash, t: 0 });
+      break;
+    case 'swipe':
+      addSwipeTrail(e as GameEvents['swipe']);
+      break;
+    case 'chargeRelease':
+      addSpinTrail(e as GameEvents['chargeRelease']);
+      break;
+  }
+  if (type === 'footstep' || type === 'shake' || type === 'timeScale' || type === 'land') return;
+  const parts = Object.entries(any)
+    .filter(([k]) => k !== 'pos' && k !== 'dir' && k !== 'planeNormal' && k !== 'vel' && k !== 'normal')
+    .map(([k, v]) => `${k}=${typeof v === 'number' ? (Number.isInteger(v) ? v : v.toFixed(2)) : v && typeof v === 'object' ? fmt(v as Vec3) : String(v)}`);
+  eventLog.push(`${W ? W.sim.time.toFixed(2) : '0.00'}  ${type}  ${parts.join(' ')}`);
+  if (eventLog.length > 12) eventLog.shift();
+}
+
+// ---------------------------------------------------------------------------------------------- sword trails (POC only)
+const trailMat = (color: string) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+
+/** A ring sector in the swipe plane: x-axis = bisector, z-axis = planeNormal. */
+function addSwipeTrail(e: GameEvents['swipe']): void {
+  const geo = new THREE.RingGeometry(e.radius * 0.45, e.radius, 32, 1, -e.arc / 2, e.arc);
+  const mesh = new THREE.Mesh(geo, trailMat(e.comboIndex === 2 ? P.scarfRed : P.ink));
+  const n = norm3(e.planeNormal);
+  const u = norm3(sub3(e.dir, { x: n.x * (e.dir.x * n.x + e.dir.y * n.y + e.dir.z * n.z), y: n.y * (e.dir.x * n.x + e.dir.y * n.y + e.dir.z * n.z), z: n.z * (e.dir.x * n.x + e.dir.y * n.y + e.dir.z * n.z) }));
+  const v = cross3(n, u);
+  mesh.matrixAutoUpdate = false;
+  mesh.matrix.set(u.x, v.x, n.x, e.pos.x, u.y, v.y, n.y, e.pos.y, u.z, v.z, n.z, e.pos.z, 0, 0, 0, 1);
+  stage.scene.add(mesh);
+  trails.push({ mesh, t: 0, life: 0.18 });
+}
+
+function addSpinTrail(e: GameEvents['chargeRelease']): void {
+  const geo = new THREE.RingGeometry(e.radius * 0.7, e.radius, 48);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, trailMat(e.charge >= 0.5 ? P.scarfRed : P.ink));
+  mesh.position.set(e.pos.x, e.pos.y, e.pos.z);
+  stage.scene.add(mesh);
+  trails.push({ mesh, t: 0, life: 0.3 });
+}
+
+function updateTrails(dt: number): void {
+  for (let i = trails.length - 1; i >= 0; i--) {
+    const tr = trails[i];
+    tr.t += dt;
+    (tr.mesh.material as THREE.MeshBasicMaterial).opacity = 0.55 * Math.max(0, 1 - tr.t / tr.life);
+    if (tr.t >= tr.life) {
+      tr.mesh.removeFromParent();
+      tr.mesh.geometry.dispose();
+      (tr.mesh.material as THREE.Material).dispose();
+      trails.splice(i, 1);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------- F1 debug volumes
+const debugLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xff2200, depthTest: false, transparent: true }));
+debugLines.renderOrder = 10;
+debugLines.frustumCulled = false;
+stage.scene.add(debugLines);
+
+function boxLines(out: number[], b: { min: Vec3; max: Vec3 }): void {
+  const xs = [b.min.x, b.max.x];
+  const ys = [b.min.y, b.max.y];
+  const zs = [b.min.z, b.max.z];
+  for (const y of ys) {
+    out.push(xs[0], y, zs[0], xs[1], y, zs[0], xs[1], y, zs[0], xs[1], y, zs[1], xs[1], y, zs[1], xs[0], y, zs[1], xs[0], y, zs[1], xs[0], y, zs[0]);
+  }
+  for (const x of xs) for (const z of zs) out.push(x, ys[0], z, x, ys[1], z);
+}
+
+function circleLines(out: number[], c: Vec3, r: number, a0: number, a1: number, n: number): void {
+  for (let i = 0; i < n; i++) {
+    const t0 = a0 + ((a1 - a0) * i) / n;
+    const t1 = a0 + ((a1 - a0) * (i + 1)) / n;
+    out.push(c.x + Math.sin(t0) * r, c.y, c.z + Math.cos(t0) * r, c.x + Math.sin(t1) * r, c.y, c.z + Math.cos(t1) * r);
+  }
+}
+
+function updateDebug(): void {
+  debugLines.visible = debug;
+  if (!debug) return;
+  const out: number[] = [];
+  for (const a of W.sim.actors) if (a.alive()) boxLines(out, a.bounds());
+  const vol = W.kit.combat.activeVolume(W.player);
+  if (vol && 'wedge' in vol) {
+    const w = vol.wedge;
+    const mid = Math.atan2(w.dir.x, w.dir.z);
+    for (const dy of [-w.halfHeight, 0, w.halfHeight]) {
+      const c = { x: w.center.x, y: w.center.y + dy, z: w.center.z };
+      circleLines(out, c, w.radius, mid - w.arc / 2, mid + w.arc / 2, 24);
+      for (const a of [mid - w.arc / 2, mid + w.arc / 2]) out.push(c.x, c.y, c.z, c.x + Math.sin(a) * w.radius, c.y, c.z + Math.cos(a) * w.radius);
+    }
+  } else if (vol && 'sphere' in vol) {
+    const s = vol.sphere;
+    for (const dy of [-s.halfHeight, 0, s.halfHeight]) {
+      const r = Math.sqrt(Math.max(0, s.radius * s.radius - dy * dy));
+      circleLines(out, { x: s.center.x, y: s.center.y + dy, z: s.center.z }, r, 0, Math.PI * 2, 48);
+    }
+  }
+  // shuriken flight: a short velocity tick per live projectile
+  for (const p of W.sim.projectiles) {
+    const v = p.view();
+    if (v.stuck) continue;
+    out.push(v.pos.x, v.pos.y, v.pos.z, v.pos.x - v.vel.x * 0.05, v.pos.y - v.vel.y * 0.05, v.pos.z - v.vel.z * 0.05);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  debugLines.geometry.dispose();
+  debugLines.geometry = g;
+}
+
+// ---------------------------------------------------------------------------------------------- the sentry
+function sentryStep(dt: number): void {
+  const s = W.dummies.find((d) => d.id === SENTRY_ID)!;
+  if (!sentryOn || !s.alive() || !W.player.alive()) return;
+  const from = chestOf(s);
+  const to = chestOf(W.player);
+  const d = sub3(to, from);
+  const dist = Math.hypot(d.x, d.y, d.z);
+  if (dist > 16) return;
+  sentryT -= dt;
+  if (sentryT > 0) return;
+  sentryT = 2.6;
+  const dir = norm3(d);
+  const ctx = W.sim.context(emptyInput(), FIXED_DT);
+  W.sim.events.emit('enemyTelegraph', { enemyId: s.id, pos: { ...s.pos }, kind: 'throw', duration: 0 });
+  throwShuriken(ctx, W.kit.shuriken, {
+    ownerId: s.id,
+    faction: 'enemy',
+    pos: { x: from.x + dir.x * 0.6, y: from.y + dir.y * 0.6, z: from.z + dir.z * 0.6 },
+    vel: { x: dir.x * NINJA.shurikenSpeed, y: dir.y * NINJA.shurikenSpeed, z: dir.z * NINJA.shurikenSpeed },
+    damage: NINJA.shurikenDamage,
+    hitKind: 'enemyShuriken',
+  });
+}
+
+// ---------------------------------------------------------------------------------------------- overlay
+function pips(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, max: number, color: string, label: string): void {
+  ctx.fillStyle = P.ink;
+  ctx.font = 'bold 13px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, x, y + 11);
+  for (let i = 0; i < max; i++) {
+    ctx.fillStyle = i < n ? color : 'rgba(21,21,21,0.15)';
+    ctx.beginPath();
+    ctx.arc(x + 90 + i * 20, y + 6, 7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawOverlay(dt: number): void {
+  const ctx = stage.beginOverlay();
+  const hud = buildHudView(W.sim.actors, W.player);
+  const c = W.kit.combat;
+  const x = 16;
+  let y = stage.height - 130;
+  ctx.fillStyle = 'rgba(242,238,228,0.82)';
+  ctx.fillRect(x - 8, y - 10, 290, 124);
+  pips(ctx, x, y, hud.hp, hud.maxHp, P.scarfRed, 'HP');
+  y += 22;
+  pips(ctx, x, y, hud.shuriken, hud.shurikenMax, P.ink, 'Shuriken');
+  y += 22;
+  ctx.fillStyle = P.ink;
+  ctx.fillText('Charge', x, y + 11);
+  ctx.strokeStyle = P.ink;
+  ctx.strokeRect(x + 90, y, 150, 12);
+  ctx.fillStyle = hud.charge >= 1 ? P.scarfRed : hud.charge >= 0.5 ? P.sun : P.inkSoft;
+  ctx.fillRect(x + 90, y, 150 * hud.charge, 12);
+  y += 22;
+  ctx.fillStyle = P.ink;
+  ctx.fillText(`Combo ${c.comboIndex() + 1}/3   ${c.phase()}`, x, y + 11);
+  y += 20;
+  ctx.fillText(`${W.player.sneaking ? 'SNEAK ' : ''}${hud.lockOn ? 'LOCKED ' : ''}${sentryOn ? 'sentry on' : 'sentry off'}${debug ? '  [F1 debug]' : ''}`, x, y + 11);
+
+  if (hud.prompt) {
+    ctx.font = 'bold 24px serif';
+    ctx.textAlign = 'center';
+    const tx = stage.width / 2;
+    const ty = stage.height * 0.68;
+    ctx.fillStyle = 'rgba(21,21,21,0.8)';
+    ctx.fillRect(tx - 150, ty - 26, 300, 38);
+    ctx.fillStyle = P.paper;
+    ctx.fillText(`E / click — ${hud.prompt}`, tx, ty);
+  }
+  // crosshair
+  ctx.strokeStyle = 'rgba(21,21,21,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(stage.width / 2 - 6, stage.height / 2);
+  ctx.lineTo(stage.width / 2 + 6, stage.height / 2);
+  ctx.moveTo(stage.width / 2, stage.height / 2 - 6);
+  ctx.lineTo(stage.width / 2, stage.height / 2 + 6);
+  ctx.stroke();
+  if (hud.lockOn) {
+    const s = stage.project(hud.lockOn);
+    if (s.visible) {
+      ctx.strokeStyle = P.scarfRed;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ctx.moveTo(s.x + dx * 10, s.y + dy * 10);
+        ctx.lineTo(s.x + dx * 22, s.y + dy * 22);
+      }
+      ctx.stroke();
+    }
+  }
+  // floating damage numbers
+  ctx.textAlign = 'center';
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.t += dt;
+    if (f.t > 0.9) {
+      floaters.splice(i, 1);
+      continue;
+    }
+    const s = stage.project({ x: f.pos.x, y: f.pos.y + f.t * 1.2, z: f.pos.z });
+    if (!s.visible) continue;
+    ctx.globalAlpha = 1 - f.t / 0.9;
+    ctx.font = 'bold 22px serif';
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, s.x, s.y);
+    ctx.globalAlpha = 1;
+  }
+  // live shurikens: an ink dot + a short streak (the greybox star is tiny at camera distance)
+  for (const p of W.sim.projectiles) {
+    const v = p.view();
+    const s = stage.project(v.pos);
+    if (!s.visible) continue;
+    const color = v.owner === 'player' ? P.ink : P.enemyRed;
+    if (!v.stuck) {
+      const tail = stage.project({ x: v.pos.x - v.vel.x * 0.04, y: v.pos.y - v.vel.y * 0.04, z: v.pos.z - v.vel.z * 0.04 });
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(tail.x, tail.y);
+      ctx.lineTo(s.x, s.y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, v.stuck ? 3 : 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // enemy hp labels
+  ctx.font = '11px monospace';
+  for (const a of W.sim.actors) {
+    if (a === W.player || !a.alive()) continue;
+    const b = a.bounds();
+    const s = stage.project({ x: (b.min.x + b.max.x) / 2, y: b.max.y + 0.35, z: (b.min.z + b.max.z) / 2 });
+    if (!s.visible) continue;
+    ctx.fillStyle = 'rgba(124,15,11,0.25)';
+    ctx.fillRect(s.x - 22, s.y - 4, 44, 5);
+    ctx.fillStyle = P.enemyRed;
+    ctx.fillRect(s.x - 22, s.y - 4, (44 * a.hp()) / a.maxHp(), 5);
+    ctx.fillStyle = P.ink;
+    ctx.fillText(a.id === SENTRY_ID ? 'sentry' : a.awareness(), s.x, s.y - 8);
+  }
+  // event log
+  ctx.font = '11px monospace';
+  ctx.textAlign = 'left';
+  const lx = stage.width - 470;
+  const ly = stage.height - 16 - eventLog.length * 14;
+  if (eventLog.length) {
+    ctx.fillStyle = 'rgba(242,238,228,0.78)';
+    ctx.fillRect(lx - 8, ly - 14, 470, eventLog.length * 14 + 10);
+  }
+  ctx.fillStyle = P.ink;
+  eventLog.forEach((l, i) => ctx.fillText(l.slice(0, 74), lx, ly + i * 14));
+}
+
+// ---------------------------------------------------------------------------------------------- main loop
+pocOverlay('Combat & Weapons', [
+  'Click the view to capture the mouse (look around); Esc releases it',
+  'W A S D move · Space jump · Shift dodge (i-frames) / hold to sprint · C or Ctrl sneak',
+  'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
+  'Right click or R: shuriken at the screen centre (lock target if locked)',
+  'Q or middle click: lock on / off (strafe around the target)',
+  'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west), or climb the rock steps (north-east) and drop on the one below',
+  'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
+  'F1: hit volumes + body boxes · G: reset',
+]);
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyG') reset();
+  if (e.code === 'KeyT') sentryOn = !sentryOn;
+});
+
+reset();
+
+const loop = new Loop({
+  step(dt) {
+    const i = input.sample(dt);
+    if (i.pressed.debug) debug = !debug;
+    let scale = 1;
+    if (slowT > 0) {
+      slowT -= dt;
+      scale = slowScale;
+    }
+    for (const a of W.sim.actors) prevPos.set(a.id, { ...a.pos });
+    sentryStep(FIXED_DT * scale);
+    W.sim.step(i, FIXED_DT * scale);
+  },
+  render(alpha, frameDt) {
+    const look = input.takeLook(frameDt);
+    cam.look(look.x, look.y);
+    cam.zoom(input.takeWheel());
+    const views: CharacterView[] = W.sim.actors.map((a) => {
+      const v = a.view();
+      const p = prevPos.get(a.id);
+      if (p) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      return v;
+    });
+    const pv = views.find((v) => v.id === W.player.id)!;
+    trauma = Math.max(0, trauma - frameDt * 1.6);
+    const k = trauma * trauma * 0.35;
+    cam.follow(pv.pos, frameDt, W.sim.physics);
+    stage.applyCamera(cam);
+    // shake only the rendered THREE camera: the gameplay rig (which Input samples for aim) stays steady
+    stage.camera.position.x += (Math.random() * 2 - 1) * k;
+    stage.camera.position.y += (Math.random() * 2 - 1) * k;
+    stage.camera.position.z += (Math.random() * 2 - 1) * k;
+    chars.sync(views);
+    chars.syncProjectiles(W.sim.projectiles.map((p) => p.view()));
+    updateTrails(frameDt);
+    updateDebug();
+    stage.renderer.render(stage.scene, stage.camera);
+    drawOverlay(frameDt);
+  },
+});
+loop.start();
