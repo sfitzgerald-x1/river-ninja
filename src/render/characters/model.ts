@@ -32,10 +32,14 @@ export const joints = [
   'offhand',
 ] as const;
 export type Joint = (typeof joints)[number];
-const [ink, red, gold, black, ivory, silver, bladeGold, ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const [ink, red, gold, black, ivory, silver, , ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 type Point = [number, number, number];
 export type Ring = [number, number, number, number, number?];
 
+// Hanging sode and skirt wings overhang the cuirass. Separate pigments
+// let their brushes follow the inward edge around to the back of the plate.
+export const shellInk = 43,
+  shellGold = 44;
 const tau = Math.PI * 2;
 const { cos, sin } = Math;
 
@@ -49,7 +53,7 @@ export class Brush {
   private idx: number[] = [];
 
   private seams: [number, number][] = [];
-  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0]) {
+  loft(color: number, path: Ring[], steps = 12, line = 0.009, guide: Point = [1, 0, 0], squared = false) {
     const centers = path.map(([x, y, z]) => new T.Vector3(x, y, z));
     const axis = new T.Vector3(...guide);
     for (let i = 0; i < path.length; i++) {
@@ -65,15 +69,38 @@ export class Brush {
       this.seams.push([first, first + steps]);
       for (let j = 0; j <= steps; j++) {
         const u = j / steps;
+        const x = cos(u * tau),
+          z = sin(u * tau);
         const p = centers[i]
           .clone()
-          .addScaledVector(a, r * cos(u * tau))
-          .addScaledVector(b, depth * sin(u * tau));
+          .addScaledVector(a, r * (squared ? Math.sign(x) * Math.pow(Math.abs(x), 0.39) : x))
+          .addScaledVector(b, depth * (squared ? Math.sign(z) * Math.pow(Math.abs(z), 0.39) : z));
         this.pos.push(p.x, p.y, p.z);
         this.uv.push(u, i / (path.length - 1));
         this.swatch.push(joints.indexOf(this.joint), color, line);
         const k = first + j;
         if (i && j) this.idx.push(k - steps - 2, k - steps - 1, k, k, k - 1, k - steps - 2);
+      }
+    }
+  }
+  // Horizontal sections of a hammered plate. Unlike an axial loft the hem
+  // rolls down at its outer corner, independently of the slope of the dome.
+  shell(side: number, color: number, rows: [number, number, number, number, number][]) {
+    const count = 24;
+    for (const [i, [inside, outside, innerY, outerY, depth]] of rows.entries()) {
+      const first = this.pos.length / 3;
+      this.seams.push([first, first + count]);
+      for (let j = 0; j <= count; j++) {
+        const u = j / count,
+          a = u * tau,
+          s = sin(a),
+          t = (1 + side * cos(a)) * 0.5;
+        const y = innerY + (outerY - innerY) * t * t + 0.035 * sin(t * Math.PI);
+        this.pos.push(side * (inside + (outside - inside) * t), y, -depth * Math.sign(s) * Math.abs(s) ** 0.63);
+        this.uv.push(t, i / (rows.length - 1));
+        this.swatch.push(joints.indexOf(this.joint), color, color === shellGold ? 0 : 0.006);
+        const k = first + j;
+        if (i && j) this.idx.push(k - count - 2, k - count - 1, k, k, k - 1, k - count - 2);
       }
     }
   }
@@ -208,19 +235,42 @@ function hood(b: Brush, c: number) {
   mask(b, false, c === red);
 }
 
-function lamella(b: Brush, x: number, y: number, z: number, w: number, h: number, d: number) {
-  b.plate(ink, x, y, z, w, h, d, 0.83);
-  b.plate(gold, x, y, z, w * 1.01, h * 0.19, d * 1.01, 0.98, 0);
-  for (let i = 0; i < 10; i++) {
-    const a = ((i + 0.5) * tau) / 10;
-    b.oval(gold, x + 0.94 * w * cos(a), y + h * 0.46, z + 0.94 * d * sin(a), 0.013, 0.016, 0.013, 0, 5);
+// Laminar lacquer: a black face with overlapping gilt lips. The
+// superellipse keeps the forged corners square from an oblique camera.
+function panel(b: Brush, x: number, y: number, w: number, h: number, d: number, rake = 0) {
+  const z = 0;
+  const rim = (t: number, k: number): Ring => [x + t * rake, y + h * t, z, w * k, d * k];
+  b.loft(
+    40,
+    [rim(0, 0.01), rim(0.01, 1), rim(0.55, 0.937), rim(1, 0.834), rim(1.01, 0.01)],
+    16,
+    0.011,
+    [1, 0, 0],
+    true,
+  );
+  for (const t of [0, 0.9]) {
+    const k = t ? 0.87 : 1.016;
+    b.loft(41, [rim(t, k), rim(t + (t ? 0.102 : 0.174), k - 0.022)], 16, 0, [1, 0, 0], true);
   }
+  for (const s of [-1, 1])
+    b.loft(
+      41,
+      [
+        [x + s * w * 0.878, y + 0.027 * h, d * 0.92, 0.029, 0.016],
+        [x + rake * 0.55 + s * w * 0.816, y + 0.55 * h, d * 0.873, 0.026, 0.016],
+        [x + rake + s * w * 0.727, y + h, d * 0.777, 0.021, 0.015],
+      ],
+      6,
+      0,
+    );
 }
 function kabuto(b: Brush) {
   b.joint = 'hood';
   mask(b, true, false);
   b.oval(black, 0, 0.394, 0, 0.559, 0.49, 0.48);
-  for (let i = 0; i < 3; i++) lamella(b, 0, 0.364 + i * 0.125, -0.085, 0.665 - i * 0.058, 0.153, 0.56 - i * 0.043);
+  for (const s of [-1, 1]) panel(b, s * 0.642, -0.053, 0.253, 0.449, 0.433, -s * 0.204);
+  // A black bridge divides the tapered eye cut into two slits.
+  b.oval(black, 0, 0.252, 0.565, 0.091, 0.114, 0.04, 0);
   b.oval(ink, 0, 0.633, 0, 0.515, 0.292, 0.458, 0.012, 20);
   for (let j = 0; j < 16; j++) {
     const a = (j * tau) / 16,
@@ -229,9 +279,9 @@ function kabuto(b: Brush) {
       const t = i * 0.25;
       rib.push([cos(a) * 0.52 * cos(t), 0.635 + 0.295 * sin(t), sin(a) * 0.463 * cos(t), 0.015]);
     }
-    b.loft(j % 2 === 0 ? gold : black, rib, 5, 0, [-sin(a), 0, cos(a)]);
+    b.loft(j % 4 === 0 ? 41 : black, rib, 5, 0, [-sin(a), 0, cos(a)]);
   }
-  b.oval(gold, 0, 0.435, 0.38, 0.53, 0.093, 0.315);
+  b.oval(41, 0, 0.435, 0.38, 0.53, 0.053, 0.315);
   for (const s of [-1, 1]) {
     const curve = new T.CatmullRomCurve3(
       [
@@ -246,43 +296,67 @@ function kabuto(b: Brush) {
       ].map(([x, y, z]) => new T.Vector3(x, y, z)),
     );
     const horn: Ring[] = curve.getPoints(32).map(({ x, y, z }, i) => {
-      const width = 0.001 + 0.075 * (1 - i / 32) + 0.112 * sin(Math.PI * (i / 32) ** 1.5);
-      return [x * 0.83, y * 0.87 + 0.076, z, width * 0.42, width * 0.75];
+      const width = 0.001 + 0.074 * (1 - i / 32) + 0.139 * sin(Math.PI * (i / 32) ** 1.5);
+      return [x * 1.074, y * 1.268 - 0.156, z, width * 0.48, width];
     });
-    b.loft(gold, horn, 12, 0.011, [0, 0, 1]);
+    b.loft(41, horn, 12, 0.008, [0, 0, 1]);
   }
-  b.oval(ink, 0, 0.558, 0.683, 0.155, 0.155, 0.061);
-  b.oval(gold, 0, 0.558, 0.741, 0.102, 0.102, 0.021, 0);
+  b.plate(41, 0, 0.503, 0.615, 0.064, 0.592, 0.055, 1, 0);
+  b.oval(41, 0, 1.047, 0.542, 0.261, 0.252, 0.084, 0.004, 28);
 }
 
 function armor(b: Brush) {
   b.joint = 'hips';
-  for (let i = 0; i < 4; i++) lamella(b, 0, -0.456 + i * 0.15, 0, 0.893 - i * 0.059, 0.2, 0.63 - i * 0.044);
-  b.joint = 'chest';
-  b.oval(ink, 0, 0.34, 0, 0.609, 0.64, 0.41);
-  for (let i = 0; i < 3; i++) lamella(b, 0, -0.22 + i * 0.142, 0.004, 0.591, 0.163, 0.425);
-  for (let i = 0; i < 4; i++) b.plate(ink, 0, 0.078 + i * 0.149, 0, 0.567 + i * 0.022, 0.174, 0.412 + i * 0.016, 1.025);
-  // Gilt three-leaf mon repeats at the nape, readable from either side.
-  for (const z of [-0.457, 0.457]) {
-    b.oval(gold, 0, 0.419, z, 0.168, 0.168, 0.029);
-    b.oval(black, 0, 0.419, z * 1.05, 0.143, 0.143, 0.023, 0);
-    for (let j = 0; j < 3; j++)
-      b.oval(gold, 0.074 * cos((j * tau) / 3), 0.419 + 0.074 * sin((j * tau) / 3), z * 1.093, 0.051, 0.051, 0.014, 0);
-  }
+  // A single apron under two overlapping wings. Leave a broad uninterrupted
+  // black field above each gold lip, with the deepest flare at the knee.
+  b.plate(black, 0, -1.21, 0, 1.38, 1.31, 0.797, 0.6);
+  b.plate(40, 0, -1.114, 0, 0.864, 1.29, 0.941, 0.61);
+  b.plate(41, 0, -1.125, 0, 0.867, 0.113, 0.95, 0.97, 0);
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 3; i++)
-      lamella(b, s * (0.56 - 0.037 * i), 0.518 + 0.137 * i, 0, 0.278 - i * 0.015, 0.166, 0.414 - i * 0.031);
-    b.oval(gold, 0.358 * s, 0.624, 0.409, 0.11, 0.11, 0.061);
-    b.loft(
-      ink,
-      [
-        [s * 0.4, 0.65, 0.445, 0.03],
-        [s * 0.414, 0.464, 0.482, 0.035],
-        [s * 0.418, 0.416, 0.49, 0.061],
-        [s * 0.42, 0.244, 0.483, 0.09],
-      ],
-      7,
-    );
+    b.shell(s, shellInk, [
+      [1.15, 1.16, -1.15, -1.15, 0.01],
+      [0.54, 1.911, -1.032, -1.23, 0.89],
+      [0.48, 1.56, -0.56, -0.63, 0.76],
+      [0.36, 1.23, -0.19, -0.21, 0.59],
+      [0.84, 0.85, -0.17, -0.17, 0.01],
+    ]);
+    b.shell(s, shellGold, [
+      [0.523, 1.93, -1.044, -1.24, 0.906],
+      [0.511, 1.85, -0.908, -1.09, 0.88],
+    ]);
+    b.shell(s, shellInk, [
+      [0.94, 0.95, -0.56, -0.56, 0.01],
+      [0.426, 1.57, -0.465, -0.584, 0.82],
+      [0.36, 1.358, -0.126, -0.193, 0.779],
+      [0.31, 1.014, 0.111, 0.104, 0.585],
+      [0.75, 0.76, 0.116, 0.116, 0.01],
+    ]);
+    b.shell(s, shellGold, [
+      [0.412, 1.586, -0.474, -0.59, 0.836],
+      [0.389, 1.52, -0.365, -0.47, 0.826],
+    ]);
+  }
+  b.joint = 'chest';
+  b.oval(40, 0, 0.366, 0, 0.988, 0.624, 0.722, 0.009, 24);
+  b.plate(black, 0, -0.32, 0, 0.845, 0.53, 0.605, 0.99);
+  for (const s of [-1, 1]) {
+    b.shell(s, shellInk, [
+      [1.1, 1.11, 0.27, 0.27, 0.01],
+      [0.512, 1.772, 0.467, 0.183, 0.713],
+      [0.453, 1.658, 0.673, 0.482, 0.666],
+      [0.396, 1.415, 0.825, 0.756, 0.583],
+      [0.364, 1.125, 0.875, 0.88, 0.414],
+      [0.75, 0.76, 0.923, 0.921, 0.01],
+    ]);
+    b.shell(s, shellGold, [
+      [0.5, 1.787, 0.456, 0.17, 0.724],
+      [0.461, 1.737, 0.551, 0.301, 0.709],
+    ]);
+    b.shell(s, shellGold, [
+      [0.379, 1.38, 0.827, 0.771, 0.574],
+      [0.349, 1.24, 0.865, 0.849, 0.492],
+    ]);
+    b.oval(41, 0, 0.714, s * 0.686, 0.255, 0.153, 0.073, 0.004, 24);
   }
   kabuto(b);
 }
@@ -293,25 +367,41 @@ function sword(b: Brush, boss: boolean, spirit = false) {
   b.loft(
     ink,
     [
-      [0, 0, -0.23 * k, 0.035 * k],
+      [0, 0, (boss ? -0.146 : -0.23) * k, 0.035 * k],
       [0, 0, 0.126 * k, 0.034 * k],
     ],
     8,
   );
-  for (let i = 0; i < 5; i++)
-    b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
-  b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
+  if (boss) {
+    for (let i = 0; i < 6; i++) b.oval(41, 0, 0, k * (-0.135 + i * 0.047), 0.047 * k, 0.047 * k, 0.015 * k, 0, 10);
+    b.oval(41, 0, 0, 0.132 * k, 0.144 * k, 0.141 * k, 0.031 * k, 0.004, 20);
+  } else {
+    for (let i = 0; i < 5; i++)
+      b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
+    b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
+  }
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
     const u = i / 9,
       w = i === 9 ? 0.001 : (0.043 - 0.012 * u) * k;
     const z = k * (0.154 + u * 0.905),
-      y = k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
+      y = boss ? 0 : k * (0.096 * u * u + (i === 9 ? 0.026 : 0));
     flat.push([0, y, z, w, 0.017 * k]);
     edge.push([0, y + w * 0.84, z, w * 0.22, 0.009 * k]);
   }
-  b.loft(boss ? bladeGold : silver, flat, 6, 0.008, [0, 1, 0]);
+  if (boss) {
+    for (const r of flat) r[3] *= 1.68;
+    for (const s of [-1, 1])
+      b.loft(
+        black,
+        flat.map(([x, y, z, w], i): Ring => [x + s * 0.031, y + w * 0.05, z, w * (0.36 - 0.031 * i), 0.004]),
+        6,
+        0,
+        [0, 1, 0],
+      );
+  }
+  b.loft(boss ? 42 : silver, flat, 6, 0.008, [0, 1, 0]);
   b.loft(ivory, edge, 5, 0, [0, 1, 0]);
 }
 
@@ -595,7 +685,7 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     const sign = side === 'R' ? -1 : 1;
     b.joint = `upper${side}`;
     if (boss) {
-      for (let i = 0; i < 3; i++) lamella(b, 0, 0.015 + i * 0.076, 0, 0.141 - i * 0.011, 0.089, 0.142 - i * 0.012);
+      b.oval(black, 0, 0.149, 0, 0.132, 0.213, 0.129);
     } else {
       b.loft(
         c,
@@ -624,20 +714,35 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     }
     if (boss) {
       b.joint = `boot${side}`;
-      b.oval(ink, 0, 0.061, 0.009, 0.09, 0.146, 0.072);
-      for (let i = 0; i < 3; i++)
-        b.oval(i === 1 ? gold : ink, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
+      // Follow the pitched ankle bone along the ground, not down into it.
+      const shoe: Ring[] = [];
+      for (const [depth, width, height] of [
+        [-0.092, 0.085, 0.036],
+        [-0.077, 0.103, 0.057],
+        [0.049, 0.117, 0.063],
+        [0.158, 0.128, 0.049],
+        [0.23, 0.107, 0.024],
+        [0.248, 0.001, 0.001],
+      ]) {
+        const down = 0.101 - height;
+        shoe.push([0, depth * 0.86 + down * 0.51, down * 0.86 - depth * 0.51, width, height]);
+      }
+      b.loft(black, shoe, 12, 0.002, [1, 0, 0], true);
+      b.oval(40, 0, 0.006, -0.049, 0.109, 0.069, 0.092, 0.003);
     }
     b.joint = `arm${side}`;
-    if (boss)
-      for (let i = 0; i < 3; i++)
-        b.plate(i === 0 ? gold : ink, 0, 0.039 + i * 0.065, 0, 0.082 - i * 0.007, 0.059, 0.083 - i * 0.007, 0.96);
-    else
+    if (boss) {
+      b.oval(black, 0, 0.288, 0, 0.083, 0.107, 0.078, 0.004, 12);
+      for (let i = 0; i < 3; i++) b.oval(40, 0, 0.265 + 0.036 * i, 0, 0.088 - 0.004 * i, 0.032, 0.081, 0.002, 9);
+      b.plate(40, 0, 0.021, 0, 0.122, 0.229, 0.114, 0.68);
+      b.plate(41, 0, 0.035, 0, 0.125, 0.038, 0.117, 0.93, 0);
+      b.plate(41, 0, 0.218, 0, 0.09, 0.023, 0.085, 0.98, 0);
+    } else
       for (let i = 0; i < 3; i++)
         b.plate(shadow, 0, 0.117 + i * 0.045, 0, 0.063 - i * 0.006, 0.037, 0.064 - i * 0.005, 0.97, 0.002);
     b.joint = `thigh${side}`;
     if (boss) {
-      for (let i = 0; i < 4; i++) lamella(b, 0, 0.055 + i * 0.069, 0, 0.147, 0.094, 0.161);
+      b.plate(black, 0, 0.038, 0, 0.129, 0.351, 0.15, 1.1);
     } else {
       // Broad hakama fold breaking to a fine point behind the knee.
       b.loft(
@@ -667,9 +772,11 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
         );
     }
     b.joint = `shin${side}`;
-    if (boss)
-      for (let i = 0; i < 4; i++)
-        b.plate(i === 3 ? gold : ink, 0, 0.065 + i * 0.068, 0, 0.092 - i * 0.005, 0.062, 0.108 - i * 0.005, 0.94);
+    if (boss) {
+      b.plate(black, 0, 0.014, 0, 0.121, 0.395, 0.125, 0.688);
+      b.oval(40, 0, 0.189, -0.061, 0.093, 0.186, 0.054, 0.005);
+      b.plate(41, 0, 0.033, 0, 0.125, 0.026, 0.128, 0.966, 0);
+    }
   }
   if (variant === 'archer') archer(b);
   else sword(b, boss);

@@ -88,3 +88,77 @@ describe('job 3.7b: thrown Fire never displaces a boss', () => {
     expect(Math.hypot(push().x - p0.x, push().z - p0.z)).toBeGreaterThan(0);
   });
 });
+
+describe('job 3.8b: the latch ends on reachability only after a GROUNDED 0.5 s dwell', () => {
+  const hop = (w: ReturnType<typeof setup>, groundFrames: number) => {
+    // down onto reachable floor for `groundFrames`, then back up onto the pillar (a hop)
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    for (let i = 0; i < groundFrames; i++) w.step();
+    Object.assign(w.player.pos, { x: 8, y: 4.6, z: -8 });
+    w.run(0.5);
+  };
+  it('touching reachable ground for 1 frame, or 0.3 s, and hopping back: still latched, 520 HP; an airborne pass never counts', () => {
+    const w = perched();
+    w.run(8); // home
+    const engaged0 = w.events('bossEngaged').length;
+    hop(w, 1);
+    hop(w, 18);
+    // airborne above reachable floor for 1 s
+    Object.assign(w.player.pos, { x: 4, y: 0.74, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = false;
+    for (let i = 0; i < 60; i++) {
+      w.player.pos.y = 0.74;
+      (w.player as unknown as { grounded: boolean }).grounded = false;
+      w.step();
+    }
+    Object.assign(w.player.pos, { x: 8, y: 4.6, z: -8 });
+    w.run(0.5);
+    for (let k = 0; k < 4; k++) deliverHit(w.ctx(), w.master, makeHit(w.player, w.master, { kind: 'shuriken', damage: 6, poiseDamage: 4, heavy: false, knockback: 0 }));
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    expect(w.events('bossEngaged').length).toBe(engaged0);
+    expect(w.master.hp()).toBe(M.hp);
+  });
+  it('standing 0.5 s on reachable ground ends it: exactly one bossEngaged', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    w.run(1.5);
+    expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
+  });
+  const shutters = (cx: number, cz: number) =>
+    [box3(cx - 1.2, 0, cz - 1.2, cx + 1.2, 3, cz - 0.9), box3(cx - 1.2, 0, cz + 0.9, cx + 1.2, 3, cz + 1.2), box3(cx - 1.2, 0, cz - 0.9, cx - 0.9, 3, cz + 0.9), box3(cx + 0.9, 0, cz - 0.9, cx + 1.2, 3, cz + 0.9)].map(
+      (b, i) => ({ id: 9900 + i, box: b, material: 'wood' as const, tag: 'shutter' }),
+    );
+  it('3.9b: shutters close round the grounded player 0.10 s into the dwell → he stays latched; the next Fire is cut', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    w.run(0.1);
+    w.sim.physics.setDynamicSolids(shutters(4, -4)); // (the master's test world has no gate controller)
+    expect((w.master as unknown as { reachable(c: unknown, p: unknown): boolean }).reachable(w.ctx(), w.player.pos)).toBe(false);
+    w.run(1.5);
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    const r = deliverHit(w.ctx(), w.master, fireHit(w, w.master));
+    expect(r.applied).toBe(false);
+    expect(w.master.hp()).toBe(M.hp);
+    expect(w.events('bossEngaged').length).toBe(engaged0);
+  });
+  it('3.9b: in reverse — shut in, then the shutters open: the latch ends within 1.5 s on reachable ground (exactly one bossEngaged)', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    const ids = shutters(4, -4);
+    w.sim.physics.setDynamicSolids(ids);
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    w.run(1.2);
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    w.sim.physics.setDynamicSolids([]);
+    w.run(1.5);
+    expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
+  });
+});
