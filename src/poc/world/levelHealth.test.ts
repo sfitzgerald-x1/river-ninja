@@ -1,21 +1,43 @@
-// Level health of the river valley with the REAL mechanics: tree trunk contact, the player motor driving the declared
-// main route (climbs started by a jump), and the ninja squads patrolling among the trunks. In-memory (no browser).
+// Level health of the river valley with the REAL mechanics: ninja squads, both shoguns, the player motor driving the
+// declared main route, the ambush perches, and the fort gates. In-memory (no browser).
 import { describe, expect, it } from 'vitest';
-import type { EnemySpawn, Solid } from '../../core/contract';
+import type { Actor, EnemySpawn, Fort, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import { box3, yawOf } from '../../core/math';
+import { box3, boxContainsXZ, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
+import { createShogun, type Shogun } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
-import { createPlayer } from '../../mechanics/player';
+import { createPlayer, type Player } from '../../mechanics/player';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
-import { buildRiverValley, MAIN_ROUTE, polyDist } from '../../world';
+import { findAssassinationTarget } from '../../mechanics/shared/perception';
+import { SHOGUN } from '../../mechanics/shared/tuning';
+import { AMBUSH_PERCHES, buildRiverValley, MAIN_ROUTE, polyDist, type RoutePoint } from '../../world';
+import { walksOutOfFort } from '../../world/testkit';
 import { driveRoute } from './routeDriver';
 
 const level = buildRiverValley();
+
+function world(opts: { enemies?: 'all' | 'shoguns' | 'none'; player?: boolean } = {}) {
+  const lv = structuredClone(level);
+  const sim = new Sim(lv);
+  const kit = createCombatKit();
+  let player: Player | null = null;
+  if (opts.player) {
+    player = createPlayer({ spawn: lv.spawns.player, yaw: lv.spawns.playerYaw, combat: kit.combat });
+    sim.add(player);
+  }
+  const mode = opts.enemies ?? 'none';
+  if (mode !== 'none') spawnEnemies(lv, { ninja: mode === 'all' ? createNinja : undefined, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+  return { sim, player, level: lv };
+}
 const settle = (sim: Sim, n = 30) => {
   for (let k = 0; k < n; k++) sim.step(emptyInput(), FIXED_DT);
+};
+const loopOf = (s: EnemySpawn): [number, number][] => {
+  const pts = (s.patrol ?? [s.pos]).map((p) => [p.x, p.z] as [number, number]);
+  return pts.length > 2 ? [...pts, pts[0]] : pts.length === 1 ? [pts[0], [pts[0][0] + 0.01, pts[0][1]]] : pts;
 };
 
 /** 24 trunks spread over the valley, each standing alone on gentle ground (no other solid within 6 m). */
@@ -43,100 +65,310 @@ function sampleTrunks(sim: Sim): Solid[] {
 }
 
 describe('level health with real actors', () => {
-  it('tree contact: the real player walking into 24 trunks from 8 directions reaches the trunk box (gap ≤ 0.02 m), never inside it', () => {
+  /**
+   * Stealth acceptance with the REAL player: one approach per squad that ends with an assassination opening on a
+   * chosen guard (sneaking 'behind', or 'above' from a perch reached by jumping onto a wall / tower and climbing).
+   */
+  const STEALTH: { group: number; target: number; kind: 'behind' | 'above'; route: RoutePoint[]; note: string }[] = [
+    { group: 1, target: 102, kind: 'behind', note: 'sneak south through the northern village grass', route: [{ x: -55, z: -172 }, { x: -55, z: -178.4 }] },
+    { group: 2, target: 105, kind: 'behind', note: 'terrace guard from the west', route: [{ x: -58, z: -116 }, { x: -53.6, z: -116 }] },
+    { group: 3, target: 108, kind: 'behind', note: 'from the bank grass at x 45', route: [{ x: 45, z: 10 }, { x: 41.6, z: 10 }] },
+    { group: 4, target: 110, kind: 'above', note: 'jump onto the outer wall at (106, 84), climb, along the wall top', route: [{ x: 106, z: 84 }, { x: 106, z: 88.75, move: 'climb' }, { x: 117.5, z: 88.75 }, { x: 117.5, z: 88.4 }] },
+    { group: 5, target: 119, kind: 'behind', note: 'behind the shrine guard from z 255', route: [{ x: -72, z: 255 }, { x: -72, z: 250.6 }] },
+    { group: 6, target: 116, kind: 'behind', note: 'from the shelf-side grass', route: [{ x: -18, z: 196 }, { x: -13, z: 195.1 }] },
+    { group: 7, target: 123, kind: 'above', note: 'jump onto the north-east tower from (112, 285), climb, its walkway', route: [{ x: 112, z: 285 }, { x: 108.6, z: 285, move: 'climb' }, { x: 102.45, z: 280 }] },
+    { group: 8, target: 126, kind: 'behind', note: 'sneak through the open keep gate from CP9', route: [{ x: 40, z: 253 }, { x: 52.4, z: 253 }] },
+  ];
+  for (const f of STEALTH)
+    it(`stealth, squad ${f.group}: ${f.note} → an assassination opening on ${f.target} (${f.kind}), unnoticed`, () => {
+      const lv = structuredClone(level);
+      const sim = new Sim(lv);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: lv.spawns.player, yaw: 0, combat: kit.combat });
+      sim.add(player);
+      const squad = lv.spawns.enemies.filter((e) => e.groupId === f.group);
+      spawnEnemies({ ...lv, spawns: { ...lv.spawns, enemies: squad } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+      const start = f.route[0];
+      player.teleport({ x: start.x, y: sim.physics.groundHeight(start.x, start.z).y + 0.02, z: start.z }, sim.context(emptyInput(), FIXED_DT));
+      settle(sim, 10);
+      const target = sim.actors.find((a) => a.id === f.target)!;
+      const ok = () => {
+        const t = findAssassinationTarget(sim.context(emptyInput(), FIXED_DT), player as Actor);
+        return t && t.target.id === f.target && t.kind === f.kind;
+      };
+      // sneak on the walking legs (not on climbs); stop as soon as the opening appears
+      const r = driveRoute(sim, player, f.route, { sneak: f.kind === 'behind' ? true : 99, arrive: 0.25, legTimeout: 20, onStep: () => (ok() ? 'OPENING' : null) });
+      // a few still sneaking steps at the end (the sneak state is published at the end of a step)
+      for (let k = 0; k < 20 && !ok(); k++) {
+        const i = emptyInput();
+        if (f.kind === 'behind') i.down.sneak = true;
+        sim.step(i, FIXED_DT);
+      }
+      expect(r.failure === null || r.failure.endsWith('OPENING'), r.failure ?? '').toBe(true);
+      expect(ok(), `opening on ${f.target}; player at (${player.motor.pos.x.toFixed(2)}, ${player.motor.pos.y.toFixed(2)}, ${player.motor.pos.z.toFixed(2)}), target at (${target.pos.x.toFixed(2)}, ${target.pos.y.toFixed(2)}, ${target.pos.z.toFixed(2)})`).toBe(true);
+    }, 60000);
+
+  /** One approach: start 3.2 m out, hold toward the trunk centre for 2.5 s (contact, then keep pushing). */
+  const approach = (sim: Sim, player: ReturnType<typeof createPlayer>, t: Solid, dirDeg: number, move: number, sprint: boolean) => {
+    const cx = (t.box.min.x + t.box.max.x) / 2;
+    const cz = (t.box.min.z + t.box.max.z) / 2;
+    const a = (dirDeg * Math.PI) / 180;
+    const sx = cx + Math.sin(a) * 3.2;
+    const sz = cz + Math.cos(a) * 3.2;
+    const yaw = yawOf({ x: cx - sx, y: 0, z: cz - sz });
+    player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, sim.context(emptyInput(), FIXED_DT), yaw);
+    settle(sim, 5);
+    let minGap = Infinity;
+    let inside = false;
+    let climbedFromGround = false;
+    let touched = false;
+    for (let k = 0; k < 150; k++) {
+      const i = emptyInput();
+      i.down.forward = true;
+      if (sprint) {
+        i.down.sprint = true;
+        i.held.sprint = 1;
+      }
+      i.move = { x: 0, y: move };
+      i.cameraYaw = yaw;
+      sim.step(i, FIXED_DT);
+      // no jump is ever pressed here: any climb is one started from the ground (directly or out of a wall run)
+      if (player.motor.mode === 'climb') climbedFromGround = true;
+      const b = player.bounds();
+      // beside the stem only (a climb that tops the trunk and steps off its top is not a side contact)
+      if (b.max.y <= t.box.min.y || b.min.y >= t.box.max.y - 0.1) continue;
+      const gap = Math.max(Math.max(t.box.min.x - b.max.x, b.min.x - t.box.max.x), Math.max(t.box.min.z - b.max.z, b.min.z - t.box.max.z));
+      if (gap < -1e-3) inside = true;
+      if (gap <= 0.02) touched = true;
+      minGap = Math.min(minGap, gap);
+    }
+    return { minGap, inside, touched, climbedFromGround };
+  };
+
+  for (const [name, move, sprint] of [
+    ['walk (move 0.49)', 0.49, false],
+    ['run (move 0.6)', 0.6, false],
+    ['run (move 1.0)', 1, false],
+    ['sprint', 1, true],
+  ] as const)
+    it(`tree contact, ${name}: the real player pushed into 24 trunks from 8 directions touches the trunk box (gap ≤ 0.02 m), never inside it`, () => {
+      const sim = new Sim(structuredClone(level));
+      const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
+      sim.add(player);
+      settle(sim);
+      const trunks = sampleTrunks(sim);
+      expect(trunks.length).toBe(24);
+      const bad: string[] = [];
+      for (const t of trunks)
+        for (let d = 0; d < 8; d++) {
+          const r = approach(sim, player, t, d * 45, move, sprint);
+          if (r.inside) bad.push(`trunk ${t.id} from ${d * 45}°: body inside the trunk box`);
+          else if (!r.touched) bad.push(`trunk ${t.id} from ${d * 45}°: stopped ${r.minGap.toFixed(3)} m short of the trunk box`);
+        }
+      expect(bad).toEqual([]);
+    }, 120000);
+
+  it('air-only climbing: a grounded approach (walk, run, sprint) never starts a climb on a trunk', () => {
     const sim = new Sim(structuredClone(level));
     const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
     sim.add(player);
     settle(sim);
-    const trunks = sampleTrunks(sim);
-    expect(trunks.length).toBe(24);
     const bad: string[] = [];
-    for (const t of trunks) {
-      const cx = (t.box.min.x + t.box.max.x) / 2;
-      const cz = (t.box.min.z + t.box.max.z) / 2;
-      for (let d = 0; d < 8; d++) {
-        const a = (d * Math.PI) / 4;
-        const sx = cx + Math.sin(a) * 3.2;
-        const sz = cz + Math.cos(a) * 3.2;
-        const ctx = sim.context(emptyInput(), FIXED_DT);
-        const yaw = yawOf({ x: cx - sx, y: 0, z: cz - sz });
-        player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz).y + 0.02, z: sz }, ctx, yaw);
-        settle(sim, 5);
-        let minGap = Infinity;
-        let inside = false;
-        for (let k = 0; k < 150; k++) {
-          const i = emptyInput();
-          i.down.forward = true;
-          i.move = { x: 0, y: 0.6 }; // a walk: a slow approach (≈ 3.5 m/s), no wall run
-          i.cameraYaw = yaw;
-          sim.step(i, FIXED_DT);
-          const b = player.bounds();
-          // beside the stem only (a climb that tops the trunk and steps off its 0.7 m top is not a side contact)
-          if (b.max.y <= t.box.min.y || b.min.y >= t.box.max.y - 0.1) continue;
-          const gx = Math.max(t.box.min.x - b.max.x, b.min.x - t.box.max.x);
-          const gz = Math.max(t.box.min.z - b.max.z, b.min.z - t.box.max.z);
-          const gap = Math.max(gx, gz);
-          if (gap < -1e-3) inside = true;
-          minGap = Math.min(minGap, gap);
-          // the approach ends at contact (today's motor may then climb; after the climb change it just stands there)
-          if (gap <= 0.02) break;
-        }
-        if (inside) bad.push(`trunk ${t.id} from ${d * 45}°: body inside the trunk box`);
-        else if (!(minGap <= 0.02)) bad.push(`trunk ${t.id} from ${d * 45}°: stopped ${minGap.toFixed(3)} m short of the trunk box`);
-      }
-    }
+    for (const t of sampleTrunks(sim).filter((s) => s.climbable))
+      for (const [move, sprint] of [
+        [0.49, false],
+        [1, false],
+        [1, true],
+      ] as const)
+        for (let d = 0; d < 8; d += 2) if (approach(sim, player, t, d * 45, move, sprint).climbedFromGround) bad.push(`trunk ${t.id} from ${d * 45}° (move ${move}${sprint ? ', sprint' : ''})`);
     expect(bad).toEqual([]);
   }, 120000);
 
-  it('the real player drives the whole main route (climbs started by a jump): every leg, every checkpoint, no damage', () => {
-    const sim = new Sim(structuredClone(level));
-    const kit = createCombatKit();
-    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
-    sim.add(player);
+  it('every ninja patrols without straying > 3 m, touching hazards or solids, sharing ground with another ninja or getting stuck; every loop completes', () => {
+    const { sim } = world({ enemies: 'all' });
+    sim.player = null;
+    const ninjas = sim.actors.filter((a) => a.kind === 'ninja');
+    const spawns = new Map(level.spawns.enemies.map((s) => [s.id, s]));
+    const phys = sim.physics;
+    const track = new Map<number, { maxStray: number; hazard: number; inSolid: number; hist: Vec3[]; visits: number[]; lastPt: number }>();
+    for (const n of ninjas) track.set(n.id, { maxStray: 0, hazard: 0, inSolid: 0, hist: [], visits: [], lastPt: -1 });
+    // long enough for the longest loop (length / patrol speed + pauses), at least 20 s
+    const loopTime = (s: EnemySpawn) => {
+      const l = loopOf(s);
+      let len = 0;
+      for (let i = 0; i < l.length - 1; i++) len += Math.hypot(l[i + 1][0] - l[i][0], l[i + 1][1] - l[i][1]);
+      if ((s.patrol?.length ?? 0) === 2) len *= 2;
+      return len / 2.2 + (s.patrol?.length ?? 1) * 1.5 * 2 + 6;
+    };
+    const T = Math.min(150, Math.max(20, ...[...spawns.values()].filter((s) => s.kind === 'ninja').map(loopTime)));
+    const steps = Math.round(T / FIXED_DT);
+    const overlaps = new Set<string>();
+    for (let k = 0; k < steps; k++) {
+      sim.step(emptyInput(), FIXED_DT);
+      for (const n of ninjas) {
+        const s = spawns.get(n.id)!;
+        const tr = track.get(n.id)!;
+        tr.maxStray = Math.max(tr.maxStray, polyDist(loopOf(s), n.pos.x, n.pos.z));
+        const b = n.bounds();
+        if (phys.inZone(b, 'deepWater') || phys.inZone(b, 'killVolume')) tr.hazard++;
+        if (phys.querySolids(box3(b.min.x + 0.05, b.min.y + 0.05, b.min.z + 0.05, b.max.x - 0.05, b.max.y - 0.05, b.max.z - 0.05)).length) tr.inSolid++;
+        if (k % 30 === 0) tr.hist.push({ ...n.pos });
+        // no two ninjas ever share ground (their footprints overlap)
+        for (const o of ninjas)
+          if (o.id > n.id) {
+            const a = n.bounds();
+            const c = o.bounds();
+            if (a.min.x < c.max.x && c.min.x < a.max.x && a.min.z < c.max.z && c.min.z < a.max.z && a.min.y < c.max.y && c.min.y < a.max.y) overlaps.add(`${n.id}+${o.id}`);
+          }
+        if (s.patrol) {
+          const pi = s.patrol.findIndex((p) => Math.hypot(p.x - n.pos.x, p.z - n.pos.z) < 1.2);
+          if (pi >= 0 && pi !== tr.lastPt) {
+            tr.visits.push(pi);
+            tr.lastPt = pi;
+          }
+        }
+      }
+    }
+    const problems: string[] = [];
+    for (const n of ninjas) {
+      const s = spawns.get(n.id)!;
+      const tr = track.get(n.id)!;
+      if (tr.maxStray > 3) problems.push(`ninja ${n.id}: strays ${tr.maxStray.toFixed(1)} m from its patrol`);
+      if (tr.hazard) problems.push(`ninja ${n.id}: ${tr.hazard} steps in a hazard zone`);
+      if (tr.inSolid) problems.push(`ninja ${n.id}: ${tr.inSolid} steps inside a solid`);
+      if (s.patrol) {
+        // stuck: an 8 s window (16 samples of 0.5 s) in which it walked < 0.5 m in total
+        for (let i = 16; i < tr.hist.length; i++) {
+          let walked = 0;
+          for (let k = i - 15; k <= i; k++) walked += Math.hypot(tr.hist[k].x - tr.hist[k - 1].x, tr.hist[k].z - tr.hist[k - 1].z);
+          const b = tr.hist[i];
+          if (walked < 0.5) {
+            problems.push(`ninja ${n.id}: stuck near (${b.x.toFixed(1)}, ${b.z.toFixed(1)}) for 8 s`);
+            break;
+          }
+        }
+        const need = s.patrol.length;
+        const seen = new Set(tr.visits);
+        const back = tr.visits.lastIndexOf(0) > tr.visits.findIndex((v) => v === need - 1) && tr.visits.includes(need - 1);
+        if (seen.size < need || !back) problems.push(`ninja ${n.id}: patrol loop not completed in ${T.toFixed(0)} s (visits ${tr.visits.join(',')})`);
+      }
+    }
+    for (const pair of overlaps) problems.push(`ninjas ${pair}: footprints overlap`);
+    expect(problems).toEqual([]);
+    expect(ninjas.length).toBeGreaterThanOrEqual(20);
+  }, 120000);
+
+  it('both shoguns: courtyard = fortInterior, flat and clear round his post; thrusts along each axis stay inside', () => {
+    const { sim } = world({ enemies: 'shoguns' });
+    sim.player = null;
+    const shoguns = sim.actors.filter((a) => a.kind === 'shogun') as Shogun[];
+    expect(shoguns.length).toBe(2);
+    const reach = SHOGUN.thrust.dashSpeed * SHOGUN.thrust.dashTime + SHOGUN.thrust.reach;
+    const notes: string[] = [];
+    for (const sh of shoguns) {
+      const f = level.forts.find((ff) => ff.bossSpawnId === sh.id)!;
+      expect(sh.courtyard).toEqual(f.courtyard);
+      const zone = level.zones.find((z) => z.kind === 'fortInterior' && boxContainsXZ(z.box, sh.pos.x, sh.pos.z))!;
+      expect(zone.box).toEqual(f.courtyard);
+      // walking area: 12 m round the post free of solids at body height, except at most two pillars
+      const p = sh.pos;
+      const area = box3(p.x - 12, p.y + 0.05, p.z - 12, p.x + 12, p.y + 2.9, p.z + 12);
+      const inArea = sim.physics.querySolids(area);
+      expect(inArea.filter((s) => s.tag !== 'pillar').map((s) => `${s.id} ${s.tag}`)).toEqual([]);
+      expect(inArea.length).toBeLessThanOrEqual(2);
+      for (const [dx, dz] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
+        const end = { x: p.x + dx * reach, z: p.z + dz * reach };
+        const c = f.courtyard;
+        expect(end.x - 0.85 >= c.min.x && end.x + 0.85 <= c.max.x && end.z - 0.85 >= c.min.z && end.z + 0.85 <= c.max.z, `fort ${f.id} thrust ${dx},${dz}`).toBe(true);
+        const hit = sim.physics.raycast({ x: p.x, y: p.y + 1, z: p.z }, { x: end.x, y: p.y + 1, z: end.z });
+        if (hit?.solid) notes.push(`fort ${f.id}: thrust ${dx},${dz} meets ${hit.solid.tag} ${hit.solid.id} after ${(hit.t * reach).toFixed(1)} m`);
+      }
+      const start = { ...sh.pos };
+      settle(sim, 600);
+      expect(Math.hypot(sh.pos.x - start.x, sh.pos.z - start.z), `shogun ${sh.id} stays at his post`).toBeLessThan(0.5);
+    }
+    console.log(`thrust lanes blocked by a perch pillar (a stun feature): ${notes.length ? notes.join('; ') : 'none'}`);
+    expect(notes.length).toBeLessThanOrEqual(2);
+  });
+
+  it('the real player drives the whole main route (no enemies): every leg, every checkpoint, no damage', () => {
+    const { sim, player } = world({ player: true });
     settle(sim);
-    const r = driveRoute(sim, player, MAIN_ROUTE);
-    console.log(`main route: ${r.legs}/${MAIN_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    const r = driveRoute(sim, player!, MAIN_ROUTE);
+    console.log(`main route, no enemies: ${r.legs}/${MAIN_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
     expect(r.failure).toBeNull();
     expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
     expect(r.damage).toBe(0);
   }, 60000);
 
-  it('every ninja squad patrols 20 s among the trunks: no straying > 3 m, no solid overlap, never stuck', () => {
-    const sim = new Sim(structuredClone(level));
-    const kit = createCombatKit();
-    spawnEnemies(sim.level, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+  it('… and with every enemy present while the player is ghosted', () => {
+    const { sim, player } = world({ player: true, enemies: 'all' });
     sim.player = null;
-    const spawns = new Map(level.spawns.enemies.map((s) => [s.id, s]));
-    const ninjas = sim.actors.filter((a) => a.kind === 'ninja');
-    const loop = (s: EnemySpawn): [number, number][] => {
-      const p = (s.patrol ?? [s.pos]).map((q) => [q.x, q.z] as [number, number]);
-      return p.length > 1 ? [...p, p[0]] : [p[0], [p[0][0] + 0.01, p[0][1]]];
-    };
-    const hist = new Map<number, { x: number; z: number }[]>(ninjas.map((n) => [n.id, []]));
-    const bad: string[] = [];
-    for (let k = 0; k < 20 / FIXED_DT; k++) {
-      sim.step(emptyInput(), FIXED_DT);
-      for (const n of ninjas) {
-        const s = spawns.get(n.id)!;
-        const stray = polyDist(loop(s), n.pos.x, n.pos.z);
-        if (stray > 3) bad.push(`ninja ${n.id} strays ${stray.toFixed(1)} m`);
-        const b = n.bounds();
-        if (sim.physics.querySolids(box3(b.min.x + 0.05, b.min.y + 0.05, b.min.z + 0.05, b.max.x - 0.05, b.max.y - 0.05, b.max.z - 0.05)).length) bad.push(`ninja ${n.id} inside a solid`);
-        if (k % 30 === 0) hist.get(n.id)!.push({ x: n.pos.x, z: n.pos.z });
-      }
-    }
-    for (const n of ninjas) {
-      if (!spawns.get(n.id)!.patrol) continue;
-      const h = hist.get(n.id)!;
-      for (let i = 16; i < h.length; i++) {
-        let walked = 0;
-        for (let k = i - 15; k <= i; k++) walked += Math.hypot(h[k].x - h[k - 1].x, h[k].z - h[k - 1].z);
-        if (walked < 0.5) {
-          bad.push(`ninja ${n.id} stuck for 8 s near (${h[i].x.toFixed(1)}, ${h[i].z.toFixed(1)})`);
-          break;
-        }
-      }
-    }
-    expect([...new Set(bad)].slice(0, 10)).toEqual([]);
+    settle(sim);
+    const r = driveRoute(sim, player!, MAIN_ROUTE);
+    console.log(`main route, enemies present (ghost): ${r.legs}/${MAIN_ROUTE.length - 1} legs, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    expect(r.failure).toBeNull();
+    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
   }, 60000);
+
+  for (const fortId of [1, 2])
+    it(`ambush perch, fort ${fortId}: from outside the walls to the beam end unseen, then a plunge target ('above')`, () => {
+      const { sim, player, level: lv } = world({ player: true, enemies: 'shoguns' });
+      const f = lv.forts.find((ff) => ff.id === fortId)!;
+      const sh = sim.actors.find((a) => a.id === f.bossSpawnId) as Shogun;
+      const perch = AMBUSH_PERCHES[fortId];
+      const route = ambushRoute(f, sh, perch);
+      player!.teleport({ x: route[0].x, y: sim.physics.groundHeight(route[0].x, route[0].z).y + 0.02, z: route[0].z }, sim.context(emptyInput(), FIXED_DT));
+      settle(sim, 10);
+      const r = driveRoute(sim, player!, route, { sneak: 3, arrive: 0.2, onStep: () => (sh.engaged ? 'the shogun engaged' : null) });
+      expect(r.failure).toBeNull();
+      const p = player!.motor.pos;
+      expect(Math.hypot(p.x - perch.x, p.z - perch.z)).toBeLessThan(0.3);
+      const target = findAssassinationTarget(sim.context(emptyInput(), FIXED_DT), player as Actor);
+      expect(target?.target.id).toBe(sh.id);
+      expect(target?.kind).toBe('above');
+    }, 60000);
+
+  it('fort gates: closed, they seal the courtyard (walls are the only way out); open, the route passes through', () => {
+    for (const f of level.forts) {
+      expect(f.gate, `fort ${f.id} gate`).toBeTruthy();
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
+      expect(walksOutOfFort(level, f, boss.pos, true), `fort ${f.id} closed`).toBe(false);
+      expect(walksOutOfFort(level, f, boss.pos, false), `fort ${f.id} open`).toBe(true);
+      console.log(`fort ${f.id} (${f.name}) gate box: ${JSON.stringify(f.gate)}`);
+    }
+  });
 });
+
+/** From outside the wall behind the shogun: climb the wall, walk the beam to its end. */
+function ambushRoute(f: Fort, sh: Actor, perch: Vec3): RoutePoint[] {
+  const dx = perch.x - sh.pos.x;
+  const dz = perch.z - sh.pos.z;
+  const b = f.bounds;
+  if (Math.abs(dz) > Math.abs(dx)) {
+    // beam along z (behind = +z or −z)
+    const out = dz > 0 ? b.max.z : b.min.z;
+    const wallMid = dz > 0 ? f.courtyard.max.z + 0.75 : f.courtyard.min.z - 0.75;
+    const roof = wallMid - Math.sign(dz) * 3; // down onto the gallery roof, then sneak along the beam
+    return [
+      { x: perch.x, z: out + 4 * Math.sign(dz) },
+      { x: perch.x, z: wallMid, move: 'climb' },
+      { x: perch.x, z: roof },
+      { x: perch.x, z: perch.z },
+    ];
+  }
+  const out = dx > 0 ? b.max.x : b.min.x;
+  const wallMid = dx > 0 ? f.courtyard.max.x + 0.75 : f.courtyard.min.x - 0.75;
+  const roof = wallMid - Math.sign(dx) * 3;
+  return [
+    { x: out + 4 * Math.sign(dx), z: perch.z },
+    { x: wallMid, z: perch.z, move: 'climb' },
+    { x: roof, z: perch.z },
+    { x: perch.x, z: perch.z },
+  ];
+}

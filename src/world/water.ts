@@ -84,7 +84,7 @@ const SUB_CELL = 0.5;
  * sits HAZARD_CEILING below the LOWEST local surface in that cell. A body standing in water shallower than WADE_MAX
  * never reaches a zone top; a body standing in water deeper than DEEP_MIN always does.
  */
-export function deepWaterBoxes(river: River, hf: Heightfield, bounds: Box3): Box3[] {
+export function deepWaterBoxes(river: River, hf: Heightfield, bounds: Box3, include: (x: number, z: number) => boolean = () => true): Box3[] {
   const idx = new RiverIndex(river);
   const d = hf.data;
   const half = d.cellSize / 2;
@@ -133,7 +133,7 @@ export function deepWaterBoxes(river: River, hf: Heightfield, bounds: Box3): Box
     for (let c = c0; c <= c1; c++) {
       const x = d.originX + c * d.cellSize;
       const near = idx.sample(x, z);
-      if (!near || near.dist > near.halfWidth + d.cellSize + pad) {
+      if (!near || near.dist > near.halfWidth + d.cellSize + pad || !include(x, z)) {
         flush();
         continue;
       }

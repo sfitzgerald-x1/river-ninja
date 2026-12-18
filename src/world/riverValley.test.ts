@@ -6,6 +6,8 @@ import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
 import { buildRiverValley, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine } from './riverValley';
 import { checkMainRoute, walkableReach } from './route';
+import { RIVER_HAZARD, TREE_MAX_SLOPE } from './riverValley';
+import { terrainRangeExact } from './terrain';
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
@@ -14,12 +16,17 @@ import { RiverIndex } from './water';
 const level = buildRiverValley();
 
 describe('buildRiverValley', () => {
-  it('is valid', () => {
+  it('is valid (fast default pass and the full body-scale water pass)', () => {
     expect(validateLevel(level)).toEqual([]);
+    expect(validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD })).toEqual([]);
   });
 
   it('other seeds are valid too (seeded relief and scatter only)', () => {
-    for (const s of [2, 3]) expect(validateLevel(buildRiverValley(s)), `seed ${s}`).toEqual([]);
+    for (const s of [2, 3]) {
+      const l = buildRiverValley(s);
+      expect(validateLevel(l, { fine: true, hazardStretch: RIVER_HAZARD }), `seed ${s}`).toEqual([]);
+      expect(checkMainRoute(l), `seed ${s} route`).toEqual([]);
+    }
   });
 
   it('is deterministic: same seed → deep-equal Level, other seed → different scatter', () => {
@@ -27,9 +34,10 @@ describe('buildRiverValley', () => {
     expect(buildRiverValley(2).decor).not.toEqual(level.decor);
   });
 
-  it('S9: budgets — the BEST of 7 warmed builds ≤ 200 ms and of 5 validations ≤ 250 ms (load only adds; medians printed); structural budgets', () => {
-    // Wall-clock assertions use the minimum of N warmed runs with a generous ceiling: what the code costs, robust to a
-    // loaded machine. The medians are printed for the report. Structural budgets are exact.
+  it('budget smoke: the BEST of N warmed runs — build ≤ 200 ms, validate ≤ 60 ms, fine pass ≤ 400 ms (medians printed); structural budgets', () => {
+    // Smoke only: the best of N warmed runs with generous ceilings, robust to a loaded machine. The strict MEDIAN budgets
+    // (build ≤ 200, validate ≤ 20, fine ≤ 300 ms) are the opt-in benchmark src/world/budget.measure.test.ts:
+    //   MEASURE=1 npx vitest run src/world/budget.measure.test.ts --no-file-parallelism
     buildRiverValley(5);
     const ts: number[] = [];
     for (let i = 0; i < 7; i++) {
@@ -39,15 +47,23 @@ describe('buildRiverValley', () => {
     }
     ts.sort((a, b) => a - b);
     const tv: number[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 7; i++) {
       const t0 = performance.now();
       validateLevel(level);
       tv.push(performance.now() - t0);
     }
     tv.sort((a, b) => a - b);
-    console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[6].toFixed(0)}); validateLevel: median ${tv[2].toFixed(0)} ms (best ${tv[0].toFixed(0)})`);
+    const tf: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now();
+      validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
+      tf.push(performance.now() - t0);
+    }
+    tf.sort((a, b) => a - b);
+    console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[6].toFixed(0)}); validateLevel: default median ${tv[3].toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${tf[1].toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
     expect(ts[0]).toBeLessThanOrEqual(200);
-    expect(tv[0]).toBeLessThanOrEqual(250);
+    expect(tv[0]).toBeLessThanOrEqual(60);
+    expect(tf[0]).toBeLessThanOrEqual(400);
     expect(level.terrain.cols * level.terrain.rows).toBeLessThanOrEqual(301 * 301);
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
@@ -71,7 +87,7 @@ describe('buildRiverValley', () => {
     expect(r.zone, '(0, 201) deep').not.toBeNull();
   });
 
-  it('B2: waterfall — reviewer repro coordinates (shallow → no hazard, deep → hazard)', () => {
+  it('B2: waterfall — historical repro coordinates, explicit shallow and deep anchors', () => {
     const phys = new PhysicsWorld(level);
     const idx = new RiverIndex(level.rivers[0]);
     const deep = level.zones.filter((z) => z.kind === 'deepWater');
@@ -79,16 +95,35 @@ describe('buildRiverValley', () => {
       const s = idx.sample(x, z);
       return s && s.dist <= s.halfWidth ? bodyInWater(phys, deep, x, z, s.surfaceY) : null;
     };
+    // the reviewer's original coordinates: whatever their depth now, the rule holds
     for (const [x, z] of [
       [-4.387, 212.66],
       [-4.245, 212.72],
+    ]) {
+      const r = at(x, z);
+      if (!r) continue;
+      if (r.depth < 0.8) expect(r.zone, `(${x}, ${z}) wading ${r.depth.toFixed(3)} m`).toBeNull();
+      if (r.depth >= 1.5) expect(r.zone, `(${x}, ${z}) standing ${r.depth.toFixed(3)} m deep`).not.toBeNull();
+    }
+    // explicit shallow anchors at the pool's edge
+    for (const [x, z] of [
+      [-5.5, 212.66],
+      [-5.5, 212.72],
+    ]) {
+      const r = at(x, z);
+      expect(r, `(${x}, ${z}) standable`).not.toBeNull();
+      expect(r!.depth, `(${x}, ${z})`).toBeLessThan(0.8);
+      expect(r!.zone, `(${x}, ${z}) shallow`).toBeNull();
+    }
+    // deep anchors in the plunge pool: standable, ≥ 1.5 m deep and hazardous
+    for (const [x, z] of [
       [1.5, 212.625],
       [2.625, 212.25],
     ]) {
       const r = at(x, z);
-      if (!r) continue; // not a standable spot any more (e.g. on the face of the falls)
-      if (r.depth < 0.8) expect(r.zone, `(${x}, ${z}) wading ${r.depth.toFixed(3)} m`).toBeNull();
-      if (r.depth >= 1.5) expect(r.zone, `(${x}, ${z}) standing ${r.depth.toFixed(3)} m deep`).not.toBeNull();
+      expect(r, `(${x}, ${z}) standable`).not.toBeNull();
+      expect(r!.depth, `(${x}, ${z})`).toBeGreaterThanOrEqual(1.5);
+      expect(r!.zone, `(${x}, ${z}) deep`).not.toBeNull();
     }
   });
 
@@ -112,8 +147,8 @@ describe('buildRiverValley', () => {
     expect(bad.slice(0, 10)).toEqual([]);
   });
 
-  it('S2: the walkable ground from the start never comes within 4 m of the level bounds', () => {
-    const r = walkableReach(level);
+  it('S2: the walkable ground from the start and from EVERY checkpoint never comes within 4 m of the level bounds', () => {
+    const r = walkableReach(level, [level.spawns.player, ...level.checkpoints.map((c) => c.pos)]);
     expect(r.reached).toBeGreaterThan(10000);
     expect(r.minEdgeDist, `closest at (${r.at.x}, ${r.at.z})`).toBeGreaterThanOrEqual(4);
   });
@@ -140,6 +175,16 @@ describe('buildRiverValley', () => {
       trunk.box.min.y -= 0.4;
     });
     expect(slide.some((p) => /headroom .*needs 1\.15/.test(p)), slide.join('\n')).toBe(true);
+    // a 40° terrain ramp under a walking leg (village street, z −240 … −230) is flagged by its footprint-wide grade
+    const steep = mut((l) => {
+      const t = l.terrain;
+      for (let r = 0; r < t.rows; r++) {
+        const z = t.originZ + r * t.cellSize;
+        if (z < -240 || z > -224) continue;
+        for (let c = 0; c < t.cols; c++) t.heights[r * t.cols + c] = 1 + Math.min(Math.max(0, z + 240), 8) * Math.tan((40 * Math.PI) / 180);
+      }
+    });
+    expect(steep.some((p) => /\d+° grade/.test(p)), steep.join('\n')).toBe(true);
     const roof = mut((l) => l.solids.push({ id: 99999, box: { min: { x: 120, y: 19.9, z: 82 }, max: { x: 124, y: 20.3, z: 84 } }, material: 'roof', tag: 'roof' }));
     expect(roof.some((p) => /walks on a roof/.test(p)), roof.join('\n')).toBe(true);
   });
@@ -147,26 +192,42 @@ describe('buildRiverValley', () => {
   it('N3: every tree trunk ≥ 6 m is climbable (bamboo clumps never) and shorter ones are not (scale rounded before the threshold)', () => {
     for (const seed of [1, 26]) {
       const l = seed === 1 ? level : buildRiverValley(seed);
-      const trees = new Map(l.decor.filter((d) => d.kind === 'pine' || d.kind === 'bamboo' || d.kind === 'blossom').map((d) => [`${d.pos.x}|${d.pos.z}`, d]));
+      const mm = (v: number) => Math.round(v * 1000);
+      const trees = new Map(l.decor.filter((d) => TREE_KINDS.has(d.kind)).map((d) => [`${mm(d.pos.x)}|${mm(d.pos.z)}`, d]));
       for (const s of l.solids.filter((ss) => ss.tag === 'trunk')) {
-        const d = trees.get(`${(s.box.min.x + s.box.max.x) / 2}|${(s.box.min.z + s.box.max.z) / 2}`);
-        if (!d) continue;
-        const h = DECOR_SIZE[d.kind].h * d.scale;
-        expect(!!s.climbable, `seed ${seed} ${d.kind} ${h.toFixed(3)} m`).toBe(h >= 6 && d.kind !== 'bamboo'); // bamboo clumps are never climbed
+        const d = trees.get(`${mm((s.box.min.x + s.box.max.x) / 2)}|${mm((s.box.min.z + s.box.max.z) / 2)}`);
+        expect(d, `seed ${seed} trunk ${s.id} has its tree`).toBeTruthy();
+        const h = DECOR_SIZE[d!.kind].h * d!.scale!;
+        expect(!!s.climbable, `seed ${seed} ${d!.kind} ${h.toFixed(3)} m`).toBe(h >= 6 && d!.kind !== 'bamboo');
       }
     }
   });
 
-  it('has the v1 counts', () => {
+  it('S1 / S2: trunks are sunk ≥ 0.5 m under the exact terrain minimum; every tree stands on a slope its kind tolerates', () => {
+    const l5 = buildRiverValley(5);
+    for (const l of [level, l5]) {
+      const hf = new PhysicsWorld(l).terrain;
+      for (const s of l.solids.filter((ss) => ss.tag === 'trunk')) {
+        const m = terrainRangeExact(hf, l.terrain, { x0: s.box.min.x, z0: s.box.min.z, x1: s.box.max.x, z1: s.box.max.z }).min;
+        expect(s.box.min.y, `trunk ${s.id}`).toBeLessThanOrEqual(m - 0.5 + 1e-6);
+      }
+      for (const d of l.decor.filter((dd) => TREE_KINDS.has(dd.kind))) expect(hf.slopeDeg(d.pos.x, d.pos.z), `${d.kind} ${d.id}`).toBeLessThanOrEqual(TREE_MAX_SLOPE[d.kind as keyof typeof TREE_MAX_SLOPE] + 1e-9);
+    }
+    // the reviewer's case: seed 5's tree at (−77.195, 216.245) — whichever trunk stands there now is sunk
+    expect(validateLevel(l5)).toEqual([]);
+  });
+
+
+  it('has the v2 counts', () => {
     const ninjas = level.spawns.enemies.filter((e) => e.kind === 'ninja');
     const shoguns = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     const groups = new Set(ninjas.map((n) => n.groupId));
-    expect(level.forts.length).toBeGreaterThanOrEqual(1);
-    expect(shoguns.length).toBe(level.forts.length);
-    expect(groups.size).toBeGreaterThanOrEqual(3);
-    expect(ninjas.length).toBeGreaterThanOrEqual(12);
-    expect(level.checkpoints.length).toBeGreaterThanOrEqual(5);
-    expect(level.decor.length).toBeGreaterThanOrEqual(1500);
+    expect(level.forts.length).toBe(2);
+    expect(shoguns.length).toBe(2);
+    expect(groups.size).toBeGreaterThanOrEqual(6);
+    expect(ninjas.length).toBeGreaterThanOrEqual(20);
+    expect(level.checkpoints.length).toBeGreaterThanOrEqual(7);
+    expect(level.decor.length).toBeGreaterThanOrEqual(3000);
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     const kinds = new Set(level.decor.map((d) => d.kind));
     for (const k of ['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'rock', 'lantern', 'stoneLantern', 'torii', 'banner', 'fence', 'boat', 'house', 'pagoda', 'mist'] as const) expect(kinds.has(k), k).toBe(true);
@@ -201,11 +262,11 @@ describe('buildRiverValley', () => {
     }
   });
 
-  it('has the region 1–5 set pieces', () => {
+  it('has the region 1–8 set pieces', () => {
     const tags = (t: string) => level.solids.filter((s) => s.tag === t);
     expect(tags('house').length).toBeGreaterThanOrEqual(10);
     expect(tags('roof').length).toBeGreaterThanOrEqual(10);
-    expect(tags('bridge').length).toBe(2);
+    expect(tags('bridge').length).toBe(4);
     expect(tags('terrace').length).toBe(4);
     expect(tags('cliff').filter((s) => s.climbable).length).toBeGreaterThanOrEqual(8);
     const cliffH = tags('cliff').map((s) => s.box.max.y - FLOOR_Y((s.box.min.z + s.box.max.z) / 2));
@@ -220,14 +281,40 @@ describe('buildRiverValley', () => {
     const c = heron.courtyard;
     expect(c.min.y + 0.5 - FLOOR_Y((c.min.z + c.max.z) / 2)).toBeGreaterThan(10); // on high ground above the west bank
     expect(heron.entrances.length).toBeGreaterThanOrEqual(3);
+    // Kurokawa Keep: ≥ 55 × 55 m courtyard, 8–10 m climbable walls, reachable (walkable) tower tops, dais ≤ 0.4 m steps
+    const keep = level.forts.find((f) => f.name === 'Kurokawa')!;
+    const kc = keep.courtyard;
+    expect(kc.max.x - kc.min.x).toBeGreaterThanOrEqual(55);
+    expect(kc.max.z - kc.min.z).toBeGreaterThanOrEqual(55);
+    const kg = kc.min.y + 0.5;
+    const walls = level.solids.filter((s) => s.group === keep.id && s.tag === 'fort-wall');
+    for (const w of walls) {
+      expect(w.climbable).toBe(true);
+      expect(w.box.max.y - kg).toBeGreaterThanOrEqual(8);
+      expect(w.box.max.y - kg).toBeLessThanOrEqual(10);
+    }
+    const towers = level.solids.filter((s) => s.group === keep.id && s.tag === 'tower');
+    expect(towers.length).toBe(4);
+    for (const t of towers) {
+      const roof = level.solids.find((s) => s.tag === 'roof' && s.group === keep.id && Math.abs(s.box.min.y - t.box.max.y) < 0.01 && s.box.min.x >= t.box.min.x && s.box.max.x <= t.box.max.x)!;
+      expect(roof, 'walkable tower roof (inset, no eaves)').toBeTruthy();
+      expect(roof.box.max.y - t.box.max.y).toBeLessThanOrEqual(0.4);
+      expect(roof.box.min.x - t.box.min.x).toBeGreaterThanOrEqual(0.9); // ≥ 0.9 m walkway round it
+    }
+    const dais = level.solids.filter((s) => s.group === keep.id && s.tag === 'ledge' && s.material === 'stone').map((s) => s.box.max.y - kg).sort();
+    expect(dais.map((h) => Math.round(h * 100) / 100)).toEqual([0.35, 0.7]);
+    // both forts: the gate box plugs the opening (also checked by validateLevel)
+    for (const f of level.forts) expect(f.gate).toEqual(f.entrances[0]);
+    // region 6–8 landmarks: the climb beside the falls, the shrine torii, both upper bridges
+    expect(level.solids.some((s) => s.tag === 'cliff' && s.climbable && s.box.max.y - s.box.min.y > 20)).toBe(true);
+    expect(level.decor.some((d) => d.kind === 'torii' && d.pos.z > 240 && d.pos.x < 0)).toBe(true);
     for (const id of [1, 2, 3, 4, 5]) expect(REGIONS.find((r) => r.id === id)).toBeTruthy();
   });
 
-  it('every ninja group has a perch 2.3–9.7 m above a member within 2.5 m, and grass to approach through', () => {
+  it('every ninja group has a stealth approach: a perch 2.3–9.7 m above a member within 2.5 m, or tall grass among them', () => {
     for (const g of groupsOf(level)) {
-      expect(hasPerch(level, g), `group ${g[0].groupId} perch`).toBe(true);
-      const grassNear = level.zones.some((z) => z.kind === 'grass' && g.some((e) => Math.hypot((z.box.min.x + z.box.max.x) / 2 - e.pos.x, (z.box.min.z + z.box.max.z) / 2 - e.pos.z) < 40));
-      expect(grassNear, `group ${g[0].groupId} grass`).toBe(true);
+      const grassNear = level.zones.some((z) => z.kind === 'grass' && g.some((e) => Math.hypot((z.box.min.x + z.box.max.x) / 2 - e.pos.x, (z.box.min.z + z.box.max.z) / 2 - e.pos.z) < 25));
+      expect(hasPerch(level, g) || grassNear, `group ${g[0].groupId}`).toBe(true);
     }
   });
 
