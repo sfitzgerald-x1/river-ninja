@@ -338,3 +338,31 @@ describe('broad-phase order independence (review #25)', () => {
     expect(c.ceiling?.id).toBe(21);
   });
 });
+
+describe('zone broad-phase', () => {
+  it('zonesAt / inZone match a linear scan, in level order, and follow edits to level.zones', async () => {
+    const { makeTestLevel } = await import('./testLevel');
+    const { PhysicsWorld } = await import('./physics');
+    const { boxesOverlap, box3 } = await import('./math');
+    const level = makeTestLevel();
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (let i = 0; i < 400; i++) {
+      const x = rnd() * 300 - 150, z = rnd() * 300 - 50, w = 0.5 + rnd() * 40, d = 0.5 + rnd() * 6;
+      level.zones.push({ id: 10_000 + i, kind: rnd() < 0.7 ? 'deepWater' : 'grass', box: box3(x, -2, z, x + w, 3, z + d) });
+    }
+    const physics = new PhysicsWorld(level);
+    const linear = (b: ReturnType<typeof box3>, kind?: string) => level.zones.filter((zn) => (kind === undefined || zn.kind === kind) && boxesOverlap(zn.box, b));
+    for (let i = 0; i < 500; i++) {
+      const x = rnd() * 320 - 160, z = rnd() * 320 - 60, s = rnd() * 12;
+      const b = box3(x, 0, z, x + s, 2, z + s);
+      expect(physics.zonesAt(b).map((zn) => zn.id)).toEqual(linear(b).map((zn) => zn.id));
+      expect(physics.zonesAt(b, 'deepWater').map((zn) => zn.id)).toEqual(linear(b, 'deepWater').map((zn) => zn.id));
+      expect(physics.inZone(b, 'grass')).toBe(linear(b, 'grass').length > 0);
+    }
+    const late = box3(500, -2, 500, 504, 3, 504);
+    expect(physics.inZone(late, 'killVolume')).toBe(false);
+    level.zones.push({ id: 99_999, kind: 'killVolume', box: late }); // added after construction
+    expect(physics.inZone(late, 'killVolume')).toBe(true);
+  });
+});
