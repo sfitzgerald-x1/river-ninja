@@ -687,6 +687,9 @@ export interface HudView {
   prompt: string | null;
   /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
   lockOn: Vec3 | null;
+  /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
+   *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
+  throwTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
