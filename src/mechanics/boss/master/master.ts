@@ -40,7 +40,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
-import { armourMul, isThrownHit } from '../../shared/damage';
+import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -52,17 +52,6 @@ import { BoundsMemo } from '../shared/boundsmemo';
 export const MR = M.radius;
 export const MH = M.height;
 const CHEST = MH * 0.62;
-/** (B-FIRE) A hit's OWN cast-break weight — the shared `castBreakOf(hit)` the Mechanics Lead is adding; local until it
- *  lands: a shuriken 1; a DIRECT Fire by its charge level (`HitInfo.level`, 1–3; absent = 1) →
- *  ABILITY.fire.levels[level − 1].castBreakWeight (2 / 3 / 4); its splash and any burn tick 0. */
-export function castBreakOf(hit: HitInfo): number {
-  if (hit.kind === 'shuriken') return 1;
-  const h = hit as HitInfo & { thrown?: boolean; splash?: boolean; level?: 1 | 2 | 3 };
-  if (hit.kind !== 'fire' || h.thrown !== true || h.splash === true) return 0;
-  const lv = ABILITY.fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1];
-  return lv.castBreakWeight;
-}
-
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
   vision: { range: 30, halfAngleDeg: 85, upDeg: 60, downDeg: 60, eyeHeight: MH - 0.15 },

@@ -11,7 +11,7 @@ import { harness } from '../testing';
 import { setup as heavySetup, spawn as heavySpawn, flatLevel, at as hat } from '../../heavy/testkit';
 import { setup as phantomSetup, spawn as phantomSpawn, flatLevel as phFlat } from '../../phantom/testkit';
 import { at as rat, roninSpawns, setup as roninSetup } from '../../ronin/testkit';
-import { castBreakOf } from './master';
+import { castBreakOf } from '../../shared/damage';
 import { at, setup } from './testkit';
 
 type Lv = 1 | 2 | 3;
