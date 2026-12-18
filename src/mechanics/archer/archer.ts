@@ -67,6 +67,7 @@ export const ARCHER_AI = {
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
   watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it is left out of its group)
+  watchRegroup: 0.5, // m: a lookout displaced this far from where its dwell's groups were decided regroups at once (a nudge does not)
   watchCentroidBlend: 0.05, // m: a group's centroid closer than this to the lookout blends its heading toward the cone interval's midpoint
   watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
   turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
@@ -100,6 +101,13 @@ const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Close lane 4: a scan group frozen for one dwell — its member points and the clamp interval (unwrapped yaw). */
+interface ScanGroup {
+  pts: Vec3[];
+  lo: number;
+  hi: number;
+}
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
@@ -317,6 +325,7 @@ export class ArcherActor implements EnemyActor {
     this.watchT = 0;
     this.watchDirs = null;
     this.watchPts = []; // no facing of the previous watch list survives
+    this.frozenScan = null;
   }
 
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
@@ -363,12 +372,29 @@ export class ArcherActor implements EnemyActor {
     if (u < L.postDwell) return null;
     const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
     const local = u - L.postDwell - i * L.watchDwell;
-    const groups = this.liveGroups(i);
+    const groups = this.dwellGroups(i, Math.floor(t / cycle));
     if (!groups.length) return this.yaw;
-    return groups[Math.min(groups.length - 1, Math.floor(local / (L.watchDwell / groups.length)))];
+    return this.groupHeading(groups[Math.min(groups.length - 1, Math.floor(local / (L.watchDwell / groups.length)))]);
   }
-  /** Cluster `i`'s headings from where the lookout stands: one per group of points whose live bearings fit the cone. */
-  private liveGroups(i: number): number[] {
+
+  /**
+   * Close lane 4: GROUPING IS DECIDED ONCE PER DWELL. At the start of a dwell (cluster `i` of scan cycle `cycleNo`) the
+   * groups — their member points and clamp intervals — are computed from where the lookout stands, and frozen for the
+   * rest of that dwell: a point that drifts within watchCoincident mid-dwell (a nudge) keeps its place and its last valid
+   * bearing, so its lane never goes dark. A displacement of more than watchRegroup m from where they were computed (a
+   * real relocation) regroups at once; the next dwell regroups from scratch.
+   */
+  private dwellGroups(i: number, cycleNo: number): ScanGroup[] {
+    const f = this.frozenScan;
+    if (f && f.i === i && f.cycle === cycleNo && distXZ(this.pos, f.at) <= ARCHER_AI.watchRegroup) return f.groups;
+    const groups = this.liveGroups(i);
+    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups };
+    return groups;
+  }
+  private frozenScan: { i: number; cycle: number; at: Vec3; groups: ScanGroup[] } | null = null;
+
+  /** Cluster `i`'s groups from where the lookout stands now: points whose live bearings fit one cone, with its interval. */
+  private liveGroups(i: number): ScanGroup[] {
     const pts = (this.watchPts[i] ?? []).filter((q) => distXZ(this.pos, q) >= ARCHER_AI.watchCoincident);
     if (!pts.length) return [];
     const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
@@ -391,20 +417,22 @@ export class ArcherActor implements EnemyActor {
       if (g && x.b - g[0].b <= 2 * half + 1e-9) g.push(x);
       else groups.push([x]);
     }
-    // each group aims at the centroid of its VALID points (the 0.15 m cutoff applies to individual points only — at its
-    // post with no point that close this is exactly the parent's heading), clamped into the cone interval. Only where
-    // the centroid (nearly) coincides with the lookout has it no usable bearing: below watchCentroidBlend m the heading
-    // blends toward the interval's midpoint by that distance, so it never jumps as the centroid passes through.
-    return groups.map((g) => {
-      const c = { x: g.reduce((a, x) => a + x.q.x, 0) / g.length, y: 0, z: g.reduce((a, x) => a + x.q.z, 0) / g.length };
-      const lo = g[0].b;
-      const hi = g[g.length - 1].b;
-      const mid = (lo + hi) / 2;
-      const dc = distXZ(this.pos, c);
-      const k = Math.min(1, dc / ARCHER_AI.watchCentroidBlend);
-      const pref = k > 0 ? mid + k * wrapAngle(yawToward(this.pos, c) - mid) : mid;
-      return wrapAngle(clamp(pref, hi - half, lo + half));
-    });
+    return groups.map((g) => ({ pts: g.map((x) => x.q), lo: g[g.length - 1].b - half, hi: g[0].b + half }));
+  }
+
+  /**
+   * A group's heading: the bearing to the centroid of its points (at its post with no point within watchCoincident this is
+   * exactly the parent's heading), tracked LIVE from where the lookout stands but clamped into the interval frozen at the
+   * dwell's start. Only where the centroid (nearly) coincides with the lookout has it no usable bearing: below
+   * watchCentroidBlend m the heading blends toward the interval's midpoint by that distance (continuous).
+   */
+  private groupHeading(g: ScanGroup): number {
+    const c = { x: g.pts.reduce((a, q) => a + q.x, 0) / g.pts.length, y: 0, z: g.pts.reduce((a, q) => a + q.z, 0) / g.pts.length };
+    const mid = (g.lo + g.hi) / 2;
+    const dc = distXZ(this.pos, c);
+    const k = Math.min(1, dc / ARCHER_AI.watchCentroidBlend);
+    const pref = k > 0 ? mid + k * wrapAngle(yawToward(this.pos, c) - mid) : mid;
+    return wrapAngle(clamp(pref, g.lo, g.hi));
   }
 
   // ---------------------------------------------------------------- Actor basics
