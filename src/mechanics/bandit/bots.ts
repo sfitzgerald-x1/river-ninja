@@ -43,6 +43,9 @@ export interface FightResult {
   dmgByState: Record<string, number>;
   /** Damage taken by the player, by source (bandit / king + attack). */
   pipsBy: Record<string, number>;
+  /** The killing blow when the player died: its source (king/charge|flurry|chop|cleaver, or bandit), how many
+   *  henchmen were alive, the King's phase and the fight time. */
+  deathBy: { src: string; henchAlive: number; phase: number; t: number } | null;
 }
 
 interface Tell {
@@ -71,17 +74,25 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
   // strike instants by owner (swing active frames begin = 'swipe'; leap landing = 'land' by the King; cleaver = its hit)
-  const strikes: { t: number; owner: number }[] = [];
+  const strikes: { t: number; owner: number; what?: string }[] = [];
   w.sim.events.on('swipe', (e) => {
-    if (e.ownerId !== p.id) strikes.push({ t: w.sim.time, owner: e.ownerId });
+    if (e.ownerId !== p.id) strikes.push({ t: w.sim.time, owner: e.ownerId, what: king && e.ownerId === king.id ? `swing${e.comboIndex} ${king.currentState()}` : 'bandit' });
   });
   const playerHits: number[] = [];
   const dmgByState: Record<string, number> = {};
   const pipsBy: Record<string, number> = {};
+  let lastBlow: { src: string; henchAlive: number; phase: number; t: number } | null = null;
   w.sim.events.on('hit', (e) => {
     if (e.targetId === p.id) {
+      const atk = king && e.attackerId === king.id ? (e.kind === 'enemyRush' ? 'charge' : e.kind === 'enemyShuriken' ? 'cleaver' : e.heavy ? 'chop' : 'flurry') : null;
+      lastBlow = { src: atk ? `king/${atk}` : 'bandit', henchAlive: living().filter(isBandit).length, phase: king ? king.bossInfo().phase : 0, t: w.sim.time };
       playerHits.push(w.sim.time);
-      const src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
+      let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
+      if (src === 'king/charge') {
+        // was the charge's tell one this player missed (decent: 20 % of tells), or answered too late?
+        const tell = [...tells].reverse().find((t) => t.enemy === king!.id && t.kind === 'rush');
+        src += tell?.miss ? ' (tell missed)' : ' (tell seen)';
+      }
       pipsBy[src] = (pipsBy[src] ?? 0) + e.damage;
     }
     if (king && e.targetId === king.id) {
@@ -91,7 +102,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   });
   let king: BanditKing | null = null;
   w.sim.events.on('land', (e) => {
-    if (king && e.id === king.id) strikes.push({ t: w.sim.time, owner: e.id });
+    if (king && e.id === king.id) strikes.push({ t: w.sim.time, owner: e.id, what: 'land' });
   });
   let wallStuns = 0;
   let prevKingAnim = '';
@@ -315,7 +326,11 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   let spacingViolations = 0;
   strikes.sort((a, b) => a.t - b.t);
   for (let a = 0; a < strikes.length; a++)
-    for (let b = a + 1; b < strikes.length && strikes[b].t - strikes[a].t < 0.25 - 1e-6; b++) if (strikes[b].owner !== strikes[a].owner) spacingViolations++;
+    for (let b = a + 1; b < strikes.length && strikes[b].t - strikes[a].t < 0.25 - 1e-6; b++)
+      if (strikes[b].owner !== strikes[a].owner) {
+        spacingViolations++;
+        opts.trace?.(`VIOLATION ${strikes[a].owner}@${strikes[a].t.toFixed(3)} ${strikes[a].what ?? ''} vs ${strikes[b].owner}@${strikes[b].t.toFixed(3)} ${strikes[b].what ?? ''}`);
+      }
   let hitPairs = 0;
   for (let a = 1; a < playerHits.length; a++) if (playerHits[a] - playerHits[a - 1] < 0.25 - 1e-6) hitPairs++;
   const kk = king as BanditKing | null;
@@ -330,6 +345,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     hitPairs,
     dmgByState,
     pipsBy,
+    deathBy: p.alive() ? null : lastBlow,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
   };
 }

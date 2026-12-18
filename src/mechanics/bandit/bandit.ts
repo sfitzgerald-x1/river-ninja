@@ -17,7 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -293,6 +293,11 @@ export class BanditActor implements EnemyActor {
   isGone(): boolean {
     return this.left;
   }
+  /** Shared separation: while vaulting it has no body in the world (it neither shoves nor is shoved; its own swept-body
+   *  and landing checks keep it out of everyone). */
+  get noBodyContact(): boolean {
+    return this.action === 'vault' && !this.left;
+  }
   /** Contract `Actor.gone()`: true once it LEFT (never for a corpse) — the Sim removes it after the actor loop. */
   gone(): boolean {
     return this.left;
@@ -412,7 +417,8 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead) return NO_HIT;
-    if (this.action === 'vault') return NO_HIT; // in the air over the palisade: not there yet
+    // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
+    if (this.action === 'vault') return EVADED;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;

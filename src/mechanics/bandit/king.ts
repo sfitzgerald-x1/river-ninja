@@ -811,12 +811,17 @@ export class BanditKing implements BossActor {
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
-    const t0 = ctx.time + tell;
+    // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
+    // the first frame at or past its length), so the schedule is quantized per state — never a frame early or late
+    const q = (len: number) => Math.ceil((len - 1e-9) / ctx.dt) * ctx.dt;
+    const t0 = ctx.time + q(tell);
     let times: number[];
     switch (a) {
-      case 'flurry':
-        times = [t0, t0 + K.flurry.gap, t0 + 2 * K.flurry.gap];
+      case 'flurry': {
+        const per = q(KING_AI.flurryActive) + q(K.flurry.gap - KING_AI.flurryActive);
+        times = [t0, t0 + per, t0 + 2 * per];
         break;
+      }
       case 'charge': {
         const run = K.charge.maxDistance / K.charge.speed;
         times = [t0];
@@ -824,7 +829,7 @@ export class BanditKing implements BossActor {
         break;
       }
       case 'chop':
-        times = [t0 + KING_AI.leapFlight];
+        times = [t0 + q(KING_AI.leapFlight)];
         break;
       case 'throw':
         times = [t0 + distXZ(this.pos, at) / K.cleaverThrow.speed];

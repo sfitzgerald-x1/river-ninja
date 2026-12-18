@@ -76,6 +76,9 @@ export function standable(phys: PhysicsWorld, x: number, z: number, nearY: numbe
  * later strikes through "echo" members: synthetic squad members that are alive while the owner's attack holds them, so
  * every squad-mate's `canSlash` sees all of the attack's landing times. Echo ids are negative (never an actor id).
  */
+/** One simulation frame (s). */
+const FRAME = 1 / 60;
+
 export class SlashEchoes {
   private readonly ids: number[];
   private held = false;
@@ -88,7 +91,9 @@ export class SlashEchoes {
   /** May the owner's strikes land at all of `times` (each clear of every OTHER member's reservation)? Call it with no
    *  attack held (its own echoes released: they are no squad members then, so canSlash ignores them). */
   canAll(sq: Squad, times: readonly number[]): boolean {
-    for (const t of times) if (!sq.canSlash(this.ownerId, t)) return false;
+    // ± one frame: a scheduled landing happens on the first FRAME at or after its time (and so does a mate's), so two
+    // reservations exactly the spacing apart can land a frame closer — keep a frame of slack either way
+    for (const t of times) for (const e of [-FRAME, 0, FRAME]) if (!sq.canSlash(this.ownerId, t + e)) return false;
     return true;
   }
   /** Reserve `times` (first under the owner's id, the rest under echoes). */
