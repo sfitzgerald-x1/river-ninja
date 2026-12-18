@@ -45,6 +45,8 @@ describe('B1: a jump away from a plain hang is a capped wall move', () => {
         spec = { yaw: Math.PI / 2 + dyaw, down: ['forward', 'sprint', ...(press || (!r.p.motor.grounded && r.p.vel.y > 0) ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])], pressed };
       }
       r.step(spec);
+      // (standing ON the eave is a real landing — reaching the far roof from there is legitimate: lead ruling)
+      if (r.p.motor.grounded && r.p.pos.y > 0.5 && r.p.body.wallHistory.standTicks >= 2) return { top: false, hung: hangAt >= 0 };
       if (topped(r, h)) return { top: true, hung: hangAt >= 0 };
     }
     return { top: false, hung: hangAt >= 0 };

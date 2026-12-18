@@ -957,6 +957,7 @@ export class Motor implements MotorView {
   private groundStep(k: Ctl): void {
     const { input, d } = k;
     if (this.skimming) return this.skimStep(k);
+    this.qualifyStanding();
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
@@ -1929,13 +1930,19 @@ export class Motor implements MotorView {
     if (this.jumpPending && d.allowJump) {
       if (k.stick.y < -0.5) {
         this.attachCd = MOVE.ledgeRegrabDelay;
+        const plain = !L.solid.climbable;
+        // off a PLAIN edge it is a wall move (review B1 / R6 M4): it obeys the kick eligibility and the face history —
+        // a kick left: its rise is bounded by the airtime's remaining liftCap (none off a face already kicked) and it
+        // is recorded like a kick; no kick left: a DROP-AWAY (the horizontal push, no rise, nothing consumed)
+        const kickable = plain && this.kickReady();
+        const rise = plain && kickable && !this.kickedSame(L.solid, n) ? Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y) : 0;
         this.wallJump(n, L.solid, k, 'ledge'); // S + Space: jump away
-        if (!L.solid.climbable) {
-          // off a PLAIN edge it is a wall move (review B1): its rise is bounded by the airtime's remaining liftCap, and
-          // it counts against the kicks (the hang never rebased the height origin — only standing does)
-          const rise = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+        if (plain) {
           this.vel.y = Math.min(this.vel.y, Math.sqrt(2 * MOVE.gravity * rise));
-          this.kicks++;
+          if (kickable) {
+            this.kicks++;
+            this.kickLog.push(faceOf(L.solid, n));
+          }
         }
         return this.airMove(k);
       }
@@ -1953,6 +1960,7 @@ export class Motor implements MotorView {
     const to = path[path.length - 1];
     if (t >= 1 - EPS) {
       if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(); // something moved in
+      if (this.inHazard(this.bounds(this.mantleH, to))) return this.abortMantle(); // (D2: a hazard over the landing)
       if (this.occupied(to, this.mantleH)) return this.abortMantle(); // … or a living body stepped onto the landing
       this.pos.x = to.x;
       this.pos.y = to.y;
@@ -2003,6 +2011,8 @@ export class Motor implements MotorView {
     const prev = { ...this.pos };
     if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(); // a (dynamic) solid moved in
     if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(); // (re-checked: never mantle into a hazard)
+    // (D1) the landing's support must still be there: a platform that vanished mid-move gives no rise
+    if (this.supportUnder(to) === null) return this.abortMantle();
     this.mantleS = s;
     this.pos.x = p.x;
     this.pos.y = p.y;
@@ -2020,7 +2030,7 @@ export class Motor implements MotorView {
     // the last valid pose may be covered too (a solid sweeping in): walk back along the traversed samples to a pose
     // that is free NOW; failing that, the validated safe-ground fallback (review S2)
     const ph = this.ctx.physics;
-    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q));
+    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q)) && !this.inHazard(this.bounds(this.mantleH, q)); // (D2)
     let back: Vec3 | null = free(this.lastValid) ? { ...this.lastValid } : null;
     if (!back && this.mantlePath.length) {
       for (let s = this.mantleS; s >= -EPS && !back; s -= LOCAL.pathSample) {
@@ -2126,8 +2136,22 @@ export class Motor implements MotorView {
       if (g.solid) return g.solid.id;
       return ph.terrain.normal(x, z).y >= STEEP_NY ? -1 : null;
     };
+    // TERRAIN (R6 M1): grounded on walkable terrain per the solver — its support is the highest uphill footprint
+    // sample, so the centre sample sits below the feet on any slope — is standing (never the steep slide)
+    if (this.grounded && this.groundSolid === null && !this.steepN && !this.steepSliding && ph.terrain.normal(p.x, p.z).y >= STEEP_NY && Math.abs(p.y - this.pos.y) < 1e-6 && p.y - this.footprintTerrain(p.x, p.z) <= 0.06)
+      return true; // (… and the terrain really is the support: the feet on its highest footprint sample)
+    // STAIRS (R6 M2): contiguous walkable treads count as one support — a solid top within stepHeight below the feet
+    // that touches / overlaps (in plan) the solid the body stands on is the same surface (separate slivers do not touch)
+    const S = this.grounded && Math.abs(p.y - this.pos.y) < 1e-6 ? this.groundSolid : null;
+    const touches = (o: Solid): boolean =>
+      !!S && (o === S || (o.box.min.x <= S.box.max.x + 0.02 && o.box.max.x >= S.box.min.x - 0.02 && o.box.min.z <= S.box.max.z + 0.02 && o.box.max.z >= S.box.min.z - 0.02 && Math.abs(o.box.max.y - S.box.max.y) <= MOVE.stepHeight + 1e-6));
+    const tread = (x: number, z: number): number | null => {
+      if (!S) return null;
+      const g = ph.groundHeight(x, z, p.y + 0.05);
+      return g.solid && p.y - g.y <= MOVE.stepHeight + 0.06 && touches(g.solid) ? S.id : null;
+    };
     // the CENTRE over walkable support (keeps narrow beams, posts and wall tops)
-    if (at(p.x, p.z) !== null) return true;
+    if (at(p.x, p.z) !== null || tread(p.x, p.z) !== null) return true;
     // else ONE connected surface (one solid, or the terrain) under ≥ 30 % of the footprint area, reaching within half a
     // radius of the centre — counting corner hits is out (review B2: two narrow strips on one side are not a floor)
     const R = BODY_R;
@@ -2139,7 +2163,7 @@ export class Motor implements MotorView {
         const dz = (j / 3) * R;
         if (dx * dx + dz * dz > R * R + 1e-9) continue;
         total++;
-        const id = at(p.x + dx, p.z + dz);
+        const id = at(p.x + dx, p.z + dz) ?? tread(p.x + dx, p.z + dz);
         if (id === null) continue;
         const e = by.get(id) ?? { n: 0, near: false };
         e.n++;
@@ -2160,6 +2184,17 @@ export class Motor implements MotorView {
       if (p.y - g.y <= 0.06 && (best === null || g.y > best)) best = g.y;
     }
     return best;
+  }
+
+  /**
+   * The second standing step, judged BEFORE this step's inputs (R6 M3): a body that landed / finished a mantle last step
+   * and is still on standable support gets its refresh now, so a jump pressed on this very step launches with it.
+   */
+  private qualifyStanding(): void {
+    if (!this.grounded || this.standTicks !== 1 || !this.standable(this.pos)) return;
+    this.standTicks = 2;
+    this.stood = true;
+    this.standRefresh();
   }
 
   /** Standing on real ground: a fresh wall history, and (dry ground) the double jump and air dash back. */
