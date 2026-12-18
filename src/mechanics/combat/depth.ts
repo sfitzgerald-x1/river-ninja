@@ -65,6 +65,9 @@ export const DEPTH = {
   // V3 opener retune candidate (measured off / on; off by default until the lead rules): a slide cut that CONNECTED
   // counts as combo step 1 — the next press is light two (timed when pressed in its window).
   slideChain: false,
+  // V2.4: the slide cut's wedge follows the body, CLAMPED to ± this many degrees of the body's yaw on the cut's first
+  // active frame (a crawl that snaps the yaw to the stick must not turn one cut into a 360° attack)
+  slideCutTurnMax: 25,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */
