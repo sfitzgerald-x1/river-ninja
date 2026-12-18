@@ -604,9 +604,11 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   for (const { st, L } of sightCaps) {
     const [fx, fy, fz] = st.from;
     const [tx, ty, tz] = st.to;
+    // (the hilltop's own shelf — the court and its rock face — is the view's target, never notched)
+    const gTop = label[vidx(tx, tz)];
     tc.forEachIn(rectXZ(Math.min(fx, tx) - 10, Math.min(fz, tz) - 10, Math.max(fx, tx) + 10, Math.max(fz, tz) + 10), (i, x, z) => {
       const sn = segNear(fx, fz, tx, tz, x, z);
-      if (sn.d > 10 || sn.t * L > L - 26) return;
+      if (sn.d > 10 || sn.t * L > L - 26 || label[i] >= gTop) return;
       // the margin under the line grows from 0.5 m at the eye (it stands on that ground) to 3 m 50 m out
       const cap = fy + (ty - fy) * sn.t - Math.min(3, 0.5 + sn.t * L * 0.05);
       if (shelfY[i] <= cap || onPadOrPath(x, z)) return;
@@ -1341,10 +1343,13 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   const cols = tc.cols;
   const N = H.length;
   const cs = tc.cellSize;
-  const containD = info.containD;
   const pathD = info.pathD;
-  const arenaGroups = info.arenaGroups;
   const layout = info.layout;
+  // (the TEMPLE COURT's step — the gate plaza's shelf up to the last arena's — is held like a hard line: the court is
+  // entered only up the upper stair, through the structures coder's gate hall; nothing else may let the player in)
+  const cg = courtGroup(layout, info);
+  const arenaGroups = cg === null ? info.arenaGroups : [...info.arenaGroups, cg];
+  const containD = cg === null ? info.containD : courtContainD(tc, info, cg);
   const padsAndAnnexes = layout.stops.flatMap((s) => [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]);
   const label = new Int8Array(N);
   for (let r = 0; r < tc.rows; r++) for (let c = 0; c < cols; c++) label[r * cols + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
@@ -1423,7 +1428,8 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     }
   // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
   // arena's ground (upper group by label): every other upper-group cell within a chain's reach stands ≥ 8.2 m over it
-  for (const sb of sealBoxes(layout, info)) {
+  const cgb = courtGateBox(layout, info);
+  for (const sb of [...sealBoxes(layout, info), ...(cgb ? [cgb] : [])]) {
     const s0 = sb.at;
     const ga = label[Math.round((s0.z - s0.dz * 6 - tc.originZ) / cs) * cols + Math.round((s0.x - s0.dx * 6 - tc.originX) / cs)];
     const front: [number, number][] = []; // [vertex, floor height]
@@ -2713,7 +2719,8 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
-  for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
+  const courtGate = courtGateBox(layout, info);
+  for (const sb of opts.seals === false ? [] : [...sealBoxes(layout, info), ...(courtGate ? [courtGate] : [])]) {
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }
@@ -3275,8 +3282,65 @@ export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: stri
   for (const a of arenas.slice(0, -1)) {
     const p = a.pad!;
     const g = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
+    const e = sealAt(layout, info, xs, a.id, g);
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+/** The temple gate plaza's shelf group (the forecourt) when it lies below the last arena's (the court): its step is
+ *  held like a hard line. Null when the layout has no such plaza. */
+export function courtGroup(layout: AscentLayout, info: ReliefInfo): number | null {
+  const gate = layout.stops.find((s) => s.kind === 'gate' && s.pad);
+  const last = layout.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
+  if (!gate || !last) return null;
+  const c = (p: Rect) => info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
+  const g = c(gate.pad!);
+  return g < c(last.pad!) ? g : null;
+}
+
+/** Distance (m) to the court step's cells (the gate plaza's group | the groups above it), merged with the hard lines'. */
+function courtContainD(tc: TerrainComposer, info: ReliefInfo, cg: number): Float32Array {
+  const cols = tc.cols;
+  const N = tc.heights.length;
+  const cs = tc.cellSize;
+  const label = new Int16Array(N);
+  for (let r = 0; r < tc.rows; r++) for (let c = 0; c < cols; c++) label[r * cols + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
+  const d = new Float32Array(N).fill(1e6);
+  for (let i = 0; i < N; i++) {
+    const c = i % cols;
+    for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) if (j >= 0 && j < N && Math.min(label[i], label[j]) <= cg && Math.max(label[i], label[j]) > cg) d[i] = 0;
+  }
+  const D2 = cs * Math.SQRT2;
+  for (let pass = 0; pass < 2; pass++)
+    for (let k = 0; k < N; k++) {
+      const i = pass === 0 ? k : N - 1 - k;
+      const c = i % cols;
+      const sgn = pass === 0 ? -1 : 1;
+      const j1 = i + sgn;
+      if ((sgn < 0 ? c > 0 : c < cols - 1) && d[j1] + cs < d[i]) d[i] = d[j1] + cs;
+      const j2 = i + sgn * cols;
+      if (j2 >= 0 && j2 < N) {
+        if (d[j2] + cs < d[i]) d[i] = d[j2] + cs;
+        if ((sgn < 0 ? c > 0 : c < cols - 1) && j2 + sgn >= 0 && j2 + sgn < N && d[j2 + sgn] + D2 < d[i]) d[i] = d[j2 + sgn] + D2;
+        if ((sgn < 0 ? c < cols - 1 : c > 0) && j2 - sgn >= 0 && j2 - sgn < N && d[j2 - sgn] + D2 < d[i]) d[i] = d[j2 - sgn] + D2;
+      }
+    }
+  for (let i = 0; i < N; i++) d[i] = Math.min(d[i], info.containD[i]);
+  return d;
+}
+
+/** THE COURT GATE: where the upper stair climbs out of the gate plaza onto the court's shelf — the structures coder's
+ *  GATE HALL must stand across it (its passage is the only way in); the preview closes it with a stand-in. */
+export function courtGateBox(layout: AscentLayout, info: ReliefInfo): { arena: string; at: StepCrossing; box: Box3 } | null {
+  const cg = courtGroup(layout, info);
+  return cg === null ? null : sealAt(layout, info, stepCrossings(layout, info), 'court gate', cg);
+}
+
+function sealAt(layout: AscentLayout, info: ReliefInfo, xs: StepCrossing[], id: string, g: number): { arena: string; at: StepCrossing; box: Box3 } | null {
+  {
     const c0 = xs.find((q) => q.from === g && q.to === g + 1);
-    if (!c0) continue;
+    if (!c0) return null;
     // up the path from the crossing to the first point where no pad / annex lies within 3 m of the cut's floor (a
     // terrace beside the cut would be level with the floor beyond the seal): the stretch below is the arena's side
     const c = advanceSeal(layout, c0);
@@ -3296,9 +3360,8 @@ export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: stri
       }
     const top = Math.max(c.y + CONTAIN.rule + 0.2, rim, low + 0.6 + CONTAIN.rule + 0.2);
     const box = box3(Math.min(...pts.map((q) => q[0])), c.y, Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), top, Math.max(...pts.map((q) => q[1])));
-    out.push({ arena: a.id, at: c, box });
+    return { arena: id, at: c, box };
   }
-  return out;
 }
 
 /** The reference levels' stops used for the bypass test (arenas in order). */
@@ -3548,6 +3611,14 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     // (pool cells only: under the foot's surface, never the face or the lip above it)
     const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
     out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && g[i] >= info.shelf(vx(i), vz(i)) - 2, ga));
+  }
+  // THE TEMPLE COURT: from the gate plaza (the forecourt), with the gate hall's stand-in across the upper stair, the
+  // court's shelf is not reached
+  const cg = courtGroup(layout, info);
+  const gateStop = layout.stops.find((s0) => s0.kind === 'gate' && s0.pad);
+  if (cg !== null && gateStop) {
+    const p = gateStop.pad!;
+    out.push(floodFrom('court', (x, z) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1, (i) => info.shelfIndex(vx(i), vz(i)) > cg && g[i] >= info.shelf(vx(i), vz(i)) - 2, cg));
   }
   // THE TIGHT VALLEY (1A): from the spawn, nothing behind the gate and nothing up on the walls is reached
   const tv = info.tight;

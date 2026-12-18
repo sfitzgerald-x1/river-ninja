@@ -16,7 +16,7 @@ import { ascent1ADraft } from '../../world/relief.draft';
 // DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
 const ASCENT = ascent1ADraft();
 import { LevelBuilder } from '../../world/builder';
-import { buildAscentPreview, containmentReport, sealBoxes } from '../../world/relief';
+import { buildAscentPreview, containmentReport, courtGateBox, sealBoxes } from '../../world/relief';
 import { TerrainComposer } from '../../world/terrain';
 
 vi.setConfig({ testTimeout: 600_000 });
@@ -30,7 +30,10 @@ const info = preview.info;
 const T = level.terrain;
 const vIdx = (x: number, z: number) => Math.round((z - T.originZ) / T.cellSize) * T.cols + Math.round((x - T.originX) / T.cellSize);
 const report = containmentReport(level, ASCENT, info).filter((r) => r.arena !== 'valley');
-const seals = sealBoxes(ASCENT, info);
+// (the temple court's gate — the gate hall across the upper stair — is held like a seal; its flood is 'court', from the
+// gate plaza)
+const courtGate = courtGateBox(ASCENT, info);
+const seals = [...sealBoxes(ASCENT, info), ...(courtGate ? [{ ...courtGate, arena: 'court' }] : [])];
 
 function fresh(lv = level): { sim: Sim; player: Player } {
   const sim = new Sim(structuredClone(lv));
@@ -74,7 +77,7 @@ interface Arena {
   spots: { name: string; line: Vec3; low: Vec3 }[];
 }
 const arenas: Arena[] = report.map((r) => {
-  const st = ASCENT.stops.find((s) => s.id === r.arena)!;
+  const st = ASCENT.stops.find((s) => s.id === (r.arena === 'court' ? 'gate' : r.arena))!;
   const p = st.pad!;
   const ga = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
   const sb = seals.find((s) => s.arena === r.arena)!;

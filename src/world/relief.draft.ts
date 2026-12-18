@@ -68,6 +68,25 @@ export const LEG3_RAVINE = {
     { name: "the ravine's end", lane: { x0: 39, z0: 88, x1: 43, z1: 95.5 }, axis: 'z' as const, wallHeight: 7 },
   ],
 };
+/**
+ * DRAFT — THE TEMPLE GROUND (leg 4; proposed to the structures coder, delete once ASCENT carries it): the great stair
+ * arrives on the east side of a FOREcourt 44 × 26 m (y 62) with the valley open behind it; the UPPER STAIR leaves the
+ * forecourt's north edge square (not along it) and climbs 10 m in 15 m through a cut in the court's rock to the GATE
+ * HALL terrace (y 72: the hall 20 × 11 m stands across the stair's top), and behind it the COURT 44 × 40 m with the
+ * main hall (30 × 14) at its far side. The stair's foot stands 7 m off the forecourt (a paved apron): the court gate
+ * closes it there, clear of the forecourt's ground. The step forecourt → court is 10 m, not 6: the motor's chain reaches 7.5 m, so
+ * a 6 m step would be a way in round the gate hall. The court gate (the hard line's closure) is at the stair's foot.
+ */
+export const LEG4_TEMPLE = {
+  forecourt: { centre: [0, 190] as [number, number], y: 62, pad: { x0: -22, z0: 177, x1: 22, z1: 203 } },
+  court: { centre: [0, 250] as [number, number], y: 72, pad: { x0: -22, z0: 225, x1: 22, z1: 276 } },
+  gateHall: { x0: -10, z0: 225, x1: 10, z1: 236 },
+  mainHall: { x0: -15, z0: 262, x1: 15, z1: 276 },
+  greatStair: [[46, 46, 149], [40, 47, 160], [40, 47, 166], [22, 62, 190]] as P3[],
+  templeGate: [[22, 62, 190], [6, 62, 194], [0, 62, 199], [0, 62, 210]] as P3[],
+  upperStair: [[0, 62, 210], [0, 72, 225]] as P3[],
+  a4Floor: [[0, 72, 225], [0, 72, 240], [0, 72, 262]] as P3[],
+};
 /** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
 export const VALLEY_RIVER_FROM_Z = -150;
 
@@ -93,6 +112,27 @@ export function ascent1ADraft(): AscentLayout {
   const k = rp.findIndex((p) => p[0] === 26 && p[2] === -140);
   L.river.points = [...rp.slice(0, k + 1), ...VALLEY_RIVER];
   for (const g of L.groups) if (g.stop === 'camp') g.at = [52, -259];
+  // leg 4: the temple ground (DRAFT, above)
+  const gateStop = L.stops.find((s) => s.kind === 'gate');
+  const a4 = L.stops.find((s) => s.id === 'A4');
+  if (gateStop && a4) {
+    gateStop.centre = [...LEG4_TEMPLE.forecourt.centre];
+    gateStop.y = LEG4_TEMPLE.forecourt.y;
+    gateStop.pad = { ...LEG4_TEMPLE.forecourt.pad };
+    a4.centre = [...LEG4_TEMPLE.court.centre];
+    a4.y = LEG4_TEMPLE.court.y;
+    a4.pad = { ...LEG4_TEMPLE.court.pad };
+    a4.annex = [];
+    const set = (id: string, pts: P3[]) => {
+      const q = L.paths.find((p) => p.id === id);
+      if (q) q.points = pts.map((v) => [...v] as P3);
+    };
+    set('great-stair', LEG4_TEMPLE.greatStair);
+    set('temple-gate', LEG4_TEMPLE.templeGate);
+    set('upper-stair', LEG4_TEMPLE.upperStair);
+    set('A4-floor', LEG4_TEMPLE.a4Floor);
+    for (const cq of L.closeQuarters) if (cq.stop === 'A4') cq.lane = { x0: -12, z0: 248, x1: -9, z1: 262 };
+  }
   // leg 3: the ravine (DRAFT, above)
   const gates = L.paths.find((p) => p.id === 'thousand-gates');
   const rav = L.paths.find((p) => p.id === 'ravine');
