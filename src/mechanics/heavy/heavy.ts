@@ -144,6 +144,8 @@ export class HeavyActor implements EnemyActor {
   private retryReplans = 0; // (job 3.11) re-plans inside the lane during this timed retry (at most one)
   private retryFrom: { id: number; pos: Vec3 }[] = []; // (job 3.11) where the bodies stood when this retry began
   private stallLog: { wp: Vec3; side: number; best: number }[] = []; // (job 3.11) every actual stall of this trip home
+  private sideBlockers = new Map<number, { id: number; pos: Vec3; wp: Vec3 }>(); // (job 3.12) each side's last blocker, kept across retries
+
   private restorePending = false; // (job 3.7a) a synchronous restore ran: the next bossDisengaged is the same reset
   private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
@@ -841,31 +843,40 @@ export class HeavyActor implements EnemyActor {
       this.stallLog = [];
       this.legBest = Infinity;
       this.stallBlockers = [];
+      this.sideBlockers.clear();
       this.fireWaitSince = -1;
       return;
+    }
+    // (job 3.12) BOTH sides' blocker records are kept across timed retries and checked EVERY step — waiting or walking a
+    // retry: a recorded blocker that has moved ≥ 0.3 m from where it stood clears that side's stale penalties and stall
+    // history, and it re-plans at once
+    for (const [side, b] of [...this.sideBlockers]) {
+      const a = ctx.actors.find((x) => x.id === b.id);
+      if (a && a.alive() && distXZ(a.pos, b.pos) < 0.3) continue;
+      this.sideBlockers.delete(side);
+      this.penalised = this.penalised.filter((q) => this.sideOf(ctx, q.p) !== side);
+      this.stallLog = this.stallLog.filter((e) => e.side !== side);
+      this.homeWait = null;
+      this.retrying = false;
+      this.homeRoute = null;
+      this.homePlanAt = -Infinity;
+      this.legBest = Infinity;
     }
     // (job 3.10 / 3.11) both bypasses ACTUALLY stalled: it WAITS at its safe point facing its post; it retries when a
     // recorded blocker has moved (≥ 0.3 m from where it stood when its leg stalled), the fire changes (a patch lit /
     // gone), or 3 s have passed — always; never on a penalty's expiry alone
     if (this.homeWait) {
       const W = this.homeWait;
-      const gone = (b: { id: number; pos: Vec3 }) => {
-        const a = ctx.actors.find((x) => x.id === b.id);
-        return !a || !a.alive() || distXZ(a.pos, b.pos) >= 0.3;
-      };
-      const moved = W.blockers.some(gone);
       const fireChanged = this.fireSig(ctx) !== W.fireSig;
       const timed = ctx.time >= W.retryAt;
-      if (moved || fireChanged || timed) {
+      if (fireChanged || timed) {
         this.homeWait = null;
         if (fireChanged) this.penalised = [];
-        else if (moved) {
-          // a lane whose blocker is still where it stood keeps its penalty: the retry takes the lane that opened
-          this.penalised = W.blockers.filter((b) => !gone(b)).map((b) => ({ p: { ...b.wp }, until: ctx.time + 4 }));
-        } else {
-          // (job 3.11) every 3 s, ALWAYS, whoever the blocker is: walk the BETTER side again — the one whose stalls got
-          // furthest along — with ordinary separation, until it actually stalls (a stationary player or squad-mate is
-          // pushed past, never waited on forever); the other side's waypoints stay penalised for this attempt
+        else {
+          // (job 3.11 / 3.12) every 3 s, ALWAYS, whoever the blocker is — the fallback when nothing is known to have
+          // moved: it walks the side whose stalls got furthest, with ordinary separation, until it actually stalls (a
+          // body that moves in EITHER lane is caught every step by the kept blocker records, above); the other side's
+          // waypoints stay penalised for the attempt
           let bestSide = 0;
           let bestBest = Infinity;
           for (const e of this.stallLog) if (e.best < bestBest) {
@@ -920,7 +931,10 @@ export class HeavyActor implements EnemyActor {
         this.penalised.push({ p: wp, until: ctx.time + 4 });
         this.stallLog.push({ wp, side, best: this.legBest });
         const blocker = this.nearestBody(ctx, 2.5);
-        if (blocker) this.stallBlockers.push({ id: blocker.id, pos: { ...blocker.pos }, wp });
+        if (blocker) {
+          this.stallBlockers.push({ id: blocker.id, pos: { ...blocker.pos }, wp });
+          this.sideBlockers.set(side, { id: blocker.id, pos: { ...blocker.pos }, wp }); // (job 3.12) kept across retries
+        }
         this.homeRoute = null;
         this.homePlanAt = -Infinity;
         const viaPenalised = (r: Vec3[]) => r.some((q) => this.penalised.some((pq) => distXZ(pq.p, q) < 0.6));
@@ -941,7 +955,7 @@ export class HeavyActor implements EnemyActor {
           // the first time it backs up to where its route was planned from; a timed retry waits where it stalled
           const at = !this.retrying && rs && !this.burnsPlayerSide(ctx, rs) && this.legOpen(ctx, this.pos, rs) ? { ...rs } : { ...this.pos };
           this.retrying = false;
-          this.homeWait = { blockers: [...this.stallBlockers], fireSig: this.fireSig(ctx), retryAt: ctx.time + 3, at };
+          this.homeWait = { blockers: [...this.sideBlockers.values()], fireSig: this.fireSig(ctx), retryAt: ctx.time + 3, at };
           return;
         }
         if (alt && !viaPenalised(alt)) {
@@ -1169,6 +1183,7 @@ export class HeavyActor implements EnemyActor {
     this.routeStart = null;
     this.retrying = false;
     this.stallLog = [];
+    this.sideBlockers.clear();
     this.legBest = Infinity;
     this.hitFilter = null; // (job 3.6) a full reset clears a boss's filter
     this.escortBoss = null;
