@@ -81,7 +81,10 @@ export function mountains(level: Level) {
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
     material.onBeforeCompile = shader => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-        float haze = 1.0-exp(-length(vViewPosition)*.00355);
+        // At higher eye levels let distant summits dissolve into the
+        // same pale air as the valley; keep the lower ridges readable.
+        float height=smoothstep(16.,75.,cameraPosition.y);
+        float haze = 1.0-exp(-length(vViewPosition)*(.00355+.00185*height));
         outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
         #include <opaque_fragment>`);
     };
@@ -104,6 +107,13 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
     veil(bank.x-44,y+4.1,z+22,1.26);
     for(const {foot,halfWidth} of level.falls??[]) if(Math.hypot(foot.x-toll.x,foot.z-z)<120)
       veil(foot.x,foot.y+2,foot.z-halfWidth*1.7,1.33);
+  }
+  // Trace the course of the river down from the upper courts. Keep
+  // spray below the lip, not across the walk or the gate silhouettes.
+  for(const {foot,halfWidth} of level.falls??[]) {
+    if(toll && Math.hypot(foot.x-toll.x,foot.z-toll.z)<120) continue;
+    for(const side of [-1,1]) clouds.push({pos:{x:foot.x+side*halfWidth*1.7,y:foot.y+2,z:foot.z},
+      scale:1.21, tag:'river-veil'});
   }
   // Low billows of spray at the transition from a steep drop to a pool.
   for (const { points, surfaceY, widths } of level.rivers) {
