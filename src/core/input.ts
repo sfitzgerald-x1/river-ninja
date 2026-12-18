@@ -1,28 +1,30 @@
-// Keyboard / mouse / gamepad input mapped to logical Actions. Owned by the captain.
+// Keyboard / mouse (pointer lock) / gamepad input mapped to logical Actions. Owned by the captain.
 import type { Action, InputState } from './contract';
 import { ACTIONS, FIXED_DT } from './contract';
-import type { Vec2 } from './math';
+import type { Vec2, Vec3 } from './math';
 
+// LEFT-HAND ONLY keyboard bindings (the right hand is on the mouse). See contract.ts CONTROL RULE.
 const KEYMAP: Record<string, Action> = {
+  KeyW: 'forward',
+  KeyS: 'back',
   KeyA: 'left',
-  ArrowLeft: 'left',
   KeyD: 'right',
+  ArrowUp: 'forward', // arrows kept only as a convenience for keyboard-only testing
+  ArrowDown: 'back',
+  ArrowLeft: 'left',
   ArrowRight: 'right',
-  KeyW: 'up',
-  ArrowUp: 'up',
-  KeyS: 'down',
-  ArrowDown: 'down',
   Space: 'jump',
   ShiftLeft: 'dodge',
-  ShiftRight: 'dodge',
-  KeyL: 'dodge',
-  KeyJ: 'attack',
-  KeyK: 'throw',
+  KeyF: 'attack',
+  KeyR: 'throw',
+  KeyE: 'interact',
   KeyC: 'sneak',
   ControlLeft: 'sneak',
-  ControlRight: 'sneak',
-  Escape: 'pause',
+  KeyQ: 'lock',
+  KeyX: 'sprint',
+  Tab: 'pause',
   KeyP: 'pause',
+  Escape: 'pause',
   F1: 'debug',
 };
 
@@ -30,128 +32,140 @@ const KEYMAP: Record<string, Action> = {
 const PADMAP: Partial<Record<number, Action>> = {
   0: 'jump',
   1: 'dodge',
-  2: 'attack',
+  2: 'interact',
   3: 'throw',
   4: 'sneak',
+  5: 'dodge',
   6: 'sneak',
   7: 'attack',
-  5: 'dodge',
   9: 'pause',
-  12: 'up',
-  13: 'down',
+  10: 'sprint',
+  11: 'lock',
+  12: 'forward',
+  13: 'back',
   14: 'left',
   15: 'right',
 };
 
 const rec = <T>(v: T): Record<Action, T> => Object.fromEntries(ACTIONS.map((a) => [a, v])) as Record<Action, T>;
 
+/** What Input needs from the camera to fill the camera fields of InputState. */
+export interface CameraSource {
+  yaw: number;
+  pitch: number;
+  position: Vec3;
+  forward(): Vec3;
+}
+
 /**
- * Collects raw device input continuously; `sample()` is called once per FIXED simulation step and
- * returns an InputState whose pressed/released edges are valid for exactly that step
- * (edges that happen between steps are never lost).
+ * Collects raw device input continuously; `sample()` is called once per FIXED simulation step and returns an
+ * InputState whose pressed/released edges are valid for exactly that step. Mouse movement is accumulated as look
+ * deltas (`takeLook()`), consumed by the camera every rendered frame. Clicking the canvas captures the pointer.
  */
 export class Input {
-  private raw = rec(false); // keyboard+mouse
+  private raw = rec(false);
   private latchedPress = rec(false);
   private latchedRelease = rec(false);
   private prevDown = rec(false);
   private held = rec(0);
-  private mouseScreen: Vec2 | null = null;
-  private mouseTime = -Infinity;
   private padDown = rec(false);
-  private padAxis: Vec2 = { x: 0, y: 0 };
-  private padAim: Vec2 | null = null;
+  private padMove: Vec2 = { x: 0, y: 0 };
+  private padLook: Vec2 = { x: 0, y: 0 };
+  private lookAcc: Vec2 = { x: 0, y: 0 };
+  private wheelAcc = 0;
   private disposers: (() => void)[] = [];
-  /** Convert screen (CSS px relative to canvas) to world. Set by the owner of the camera. */
-  screenToWorld: (p: Vec2) => Vec2 = (p) => p;
+  camera: CameraSource | null = null;
+  /** Capture the pointer on canvas click (default true). */
+  pointerLock = true;
 
-  constructor(private target: HTMLElement | Window = window, canvas?: HTMLCanvasElement) {
-    const kd = (e: KeyboardEvent) => {
+  constructor(canvas?: HTMLElement) {
+    const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, type: K, fn: (e: WindowEventMap[K]) => void, opts?: AddEventListenerOptions) => {
+      t.addEventListener(type, fn as EventListener, opts);
+      this.disposers.push(() => t.removeEventListener(type, fn as EventListener));
+    };
+    on(window, 'keydown', (e) => {
       const a = KEYMAP[e.code];
       if (!a) return;
+      if (e.code === 'Escape' && this.locked()) return; // Esc releases the pointer first
       e.preventDefault();
       if (!this.raw[a]) this.latchedPress[a] = true;
       this.raw[a] = true;
-    };
-    const ku = (e: KeyboardEvent) => {
+    });
+    on(window, 'keyup', (e) => {
       const a = KEYMAP[e.code];
       if (!a) return;
       e.preventDefault();
       if (this.raw[a]) this.latchedRelease[a] = true;
       this.raw[a] = false;
-    };
-    const blur = () => {
+    });
+    on(window, 'blur', () => {
       for (const a of ACTIONS) {
         if (this.raw[a]) this.latchedRelease[a] = true;
         this.raw[a] = false;
       }
-    };
-    window.addEventListener('keydown', kd);
-    window.addEventListener('keyup', ku);
-    window.addEventListener('blur', blur);
-    this.disposers.push(
-      () => window.removeEventListener('keydown', kd),
-      () => window.removeEventListener('keyup', ku),
-      () => window.removeEventListener('blur', blur),
-    );
+    });
     if (canvas) {
-      const mm = (e: MouseEvent) => {
-        const r = canvas.getBoundingClientRect();
-        this.mouseScreen = { x: e.clientX - r.left, y: e.clientY - r.top };
-        this.mouseTime = performance.now();
-      };
-      const md = (e: MouseEvent) => {
-        mm(e);
-        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : null;
+      on(canvas, 'mousedown', (e) => {
+        if (this.pointerLock && !this.locked()) {
+          canvas.requestPointerLock?.();
+          return; // first click only captures
+        }
+        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         e.preventDefault();
         if (!this.raw[a]) this.latchedPress[a] = true;
         this.raw[a] = true;
-      };
-      const mu = (e: MouseEvent) => {
-        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : null;
+      });
+      on(window, 'mouseup', (e) => {
+        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         if (this.raw[a]) this.latchedRelease[a] = true;
         this.raw[a] = false;
-      };
-      const cm = (e: Event) => e.preventDefault();
-      canvas.addEventListener('mousemove', mm);
-      canvas.addEventListener('mousedown', md);
-      window.addEventListener('mouseup', mu);
-      canvas.addEventListener('contextmenu', cm);
-      this.disposers.push(
-        () => canvas.removeEventListener('mousemove', mm),
-        () => canvas.removeEventListener('mousedown', md),
-        () => window.removeEventListener('mouseup', mu),
-        () => canvas.removeEventListener('contextmenu', cm),
-      );
+      });
+      on(window, 'mousemove', (e) => {
+        if (!this.locked() && this.pointerLock) return;
+        if (!this.pointerLock && !(e.buttons & 1)) return; // drag-to-look when pointer lock disabled
+        this.lookAcc.x += e.movementX;
+        this.lookAcc.y += e.movementY;
+      });
+      on(canvas, 'wheel', (e) => {
+        this.wheelAcc += e.deltaY;
+        e.preventDefault();
+      }, { passive: false });
+      on(canvas, 'contextmenu', (e) => e.preventDefault());
     }
-    void this.target;
+  }
+
+  locked(): boolean {
+    return typeof document !== 'undefined' && !!document.pointerLockElement;
+  }
+
+  /** Accumulated look delta in pixels since the last call (mouse + gamepad right stick scaled). Call once per frame. */
+  takeLook(frameDt: number): Vec2 {
+    const l = { x: this.lookAcc.x + this.padLook.x * 900 * frameDt, y: this.lookAcc.y + this.padLook.y * 600 * frameDt };
+    this.lookAcc = { x: 0, y: 0 };
+    return l;
+  }
+  takeWheel(): number {
+    const w = this.wheelAcc;
+    this.wheelAcc = 0;
+    return w;
   }
 
   private pollPad(): void {
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const pad = pads && Array.from(pads).find((p) => p && p.connected);
     for (const a of ACTIONS) this.padDown[a] = false;
-    this.padAxis = { x: 0, y: 0 };
-    this.padAim = null;
+    this.padMove = { x: 0, y: 0 };
+    this.padLook = { x: 0, y: 0 };
     if (!pad) return;
     for (const [idx, a] of Object.entries(PADMAP)) {
       const b = pad.buttons[Number(idx)];
       if (b && (b.pressed || b.value > 0.5)) this.padDown[a as Action] = true;
     }
-    const dz = (v: number) => (Math.abs(v) < 0.2 ? 0 : v);
-    this.padAxis = { x: dz(pad.axes[0] ?? 0), y: dz(pad.axes[1] ?? 0) };
-    if (this.padAxis.x < -0.5) this.padDown.left = true;
-    if (this.padAxis.x > 0.5) this.padDown.right = true;
-    if (this.padAxis.y < -0.5) this.padDown.up = true;
-    if (this.padAxis.y > 0.5) this.padDown.down = true;
-    const ax = dz(pad.axes[2] ?? 0);
-    const ay = dz(pad.axes[3] ?? 0);
-    if (Math.hypot(ax, ay) > 0.4) {
-      const l = Math.hypot(ax, ay);
-      this.padAim = { x: ax / l, y: ay / l };
-    }
+    const dz = (v: number) => (Math.abs(v) < 0.18 ? 0 : v);
+    this.padMove = { x: dz(pad.axes[0] ?? 0), y: -dz(pad.axes[1] ?? 0) };
+    this.padLook = { x: dz(pad.axes[2] ?? 0), y: dz(pad.axes[3] ?? 0) };
   }
 
   /** Call once per fixed simulation step. */
@@ -165,12 +179,12 @@ export class Input {
       down[a] = d;
       pressed[a] = this.latchedPress[a] || (d && !this.prevDown[a]);
       released[a] = this.latchedRelease[a] || (!d && this.prevDown[a]);
-      // a press+release inside one step still reads as pressed this step and released next step
       if (pressed[a] && released[a] && !d) {
+        // press + release inside one step: pressed now, released next step
         released[a] = false;
         this.latchedRelease[a] = true;
         this.latchedPress[a] = false;
-        down[a] = true; // treat as held for this one step
+        down[a] = true;
         this.prevDown[a] = true;
         this.held[a] += dt;
         continue;
@@ -181,17 +195,21 @@ export class Input {
       this.held[a] = d ? this.held[a] + dt : 0;
     }
     const kx = (down.right ? 1 : 0) - (down.left ? 1 : 0);
-    const ky = (down.down ? 1 : 0) - (down.up ? 1 : 0);
-    const axis = Math.abs(this.padAxis.x) > Math.abs(kx) || Math.abs(this.padAxis.y) > Math.abs(ky) ? { ...this.padAxis } : { x: kx, y: ky };
-    const mouseFresh = this.mouseScreen && performance.now() - this.mouseTime < 2000;
+    const ky = (down.forward ? 1 : 0) - (down.back ? 1 : 0);
+    let move = Math.hypot(this.padMove.x, this.padMove.y) > Math.hypot(kx, ky) ? { ...this.padMove } : { x: kx, y: ky };
+    const ml = Math.hypot(move.x, move.y);
+    if (ml > 1) move = { x: move.x / ml, y: move.y / ml };
+    const cam = this.camera;
     return {
       down,
       pressed,
       released,
       held: { ...this.held },
-      axis,
-      aimWorld: mouseFresh && this.mouseScreen ? this.screenToWorld(this.mouseScreen) : null,
-      aimDir: this.padAim,
+      move,
+      cameraYaw: cam?.yaw ?? 0,
+      cameraPitch: cam?.pitch ?? 0,
+      cameraPos: cam ? { ...cam.position } : { x: 0, y: 0, z: 0 },
+      aimDir: cam ? cam.forward() : { x: 0, y: 0, z: 1 },
     };
   }
 
@@ -201,13 +219,23 @@ export class Input {
   }
 }
 
-/** An all-false InputState (for tests, AI-driven actors, scripted demos). */
+/** An all-false InputState (tests, AI-driven actors, scripted demos). */
 export function emptyInput(): InputState {
-  return { down: rec(false), pressed: rec(false), released: rec(false), held: rec(0), axis: { x: 0, y: 0 }, aimWorld: null, aimDir: null };
+  return {
+    down: rec(false),
+    pressed: rec(false),
+    released: rec(false),
+    held: rec(0),
+    move: { x: 0, y: 0 },
+    cameraYaw: 0,
+    cameraPitch: 0,
+    cameraPos: { x: 0, y: 0, z: 0 },
+    aimDir: { x: 0, y: 0, z: 1 },
+  };
 }
 
-/** Scripted input for unit tests / demos: build an InputState from a set of held actions + edges. */
-export function scriptedInput(down: Action[] = [], pressed: Action[] = [], released: Action[] = []): InputState {
+/** Scripted input for unit tests / demos. `move` defaults from the held direction actions. */
+export function scriptedInput(down: Action[] = [], pressed: Action[] = [], released: Action[] = [], cameraYaw = 0): InputState {
   const s = emptyInput();
   for (const a of down) {
     s.down[a] = true;
@@ -218,6 +246,8 @@ export function scriptedInput(down: Action[] = [], pressed: Action[] = [], relea
     s.down[a] = true;
   }
   for (const a of released) s.released[a] = true;
-  s.axis = { x: (s.down.right ? 1 : 0) - (s.down.left ? 1 : 0), y: (s.down.down ? 1 : 0) - (s.down.up ? 1 : 0) };
+  s.move = { x: (s.down.right ? 1 : 0) - (s.down.left ? 1 : 0), y: (s.down.forward ? 1 : 0) - (s.down.back ? 1 : 0) };
+  s.cameraYaw = cameraYaw;
+  s.aimDir = { x: Math.sin(cameraYaw), y: 0, z: Math.cos(cameraYaw) };
   return s;
 }

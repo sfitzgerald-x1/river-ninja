@@ -1,72 +1,62 @@
-import { Camera } from '../../core/camera';
-import { createCanvas, pocOverlay, screenSpace } from '../../core/canvas';
+import * as T from 'three';
+import { pocOverlay } from '../../core/canvas';
 import type { CharacterView, GameEvents, HudView } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { Loop } from '../../core/loop';
-import { clamp, norm, type Vec2 } from '../../core/math';
+import { clamp, forwardFromYaw, v3, yawOf } from '../../core/math';
+import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
 import { InkHud, shuriken } from '../../ui';
-import { dummy, paintStudy, reflection } from './study';
+import { rehearsal, standIns } from './study';
 
-const canvas = createCanvas(), c = canvas.ctx;
-const cam = new Camera();
-const events = new EventBus<GameEvents>();
-const vfx = new InkVfx(), hud = new InkHud();
-vfx.attach(events); hud.attach(events);
+const stage = createStage(), { scene, camera, canvas } = stage;
+const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
+rehearsal(scene); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 pocOverlay('Ink & shadow', [
-  '<b>J</b> Swipe · hold to spin', '<b>K</b> Throw at cursor',
+  '<b>F</b> Swipe · hold to spin', '<b>R</b> Throw at center',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
-  '<b>Space</b> Jump · J in air', '<b>F</b> Step · W splash',
-  '<b>X</b> Hit · Z deflect', '<b>D</b> Take damage',
+  '<b>Space</b> Jump · F in air', '<b>G</b> Hit · Z deflect',
+  '<b>Q</b> Lock on', '<b>X</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Telegraph',
-  '<b>C</b> Hide · Q finish', '<b>B</b> Shogun',
-  '<b>P</b> Pause · R reset', '<b>L</b> Wall contact',
+  '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
+  '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
+  '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
 ]);
 
-function actor(id: number, x: number): CharacterView {
+function actor(id: number, x: number, z: number): CharacterView {
   return {
-    id, kind: id ? 'ninja' : 'player', pos: { x, y: 0 }, vel: { x: 0, y: 0 }, facing: id ? -1 : 1,
-    anim: 'idle', animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: true, wallSide: 0,
-    height: 46, hp: 5, maxHp: 5, invulnerable: false, hitFlash: 0, awareness: 'unaware', hidden: false, aim: null,
+    id, kind: id === 1 ? 'player' : 'ninja', pos: v3(x, 0, z), vel: v3(), yaw: id === 1 ? Math.PI : 0,
+    anim: 'idle', animTime: 0, animProgress: 0, comboIndex: 0, charge: 0, grounded: true, wallNormal: null,
+    climbDir: null, height: 1.7, hp: 5, maxHp: 5, invulnerable: false, hitFlash: 0, awareness: 'unaware',
+    hidden: false, aim: null, targetId: null,
   };
 }
-const player = actor(0, -56), enemy = actor(1, 46), guard = actor(2, 168);
-const cast = [player, enemy, guard];
+const player = actor(1, -0.54, 1.34), enemy = actor(2, 0.45, -0.72), guard = actor(3, 2.24, -2.95);
+const cast = [player, enemy, guard], show = standIns(scene, cast);
 const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
-  hidden: false, prompt: null, paused: false, dead: false,
+  hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
 };
-const center = (a: CharacterView) => ({ x: a.pos.x, y: a.pos.y - a.height * 0.5 });
-let paper: HTMLCanvasElement;
-canvas.onResize((w, h) => {
-  cam.resize(w, h);
-  cam.zoomMul = Math.min(2.24, w / h * 1.43);
-  cam.pos.y = -0.136 * h / cam.zoom;
-  paper = paintStudy(w + 40, h + 40, h * 0.636 + 20);
-});
-
+const aim = new T.Vector3(0.15, 1.01, -0.17), lock = new T.Vector3();
+const normal = v3(0, 1, 0), across = v3(1, 0, 0);
+const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
+const target = () => view.boss ? guard : enemy;
+let yaw = 0.62, pitch = 0.39, distance = 7.78;
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
-let cursor: Vec2 | null = null;
-canvas.canvas.addEventListener('pointermove', e => { cursor = { x: e.clientX, y: e.clientY }; });
 let serial = 0;
-const shots: { id: number; pos: Vec2; vel: Vec2; life: number }[] = [];
+const shots = Array.from({ length: 5 }, () => ({ id: 0, pos: new T.Vector3(), vel: new T.Vector3(), life: 0 }));
 function launch() {
   if (view.shuriken <= 0) return;
-  const pos = center(player);
-  const target = cursor ? cam.screenToWorld(cursor) : center(enemy);
-  const dir = norm({ x: target.x - pos.x, y: target.y - pos.y });
-  const vel = { x: 715 * (dir.x || (dir.y ? 0 : 1)), y: dir.y * 715 };
-  const id = ++serial;
-  shots.push({ id, pos, vel, life: 0.65 });
-  events.emit('throw', { ownerId: player.id, projectileId: id, pos, vel });
+  const s = shots[serial++ % shots.length]; s.id = serial; s.life = 0.78;
+  s.pos.copy(chest(player));
+  s.vel.copy(view.lockOn ?? aim).sub(s.pos).normalize().multiplyScalar(13);
+  events.emit('throw', { ownerId: player.id, projectileId: s.id, pos: s.pos, vel: s.vel });
   view.shuriken--; lastThrow = time;
 }
-
 function strike(a: CharacterView, heavy = false, killed = false) {
-  const hurt = a === player;
-  a.hitFlash = 1;
-  events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: center(a), damage: 1,
-    kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: { x: hurt ? -1 : 1, y: -0.3 }, killed, heavy });
+  const hurt = a === player; a.hitFlash = 1;
+  events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage: 1,
+    kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
 }
 function cancelAttack() {
@@ -75,144 +65,163 @@ function cancelAttack() {
 }
 function release() {
   if (held < 0 || view.paused || view.dead) return;
-  const pos = center(player), ownerId = player.id;
+  const ownerId = player.id;
   if (player.anim === 'chargeWindup') {
-    events.emit('chargeRelease', { pos, ownerId, radius: 77 + 23 * player.charge, charge: player.charge });
+    events.emit('chargeRelease', { pos: player.pos, ownerId, radius: 2.28 + 0.94 * player.charge, charge: player.charge });
     player.anim = 'chargeSpin';
   } else {
-    combo = time - swingTime < 0.6 ? (combo + 1) % 3 : 0;
+    combo = time - swingTime < 0.64 ? (combo + 1) % 3 : 0;
     const air = jump >= 0;
-    const a = air ? -1.41 : combo === 1 ? 1.16 : -1.83;
-    const b = air ? 2.47 : combo === 1 ? -1.7 : 1.08;
-    events.emit('swipe', { ownerId, pos, facing: 1, radius: 70, arcStart: a, arcEnd: b, comboIndex: combo, air });
+    player.yaw = yawOf(new T.Vector3().subVectors(target().pos, player.pos));
+    const dir = forwardFromYaw(player.yaw);
+    const lean = air ? -0.92 : combo === 1 ? 0.36 : -0.29;
+    const planeNormal = new T.Vector3(-dir.z * lean, air ? 0.39 : 1, dir.x * lean).normalize();
+    events.emit('swipe', { ownerId, pos: chest(player), dir, planeNormal, radius: 2.14,
+      arc: air ? 3.92 : 2.98, comboIndex: combo, air });
     player.anim = air ? 'airSwipe' : 'swipe';
   }
   held = -1; swingTime = time; player.charge = view.charge = 0;
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
-  view.shuriken = view.shurikenMax; view.boss = null;
-  guard.kind = 'ninja'; guard.height = 46;
+  view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
+  guard.kind = 'ninja'; guard.height = 1.7;
   for (const a of cast) { a.awareness = 'unaware'; a.hitFlash = 0; }
-  cancelAttack(); combo = 0;
-  jump = dodge = swingTime = -1; player.pos.x = -56; player.pos.y = 0;
+  cancelAttack(); combo = 0; yaw = 0.62; pitch = 0.39; distance = 7.78;
+  jump = dodge = swingTime = -1; player.pos.x = -0.54; player.pos.y = 0; player.grounded = true;
   player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
-  shots.length = 0;
+  for (const s of shots) s.life = 0;
   events.emit('playerRespawn', { pos: player.pos });
 }
 function toggleBoss() {
   if (view.boss) {
     events.emit('bossDefeated', { enemyId: guard.id, fortId: 1 });
-    guard.kind = 'ninja'; guard.height = 46; view.boss = null;
+    guard.kind = 'ninja'; guard.height = 1.7; view.boss = null;
   } else {
-    guard.kind = 'shogun'; guard.height = 90;
+    guard.kind = 'shogun'; guard.height = 2.9;
     view.boss = { name: 'Shogun of the Silent Ford', hp: 14, maxHp: 17 };
     events.emit('bossEngaged', { enemyId: guard.id, fortId: 1, name: view.boss.name });
   }
 }
-window.addEventListener('keydown', e => {
-  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.code === 'KeyH') return;
-  if (e.code === 'KeyR' || view.dead) { reset(); return; }
-  if (e.code === 'KeyP' || e.code === 'Escape') {
+function action(code: string) {
+  if (code === 'KeyH') return;
+  if (code === 'Digit4' || view.dead) { reset(); return; }
+  if (code === 'Tab') {
     view.paused = !view.paused;
     if (view.paused) cancelAttack();
     return;
   }
   if (view.paused) return;
-  const target = view.boss ? guard : enemy;
-  const id = player.id, pos = player.pos;
-  switch (e.code) {
-    case 'KeyJ': held = time; break;
-    case 'KeyK': launch(); break;
+  const a = target(), id = player.id, pos = player.pos;
+  switch (code) {
+    case 'KeyF': if (held < 0) held = time; break;
+    case 'KeyR': launch(); break;
     case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
-    case 'KeyF': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
-    case 'KeyL': events.emit('wallContact', { id, pos: { x: pos.x + 24, y: pos.y - 25 }, side: 1 }); break;
-    case 'KeyZ': events.emit('deflect', { targetId: target.id, attackerId: id, pos: center(target) }); break;
+    case 'KeyS': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
+    case 'KeyD': events.emit('wallContact', { id, pos: chest(player), normal: across }); break;
+    case 'KeyZ': events.emit('deflect', { targetId: a.id, attackerId: id, pos: chest(a) }); break;
     case 'KeyV':
     case 'ShiftLeft':
-    case 'ShiftRight':
-      if (e.code === 'KeyV') events.emit('perfectDodge', { id, pos });
-      events.emit('dodge', { id, pos, dir: { x: 1, y: 0 }, air: jump >= 0 });
+      if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
+      events.emit('dodge', { id, pos, dir: across, air: jump >= 0 });
       dodge = time; break;
     case 'Space':
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
-      jump = time; break;
-    case 'KeyX': strike(target, true); break;
-    case 'KeyD':
+      jump = time; player.grounded = false; break;
+    case 'KeyG': strike(a, true); break;
+    case 'KeyX':
       strike(player); player.hp = --view.hp;
       events.emit('playerDamaged', { hp: view.hp, maxHp: view.maxHp, amount: 1 });
       if (view.hp <= 0) { view.dead = true; cancelAttack(); events.emit('playerDied', { pos }); }
       break;
-    case 'KeyQ':
-      events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: center(enemy), facing: 1 });
+    case 'KeyE':
+      events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
       strike(enemy, true, true); break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
-      view.prompt = view.hidden ? 'Q    Assassinate' : null; break;
+      view.prompt = view.hidden ? 'Assassinate' : null; break;
+    case 'KeyQ':
+      view.lockOn = view.lockOn ? null : lock.copy(chest(a));
+      events.emit('lockOn', { targetId: view.lockOn ? a.id : null }); break;
     case 'Digit1': case 'Digit2': case 'Digit3':
-      enemy.awareness = e.code === 'Digit1' ? 'suspicious' : e.code === 'Digit2' ? 'alert' : 'unaware';
-      events.emit('awareness', { enemyId: enemy.id, pos: enemy.pos, level: enemy.awareness }); break;
+      a.awareness = code === 'Digit1' ? 'suspicious' : code === 'Digit2' ? 'alert' : 'unaware';
+      events.emit('awareness', { enemyId: a.id, pos: a.pos, level: a.awareness }); break;
     case 'KeyT':
-      events.emit('enemyTelegraph', { enemyId: target.id, pos: center(target), duration: 0.84, kind: view.boss ? 'slam' : 'slash' }); break;
-    case 'KeyB': toggleBoss(); break;
+      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: 0.87, kind: view.boss ? 'slam' : 'slash' }); break;
+    case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
+  }
+}
+window.addEventListener('keydown', e => {
+  if (e.code === 'Tab') e.preventDefault();
+  if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) action(e.code);
+});
+window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); });
+window.addEventListener('blur', cancelAttack);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
+  action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
+});
+window.addEventListener('mouseup', e => { if (!e.button) release(); });
+document.addEventListener('pointerlockchange', cancelAttack);
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement === canvas && !view.paused) {
+    yaw -= e.movementX * 0.005; pitch = clamp(pitch + e.movementY * 0.004, 0.11, 1.08);
   }
 });
-window.addEventListener('keyup', e => { if (e.code === 'KeyJ') release(); });
-window.addEventListener('blur', cancelAttack);
+canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 5.6, 11); });
 
 function step(dt: number) {
   if (view.paused || view.dead) return;
   time += dt;
   for (const a of cast) a.hitFlash = Math.max(0, a.hitFlash - dt * 7);
   if (jump >= 0) {
-    const t = clamp((time - jump) / 0.71, 0, 1);
-    player.pos.y = -4 * t * (1 - t) * 91;
+    const t = clamp((time - jump) / 0.74, 0, 1);
+    player.pos.y = 4 * t * (1 - t) * 1.64;
     if (t === 1) {
-      events.emit('land', { id: 0, pos: player.pos, impact: 668 });
+      player.grounded = true;
+      events.emit('land', { id: 1, pos: player.pos, impact: 12.8 });
       events.emit('shake', { trauma: 0.34 }); jump = -1;
     }
   }
   if (dodge >= 0) {
-    const t = clamp((time - dodge) / 0.47, 0, 1);
-    player.pos.x = -56 + 50 * Math.sin(Math.PI * t);
+    const t = clamp((time - dodge) / 0.62, 0, 1);
+    player.pos.x = -0.54 + 2.28 * Math.sin(Math.PI * t);
     if (t === 1) dodge = -1;
   }
   if (held >= 0 && time - held > 0.23) {
-    if (player.anim !== 'chargeWindup') events.emit('chargeStart', { ownerId: 0, pos: center(player) });
+    if (player.anim !== 'chargeWindup') events.emit('chargeStart', { ownerId: 1, pos: player.pos });
     player.anim = 'chargeWindup';
     player.charge = view.charge = clamp((time - held - 0.23) / 0.71, 0, 1);
   } else if (time - swingTime > 0.24) player.anim = dodge >= 0 ? 'dodge' : 'idle';
   if (view.shuriken < view.shurikenMax && time - lastThrow > 1.3) { view.shuriken++; lastThrow = time; }
-  for (let i = shots.length - 1; i >= 0; i--) {
-    const shot = shots[i], p = shot.pos;
-    p.x += shot.vel.x * dt; p.y += shot.vel.y * dt; shot.life -= dt;
-    const target = Math.abs(enemy.pos.x - p.x) < 10 ? enemy : guard;
-    const hit = Math.abs(target.pos.x - p.x) < 10 && p.y <= 0 && p.y > -target.height;
-    if (p.y >= 0 || hit || shot.life <= 0) {
-      events.emit('projectileImpact', { projectileId: shot.id, pos: p, normal: { x: 0, y: -1 }, onEntity: hit });
-      if (hit) strike(target);
-      shots.splice(i, 1);
+  for (const s of shots) {
+    if (s.life <= 0) continue;
+    s.pos.addScaledVector(s.vel, dt); s.life -= dt;
+    const a = s.pos.distanceToSquared(enemy.pos) < s.pos.distanceToSquared(guard.pos) ? enemy : guard;
+    const hit = Math.hypot(a.pos.x - s.pos.x, a.pos.z - s.pos.z) < 0.46 && s.pos.y <= a.height;
+    if (s.pos.y <= 0 || hit || s.life <= 0) {
+      events.emit('projectileImpact', { projectileId: s.id, pos: s.pos, normal, onEntity: hit });
+      if (hit) strike(a);
+      s.life = 0;
     }
   }
-  vfx.update(dt, cast);
 }
-
+const origin = new T.Vector3();
 function render(alpha: number, dt: number) {
-  hud.update(view.paused ? 0 : dt, view);
+  const delta = view.paused || view.dead ? 0 : dt;
+  hud.update(delta, view);
   document.body.classList.toggle('interlude', view.paused || view.dead);
-  cam.shake = vfx.shakeOffset();
-  screenSpace(c, canvas.dpr);
-  c.drawImage(paper, -20 - cam.shake.x * cam.zoom, -20 - cam.shake.y * cam.zoom);
-  cam.apply(c, canvas.dpr);
-  for (const a of cast) reflection(c, a, time);
-  vfx.drawUnder(c, time);
-  for (const a of cast) dummy(c, a, time);
+  origin.setFromSphericalCoords(distance * Math.max(1, 1.26 / camera.aspect), Math.PI / 2 - pitch, yaw);
+  camera.position.copy(aim).add(origin).add(vfx.shakeOffset()); camera.lookAt(aim);
+  show(time, yaw); vfx.update(delta, cast, time);
+  stage.renderer.render(scene, camera);
+  const c = stage.beginOverlay();
   c.fillStyle = '#101012';
-  for (const s of shots) shuriken(c, s.pos.x, s.pos.y, 7, time * 27);
-  vfx.drawOver(c, time);
-  screenSpace(c, canvas.dpr);
-  vfx.drawScreen(c, canvas.width, canvas.height, time);
-  hud.draw(c, canvas.width, canvas.height, time);
+  for (const s of shots) if (s.life > 0) {
+    const p = stage.project(s.pos); if (p.visible) shuriken(c, p.x, p.y, 12, time * 27);
+  }
+  vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
+  hud.draw(c, stage.width, stage.height, time, stage.project);
 }
 new Loop({ step, render }).start();

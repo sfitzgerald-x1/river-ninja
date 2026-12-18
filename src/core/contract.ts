@@ -1,68 +1,89 @@
 /**
- * RIVER NINJA — SHARED INTERFACE CONTRACT
- * =======================================
+ * RIVER NINJA — SHARED INTERFACE CONTRACT (3D)
+ * ============================================
  * Owned by the captain. Workers MUST NOT edit this file (or anything in src/core/**).
- * Need a change? Send the captain a message with the exact diff you want and why;
- * the captain merges it to `main` and tells everyone.
+ * Need a change? Send the captain the exact diff you want and why; the captain lands it on `main`
+ * and tells everyone.
  *
- * The game is a fast 2D side-view action-platformer rendered in a sumi-e / ink-wash style.
+ * The game is a fast THIRD-PERSON 3D parkour action game in a sumi-e / ink-wash style, rendered with
+ * Three.js. The player explores an open 3D river valley.
  *
  * Conventions
- * - Units: world pixels. 1 unit = 1 px at zoom 1. The camera shows ~720 world units vertically.
- * - Axes: +x right, +y DOWN (canvas convention). Gravity is +y.
- * - Time: seconds. The simulation runs at a fixed 60 Hz step (FIXED_DT); rendering interpolates.
- * - Entity position `pos` = FEET CENTER (bottom-middle of the body's AABB).
- * - Facing: 1 = right, -1 = left.
+ * - Units: METERS and SECONDS. Right-handed, +Y is UP. Gravity is -Y.
+ * - Yaw: radians around +Y. yaw 0 faces +Z, yaw PI/2 faces +X. Use math.ts `forwardFromYaw` / `rightFromYaw` /
+ *   `yawOf` — never hand-roll the trig.
+ * - Entity position `pos` = FEET (bottom-centre of the body capsule).
+ * - The simulation runs at a fixed 60 Hz step (FIXED_DT); rendering interpolates.
  *
- * Layering of the code base (who may import what):
- *   core      <- everyone
- *   mechanics <- game, poc          (mechanics never imports render/ui)
- *   world     <- mechanics? NO. world is pure data + builders; mechanics & render read `Level`.
- *   render/ui <- game, poc          (render never imports mechanics; it only reads *View data + events)
+ * Layering (who may import what):
+ *   core      <- everyone (core may import three only in core/three.ts / core/greybox.ts)
+ *   mechanics <- game, poc      (mechanics NEVER imports three, render or ui — it is pure simulation)
+ *   world     <- game, poc      (pure Level data + builders; no three, no mechanics)
+ *   render/ui <- game, poc      (may import three; never imports mechanics — reads *View data + events only)
  *   game      <- the integrated build (captain)
- * The seam between SYSTEMS (mechanics) and VISUALS (render/ui) is:
- *   1. `CharacterView` / `ProjectileView` / `HudView` snapshots (pure data, produced each frame), and
- *   2. `GameEvents` emitted on the `EventBus` (swipes, hits, dodges, …) that VFX/UI/audio react to, and
- *   3. `Level` data that both world-rendering and physics read.
+ * The seam between SYSTEMS and VISUALS is:
+ *   1. `CharacterView` / `ProjectileView` / `HudView` snapshots (pure data, rebuilt every frame),
+ *   2. `GameEvents` emitted on the `EventBus` (swipes, hits, dodges …) that VFX/UI/audio react to,
+ *   3. `Level` data that physics, AI and the world renderer all read.
  */
 
-import type { AABB, Vec2 } from './math';
+import type { Box3, Vec2, Vec3 } from './math';
 
 export const FIXED_DT = 1 / 60;
-export const VIEW_HEIGHT = 720; // world units visible vertically at default zoom
+export const GRAVITY = 32; // m/s², deliberately "gamey" (snappy jumps)
 
-export type Facing = 1 | -1;
 export type Faction = 'player' | 'enemy';
 export type CharacterKind = 'player' | 'ninja' | 'shogun';
 
 // ---------------------------------------------------------------------------
-// Body sizes (AABB, feet-centered). Renderers should draw characters to roughly fit these.
+// Body sizes (vertical capsule, feet at pos). Collision uses an axis-aligned box of
+// half-width `radius` in x/z and height `height`. Renderers should model characters to fit.
 // ---------------------------------------------------------------------------
-export const BODY_SIZE: Record<CharacterKind, { w: number; h: number }> = {
-  player: { w: 22, h: 46 },
-  ninja: { w: 22, h: 46 },
-  shogun: { w: 64, h: 112 },
+export const BODY_SIZE: Record<CharacterKind, { radius: number; height: number }> = {
+  player: { radius: 0.35, height: 1.7 },
+  ninja: { radius: 0.35, height: 1.7 },
+  shogun: { radius: 0.85, height: 2.9 },
 };
-/** Height of the player's body while crouched / sneaking / sliding. */
-export const CROUCH_HEIGHT = 30;
+/** Player body height while crouched / sneaking / sliding. */
+export const CROUCH_HEIGHT = 1.05;
 
 // ---------------------------------------------------------------------------
 // INPUT
 // ---------------------------------------------------------------------------
 /**
- * Logical actions. Default bindings (src/core/input.ts):
- *  left/right/up/down: A D W S or arrow keys, gamepad left stick / d-pad
- *  jump:   Space            (gamepad A)
- *  dodge:  Shift            (gamepad B)  — dodge roll / air dash with i-frames. There is NO block.
- *  attack: J or left mouse  (gamepad X)  — tap: shadow swipe; hold ≥ CHARGE_HOLD_S then release: circular charge spin.
- *                                          Near an unaware enemy from behind/above: assassination.
- *  throw:  K or right mouse (gamepad Y)  — shuriken. Aims at mouse if the mouse moved recently, else forward/stick.
- *  sneak:  C or Ctrl (hold) (gamepad LB) — slow, quiet movement; required for assassinations from the ground.
- *  pause:  Escape / P       (gamepad Start)
- *  debug:  F1 (toggles debug overlay)
+ * Logical actions. CONTROL RULE (user requirement): the mouse aims/looks with the right hand, so EVERY action must be
+ * reachable with the LEFT hand around WASD, plus mouse-button "context click" alternatives. Never bind a gameplay action
+ * only to a right-hand key. Default bindings (src/core/input.ts):
+ *  move:     W A S D (gamepad left stick) — CAMERA-RELATIVE
+ *  look:     mouse (click the canvas to capture the pointer; Esc releases) / gamepad right stick
+ *  jump:     Space            (gamepad A)
+ *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
+ *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
+ *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
+ *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
+ *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
+ *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
+ *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
+ *  debug:    F1
  */
-export type Action = 'left' | 'right' | 'up' | 'down' | 'jump' | 'dodge' | 'attack' | 'throw' | 'sneak' | 'pause' | 'debug';
-export const ACTIONS: readonly Action[] = ['left', 'right', 'up', 'down', 'jump', 'dodge', 'attack', 'throw', 'sneak', 'pause', 'debug'];
+export type Action =
+  | 'forward'
+  | 'back'
+  | 'left'
+  | 'right'
+  | 'jump'
+  | 'dodge'
+  | 'sprint'
+  | 'attack'
+  | 'throw'
+  | 'interact'
+  | 'sneak'
+  | 'lock'
+  | 'pause'
+  | 'debug';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -71,137 +92,174 @@ export interface InputState {
   released: Record<Action, boolean>;
   /** Seconds the action has been held (0 when up). */
   held: Record<Action, number>;
-  /** Analog move axis in [-1,1]² (keyboard gives -1/0/1). +y = down. */
-  axis: Vec2;
-  /** Mouse position in WORLD space when the mouse was used within the last ~2s, else null. */
-  aimWorld: Vec2 | null;
-  /** Stick aim direction (gamepad right stick) if pushed, else null. */
-  aimDir: Vec2 | null;
+  /** Analog move stick in [-1,1]²: x = strafe right, y = forward. CAMERA-RELATIVE; convert with `moveDirWorld`. */
+  move: Vec2;
+  /** Camera yaw/pitch this step (radians). Mechanics turn `move` into a world direction with it. */
+  cameraYaw: number;
+  cameraPitch: number;
+  /** Camera position and unit view direction (for aiming shurikens along the screen centre). */
+  cameraPos: Vec3;
+  aimDir: Vec3;
+}
+
+/** World-space horizontal move direction (length 0..1) from camera-relative input. */
+export function moveDirWorld(input: Pick<InputState, 'move' | 'cameraYaw'>): Vec3 {
+  const { x, y } = input.move;
+  const s = Math.sin(input.cameraYaw);
+  const c = Math.cos(input.cameraYaw);
+  // forward = (s, 0, c); right = (-c, 0, s)
+  return { x: s * y - c * x, y: 0, z: c * y + s * x };
 }
 
 // ---------------------------------------------------------------------------
 // LEVEL DATA (produced by src/world/**, consumed by physics, AI, renderers)
 // ---------------------------------------------------------------------------
-export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'ice';
+/**
+ * Terrain heightfield. Heights are world Y in meters, row-major: heights[row * cols + col] is the vertex at
+ * x = originX + col * cellSize, z = originZ + row * cellSize. Sample with core/terrain.ts `Heightfield`.
+ * Terrain is walkable where its slope is below MAX_WALK_SLOPE_DEG; steeper terrain acts as a non-climbable wall.
+ * Sheer cliffs, walls and anything climbable are modelled as Solids (boxes) on top of the terrain.
+ */
+export interface TerrainData {
+  originX: number;
+  originZ: number;
+  cellSize: number;
+  cols: number;
+  rows: number;
+  heights: number[];
+  /** Optional per-vertex surface paint 0..255 (renderer hint: 0 earth, 1 grass, 2 rock, 3 sand/shore, 4 path). Same layout as heights. */
+  paint?: number[];
+}
+export const MAX_WALK_SLOPE_DEG = 50;
+
+export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster';
 
 /**
- * A collidable rectangle. Physics is AABB-only for speed and predictability; renderers draw organic
- * ink shapes around it (optionally using `outline`, a purely visual polygon in world coords).
+ * A collidable axis-aligned box. Physics is box + heightfield only, for speed and predictability.
+ * Renderers draw organic ink shapes for it (cliff, fort wall, house, bridge deck, rock, crate …) guided by
+ * `material` + `tag`; the box is the gameplay truth and the rendered silhouette must match its faces closely.
  */
 export interface Solid {
   id: number;
-  rect: AABB;
+  box: Box3;
   material: SolidMaterial;
-  /** One-way platform: collides only from above; drop through with down+jump. */
-  oneWay?: boolean;
-  /** Player can climb this surface's vertical faces (cliff faces, fort walls, trees). Ledge-grab works on any non-oneWay top corner. */
+  /** Vertical faces can be climbed (cliff faces, fort walls, tree trunks, lattices). Wall-run works on any vertical face ≥ 1.5 m tall. */
   climbable?: boolean;
-  /** Optional visual outline polygon (world coords). Physics ignores it. */
-  outline?: Vec2[];
-  /** Optional tag for renderers / gameplay (e.g. 'fort-wall', 'bridge', 'roof-tile', 'cliff'). */
+  /** Renderer / gameplay tag, e.g. 'cliff', 'fort-wall', 'roof', 'bridge', 'house', 'rock', 'tower', 'gate', 'beam', 'pillar'. */
   tag?: string;
+  /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
+  group?: number;
 }
 
-/** Non-solid regions that change movement or rendering. */
+/** Non-solid volumes that change movement, stealth or rendering. */
 export type ZoneKind =
-  | 'water' // river: slows, ninja can skip across at sprint speed; renderer draws flowing ink river
-  | 'deepWater' // respawn / damage on fall-in
-  | 'climb' // vines / ropes / lattice: climbable area with no solid
-  | 'grass' // tall grass: hides a sneaking player (stealth)
-  | 'shadow' // darkness / under-roof: reduces enemy vision
-  | 'fortInterior' // inside a fort (renderer may swap backdrop, camera may zoom)
-  | 'killPlane';
+  | 'grass' // tall grass: hides a sneaking player
+  | 'shadow' // under roofs / dense canopy: reduces enemy vision
+  | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
+  | 'deepWater' // falling in costs a pip and respawns on safe ground
+  | 'killVolume' // out of the world
+  | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
   id: number;
   kind: ZoneKind;
-  rect: AABB;
+  box: Box3;
   tag?: string;
 }
 
-/** Purely visual set-dressing. `depth`: 0 = gameplay plane; >0 behind (parallax factor 1/(1+depth)); <0 in front. */
+/**
+ * The river: a centreline polyline in x/z with a width per point and a water surface height per point.
+ * Shallow water (depth < 0.8 m) slows the player and splashes; sprinting across it skims. Deeper parts are also
+ * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
+ */
+export interface River {
+  points: Vec2[]; // x, z (Vec2.y holds world Z)
+  widths: number[];
+  surfaceY: number[];
+  /** Flow speed m/s (renderer animates ripples; physics may drift the player slightly). */
+  flow: number;
+}
+
+/** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
   | 'bamboo'
   | 'grass'
+  | 'reeds'
   | 'rock'
   | 'lantern'
   | 'torii'
-  | 'bridge'
   | 'banner'
-  | 'mist'
-  | 'reeds'
   | 'blossom'
   | 'boat'
   | 'house'
   | 'pagoda'
-  | 'fort'
-  | 'gate'
-  | 'cliff'
-  | 'mountain';
+  | 'bridge'
+  | 'mist'
+  | 'stoneLantern'
+  | 'fence';
 export interface Decor {
   id: number;
   kind: DecorKind;
-  pos: Vec2; // anchor = bottom-center in world coords (at its depth)
+  pos: Vec3; // base point on the ground
+  yaw: number;
   scale: number;
-  depth: number;
-  flip?: boolean;
-  seed: number; // for deterministic brush jitter / variation
+  seed: number;
   tag?: string;
 }
 
 export interface EnemySpawn {
-  id: number;
+  id: number; // also the actor id; unique, > PLAYER id 1, < 10000
   kind: 'ninja' | 'shogun';
-  pos: Vec2; // feet
-  facing: Facing;
+  pos: Vec3; // feet
+  yaw: number;
   /** Enemies sharing a groupId alert together and coordinate. */
   groupId: number;
-  /** Patrol range [minX, maxX]; absent = stand guard. */
-  patrol?: [number, number];
+  /** Patrol route (feet positions) walked in a loop; absent = stand guard. */
+  patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
 }
 
-/** A fort: walls the player can scale, rooftops, gates, an interior arena where a shogun waits. */
+/** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
 export interface Fort {
   id: number;
   name: string;
-  bounds: AABB; // whole structure
-  arena: AABB; // interior boss arena (also covered by a 'fortInterior' zone)
-  entrances: AABB[]; // ways in: windows, roof hatches, gates
+  bounds: Box3; // whole structure
+  courtyard: Box3; // boss arena (also covered by a 'fortInterior' zone)
+  entrances: Box3[]; // gates, wall-tops, roof gaps the player can get in by
   bossSpawnId: number; // EnemySpawn id of the shogun
 }
 
 export interface Checkpoint {
   id: number;
-  pos: Vec2;
+  pos: Vec3;
 }
 
-/** Backdrop palette & parallax hints for the ink-wash renderer. */
+/** Look hints for the ink-wash renderer. */
 export interface Backdrop {
-  /** Paper colour, ink colour, wash tint (e.g. '#f3efe6', '#141414', '#5b7a99'). */
-  paper: string;
-  ink: string;
-  wash: string;
-  /** Accent (sun) colour, e.g. '#f08a4b'. */
-  accent: string;
-  /** Sun position in normalized screen coords [0..1]. */
-  sun: Vec2;
+  paper: string; // e.g. '#f2eee4'
+  ink: string; // '#151515'
+  wash: string; // blue-grey mountain wash '#5d7b9b'
+  accent: string; // sun '#f08a4b'
+  /** Direction TOWARD the sun (unit vector). */
+  sunDir: Vec3;
+  /** Exponential fog density (mist), e.g. 0.006. */
+  fog: number;
   seed: number;
 }
 
 export interface Level {
   name: string;
-  bounds: AABB; // camera & physics bounds
+  bounds: Box3; // playable volume (camera & physics clamp)
+  terrain: TerrainData;
   solids: Solid[];
   zones: Zone[];
+  rivers: River[];
   decor: Decor[];
-  spawns: { player: Vec2; enemies: EnemySpawn[] };
+  spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
   checkpoints: Checkpoint[];
   backdrop: Backdrop;
-  /** Y of the river's water surface where relevant (for reflections/mist), optional. */
-  waterLine?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -209,7 +267,7 @@ export interface Level {
 // ---------------------------------------------------------------------------
 /**
  * Animation state. One union for all characters; a renderer falls back to the closest pose it knows.
- * Player uses most of them; ninjas use a subset; shoguns use idle/walk/windup/attack/sweep/slam/thrust/recover/stagger/hurt/dead.
+ * Player uses most; ninjas a subset; shoguns idle/walk/run/windup/attack/sweep/slam/thrust/recover/stagger/hurt/dead.
  */
 export type AnimState =
   // locomotion
@@ -226,14 +284,16 @@ export type AnimState =
   | 'sneak'
   | 'slide'
   // parkour
+  | 'wallRun' // running along a wall; see wallNormal (wall is on the side the normal points away from)
+  | 'wallRunUp' // running straight up a wall
   | 'wallSlide'
-  | 'wallRun'
   | 'wallJump'
-  | 'climb'
+  | 'climb' // on a climbable face; see wallNormal + climbDir
   | 'ledgeHang'
   | 'mantle'
   | 'vault'
-  | 'waterSkip'
+  | 'waterSkim'
+  | 'swim'
   // evasive
   | 'dodge'
   | 'airDash'
@@ -263,22 +323,25 @@ export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
-  /** Feet center, world coords (already interpolated for rendering). */
-  pos: Vec2;
-  vel: Vec2;
-  facing: Facing;
+  /** Feet position, world (already interpolated for rendering by the game). */
+  pos: Vec3;
+  vel: Vec3;
+  /** Body facing yaw (radians). */
+  yaw: number;
   anim: AnimState;
   /** Seconds since `anim` began. */
   animTime: number;
-  /** 0..1 progress through a timed action (swipe, dodge, windup…), else 0. */
+  /** 0..1 progress through a timed action (swipe, dodge, windup, mantle…), else 0. */
   animProgress: number;
-  /** Swipe combo step 0,1,2… (for alternating swipe arcs). */
+  /** Swipe combo step 0,1,2… (alternating swipe arcs). */
   comboIndex: number;
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
-  /** Wall contact side while wall-sliding/climbing: -1 wall on the left, 1 wall on the right, 0 none. */
-  wallSide: -1 | 0 | 1;
+  /** Surface normal of the wall being run on / climbed / slid on (horizontal unit vector), else null. */
+  wallNormal: Vec3 | null;
+  /** Climb input direction on the wall plane (-1..1 each: x = sideways right, y = up), else null. */
+  climbDir: Vec2 | null;
   /** Body height currently in use (crouch/slide shrink it). */
   height: number;
   hp: number;
@@ -287,21 +350,24 @@ export interface CharacterView {
   invulnerable: boolean;
   /** 0..1 flash amount after taking a hit. */
   hitFlash: number;
-  /** Enemy awareness (player: always 'unaware'). Renderer may show ?/! marks — or VFX may on 'alert' events. */
+  /** Enemy awareness (player: always 'unaware'). */
   awareness: Awareness;
-  /** Player only: hidden from enemies (sneaking in grass/shadow). Renderer may desaturate/fade. */
+  /** Player only: hidden from enemies (sneaking in grass/shadow). Renderer may fade. */
   hidden: boolean;
-  /** Throw aim direction when anim === 'throw' (unit vector), else null. */
-  aim: Vec2 | null;
+  /** Throw aim direction (unit) while anim === 'throw', else null. */
+  aim: Vec3 | null;
+  /** Lock-on target actor id (player), or the actor this enemy is targeting, else null. */
+  targetId: number | null;
 }
 
 export interface ProjectileView {
   id: number;
   kind: 'shuriken' | 'kunai';
   owner: Faction;
-  pos: Vec2;
-  vel: Vec2;
-  rotation: number; // radians
+  pos: Vec3;
+  vel: Vec3;
+  /** Spin angle (radians) around the flight axis. */
+  spin: number;
   /** Stuck in a surface (no longer dangerous); renderer draws it embedded. */
   stuck: boolean;
 }
@@ -310,55 +376,58 @@ export interface ProjectileView {
 export interface HudView {
   hp: number;
   maxHp: number;
-  /** Shurikens available / max (they regenerate). */
   shuriken: number;
   shurikenMax: number;
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
   /** Boss bar when engaged with a shogun, else null. */
   boss: { name: string; hp: number; maxHp: number } | null;
-  /** Shown while the player is hidden. */
   hidden: boolean;
-  /** Context prompt e.g. 'Assassinate' when one is available. */
+  /** Context prompt e.g. 'Assassinate' when available. */
   prompt: string | null;
+  /** World position of the lock-on target's chest (HUD draws a reticle), else null. */
+  lockOn: Vec3 | null;
   paused: boolean;
   dead: boolean;
 }
 
 // ---------------------------------------------------------------------------
-// EVENTS (mechanics -> VFX / UI / audio / camera shake). See src/core/events.ts for the bus.
+// EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
 export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'shogunHeavy' | 'hazard';
+export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
-  /** Player or enemy sword swipe started. `arc` is in radians, world space (0 = +x, PI/2 = down). */
-  swipe: { ownerId: number; pos: Vec2; facing: Facing; radius: number; arcStart: number; arcEnd: number; comboIndex: number; air: boolean };
-  chargeStart: { ownerId: number; pos: Vec2 };
-  chargeRelease: { ownerId: number; pos: Vec2; radius: number; charge: number };
-  hit: { attackerId: number; targetId: number; pos: Vec2; damage: number; kind: HitKind; dir: Vec2; killed: boolean; heavy: boolean };
-  /** A hit that dealt no damage (i-frames, armor). */
-  deflect: { attackerId: number; targetId: number; pos: Vec2 };
-  dodge: { id: number; pos: Vec2; dir: Vec2; air: boolean };
-  /** A dodge that avoided an attack inside its i-frames ("perfect dodge") — VFX flourish + slow-mo hook. */
-  perfectDodge: { id: number; pos: Vec2 };
-  jump: { id: number; pos: Vec2; kind: 'ground' | 'double' | 'wall' | 'ledge' };
-  land: { id: number; pos: Vec2; impact: number /* landing speed px/s */ };
-  wallContact: { id: number; pos: Vec2; side: -1 | 1 };
-  footstep: { id: number; pos: Vec2; run: boolean; surface: SolidMaterial | 'water' };
-  splash: { pos: Vec2; size: number };
-  throw: { ownerId: number; projectileId: number; pos: Vec2; vel: Vec2 };
-  projectileImpact: { projectileId: number; pos: Vec2; normal: Vec2; onEntity: boolean };
-  assassinate: { attackerId: number; targetId: number; pos: Vec2; facing: Facing };
-  /** Enemy awareness changed. */
-  awareness: { enemyId: number; pos: Vec2; level: Awareness };
-  enemyTelegraph: { enemyId: number; pos: Vec2; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
+  /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
+   *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
+   *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
+  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean };
+  chargeStart: { ownerId: number; pos: Vec3 };
+  chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
+  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
+  /** A hit that dealt no damage (i-frames, armour). */
+  deflect: { attackerId: number; targetId: number; pos: Vec3 };
+  dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
+  /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
+  perfectDodge: { id: number; pos: Vec3 };
+  jump: { id: number; pos: Vec3; kind: 'ground' | 'double' | 'wall' | 'ledge' };
+  land: { id: number; pos: Vec3; impact: number /* landing speed m/s */ };
+  wallContact: { id: number; pos: Vec3; normal: Vec3 };
+  footstep: { id: number; pos: Vec3; run: boolean; surface: SurfaceKind };
+  splash: { pos: Vec3; size: number };
+  throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3 };
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
+  assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
+  awareness: { enemyId: number; pos: Vec3; level: Awareness };
+  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
   playerDamaged: { hp: number; maxHp: number; amount: number };
-  playerDied: { pos: Vec2 };
-  playerRespawn: { pos: Vec2 };
-  checkpoint: { id: number; pos: Vec2 };
-  /** Generic camera shake request (0..1 trauma). */
+  playerDied: { pos: Vec3 };
+  playerRespawn: { pos: Vec3 };
+  checkpoint: { id: number; pos: Vec3 };
+  lockOn: { targetId: number | null };
+  /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */
   timeScale: { scale: number; duration: number };
@@ -370,42 +439,37 @@ export interface GameEvents {
 import type { EventBus } from './events';
 import type { PhysicsWorld } from './physics';
 
-/** A hit delivered to an actor. */
 export interface HitInfo {
   attackerId: number;
   kind: HitKind;
   damage: number;
-  /** Knockback impulse (px/s). */
-  knockback: Vec2;
-  pos: Vec2;
-  /** Heavy hit (charge spin, finisher, assassination, shogun strikes). Always staggers ninjas / the player. Shoguns ignore hit-stagger and only stagger when their poise breaks (heavy hits deal large poise damage — see mechanics-internal poiseDamage). */
+  /** Knockback impulse (m/s). */
+  knockback: Vec3;
+  pos: Vec3;
+  /** Heavy hit (charge spin, finisher, assassination, shogun strikes). Always staggers ninjas / the player.
+   *  Shoguns ignore hit-stagger and only stagger when their poise breaks (mechanics-internal poise damage). */
   heavy: boolean;
 }
 export interface HitResult {
-  applied: boolean; // false if i-frames / dead / immune
-  damage: number; // damage after resistances
+  applied: boolean;
+  damage: number;
   killed: boolean;
 }
 
-/**
- * Anything that can be hit and drawn as a character. Player, ninjas and shoguns all implement this.
- * Mechanics modules find each other only through `SimContext.actors` + this interface.
- */
+/** Anything that can be hit and drawn as a character. Player, ninjas and shoguns all implement this. */
 export interface Actor {
   readonly id: number;
   readonly kind: CharacterKind;
   readonly faction: Faction;
-  /** Current feet-centered AABB (world). */
-  bounds(): AABB;
-  readonly pos: Vec2;
-  readonly vel: Vec2;
-  readonly facing: Facing;
+  readonly pos: Vec3;
+  readonly vel: Vec3;
+  readonly yaw: number;
+  /** Current body box (world). */
+  bounds(): Box3;
   alive(): boolean;
   hp(): number;
   maxHp(): number;
-  /** Awareness of the player (enemies). Player returns 'unaware'. */
   awareness(): Awareness;
-  /** Can this actor be assassinated right now by `attacker`? (unaware/suspicious, attacker close & behind/above). */
   canBeAssassinatedBy?(attacker: Actor): boolean;
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
@@ -419,70 +483,78 @@ export interface ProjectileLike {
   view(): ProjectileView;
 }
 
-/** Passed to every simulation update. Built by the game (or a POC page). */
+/** Passed to every simulation update. Built by core/sim.ts. */
 export interface SimContext {
-  dt: number; // = FIXED_DT * timeScale
-  time: number; // sim seconds since start
+  dt: number;
+  time: number;
   input: InputState;
   level: Level;
   physics: PhysicsWorld;
   events: EventBus<GameEvents>;
   actors: Actor[];
-  /** The player actor, if one exists. */
   player: Actor | null;
-  /** Spawn a projectile into the world. */
   spawnProjectile(p: ProjectileLike): void;
-  /** Allocate a fresh unique entity id. */
   nextId(): number;
 }
 
 // ---------------------------------------------------------------------------
-// RENDERER INTERFACES (render/ui implement; game & POC pages call). Renderers draw with Canvas 2D.
-// The camera transform is already applied for world-space draw calls (see src/core/camera.ts).
+// RENDERER INTERFACES (render/ui implement; game & POC pages call). Three.js based.
+// One THREE.Scene + THREE.PerspectiveCamera are owned by the game / POC page (see core/three.ts `createStage`).
 // ---------------------------------------------------------------------------
-import type { Camera } from './camera';
+import type * as THREE from 'three';
 
-/** Ink-wash world renderer (src/render/world/**). */
+/** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
-  /** Pre-render textures / caches for a level. Called once per level. */
-  init(level: Level): void;
-  /** Screen-space: paper, sky, sun, far mountains, mist (parallax uses camera). Called with identity transform. */
-  drawBackground(ctx: CanvasRenderingContext2D, cam: Camera, time: number): void;
-  /** World-space: terrain solids, water, decor at depth >= 0. Camera transform applied. */
-  drawWorld(ctx: CanvasRenderingContext2D, cam: Camera, time: number): void;
-  /** World-space: decor with depth < 0 (in front of characters), foreground mist. Camera transform applied. */
-  drawForeground(ctx: CanvasRenderingContext2D, cam: Camera, time: number): void;
-  /** Screen-space post: paper grain, vignette, ink bleed overlay. Identity transform. */
-  drawPost(ctx: CanvasRenderingContext2D, cam: Camera, time: number): void;
+  /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
+  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer): void;
+  /** Per frame: animate water/foliage, stream detail near the camera. */
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
+  dispose(): void;
 }
 
-/** Character renderer (src/render/characters/**): player ink ninja, red ninjas, gold shogun, scarves. */
+/**
+ * Final composite (src/render/ink/**, owned by the art director): ink outlines, paper grain, wash bleeding, vignette.
+ * If none is supplied the game calls renderer.render(scene, camera).
+ */
+export interface PostProcessor {
+  setSize(width: number, height: number, dpr: number): void;
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, time: number): void;
+  dispose(): void;
+}
+
+/** Characters (src/render/characters/**): player ink ninja, red ninjas, gold shogun, 3D scarves, projectiles. */
 export interface CharacterRenderer {
-  /** Advance per-character secondary motion (scarf cloth, ink drips). Called once per rendered frame. */
-  update(views: readonly CharacterView[], dt: number): void;
-  /** World-space draw of one character. Camera transform applied. */
-  draw(ctx: CanvasRenderingContext2D, view: CharacterView, time: number): void;
-  /** Draw a projectile (shuriken). World space. */
-  drawProjectile(ctx: CanvasRenderingContext2D, p: ProjectileView, time: number): void;
+  init(scene: THREE.Scene): void;
+  /** Create/update/remove one model per view id; advance secondary motion (scarf cloth). Called once per rendered frame. */
+  sync(views: readonly CharacterView[], dt: number, time: number): void;
+  syncProjectiles(projectiles: readonly ProjectileView[], dt: number, time: number): void;
+  dispose(): void;
 }
 
-/** VFX (src/render/vfx/**): subscribes to GameEvents and draws transient ink effects. */
+/** Projects a world point to CSS-pixel screen coords; `visible` false when behind the camera / off screen. */
+export type ScreenProjector = (p: Vec3) => { x: number; y: number; visible: boolean };
+
+/** Supporting surface under/near a point: height and unit normal (terrain or the top of a solid). */
+export type GroundSampler = (x: number, z: number, nearY: number) => { y: number; normal: Vec3 };
+
+/** VFX (src/render/vfx/**): subscribes to GameEvents; 3D ink effects in the scene + screen-space overlay effects. */
 export interface VfxSystem {
   attach(events: EventBus<GameEvents>): void;
-  update(dt: number, views: readonly CharacterView[]): void;
-  /** World-space effects drawn behind characters (dust, ground ink pools). */
-  drawUnder(ctx: CanvasRenderingContext2D, time: number): void;
-  /** World-space effects drawn over characters (swipe arcs, sparks, ink splatter). */
-  drawOver(ctx: CanvasRenderingContext2D, time: number): void;
-  /** Screen-space effects (hit flash, perfect-dodge ink vignette). Identity transform. */
-  drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number): void;
-  /** Current camera shake offset in world px (the game adds it to the camera). */
-  shakeOffset(): Vec2;
+  init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
+  /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
+  setGroundSampler?(sample: GroundSampler): void;
+  /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
+   *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
+  update(dt: number, views: readonly CharacterView[], time: number): void;
+  /** 2D overlay canvas pass (hit flashes, perfect-dodge ink vignette, awareness glyphs …). CSS pixels. */
+  drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
+  /** Current camera shake offset (meters) the game adds to the camera position. */
+  shakeOffset(): Vec3;
 }
 
-/** HUD (src/ui/**). Screen-space, identity transform. Width/height are CSS pixels. */
+/** HUD (src/ui/**). Drawn on the 2D overlay canvas, CSS pixels. */
 export interface Hud {
   attach(events: EventBus<GameEvents>): void;
   update(dt: number, hud: HudView): void;
-  draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number): void;
+  draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
 }

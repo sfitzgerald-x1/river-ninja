@@ -1,10 +1,10 @@
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 // Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
 const root = process.cwd();
-const pages = readdirSync(resolve(root, 'pages')).filter((f) => f.endsWith('.html'));
+const pages = existsSync(resolve(root, 'pages')) ? readdirSync(resolve(root, 'pages')).filter((f) => f.endsWith('.html')) : [];
 const input: Record<string, string> = {
   index: resolve(root, 'index.html'),
   game: resolve(root, 'game.html'),

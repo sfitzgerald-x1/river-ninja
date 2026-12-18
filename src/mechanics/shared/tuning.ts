@@ -1,149 +1,186 @@
-// River Ninja — mechanics tuning tables. Owned by the mechanics lead (docs/mechanics/plan.md explains every number).
-// Units: world px, px/s, px/s², seconds (contract.ts). HP: the player counts in pips (5), enemies in sword-damage points.
+// River Ninja (3D) — mechanics tuning tables. Owned by the mechanics lead (docs/mechanics/plan.md explains every number).
+// Units: METERS, m/s, m/s², seconds, radians unless a name ends in `Deg` (contract.ts: +Y up, yaw 0 = +Z, pos = feet).
+// HP: the player counts in pips (5), enemies in sword-damage points.
 // Coders: read numbers from here, never hard-code a copy. Want a number changed? Tell the mechanics lead (one line + why);
-// while iterating locally you may shadow a value in your own module, then report the value that felt right.
+// while iterating you may shadow a value locally, then report the value that felt right.
+import { GRAVITY } from '../../core/contract';
 
 /** Actor id of the player in every build (enemy actor ids = their EnemySpawn.id, runtime ids come from ctx.nextId() ≥ 10000). */
 export const PLAYER_ID = 1;
 
 export const MOVE = {
-  // --- ground ---
-  sneakSpeed: 110,
-  walkSpeed: 150, // analog stick < 0.5
-  runSpeed: 360,
-  sprintSpeed: 540, // momentum: reached after running continuously (no sprint button)
-  sprintDelay: 0.45, // s of uninterrupted running (≥ 0.9·runSpeed) before the sprint ramp starts
-  sprintRamp: 0.5, // s to ramp runSpeed → sprintSpeed
-  sprintGrace: 0.25, // s of airtime/wall contact/slide that does NOT drop the sprint momentum
-  groundAccel: 3000,
-  groundDecel: 3600,
-  turnAccel: 5400, // reversing direction on the ground
-  skidSpeed: 300, // reversing above this speed shows 'skid' (≤ 0.12 s)
+  // --- ground (velocity is steered toward moveDirWorld(input) · speed) ---
+  sneakSpeed: 2.2,
+  walkSpeed: 3.5, // analog stick < 0.5
+  runSpeed: 8.5,
+  sprintSpeed: 12.5,
+  /** Sprint starts when `sprint` (X) is down, or `dodge` (Shift) has been held this long; the dodge itself fires on the PRESS. */
+  sprintHold: 0.2,
+  /** Once sprinting, the sprint stays latched after the key is released while move input stays above this magnitude. */
+  sprintLatchInput: 0.7,
+  sprintGrace: 0.3, // s of airtime / wall contact / slide that keeps the latched sprint
+  groundAccel: 60,
+  groundDecel: 70,
+  turnRate: 16, // rad/s the body yaw follows the velocity direction (dampAngle rate)
+  sprintTurnRate: 9,
+  skidSpeed: 9, // reversing (> 120° input change) above this speed shows 'skid' ≤ 0.15 s
+  stepHeight: 0.4, // passed to moveAndCollide
+  snapDown: 0.3,
   // --- air ---
-  airAccel: 2000,
-  airDecel: 700, // no input: momentum is mostly kept
-  // INTEGRATION CONVENTION (every mechanics body): semi-implicit Euler at FIXED_DT — first vel += g·dt, then move by vel·dt.
-  // The jump numbers below are tuned for that discrete integration (kinematics.ts jumpArc() reproduces it; tests assert it).
-  gravity: 2300, // rising
-  fallGravityMul: 1.5, // falling (snappy descent)
+  airAccel: 22,
+  airDecel: 4, // no input: momentum is mostly kept
+  // INTEGRATION CONVENTION (every mechanics body): semi-implicit Euler at FIXED_DT — first vel.y changes by gravity·dt,
+  // then moveAndCollide moves by vel·dt. kinematics.ts reproduces it; jump numbers are tuned for it and tests assert it.
+  gravity: GRAVITY, // 32, rising
+  fallGravityMul: 1.35,
   apexGravityMul: 0.6, // |vy| < apexBand while jump is held (hang time)
-  apexBand: 90,
-  maxFallSpeed: 1100,
-  jumpSpeed: 850, // apex 151 px in 0.37 s at 60 Hz (jump held)
-  jumpCutMul: 0.45, // vy *= this when jump is released while rising (min hop ≈ 40 px)
-  doubleJumpSpeed: 760, // apex 120 px at 60 Hz; one air jump per airtime
+  apexBand: 1.6,
+  maxFallSpeed: 38,
+  jumpSpeed: 12.1, // apex ≈ 2.2 m (measured at 60 Hz, jump held)
+  jumpCutMul: 0.45, // vy *= this when jump is released while rising
+  doubleJumpSpeed: 10.4, // apex ≈ 1.6 m; one air jump per airtime
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
-  // --- walls ---
-  wallSlideSpeed: 160, // max fall speed while pressing into a wall
-  wallStick: 0.15, // s you stay attached after releasing toward-wall (makes wall jumps easy)
-  wallJumpVx: 460,
-  wallJumpVy: 780,
-  wallJumpLock: 0.14, // s horizontal input toward the wall is ignored after a wall jump
+  // --- walls (any vertical solid face ≥ wallMinHeight above the feet; steep terrain is NOT runnable) ---
+  wallMinHeight: 1.5,
+  wallSlideSpeed: 4, // max fall speed while pressing into a wall
+  wallStick: 0.15, // s you stay attached after releasing toward-wall
+  wallJumpAway: 7.5, // along the wall normal
+  wallJumpUp: 11.5,
+  wallJumpLock: 0.14, // s input toward the wall is ignored after a wall jump
   wallCoyote: 0.1,
-  wallRunEntrySpeed: 300, // |vx| needed at contact (or hold up) to convert into a vertical wall run
-  wallRunSpeed: 620, // initial upward speed
-  wallRunTime: 0.45, // s; height gained ≈ 190 px; once per wall until grounded / wall-jumped
-  // --- climbing (Solid.climbable faces and 'climb' zones) ---
-  climbUpSpeed: 230,
-  climbDownSpeed: 320,
-  climbSideSpeed: 180, // 'climb' zones only
-  climbLeapSpeed: 700, // jump + up while climbing: lunge up the wall and re-grab
+  wallRunMinSpeed: 6, // horizontal speed needed at contact
+  wallRunAlongMaxAngleDeg: 60, // velocity within this angle of the wall plane → run ALONG it; steeper → run UP it
+  wallRunSpeed: 10.5, // minimum speed along the wall (faster entries are kept, capped at sprintSpeed)
+  wallRunTime: 1.1, // s along a wall (≈ 11 m)
+  wallRunGravityMul: 0.12,
+  wallRunLift: 2.5, // vy is raised to at least this on entry
+  wallRunUpSpeed: 9.5, // initial vertical speed running straight up a wall
+  wallRunUpTime: 0.5, // s; height gained ≈ 3 m, then ledge grab or wall slide
+  // --- climbing (Solid.climbable faces and 'climb' zones); W/S = up/down, A/D = left/right as seen facing the wall ---
+  climbUpSpeed: 4.2,
+  climbDownSpeed: 5.5,
+  climbSideSpeed: 3.5,
+  climbLeapSpeed: 10, // Space while climbing (no back input): lunge ≈ 1.5 m along the held direction (default up), re-grab
   climbLeapCooldown: 0.25,
   // --- ledges ---
-  ledgeReachUp: 18, // ledge top may be up to this far above the body top…
-  ledgeReachDown: 8, // …or this far below it
-  ledgeRegrabDelay: 0.2,
-  mantleTime: 0.18,
-  vaultMaxHeight: 64, // grounded run into an obstacle this low at ≥ vaultMinSpeed: auto-vault, speed kept
-  vaultMinSpeed: 250,
-  vaultTime: 0.16,
-  // --- slide / crouch ---
-  slideMinSpeed: 260, // down while grounded at ≥ this speed
-  slideBoost: 1.1,
-  slideMaxSpeed: 640,
-  slideFriction: 500,
-  slideTime: 0.55,
-  slideEndSpeed: 160, // also the crawl speed kept while a ceiling prevents standing
-  slideJumpVy: 760, // long jump out of a slide (keeps vx)
-  // --- dodge (i-frames; there is no block) ---
-  dodgeTime: 0.32,
-  dodgeSpeedStart: 640,
-  dodgeSpeedEnd: 380, // ≈ 165 px travelled
+  ledgeReachUp: 0.45, // ledge top may be this far above the body top…
+  ledgeReachDown: 0.3, // …or this far below it
+  ledgeRegrabDelay: 0.25,
+  mantleTime: 0.22,
+  vaultMaxHeight: 1.25, // grounded, ≥ vaultMinSpeed into an obstacle up to this tall with room on top: auto-vault, speed kept
+  vaultMinSpeed: 5,
+  vaultTime: 0.2,
+  // --- slide / crouch (sneak key: slow = crouch/sneak, fast = slide) ---
+  slideMinSpeed: 6,
+  slideBoost: 1.15,
+  slideMaxSpeed: 15,
+  slideFriction: 7,
+  slideTime: 0.8,
+  slideEndSpeed: 3.5, // also the crawl speed kept while a ceiling prevents standing
+  slideJumpSpeed: 11, // long jump out of a slide (keeps horizontal speed)
+  // --- dodge (i-frames; there is no block). Fires on the dodge PRESS. ---
+  dodgeTime: 0.34,
+  dodgeSpeedStart: 13,
+  dodgeSpeedEnd: 7, // ≈ 3.4 m travelled; direction = move input, or straight back when there is none
   dodgeIFrameStart: 0.03,
-  dodgeIFrameEnd: 0.24,
-  dodgeCooldown: 0.45, // from dodge start
-  airDashTime: 0.18,
-  airDashSpeed: 760, // ≈ 137 px, 8 directions, gravity suspended; one per airtime
+  dodgeIFrameEnd: 0.25,
+  dodgeCooldown: 0.5, // from dodge start
+  airDashTime: 0.2,
+  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime
   airDashIFrameStart: 0.02,
-  airDashIFrameEnd: 0.16,
+  airDashIFrameEnd: 0.17,
   airDashExitMul: 0.6,
-  // --- water ---
-  waterSkipMinSpeed: 430, // |vx| at the surface to run on water
-  waterSkipTime: 1.2,
-  waterSkipDecel: 60,
-  waterSpeedMul: 0.55,
-  waterGravityMul: 0.35,
+  // --- water (physics.waterAt: depth = surface − riverbed) ---
+  shallowDepth: 0.8, // below this: wade (waterSpeedMul) with splashes
+  waterSpeedMul: 0.6,
+  skimMinSpeed: 10.5, // horizontal speed at the surface to run on water (any depth)
+  skimTime: 1.6,
+  skimDecel: 1.5,
+  swimSpeed: 3.5, // deeper water outside 'deepWater' zones
   waterJumpMul: 0.8,
   // --- landing ---
-  hardLandSpeed: 900, // impact above this: 'land' anim for landTime, no speed loss
-  landTime: 0.08,
+  hardLandSpeed: 16, // impact above this: 'land' anim for landTime, no speed loss
+  landTime: 0.1,
+  // --- lock-on strafing ---
+  strafeSpeed: 6.5, // run-speed cap while the directive carries faceYaw (not sprinting)
+  faceTurnRate: 18,
 } as const;
 
 export const PLAYER = {
   maxHp: 5,
   hitstun: 0.25, // s without control after a hit
   hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
-  hazardDamage: 1, // deepWater / killPlane: lose this many pips and return to the last safe ground (dead only at 0 HP)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)
+  hazardDamage: 1, // deepWater / killVolume: lose this many pips and return to the last safe ground (dead only at 0 HP)
   hitFlashTime: 0.18,
   regenDelay: 8, // s without damage before regen starts
   regenInterval: 4, // s per pip
   respawnDelay: 1.2,
-  checkpointRadius: 70,
+  checkpointRadius: 3,
 } as const;
+
+const D = Math.PI / 180;
 
 export const COMBAT = {
   // --- shadow swipe: starts on attack PRESS ---
   /**
-   * Per combo step: startup, active, recovery (s); radius (px); damage; poise = MechanicsHitInfo.poiseDamage (only shoguns
-   * have poise); knockback (px/s); step = forward speed set at start. The finisher is `heavy` (staggers ninjas).
+   * Per combo step: startup, active, recovery (s); hit wedge = radius (m) from the chest, total `arcDeg`, ± halfHeight (m);
+   * `tiltDeg` = visual tilt of the swipe plane (event planeNormal) — hit tests always use the horizontal wedge;
+   * damage; poise = MechanicsHitInfo.poiseDamage (only shoguns have poise); knockback (m/s); step = forward speed set at
+   * the start. The finisher is `heavy` (staggers ninjas). Even comboIndex sweeps right-handed about planeNormal, odd back.
    */
   swipes: [
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: -75, arcTo: 60, damage: 10, poise: 8, knockback: 240, step: 180, heavy: false },
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: 60, arcTo: -75, damage: 10, poise: 8, knockback: 240, step: 180, heavy: false },
-    { startup: 0.08, active: 0.08, recovery: 0.22, radius: 74, arcFrom: -110, arcTo: 80, damage: 14, poise: 16, knockback: 420, step: 300, heavy: true },
+    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: 20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
+    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
+    { startup: 0.08, active: 0.08, recovery: 0.22, radius: 2.5, arcDeg: 110, halfHeight: 1.3, tiltDeg: 75, damage: 14, poise: 16, knockback: 9, step: 8, heavy: true },
   ],
   comboChainFrom: 0.1, // s into a swipe from which a buffered press chains the next step (cancels recovery)
   comboReset: 0.45, // s after a swipe ends before the combo index returns to 0
   attackBuffer: 0.15,
   swipeMoveScale: 0.6, // ground control during a swipe (air control unchanged)
-  airSwipe: { startup: 0.04, active: 0.08, recovery: 0.14, radius: 64, arcFrom: -100, arcTo: 100, damage: 10, poise: 8, knockback: 220, gravityScale: 0.5, pogoVy: 260 },
+  airSwipe: { startup: 0.04, active: 0.08, recovery: 0.14, radius: 2.2, arcDeg: 200, halfHeight: 1.3, tiltDeg: 0, damage: 10, poise: 8, knockback: 4.5, gravityScale: 0.5, pogoVy: 6.5, perAirtime: 2 },
   // --- circular charge attack: keep attack held ---
-  chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD_S
+  chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveScale: 0.45,
-  spin: { active: 0.22, recovery: 0.25, cancelFrom: 0.1, radiusMin: 96, radiusMax: 120, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 520, heavyFrom: 0.5, speedMin: 200, speedMax: 400, gravityScale: 0.2 },
-  // --- shuriken ---
+  spin: { active: 0.22, recovery: 0.25, cancelFrom: 0.1, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
+  // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
+  softRange: 4.5,
+  softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
+  strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
+  // --- lock-on (Q / middle mouse toggles) ---
+  lockRange: 22,
+  lockBreakRange: 28,
+  lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
+  lockLoseSight: 2, // s without line of sight before the lock drops
+  lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
+  // --- shuriken (right mouse / R): thrown from the chest toward the point under the screen centre ---
   shurikenMax: 5,
   shurikenRegen: 2.5, // s per shuriken while below max
   throwStartup: 0.06,
   throwCooldown: 0.22,
-  shurikenSpeed: 1100,
-  shurikenGravity: 300, // after shurikenFlatTime
-  shurikenFlatTime: 0.25,
+  shurikenSpeed: 38,
+  shurikenGravity: 6, // after shurikenFlatTime
+  shurikenFlatTime: 0.35,
   shurikenLife: 1.6,
   shurikenDamage: 8,
   shurikenPoise: 2,
   shurikenSneakMul: 2, // vs an unaware target
   shurikenStuckTime: 4,
-  shurikenRadius: 6,
-  // --- assassination ---
-  assassinBehindRange: 60, // px between the attacker's feet centre and the target's near body edge; attacker SNEAKING behind the target, bodies overlap vertically
-  assassinAboveX: 44, // px horizontal for a drop assassination
-  assassinAboveMin: 16, // attacker feet at least this far above the target's head…
-  assassinAboveMax: 170, // …and at most this far
-  assassinTime: 0.4, // s, attacker rooted (ROOTED directive) + invulnerable
+  shurikenRadius: 0.18,
+  aimRange: 60, // camera ray length for the aim point
+  aimAssistAngle: 4 * D, // an enemy within this angle of the camera ray is aimed at directly (chest)
+  // --- assassination (E, or attack, when the prompt shows) ---
+  assassinBehindRange: 2.2, // horizontal distance between the two feet positions
+  assassinBehindHalfAngle: 70 * D, // attacker inside this cone around the target's BACK direction
+  assassinLevelTolerance: 1.0, // |Δy| of the feet for 'behind'
+  assassinAboveRadius: 2.5, // horizontal distance for a plunge
+  assassinAboveMin: 0.6, // attacker feet at least this far above the target's head…
+  assassinAboveMax: 8, // …and at most this far
+  assassinPlungeSpeed: 22,
+  assassinPlungeMaxTime: 0.7,
+  assassinTime: 0.45, // s, attacker ROOTED + invulnerable after the strike
   assassinDamage: 9999,
 } as const;
 
@@ -161,63 +198,69 @@ export const FEEL = {
 } as const;
 
 export const STEALTH = {
-  // noise radius (px) the player emits; enemies inside it hear the player (no line of sight needed)
+  // noise radius (m) the player emits; enemies inside it hear the player (no line of sight needed)
   noiseSneak: 0,
-  noiseWalk: 110,
-  noiseRun: 200,
-  noiseSprint: 280,
-  noiseLand: 240, // one step, landing impact > noiseLandSpeed
-  noiseLandSpeed: 700,
-  noiseAttack: 180,
-  noiseImpact: 220, // shuriken hitting a solid: distraction at the impact point
+  noiseWalk: 3,
+  noiseRun: 7,
+  noiseSprint: 10,
+  noiseLand: 8, // one step, landing impact > noiseLandSpeed
+  noiseLandSpeed: 14,
+  noiseAttack: 7,
+  noiseImpact: 9, // shuriken hitting a solid: distraction at the impact point
   // vision
   shadowRangeMul: 0.55, // target inside a 'shadow' zone
   sneakDetectMul: 0.5, // detection meter fills at this rate vs a sneaking target
-  hiddenRevealRange: 48, // a hidden player is still seen in front within this distance
+  hiddenRevealRange: 2.5, // a hidden player is still seen in the cone within this distance
 } as const;
 
 export const NINJA = {
   hp: 30,
-  patrolSpeed: 90,
-  investigateSpeed: 150,
-  chaseSpeed: 300, // slower than the player's run: you can always disengage
-  accel: 2200,
-  jumpSpeed: 760,
-  visionRange: 420,
-  visionRangeAlert: 620,
-  visionHalfAngle: 38, // degrees, around facing
-  eyeHeight: 38,
+  patrolSpeed: 2.2,
+  investigateSpeed: 3.5,
+  chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
+  accel: 40,
+  turnRate: 10,
+  jumpSpeed: 11.5,
+  // vision cone (perception.ts VisionParams)
+  visionRange: 16,
+  visionRangeAlert: 24,
+  visionHalfAngleDeg: 50, // horizontal, around yaw
+  visionUpDeg: 30, // a target higher than this elevation angle is not seen (perches, rooftops)
+  visionDownDeg: 60,
+  eyeHeight: 1.55,
   detectTimeNear: 0.25, // s of clear sight to go alert at ≤ detectNearDist
-  detectTimeFar: 0.9, // …at visionRange
-  detectNearDist: 150,
+  detectTimeFar: 1.0, // …at visionRange
+  detectNearDist: 5,
   detectDrain: 0.4, // meter/s when not seen
   suspiciousAt: 0.35, // meter value that flips unaware → suspicious
   suspiciousTime: 3,
   shoutDelay: 0.5, // s between going alert and alerting the group (kill the spotter first = no alarm)
-  groupAlertRange: 700,
+  groupAlertRange: 28,
   loseSightTime: 2.5, // alert → searching
   searchTime: 5, // searching → unaware (returns to post)
-  meleeRange: 54,
+  meleeRange: 1.9, // starts a slash when the player is this close (surface to surface ≈ 1.2)
   slashTelegraph: 0.42,
-  slashLunge: 260,
+  slashLunge: 9,
   slashLungeTime: 0.12,
   slashActive: 0.1,
-  slashRadius: 58,
+  slashRadius: 2.0,
+  slashArcDeg: 110,
+  slashHalfHeight: 1.0,
   slashDamage: 1,
-  slashKnockback: 320,
+  slashKnockback: 7,
   slashRecover: 0.5,
-  throwRangeMin: 260,
-  throwRangeMax: 460,
+  throwRangeMin: 8,
+  throwRangeMax: 18,
   throwTelegraph: 0.45,
   throwCooldownMin: 2.2,
   throwCooldownMax: 3.4,
-  shurikenSpeed: 620,
+  shurikenSpeed: 22,
   shurikenDamage: 1,
   hurtTime: 0.3,
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
   throwTokens: 1,
-  flankOffset: 140,
+  ringRadius: 3.5, // waiting attackers circle the player at this radius, spread around the ring (flanking)
   corpseTime: 3,
 } as const;
 
@@ -227,9 +270,10 @@ export const SHOGUN = {
   shurikenTakenMul: 0.25,
   ambushDamageFrac: 0.3, // an assassination on an unengaged shogun deals this fraction of max HP, once
   knockbackTakenMul: 0.15,
-  walkSpeed: 70,
-  turnTime: 0.5, // s to turn around
-  poise: 100, // shoguns stagger ONLY when poise breaks; poise damage arrives as MechanicsHitInfo.poiseDamage (COMBAT: swipe 8, finisher 16, spin 30..55, shuriken 2)
+  walkSpeed: 2.6,
+  turnRate: 2.6, // rad/s while approaching (get behind him for a free window)
+  windupTurnRate: 1.2, // rad/s tracking during a telegraph; yaw is locked while active
+  poise: 100, // shoguns stagger ONLY when poise breaks; poise damage arrives as MechanicsHitInfo.poiseDamage
   poiseRegen: 12, // per s after poiseRegenDelay
   poiseRegenDelay: 2,
   staggerTime: 1.8,
@@ -237,30 +281,40 @@ export const SHOGUN = {
   phase2At: 0.6,
   phase3At: 0.3,
   enrageTelegraphMul: 0.8,
-  sweep: { telegraph: 0.7, active: 0.16, recover: 0.9, w: 170, h: 70, damage: 2, knockback: 620, range: 150 },
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, w: 130, h: 200, damage: 3, knockback: 520, range: 120, waveSpeed: 420, waveRange: 260, waveH: 28, waveDamage: 1 },
-  thrust: { telegraph: 0.55, dashSpeed: 520, dashTime: 0.45, recover: 0.8, wallStun: 1.2, w: 90, h: 60, damage: 2, knockback: 700, rangeMin: 160, rangeMax: 420 },
-  upSlash: { /* enemyTelegraph kind 'slash' */ telegraph: 0.4, active: 0.12, recover: 0.7, radius: 140, damage: 2, knockback: 560 },
-  engageRange: 420,
+  engageRange: 18,
+  leashTime: 6, // s the player may be dead / outside the courtyard before he walks back
+  /** Horizontal katana sweep: wedge in front, only `bandHeight` tall from his feet → jump over it or roll through. */
+  sweep: { telegraph: 0.7, active: 0.16, recover: 0.9, radius: 4.4, arcDeg: 160, bandHeight: 1.1, damage: 2, knockback: 11, range: 3.8 },
+  /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
+  thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 13 },
+  /** Anti-air slash (enemyTelegraph kind 'slash'): sphere above his head against a player overhead / on his shoulders. */
+  upSlash: { telegraph: 0.4, active: 0.12, recover: 0.7, radius: 3.4, lift: 3.2, damage: 2, knockback: 10 },
 } as const;
 
 /**
  * Traversal envelope derived from MOVE (world design must stay inside the `safe*` values; tests in
- * src/mechanics/shared/shared.test.ts keep them honest against the discrete 60 Hz integration).
+ * src/mechanics/shared/shared.test.ts keep the measured ones honest against the discrete 60 Hz integration).
  */
 export const REACH = {
-  jumpHeight: 150, // single jump apex (151 measured)
-  doubleJumpHeight: 265, // jump + double jump at the apex (271 measured)
-  safeStep: 120, // design step height for a single jump
-  safeDoubleStep: 220,
-  runGap: 235, // flat gap cleared by a run jump (360 px/s; 252 measured)
-  sprintGap: 350, // (378 measured)
-  safeRunGap: 200,
-  safeSprintGap: 300,
-  safeDoubleGap: 480, // sprint + double jump
-  wallRunGain: 190, // height gained by a vertical wall run on any wall
-  shaftMinWidth: 100, // wall-jump shaft inner width range
-  shaftMaxWidth: 240,
-  slideClearance: 34, // min tunnel height (CROUCH_HEIGHT = 30)
-  standClearance: 50,
+  autoStep: 0.4, // walked up without jumping
+  vault: 1.25, // vaulted at speed
+  jumpHeight: 2.2, // single jump apex
+  doubleJumpHeight: 3.8, // jump + double jump at the apex
+  safeStep: 1.7, // design ledge height for a single jump (feet land on top)
+  safeDoubleStep: 3.2,
+  ledgeGrabStep: 3.6, // single jump + ledge grab (hands reach body top + 0.45)
+  wallRunUpStep: 4.5, // run straight up a wall + ledge grab, no climbable face needed
+  runGap: 5.6, // flat gap cleared by a run jump (8.5 m/s)
+  sprintGap: 8.2,
+  safeRunGap: 4.5,
+  safeSprintGap: 7,
+  safeDoubleGap: 11, // sprint + double jump
+  safeWallRunGap: 8, // gap crossed running along a wall
+  shaftMinWidth: 2, // wall-jump shaft inner width range
+  shaftMaxWidth: 4.5,
+  slideClearance: 1.15, // min tunnel height (CROUCH_HEIGHT = 1.05)
+  standClearance: 1.9,
+  walkSlopeDeg: 35, // design slopes at or below this (physics blocks above MAX_WALK_SLOPE_DEG = 50)
 } as const;
