@@ -123,8 +123,8 @@ export class Forms {
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
-      // cut is at most 45 mm on each axis.
-      const bevel = Math.min(rx * .65, rz * .65, [.009, .037, .045][j]);
+      // cut is at most 40 mm on each axis.
+      const bevel = Math.min(rx * .65, rz * .65, [.009, .037, .0399][j]);
       for (let i = 0; i < sides; i++) {
         const a = i * 2 * Math.PI / sides, nx = Math.cos(a), nz = Math.sin(a);
         let dx = nx * rx, dz = nz * rz;

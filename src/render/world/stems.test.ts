@@ -48,20 +48,26 @@ it('compacts a common crown and bark set on stationary turns, zoom and frustum e
   release([...grove.meshes, ...batches.meshes]);
 });
 
-it('retains near off-camera casters and uses only sun-layer proxies beyond 28 m', () => {
+it('retains the same five off-camera cane casters across the 28 m threshold', () => {
   const entries = [tree(0, 12), tree(0, 33, true), tree(0, 120)].map(s => new Stem(s));
   for (const stem of entries) stem.visible = false;
   const batches = new StemBatches(entries, new T.MeshBasicMaterial(), new T.Vector3(0, 1, 0));
   const find = (name: string) => batches.meshes.find(m => m.name === name)!;
   batches.update(new T.Vector3());
-  expect(find('bark-near').count).toBe(1);
-  expect(find('bark-near').castShadow).toBe(true);
+  expect(find('bark-near').count).toBe(0);
+  expect(find('stem-shadow').count).toBe(1);
   expect(find('canes-far').count).toBe(0);
-  const proxy = find('stem-shadow');
+  const proxy = find('canes-shadow');
   expect(proxy.count).toBe(1);
   expect(proxy.layers.isEnabled(0)).toBe(false);
   expect(proxy.layers.isEnabled(SHADOW_LAYER)).toBe(true);
-  expect(proxy.geometry.index!.count / 3).toBe(12);
+  expect(proxy.geometry).toBe(find('canes-near').geometry);
+  const original = proxy.instanceMatrix.array.slice(0, 16);
+  for (const z of [4.619, 4.621]) {
+    batches.update(new T.Vector3(0, 0, z));
+    expect(proxy.count).toBe(1);
+    expect(proxy.instanceMatrix.array.slice(0, 16)).toEqual(original);
+  }
   entries[1].visible = true;
   batches.update(new T.Vector3());
   expect(find('canes-far').count).toBe(1);
@@ -69,6 +75,7 @@ it('retains near off-camera casters and uses only sun-layer proxies beyond 28 m'
   batches.update(new T.Vector3(0, 0, 29));
   expect(find('canes-near').count).toBe(1);
   expect(find('canes-far').count).toBe(0);
-  expect(proxy.count).toBe(0);
+  expect(proxy.count).toBe(1);
+  expect(find('canes-near').castShadow).toBe(false);
   release(batches.meshes);
 });

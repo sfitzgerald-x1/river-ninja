@@ -34,7 +34,7 @@ function template(bamboo: boolean, width: number) {
 export class StemBatches {
   readonly meshes: T.InstancedMesh[] = [];
   private readonly bark: T.InstancedMesh[] = [];
-  private readonly proxy: T.InstancedMesh;
+  private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
   private readonly offset = new T.Vector3();
 
@@ -44,24 +44,28 @@ export class StemBatches {
       const batch = stems.filter(s => s.bamboo === bamboo);
       if (!batch.length) continue;
       // Use the broadest cross-section so scaling a trunk back to its own
-      // collider cannot amplify the 45 mm bevel, even on a custom level.
+      // collider cannot amplify the 40 mm bevel, even on a custom level.
       const width = batch.reduce((w, s) => Math.max(w, s.transform.elements[0], s.transform.elements[10]), .8);
       const geometry = template(bamboo, width);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(geometry, material, batch.length);
         mesh.name = `${bamboo ? 'canes' : 'bark'}-${near ? 'near' : 'far'}`;
-        mesh.castShadow = near;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
         this.bark[Number(bamboo) * 2 + Number(!near)] = mesh;
         this.meshes.push(mesh);
       }
+      // Use one silhouette per species at every distance. Even a distant clump
+      // can cast across the player's feet when the sun is low.
+      const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
+      const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), batch.length);
+      proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
+      proxy.layers.set(SHADOW_LAYER);
+      proxy.castShadow = true;
+      this.proxies[Number(bamboo)] = proxy;
+      this.meshes.push(proxy);
     }
-    this.proxy = new T.InstancedMesh(new T.BoxGeometry(.87, 1, .87).translate(0, .5, 0), new T.MeshBasicMaterial(), stems.length);
-    this.proxy.name = 'stem-shadow';
-    this.proxy.layers.set(SHADOW_LAYER);
-    this.proxy.castShadow = true;
-    this.meshes.push(this.proxy);
     for (const mesh of this.meshes) {
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.frustumCulled = false; // already compacted against the view or the sun below
@@ -73,17 +77,16 @@ export class StemBatches {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const stem of this.stems) {
       const near = stem.box.distanceToPoint(eye) <= 28;
-      // Near stems behind the eye can still cast onto visible ground.
-      if (near || stem.visible) {
+      if (stem.visible) {
         const target = this.bark[Number(stem.bamboo) * 2 + Number(!near)];
         target.setMatrixAt(target.count++, stem.transform);
       }
-      if (near) continue;
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
       const v = this.offset.subVectors(stem.bounds.center, eye), along = v.dot(this.direction);
       if (Math.abs(along) <= 105 + stem.bounds.radius && v.lengthSq() - along * along <= (49 + stem.bounds.radius) ** 2) {
-        this.proxy.setMatrixAt(this.proxy.count++, stem.transform);
+        const proxy = this.proxies[Number(stem.bamboo)];
+        proxy.setMatrixAt(proxy.count++, stem.transform);
       }
     }
     for (const mesh of this.meshes) {
