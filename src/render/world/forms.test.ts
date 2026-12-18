@@ -15,6 +15,23 @@ function meshFor(s: Solid) {
 }
 
 describe('collidable ink architecture', () => {
+  it.each([false,true])('keeps flush court piers in front of the plaster and coping on both axes (turned %s)',turned=>{
+    const box=(width:number)=>turned ? box3(0,24,0,.5,27,width) : box3(0,24,0,width,27,.5);
+    const solid={id:1,material:'stone' as const,tag:'wall-post',box:box(.7)};
+    const wall=meshFor({...solid,tag:'temple-wall',box:box(25)}),pier=meshFor(solid);
+    expect(solid.box).toEqual(box(.7));
+    const ray=new T.Raycaster();
+    for(const side of [-1,1]) for(const y of [24.25,25.7,26.3,26.65,26.96]) {
+      const x=.25+side*2;
+      ray.ray.origin.set(turned?x:.21,y,turned?.21:x);
+      ray.ray.direction.set(turned?-side:0,0,turned?0:-side);
+      expect(ray.intersectObject(wall)[0].distance-ray.intersectObject(pier)[0].distance).toBeGreaterThan(.004);
+    }
+    ray.ray.origin.set(.25,29,.25);ray.ray.direction.set(0,-1,0);
+    expect(ray.intersectObject(pier)[0].point.y).toBeGreaterThan(ray.intersectObject(wall)[0].point.y);
+    wall.geometry.dispose();pier.geometry.dispose();
+  });
+
   it.each(['roof', 'gate'])('supports every %s edge and corner without false landings', tag => {
     const s = tagged(tag), mesh = meshFor(s), { min, max } = s.box;
     const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
