@@ -101,6 +101,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef WALKING_PATHS
+        attribute float damp;
+      #endif
       #ifdef USE_INSTANCING
         ${caneCurve}
       #endif
@@ -122,6 +125,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+        #elif defined(WALKING_PATHS)
+          finish=damp;
         #else
           finish=0.;
         #endif
@@ -225,12 +230,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // the path is viewed almost edge-on through the grove.
             vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
             float weight=max(track.r,track.g);
-            float tooth=.28*grain+.14*(fine.r-.5)+.11*(f.g-.5);
-            float mask=smoothstep(.045,.56,weight+tooth*min(1.,5.*weight));
-            float wear=smoothstep(.66,.98,track.r);
-            float tread=1.-smoothstep(.012,.068,abs(track.r-.89+tooth*.18));
-            vec3 clay=mix(vec3(.68,.437,.224),vec3(1.,.766,.472),wear);
-            clay*=.92+.16*tread-.19*fine.b+.18*tooth;
+            float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
+            float verge=(1.-smoothstep(.46,.85,track.r))*smoothstep(.01,.3,track.r);
+            float grass=verge*smoothstep(.04,.29,stain+.58*tooth+.41*fine.b);
+            float mask=smoothstep(.04,.64,weight+tooth*verge-.48*grass);
+            float wear=smoothstep(.69,.99,track.r);
+            float tread=1.-smoothstep(.014,.056+fwidth(track.r),abs(track.r-.862+tooth*.046));
+            float water=clamp(finish+.36*pool+.21*grain,0.,1.);
+            vec3 clay=mix(vec3(.53,.316,.153),vec3(.936,.687,.42),wear);
+            clay*=.93+.29*tread-.22*fine.b+.26*tooth-.33*water;
+            clay=mix(clay,vec3(.118,.166,.053),grass*.84);
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);

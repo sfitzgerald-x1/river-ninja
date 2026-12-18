@@ -1,11 +1,35 @@
 import * as T from 'three';
-import type { Solid, TerrainData } from '../../core/contract';
+import type { River, Solid, TerrainData } from '../../core/contract';
+
+// Only visit the strip along each wet reach. High shelves beside a stream
+// stay dry; saturate trails at bank height, including on small islands.
+function shore(data:TerrainData,rivers:readonly River[]) {
+  const {originX,originZ,cellSize:c,cols,rows,heights}=data;
+  const wet=new Uint8Array(heights.length);
+  for(const r of rivers) for(let k=1;k<r.points.length;k++) {
+    const a=r.points[k-1],b=r.points[k],dx=b.x-a.x,dz=b.y-a.y;
+    const pad=Math.max(r.widths[k-1],r.widths[k])*.5+7;
+    const x0=Math.max(0,Math.ceil((Math.min(a.x,b.x)-pad-originX)/c));
+    const z0=Math.max(0,Math.ceil((Math.min(a.y,b.y)-pad-originZ)/c));
+    const x1=Math.min(cols-1,Math.floor((Math.max(a.x,b.x)+pad-originX)/c));
+    const z1=Math.min(rows-1,Math.floor((Math.max(a.y,b.y)+pad-originZ)/c));
+    for(let j=z0;j<=z1;j++) for(let i=x0;i<=x1;i++) {
+      const x=originX+c*i-a.x,z=originZ+c*j-a.y,n=i+j*cols;
+      const t=T.MathUtils.clamp((x*dx+z*dz)/(dx*dx+dz*dz||1),0,1);
+      const gap=Math.hypot(x-t*dx,z-t*dz)-T.MathUtils.lerp(r.widths[k-1],r.widths[k],t)*.5;
+      const rise=Math.abs(heights[n]-T.MathUtils.lerp(r.surfaceY[k-1],r.surfaceY[k],t));
+      wet[n]=Math.max(wet[n],255*(1-T.MathUtils.smoothstep(gap,0,7))*(1-T.MathUtils.smoothstep(rise,.4,3)));
+    }
+  }
+  return wet;
+}
 
 /** Match Heightfield.height, including the inside of saddles. In a cell the only
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = []) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[]) {
+  const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
   // Linear-light mixing: pale clay paths stand out against sage fields;
@@ -65,6 +89,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     positions.push(positions[i * 3] + u * cellSize,
       a * heights[i] + b * heights[i + 1] + c * heights[i + cols] + d * heights[i + cols + 1],
       positions[i * 3 + 2] + v * cellSize);
+    if(damp) damp.push(a*damp[i]+b*damp[i+1]+c*damp[i+cols]+d*damp[i+cols+1]);
     for (let k = 3 * i; k < 3 * i + 3; k++) {
       colors.push(a * colors[k] + b * colors[k + 3] + c * colors[k + 3 * cols] + d * colors[k + 3 * cols + 3]);
     }
@@ -115,6 +140,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
+  if(damp) g.setAttribute('damp',new T.Uint8BufferAttribute(damp,1,true));
   g.setIndex(index);
   g.computeVertexNormals();
   return new T.Mesh(g, material);
