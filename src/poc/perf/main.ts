@@ -14,7 +14,7 @@ import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
-import { measureWindow, type RunState } from '../../perf/window';
+import { guardRun, measureWindow } from '../../perf/window';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -86,12 +86,10 @@ cap.driver = driver;
 // A driver hook threw (instrument detaches the driver). Inside the scripted run the run's promise rejects on it, so its
 // `finally` cleanup (restoring the re-key counter) runs before completion is published by the outer catch; outside a
 // run there is nothing to clean up.
-const run: RunState & { active: boolean } = { finished: false, failed: null, active: false };
-cap.onDriverError = (e) => {
-  perf.error = String((e as Error)?.stack ?? e);
-  run.failed = e ?? new Error('driver failed');
-  if (!run.active) perf.done = true;
-};
+const run = guardRun(cap, (e, inRun) => {
+  perf.error = `driver hook failed: ${String((e as Error)?.stack ?? e)}`;
+  if (!inRun) perf.done = true;
+});
 
 pocOverlay('River Ninja — performance probe', [
   'The real game, instrumented: frame time + CPU per system (sim/player, AI, physics, characters, world, VFX, HUD, scene render, post) and GPU time per pass',
@@ -197,11 +195,11 @@ void (async () => {
   };
   // program re-keys are counted only for the scripted run's window: installed here, removed in `finally` whether the
   // run arrives or a driver hook fails (which rejects the run; the outer catch then publishes the error)
-  run.active = true;
   try {
     rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb));
-  } finally {
-    run.active = false;
+  } catch (e) {
+    // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
+    throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
   }
   const end = probe.frame;
   const where = (f: number) => {

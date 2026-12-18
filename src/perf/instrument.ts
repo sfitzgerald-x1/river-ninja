@@ -111,7 +111,11 @@ export function instrument(probe: Probe): Captured {
         const frameMs = lastFrameTs < 0 ? 16.7 : ts - lastFrameTs;
         lastFrameTs = ts;
         probe.endFrame(frameMs, cap.renderer?.info as never);
-        cap.driver?.afterFrame?.(frameMs);
+        try {
+          cap.driver?.afterFrame?.(frameMs);
+        } catch (e) {
+          cap.driverError(e); // never let a driver hook escape the game loop (it would stop scheduling frames)
+        }
       },
     };
     return origStart.call(this);
