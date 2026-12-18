@@ -1,14 +1,15 @@
-// Damage, health and knockback helpers shared by player combat, ninjas and the shogun. Owned by the mechanics lead.
+// Damage, health, poise and knockback helpers shared by player combat, ninjas and the shogun (3D).
+// Owned by the mechanics lead.
 //
 // WHO EMITS WHAT
 //   attacker side  — always go through deliverHit(): it calls target.receiveHit() and emits `hit` (applied),
-//                    `deflect` (blocked by armour / invulnerability, NOT when evaded by a dodge), plus the
+//                    `deflect` (stopped by armour / invulnerability, NOT when evaded by a dodge), plus the
 //                    hit-stop (`timeScale`) and `shake` for that hit kind (tuning.ts FEEL).
-//   victim side    — receiveHit() applies damage/knockback to itself and emits only victim-owned events:
+//   victim side    — receiveHit() applies damage / knockback to itself and emits only victim-owned events:
 //                    player: `playerDamaged`, `playerDied`, `perfectDodge`;  boss: `bossDefeated`.
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
-import type { Vec2 } from '../../core/math';
-import { clamp, norm } from '../../core/math';
+import type { Vec3 } from '../../core/math';
+import { boxCenter, clamp, norm3 } from '../../core/math';
 import { FEEL } from './tuning';
 
 /**
@@ -94,37 +95,43 @@ export class Health {
 }
 
 /**
- * Knockback impulse pushing `target` away from `from`: horizontal `strength` px/s plus an upward pop of
- * `lift`·strength (y is down, so the pop is negative).
+ * Knockback impulse pushing `target` horizontally away from `from` at `strength` m/s, plus an upward pop of
+ * `lift`·strength. When the two points coincide horizontally, `fallbackDir` (e.g. the attacker's facing) is used.
  */
-export function knockbackFrom(from: Vec2, target: Vec2, strength: number, lift = 0.35): Vec2 {
-  const dir = target.x >= from.x ? 1 : -1;
-  return { x: dir * strength, y: -strength * lift };
+export function knockbackFrom(from: Vec3, target: Vec3, strength: number, lift = 0.35, fallbackDir: Vec3 = { x: 0, y: 0, z: 1 }): Vec3 {
+  let dx = target.x - from.x;
+  let dz = target.z - from.z;
+  let l = Math.hypot(dx, dz);
+  if (l < 1e-6) {
+    dx = fallbackDir.x;
+    dz = fallbackDir.z;
+    l = Math.hypot(dx, dz) || 1;
+  }
+  return { x: (dx / l) * strength, y: strength * lift, z: (dz / l) * strength };
 }
 
 export interface HitSpec {
   kind: HitKind;
   damage: number;
-  /** Knockback strength px/s (direction: away from `from`, default the attacker's position). */
+  /** Knockback strength m/s (direction: horizontally away from `from`, default the attacker's position). */
   knockback: number;
   heavy?: boolean;
   /** Poise damage (see MechanicsHitInfo). Player attacks: COMBAT.swipes[i].poise, spin poiseMin..Max, shurikenPoise. */
   poiseDamage?: number;
   /** Contact point for VFX; defaults to the target's body centre. */
-  pos?: Vec2;
-  from?: Vec2;
+  pos?: Vec3;
+  from?: Vec3;
   lift?: number;
 }
 
 /** Build a hit (contract HitInfo + poiseDamage) from a spec. */
-export function makeHit(attacker: Actor | { id: number; pos: Vec2 }, target: Actor, spec: HitSpec): MechanicsHitInfo {
-  const b = target.bounds();
+export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Actor, spec: HitSpec): MechanicsHitInfo {
   return {
     attackerId: attacker.id,
     kind: spec.kind,
     damage: spec.damage,
     knockback: knockbackFrom(spec.from ?? attacker.pos, target.pos, spec.knockback, spec.lift),
-    pos: spec.pos ?? { x: b.x + b.w / 2, y: b.y + b.h / 2 },
+    pos: spec.pos ?? boxCenter(target.bounds()),
     heavy: spec.heavy ?? false,
     ...(spec.poiseDamage !== undefined ? { poiseDamage: spec.poiseDamage } : {}),
   };
@@ -138,14 +145,14 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec2 }, target: Act
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.applied) {
-    const dir = norm(hit.knockback);
+    const dir = norm3(hit.knockback);
     ctx.events.emit('hit', {
       attackerId: hit.attackerId,
       targetId: target.id,
       pos: hit.pos,
       damage: res.damage,
       kind: hit.kind,
-      dir: dir.x === 0 && dir.y === 0 ? { x: 1, y: 0 } : dir,
+      dir: dir.x === 0 && dir.y === 0 && dir.z === 0 ? { x: 0, y: 1, z: 0 } : dir,
       killed: res.killed,
       heavy: hit.heavy,
     });

@@ -1,15 +1,21 @@
-// POC page: River Valley Layout — placeholder until its worker lands the real proof of concept.
-import { createCanvas, pocOverlay, screenSpace } from '../../core/canvas';
+// POC page: River Valley World — placeholder (3D greybox test range) until its worker lands the real proof of concept.
+import { ThirdPersonCamera } from '../../core/camera';
+import { pocOverlay } from '../../core/canvas';
+import { GreyboxWorld } from '../../core/greybox';
+import { makeTestLevel } from '../../core/testLevel';
+import { createStage } from '../../core/three';
 
-const c = createCanvas();
-pocOverlay('River Valley Layout', ['This proof of concept is still being built.']);
-const draw = () => {
-  screenSpace(c.ctx, c.dpr);
-  c.ctx.fillStyle = '#f2eee4';
-  c.ctx.fillRect(0, 0, c.width, c.height);
-  c.ctx.fillStyle = '#151515';
-  c.ctx.font = '28px serif';
-  c.ctx.textAlign = 'center';
-  c.ctx.fillText('Coming soon', c.width / 2, c.height / 2);
+const stage = createStage();
+const level = makeTestLevel();
+new GreyboxWorld().init(level, stage.scene, stage.renderer);
+const cam = new ThirdPersonCamera();
+cam.snap(level.spawns.player, 0);
+pocOverlay('River Valley World', ['Coming soon: this proof of concept is being rebuilt for 3D.']);
+const frame = (t: number) => {
+  cam.yaw = t * 0.00008;
+  cam.follow(level.spawns.player, 1 / 60, null);
+  stage.applyCamera(cam);
+  stage.renderer.render(stage.scene, stage.camera);
+  requestAnimationFrame(frame);
 };
-c.onResize(draw);
+requestAnimationFrame(frame);

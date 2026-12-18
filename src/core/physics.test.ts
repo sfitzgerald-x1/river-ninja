@@ -1,52 +1,95 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from './contract';
+import { box3 } from './math';
 import { PhysicsWorld, type Body } from './physics';
+import { terrainFromFn } from './terrain';
 import { makeTestLevel } from './testLevel';
 
 const flat = (): Level => ({
   ...makeTestLevel(),
+  terrain: terrainFromFn(-50, -50, 2, 51, 51, (x) => (x > 30 ? (x - 30) * 2 : 0)), // steep ramp beyond x=30
   solids: [
-    { id: 1, rect: { x: 0, y: 100, w: 1000, h: 50 }, material: 'earth' },
-    { id: 2, rect: { x: 500, y: 0, w: 20, h: 100 }, material: 'rock' },
-    { id: 3, rect: { x: 200, y: 60, w: 100, h: 10 }, material: 'wood', oneWay: true },
+    { id: 1, box: box3(5, 0, -5, 6, 4, 5), material: 'stone' }, // wall
+    { id: 2, box: box3(-6, 0, -1, -4, 0.3, 1), material: 'stone' }, // low step
+    { id: 3, box: box3(-20, 0, -20, -10, 3, -10), material: 'rock' }, // platform
   ],
   zones: [],
+  rivers: [],
+  bounds: box3(-50, -50, -50, 50, 100, 50),
 });
 
-describe('PhysicsWorld', () => {
-  it('lands on ground', () => {
+const body = (x: number, y: number, z: number, vx = 0, vy = 0, vz = 0): Body => ({ pos: { x, y, z }, vel: { x: vx, y: vy, z: vz }, radius: 0.35, height: 1.7 });
+
+describe('PhysicsWorld 3D', () => {
+  it('falls and lands on terrain', () => {
     const w = new PhysicsWorld(flat());
-    const b: Body = { pos: { x: 50, y: 50 }, vel: { x: 0, y: 900 }, w: 20, h: 40 };
+    const b = body(0, 5, 0);
     let c;
-    for (let i = 0; i < 30; i++) c = w.moveAndCollide(b, 1 / 60);
-    expect(b.pos.y).toBeCloseTo(100, 1);
-    expect(c!.ground?.id).toBe(1);
+    for (let i = 0; i < 120; i++) {
+      b.vel.y -= 32 / 60;
+      c = w.moveAndCollide(b, 1 / 60);
+    }
+    expect(b.pos.y).toBeCloseTo(0, 1);
+    expect(c!.grounded).toBe(true);
   });
 
-  it('stops at walls, even at high speed', () => {
+  it('lands on a box top', () => {
     const w = new PhysicsWorld(flat());
-    const b: Body = { pos: { x: 400, y: 99.9 }, vel: { x: 3000, y: 0 }, w: 20, h: 40 };
-    const c = w.moveAndCollide(b, 1 / 20);
-    expect(b.pos.x).toBeLessThan(500 - 9.9);
-    expect(c.wallRight?.id).toBe(2);
+    const b = body(-15, 8, -15);
+    let c;
+    for (let i = 0; i < 120; i++) {
+      b.vel.y -= 32 / 60;
+      c = w.moveAndCollide(b, 1 / 60);
+    }
+    expect(b.pos.y).toBeCloseTo(3, 1);
+    expect(c!.groundSolid?.id).toBe(3);
   });
 
-  it('one-way platforms catch from above and pass from below', () => {
+  it('stops at walls at sprint speed and reports the wall normal', () => {
     const w = new PhysicsWorld(flat());
-    const up: Body = { pos: { x: 250, y: 99 }, vel: { x: 0, y: -600 }, w: 20, h: 40 };
-    for (let i = 0; i < 6; i++) w.moveAndCollide(up, 1 / 60);
-    expect(up.pos.y).toBeLessThan(60);
-    const down: Body = { pos: { x: 250, y: 40 }, vel: { x: 0, y: 600 }, w: 20, h: 40 };
-    for (let i = 0; i < 10; i++) w.moveAndCollide(down, 1 / 60);
-    expect(down.pos.y).toBeCloseTo(60, 1);
+    const b = body(3, 0.001, 0, 20, 0, 0);
+    let c;
+    for (let i = 0; i < 20; i++) c = w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    expect(b.pos.x).toBeLessThan(5 - 0.34);
+    expect(c!.walls.some((wc) => wc.normal.x === -1 && wc.solid?.id === 1)).toBe(true);
   });
 
-  it('raycasts', () => {
+  it('steps up low obstacles when grounded', () => {
     const w = new PhysicsWorld(flat());
-    const hit = w.raycast({ x: 400, y: 50 }, { x: 700, y: 50 });
-    expect(hit?.solid.id).toBe(2);
-    expect(hit?.point.x).toBeCloseTo(500, 3);
-    expect(hit?.normal.x).toBe(-1);
-    expect(w.lineOfSight({ x: 0, y: 50 }, { x: 400, y: 50 })).toBe(true);
+    const b = body(-2, 0.001, 0, -6, 0, 0);
+    for (let i = 0; i < 30; i++) {
+      b.vel.x = -6;
+      b.vel.y -= 32 / 60;
+      w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    }
+    expect(b.pos.x).toBeLessThan(-4.5);
+  });
+
+  it('blocks walking up terrain steeper than the walk slope', () => {
+    const w = new PhysicsWorld(flat());
+    const b = body(28, 0.001, 0, 8, 0, 0);
+    for (let i = 0; i < 60; i++) {
+      b.vel.x = 8;
+      b.vel.y -= 32 / 60;
+      w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    }
+    expect(b.pos.x).toBeLessThan(31.5);
+  });
+
+  it('raycasts against boxes and terrain', () => {
+    const w = new PhysicsWorld(flat());
+    const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });
+    expect(hit?.solid?.id).toBe(1);
+    expect(hit?.point.x).toBeCloseTo(5, 3);
+    const down = w.raycast({ x: 0, y: 10, z: 0 }, { x: 0, y: -10, z: 0 });
+    expect(down?.solid).toBeNull();
+    expect(down?.point.y).toBeCloseTo(0, 2);
+    expect(w.lineOfSight({ x: -2, y: 2, z: 0 }, { x: 4, y: 2, z: 0 })).toBe(true);
+  });
+
+  it('test level: water sample in the stream', () => {
+    const w = new PhysicsWorld(makeTestLevel());
+    expect(w.waterAt(0, 50)).not.toBeNull();
+    expect(w.waterAt(0, 0)).toBeNull();
   });
 });
