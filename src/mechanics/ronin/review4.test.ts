@@ -9,7 +9,7 @@ import { box3 } from '../../core/math';
 import { bodyFree } from '../phantom/appear';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { RONIN } from '../shared/tuning';
+import { FIRE, RONIN } from '../shared/tuning';
 import { RONIN_AI, type HollowRonin } from './ronin';
 import { at, engage, graveyard, RONIN_ID, roninSpawns, setup, solid, type World } from './testkit';
 
@@ -51,11 +51,39 @@ describe('B: no body, no hit', () => {
     const w = engaged();
     const r = w.ronin;
     until(w, () => r.debug().state === 'idle', 3);
-    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    // the game advances the fire field every step (shared/fire.ts: "every fire user calls it"); so does this test. The
+    // patch is lit under him FIRE.graceFirst − 0.1 s before the step starts, so his first tick falls due mid-fade
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 1, faction: 'player', pos: { ...r.pos }, radius: 1.5, duration: 5, hitKind: 'fire', tick: { damage: 5, interval: 0.05 } });
     const hp = r.hp();
-    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 1, faction: 'player', pos: { ...r.pos }, radius: 1.5, duration: 5, hitKind: 'fire', tick: { damage: 5, interval: 0.05 } });
-    w.run(RONIN.evade.time - 0.05);
+    for (let i = 0; i < Math.round((FIRE.graceFirst - 0.1) * 60); i++) {
+      fire.update(w.ctx());
+      w.step();
+    }
+    expect(r.hp()).toBe(hp); // (still inside the grace)
+    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    for (let i = 0; i < Math.round((RONIN.evade.time - 0.05) * 60); i++) {
+      fire.update(w.ctx());
+      w.step();
+    }
     expect(r.hp()).toBe(hp);
+    // control: the same patch under him while he stands physical — the ticks really are delivered
+    const c = engaged();
+    const rc = c.ronin;
+    until(c, () => rc.debug().state === 'idle', 3);
+    const hp0 = rc.hp();
+    fireField(c.sim.physics).ignite(c.ctx(), { ownerId: 1, faction: 'player', pos: { ...rc.pos }, radius: 1.5, duration: 5, hitKind: 'fire', tick: { damage: 5, interval: 0.05 } });
+    let ticks = 0;
+    const cf = fireField(c.sim.physics);
+    for (let i = 0; i < 60; i++) {
+      const before = rc.hp();
+      cf.update(c.ctx());
+      c.step();
+      if (rc.hp() < before) ticks++;
+    }
+    console.log(`[r4] control: ${ticks} tick(s) delivered in 1 s; hp ${hp0} → ${rc.hp()}`);
+    expect(ticks).toBeGreaterThan(0);
+    expect(rc.hp()).toBeLessThan(hp0);
   });
   it('the LAST physical frame before a vanish still follows the poised rule (the hit is evaded, not swallowed)', () => {
     const w = engaged();
@@ -101,6 +129,7 @@ describe('S1 / S2 / S3 / nit', () => {
     const w = setup(roninSpawns(0, at(0, 0, 2), 0), at(0, 3.1, -6), level, 0);
     w.run(0.2);
     expect(w.ronin.debug().state).toBe('dormant');
+    const tOpen = w.sim.time;
     const first = hit(w, w.ronin, { kind: 'shuriken', damage: 8 });
     expect(first.applied).toBe(true);
     let dealt = 0;
@@ -110,6 +139,12 @@ describe('S1 / S2 / S3 / nit', () => {
     }
     expect(dealt).toBe(0);
     expect(w.ronin.debug().unreachable).toBe(true);
+    // the guard armed at once, but the RESET clock is not preloaded: the encounter resets unreachableReset after the
+    // opener (not unreachableReset − unreachableAfter)
+    w.run(RONIN_AI.unreachableReset + 1.5);
+    const reset = w.log.find((e) => e.type === 'bossDisengaged');
+    expect(reset).toBeDefined();
+    expect(reset!.time - tOpen).toBeGreaterThanOrEqual(RONIN_AI.unreachableReset - 0.2);
   });
   it('nit: a cut shuriken emits exactly one deflect', () => {
     const level = graveyard();
