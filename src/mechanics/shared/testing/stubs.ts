@@ -14,7 +14,7 @@ import { bodyBox, type Body } from '../../../core/physics';
 import { deliverHit, EVADED, Health, NO_HIT, type HitResultEx } from '../damage';
 import type { AlertReason, EnemyActor, ShurikenFactory } from '../enemy';
 import { applyGravity, placeOnGround } from '../kinematics';
-import { assassinationOpening, isUnawareForAssassination, type StealthProfile } from '../perception';
+import { assassinationOpening, concealment, isUnawareForAssassination, type StealthProfile } from '../perception';
 import { applySeparation } from '../separation';
 import { FREE, noCombat, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../tuning';
@@ -248,7 +248,7 @@ export class StubPlayer implements PlayerActor, MotorView {
     // like the real motor: sneaking is a property of the final movement state — never in the air
     this.sneaking = this.sneaking && this.grounded && this.mode === 'ground';
     // stealth outputs
-    this.hidden = this.sneaking && ctx.physics.inZone(this.bounds(), 'grass') && !m.anim;
+    this.hidden = concealment(ctx.physics, this.bounds(), this.sneaking) !== null && !m.anim;
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const moveNoise = !this.grounded || speed < 0.5 ? 0 : this.sneaking ? STEALTH.noiseSneak : speed > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : speed > MOVE.walkSpeed + 0.5 ? STEALTH.noiseRun : STEALTH.noiseWalk;
     this.noise = Math.max(m.quiet ? 0 : moveNoise, m.noise ?? 0); // a quiet directive silences the motor's own noise
@@ -514,7 +514,7 @@ export const stubShuriken: ShurikenFactory = (ctx, spec) => {
       life -= c.dt;
       if (life <= 0) live = false;
     },
-    view: () => ({ id, kind: 'shuriken', owner: spec.faction, pos: { ...pos }, vel: { ...vel }, spin, stuck }),
+    view: () => ({ id, kind: spec.kind ?? 'shuriken', owner: spec.faction, pos: { ...pos }, vel: { ...vel }, spin, stuck }),
   };
   return p;
 };
