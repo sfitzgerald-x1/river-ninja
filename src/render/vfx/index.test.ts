@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, GameEvents, Level, SimContext, Solid } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
-import { clamp, v3, type Vec3 } from '../../core/math';
+import { v3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
-import { clearPath } from '../../mechanics/shared/hitbox';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
 
@@ -1953,14 +1952,6 @@ describe('player abilities', () => {
     const level = { backdrop: {}, terrain, solids: [lowWall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
     return { level, physics: new PhysicsWorld(level) };
   };
-  /** Would combat's burst at `at` hit a standard body standing at (x, z)? (sphere overlap, then clearPath) */
-  const hitByCombat = (physics: PhysicsWorld, at: Vec3, x: number, z: number) => {
-    const g = physics.groundHeight(x, z, at.y + 1.5).y;
-    const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
-    const q = { x: clamp(at.x, box.min.x, box.max.x), y: clamp(at.y, box.min.y, box.max.y), z: clamp(at.z, box.min.z, box.max.z) };
-    if (Math.hypot(q.x - at.x, q.y - at.y, q.z - at.z) > 3.5) return false;
-    return clearPath({ physics } as unknown as SimContext, at, box);
-  };
   const burst = (at: Vec3, normal: Vec3, physics?: PhysicsWorld, level?: Level) => {
     const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
     if (level) vfx.setLevel(level);
@@ -1968,47 +1959,22 @@ describe('player abilities', () => {
     vfx.update(0, [player], 0);
     bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' });
     bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal });
-    const covers = (vfx as unknown as { burstCovers: { reach: Float64Array; sectors: number; width: number }[] }).burstCovers;
+    const covers = (vfx as unknown as { burstCovers: { bits: Uint32Array; sectors: number; width: number }[] }).burstCovers;
     return { bus, vfx, ribbons, stamps, player, covers };
   };
-  it('draws the Ink Fire burst exactly where combat’s own hit query reaches: past a low wall, not past a ridge', () => {
-    const { physics, level } = world(), at = { x: 0, y: 0.3, z: 0 };
-    const { covers } = burst(at, { x: 0, y: 1, z: 0 }, physics, level);
-    const cover = covers[0];
-    let over = 0, under = 0, open = 0, checks = 0;
-    for (let k = 0; k < cover.sectors; k++) {
-      // Sample the whole sector: the drawn ring at radius r in this sector must be backed by a hit everywhere in it.
-      for (const f of [0.1, 0.5, 0.9]) {
-        const a = (k + f) * cover.width, dx = Math.cos(a), dz = -Math.sin(a);
-        let combat = 3.5; // how far combat keeps hitting along this ray
-        for (let r = 0.35; r <= 3.5 + 1e-9; r += 0.05) if (!hitByCombat(physics, at, at.x + dx * r, at.z + dz * r)) { combat = r - 0.05; break; }
-        checks++;
-        if (cover.reach[k] > combat + 0.05) over++; // drawn where combat cannot hit
-        if (cover.reach[k] < combat - 0.36) under++; // combat hits well past the drawing (beyond one 0.35 m step)
-        if (combat > 3.4) open++;
-      }
-    }
-    expect(checks).toBe(cover.sectors * 3);
-    expect(over).toBe(0);
-    expect(under).toBeLessThanOrEqual(checks * 0.06); // only a sector's edge where its centre ray is blocked
-    expect(open).toBeGreaterThan(checks * 0.5);
-    // The two cases Sol found: east over the ridge is cut short; north over the low wall still reaches 3.5 m.
-    const sector = (a: number) => Math.floor((((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) / cover.width);
-    expect(cover.reach[sector(0)]).toBeLessThan(2.2); // a body ON the ridge is still hit; none behind it
-    expect(hitByCombat(physics, at, 0, -3)).toBe(true);
-    expect(cover.reach[sector(Math.PI / 2)]).toBeGreaterThan(3.1);
-  });
   it('keeps each overlapping burst’s own mask: a second, open-ground impact does not repaint the first', () => {
     const { physics, level } = world();
     const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
-    vfx.update(0.05, [player], 0.05);
-    const first = Array.from(covers[0].reach);
-    expect(Math.min(...first)).toBeLessThan(2.2); // clipped by the ridge
+    // Let the first burst's mask finish filling outward (a few radial samples a frame).
+    for (let f = 1; f <= 8; f++) vfx.update(1 / 160, [player], f / 160);
+    expect((covers[0] as unknown as { next: number }).next).toBeGreaterThan(28);
+    const first = Array.from(covers[0].bits);
+    expect(Math.min(...first)).toBeLessThan((1 << 28) - 1); // clipped by the ridge
     // A second bolt lands in the open 0.05 s later, while the first is still burning.
     bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 8, vel: up, kind: 'fireBolt' });
     bus.emit('projectileImpact', { pos: { x: -5, y: 0.3, z: 5 }, projectileId: 8, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
     vfx.update(0.05, [player], 0.1);
-    expect(Array.from(covers[0].reach)).toEqual(first);
+    expect(Array.from(covers[0].bits)).toEqual(first);
     // The first burst's rings are still arcs (clipped), the second's whole.
     const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), arcs = { first: [] as number[], second: [] as number[] };
     for (let i = 0; i < ribbons.count; i++) {
@@ -2020,6 +1986,6 @@ describe('player abilities', () => {
   });
   it('draws the burst whole where there is no physics or level (study pages)', () => {
     const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
-    expect(Math.min(...covers[0].reach)).toBe(3.5);
+    expect(Math.min(...covers[0].bits)).toBe((1 << 28) - 1); // every cell open
   });
 });

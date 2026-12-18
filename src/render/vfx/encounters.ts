@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
-import type { CoverReach } from './cover';
+import type { BurstMask, CoverReach } from './cover';
 
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
@@ -110,23 +110,6 @@ export class Encounters {
     this.cross.crossVectors(normal, axis).normalize();
     this.m.makeBasis(axis, this.cross, normal).scale(this.scale.set(r, r, lift)).setPosition(p);
     this.ribbons.add(this.m, color, alpha, angle, arc, width);
-  }
-  /** A ring at plane radius `r` drawn only over the sectors of `cover` whose reach covers its rendered edge
-   * (`r · swell(width)`): one ribbon arc per live run, or one full ring when nothing shades it. */
-  private coverRing(c: T.Vector3, r: number, n: T.Vector3, a: T.Vector3, start: number, width: number, color: T.Color, alpha: number, lift: number, cover: CoverReach) {
-    const edge = r * swell(width), count = cover.sectors, w = cover.width;
-    let dead = -1;
-    for (let k = 0; k < count; k++) if (cover.reach[k] < edge) { dead = k; break; }
-    if (dead < 0) { this.ring(c, r, n, a, start, tau, width, color, alpha, lift); return; }
-    for (let step = 1, from = -1; step <= count; step++) {
-      const k = (dead + step) % count, live = cover.reach[k] >= edge;
-      if (live && from < 0) from = k;
-      if (from >= 0 && (!live || step === count)) {
-        const end = live ? k + 1 : k, arc = (((end - from) % count) + count) % count * w;
-        this.ring(c, r, n, a, from * w, arc, width, color, alpha, lift);
-        from = -1;
-      }
-    }
   }
   private flame(p: T.Vector3, h: number, twist: number, alpha: number) {
     this.brush(p, Stamp.Rise, h * 0.86, h, twist, scarlet, alpha);
@@ -772,19 +755,20 @@ export class Encounters {
     }
   }
   /** An airborne pressure front and radially thrown flames, not a fire patch. */
-  burst(pos: Vec3, r: number, t: number, cover: CoverReach) {
-    // The player's Ink Fire burst, in his own colours (ink, his scarf's red, an ember hairline), and honest: the
-    // front, its flames and its smoke only reach where the burst has a clear line (`cover`, computed once at the
-    // burst point in the plane basis X / up × X), and never past its 3.5 m radius.
+  burst(pos: Vec3, r: number, t: number, mask: BurstMask) {
+    // The player's Ink Fire burst, in his own colours (ink, his scarf's red, an ember hairline), and honest: every
+    // ring arc, flame and the central flash is drawn only over cells of `mask` (sector × radius) where the burst
+    // can hit a body, filled once at the burst from combat's own rule; gaps stay gaps.
     const spread = 1 - (1 - t) ** 4, alpha = unit(1.65 * (1 - t));
     const p = this.center.copy(pos); p.y += 0.09;
     const front = Math.max(0.15, (r - 0.06) * spread) / swell(0.18);
-    this.coverRing(p, front, y as T.Vector3, x as T.Vector3, t * 2, -0.18, ink, alpha, 0.19, cover);
-    this.coverRing(p, front * 0.98, y as T.Vector3, x as T.Vector3, t, 0.11, scarlet, alpha, 0.24, cover);
-    this.coverRing(p, front, y as T.Vector3, x as T.Vector3, t, 0.04, ember, alpha, 0.26, cover);
-    // The flash at its heart: no bigger than the nearest cover in any direction.
-    // (Its quad's half-diagonal is 1.38 × `heart`: every corner stays inside the nearest reach.)
-    const heart = Math.max(0, Math.min(1.6, (cover.minReach(0, Math.PI) - 0.1) / 1.38));
+    this.maskRing(p, front, t * 2, -0.18, ink, alpha, 0.19, mask);
+    this.maskRing(p, front * 0.98, t, 0.11, scarlet, alpha, 0.24, mask);
+    this.maskRing(p, front, t, 0.04, ember, alpha, 0.26, mask);
+    // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
+    // (half-diagonal 1.38 × `heart`).
+    let heart = 1.6;
+    while (heart > 0.2 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
     if (heart > 0.2) {
       this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
       this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
@@ -794,14 +778,31 @@ export class Encounters {
       let h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
       this.p.copy(p); this.p.x += d * Math.cos(angle); this.p.z -= d * Math.sin(angle);
       this.p.y += 0.24 * h + t * Math.cos(i * 3);
-      // A flame is a camera-facing puff about h across: it shrinks to fit inside its directions' reach.
-      const uv = cover.map(this.p.x, this.p.z), rc = Math.hypot(uv.u, uv.v), theta = Math.atan2(uv.v, uv.u);
-      const rho = h * 0.75 * cover.stretch, fit = Math.min(1, (rho + Math.min(cover.room(theta, rc, rho), r - rc - rho)) / rho);
+      // A flame is a camera-facing puff about h across: it shrinks to fit inside hittable cells, or is left out.
+      const uv = mask.map(this.p.x, this.p.z), rc = Math.hypot(uv.u, uv.v), theta = Math.atan2(uv.v, uv.u);
+      const rho = h * 0.75, fit = mask.fit(theta, rc, rho) / rho;
       if (fit < 0.3) continue;
       h *= fit;
       this.brush(this.p, Stamp.Mist, h, h, angle, smoke, alpha);
       this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, alpha);
       this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, alpha);
+    }
+  }
+  /** A flat ring (basis X, up × X) at radius `r`, drawn only over sectors whose cells cover its whole rendered
+   * band, from its inner edge `r·(1 − |width|)` to its swollen outer edge `r·swell(width)`. */
+  private maskRing(c: T.Vector3, r: number, start: number, width: number, color: T.Color, alpha: number, lift: number, mask: BurstMask) {
+    const r0 = r * (1 - Math.abs(width)), r1 = r * swell(width), count = mask.sectors, w = mask.width;
+    let dead = -1;
+    for (let k = 0; k < count; k++) if (!mask.clear(k, r0, r1)) { dead = k; break; }
+    if (dead < 0) { this.ring(c, r, y as T.Vector3, x as T.Vector3, start, tau, width, color, alpha, lift); return; }
+    for (let step = 1, from = -1; step <= count; step++) {
+      const k = (dead + step) % count, live = mask.clear(k, r0, r1);
+      if (live && from < 0) from = k;
+      if (from >= 0 && (!live || step === count)) {
+        const end = live ? k + 1 : k, arc = (((end - from) % count) + count) % count * w;
+        this.ring(c, r, y as T.Vector3, x as T.Vector3, from * w, arc, width, color, alpha, lift);
+        from = -1;
+      }
     }
   }
   step(pos: Vec3, dir: Vec3, t: number, arrival: boolean) {

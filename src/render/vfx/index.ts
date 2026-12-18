@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -12,7 +12,7 @@ import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
-import { CoverReach } from './cover';
+import { BurstMask, CoverReach } from './cover';
 
 const scuffStride = 1.1;
 
@@ -57,8 +57,6 @@ const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 const roninInk = new T.Color('#4a5a70');
 /** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
 const masterGold = new T.Color('#e2b24c');
-/** The plane basis' second axis for a flat burst: up × X. */
-const burstCross = new T.Vector3(0, 0, -1);
 type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
@@ -113,12 +111,13 @@ export class InkVfx implements VfxSystem {
   private slamCover = new CoverReach();
   /** The player's Ink Fire bursts: each pooled burst keeps its own line-of-sight mask (casts are 0.5 s apart, but a
    * long shot and a short one can land together). */
-  private burstCovers = Array.from({ length: 4 }, () => new CoverReach(48));
+  private burstCovers = Array.from({ length: 4 }, () => new BurstMask());
+  private groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   private burstSlot = 0;
   /** Live physics for line of sight (the game's), or one built once from the level; none on bare study pages. */
   private physics?: PhysicsWorld;
   private ownPhysics?: PhysicsWorld;
-  private losFrom = { x: 0, y: 0, z: 0 }; private losTo = { x: 0, y: 0, z: 0 };
+  private losFrom = { x: 0, y: 0, z: 0 }; private losTo = { x: 0, y: 0, z: 0 }; private burstAt = { x: 0, y: 0, z: 0 };
   private raging = false;
   private scuff = 0; private scuffSide = 1;
   private enraged = -1;
@@ -599,41 +598,52 @@ export class InkVfx implements VfxSystem {
     }
   }
   /**
-   * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, per sector: combat hits a body that
-   * touches its 3.5 m sphere when any of four points on that body has a clear line from the origin (hitbox
-   * clearPath). Here a standard body (0.6 m wide, 1.7 m tall) is stood on the ground every 0.35 m out along each
-   * sector, and the same four points are cast with physics line of sight; the reach ends before the first spot
-   * it cannot hit. Once per burst. Without physics or a level: unclipped.
+   * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, cell by cell (sector × radial step).
+   * Combat hits a body whose box touches its 3.5 m sphere when any of four points on that body has a clear line
+   * from the origin (targetsInSphere → clearPath). Here a standard body (0.6 m wide, 1.7 m tall, standing on the
+   * highest support up to 1.5 m above the origin) is judged by that same rule at every radial step out to 3.5 m on
+   * every sector edge ray and centre ray; a cell is set only when all three of its rays hit at both its ends. No
+   * early stop, so a gap (nothing near, a terrace further out) stays a gap. Once per burst, no allocation.
    */
-  private burstReach(cover: CoverReach, at: Vec3) {
-    cover.plane(at, 3.5, right, burstCross);
+  private burstReach(mask: BurstMask, at: Vec3) {
+    if (!(this.physics ?? this.levelPhysics())) { mask.open(at); return; }
+    mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
+  }
+  /** Judge radial samples of `mask` up to sample `upTo` (all rays), at least `budget` new ones this frame. */
+  private burstFill(mask: BurstMask, upTo: number, budget: number) {
     const physics = this.physics ?? this.levelPhysics();
-    if (!physics) return;
-    const n = cover.sectors, w = cover.width, steps = 10, from = this.losFrom, to = this.losTo;
-    from.x = at.x; from.y = at.y; from.z = at.z;
-    for (let k = 0; k < n; k++) {
-      const a = (k + 0.5) * w, dx = Math.cos(a), dz = -Math.sin(a);
-      let reach = 3.5;
-      for (let i = 1; i <= steps; i++) {
-        const r = 3.5 * i / steps, x = at.x + dx * r, z = at.z + dz * r;
-        const g = physics.groundHeight(x, z, at.y + 1.5).y;
-        // The sphere test: the body's box must come within 3.5 m of the origin.
-        const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
-        let hit = Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5;
-        if (hit) {
-          hit = false;
-          // clearPath's points: centre, near top, near feet, and the point nearest the origin (inset).
-          for (let j = 0; j < 4 && !hit; j++) {
-            to.x = j === 3 ? clamp(at.x, x - 0.25, x + 0.25) : x;
-            to.z = j === 3 ? clamp(at.z, z - 0.25, z + 0.25) : z;
-            to.y = j === 0 ? g + 0.85 : j === 1 ? g + 1.55 : j === 2 ? g + 0.35 : clamp(at.y, g + 0.15, g + 1.55);
-            hit = physics.lineOfSight(from, to);
-          }
-        }
-        if (!hit) { reach = 3.5 * (i - 1) / steps; break; }
+    if (!physics || mask.next > mask.steps) return;
+    const last = Math.min(mask.steps, Math.max(upTo, mask.next + budget - 1));
+    const at = this.burstAt; at.x = mask.cx; at.y = mask.cy; at.z = mask.cz;
+    this.losFrom.x = at.x; this.losFrom.y = at.y; this.losFrom.z = at.z;
+    const n2 = 2 * mask.sectors, half = mask.width / 2, dr = mask.dr;
+    for (let j = mask.next; j <= last; j++) {
+      if (j === 0) {
+        if (this.bodyHit(physics, at, at.x, at.z)) for (let q = 0; q < n2; q++) mask.rays[q] |= 1;
+        continue;
       }
-      cover.reach[k] = reach;
+      for (let q = 0; q < n2; q++) {
+        const a = q * half;
+        if (this.bodyHit(physics, at, at.x + Math.cos(a) * j * dr, at.z - Math.sin(a) * j * dr)) mask.rays[q] |= 1 << j;
+      }
     }
+    mask.next = last + 1;
+    mask.settle();
+  }
+  /** Would combat's burst at `at` hit a standard body standing at (x, z)? */
+  private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
+    const g = physics.groundHeight(x, z, at.y + 1.5, this.groundOut).y;
+    const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
+    if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) > 3.5) return false;
+    const to = this.losTo;
+    // clearPath's points: centre, near top, near feet, and the point nearest the origin (inset).
+    for (let j = 0; j < 4; j++) {
+      to.x = j === 3 ? clamp(at.x, x - 0.25, x + 0.25) : x;
+      to.z = j === 3 ? clamp(at.z, z - 0.25, z + 0.25) : z;
+      to.y = j === 0 ? g + 0.85 : j === 1 ? g + 1.55 : j === 2 ? g + 0.35 : clamp(at.y, g + 0.15, g + 1.55);
+      if (physics.lineOfSight(this.losFrom, to)) return true;
+    }
+    return false;
   }
   private levelPhysics() {
     const level = this.level as Level | undefined;
@@ -1245,7 +1255,13 @@ export class InkVfx implements VfxSystem {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot]); break;
+      case 'burst': {
+        // Judge the mask outward ahead of the front (four radial samples a frame, more if a slow frame jumps).
+        const mask = this.burstCovers[s.slot], reach = s.radius * (1 - (1 - t) ** 4);
+        this.burstFill(mask, Math.ceil(reach / mask.dr) + 2, 4);
+        this.encounters!.burst(s.pos, s.radius, t, mask);
+        break;
+      }
       case 'rageEnd': {
         const who = this.actor(s.id);
         if (who) this.encounters!.berserkEnd(who.pos, who.height, t);

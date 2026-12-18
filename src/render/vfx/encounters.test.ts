@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import * as T from 'three';
 import { Encounters } from './encounters';
-import { CoverReach } from './cover';
+import { BurstMask } from './cover';
 import { type Batch, Stamp } from './ink';
 
 // Read the instance stream without allocating WebGL resources or painting a DOM canvas.
@@ -77,7 +77,7 @@ it.each([-1, 1])('leans both Phase swipes along direction %i and trails behind t
 
 it('keeps all study transforms finite even along the view axis', () => {
   fx.levitate(center, 2.1, 0.86); fx.rush(center, camera.position, 0.95, false);
-  const open = new CoverReach(); open.clear(3.5);
+  const open = new BurstMask(); open.open(center);
   fx.burst(center, 1.4, 0.56, open); fx.step(center, center, 0.12, true);
   fx.playerBolt(center, up); fx.playerBolt(center, camera.position.clone().sub(center));
   fx.fireball(center, up); fx.spectral(center, 1, false);

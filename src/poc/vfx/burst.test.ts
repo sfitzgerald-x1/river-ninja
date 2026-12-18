@@ -1,0 +1,130 @@
+// Integration check for the Ink Fire burst's ink (render/vfx) against combat's own hit query (mechanics): every
+// emitted ring arc must lie where combat's targetsInSphere would hit a body, and cover where it would. The render
+// code never imports mechanics; this suite is the bridge.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as T from 'three';
+import type { Actor, GameEvents, Level, SimContext, Solid } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import type { Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
+import { targetsInSphere } from '../../mechanics/shared/hitbox';
+import { InkVfx } from '../../render/vfx';
+
+afterEach(() => vi.unstubAllGlobals());
+
+function harness() {
+  const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal('Path2D', class {});
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+  const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  vfx.attach(bus); vfx.init(scene, camera);
+  return { bus, vfx, ribbons: scene.getObjectByName('Ink ribbons') as T.InstancedMesh };
+}
+const level = (fn: (x: number, z: number) => number, solids: Solid[] = []) => ({
+  backdrop: {}, terrain: terrainFromFn(-10, -10, 0.25, 81, 81, fn), solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] },
+} as unknown as Level);
+
+/** Combat's own verdict: would its 3.5 m burst at `at` hit a standard body (0.6 × 1.7 m) standing at (x, z)? */
+function combatHits(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
+  const g = physics.groundHeight(x, z, at.y + 1.5).y;
+  const box = { min: { x: x - 0.3, y: g, z: z - 0.3 }, max: { x: x + 0.3, y: g + 1.7, z: z + 0.3 } };
+  const body = { id: 90, faction: 'enemy', alive: () => true, bounds: () => box } as unknown as Actor;
+  return targetsInSphere({ actors: [body], physics } as unknown as SimContext, at, 3.5, () => true).length === 1;
+}
+
+/** Burst at `at`, then at each listed moment read every ring the burst emitted (its ink ring: width 0.18). */
+function emittedRings(lvl: Level, at: Vec3, times: number[]) {
+  const physics = new PhysicsWorld(lvl), { bus, vfx, ribbons } = harness();
+  vfx.setLevel(lvl); vfx.setPhysics(physics);
+  const player = { id: 1, kind: 'ninja', anim: 'idle', pos: { x: -9, y: 0, z: -9 }, yaw: 0, hp: 5, height: 1.7 } as never;
+  vfx.update(0, [player], 0);
+  bus.emit('throw', { pos: { x: -9, y: 1, z: -9 }, ownerId: 1, projectileId: 7, vel: { x: 1, y: 0, z: 0 }, kind: 'fireBolt' });
+  bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+  const frames: { r: number; arcs: [number, number][] }[] = [], m = new T.Matrix4(), params = ribbons.geometry.getAttribute('params');
+  let last = 0;
+  for (const time of times) {
+    vfx.update(time - last, [player], time); last = time;
+    const frame = { r: 0, arcs: [] as [number, number][] };
+    for (let i = 0; i < ribbons.count; i++) {
+      if (Math.abs(Math.abs(params.getW(i)) - 0.18) > 1e-4) continue;
+      ribbons.getMatrixAt(i, m);
+      if (Math.hypot(m.elements[12] - at.x, m.elements[14] - at.z) > 1e-3) continue;
+      frame.r = new T.Vector3().setFromMatrixColumn(m, 0).length();
+      frame.arcs.push([params.getY(i), Math.abs(params.getZ(i))]);
+    }
+    frames.push(frame);
+  }
+  return { physics, frames };
+}
+
+/** Check one frame's ink ring against combat: every drawn angle hits across the ring's band; ≥ 95 % of the
+ * angles where combat hits across the band (on all sub-rays of that angle) are drawn. Ring angle θ runs along
+ * X·cosθ − Z·sinθ. */
+function judge(physics: PhysicsWorld, at: Vec3, r: number, arcs: [number, number][]) {
+  const band = [r * (1 - 0.18), r * (1 + 0.18 * 1.44 * 0.038)];
+  const drawn = (theta: number) => arcs.some(([s, a]) => ((((theta - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a + 1e-9);
+  const hitsAt = (theta: number) => band.every(rr => combatHits(physics, at, at.x + rr * Math.cos(theta), at.z - rr * Math.sin(theta)));
+  let lies = 0, clear = 0, shown = 0;
+  for (let k = 0; k < 720; k++) {
+    const theta = (k + 0.5) * Math.PI / 360;
+    const hits = hitsAt(theta);
+    if (drawn(theta) && !hits) lies++;
+    // "Clearly hittable": this angle and its neighbours a sector-edge away (3.75°) all hit.
+    if (hits && hitsAt(theta - 0.0654) && hitsAt(theta + 0.0654)) { clear++; if (drawn(theta)) shown++; }
+  }
+  return { lies, clear, shown };
+}
+
+describe('Ink Fire burst against combat’s targetsInSphere', () => {
+  it('a terrace air burst: ink only out on the terrace it can reach, none on the ground below', () => {
+    // 5.5 m above open ground (too far below to hit); a 4 m terrace from 2 m east (bodies on it are in reach).
+    const at = { x: 0, y: 5.5, z: 0 };
+    const { physics, frames } = emittedRings(level((x) => (x >= 2 ? 4 : 0)), at, [0.15, 0.25, 0.35]);
+    expect(combatHits(physics, at, 2.8, 0)).toBe(true); // Sol's body on the terrace
+    expect(combatHits(physics, at, -2, 0)).toBe(false); // the ground below is out of the sphere
+    let drawnFrames = 0;
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      drawnFrames++;
+      const { lies, clear, shown } = judge(physics, at, f.r, f.arcs);
+      expect(lies).toBe(0);
+      if (clear) expect(shown / clear).toBeGreaterThanOrEqual(0.95);
+    }
+    expect(drawnFrames).toBeGreaterThan(0); // the ring does show, out on the terrace
+  });
+  it('a palisade’s end: no ink past where the most-blocked ray stops, full ink in the open', () => {
+    // A 3.5 m palisade 2 m north of the burst, ending 0.8 m east of it: a sector straddles its end.
+    const palisade = { id: 1, box: { min: { x: -6, y: 0, z: -2.3 }, max: { x: 0.8, y: 3.5, z: -2.0 } }, material: 'wood' } as Solid;
+    const at = { x: 0, y: 0.5, z: 0 };
+    const { physics, frames } = emittedRings(level(() => 0, [palisade]), at, [0.1, 0.2, 0.3, 0.4]);
+    expect(combatHits(physics, at, 0, -3.2)).toBe(false); // behind it
+    let checked = 0;
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      const { lies, clear, shown } = judge(physics, at, f.r, f.arcs);
+      expect(lies).toBe(0);
+      if (clear) { expect(shown / clear).toBeGreaterThanOrEqual(0.95); checked++; }
+    }
+    expect(checked).toBeGreaterThan(2);
+  });
+  it('a ridge and a low wall: cut at the ridge, drawn over the low wall', () => {
+    const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;
+    const at = { x: 0, y: 0.3, z: 0 };
+    const lvl = level((x, z) => (x >= 1.4 && x <= 2.0 && Math.abs(z) < 1.2 ? 2.5 : 0), [lowWall]);
+    const { physics, frames } = emittedRings(lvl, at, [0.1, 0.2, 0.3, 0.4]);
+    for (const f of frames) {
+      if (!f.arcs.length) continue;
+      const { lies, clear, shown } = judge(physics, at, f.r, f.arcs);
+      expect(lies).toBe(0);
+      if (clear) expect(shown / clear).toBeGreaterThanOrEqual(0.95);
+    }
+    // Late, the ring reaches north over the low wall (combat hits there) and not east behind the ridge.
+    const late = frames[frames.length - 1];
+    const drawn = (theta: number) => late.arcs.some(([s, a]) => ((((theta - s) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= a);
+    expect(combatHits(physics, at, 0, -late.r)).toBe(true); expect(drawn(Math.PI / 2)).toBe(true);
+    expect(combatHits(physics, at, late.r, 0)).toBe(false); expect(drawn(0)).toBe(false);
+  });
+});
