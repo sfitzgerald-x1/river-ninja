@@ -199,6 +199,47 @@ export const COMBAT = {
     { startup: 0.06, active: 0.08, recovery: 0.18, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 3, step: 9, heavy: false },
     { startup: 0.12, active: 0.1, recovery: 0.28, radius: 2.5, arcDeg: 110, halfHeight: 1.3, tiltDeg: 75, damage: 14, poise: 16, knockback: 9, step: 8, heavy: true },
   ],
+  /**
+   * SPRINT ATTACK (a base move): attack while sprinting on the ground → a lunging slash that PUSHES the target back
+   * along the player's heading. Committed: one front-loaded step (the carried sprint decays into it), then planted
+   * through a long recovery; it ends the sprint, never chains into the combo and is never "timed". Not the Rush
+   * ability (V): that is a 7 m dash THROUGH enemies with armour-piercing poise and a cooldown.
+   */
+  sprintAttack: {
+    minSprint: 0.25, // s of continuous sprint (motor.sprinting, grounded, speed ≥ minSpeed) before attack is this move
+    minSpeed: 10,
+    startup: 0.1,
+    active: 0.1,
+    recovery: 0.42, // planted; + whiffRecoverExtra and the whiff dodge lock on a miss
+    travel: 2.8, // m covered from the press to the plant (strike distance kept from a soft / locked target)
+    radius: 2.6,
+    arcDeg: 100,
+    halfHeight: 1.1,
+    damage: 12,
+    poise: 14,
+    knockback: 9, // m/s along the player's HEADING (not radial): ≈ 1.8 m of push on a blade; heavies / bosses barely move
+    lift: 0.15,
+    heavy: false, // a flinch + the push; it does not stagger
+  },
+  /**
+   * SLIDE ATTACK (a base move): attack during a slide → a low sweeping cut at the legs. Light enemies are KNOCKED
+   * DOWN (KNOCKDOWN below); heavies buckle briefly; bosses take poise damage only. One per slide; it ends the slide.
+   */
+  slideAttack: {
+    minSlideTime: 0.1, // s in the motor's slide mode (a real slide: sprint entry) and still ≥ minSpeed
+    minSpeed: 7,
+    startup: 0.06,
+    active: 0.12,
+    recovery: 0.45, // rising from the slide, planted; + the whiff costs on a miss
+    carry: 0.4, // fraction of start-up + active during which the slide's momentum carries the body, then it brakes
+    radius: 2.4,
+    arcDeg: 200,
+    yMax: 0.9, // m above the player's feet: the cut only reaches bodies whose feet are within stepHeight of his
+    damage: 8,
+    poise: 25,
+    knockback: 2,
+    heavy: false,
+  },
   comboChainFrom: 0.16, // s into a swipe (= end of the first two swipes' active frames) from which a buffered press chains the next step, cancelling recovery
   comboReset: 0.45, // s after a swipe ends before the combo index returns to 0
   attackBuffer: 0.15,
@@ -208,12 +249,26 @@ export const COMBAT = {
   chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveScale: 0.45, // (old rule: input authority at up to run speed — superseded by chargeMoveSpeed; removed once combat reads the new key)
-  chargeMoveSpeed: 1.4, // m/s: the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (40 % of walkSpeed); stick-driven only, any direction, facing the camera / lock target
+  chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
   softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
+  /**
+   * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
+   * displacement per attack, and none when it is not needed.
+   *  - a swipe whose target is already within `stepSkipGap` of strike distance does NOT step (planted from frame 0);
+   *  - otherwise ONE lunge closes the gap, at most `swipeLungeMax[i]` m; with no target it steps `swipeStepFree[i]` m;
+   *  - no per-frame pull toward a target outside that step, in any action;
+   *  - LOCK-ON does not make the body strafe: combat sends `faceYaw` only while an attack / charge / throw action
+   *    runs and for `lockFaceHold` s after it; otherwise the body faces where it moves (the camera still frames the
+   *    target, and every attack snaps to face it on its first frame).
+   */
+  stepSkipGap: 0.35, // m beyond strikeDistance inside which a swipe plants without stepping
+  swipeLungeMax: [1.6, 1.2, 1.8], // m per combo step toward a soft / locked target
+  swipeStepFree: [0.5, 0.4, 0.8], // m per combo step with no target (was ≈ 1.26 m for swipe 1)
+  lockFaceHold: 0.35, // s after an attack action ends that the body still faces the lock target
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
   lockRange: 30, // Q acquires within this 3D distance — covers the archers' band (ARCHER.maxRange)
@@ -237,6 +292,14 @@ export const COMBAT = {
   shurikenStuckTime: 4,
   shurikenRadius: 0.18,
   aimRange: 60, // camera ray length for the aim point
+  // AUTO-TARGET (user: "shurikens should auto lock on the nearest eligible enemy when within range"): with no lock-on,
+  // a throw goes to the best eligible hostile — alive, visible from the chest, within throwAutoRange and within
+  // throwAutoConeDeg of the camera's heading (so never someone behind you). Best = nearest, with enemies near the
+  // screen centre counted as closer (score = distance × (1 + angle / cone)). The pick is sticky (throwAutoSwitch).
+  throwAutoRange: 20, // m
+  throwAutoConeDeg: 65, // half-angle around the camera heading (horizontal)
+  throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
+  throwLeadSpeedCap: 9, // m/s of the target's velocity that the throw leads (a sprinting target can out-run it)
   aimAssistAngle: 4 * D, // an enemy within this angle of the camera ray is aimed at directly (chest)
   // --- assassination (E, or attack, when the prompt shows) ---
   assassinBehindRange: 2.2, // horizontal distance between the two feet positions
@@ -277,7 +340,7 @@ export const DROP = {
   waveDamageMin: 6,
   waveDamageMax: 12, // light: flinches blades, knocks them back, never interrupts a committed strike
   waveKnockback: 7,
-  fullHeight: 8, // m fallen for the maximum
+  fullHeight: 5, // m of fall (start − landing SURFACE) at which damage / poise / radius reach their max (was 8: a roof-height dive + one timed swipe now kills a blade)
   landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
   landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
   landMissLock: 0.2, // (0.3 left 7 escape frames beside a fresh blade wind-up; 0.2 leaves 13)
@@ -299,6 +362,8 @@ export const FEEL = {
   fire: { scale: 0.6, duration: 0.03, trauma: 0.15 }, // ink fire: burst and burning ticks (light)
   enemyRush: { scale: 0.15, duration: 0.12, trauma: 0.7 }, // a boss's charge / rush connecting
   enemyFire: { scale: 0.5, duration: 0.05, trauma: 0.35 }, // a boss's fire on the player
+  sprintSlash: { scale: 0.08, duration: 0.07, trauma: 0.3 }, // the base sprint attack (HitKind 'sprintSlash' once the contract has it)
+  legSweep: { scale: 0.08, duration: 0.09, trauma: 0.3 }, // the slide attack's leg cut ('legSweep')
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
@@ -414,8 +479,11 @@ export const ARCHER = {
   // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
   watchRange: 32, // m: it sees a player on a watched route this far while unaware
   watchRadius: 6, // m (horizontal) around a watch point that counts as "on the route"
-  watchDwell: 3.5, // s facing each watch point… (2.5 shot a careless run-up 56 %, 3.5 shoots 69 %: one archer should watch ONE direction)
-  postDwell: 3, // …and facing its post yaw in between
+  // A lookout watches ONE direction (the level gives each guarded route its own archer). Measured on single-route posts:
+  // 3 / 3.5 s left no sneak window (0 of 6; the wall-base sneak + climb takes 5.3–5.8 s); 6 / 12 shoots a careless
+  // run-up ≈ 73 % and lets a sneak timed to the turn through (12 of 12 at 5.5 / 12). Only posts with `watch` scan.
+  watchDwell: 12, // s facing its watched route
+  postDwell: 6, // s facing its post yaw (looking away from the route): the sneak window
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,
@@ -569,4 +637,178 @@ export const REACH = {
   slideClearance: 1.15, // min tunnel height (CROUCH_HEIGHT = 1.05)
   standClearance: 1.9,
   walkSlopeDeg: 35, // design slopes at or below this (physics blocks above MAX_WALK_SLOPE_DEG = 50)
+} as const;
+
+// ---------------------------------------------------------------------------
+// THE RUN (plan §11): abilities, fire, the bandit grunt and the four bosses. First numbers from the design; each
+// module measures and proposes changes (bots: mash loses, "decent" and "skilled" targets in §11.4).
+// ---------------------------------------------------------------------------
+
+/** The player's boss abilities (combat). One cooldown each, no ammo. Keys: ability1 = V, ability2 = G, ability3 = Z. */
+export const ABILITY = {
+  rush: {
+    cooldown: 4,
+    plant: 0.15, // s: the wind-up step before the dash (a hit here cancels it)
+    distance: 7, // m along the aim / lock direction; stops at walls, ledges (support swept) and heavy bodies
+    time: 0.22, // s of dash
+    damage: 18,
+    poise: 30, // pierces hyper-armour: counts as a HEAVY hit on blades / bandits (staggers), not on bosses
+    knockback: 7,
+    halfWidth: 0.9, // m: the swept lane
+    recover: 0.4, // s after the dash: no i-frames anywhere in the move
+    passThrough: true, // the dash passes THROUGH light enemies (blade, archer, phantom, bandit) and ends behind them; heavies and bosses stop it at contact
+  },
+  inkFire: {
+    cooldown: 8,
+    chargeMin: 0.4, // s held before a release throws anything (earlier: cancelled, no cooldown)
+    chargeFull: 1.2,
+    hover: 1.2, // m the body rises while charging (rooted in x / z; a hit drops it and cancels the charge)
+    boltSpeed: 22, // m/s, ballistic like a shuriken; bursts on the first solid, body or the ground
+    radiusMin: 3, // burst radius at chargeMin .. at chargeFull
+    radiusMax: 4.5,
+    damageMin: 16,
+    damageMax: 28,
+    poiseMin: 15,
+    poiseMax: 30,
+    burn: 3, // s the burst leaves burning ground (FIRE.playerTick on enemies standing in it)
+    cast: 0.25, // s release pose
+  },
+  shadowStep: {
+    cooldown: 5,
+    distance: 6, // m in the move direction (no input: forward) — through bodies and across gaps, never through solids
+    lockRange: 9, // m: with a locked target inside this, the step lands behind it (lockBehind m from its back)
+    lockBehind: 1.3,
+    iframes: 0.25, // s invulnerable from the vanish
+    vanish: 0.12, // s the body is gone (presence 0); `teleport` events bracket it
+    strikeWindow: 0.6, // s after the step: the next swipe is a step-strike
+    strikeDamageMul: 1.5,
+    strikeHeavyFromBehind: true,
+  },
+} as const;
+
+/** Burning ground (shared/fire.ts). Fire never exists on water and never burns a body standing in water. */
+export const FIRE = {
+  height: 1.8, // m above the patch that still burns (jump over a thin line of it)
+  below: 0.6, // m below the patch centre (slopes, steps)
+  waterDepth: 0.05, // m of water that puts fire out / keeps a body safe
+  graceFirst: 0.35, // s a body may stand in fire before the first tick (time to step out of a fresh patch)
+  enemyTick: { damage: 1, interval: 1.0 }, // hostile fire on the player: 1 pip per second
+  playerTick: { damage: 3, interval: 0.5 }, // the player's ink fire on enemies: 6 / s
+  bossTakenMul: 0.5, // bosses and heavies take this fraction of burn ticks (they walk out of it anyway)
+} as const;
+
+/** The bandit grunt: NinjaClass 'bandit' (src/mechanics/bandit). A loud cleaver brawler; flinches on every hit. */
+export const BANDIT = {
+  hp: 30,
+  walkSpeed: 3.0,
+  chaseSpeed: 7.0, // slower than a blade (8.5+): a runner out-paces them
+  visionRange: 18,
+  hearingMul: 0.8,
+  swing: { telegraph: 0.55, active: 0.12, recover: 0.7, range: 2.3, arcDeg: 150, damage: 1, cooldown: 1.4 },
+  maxWindups: 3, // per squad at once (poor discipline) — still spaced by the squad's slash spacing (0.25 s)
+  noShuriken: true,
+  sitStandUp: 0.8,
+} as const;
+
+/** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
+export const BANDIT_KING = {
+  radius: 0.8,
+  height: 2.6,
+  bodyWeight: 8,
+  hp: 420,
+  damageTakenMul: 0.8,
+  poise: 90,
+  staggerTime: 1.6,
+  walkSpeed: 3.4,
+  turnRate: 3.2,
+  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
+  flurry: { telegraph: 0.5, gap: 0.35, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
+  cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, maxAlive: 4 },
+  enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
+  enrageTellMul: 0.85,
+  leash: 26,
+} as const;
+
+/** THE DRAGON EMPRESS (boss 2; src/mechanics/empress). Mobility and area denial; two HEAVY guards. */
+export const EMPRESS = {
+  radius: 0.4,
+  height: 1.8,
+  hp: 360,
+  damageTakenMul: 1,
+  poise: 70,
+  staggerTime: 1.5,
+  runSpeed: 9,
+  dash: { distance: 9, time: 0.3, cooldown: 2.2 },
+  levitate: { height: 2.5, rise: 0.4, charge: 1.2, breakShurikens: 3, breakStun: 1.5, landRecover: 1.2 },
+  fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.8 },
+  line: { length: 26, halfWidth: 1.4, telegraph: 0.5, damage: 1 }, // the tell is drawn on the ground before it lights
+  ring: { outer: 8, closeTime: 1.6, thickness: 1.6, damage: 1 },
+  burn: 4, // s every cast leaves burning ground
+  maxBurnFrac: 0.35, // of the court floor at once (she holds a cast that would exceed it)
+  castCooldown: 3.2,
+  twoCut: { telegraph: 0.5, gap: 0.3, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
+  guards: 2, // heavy samurai
+  leash: 26,
+} as const;
+
+/** THE HOLLOW RONIN (boss 3; src/mechanics/ronin). Hard to hit except right after a teleport; three phantoms. */
+export const RONIN = {
+  radius: 0.4,
+  height: 1.85,
+  hp: 300,
+  poise: 60,
+  staggerTime: 1.4,
+  evade: { time: 0.3, distanceMin: 4.5, distanceMax: 8 }, // POISED: any hit that would land → he teleports away untouched
+  exposed: 0.9, // s after ANY teleport of his (attack or evade) and during recoveries: cannot evade
+  exposedDamageMul: 1.25,
+  stepStrike: { tell: 0.5, range: 2.6, arcDeg: 120, damage: 2, recover: 1.0, cooldown: 3.0 },
+  iaiDash: { telegraph: 0.6, distance: 10, time: 0.18, halfWidth: 0.9, damage: 2, recover: 1.1, minRange: 5 },
+  feint: { portals: 3, tell: 0.6, belowHpFrac: 0.6 }, // three portals, one real
+  phantoms: 3,
+  walkSpeed: 4.2,
+  leash: 26,
+} as const;
+
+/** THE SHOGUN, redesigned (boss 4; src/mechanics/boss): a master of combat, not a brute. No adds. */
+export const SHOGUN_MASTER = {
+  radius: 0.45,
+  height: 2.0,
+  bodyWeight: 4,
+  hp: 520,
+  damageTakenMul: 1,
+  poise: 120,
+  staggerTime: 1.8,
+  runSpeed: 8.5,
+  phases: [0.66, 0.33], // HP fractions where phase 2 (adds fire) and phase 3 (adds shadow step) begin
+  chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 1, lastDamage: 2, recover: 0.9 }, // the third cut is delayed
+  counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
+  rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
+  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 3, breakStun: 1.5, cooldown: 6 },
+  step: { tell: 0.45, exposed: 0.7, everyNthCombo: 3, cooldown: 4 },
+  leash: 30,
+} as const;
+
+/** Reaction to the slide attack's leg cut (HitKind 'legSweep'). Every enemy module implements its own row. */
+export const KNOCKDOWN = {
+  down: 0.7, // s on the ground (anim 'knockdown'): cannot act, attacks and tokens released; takes normal damage
+  getUp: 0.4, // s rising (anim 'getUp'): still cannot act
+  immunity: 3.0, // s after getting up during which another leg cut only flinches (no infinite lock)
+  noExtend: true, // hits on a downed enemy never restart or extend the down time
+  heavyBuckle: 0.6, // s: a heavy samurai NOT in a wind-up buckles to a knee (anim 'stagger'); in a wind-up it takes the poise damage only
+  heavyImmunity: 3.0,
+  // bosses: poise damage only (a stagger only when their poise breaks)
+} as const;
+
+/**
+ * AMBUSH on a major enemy (bosses, heavy samurai) — they cannot be assassinated (perception.isMajorEnemy). The
+ * RECEIVER applies it: the first player hit (any kind but a shuriken, which has its own sneak multiplier) that lands
+ * on an UNAWARE major from behind (attacker within behindDeg of its back) or from above (a drop attack) is an ambush.
+ */
+export const AMBUSH = {
+  damageMul: 2, // × the hit's damage (after the major's own damageTakenMul)
+  behindDeg: 80,
+  heavyPoiseBreak: true, // a heavy samurai is poise-broken by it (HEAVY.staggerTime at its stagger damage multiplier)
+  bossPoiseMul: 2, // bosses: × the hit's poise damage instead (no free stagger)
 } as const;
