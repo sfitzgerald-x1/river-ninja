@@ -17,4 +17,14 @@ describe('snowAt', () => {
     expect(snowAt(l, 60)).toBe(1);
     expect(snowAt(l, 90)).toBe(1);
   });
+  it('returns 0, never NaN, for non-finite heights or band endpoints', () => {
+    const l = lvl({ line: 40, full: 60 });
+    expect(snowAt(l, NaN)).toBe(0);
+    expect(snowAt(l, Infinity)).toBe(0);
+    expect(snowAt(l, -Infinity)).toBe(0);
+    expect(snowAt(lvl({ line: NaN, full: 60 }), 50)).toBe(0);
+    expect(snowAt(lvl({ line: 40, full: Infinity }), 50)).toBe(0);
+    expect(snowAt(lvl({ line: -Infinity, full: 60 }), 50)).toBe(0);
+    expect(snowAt(lvl({ line: -Infinity, full: Infinity }), 50)).toBe(0);
+  });
 });
