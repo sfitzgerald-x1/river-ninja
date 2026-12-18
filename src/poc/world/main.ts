@@ -221,7 +221,7 @@ const panel = pocOverlay('World Construction — the river valley', [
   `<b>${level.name}</b> (seed ${seed}, built in ${buildMs.toFixed(0)} ms, validated in ${validateMs.toFixed(0)} ms): ${counts}.`,
   `Validator: <b>${findings.length ? `${findings.length} finding(s) — V to list` : 'valid (0 findings)'}</b>`,
   '<b>Tab</b>: play ↔ fly. Play = the real game here (ink renderers, HUD, ninja squads, both shoguns, fort gates); you start where the camera looks.',
-  'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump · Shift dodge (hold / X sprint) · C or Ctrl sneak / slide · F or left click sword (hold: spin) · R or right click shuriken · E assassinate · Q lock-on',
+  'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto a wall or tree to climb it) · Shift dodge (hold / X sprint) · C or Ctrl sneak / slide · F or left click sword (hold: spin) · R or right click shuriken · E assassinate · Q lock-on',
   'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
   'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview',
   'B: greybox view with markers + labels (T toggles labels) · V: validator findings',

@@ -3,7 +3,7 @@
 import type { Level } from '../core/contract';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BODY, ENVELOPE } from './metrics';
+import { BODY, ENVELOPE, TREE } from './metrics';
 import { CHECKPOINT_ROUTE_RADIUS, GALLERY_ROUTE, MAIN_ROUTE, polyDist, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
 
 const STEP = 0.5;
@@ -54,6 +54,7 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
         bigRises++;
         if (move === 'walk' || move === 'bridge' || move === 'slide') fail = `needs a ${rise.toFixed(2)} m step at ${at} (walk ≤ ${ENVELOPE.autoStep})`;
         else if (move === 'climb' && rise > ENVELOPE.wallRunUpStep && !g.solid?.climbable) fail = `${rise.toFixed(2)} m face at ${at} is not climbable (solid ${g.solid?.id ?? 'terrain'})`;
+        else if (move === 'climb' && bigRises === 1) fail = climbStartProblem(phys, a, b, x, z, prev, k, n);
       }
       const onSolid = g.solid !== null || phys.querySolids(box3(x - 0.05, g.y - 0.05, z - 0.05, x + 0.05, g.y + 0.01, z + 0.05)).some((s) => s.box.max.y >= g.y - 0.05);
       if (!fail && move !== 'gap' && !onSolid && t.slopeDeg(x, z) > ENVELOPE.walkSlopeDeg + 0.5) fail = `crosses a ${t.slopeDeg(x, z).toFixed(0)}° slope at ${at}`;
@@ -83,6 +84,32 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
   return out;
 }
 
+/**
+ * A climb starts from the AIR: the player jumps at the face and holds toward it. So the first face of a 'climb' leg needs
+ * TAKEOFF m of level standing room in front of it (ground within the auto step of the foot of the face) and jump
+ * headroom (standing height + the jump apex) over that run-up.
+ */
+const TAKEOFF = 1.2;
+const JUMP_HEADROOM = 1.7 + 2.2;
+function climbStartProblem(phys: PhysicsWorld, a: { x: number; z: number }, b: { x: number; z: number }, fx: number, fz: number, footY: number, k: number, n: number): string | null {
+  const len = Math.hypot(b.x - a.x, b.z - a.z);
+  const ux = (b.x - a.x) / len;
+  const uz = (b.z - a.z) / len;
+  const before = ((k - 1) / n) * len;
+  if (before < TAKEOFF - 1e-6) return `the climb face at (${f1(fx)}, ${f1(fz)}) leaves only ${before.toFixed(2)} m to jump from (needs ${TAKEOFF})`;
+  const face = { x: fx - ux * (len / n), z: fz - uz * (len / n) };
+  // probes: a body (half-width 0.3) standing 0.4 … 1.6 m back from the face
+  for (let d = 0.4; d <= TAKEOFF + 0.4 + 1e-6; d += 0.2) {
+    const x = face.x - ux * d;
+    const z = face.z - uz * d;
+    const g = phys.groundHeight(x, z, footY + ENVELOPE.autoStep + 0.01);
+    if (Math.abs(g.y - footY) > ENVELOPE.autoStep) return `no level run-up to jump onto the climb face: ground ${(g.y - footY).toFixed(2)} m off at (${f1(x)}, ${f1(z)})`;
+    const col = phys.querySolids(box3(x - 0.3, g.y + 0.05, z - 0.3, x + 0.3, g.y + JUMP_HEADROOM, z + 0.3));
+    if (col.length) return `no jump headroom in front of the climb face: solid ${col[0].id}${col[0].tag ? ` (${col[0].tag})` : ''} at (${f1(x)}, ${f1(z)})`;
+  }
+  return null;
+}
+
 /** Main route + gallery + shafts + checkpoints near the route + the route ends in a fort courtyard. */
 export function checkMainRoute(level: Level): string[] {
   const phys = new PhysicsWorld(level);
@@ -104,6 +131,13 @@ export function checkMainRoute(level: Level): string[] {
     if (wallTop - (y - 3) < 6) out.push(`shaft at z ${s.z0}…${s.z1}: walls only ${(wallTop - y + 3).toFixed(1)} m tall`);
   }
   const line = routeLine(MAIN_ROUTE);
+  // no tree trunk crowds the route corridor
+  for (const s of level.solids)
+    if (s.tag === 'trunk') {
+      const hw = (s.box.max.x - s.box.min.x) / 2;
+      const d = polyDist(line, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2) - hw;
+      if (d < TREE.laneClear) out.push(`trunk ${s.id}: ${d.toFixed(2)} m from the main route line (≥ ${TREE.laneClear})`);
+    }
   for (const c of level.checkpoints) {
     const d = polyDist(line, c.pos.x, c.pos.z);
     if (d > CHECKPOINT_ROUTE_RADIUS) out.push(`checkpoint ${c.id}: ${d.toFixed(1)} m from the main route (≤ ${CHECKPOINT_ROUTE_RADIUS})`);

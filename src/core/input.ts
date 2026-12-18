@@ -77,6 +77,10 @@ export class Input {
   camera: CameraSource | null = null;
   /** Capture the pointer on canvas click (default true). */
   pointerLock = true;
+  /** sim-independent clock (ms) of the last mouse/stick look input — the camera auto-follows when it is stale. */
+  lastLookAt = -Infinity;
+  /** performance.now() of the last failed pointer-lock request (browsers refuse re-locking for ~1 s after Esc). */
+  private lockFailedAt = -Infinity;
 
   constructor(canvas?: HTMLElement) {
     const on = <K extends keyof WindowEventMap>(t: Window | HTMLElement, type: K, fn: (e: WindowEventMap[K]) => void, opts?: AddEventListenerOptions) => {
@@ -105,10 +109,23 @@ export class Input {
       }
     });
     if (canvas) {
+      const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+      const requestLock = () => {
+        try {
+          const r = canvas.requestPointerLock?.() as Promise<void> | undefined;
+          r?.catch?.(() => (this.lockFailedAt = now())); // denied / cooldown after Esc / headless
+        } catch {
+          this.lockFailedAt = now();
+        }
+      };
+      if (typeof document !== 'undefined') on(document as unknown as HTMLElement, 'pointerlockerror' as keyof WindowEventMap, () => (this.lockFailedAt = now()));
       on(canvas, 'mousedown', (e) => {
+        canvas.focus();
         if (this.pointerLock && !this.locked()) {
-          (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // headless / denied: ignore
-          return; // first click only captures
+          requestLock();
+          // The first click only captures the mouse — unless capturing keeps failing (browser cooldown after Esc,
+          // unsupported, headless): then clicks still fight, so the mouse never feels dead.
+          if (now() - this.lockFailedAt > 1500) return;
         }
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
@@ -125,8 +142,10 @@ export class Input {
       on(window, 'mousemove', (e) => {
         if (!this.locked() && this.pointerLock) return;
         if (!this.pointerLock && !(e.buttons & 1)) return; // drag-to-look when pointer lock disabled
+        if (!e.movementX && !e.movementY) return;
         this.lookAcc.x += e.movementX;
         this.lookAcc.y += e.movementY;
+        this.lastLookAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       });
       on(canvas, 'wheel', (e) => {
         this.wheelAcc += e.deltaY;
@@ -143,6 +162,7 @@ export class Input {
   /** Accumulated look delta in pixels since the last call (mouse + gamepad right stick scaled). Call once per frame. */
   takeLook(frameDt: number): Vec2 {
     const l = { x: this.lookAcc.x + this.padLook.x * 900 * frameDt, y: this.lookAcc.y + this.padLook.y * 600 * frameDt };
+    if (this.padLook.x || this.padLook.y) this.lastLookAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this.lookAcc = { x: 0, y: 0 };
     return l;
   }

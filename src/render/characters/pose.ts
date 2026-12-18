@@ -103,6 +103,7 @@ export class Rig {
   private fade = 0;
   private clock = 0;
   private boss: boolean;
+  private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
   private nodes: Record<string, T.Object3D> = {};
@@ -223,7 +224,27 @@ export class Rig {
         this.nodes['thigh_' + s].scale.set(1.16, 0.871, 1.17);
       }
     }
-    if (b) this.nodes.spine_01.scale.set(1.14, 1, 1.17);
+    if (b) {
+      this.nodes.spine_01.scale.set(1.14, 1, 1.17);
+      // Reserve space for the plate or limb beyond each pivot. The horns
+      // have the longest lever, so keep the kabuto close to the centre.
+      const radius = BODY_SIZE.shogun.radius;
+      const reserve = (joint: T.Object3D, margin: number) => this.reach.push({ joint, limit: radius - margin });
+      for (const bone of body.skeleton.bones) {
+        if (bone.name.startsWith('upperarm_')) reserve(bone, 0.37);
+        else if (bone.name.startsWith('lowerarm_')) reserve(bone, 0.275);
+        else if (bone.name.startsWith('hand_')) reserve(bone, 0.14);
+        else reserve(bone, 0.1);
+      }
+      for (const joint of joints) {
+        if (joint === 'sword') continue;
+        if (joint === 'hood') reserve(this.parts.hood, 0.74);
+        else if (joint === 'neck') reserve(this.parts.neck, 0.53);
+        else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.37);
+        else if (joint.startsWith('arm')) reserve(this.parts[joint], 0.275);
+        else reserve(this.parts[joint], 0.17);
+      }
+    }
     this.matrices = joints.map((j) => this.parts[j].matrixWorld);
   }
   private choose(v: CharacterView, right: boolean) {
@@ -365,6 +386,48 @@ export class Rig {
       }
     }
   }
+  // The attack clips contain their own step and deep lunge. Mechanics already
+  // move the collision centre. Keep the weight over the hips and brace the
+  // upper body, rather than shrinking the entire costume during the strike.
+  private brace(grounded: boolean) {
+    // The shortened leg bones change sole height differently in each clip.
+    // Allow for the two-centimetre sole of the armoured boot.
+    if (grounded) this.scene.position.y += this.support(this.lib.sole, this.wallAxis.copy(up).negate()) + 0.02;
+    const base = this.point.setFromMatrixPosition(this.parts.hips.matrixWorld);
+    const lean = this.diff.setFromMatrixPosition(this.parts.hood.matrixWorld).sub(base);
+    this.scene.position.x = -base.x * 0.69;
+    this.scene.position.z = -base.z * 0.69;
+    const spine = this.nodes.spine_01;
+    const parent = spine.parent!.getWorldQuaternion(this.rot).invert();
+    this.chestRest.copy(spine.quaternion);
+    this.headRest.copy(this.nodes.Head.quaternion);
+    this.restoreTorso = true;
+    const alpha = clamp((Math.hypot(lean.x, lean.z) - 0.14) * 1.4, 0, 0.24);
+    this.rotation.setFromUnitVectors(
+      lean.normalize().applyQuaternion(parent),
+      this.wallAxis.copy(up).applyQuaternion(parent),
+    );
+    spine.quaternion.premultiply(this.rotation).slerp(this.chestRest, 1 - alpha);
+    this.scene.updateMatrixWorld(true);
+  }
+  // Retarget reach in actor space, after the last world matrix update. Ease
+  // extremities in towards the body without scaling the katana or the plates.
+  private fitReach() {
+    const { handR, sword } = this.parts;
+    const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
+    for (const { joint, limit } of this.reach) {
+      const e = joint.matrixWorld.elements;
+      const radius = Math.hypot(e[12], e[14]);
+      const edge = limit * 0.78;
+      if (radius <= edge) continue;
+      const k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      e[12] *= k;
+      e[14] *= k;
+    }
+    // Translate the hilt with the wrist; the blade must still reach the player.
+    const offset = this.diff.setFromMatrixPosition(sword.matrixWorld).sub(grip);
+    sword.matrixWorld.setPosition(grip.setFromMatrixPosition(handR.matrixWorld).add(offset));
+  }
   private blade() {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
@@ -430,12 +493,13 @@ export class Rig {
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0);
     this.scene.scale.setScalar(this.scale);
     if (this.boss) {
-      this.scene.scale.x *= 0.853;
-      this.scene.scale.z *= 0.926;
+      this.scene.scale.x *= 0.79;
+      this.scene.scale.z *= 0.82;
     }
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
+    if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     if (v.height < 1.35) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
       // During a slide blend a bent knee can dip below the floor. Measure
@@ -447,7 +511,7 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     if (n && (climb || run)) this.fitWall(v, right);
-    else if (a === 'vault' || a === 'mantle' || a === 'slam') {
+    else if (a === 'vault' || a === 'mantle' || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
@@ -459,6 +523,7 @@ export class Rig {
         this.parts[j].matrixWorld.makeScale(0, 0, 0);
     if (this.drawn) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
+    if (this.boss && this.drawn) this.fitReach();
   }
   dispose() {
     this.mixer.stopAllAction();

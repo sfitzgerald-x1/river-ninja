@@ -1,5 +1,6 @@
 // Scripted "player" for level tests and the POC autopilot: steers the REAL player (createPlayer) along a declared
-// route, pressing jump / sneak / sprint where the leg's declared move needs it. Pure (no three / DOM).
+// route, pressing jump / sneak / sprint where the leg's declared move needs it: a 'climb' leg JUMPS at the face and holds
+// toward it (climbs start from the air), a 'jumpUp' jumps at the ledge, a 'gap' sprints and jumps at the edge. Pure.
 import type { Actor, GameEvents, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -69,7 +70,15 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
       jumpCool -= FIXED_DT;
       sneakCool -= FIXED_DT;
       if (m.grounded && jumpCool <= 0) {
-        if (move === 'jumpUp') {
+        if (move === 'climb') {
+          // climbs start from the AIR: a face within 1 m ahead → jump; holding forward then grabs it on contact
+          const from = { x: p.x, y: p.y + 1, z: p.z };
+          const hit = physics.raycast(from, ahead(from, yaw, 1.0 + 0.35));
+          if (hit && hit.solid) {
+            pressed.push('jump');
+            jumpCool = 0.8;
+          }
+        } else if (move === 'jumpUp') {
           // a ledge right ahead (knee height) → jump; holding forward grabs and mantles it
           const from = { x: p.x, y: p.y + 0.5, z: p.z };
           const hit = physics.raycast(from, ahead(from, yaw, 1.3));

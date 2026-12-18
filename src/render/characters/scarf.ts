@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
-import { clamp } from '../../core/math';
+import { clamp, smoothstep } from '../../core/math';
 import { common, type Washes } from './paint';
 
 const count = 27;
@@ -37,7 +37,7 @@ export class Scarf {
       g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
-      uniforms: { ...u, width: { value: boss ? 0.189 : 0.106 }, red: { value: red ? 1 : 0 } },
+      uniforms: { ...u, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
       vertexShader: `
@@ -78,10 +78,20 @@ export class Scarf {
     });
     this.mesh = new T.Mesh(g, mat);
   }
+  // The boss can bow below head height on impact. Ramp the cloth up from
+  // the collar, leaving room for the camera-facing strip before body contact.
+  private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
+    const radius = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
+    const reach = BODY_SIZE.shogun.radius - halfWidth;
+    const head = v.pos.y + BODY_SIZE.player.height + halfWidth;
+    const collar = Math.min(head - 0.12, this.points[0].y);
+    const rise = smoothstep(0, reach, radius);
+    return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
+  }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
     const pts = this.points,
       prev = this.old;
-    const len = v.kind === 'shogun' ? 3.58 : v.kind === 'player' ? 3.04 : 2.53;
+    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
@@ -91,10 +101,10 @@ export class Scarf {
     const breeze = v.kind === 'player' && v.grounded && surface === null ? 1 - wind : 0;
     // Keep the whole camera-facing strip, not just its centreline, on the
     // playable side of the contact plane. The spline uses convex weights.
+    const clearPlayer = v.kind === 'shogun' && v.grounded;
+    const halfWidth = this.mesh.material.uniforms.width.value;
     const n = v.wallNormal;
-    const plane = n
-      ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + this.mesh.material.uniforms.width.value
-      : 0;
+    const plane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
@@ -114,6 +124,7 @@ export class Scarf {
             : neck.y - 0.31 * f + breeze * 0.14 * Math.sin(f * 8),
           neck.z - fw.z * trail + right.z * side,
         );
+        if (clearPlayer && i > 0) pts[i].y += this.liftTail(pts[i], v, halfWidth);
         prev[i].copy(pts[i]);
       }
       this.fresh = false;
@@ -133,7 +144,7 @@ export class Scarf {
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
           (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f +
-          (v.kind === 'shogun' ? -1.48 : 0.42 + 1.22 * wind) * f +
+          (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
         const trail = len * f * (0.943 + 0.012 * wind - 0.32 * breeze);
         this.goal.set(
@@ -166,6 +177,10 @@ export class Scarf {
           if (n) {
             b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
             if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+          }
+          if (clearPlayer) {
+            b.y += this.liftTail(b, v, halfWidth);
+            if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
           }
         }
     }

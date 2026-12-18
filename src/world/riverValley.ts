@@ -127,7 +127,8 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
 /**
  * How the player gets along a route leg (the leg ENDING at the point):
  * walk (steps ≤ 0.4 m, slopes ≤ 35°), vault (one obstacle ≤ 1.25 m), jumpUp (one ledge ≤ 3.6 m: jump + grab),
- * slide (headroom ≥ 1.15 m instead of 1.9), bridge (water crossed on a 'bridge' deck), climb (a climbable face),
+ * slide (headroom ≥ 1.15 m instead of 1.9), bridge (water crossed on a 'bridge' deck), climb (JUMP onto a climbable face
+ * and hold toward it — climbs start from the air: ≥ 1.2 m of level run-up and jump headroom in front of the face),
  * gap (a pit crossed by `gap` move: ≤ 4.5 run, ≤ 7 sprint, ≤ 8 wall run, ≤ 11 sprint + double jump).
  */
 export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap';
@@ -561,7 +562,7 @@ function terraces(b: LevelBuilder): void {
   const sy = T.heights[2];
   b.grounded(rectXZ(-86, -91, -84, -88), sy + 1.8, 'rock', { tag: 'rock' });
   b.grounded(rectXZ(-70, -91, -68, -88), sy + 1.8, 'rock', { tag: 'rock' });
-  b.solid(box3(-84, sy + 1.2, -90, -70, sy + 1.8, -89.2), 'wood', { tag: 'trunk' });
+  b.solid(box3(-84, sy + 1.2, -90, -70, sy + 1.8, -89.2), 'wood', { tag: 'log' });
   // vaultable rocks on shelf 4
   b.grounded(rectXZ(-96, -70, -93, -67), T.heights[3] + 1.1, 'rock', { tag: 'rock' });
   b.grounded(rectXZ(-62, -66, -59, -63), T.heights[3] + 1.1, 'rock', { tag: 'rock' });
@@ -795,12 +796,8 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
     ...BRIDGES.flatMap((br) => [rectXZ(br.from - 9, br.z - 5, br.to + 9, br.z + 5)]),
   ];
   const inKeepOut = (x: number, z: number) => keepOut.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
-  const playRects: RectXZ[] = [rectXZ(-112, -152, -43, -28), rectXZ(15, -35, 64, 100), rectXZ(72, -30, 178, 165), rectXZ(-110, -300, 0, -175), rectXZ(-30, 145, 0, 212), rectXZ(-100, 224, 20, 275)];
-  const inPlay = (x: number, z: number) => playRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
   const vidx = (x: number, z: number) => Math.round((z - tc.originZ) / tc.cellSize) * tc.cols + Math.round((x - tc.originX) / tc.cellSize);
   const inside = (x: number, z: number) => Math.abs(x) < 292 && Math.abs(z) < 292;
-  let trunks = 0;
-  const TRUNK_CAP = 420;
   // keep trees off patrol lines, guard posts, checkpoints and the start
   const lanes: [number, number][][] = [];
   for (const e of b.enemies) {
@@ -813,14 +810,19 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   for (const c of [...b.checkpoints.map((c) => c.pos), b.player]) lanes.push([[c.x, c.z], [c.x + 0.01, c.z]]);
   const onLane = (x: number, z: number, r: number) => lanes.some((l) => polyDist(l, x, z) < r);
 
-  const plant = (kind: 'pine' | 'bamboo' | 'blossom', x: number, z: number, scale: number) => {
-    const rd = polyDist(MAIN_LINE, x, z);
-    if (rd < 3 || onLane(x, z, 3)) return;
-    if (nearSolid(b, x, z, kind === 'bamboo' ? 0.8 : 1.6)) return;
-    const wantTrunk = trunks < TRUNK_CAP && (rd < 22 || inPlay(x, z));
-    if (tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2), wantTrunk)) {
-      if (wantTrunk) trunks++;
-    } else tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2), false);
+  /**
+   * Plant a tree (decor + trunk collider) at x/z, or — when that spot is crowded (route, patrol lane, spawn, checkpoint,
+   * another solid within TREE.minGap) — at up to `tries` re-rolled spots within `jitter` m. False if none fits.
+   */
+  const plant = (kind: 'pine' | 'bamboo' | 'blossom', x0: number, z0: number, scale: number, tries = 4, jitter = 2.5): boolean => {
+    for (let t = 0; t < tries; t++) {
+      const x = t ? x0 + rng.range(-jitter, jitter) : x0;
+      const z = t ? z0 + rng.range(-jitter, jitter) : z0;
+      if (!inside(x, z) || inKeepOut(x, z) || tc.riverDist[vidx(x, z)] < hwMax + 3) continue;
+      if (polyDist(MAIN_LINE, x, z) < 3 || onLane(x, z, 3)) continue;
+      if (tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2))) return true;
+    }
+    return false;
   };
 
   // pines everywhere on the valley sides: denser on north-facing and upper slopes, sparse on the floor

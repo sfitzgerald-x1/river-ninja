@@ -16,6 +16,22 @@ const cast = new InkCharacterRenderer();
 cast.init(scene);
 const shade = shadows(scene);
 const wall = contactWall(scene);
+// ?contact: compare the costumes at exact body contact, independent of zoom.
+const fitting = new URLSearchParams(location.search).has('contact');
+const gap = BODY_SIZE.player.radius + BODY_SIZE.shogun.radius;
+const rings = fitting
+  ? (['player', 'shogun'] as const).map((kind) => {
+      const r = BODY_SIZE[kind].radius;
+      const ring = new T.Mesh(
+        new T.RingGeometry(r - 0.012, r, 80),
+        new T.MeshBasicMaterial({ color: kind === 'player' ? 0x9d281f : 0x755528 }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(kind === 'player' ? -gap / 2 : gap / 2, 0.012, 0);
+      scene.add(ring);
+      return ring;
+    })
+  : [];
 scene.add(new T.HemisphereLight(0xfff6e7, 0x8c929e, 1.75));
 const sun = new T.DirectionalLight(0xfff4dc, 1.65);
 sun.position.set(-0.7, 1, 0.1);
@@ -187,7 +203,8 @@ canvas.onwheel = (e) => {
 function view(kind: CharacterKind, i: number): CharacterView {
   const b = kind === 'shogun',
     t = time - start;
-  let anim = states[select.selectedIndex];
+  const atContact = fitting && !running && focus < 0;
+  let anim = atContact && !b ? 'idle' : states[select.selectedIndex];
   if (
     b &&
     ![
@@ -210,7 +227,8 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const theta = t * 1.42 * (flip ? -1 : 1),
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
-  const yaw = (running ? theta + Math.PI / 2 : [0.609, -0.39, -0.221][i]) + flip;
+  const yaw =
+    (running ? theta + Math.PI / 2 : atContact ? (b ? -Math.PI / 2 : Math.PI / 2) : [0.609, -0.39, -0.221][i]) + flip;
   const f = forwardFromYaw(yaw),
     r = rightFromYaw(yaw);
   const speed =
@@ -225,7 +243,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
             : 0;
   const pos = running
     ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
-    : { x: [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
+    : { x: atContact ? (b ? gap / 2 : -gap / 2) : [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
   const low = ['crouch', 'slide', 'sneak'].includes(anim);
   const at = t % (b ? 1.85 : 1.19);
   const wallNormal =
@@ -266,17 +284,20 @@ function view(kind: CharacterKind, i: number): CharacterView {
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
 const names = ['River Ninja', 'Red Ninja', 'Shogun'];
+const lineup = [0, 1, 2],
+  pair = [0, 2],
+  solo = lineup.map((i) => [i]);
 const target = new T.Vector3();
 let previous = 0;
 function frame(now: number) {
   const dt = paused ? 0 : clamp((now - previous) * 0.001, 0, 0.067);
   previous = now;
   time += dt;
-  const views = (running ? kinds.slice(0, 1) : kinds).map(view),
-    selected = views[running ? 0 : focus];
-  views.forEach((v, i) => {
-    shade[i].position.set(v.pos.x, 0, v.pos.z);
-  });
+  const paired = fitting && !running && focus < 0;
+  const indices = running ? solo[0] : paired ? pair : focus >= 0 ? solo[focus] : lineup;
+  const views = indices.map((i) => view(kinds[i], i));
+  const selected = indices.length === 1 ? views[0] : undefined;
+  for (const ring of rings) ring.visible = paired;
   const contact =
     selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
   wall.visible = !!contact;
@@ -285,11 +306,16 @@ function frame(now: number) {
     wall.position.y += 0.83;
     wall.rotation.y = yawOf(contact);
   }
-  shade.forEach((s, i) => (s.visible = !contact && !!views[i] && (running || focus < 0 || focus === i)));
-  cast.sync(selected ? [selected] : views, dt, time);
+  for (const s of shade) s.visible = false;
+  for (const v of views) {
+    const s = shade[v.id - 1];
+    s.visible = !contact;
+    s.position.set(v.pos.x, 0, v.pos.z);
+  }
+  cast.sync(views, dt, time);
   const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
-    .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress >= release(v))
+    .filter((v) => v.anim === 'throw' && v.animProgress >= release(v))
     .map((v) => {
       const f = forwardFromYaw(v.yaw),
         d = 0.74 + (v.animProgress - release(v)) * 4;
@@ -307,19 +333,19 @@ function frame(now: number) {
   const b = selected?.kind === 'shogun';
   target.set(
     selected?.pos.x ?? 0,
-    running ? 1.08 + selected.pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
+    running ? 1.08 + views[0].pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
     selected?.pos.z ?? 0,
   );
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : 8.78) *
+    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : paired ? 7.38 : 8.78) *
     zoom *
-    Math.max(1, (selected ? 1.04 : 1.72) / camera.aspect);
+    Math.max(1, (selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
     orbit +
     (running
-      ? selected.yaw - flip - 2.205
+      ? views[0].yaw - flip - 2.205
       : contact
         ? wall.rotation.y + (selected.anim === 'wallRun' ? 0.68 : 1.18)
         : 0);
@@ -330,8 +356,17 @@ function frame(now: number) {
   else renderer.render(scene, camera);
   const c = stage.beginOverlay();
   c.textAlign = 'center';
+  if (paired) {
+    c.fillStyle = '#201e21';
+    c.font = '20px Georgia';
+    c.fillText(
+      `Body contact   /   ${gap.toFixed(2)} m   ·   Shogun ${display(views[1].anim).toLowerCase()}`,
+      stage.width / 2,
+      stage.height * 0.865,
+    );
+  }
   views.forEach((v, i) => {
-    if (running || (selected && (selected !== v || zoom < 0.93))) return;
+    if (paired || running || (selected && zoom < 0.93)) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
       y = stage.height * (selected ? 0.825 : 0.797);
@@ -342,7 +377,7 @@ function frame(now: number) {
       return;
     c.fillStyle = '#201e21';
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
-    c.fillText(names[i], x, y);
+    c.fillText(names[indices[i]], x, y);
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
