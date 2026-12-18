@@ -9,6 +9,7 @@ import {
   isPractice,
   levelKey,
   parseSave,
+  readRecord,
   persistableKilled,
   saveKey,
   serializeSave,
@@ -90,13 +91,13 @@ describe('run save', () => {
   it('round-trips: serialize then parse gives the same run', () => {
     const s = sample();
     const back = parseSave(serializeSave(s), KEY);
-    expect(back).toEqual(s);
+    expect(back).toEqual({ ...s, rev: 0, session: '' }); // (rev / session are stamped by the store)
     // through the store
     const mem = new MemStorage();
     const store = new RunStore(mem, KEY, false, () => 1234);
     expect(store.write(s)).toBe(true);
     expect(mem.map.has(saveKey(KEY))).toBe(true);
-    expect(store.load()).toEqual({ ...s, savedAt: 1234 });
+    expect(store.load()).toEqual({ ...s, savedAt: 1234, rev: 1, session: store.session });
   });
 
   it('rejects another level / seed, another version and corrupt data', () => {
@@ -148,9 +149,10 @@ describe('run save', () => {
     bus.emit('bossDefeated', { enemyId: 9, fortId: 4, boss: 'shogun' });
     run.step(1 / 60);
     expect(run.view().state).toBe('won');
-    expect(mem.map.has(saveKey(KEY))).toBe(false);
+    expect(new RunStore(mem, KEY, false).load()).toBeNull(); // cleared: a tombstone, no run
+    expect(readRecord(mem.map.get(saveKey(KEY)) ?? null, KEY).kind).toBe('cleared');
     expect(store.write({ ...sample(), time: 999 })).toBe(false); // the pagehide after the victory
-    expect(mem.map.has(saveKey(KEY))).toBe(false);
+    expect(new RunStore(mem, KEY, false).load()).toBeNull();
   });
 
   it('?newrun clears without closing; the New run button closes', () => {
@@ -178,6 +180,82 @@ describe('run save', () => {
     expect(store.write(newer)).toBe(false); // pagehide after visibility-hidden: nothing changed, nothing rewritten
     expect(mem.writes).toBe(0);
     expect(store.write({ ...newer, time: 735.5 })).toBe(true);
+  });
+
+  it('two tabs: a stale tab unload never rolls the save back (the reviewer repro)', () => {
+    const mem = new MemStorage();
+    const stale = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    const live = new RunStore(mem, KEY, false, () => 0, 'tab-B');
+    expect(stale.load()).toBeNull();
+    expect(stale.write(sample({ time: 11, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
+    // tab B opens the run and plays on: 100 s, the first boss, a shrine
+    expect(live.load()?.time).toBe(11);
+    const ahead = sample({ time: 100, bosses: 1, beaten: [{ fortId: 1, boss: 'banditKing' }], rung: [], shrine: 4, shrines: [4] });
+    expect(live.write(ahead)).toBe(true);
+    // tab A unloads with its old snapshot: refused, and A turns stale
+    expect(stale.write(sample({ time: 11.5, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(false);
+    expect(stale.isStale).toBe(true);
+    expect(new RunStore(mem, KEY, false).load()).toMatchObject({ time: 100, bosses: 1, shrine: 4 });
+    // the live tab keeps saving
+    expect(live.write({ ...ahead, time: 120 })).toBe(true);
+  });
+
+  it('two tabs: a stale tab never resurrects a cleared run (victory / New run tombstone)', () => {
+    const mem = new MemStorage();
+    const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
+    expect(a.write(sample({ time: 50 }))).toBe(true);
+    expect(b.load()?.time).toBe(50);
+    expect(a.load()?.time).toBe(50);
+    b.clear(); // tab B wins the run: the save is cleared (tombstone)
+    expect(new RunStore(mem, KEY, false).load()).toBeNull();
+    expect(a.write(sample({ time: 60 }))).toBe(false); // tab A's pagehide
+    expect(a.isStale).toBe(true);
+    expect(new RunStore(mem, KEY, false).load()).toBeNull();
+    // a save removed outright (no tombstone) after A read it is not recreated either
+    const mem2 = new MemStorage();
+    const c = new RunStore(mem2, KEY, false, () => 0, 'tab-C');
+    c.write(sample({ time: 5 }));
+    mem2.map.clear();
+    expect(c.write(sample({ time: 6 }))).toBe(false);
+    // but a NEW page after the clear (it read the tombstone) starts a fresh run that saves
+    const fresh = new RunStore(mem, KEY, false, () => 0, 'tab-D');
+    expect(fresh.load()).toBeNull();
+    expect(fresh.write(sample({ time: 1, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
+    // ?newrun clears with a tombstone and keeps saving in this tab; the old tab cannot write over the new run
+    const old = new RunStore(mem, KEY, false, () => 0, 'tab-E');
+    expect(old.load()?.time).toBe(1);
+    const newrun = new RunStore(mem, KEY, false, () => 0, 'tab-F');
+    newrun.load();
+    newrun.clear(false);
+    expect(newrun.write(sample({ time: 0.5, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
+    expect(old.write(sample({ time: 2, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(false);
+    expect(new RunStore(mem, KEY, false).load()?.time).toBe(0.5);
+  });
+
+  it('the storage event makes a stale tab stale at once; its own writes do not', () => {
+    const mem = new MemStorage();
+    const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
+    let staleCalls = 0;
+    a.onStale = () => staleCalls++;
+    a.write(sample({ time: 10 }));
+    a.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!); // (its own write echoed): nothing
+    expect(a.isStale).toBe(false);
+    b.load();
+    b.write(sample({ time: 20 }));
+    a.observe('some.other.key', mem.map.get(saveKey(KEY))!);
+    expect(a.isStale).toBe(false);
+    a.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!);
+    expect(a.isStale).toBe(true);
+    expect(staleCalls).toBe(1);
+    expect(a.active).toBe(false);
+    // a tombstone from another tab, delivered by the event
+    const c = new RunStore(mem, KEY, false, () => 0, 'tab-C');
+    c.load();
+    b.clear();
+    c.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!);
+    expect(c.isStale).toBe(true);
   });
 
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {

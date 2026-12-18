@@ -53,6 +53,32 @@ export interface RunSave {
   /** Spent pickup ids. */
   spent: number[];
   savedAt: number;
+  /** Monotonic revision of the stored record (stamped by RunStore; every write and every clear raises it). */
+  rev?: number;
+  /** The page session that wrote it (stamped by RunStore). */
+  session?: string;
+}
+
+/** What a clear leaves behind: a tombstone with its revision, so a stale tab cannot recreate the cleared run. */
+export interface ClearedRecord {
+  cleared: true;
+  rev: number;
+  session: string;
+}
+
+export type StoredRecord = { kind: 'none' } | { kind: 'save'; save: RunSave } | { kind: 'cleared'; rev: number; session: string };
+
+/** Classify a stored value: a run save, a clear tombstone, or nothing usable (absent, corrupt, another level). */
+export function readRecord(raw: string | null, key: { level: string; seed: number }): StoredRecord {
+  if (!raw) return { kind: 'none' };
+  try {
+    const o = JSON.parse(raw) as Partial<ClearedRecord>;
+    if (o && o.cleared === true && fin(o.rev)) return { kind: 'cleared', rev: o.rev, session: typeof o.session === 'string' ? o.session : '' };
+  } catch {
+    return { kind: 'none' };
+  }
+  const save = parseSave(raw, key);
+  return save ? { kind: 'save', save } : { kind: 'none' };
 }
 
 /** Which level (and seed) a page loads, mirroring chooseLevel: the save key. */
@@ -125,64 +151,147 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     counted,
     spent,
     savedAt: fin(o.savedAt) ? o.savedAt : 0,
+    rev: fin(o.rev) ? o.rev : 0,
+    session: typeof o.session === 'string' ? o.session : '',
   };
 }
 
 export const serializeSave = (s: RunSave): string => JSON.stringify(s);
 
-/** The save in storage for one level + seed. Inert for practice starts and after close() (victory / new run). Every write
- *  (shrine, boss, bell, death, and the pagehide / hidden flush) lands at once unless the snapshot is unchanged. */
+/**
+ * The save in storage for one level + seed. Inert for practice starts, after close() (victory / New run) and once STALE.
+ * Every write (shrine, boss, bell, death, and the pagehide / hidden flush) lands at once unless the snapshot is unchanged
+ * (deduped, never throttled by time).
+ *
+ * Several tabs (or a stale tab left open) share one key, so every record carries a monotonic `rev` and the writing page's
+ * `session`, and a clear leaves a tombstone `{ cleared: true, rev }`. Before writing, the store reads the stored record
+ * and refuses (and turns stale) when
+ *   - another session's run has advanced past what this tab last read or wrote (a higher rev, or more bosses / shrines /
+ *     time than this tab's snapshot): a stale unload must not roll the save back;
+ *   - the run was cleared after this tab last read it (a newer tombstone, or the record gone): a stale tab must not
+ *     resurrect a finished or abandoned run.
+ * `observe()` (wired to the window `storage` event) turns the store stale the moment another tab writes or clears.
+ */
 export class RunStore {
   private lastBody: string | null = null;
   private closed = false;
+  private stale = false;
+  /** The rev of the record (or tombstone) this tab last read or wrote; 0 = none seen. */
+  private baseRev = 0;
+  /** This tab knew a record existed (read or wrote one): its disappearance means someone cleared it. */
+  private sawRecord = false;
+  /** Called once when another tab's write / clear makes this one stale. */
+  onStale: (() => void) | null = null;
 
   constructor(
     private readonly storage: SaveStorage | null,
     readonly key: { level: string; seed: number },
     readonly practice: boolean,
     private readonly now: () => number = () => Date.now(),
+    readonly session: string = Math.random().toString(36).slice(2) + Date.now().toString(36),
   ) {}
 
   get active(): boolean {
-    return !!this.storage && !this.practice && !this.closed;
+    return !!this.storage && !this.practice && !this.closed && !this.stale;
+  }
+
+  /** True once another tab has advanced or cleared this run: this tab no longer writes. */
+  get isStale(): boolean {
+    return this.stale;
+  }
+
+  private read(): StoredRecord {
+    try {
+      return readRecord(this.storage!.getItem(saveKey(this.key)), this.key);
+    } catch {
+      return { kind: 'none' }; // storage blocked (private mode, sandboxed iframe)
+    }
   }
 
   load(): RunSave | null {
     if (!this.storage || this.practice) return null;
-    try {
-      return parseSave(this.storage.getItem(saveKey(this.key)), this.key);
-    } catch {
-      return null; // storage blocked (private mode, sandboxed iframe)
+    const r = this.read();
+    if (r.kind === 'save') {
+      this.baseRev = r.save.rev ?? 0;
+      this.sawRecord = true;
+      return r.save;
     }
+    if (r.kind === 'cleared') this.baseRev = r.rev;
+    return null;
   }
 
-  /** Write `s` (stamped with savedAt) unless it is identical to the last snapshot written: deduped, never throttled by
-   *  time, so an unload flush right after an event save still lands any newer clock, kill or pickup. Returns whether it
-   *  was written. */
+  private goStale(): void {
+    if (this.stale) return;
+    this.stale = true;
+    this.onStale?.();
+  }
+
+  /** Does the stored record forbid this tab's write of `s`? (Turns the store stale when it does.) */
+  private refused(r: StoredRecord, s: RunSave): boolean {
+    if (r.kind === 'cleared') {
+      if (r.rev > this.baseRev) return true; // cleared after this tab last looked: never resurrect
+      return false;
+    }
+    if (r.kind === 'none') return this.sawRecord; // the record this tab knew is gone: cleared elsewhere
+    const o = r.save;
+    if (o.session === this.session) return false;
+    if ((o.rev ?? 0) > this.baseRev) return true; // another session advanced the run past this tab
+    // a record this tab has seen, but further along than this snapshot (defence for records written without a rev)
+    const shrinesAhead = o.shrines.some((id) => !s.shrines.includes(id));
+    return o.bosses > s.bosses || o.time > s.time + 1e-6 || shrinesAhead;
+  }
+
+  /** Write `s` (stamped with savedAt, rev and session). Returns whether it was written. */
   write(s: RunSave): boolean {
     if (!this.active) return false;
-    const body = serializeSave({ ...s, savedAt: 0 });
+    const body = serializeSave({ ...s, savedAt: 0, rev: 0, session: '' });
     if (body === this.lastBody) return false;
+    const r = this.read();
+    if (this.refused(r, s)) {
+      this.goStale();
+      return false;
+    }
+    const stored = r.kind === 'save' ? (r.save.rev ?? 0) : r.kind === 'cleared' ? r.rev : 0;
+    const rev = Math.max(stored, this.baseRev) + 1;
     try {
-      this.storage!.setItem(saveKey(this.key), serializeSave({ ...s, savedAt: this.now() }));
+      this.storage!.setItem(saveKey(this.key), serializeSave({ ...s, savedAt: this.now(), rev, session: this.session }));
     } catch {
       return false; // quota / blocked: the run goes on unsaved
     }
+    this.baseRev = rev;
+    this.sawRecord = true;
     this.lastBody = body;
     return true;
   }
 
-  /** Remove the save. `close` (default) also stops writing: a victory, or New run right before the reload (whose pagehide
-   *  must not write the old run back). `?newrun` clears without closing: the new run saves as it goes. Practice never
-   *  touches the save. */
+  /** Clear the save, leaving a tombstone (`{ cleared: true, rev }`) a stale tab respects. `close` (default) also stops
+   *  writing: a victory, or New run right before the reload (whose pagehide must not write the old run back). `?newrun`
+   *  clears without closing: the new run saves as it goes. Practice never touches the save. */
   clear(close = true): void {
     if (this.practice || !this.storage) return;
     if (close) this.closed = true;
+    const r = this.read();
+    const stored = r.kind === 'save' ? (r.save.rev ?? 0) : r.kind === 'cleared' ? r.rev : 0;
+    const rev = Math.max(stored, this.baseRev) + 1;
+    const tomb: ClearedRecord = { cleared: true, rev, session: this.session };
     try {
-      this.storage.removeItem(saveKey(this.key));
+      this.storage.setItem(saveKey(this.key), JSON.stringify(tomb));
     } catch {
       /* blocked storage: nothing to clear */
     }
+    this.baseRev = rev;
+    this.sawRecord = false;
+    this.lastBody = null;
+  }
+
+  /** The window `storage` event for this key (another tab wrote or cleared it): a newer record or tombstone from another
+   *  session makes this tab stale at once. */
+  observe(key: string | null, newValue: string | null): void {
+    if (this.practice || !this.storage || key !== saveKey(this.key)) return;
+    const r = readRecord(newValue, this.key);
+    if (r.kind === 'save' && r.save.session !== this.session && (r.save.rev ?? 0) > this.baseRev) this.goStale();
+    else if (r.kind === 'cleared' && r.session !== this.session && r.rev > this.baseRev) this.goStale();
+    else if (r.kind === 'none' && newValue === null && this.sawRecord) this.goStale(); // removed outright (storage.clear())
   }
 }
 

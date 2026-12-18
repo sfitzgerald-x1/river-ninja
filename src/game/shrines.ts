@@ -109,3 +109,30 @@ export class ShrineBells {
     return null;
   }
 }
+
+/** The world renderer's bell hook (contract WorldRenderer.restoreBell?, landing with the captain's PR): show a bell
+ *  earned in a saved run as revealed (`rung` false) or already rung. */
+export interface BellRestorer {
+  restoreBell?(fortId: number, rung: boolean): void;
+}
+
+/** After `world.init` on a restored run: every beaten fort that has a bell (Fort.shrine, and a boss that grants an
+ *  ability, so not the Shogun) is shown as earned, rung or not. No bossDefeated / abilityUnlocked is re-emitted (the HUD,
+ *  VFX and run tracker must not replay them). Returns the calls made. */
+export function restoreBells(
+  world: BellRestorer,
+  level: Pick<Level, 'forts'>,
+  beaten: readonly { fortId: number; boss?: BossId }[],
+  rung: readonly number[],
+): { fortId: number; rung: boolean }[] {
+  const rungSet = new Set(rung);
+  const calls: { fortId: number; rung: boolean }[] = [];
+  for (const b of beaten) {
+    const f = level.forts.find((x) => x.id === b.fortId);
+    if (!f?.shrine || (b.boss && !BOSS_ABILITY[b.boss])) continue;
+    const c = { fortId: b.fortId, rung: rungSet.has(b.fortId) };
+    world.restoreBell?.(c.fortId, c.rung);
+    calls.push(c);
+  }
+  return calls;
+}

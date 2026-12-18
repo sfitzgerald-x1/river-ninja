@@ -20,7 +20,7 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
-import { ShrineBells, type BellPlayer } from './shrines';
+import { ShrineBells, restoreBells, type BellPlayer, type BellRestorer } from './shrines';
 import { BossFights, ShrineTracker, resolveResumePose, retireGroups, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
@@ -161,6 +161,8 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
+// a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
+if (saved) restoreBells(world as BellRestorer, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
@@ -301,6 +303,9 @@ function writeSave(): void {
 // unload flushes always land when anything changed (no time throttle: a reload right after an event save must keep the
 // newer clock, kills and pickups)
 window.addEventListener('pagehide', () => writeSave());
+// another tab wrote or cleared this run: this tab goes stale and never writes over it (no rollback, no resurrection)
+window.addEventListener('storage', (e) => store.observe(e.key, e.newValue));
+store.onStale = () => toast('This run continues in another tab; progress here is not saved');
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') writeSave();
 });
