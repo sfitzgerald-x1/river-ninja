@@ -150,41 +150,35 @@ describe('V3 FIRE (R)', () => {
 
 describe('V3 PHASE (F)', () => {
   useDepth(ALL_ON);
-  /** Does this motor implement MotorDirective.phaseStep (movement v4.1)? One step on open ground and look. */
-  const motorSteps = (): boolean => {
+  /** Does the Player call combat's afterMotor hook with a motor that applies phaseStep (movement v4.x)? */
+  const hooked = (): boolean => {
     const w = arena();
     press(w, F, ['forward']);
-    return (w.m as { snapResult?: string }).snapResult === 'applied'; // (the motor stepped it during the press step)
+    return ev(w, 'teleport').length === 2;
   };
-  it('with the stick: the directive carries phaseStep — a unit direction along the stick — with vanish and i-frames; half a charge at the press; no snapTo', () => {
+  it('with the stick: the directive carries phaseStep — a unit direction along the stick — and NOTHING is published before the motor answers (no charge, no vanish, no i-frames, no events, no snapTo)', () => {
     const w = arena();
-    press(w, F, ['forward']);
+    w.step(w.input(['forward'], [F]));
+    // the directive as update returned it, before any afterMotor commit (a main-motor Player never calls the hook)
     const d = last(w) as { phaseStep?: { x: number; z: number }; snapTo?: unknown; vanish?: boolean; invulnerable?: boolean };
     expect(d.phaseStep).toBeTruthy();
     expect(Math.hypot(d.phaseStep!.x, d.phaseStep!.z)).toBeCloseTo(1, 9);
     expect(d.phaseStep!.z).toBeCloseTo(1, 6);
     expect(d.snapTo).toBeUndefined();
-    expect(d.vanish).toBe(true);
-    expect(d.invulnerable).toBe(true);
-    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
-    expect(ev(w, 'teleport')).toHaveLength(0); // the events wait for the motor's result
-  });
-  it('a motor that does not move the body (no phaseStep support): the half charge and the i-frames come back, nothing is emitted', () => {
-    if (motorSteps()) return; // probe: this motor implements phaseStep
-    const w = arena();
-    press(w, F, ['forward']);
-    w.step();
+    if (hooked()) return; // (with the hook the commit happens in the same step: covered below)
+    expect(d.vanish).toBeFalsy();
+    expect(d.invulnerable).toBeFalsy();
     expect(views(w)[2].charges).toBe(1);
     expect(ev(w, 'teleport')).toHaveLength(0);
+    // and without the hook it never commits
+    w.step(emptyInput(), 3);
+    expect(views(w)[2].charges).toBe(1);
     expect(ev(w, 'abilityUsed')).toHaveLength(0);
-    expect(last(w).invulnerable).toBeFalsy();
   });
-  it("(motor v4.1) 'applied': teleport vanish / appear AFTER the result with `to` = where the body is; two steps, then a refusal; full again after the recharge", () => {
-    if (!motorSteps()) return; // probe: needs the motor's phaseStep
+  it("(Player hook + motor v4.x) 'applied': the half charge, the teleport vanish / appear with `to` = where the body is, in the SAME step; two steps, then a refusal; full again after the recharge", () => {
+    if (!hooked()) return;
     const w = arena();
     press(w, F, ['forward']);
-    expect(ev(w, 'teleport')).toHaveLength(0);
-    w.step();
     const tp = ev(w, 'teleport');
     expect(tp.map((e) => e.phase)).toEqual(['vanish', 'appear']);
     const to = tp[1].to as Vec3;
@@ -192,29 +186,19 @@ describe('V3 PHASE (F)', () => {
     expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
     w.step(emptyInput(), 20);
     press(w, F, ['forward']);
-    w.step();
     press(w, F, ['forward']); // nothing left
     expect(ev(w, 'abilityUsed').filter((e) => e.id === 'phase')).toHaveLength(2);
     w.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 2);
     expect(views(w)[2].charges).toBe(1);
   });
-  it("(motor v4.1) a wall 1 m ahead: 'blocked' — the half charge comes back, no events, no i-frames", () => {
-    if (!motorSteps()) return;
+  it("(Player hook + motor v4.x) a wall 1 m ahead: 'blocked' — nothing is spent or published", () => {
+    if (!hooked()) return;
     const w = arena([], (l) => l.solids.push(wall(9997, -23, 0, 1.0, -17, 4, 1.4) as never));
     press(w, F, ['forward']);
     expect((w.m as { snapResult?: string }).snapResult).toBe('blocked');
-    w.step();
     expect(views(w)[2].charges).toBe(1);
     expect(ev(w, 'teleport')).toHaveLength(0);
     expect(last(w).invulnerable).toBeFalsy();
-  });
-  it("the motor reports the snap 'blocked': the half charge comes back", () => {
-    const w = arena();
-    press(w, F, ['forward']);
-    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
-    (w.p as unknown as { motor: { snapResult?: string } }).motor.snapResult = 'blocked';
-    w.step();
-    expect(views(w)[2].charges).toBe(1);
   });
   it(`standing still: invisible (phased) for up to ${ABILITY.phase.invisible} s for the WHOLE charge; an attack ends it and strikes from the shadows (× ${ABILITY.phase.strikeDamageMul}, heavy)`, () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 999 })]);
@@ -250,7 +234,7 @@ describe('V3 PHASE (F)', () => {
       expect(last(v).phased, reason).toBeFalsy();
     }
     const s = arena();
-    press(s, F, ['forward']); // a step: half a charge left (a motor without phaseStep refunds it: nothing to check)
+    press(s, F, ['forward']); // a step: half a charge left (without the Player hook it never commits: nothing to check)
     s.step(emptyInput(), 20);
     if (views(s)[2].charges === 1) return;
     press(s, F); // still needs the whole charge

@@ -1,0 +1,197 @@
+// A3 — the A2 review: a Phase step commits nothing before the motor has answered (the shared afterMotor hook), Fire's
+// evaded bodies and guards (one deflect, from deliverHit), Fire never takes the sword's downed bonus, the release
+// re-aims only at a target still there and visible, the Fire mark describes a READY shot, the clocks (tickClocks is
+// idempotent per step and clears the cues; a still Phase's refill runs from its press). The hook is driven by hand here
+// (main's Player does not call it yet): `commit` plays the Player's afterMotor call with the motor's answer.
+import { describe, expect, it } from 'vitest';
+import type { Action, EnemySpawn, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { createNinja } from '../enemies';
+import { createPlayer } from '../player';
+import { deliverHit, EVADED, makeHit } from '../shared/damage';
+import type { MotorView, PlayerOptions } from '../shared/player';
+import { chestOf } from '../shared/targeting';
+import { ABILITY, COMBAT } from '../shared/tuning';
+import { CUE_FIRE } from './playerCombat';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
+
+const real = (o: PlayerOptions) => createPlayer(o);
+type Arena = ReturnType<typeof makeArena>;
+const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
+const R = 'ability2' as Action;
+const F = 'ability3' as Action;
+const ev = (w: Arena, type: string) => w.log.filter((e) => (e[0] as string) === type).map((e) => e[1] as Record<string, unknown>);
+const views = (w: Arena) => w.kit.combat.hud().abilities!;
+const last = (w: Arena) => w.directives.at(-1)!;
+const throwTarget = (w: Arena) => (w.kit.combat.hud() as { throwTarget?: Vec3 | null }).throwTarget ?? null;
+const cues = (w: Arena) => (w.kit.combat.hud() as { affordances?: string[] }).affordances ?? [];
+const arena = (dummies: Parameters<typeof makeArena>[3] = [], level?: Parameters<typeof makeArena>[4]) => {
+  const w = makeArena(real, AT(-20, 0), 0, dummies, level);
+  w.settle();
+  for (const id of ['berserk', 'fire', 'phase'] as const) w.kit.combat.grantAbility!(id);
+  w.clear();
+  return w;
+};
+const view = (w: Arena, yaw: number, down: string[] = [], pressed: string[] = []): InputState => {
+  const i = w.input(down as never, pressed as never);
+  const c = chestOf(w.p);
+  const d = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+  i.cameraPos = { x: c.x - d.x * 3, y: c.y + 0.4, z: c.z - d.z * 3 };
+  i.aimDir = d;
+  i.cameraYaw = yaw;
+  return i;
+};
+type Hooks = { afterMotor: (ctx: unknown, self: unknown, motor: MotorView) => void; tickClocks: (ctx: unknown) => void };
+const hooks = (w: Arena) => w.kit.combat as unknown as Hooks;
+/** Play the Player's afterMotor call with the motor's answer: `moved` m along +Z, `result` (main's motor does neither). */
+const commit = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: number) => {
+  const m = w.m as MotorView;
+  const fake = { ...m, pos: { ...m.pos, z: m.pos.z + moved }, snapResult: result } as MotorView;
+  hooks(w).afterMotor(w.sim.context(emptyInput(), FIXED_DT), w.p, fake);
+};
+/** A Phase step pressed this step, with the motor's answer played through the hook in the same step. */
+const stepWith = (w: Arena, result: 'applied' | 'blocked' | undefined, moved: number) => {
+  w.step(w.input(['forward'], [F]));
+  commit(w, result, moved);
+};
+
+describe('A3 · 1: nothing a Phase step grants is published before the motor answers (afterMotor)', () => {
+  useDepth(ALL_ON);
+  it("'applied' with real displacement: the half charge, vanish + i-frames on THIS step's directive, 12 protected ticks, events with the real `to`", () => {
+    const w = arena();
+    stepWith(w, 'applied', 6);
+    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
+    expect(last(w).invulnerable).toBe(true);
+    expect(last(w).vanish).toBe(true);
+    const tp = ev(w, 'teleport');
+    expect(tp.map((e) => e.phase)).toEqual(['vanish', 'appear']);
+    expect((tp[1].to as Vec3).z).toBeCloseTo(w.p.pos.z + 6, 6);
+    let n = 1;
+    for (let k = 0; k < 30; k++) {
+      w.step();
+      if (last(w).invulnerable) n++;
+    }
+    expect(n).toBe(Math.round(ABILITY.phase.iframes / FIXED_DT));
+  });
+  it("'blocked', no answer, or an 'applied' with too little displacement: NOTHING is spent or published (a same-step hit lands)", () => {
+    for (const [result, moved] of [['blocked', 0], [undefined, 0], ['applied', 0], ['applied', ABILITY.phase.minDistance - 0.1]] as const) {
+      const w = arena();
+      stepWith(w, result, moved);
+      expect(views(w)[2].charges, `${result} ${moved}`).toBe(1);
+      expect(last(w).invulnerable, `${result} ${moved}`).toBeFalsy();
+      expect(last(w).vanish, `${result} ${moved}`).toBeFalsy();
+      expect(ev(w, 'teleport'), `${result} ${moved}`).toHaveLength(0);
+      expect(ev(w, 'abilityUsed'), `${result} ${moved}`).toHaveLength(0);
+      const r = deliverHit(w.sim.context(emptyInput(), FIXED_DT), w.p, makeHit({ id: 901, pos: AT(-20, -1) }, w.p, { kind: 'swipe', damage: 1, knockback: 0, heavy: true, poiseDamage: 80 }));
+      expect(r.applied, `${result} ${moved}: the hit lands`).toBe(true);
+    }
+  });
+  it('a refused follow-up keeps the first step\'s 12 protected ticks and its refill deadline; a very late refused attempt does not postpone the refill', () => {
+    const w = arena();
+    stepWith(w, 'applied', 6);
+    let n = 1;
+    w.step();
+    if (last(w).invulnerable) n++;
+    const before = views(w)[2].cooldown;
+    stepWith(w, 'blocked', 0);
+    if (last(w).invulnerable) n++;
+    for (let k = 0; k < 20; k++) {
+      w.step();
+      if (last(w).invulnerable) n++;
+    }
+    expect(n).toBe(12);
+    expect(views(w)[2].cooldown).toBeCloseTo(before - 21 * FIXED_DT, 6);
+    // late: 0.2 s before the refill, a refused attempt
+    w.step(emptyInput(), stepAt(ABILITY.phase.recharge) - 22 - 12);
+    stepWith(w, 'blocked', 0);
+    w.step(emptyInput(), 15);
+    expect(views(w)[2].charges).toBe(1);
+  });
+});
+
+describe('A3 · 2–3: Fire — passed bodies, one deflect, no downed bonus', () => {
+  useDepth(ALL_ON);
+  it('a body that evaded the bolt takes nothing from its later splash; the next body takes the direct hit', () => {
+    const w = arena([dummy(50, AT(-20, 7), { hp: 999 }), dummy(51, AT(-20, 8.5), { hp: 999 })]);
+    const a = w.ds[0];
+    a.receiveHit = () => EVADED;
+    w.step(view(w, 0, [], [R]));
+    w.step(view(w, 0), 65);
+    const hits = w.events('hit').filter((e) => e.kind === 'fire').map((e) => [e.targetId, e.damage]);
+    expect(hits).toEqual([[51, ABILITY.fire.damage]]);
+  });
+  it('Fire through ordinary delivery: a knocked-down real blade takes 18 from Fire, and the next sword hit still gets the downed bonus', () => {
+    const w = arena();
+    const n = createNinja({ id: 950, kind: 'ninja', pos: AT(-20, 2.1), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    (n as unknown as { health: { hp: number; max: number } }).health.hp = (n as unknown as { health: { hp: number; max: number } }).health.max = 999;
+    w.sim.add(n);
+    w.step(emptyInput(), 5);
+    deliverHit(w.sim.context(emptyInput(), FIXED_DT), n, makeHit(w.p, n, { kind: 'legSweep', damage: 1, knockback: 0 }));
+    w.step(view(w, 0));
+    expect(n.view().anim).toBe('knockdown');
+    w.step(view(w, 0, [], [R]));
+    w.step(view(w, 0), 14);
+    w.step(view(w, 0, [], ['attack']));
+    w.step(view(w, 0), 11);
+    const dmg = w.events('hit').filter((e) => e.targetId === n.id).map((e) => [e.kind, e.damage]);
+    expect(dmg).toContainEqual(['fire', ABILITY.fire.damage]);
+    expect(dmg).toContainEqual(['swipe', COMBAT.swipes[0].damage * 1.25]);
+  });
+});
+
+describe('A3 · 5–6: Fire release aim and the mark', () => {
+  useDepth(ALL_ON);
+  it('the release re-aims only at a target still present, alive and visible: dead, hidden behind cover or removed → the press direction', () => {
+    for (const status of ['dead', 'hidden', 'missing'] as const) {
+      const w = arena([dummy(50, AT(-20, 10), { hp: 999 })]);
+      w.step(view(w, 0, [], [R]));
+      const n = w.ds[0];
+      if (status === 'dead') (n as unknown as { health: { hp: number } }).health.hp = 0;
+      else if (status === 'hidden') w.sim.physics.addSolid(wall(910, -19, 0, 4, -16, 3, 4.1));
+      else w.sim.actors.splice(w.sim.actors.indexOf(n), 1);
+      n.pos.x = -15;
+      w.step(view(w, 0), 35);
+      const b = w.events('throw').find((e) => e.kind === 'fireBolt')!;
+      expect(Math.abs(b.vel.x), status).toBeLessThan(0.05);
+    }
+  });
+  it('the mark: blank while a swipe blocks the cast; the Fire pick while the shuriken is on cooldown (ammo left); the FIRST body along the bolt path', () => {
+    const busy = arena([dummy(50, AT(-20, 10), { hp: 999 })]);
+    (busy.kit.combat as unknown as { ammo: number }).ammo = 0;
+    busy.step(view(busy, 0, [], ['attack']));
+    busy.step(view(busy, 0));
+    expect(throwTarget(busy)).toBeNull();
+    const cd = arena([dummy(50, AT(-20, 11), { hp: 999 })]);
+    cd.step(view(cd, 0, [], ['throw']));
+    cd.step(view(cd, 0));
+    expect(cues(cd)).toContain(CUE_FIRE);
+    expect(throwTarget(cd)?.z).toBeCloseTo(chestOf(cd.ds[0]).z, 6);
+    const icpt = arena([dummy(50, AT(-20, 11), { hp: 999 }), dummy(51, AT(-20, 6), { hp: 999 })]);
+    (icpt.kit.combat as unknown as { ammo: number }).ammo = 0;
+    icpt.step(view(icpt, 0, [], ['lockOn' as never]));
+    icpt.step(view(icpt, 0));
+    expect(throwTarget(icpt)?.z).toBeCloseTo(6, 6);
+  });
+});
+
+describe('A3 · 4: the clocks', () => {
+  useDepth(ALL_ON);
+  it('tickClocks advances the clocks once per step (idempotent with update) and clears the cues; a still Phase is full again 10 s after its PRESS', () => {
+    const w = arena();
+    w.step(w.input([], ['ability1' as Action]));
+    const ctx = w.sim.context(emptyInput(), FIXED_DT); // (the next step's time: one tick on)
+    hooks(w).tickClocks(ctx);
+    const c1 = views(w)[0].cooldown;
+    hooks(w).tickClocks(ctx); // the same step again: nothing more
+    expect(views(w)[0].cooldown).toBeCloseTo(c1, 9);
+    expect(c1).toBeLessThan(ABILITY.berserk.cooldown);
+    expect(cues(w)).toEqual([]);
+    const s = arena();
+    s.step(s.input([], [F]));
+    expect(s.directives.at(-1)!.phased).toBe(true);
+    s.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 1);
+    expect(views(s)[2].charges).toBe(1);
+  });
+});

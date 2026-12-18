@@ -47,11 +47,11 @@ const view = (w: Arena, yaw: number, down: string[] = [], pressed: string[] = []
 const noAmmo = (w: Arena) => {
   (w.kit.combat as unknown as { ammo: number }).ammo = 0;
 };
-/** Does this motor implement MotorDirective.phaseStep (movement v4.1)? */
+/** Does the Player call combat's afterMotor hook with a motor that applies phaseStep (movement v4.x)? */
 const motorSteps = (): boolean => {
   const w = arena();
   w.step(w.input(['forward'], [F]));
-  return (w.m as { snapResult?: string }).snapResult === 'applied'; // (the motor stepped it during the press step)
+  return ev(w, 'teleport').length === 2; // (committed in the press step)
 };
 const prot = (w: Arena) => !!last(w).invulnerable || !!w.m.dodgeInvulnerable;
 
@@ -243,7 +243,7 @@ describe('A2 · 3–4: Fire — the target at the press, led at the bolt speed; 
     g.clear();
     g.step(view(g, 0, [], [R]));
     g.step(view(g, 0), 60);
-    expect(g.events('deflect').filter((e) => e.attackerId === 70)).toHaveLength(1);
+    expect(g.events('deflect').filter((e) => e.targetId === 70)).toHaveLength(1); // (deliverHit is the sole emitter)
     expect(g.events('hit').filter((e) => e.kind === 'fire')).toHaveLength(0);
     expect(side.hp()).toBe(999);
   });

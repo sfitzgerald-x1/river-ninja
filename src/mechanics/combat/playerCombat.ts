@@ -410,7 +410,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean } | null = null;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
   private phaseDir: { x: number; z: number } | null = null;
-  private phasePending: { from: Vec3; dir: Vec3 } | null = null;
+  private phasePending: { from: Vec3; dir: Vec3; gapOk: boolean } | null = null;
+  /** A3: the directive this step's update returned (afterMotor adds what a committed Phase step grants THIS step). */
+  private lastDirective: MotorDirective | null = null;
   /** A2: the Phase step's i-frames run until this combat-clock time (EXACTLY ABILITY.phase.iframes from the press). */
   private stepIframesUntil = -Infinity;
   /** A2: the last tick a protected window (a step's i-frames or the dodge's) was active, and the dodge block after a
@@ -573,8 +575,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.cameraYaw = input.cameraYaw;
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
-    this.tickClocks(ctx);
-    this.resolvePhaseStep(ctx, self, motor);
+    this.advanceClocks(ctx);
+    this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
     if (this.bus !== ctx.events) {
@@ -780,6 +782,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
     }
     this.cues = this.affordances(ctx, self, motor, d);
+    this.lastDirective = d;
     return d;
   }
 
@@ -867,10 +870,14 @@ export class PlayerCombat implements PlayerCombatModule {
     // S1: the mark names the FIRST body the throw would really hit — a swept preview of the aimed (led) path, at the
     // projectile's radius, against living hostile bodies (aim priority stays with the lock / auto pick)
     if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
-    // A2: with no shuriken in hand the mark is the FIRE pick when a charge is ready (a live lock in sight first)
-    if (!intended && this.ammo <= 0 && this.ab.fireReady() && canThrowIn(motor.mode) && !this.casting && DEPTH.throwAuto)
-      intended = this.fireTargetAt(ctx, self, motor.center(), ctx.input, true);
-    else if (this.ammo > 0) this.fireAim.clear();
+    // A3: when no shuriken can leave NOW (none in hand, on cooldown, mid-throw) the mark is the FIRE shot — only when a
+    // cast could start now (the same gates as the press: idle, a charge ready, a throwing mode), and it names the
+    // FIRST body along the bolt's own path (its speed and radius), cover first → no mark
+    const fireNow = !a && !this.casting && this.ab.fireReady() && canThrowIn(motor.mode) && !busy;
+    if (!(throwReady && this.throwPossible) && fireNow && DEPTH.throwAuto) {
+      const ft = this.fireTargetAt(ctx, self, motor.center(), ctx.input, true);
+      intended = ft ? this.firstBodyOnThrow(ctx, self, motor, ft, true) : null;
+    } else if (throwReady && this.throwPossible) this.fireAim.clear();
     this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
@@ -1442,22 +1449,25 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** The first living hostile body a throw at `aimed` would meet (straight, at COMBAT.shurikenRadius), or null when
    *  cover comes first. */
-  private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor): Actor | null {
+  private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor, bolt = false): Actor | null {
     // the projectile's own flight (straight for flatTime, then gravity) over its whole life, step by step, against every
-    // hostile body moving at its current velocity (approaching, strafing or retreating); cover first → no mark
+    // hostile body moving at its current velocity (approaching, strafing or retreating); cover first → no mark.
+    // (`bolt`: the Fire bolt — its own speed, radius and range, no gravity)
     const o = motor.center();
-    const dir = this.throwDir(ctx, self, o, ctx.input, aimed);
-    const sp = COMBAT.shurikenSpeed;
+    const dir = bolt ? this.boltDir(ctx, o, ctx.input, aimed) : this.throwDir(ctx, self, o, ctx.input, aimed);
+    const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
+    const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
+    const life = bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife;
     const vel = { x: dir.x * sp, y: dir.y * sp, z: dir.z * sp };
     const bodies: { a: Actor; box: Box3; v: Vec3 }[] = [];
     for (const a of ctx.actors) {
       if (a === self || !a.alive() || a.faction === self.faction) continue;
-      bodies.push({ a, box: inflateBox(a.bounds(), COMBAT.shurikenRadius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
+      bodies.push({ a, box: inflateBox(a.bounds(), radius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
     }
     let p = { ...o };
     const dt = FIXED_DT;
-    for (let t = 0; t < COMBAT.shurikenLife; t += dt) {
-      if (t >= COMBAT.shurikenFlatTime - EPS) vel.y -= COMBAT.shurikenGravity * dt;
+    for (let t = 0; t < life; t += dt) {
+      if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vel.y -= COMBAT.shurikenGravity * dt;
       const q = { x: p.x + vel.x * dt, y: p.y + vel.y * dt, z: p.z + vel.z * dt };
       const d = { x: q.x - p.x, y: q.y - p.y, z: q.z - p.z };
       let best: Actor | null = null;
@@ -2333,22 +2343,17 @@ export class PlayerCombat implements PlayerCombatModule {
         const w = moveDirWorld(input);
         const l = Math.hypot(w.x, w.z) || 1;
         const dir = { x: w.x / l, y: 0, z: w.z / l };
-        // A2: the MOTOR owns every rule of the step (MotorDirective.phaseStep): combat sends the direction and reads
-        // the result on the next step (resolvePhaseStep) — the events wait for 'applied'
-        this.ab.spendStep();
-        this.phaseDir = { x: dir.x, z: dir.z };
-        this.phasePending = { from: { ...motor.pos }, dir };
-        // i-frames: EXACTLY ABILITY.phase.iframes from the press — unless a protected window (a dodge's i-frames, a
-        // previous step's) ended less than iframeGap ago or is running: then the step moves without i-frames
+        // A3: the MOTOR owns every rule of the step (MotorDirective.phaseStep). Here combat only SENDS the direction and
+        // remembers the attempt: nothing is spent or published (no charge, no i-frames, no blink, no events, HUD
+        // unchanged) until afterMotor reads the motor's answer in this same step.
         const P = ABILITY.phase;
+        // i-frames, if it commits: EXACTLY ABILITY.phase.iframes from this step — unless a protected window (a dodge's
+        // i-frames, a previous step's) ended less than iframeGap ago or is running: then the step moves without them
         // (a roll whose i-frames have not started yet — dodgeIFrameStart — counts as protected: they are coming)
         const rolling = motor.mode === 'dodge' && motor.modeTime < MOVE.dodgeIFrameEnd + EPS;
         const gapOk = !motor.dodgeInvulnerable && !rolling && this.clock >= this.lastProtectedAt + P.iframeGap + FIXED_DT - EPS;
-        if (gapOk) {
-          this.stepIframesUntil = this.clock + P.iframes;
-          this.lastProtectedAt = this.clock;
-          this.dodgeBlockUntil = this.stepIframesUntil + P.iframeGap;
-        }
+        this.phaseDir = { x: dir.x, z: dir.z };
+        this.phasePending = { from: { ...motor.pos }, dir, gapOk };
       } else if (this.ab.stillReady()) {
         this.ab.startStill();
         ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'phase', pos: { ...motor.pos }, dir: forwardFromYaw(motor.yaw) });
@@ -2357,23 +2362,31 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /**
-   * The Phase step's motor result (one step after the directive): 'applied' → the abilityUsed and teleport events,
-   * with `to` = where the body really is; 'blocked' (or no movement at all, a motor that does not implement
-   * phaseStep) → the half charge and the i-frames come back, nothing is emitted.
+   * A3 — the shared afterMotor hook: the Player calls it in the SAME step, right after the motor consumed this step's
+   * directive (`motor` is the view after the step: `snapResult` answers the phaseStep just sent). A Phase step COMMITS
+   * here only on 'applied' with real displacement (≥ ABILITY.phase.minDistance): the half charge, the refill from now,
+   * the blink, the 12 protected ticks from THIS step (added to this step's directive, which the Player keeps for the
+   * hits that land later in the step) and the abilityUsed / teleport events with the real `to`. 'blocked', no answer
+   * or too short: NOTHING changes — the previous step's protection, the refill and the charges are untouched.
    */
-  private resolvePhaseStep(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  afterMotor(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const p = this.phasePending;
-    if (!p || this.phaseDir) return;
+    if (!p) return;
     this.phasePending = null;
     const moved = Math.hypot(motor.pos.x - p.from.x, motor.pos.z - p.from.z);
-    const r = motor.snapResult;
-    if (r === 'blocked' || (r === undefined && moved < ABILITY.phase.minDistance - 0.05)) {
-      this.ab.refundStep();
-      if (this.stepIframesUntil > this.clock) {
-        this.stepIframesUntil = -Infinity;
-        this.dodgeBlockUntil = -Infinity;
-      }
+    if (motor.snapResult !== 'applied' || moved < ABILITY.phase.minDistance - 1e-6) {
+      this.ab.refuseStep();
       return;
+    }
+    this.ab.spendStep();
+    const d = this.lastDirective;
+    if (d) d.vanish = true;
+    if (p.gapOk) {
+      const P = ABILITY.phase;
+      this.stepIframesUntil = this.clock + P.iframes;
+      this.lastProtectedAt = this.clock;
+      this.dodgeBlockUntil = this.stepIframesUntil + P.iframeGap;
+      if (d) d.invulnerable = true;
     }
     const to = { ...motor.pos };
     ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'phase', pos: p.from, dir: p.dir, to: { ...to } });
@@ -2382,10 +2395,17 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /**
-   * Advance the ability clocks to the sim time of `ctx` (cooldowns, recharges, active time). Called by update — and,
-   * where the Player supports it, every step the Player does NOT call update (hurt): no clock pauses in hitstun.
+   * The shared tickClocks hook: the Player calls it on every step it does NOT call update (hurt, dead): the ability
+   * clocks advance in sim time (once per step whoever calls: idempotent), and nothing is advertised meanwhile (the
+   * presses of such a step are ignored, so the cues are cleared).
    */
   tickClocks(ctx: SimContext): void {
+    this.advanceClocks(ctx);
+    this.cues = [];
+    this.throwTargetNow = null;
+  }
+  /** Advance the ability clocks to the sim time of `ctx` (at most once per step). */
+  private advanceClocks(ctx: SimContext): void {
     const dt = Number.isNaN(this.abilityTime) ? ctx.dt : Math.max(0, ctx.time - this.abilityTime);
     this.abilityTime = ctx.time;
     if (dt > 0) this.ab.tick(dt);
@@ -2424,7 +2444,9 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     const F = ABILITY.fire;
     const chest = motor.center();
-    const dir = c.target && c.target.alive() ? this.boltDir(ctx, chest, ctx.input, c.target) : c.dir;
+    const t0 = c.target;
+    const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && (t0.view().presence ?? 1) >= PHANTOM.hittablePresence && ctx.physics.lineOfSight(chest, chestOf(t0));
+    const dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
     const spec = {
       ownerId: self.id,
       faction: self.faction,
@@ -2438,7 +2460,7 @@ export class PlayerCombat implements PlayerCombatModule {
       life: F.range / F.boltSpeed,
     };
     const shadow = !!c.shadow;
-    const bolt = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact));
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds()));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
@@ -2451,7 +2473,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor): 'ok' | 'evaded' | 'refused' {
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set()): 'ok' | 'evaded' | 'refused' {
     const F = ABILITY.fire;
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
@@ -2461,17 +2483,16 @@ export class PlayerCombat implements PlayerCombatModule {
         thrown: true,
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
+    // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)
     if (contact) {
-      const res = this.strikeHit(ctx, contact, hitOf(contact, true));
+      const res = deliverHit(ctx, contact, hitOf(contact, true));
       if ((res as { evaded?: boolean }).evaded) return 'evaded';
-      if (!res.applied) {
-        ctx.events.emit('deflect', { attackerId: contact.id, targetId: self.id, pos: { ...at } });
-        return 'refused';
-      }
+      if (!res.applied) return 'refused';
     }
     for (const t of targetsInSphere(ctx, at, F.burstRadius, hostileTo(self.faction))) {
-      if (t === contact || !clearPath(ctx, at, t.bounds())) continue;
-      this.strikeHit(ctx, t, hitOf(t, false));
+      // a body the bolt has PASSED (it dodged / evaded the bolt) takes nothing from its later splash
+      if (t === contact || passed.has(t.id) || !clearPath(ctx, at, t.bounds())) continue;
+      deliverHit(ctx, t, hitOf(t, false));
     }
     return 'ok';
   }
@@ -2490,6 +2511,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (this.phaseDir) {
       out.phaseStep = this.phaseDir;
+      out.allowDodge = false; // (one movement verb per step)
       this.phaseDir = null;
     }
     // the cast: an upper-body overlay (like the throw: it never slows a run)

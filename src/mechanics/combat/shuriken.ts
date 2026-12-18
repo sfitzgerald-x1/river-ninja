@@ -69,6 +69,10 @@ export class Shuriken implements Cuttable {
   readonly kind: ProjectileView['kind'];
   /** Bodies that evaded it (i-frames): it passes through them for the rest of its flight. */
   private readonly passed = new Set<number>();
+  /** The bodies this projectile has passed through (they evaded it). */
+  passedIds(): ReadonlySet<number> {
+    return this.passed;
+  }
   /** Flight direction at the moment it stuck (arrow view). */
   private stuckDir: Vec3 = { x: 0, y: 0, z: 1 };
 

@@ -68,7 +68,9 @@ export class AbilityState {
     if (this.stillLeft > 0) {
       this.stillLeft = Math.max(0, this.stillLeft - dt);
       if (this.stillLeft <= EPS) this.endStill();
-    } else if (this.phaseCharge < 1) {
+    }
+    // A3: the refill runs from the last USE's press (a step, or the still form's activation) — also while invisible
+    if (this.phaseCharge < 1) {
       this.phaseSince += dt;
       if (this.phaseSince >= ABILITY.phase.recharge - EPS) this.phaseCharge = 1;
     }
@@ -96,27 +98,26 @@ export class AbilityState {
   stillReady(): boolean {
     return this.unlocked('phase') && this.stillLeft <= 0 && this.phaseCharge >= ABILITY.phase.stillCost - EPS;
   }
+  /** A3: commit a Phase step the MOTOR applied (half a charge, the refill from now, the blink). */
   spendStep(): void {
     this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stepCost);
     this.phaseSince = 0;
     this.vanishLeft = ABILITY.phase.vanish;
   }
-  /** The motor reported the snap 'blocked': nothing moved — the half charge comes back. */
-  /** Phase steps the motor refused (bench / tests). */
+  /** Phase steps the motor refused or did not answer (bench / tests): nothing was spent. */
   stepsRefunded = 0;
-  refundStep(): void {
+  refuseStep(): void {
     this.stepsRefunded++;
-    this.phaseCharge = Math.min(1, this.phaseCharge + ABILITY.phase.stepCost);
-    this.vanishLeft = 0;
   }
+  /** The still form: the whole charge; the refill runs from this press (full again ABILITY.phase.recharge later). */
   startStill(): void {
     this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stillCost);
+    this.phaseSince = 0;
     this.stillLeft = ABILITY.phase.invisible;
   }
-  /** The invisibility ends (attack, damage, hazard, time): the recharge starts now. */
+  /** The invisibility ends (attack, damage, hazard, time); the refill already runs from its press. */
   endStill(): void {
     this.stillLeft = 0;
-    this.phaseSince = 0;
   }
 
   /** AbilityView for all three, in ABILITY_ORDER (locked ones greyed). */
@@ -127,7 +128,7 @@ export class AbilityState {
         return { id, unlocked, cooldown: this.berserkCd, cooldownMax: ABILITY.berserk.cooldown, ...(this.berserkLeft > 0 ? { active: this.berserkLeft } : {}) };
       if (id === 'fire')
         return { id, unlocked, cooldown: this.fireCharges < ABILITY.fire.charges ? this.fireRecharge : 0, cooldownMax: ABILITY.fire.recharge, charges: this.fireCharges, chargesMax: ABILITY.fire.charges };
-      const left = this.phaseCharge < 1 && this.stillLeft <= 0 ? Math.max(0, ABILITY.phase.recharge - this.phaseSince) : this.phaseCharge < 1 ? ABILITY.phase.recharge : 0;
+      const left = this.phaseCharge < 1 ? Math.max(0, ABILITY.phase.recharge - this.phaseSince) : 0;
       return { id, unlocked, cooldown: left, cooldownMax: ABILITY.phase.recharge, charges: this.phaseCharge, chargesMax: 1, ...(this.stillLeft > 0 ? { active: this.stillLeft } : {}) };
     });
   }
