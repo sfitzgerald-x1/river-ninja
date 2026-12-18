@@ -27,8 +27,11 @@ describe('bench honesty: every cue goes through the reaction rule', () => {
         } else if (a.actedAt !== null) {
           acted++;
           expect(a.predicted).not.toBeNull();
-          expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! + a.err - 1e-9);
-          expect(a.actedAt - (a.predicted! + a.err)).toBeLessThan(DT + 1e-9);
+          // RULE 2b: a drawn hit area (the leap's ring) is entered only after its hit resolved — the error as lateness
+          const err = a.kind === 'slam' ? Math.abs(a.err) : a.err;
+          if (a.kind === 'slam') expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! - 1e-9);
+          expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! + err - 1e-9);
+          expect(a.actedAt - (a.predicted! + err)).toBeLessThan(DT + 1e-9);
         }
       }
       for (const c of r.cues ?? []) {

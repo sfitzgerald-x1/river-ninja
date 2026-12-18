@@ -164,7 +164,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (atk?.startsWith('flurry')) kingSwingHits++;
       lastBlow = { src: atk ? `king/${atk}` : 'bandit', henchAlive: living().filter(isBandit).length, phase: king ? king.bossInfo().phase : 0, t: w.sim.time };
       playerHits.push(w.sim.time);
-      let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
+      const kst = king ? king.currentState() : '';
+      let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : kst === 'recover' || kst === 'stun' || kst === 'stagger' ? 'bandit (King in an opening)' : 'bandit (between his attacks)';
       if (src === 'king/charge') {
         // was the charge's tell one this player missed (decent: 20 % of tells), or answered too late?
         const tell = [...tells].reverse().find((t) => t.enemy === king!.id && t.kind === 'rush');
@@ -300,11 +301,14 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const go: Action[] = distXZ(p.pos, t.pos) > (isKing(t) ? 2.6 : 1.9) ? ['forward'] : [];
     return n % 7 === 0 ? aimed(p, t, go, ['attack']) : aimed(p, t, go);
   };
+  /** RULE 2b: an attack that DRAWS its hit area (the leap's landing ring) is never entered early — the bot waits outside
+   *  the edge and goes in when the hit has resolved; its timing error applies only as lateness. */
+  const antErr = (a: Anticipation): number => (a.kind === 'slam' ? Math.abs(a.err) : a.err);
   /** RULE 2 + 3: act on the anticipated opening at (predicted moment + timing error), only if the tell was seen and
    *  the bot can reach him in time (decided once); while it lasts, close and strike in rhythm. */
   const anticipated = (now: number, k: BanditKing | null, kd: number): InputState | null => {
     if (!ant || ant.miss || ant.predicted === null || !k) return null;
-    if (now < ant.predicted + ant.err - 1e-9) return null;
+    if (now < ant.predicted + antErr(ant) - 1e-9) return null;
     const K = BANDIT_KING;
     const nominal = ant.kind === 'slash' ? K.flurry.recover : ant.kind === 'slam' ? K.chop.recover : ant.kind === 'throw' ? KING_AI.throwRecover : ant.hitWall ? K.charge.wallStun : K.charge.recover;
     if (!ant.decided) {
