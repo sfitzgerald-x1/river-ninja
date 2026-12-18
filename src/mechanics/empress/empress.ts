@@ -39,7 +39,7 @@ export const EMPRESS_AI = {
   keepMin: 8, // m: the band she keeps from the player
   keepMax: 14,
   dashSub: 0.2, // m sub-steps of a dash (each checked)
-  hopRange: 8, // m: a pillar top within this horizontal distance can be hopped onto
+  hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
   hopTime: 0.55,
   hopArc: 1.6, // m above the straight line at mid-hop
   pillarStay: 6, // s at most on one pillar before she moves on
@@ -640,6 +640,9 @@ export class EmpressActor implements BossActor {
     const P = this.perceived;
     const d = distXZ(this.pos, P);
     this.wantYaw = yawToward(this.pos, P);
+    // R4: he closes within closeDash and her dash is ready → she dashes to her band first (her landing recovery is not
+    // 'move': no dash out of it); only when he is on her before the dash is back does she cut
+    if (this.grounded && d < EMPRESS_AI.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
     // close in on her while she stands: the two-cut, then a dash away
     if (this.grounded && d <= EMPRESS.twoCut.range && this.cutCd <= 0 && Math.abs(P.y - this.pos.y) < 1.2) {
       if (this.startCut(ctx)) return;
@@ -656,7 +659,7 @@ export class EmpressActor implements BossActor {
       }
     }
     // cast when ready, in the band
-    if (this.castCd <= 0 && this.grounded && d >= EMPRESS_AI.keepMin - 2 && d <= EMPRESS_AI.keepMax + 6) {
+    if (this.castCd <= 0 && this.grounded && d >= EMPRESS_AI.keepMin - 1 && d <= EMPRESS_AI.keepMax + 6) {
       const n = this.phase() === 2 ? 2 : 1;
       const patterns: Pattern[] = [];
       for (let i = 0; i < n; i++) patterns.push(this.pickPattern());
@@ -717,7 +720,8 @@ export class EmpressActor implements BossActor {
     const feet = { x: p.x, y: g.y, z: p.z };
     if (!phys.isFree(bodyBox({ pos: { x: p.x, y: g.y + 0.05, z: p.z }, radius: R, height: H - 0.1 }))) return false;
     if (hazardAt(phys, feet)) return false;
-    if (this.fire!.burns(ctx, feet, 'player')) return false; // never into her own fire
+    // never INTO her own fire (standing in it already — after a cast at a player beside her — she may dash out through it)
+    if (this.fire!.burns(ctx, feet, 'player') && !this.fire!.burns(ctx, this.pos, 'player')) return false;
     if (!this.insideCourt(p, R + 0.2)) return false;
     // no bodies
     for (const a of ctx.actors) {
@@ -810,9 +814,9 @@ export class EmpressActor implements BossActor {
       const d = distXZ(top, this.pos);
       if (d > EMPRESS_AI.hopRange || d < 1.5) continue;
       const dp = distXZ(top, P);
-      if (dp < EMPRESS_AI.keepMin - 1 || dp > EMPRESS_AI.keepMax + 2) continue;
+      if (dp < 4 || dp > EMPRESS_AI.keepMax + 4) continue; // away from him (a pillar top is out of his sword reach anyway)
       if (!ctx.physics.isFree(bodyBox({ pos: { ...top, y: top.y + 0.05 }, radius: R, height: H - 0.1 }))) continue;
-      const score = -d;
+      const score = -d * 0.3 - Math.abs(dp - (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2) * 0.5;
       if (score > bestScore) {
         bestScore = score;
         best = top;

@@ -205,11 +205,11 @@ describe('avoidance windows with the real player (≥ 8 consecutive input frames
 describe('breaks, reach and the punish windows', () => {
   const levitating = (w: Court) => ['rise', 'charge'].includes(w.empress.debug().act);
 
-  it('three shuriken hits in one levitation break the cast: she drops, stunned breakStun s (× 1.5 damage)', () => {
+  it('breakShurikens (4) shuriken hits in one levitation break the cast: she drops, stunned breakStun s (× 1.5 damage)', () => {
     const w = forced('fan');
     w.run(3, () => w.input(), () => levitating(w));
     expect(levitating(w)).toBe(true);
-    for (let i = 0; i < 3; i++) deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: 'shuriken', damage: 8, knockback: 1 }));
+    for (let i = 0; i < EMPRESS.levitate.breakShurikens; i++) deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: "shuriken", damage: 8, knockback: 1 }));
     expect(w.empress.debug().act).toBe('drop');
     expect(w.empress.stats.breaks).toBe(1);
     w.run(0.6);

@@ -48,6 +48,16 @@ export interface FightResult {
   shurikenHitsOnHer: number;
   berserks: number;
   deflected: number;
+  /** Mean distance her ↔ player while engaged (m), dashes and pillar hops per minute. */
+  meanDist: number;
+  dashesPerMin: number;
+  hopsPerMin: number;
+  /** Casts after which the player hit her during her landing recovery. */
+  punished: number;
+  /** Heavy tells that started while her fire was in the air / about to land (R2: should be 0). */
+  heavyTellsInFire: number;
+  /** Closest gap between two damaging hits on the player from different attackers (s). */
+  closestGap: number;
 }
 
 export interface FightOptions {
@@ -97,6 +107,23 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   const tells: Tell[] = [];
   const slow = kind === 'decent';
   w.sim.events.on('enemyTelegraph', (e) => o.trace?.(`  TELL ${w.sim.time.toFixed(2)} ${e.enemyId} ${e.kind} ${e.duration.toFixed(2)} d=${distXZ(p.pos, w.enemies.find((x) => x.id === e.enemyId)!.pos).toFixed(1)}`));
+  let heavyTellsInFire = 0;
+  w.sim.events.on('enemyTelegraph', (e) => {
+    if (e.enemyId !== E.id && (E.effects.length > 0 || E.boltIds().length > 0)) heavyTellsInFire++;
+  });
+  const dmgHits: { t: number; by: number }[] = [];
+  w.sim.events.on('playerDamaged', () => void 0);
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId === p.id && e.damage > 0) dmgHits.push({ t: w.sim.time, by: e.attackerId });
+  });
+  let punished = 0;
+  let punishedThis = false;
+  w.sim.events.on('hit', (e) => {
+    if (e.attackerId === p.id && e.targetId === E.id && E.debug().act === 'recover' && !punishedThis) {
+      punishedThis = true;
+      punished++;
+    }
+  });
   w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: slow && rng.next() < 0.2, react: slow ? 0.25 + rng.range(-0.04, 0.04) : 0 }));
   /** Effects (line / ring) the bot noticed: missed ones are ignored, noticed ones only after the reaction delay. */
   const noticed = new Map<object, { at: number; miss: boolean }>();
@@ -238,7 +265,13 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         if (Math.abs(side) <= EMPRESS.line.halfWidth + 1.2) {
           const s = side >= 0 ? 1 : -1;
           const goal = { x: p.pos.x + nx * s * 4, y: 0, z: p.pos.z + nz * s * 4 };
-          return at(E.pos, [...keysToward(E.pos, goal), 'sprint']);
+          const keys = keysToward(E.pos, goal);
+          if (p.motor.mode !== 'dodge' && keys.length) {
+            dodgeDir = keys;
+            dodgeHold = 20;
+            return at(E.pos, keys, ['dodge']);
+          }
+          return at(E.pos, [...keys, 'sprint']);
         }
       }
       // 1c. fan bolts coming at him: a sideways roll as they arrive
@@ -261,6 +294,12 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
           dodgeHold = 22;
           return at(E.pos, dodgeDir, ['dodge']);
         }
+      }
+      // 1e. standing in burning ground: walk out first (unless a strike lands within 0.3 s — answered below)
+      const imminent = tells.some((t) => !t.miss && t.kind !== 'fire' && now - t.t >= t.react && t.dur - (now - t.t) < 0.3 && t.dur - (now - t.t) > -0.1);
+      if (burningAt(p.pos) && !imminent) {
+        const s = safeSpot();
+        if (s) return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
       }
       // 1d. heavy tells / her two-cut (as the heavy bench answers them)
       const urgent = tells
@@ -296,11 +335,6 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
           }
           if (left > 0) return at(owner.pos, distXZ(p.pos, owner.pos) < 3 ? ['back'] : []);
         }
-      }
-      // 1e. standing in burning ground: walk out
-      if (burningAt(p.pos)) {
-        const s = safeSpot();
-        if (s) return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
       }
     }
     // 2. OFFENCE
@@ -344,7 +378,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // 2c. HEAVIES FIRST (the heavy bench's way): punish an open heavy — a charge spin into a long recovery, else the
     // combo — and otherwise hold 2.4–3.0 m from the nearest one, waiting for its strike to answer and punish
     const liveH = heavies.filter((h) => h.alive());
-    const hOpen = liveH.filter((h) => h.view().anim === 'recover' || h.view().anim === 'stagger').sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (hOpen) {
       if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const hd = hOpen.debug();
@@ -399,11 +433,21 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   };
 
   let t = 0;
+  let distSum = 0;
+  let distN = 0;
+  let lastAct = '';
   let lastTrace = '';
   const maxT = o.maxTime ?? 180;
   for (let k = 0; k < Math.round(maxT / DT) && E.alive() && p.alive(); k++) {
     w.step(policy());
     t += DT;
+    if (E.alive()) {
+      distSum += distXZ(E.pos, p.pos);
+      distN++;
+      const a = E.debug().act;
+      if (a === 'recover' && lastAct !== 'recover') punishedThis = false;
+      lastAct = a;
+    }
     if (o.trace) {
       const d = E.debug();
       const s = `${d.act}`;
@@ -425,6 +469,16 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     shurikenHitsOnHer: herHits,
     berserks,
     deflected,
+    meanDist: distN ? distSum / distN : 0,
+    dashesPerMin: (E.stats.dashes / Math.max(1e-9, t)) * 60,
+    hopsPerMin: (E.stats.hops / Math.max(1e-9, t)) * 60,
+    punished,
+    heavyTellsInFire,
+    closestGap: (() => {
+      let g = Infinity;
+      for (let i = 0; i < dmgHits.length; i++) for (let j = i + 1; j < dmgHits.length; j++) if (dmgHits[i].by !== dmgHits[j].by) g = Math.min(g, Math.abs(dmgHits[i].t - dmgHits[j].t));
+      return g;
+    })(),
   };
 }
 
