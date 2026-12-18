@@ -61,7 +61,31 @@ export function riverGeometry(r: River) {
       }
     }
     if (!i) fan(0, start, Math.PI / 2, Math.PI);
-    if (after) fan(length, end, -Math.sign(after) * Math.PI / 2, after);
+    if (after) {
+      fan(length, end, -Math.sign(after) * Math.PI / 2, after);
+      // Across a sloped inside bend, the nearest-segment rule can jump in Y.
+      // Stitch the two one-sided heights vertically along the shared bisector;
+      // don't smear the step through either reach (or change its footprint).
+      const nextLength = Math.hypot(r.points[i + 2].x - b.x, r.points[i + 2].y - b.y);
+      const k = Math.abs(Math.tan(after / 2));
+      // The projected distance into either reach is k * radius. Intersect
+      // that line with both linearly varying widths and stop at the first bank.
+      const radius = (width: number, len: number) => end / (1 + k * (end - width) / len);
+      const reach = Math.min(radius(start, length), radius(r.widths[i + 2] / 2, nextLength));
+      const u = Math.sign(after) * reach, inset = k * reach;
+      if (end > 0 && inset > 0 && inset < Math.min(length, nextLength)) {
+        const y = r.surfaceY[i + 1];
+        const y0 = T.MathUtils.lerp(y, r.surfaceY[i], inset / length);
+        const y1 = T.MathUtils.lerp(y, r.surfaceY[i + 2], inset / nextLength);
+        if (Math.abs(y1 - y0) > .00001) {
+          const x = b.x - inset * t.x - u * t.y, z = b.y - inset * t.y + u * t.x;
+          const base = positions.length / 3;
+          positions.push(b.x, y, b.y, x, y0, z, x, y1, z);
+          uv.push(0, along + length, u / end, along + length - inset, u / end, along + length + inset);
+          indices.push(base, base + 1, base + 2);
+        }
+      }
+    }
     if (i === tangents.length - 1) fan(length, end, -Math.PI / 2, Math.PI);
     along += length;
   }

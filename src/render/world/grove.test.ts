@@ -10,7 +10,7 @@ import { plantGeometry } from './trees';
 function release(grove: Grove) {
   for (const mesh of grove.meshes) mesh.dispose();
   for (const geometry of new Set(grove.meshes.map(m => m.geometry))) geometry.dispose();
-  (grove.meshes[0].material as T.Material).dispose();
+  for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
 it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blade on %s and caps tips at both LODs', fixture => {
@@ -58,6 +58,24 @@ it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blad
   release(grove);
 });
 
+it('omits redundant decor tufts inside cover, but keeps shrubs and separate elevations', () => {
+  const level = makeTestLevel();
+  level.terrain = terrainFromFn(0, 0, 1, 11, 11, x => x * .5);
+  level.zones = [{ id: 1, kind: 'grass', box: box3(0, 0, 0, 6, 4.2, 6) }];
+  level.decor = [[3, 1.5], [4, 2], [3, 7], [8, 4]].map(([x, y], id) => ({
+    id, kind: 'grass', tag: id === 1 ? 'bush' : undefined, pos: { x, y, z: 3 }, scale: 1, yaw: 0, seed: id,
+  }));
+  const grove = new Grove(level);
+  for (const z of [0, 50]) {
+    grove.update(new T.Vector3(2, 2, z));
+    const count = (kind: string) => grove.meshes.filter(m => m.name.startsWith(kind)).reduce((n, m) => n + m.count, 0);
+    expect(count('grass')).toBe(2);
+    expect(count('bush')).toBe(1);
+    expect(count('cover')).toBeGreaterThan(0);
+  }
+  release(grove);
+});
+
 it('shares geometry but lets each camera cull stands behind it after LOD changes', () => {
   const level = makeTestLevel();
   level.zones = [];
@@ -75,6 +93,21 @@ it('shares geometry but lets each camera cull stands behind it after LOD changes
   release(grove);
 });
 
+it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding without a second trunk at either LOD', kind => {
+  const level = makeTestLevel();
+  level.zones = [];
+  level.solids = [{ id: 1, tag: 'trunk', climbable: true, material: 'wood',
+    box: box3(-99.628, 3.4, -140.215, -99.027, 10.7, -139.615) }];
+  level.decor = [{ id: 1, kind, pos: { x: -99.328, y: 3.5, z: -139.915 }, yaw: 1.72, scale: 1.25, seed: 57 }];
+  const grove = new Grove(level);
+  expect(grove.meshes.map(m => m.name)).toEqual([`${kind}-3-near`, `${kind}-3-far`]);
+  for (const mesh of grove.meshes) {
+    mesh.geometry.computeBoundingBox();
+    expect(mesh.geometry.boundingBox!.min.y).toBeGreaterThan(.5);
+  }
+  release(grove);
+});
+
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {
   for (const kind of ['pine', 'blossom', 'bamboo', 'grass', 'reeds', 'bush'] as const) {
     const near = plantGeometry(kind, 0, true), far = plantGeometry(kind, 0, false);
@@ -87,8 +120,8 @@ it('uses volumetric vegetation at both distances; far trees reduce mesh cost', (
   }
 });
 
-it('keeps the wood gutter opaque and tapers each foliage dab to transparent edges', () => {
-  const stamp = fanBrush();
+it.each([false, true])('keeps the wood gutter opaque and tapers foliage edges (blossom %s)', blossom => {
+  const stamp = fanBrush(blossom);
   const rgba = stamp.image.data!;
   const alpha = (u: number, v: number) => rgba[(Math.floor(v * 512) * 512 + Math.floor(u * 512)) * 4 + 3];
   expect(alpha(.04, .04)).toBe(255);

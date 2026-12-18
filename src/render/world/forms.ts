@@ -2,7 +2,11 @@ import * as T from 'three';
 import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 
-const ink = '#23232b', timber = '#333137', tile = '#414e5e', ivory = '#f4eadd';
+const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
+const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
+// Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
+const bark = '#23262b', cane = '#414945';
+const finishes = new Map([[bark, 6], [cane, 7], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -40,9 +44,10 @@ export class Forms {
     mat.multiply(new T.Matrix4().makeRotationZ(tilt).scale(new T.Vector3(w, h, d)).setPosition(x, y, z));
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
+    const finish = finishes.get(color) ?? 0;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
-      this.points.push(v.x, v.y, v.z); this.colors.push(red, green, blue);
+      this.points.push(v.x, v.y, v.z); this.colors.push(red, green, blue, finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
@@ -60,7 +65,9 @@ export class Forms {
     this.box('#293746', 0, y + .6 * h, 0, w * .98, .28 * h, d * .98);
     const count = Math.max(1, Math.ceil(w / .38)), pitch = w / count;
     for (let j = 0; j < count; j++) {
-      this.box(j % 2 ? '#516276' : tile, (j + .5) * pitch - w / 2, y + .87 * h, 0, pitch, .26 * h, d);
+      const x = (j + .5) * pitch - w / 2;
+      this.box(j % 2 ? tileLight : tile, x, y + .87 * h, 0, pitch, .26 * h, d);
+      if (j % 2 === 0) this.box(timber, x, y + .29 * h, 0, pitch * .47, .31 * h, d + .083);
     }
   }
 
@@ -80,22 +87,44 @@ export class Forms {
 
   private dwelling(y: number, w: number, h: number, d: number) {
     this.box(ivory, 0, y + h / 2, 0, w, h, d);
-    for (const side of [-1, 1]) {
-      for (let i = -3; i <= 3; i++) {
-        const z = side * d * .5;
-        this.box(timber, w * i / 6, y + h / 2, z, .14, h, .15);
-        if (i < 3) this.box(ink, w * (i + .5) / 6, y + h * .61, z, w * .11, h * .29, .06);
+    const yaw = this.yaw;
+    // Recessed paper screens with ink rails; the shorter ends have a split
+    // indigo shop curtain. Keep the relief shallow even on playable towers.
+    for (let face = 0; face < 4; face++) {
+      this.yaw = yaw + face * Math.PI / 2;
+      const span = face % 2 ? d : w, z = (face % 2 ? w : d) / 2;
+      const bays = span < 7 ? 4 : 6, pitch = span / bays, top = y + h;
+      const storey = Math.min(h, 3.55);
+      for (const f of [.07, .24, .64]) this.box(timber, 0, top - f * storey, z, span, .123, .134);
+      for (let i = 0; i <= bays; i++) {
+        const x = pitch * (i - bays / 2);
+        this.box(timber, x, y + h / 2, z, .143, h, .148);
+        if (i === bays) break;
+        const door = face % 2 && h < 5 && Math.abs(i + .5 - bays / 2) < 1;
+        if (!door && i % 3 === 0) continue;
+        const cx = x + pitch / 2;
+        this.box(ink, cx, top - .437 * storey, z, pitch * .92, .393 * storey, .056);
+        this.box(paper, cx, top - .437 * storey, z + .03, pitch * .82, .336 * storey, .024);
+        if (door) {
+          this.box(wood, cx, top - .82 * storey, z, pitch * .92, .36 * storey, .07);
+          this.box('#263442', cx, top - .305 * storey, z + .068, pitch * .95, .21 * storey, .025);
+          this.add(stone, ivory, cx, top - .306 * storey, z + .083, .28, .28, .026);
+        }
       }
-      this.box(timber, 0, y + h * .41, side * d * .5, w, .14, .13);
-      this.box(timber, side * w * .5, y + h * .82, 0, .13, .16, d);
+      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span, .19, .18);
     }
+    this.yaw = yaw;
   }
 
   solid(s: Solid) {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
-    if (s.material === 'roof') this.landing(0, w, h, d);
+    if (s.tag === 'trunk' && h > Math.max(w, d)) {
+      // No root flare, yaw, taper or solid-independent scaling at the contact faces.
+      this.box(s.material === 'bamboo' ? cane : bark, 0, h / 2, 0, w, h, d);
+      return; // No projecting cliff grips on narrow trunks.
+    } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material === 'rock' || s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
@@ -125,7 +154,9 @@ export class Forms {
         this.add(stone, color, T.MathUtils.clamp(x, -limit, limit), T.MathUtils.clamp(y, ry, h - ry),
           side * (d / 2 - depth * .5 + .092), width * k, height * k, depth, angle);
       };
-      for (const side of [-1, 1]) {
+      // Mineral splinters on rock only. On low earth shelves their clipped
+      // profiles repeat like a row of teeth; let the slope wash carry the edge.
+      if (s.material === 'rock') for (const side of [-1, 1]) {
         for (let i = -w / 2; i < w / 2; i += r.range(.42, 1.24)) {
           const size = Math.min(h, r.range(.85, 3.7));
           vein(r.pick(['#141e25', '#283949', '#7590a0']), i, h - size * .51, side, .37, size, .22, r.range(-.16, .16));
@@ -153,7 +184,7 @@ export class Forms {
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : 0, body = h - cap;
-      this.box(s.material === 'bamboo' ? '#545756' : '#77746e', 0, body / 2, 0, w, body, d);
+      this.box(s.material === 'bamboo' ? '#545756' : wood, 0, body / 2, 0, w, body, d);
       if (s.tag === 'gate') {
         this.landing(body, w, cap, d);
         this.box(ink, 0, .19, 0, w, .38, d + .14);
@@ -161,6 +192,16 @@ export class Forms {
           this.box('#61392b', side * (w / 2 - .19), body * .5, 0, .38, body, d + .1);
           this.box(ink, 0, body * .51, side * (d / 2 + .02), w * .41, Math.min(.97, body * .7), .06);
           for (let j = -1; j <= 1; j++) this.add(stone, '#cc9b56', j * w * .11, body * .51, side * (d / 2 + .06), .22, .35, .07, j * .38);
+        }
+      } else if (s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5) {
+        if (w < d) this.yaw = Math.PI / 2;
+        const span = Math.max(w, d), thick = Math.min(w, d), posts = Math.ceil(span / 2.4);
+        this.box(ink, 0, h * .91, 0, span, h * .18, thick + .088);
+        this.box(timber, 0, h * .22, 0, span, h * .1, thick + .06);
+        for (let i = 0; i <= posts; i++) {
+          const x = (i / posts - .5) * (span - .2);
+          this.box('#862d1d', x, h * .5, 0, .156, h, thick + .126);
+          this.box(ink, x, h * .95, 0, .20, h * .16, thick + .158);
         }
       } else if (s.tag === 'bridge') {
         if (w > d) this.yaw = Math.PI / 2;
@@ -205,7 +246,7 @@ export class Forms {
         const stoneLamp = d.kind === 'stoneLantern';
         this.box(stoneLamp ? '#777e85' : ink, 0, 1, 0, .13, 2, .13);
         this.box(ink, 0, 1.38, 0, .52, .11, .52);
-        this.box('#ffac52', 0, 1.66, 0, .4, .52, .4);
+        this.box(lamp, 0, 1.66, 0, .4, .52, .4);
         for (const x of [-.2, .2]) for (const z of [-.2, .2]) this.box(ink, x, 1.66, z, .042, .53, .042);
         this.box('#78492f', 0, 1.66, 0, .41, .025, .41);
         this.eaves(1.98, .74, .24, .74); break;
@@ -234,6 +275,23 @@ export class Forms {
     }
   }
 
+  // One gate leaf in local coordinates; both faces get iron straps and studs.
+  door(width: number, height: number, depth: number) {
+    this.origin.set(0, 0, 0); this.yaw = 0; this.scale = 1;
+    const n = Math.max(3, Math.round(width / .35)), pitch = width / n;
+    this.box(ink, 0, 0, 0, width, height, depth * .88);
+    for (let i = 0; i < n; i++) {
+      const x = (i + .5) * pitch - width / 2;
+      this.box(i % 2 ? wood : cedar, x, 0, 0, pitch * .948, height * .997, depth * .92);
+      for (const j of [-1, 0, 1]) for (const side of [-1, 1]) {
+        this.add(stone, '#ca9a65', x, j * height * .36, side * depth * .486,
+          pitch * .26, height * .03, depth * .028);
+      }
+    }
+    for (const j of [-1, 0, 1]) this.box(ink, 0, j * height * .36, 0, width, height * .069, depth * .974);
+    for (const side of [-1, 1]) this.box(timber, side * width * .464, 0, 0, width * .072, height, depth);
+  }
+
   ladder(z: Zone) {
     const { min, max } = z.box;
     const w = Math.max(max.x - min.x, max.z - min.z), h = max.y - min.y;
@@ -246,7 +304,7 @@ export class Forms {
   mesh(material: T.Material) {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
-    g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 3, true));
+    g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
     this.points = []; this.colors = []; this.indices = [];
     return new T.Mesh(g, material);
