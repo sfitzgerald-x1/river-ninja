@@ -7,7 +7,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { LevelBuilder } from './builder';
 import { fort } from './fort';
 import { crate, house, lowWall } from './structures';
-import { tree } from './forest';
+import { GROVE_DATA, tree } from './forest';
 import { TREE, trunkHalfWidth } from './metrics';
 import { rectXZ, TerrainComposer } from './terrain';
 import { validateLevel, vineProblems } from './validate';
@@ -93,32 +93,81 @@ describe('validateLevel', () => {
     }, /bamboo grove at .* thicket zones cover 0 of its 25 canes/);
   });
 
-  it('bamboo (valley): clump gaps, corridors along and across, ground-following zones off lanes, pebble-sized decor rocks', () => {
+  it('bamboo (valley): soft canes, the density rules (clump gaps, ≤ 0.7 / m², 1.6 m footpaths, a clearing), corridors, ground-following zones off lanes, pebble-sized decor rocks', () => {
     const lv = buildRiverValley(1);
+    /** A mutated copy keeps the original's grove data (paths, clearings) for the validator. */
+    const copy = (): Level => {
+      const l = structuredClone(lv);
+      GROVE_DATA.set(l, GROVE_DATA.get(lv)!);
+      return l;
+    };
     const has = (l: Level, re: RegExp) => validateLevel(l).some((m) => re.test(m));
     expect(validateLevel(lv)).toEqual([]);
-    const canes = () => lv.solids.filter((s) => s.material === 'bamboo');
-    // a cane of one clump pushed 0.4 m from another clump's cane
+    const canes = () => lv.decor.filter((d) => d.kind === 'bamboo');
+    expect(lv.solids.some((s) => s.material === 'bamboo')).toBe(false);
+    // a bamboo collider is refused (bamboo is soft)
     {
-      const l = structuredClone(lv);
-      const cs = l.solids.filter((s) => s.material === 'bamboo');
+      const l = copy();
+      const c = canes()[0];
+      l.solids.push({ id: 99001, box: box3(c.pos.x - 0.08, c.pos.y - 0.6, c.pos.z - 0.08, c.pos.x + 0.08, c.pos.y + 5, c.pos.z + 0.08), material: 'bamboo', tag: 'trunk', shape: 'cylinder' });
+      expect(has(l, /solid 99001: material bamboo — bamboo is decor only/)).toBe(true);
+    }
+    // a cane of one clump moved 0.6 m from another clump's cane
+    {
+      const l = copy();
+      const cs = l.decor.filter((d) => d.kind === 'bamboo');
       const a = cs[0];
-      const b = cs.find((s) => s.group !== a.group)!;
-      const dx = (a.box.min.x + a.box.max.x) / 2 + 0.4 + (a.box.max.x - a.box.min.x) - (b.box.min.x + b.box.max.x) / 2;
-      const dz = (a.box.min.z + a.box.max.z) / 2 - (b.box.min.z + b.box.max.z) / 2;
-      for (const k of ['min', 'max'] as const) (b.box[k].x += dx), (b.box[k].z += dz);
-      const d = l.decor.find((dd) => dd.kind === 'bamboo' && Math.abs(dd.pos.x - ((b.box.min.x + b.box.max.x) / 2 - dx)) < 0.002 && Math.abs(dd.pos.z - ((b.box.min.z + b.box.max.z) / 2 - dz)) < 0.002);
-      if (d) (d.pos.x += dx), (d.pos.z += dz);
-      expect(has(l, /bamboo canes \d+ and \d+ of two clumps: 0\.\d+ m apart/)).toBe(true);
+      const b = cs.find((d) => Math.hypot(d.pos.x - a.pos.x, d.pos.z - a.pos.z) > 1.5)!;
+      b.pos.x = a.pos.x + 0.6;
+      b.pos.z = a.pos.z;
+      expect(has(l, /bamboo canes \d+ and \d+ of two clumps: 0\.\d+ m apart \(≥ 0\.9\)|centres .* m apart \(≥ 1\.4\)/)).toBe(true);
+    }
+    // twelve canes crowded into one 4 × 4 m square
+    {
+      const l = copy();
+      const a = canes()[0];
+      let id = 99200;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: Math.floor(a.pos.x) + 30.2 + i * 1.2, y: 0, z: Math.floor(a.pos.z) + 0.2 + j * 1.2 }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, /bamboo: 12 canes in the 4 × 4 m square/)).toBe(true);
+    }
+    // … and twelve OFF the 1 m lattice (a square at a fractional corner: no lattice square holds more than 11 of them)
+    {
+      const l = copy();
+      const a = canes()[0];
+      let id = 99250;
+      const ox = Math.floor(a.pos.x) + 30.5;
+      const oz = Math.floor(a.pos.z) + 0.5;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 4; j++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: ox + i * 1.95, y: 0, z: oz + j * 1.3 }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, /bamboo: 12 canes in the 4 × 4 m square at \(\d+\.500, /)).toBe(true);
+    }
+    // four canes 0.4 m apart in a line: one clump of four (clumps are 1–3 canes)
+    {
+      const l = copy();
+      const a = canes()[0];
+      let id = 99280;
+      for (let i = 0; i < 4; i++) l.decor.push({ id: id++, kind: 'bamboo', pos: { x: a.pos.x + 60 + i * 0.4, y: 0, z: a.pos.z }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, new RegExp(`bamboo clump of 4 canes at \\(${(a.pos.x + 60.6).toFixed(2)}, ${a.pos.z.toFixed(2)}\\)`))).toBe(true);
+    }
+    // a cane on a grove's footpath, and canes filling every clearing
+    {
+      const l = copy();
+      const g = GROVE_DATA.get(lv)![0];
+      const [px, pz] = g.paths[0][Math.floor(g.paths[0].length / 2)];
+      l.decor.push({ id: 99300, kind: 'bamboo', pos: { x: px + 0.3, y: 0, z: pz }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(has(l, /path 0: cane 99300 0\.\d+ m from its line \(a 1\.6 m cane-free corridor\)/)).toBe(true);
+    }
+    {
+      const l = copy();
+      const g = GROVE_DATA.get(lv)![0];
+      g.clearings.forEach((c, i) => l.decor.push({ id: 99400 + i, kind: 'bamboo', pos: { x: c.x, y: 0, z: c.z }, yaw: 0, scale: 1, seed: 1, tag: 'cane' }));
+      expect(has(l, /no clearing ≥ 4 m across without canes/)).toBe(true);
     }
     // a fence of canes across the whole bench grove: no corridor along its long axis
     {
-      const l = structuredClone(lv);
+      const l = copy();
       let id = 99100;
-      for (let x = 120; x <= 154; x += 0.9) {
-        l.solids.push({ id: id++, box: box3(x - 0.08, 19.4, 35.92, x + 0.08, 25, 36.08), material: 'bamboo', tag: 'trunk', shape: 'cylinder', climbable: false, group: 99999 });
-      }
-      expect(validateLevel(l, { skipGaps: true }).some((m) => /bamboo grove at .*no 1\.4 m corridor through it along z/.test(m))).toBe(true);
+      for (let x = 120; x <= 154; x += 0.9) l.decor.push({ id: id++, kind: 'bamboo', pos: { x, y: 0, z: 36 }, yaw: 0, scale: 1, seed: 1, tag: 'cane' });
+      expect(validateLevel(l, { skipGaps: true }).some((m) => /bamboo grove at .*no 1\.6 m corridor through it along z/.test(m))).toBe(true);
     }
     // a thicket zone stretched 3 m higher (no longer following the ground), and one over a patrol leg
     {
@@ -249,13 +298,12 @@ describe('validateLevel', () => {
   it('trees: collision = the visible trunk (one centred, sized, grounded trunk per tree; saplings exempt)', () => {
     const l = mini();
     const trunks = l.solids.filter((s) => s.tag === 'trunk');
-    expect(trunks.length).toBe(2); // the pine and the bamboo; the sapling has none
+    expect(trunks.length).toBe(1); // the pine; the sapling has none, bamboo is soft (decor only)
     const pine = trunks.find((s) => s.material === 'wood')!;
     expect(pine.climbable).toBe(true);
     expect((pine.box.max.x - pine.box.min.x) / 2).toBeCloseTo(trunkHalfWidth('pine', 1), 3);
     expect(pine.box.max.y).toBeCloseTo(TREE.perchRatio * 8.6, 2);
-    const bamboo = trunks.find((s) => s.material === 'bamboo')!;
-    expect(bamboo.climbable).toBeUndefined();
+    expect(l.decor.some((d) => d.kind === 'bamboo')).toBe(true);
     expectProblem((l) => (l.solids = l.solids.filter((s) => s !== l.solids.find((t) => t.tag === 'trunk'))), /0 trunk solids centred on it/);
     expectProblem((l) => {
       const t = l.solids.find((s) => s.tag === 'trunk')!;
@@ -271,14 +319,9 @@ describe('validateLevel', () => {
     expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.box.min.y = 0.2), /sunk/);
     expectProblem((l) => l.solids.push({ id: 9999, box: box3(41, 0, -40.2, 41.6, 3, -39.8), material: 'rock', tag: 'rock' }), /within 1.2 m of solid 9999/);
     expectProblem((l) => (l.checkpoints[0].pos = { x: 40, y: 0.02, z: -41.1 }), /within 1 m of checkpoint/);
-    expectProblem((l) => {
-      const t = l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!;
-      t.material = 'rock';
-      t.climbable = true;
-      t.box.max.y += 2;
-    }, /material rock/);
-    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.climbable = true), /climbable true, .* bamboo must be false/);
-    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.box.max.y += 2), /top .* needs terrain \+/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.material = 'rock'), /material rock, a pine trunk is wood/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.box.max.y += 2), /top .* needs terrain \+/);
+    expectProblem((l) => l.solids.push({ id: 9998, box: box3(59.9, -0.6, -40.1, 60.1, 5, -39.9), material: 'bamboo', tag: 'trunk', shape: 'cylinder' }), /solid 9998: material bamboo — bamboo is decor only/);
     expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk' && s.material === 'wood')!.climbable, /climbable false, .* pine must be true/);
   });
 

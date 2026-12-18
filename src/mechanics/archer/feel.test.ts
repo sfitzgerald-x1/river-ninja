@@ -271,10 +271,15 @@ describe('discourages running straight in', () => {
     expect(1 - res.cover.hurt / res.cover.n).toBeGreaterThanOrEqual(0.8);
   });
 
-  it('once reached, the archer flinches on every swipe and dies to the combo (swipes and time reported)', () => {
+  it('once reached (sprint released, walked in), the archer flinches on every swipe and dies to a plain combo (swipes and time reported)', () => {
     const lines: string[] = [];
     for (let s = 0; s < (MEASURE ? 5 : 2); s++) {
       const { w, a } = approach('zigzag', s);
+      // sprint released: walk the last metres so the first press is a plain swipe (not the sprint attack's push)
+      w.run(0.35, () => {
+        w.setCamera(yawOf({ x: a.pos.x - w.player.pos.x, y: 0, z: a.pos.z - w.player.pos.z }));
+        return w.input(distXZ(w.player.pos, a.pos) > 1.6 ? ['forward'] : []);
+      });
       let swipes = 0;
       const flinches: boolean[] = [];
       const t0 = w.sim.time;

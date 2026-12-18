@@ -85,30 +85,37 @@ export const trunkClimbable = (kind: string, scale: number): boolean => kind !==
 export const TREE_KINDS = new Set(['pine', 'blossom', 'maple', 'bamboo']);
 
 /**
- * Bamboo groves (walkable, naturally spaced): clumps of 1–3 canes, clump centres BAMBOO.spacing apart (dense knots →
- * thin fringes, driven by a noise field), a body-wide gap between neighbouring clumps, two meandering paths through
- * each grove (along and across) and clearings in the big ones. Hiding comes from the 'thicket' zones, not from density.
+ * Bamboo groves — SOFT: canes are drawn (decor) and hide you (the 'thicket' zones); they never block a body, a
+ * projectile or a line of sight (no solids — the renderer bends them out of a body's way). Clumps of 1–3 canes, clump
+ * centres BAMBOO.spacing apart (dense knots → thin fringes, a noise field), never denser than maxDensity over any
+ * window × window square, meandering cane-free footpaths through each grove (along and across) and at least one
+ * clearing per grove.
  */
 export const BAMBOO = {
-  /** Clump-centre spacing range (m): dense core → fringe. */
-  spacing: [1.2, 2.5] as [number, number],
-  /** Minimum clear gap (surface to surface, m) between two clumps: a 0.7 m body (player or ninja) always passes. */
-  clumpGap: 1.0,
-  /** Width of the carved paths (and of the corridor the validator requires along and across every grove). */
-  pathWidth: 1.4,
-  /** Clearings in groves larger than this (m², ellipse area): radius range. */
+  /** Clump-centre spacing range (m): dense core → fringe (≥ 1.4 m between clump centres). */
+  spacing: [1.4, 2.6] as [number, number],
+  /** Minimum distance between the centres of two canes of DIFFERENT clumps (m); a clump's own canes stand ≤ 0.5 m apart. */
+  caneGap: 0.9,
+  /** Canes of one clump are within this of each other (m): the validator's clump rule. */
+  clumpLink: 0.5,
+  /** Canes per m², averaged over any window × window m square (1 m steps): never a wall of canes. */
+  maxDensity: 0.7,
+  window: 4,
+  /** Width of the cane-free footpaths through a grove (and of the corridor the validator requires along and across it). */
+  pathWidth: 1.6,
+  /** Every grove has ≥ 1 clearing (≥ 2 in groves larger than 2 × clearingArea m²), radius in clearingR (≥ 2 m: 4 m across). */
   clearingArea: 200,
-  clearingR: [1.5, 2.5] as [number, number],
+  clearingR: [2, 2.8] as [number, number],
   /** A grove is a thicket (needs zones) with ≥ thicketCanes canes, ≥ thicketMin × thicketMin m and one cane per thicketArea m². */
   thicketCanes: 12,
   thicketMin: 6,
-  thicketArea: 8,
+  thicketArea: 16,
   /** Thicket zones cover ≥ this share of a thicket grove's canes. */
   zoneCover: 0.75,
   /** A thicket zone's top is at most this far above the lowest ground under it (it follows the local ground). */
   zoneMaxAboveGround: 5,
   /** Every zone holds at least one cane per this many m². */
-  zoneArea: 8,
+  zoneArea: 16,
 } as const;
 
 /** Decor rocks have no collider: they stay pebbles at most this tall (bigger rocks are solids — the terrain coder's). */

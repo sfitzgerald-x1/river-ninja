@@ -1,8 +1,9 @@
-// Bamboo groves with REAL actors (v2.3): the player walks, runs and sprints through every grove along ≥ 6 lines with
-// simple steering; an unsteered sprint deflects round the canes; ninjas chase a player through each grove. Costs are
-// printed (wall clock is not asserted — RN_BENCH).
-import { describe, expect, it, vi } from 'vitest';
-import type { EnemySpawn } from '../../core/contract';
+// Bamboo groves with REAL actors — bamboo is SOFT (decor + 'thicket' zones, no solids): the player sprints straight
+// through every grove along ≥ 6 lines without deviating or slowing, hidden inside the thicket zones and rustling; a
+// shuriken crosses a grove to a target beyond it; sight across a grove is the thicket rule's alone; ninjas chase a
+// revealed player through each grove and lose a hidden one. Costs are printed (wall clock is not asserted — RN_BENCH).
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import type { EnemySpawn, GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, Rng } from '../../core/math';
@@ -11,7 +12,7 @@ import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
-import { MOVE } from '../../mechanics/shared/tuning';
+import { STEALTH } from '../../mechanics/shared/tuning';
 import { buildRiverValley, GROVES } from '../../world';
 import type { BambooGrove } from '../../world/forest';
 
@@ -24,23 +25,38 @@ const yawTo = (dx: number, dz: number) => Math.atan2(dx, dz);
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const p99 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.99)];
 
-/** Six crossing lines per grove: the two carved paths, two diagonals, two seeded random chords. */
-function lines(g: BambooGrove): { name: string; pts: [number, number][] }[] {
+/** A grove's straight crossing lines: both axes, both diagonals, then seeded chords — the first `n` that are clear
+ *  (no solid body-high along the line and a 6 m run-up, no slope over 35°, no water). */
+function lines(g: BambooGrove, sim: Sim, n = 6): { name: string; a: [number, number]; b: [number, number] }[] {
   const { cx, cz, rx, rz } = g.spec;
-  const on = (a: number, k = 1.2): [number, number] => [cx + Math.cos(a) * rx * k, cz + Math.sin(a) * rz * k];
+  const on = (t: number, k = 1.1): [number, number] => [cx + Math.cos(t) * rx * k, cz + Math.sin(t) * rz * k];
   const rng = new Rng(Math.round(cx * 31 + cz * 17));
-  const c1 = rng.range(0, 6.28);
-  const c2 = rng.range(0, 6.28);
-  return [
-    { name: 'path along', pts: g.paths[0] },
-    { name: 'path across', pts: g.paths[1] },
-    { name: 'diagonal 1', pts: [on(Math.PI * 0.25), on(Math.PI * 1.25)] },
-    { name: 'diagonal 2', pts: [on(Math.PI * 0.75), on(Math.PI * 1.75)] },
-    { name: 'chord 1', pts: [on(c1), on(c1 + Math.PI + rng.range(-0.6, 0.6))] },
-    { name: 'chord 2', pts: [on(c2), on(c2 + Math.PI + rng.range(-0.6, 0.6))] },
+  const cands: { name: string; a: [number, number]; b: [number, number] }[] = [
+    { name: 'along x', a: on(Math.PI), b: on(0) },
+    { name: 'along z', a: on(-Math.PI / 2), b: on(Math.PI / 2) },
+    { name: 'diagonal 1', a: on(Math.PI * 1.25), b: on(Math.PI * 0.25) },
+    { name: 'diagonal 2', a: on(Math.PI * 1.75), b: on(Math.PI * 0.75) },
   ];
+  for (let i = 0; i < 40; i++) {
+    const t = rng.range(0, 6.28);
+    cands.push({ name: `chord ${i + 1}`, a: on(t), b: on(t + Math.PI + rng.range(-0.6, 0.6)) });
+  }
+  const ph = sim.physics;
+  const clear = (a: [number, number], b: [number, number]) => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const ux = (b[0] - a[0]) / L;
+    const uz = (b[1] - a[1]) / L;
+    for (let d = -6; d <= L + 1; d += 0.25) {
+      const x = a[0] + ux * d;
+      const z = a[1] + uz * d;
+      const y = ph.groundHeight(x, z, 1e4).y;
+      if (ph.terrain.slopeDeg(x, z) > 35 || ph.waterAt(x, z)) return false;
+      if (!ph.isFree(box3(x - 0.45, y + 0.3, z - 0.45, x + 0.45, y + 1.8, z + 0.45))) return false;
+    }
+    return true;
+  };
+  return cands.filter((c) => clear(c.a, c.b)).slice(0, n);
 }
-const lineLen = (pts: [number, number][]) => pts.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - pts[i][0], p[1] - pts[i][1]), 0);
 
 function spawnPlayer(sim: Sim, x: number, z: number, yaw: number): Player {
   const y = sim.physics.groundHeight(x, z, 1e4).y;
@@ -49,162 +65,160 @@ function spawnPlayer(sim: Sim, x: number, z: number, yaw: number): Player {
   for (let k = 0; k < 15; k++) sim.step(emptyInput(), FIXED_DT);
   return p;
 }
-const insideSolid = (sim: Sim, p: Player) => {
-  const b = p.bounds();
-  return !sim.physics.isFree(box3(b.min.x + 0.02, b.min.y + 0.05, b.min.z + 0.02, b.max.x - 0.02, b.max.y - 0.02, b.max.z - 0.02));
-};
 
-type Speed = 'walk' | 'run' | 'sprint';
-/** Walking = a half stick (0.49: the motor scales walkSpeed by the stick below 0.5). */
-const WALK_STICK = 0.49;
-const SPEED: Record<Speed, number> = { walk: MOVE.walkSpeed * WALK_STICK, run: MOVE.runSpeed, sprint: MOVE.sprintSpeed };
+/** The level without its bamboo (no canes, no thicket zones): the open-ground reference. */
+const openLevel = (() => {
+  const l = structuredClone(level);
+  l.decor = l.decor.filter((d) => d.kind !== 'bamboo');
+  l.zones = l.zones.filter((z) => z.kind !== 'thicket');
+  return l;
+})();
 
-/** Drive the player along `pts` (pure pursuit, 2.5 m look-ahead; a stall steers 60° aside for 0.3 s, alternating). */
-function cross(pts: [number, number][], speed: Speed, steer = true) {
-  const sim = new Sim(structuredClone(level));
-  const p = spawnPlayer(sim, pts[0][0], pts[0][1], yawTo(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]));
-  const end = pts[pts.length - 1];
-  const len = lineLen(pts);
-  const limit = Math.ceil(((1.5 * len) / SPEED[speed] + 1) / FIXED_DT);
-  const hist: { x: number; z: number }[] = [];
-  let seg = 0;
-  let dodge = 0;
-  let side = 1;
-  let tries = 0;
-  let hold: { yaw: number; n: number } | null = null;
-  let stuck = false;
-  let bad: string | null = null;
-  let k = 0;
-  let travelled = 0;
+/** Sprint from 6 m before `a` straight to `b` (steering onto the line); inside the grove ellipse: speed, deviation, stealth. */
+function sprintLine(lv: typeof level, g: BambooGrove, a: [number, number], b: [number, number]) {
+  const sim = new Sim(structuredClone(lv));
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const ux = (b[0] - a[0]) / L;
+  const uz = (b[1] - a[1]) / L;
+  const p = spawnPlayer(sim, a[0] - ux * 6, a[1] - uz * 6, yawTo(ux, uz));
+  const inside = (x: number, z: number) => ((x - g.spec.cx) / g.spec.rx) ** 2 + ((z - g.spec.cz) / g.spec.rz) ** 2 <= 1;
+  let dist = 0;
+  let time = 0;
+  let dev = 0;
+  let inThicket = 0;
+  let hiddenMiss = 0;
+  let rustle = 0;
   let last = { x: p.pos.x, z: p.pos.z };
-  for (; k < limit; k++) {
-    if (Math.hypot(p.pos.x - end[0], p.pos.z - end[1]) < 1.2) break;
-    // pure pursuit target
-    while (seg < pts.length - 1 && Math.hypot(pts[seg + 1][0] - p.pos.x, pts[seg + 1][1] - p.pos.z) < 2.5) seg++;
-    const t = pts[Math.min(seg + 1, pts.length - 1)];
-    let yaw = yawTo(t[0] - p.pos.x, t[1] - p.pos.z);
-    if (steer) {
-      // steer round a cane on (or just before) contact: run along its tangent, on the side nearer the target
-      const dx = Math.sin(yaw);
-      const dz = Math.cos(yaw);
-      // the stems ahead within reach, taken as ONE obstacle (a clump): steer round their centroid
-      const ahead = sim.physics.querySolids(box3(p.pos.x - 0.9, p.pos.y + 0.1, p.pos.z - 0.9, p.pos.x + 0.9, p.pos.y + 1.5, p.pos.z + 0.9)).filter((o) => {
-        const ox = (o.box.min.x + o.box.max.x) / 2 - p.pos.x;
-        const oz = (o.box.min.z + o.box.max.z) / 2 - p.pos.z;
-        return Math.hypot(ox, oz) - (o.box.max.x - o.box.min.x) / 2 < 0.6 && ox * dx + oz * dz > 0;
-      });
-      let best: { x: number; z: number } | null = null;
-      if (ahead.length) {
-        best = { x: 0, z: 0 };
-        for (const o of ahead) {
-          best.x += (o.box.min.x + o.box.max.x) / 2 - p.pos.x;
-          best.z += (o.box.min.z + o.box.max.z) / 2 - p.pos.z;
-        }
-        best.x /= ahead.length;
-        best.z /= ahead.length;
-      }
-      if (best) {
-        const l = Math.hypot(best.x, best.z);
-        const tx = -best.z / l;
-        const tz = best.x / l;
-        const sgn = tx * dx + tz * dz >= 0 ? 1 : -1;
-        yaw = yawTo(sgn * tx - 0.3 * (best.x / l), sgn * tz - 0.3 * (best.z / l));
-        hold = { yaw, n: 15 }; // keep the tangent a quarter second (no flip-flop at the edge of "ahead")
-      } else if (hold && hold.n > 0) {
-        yaw = hold.yaw;
-        hold.n--;
-      } else if (dodge > 0) {
-        yaw += side * (Math.PI / 3);
-        dodge--;
-      }
-    }
-    sim.step(inp({ down: ['forward', ...(speed === 'sprint' ? (['sprint'] as const) : [])], yaw, move: { x: 0, y: speed === 'walk' ? WALK_STICK : 1 } }), FIXED_DT);
-    travelled += Math.hypot(p.pos.x - last.x, p.pos.z - last.z);
+  for (let k = 0; k < 60 * 12; k++) {
+    const along = (p.pos.x - a[0]) * ux + (p.pos.z - a[1]) * uz;
+    if (along > L) break;
+    const lat = (p.pos.x - a[0]) * -uz + (p.pos.z - a[1]) * ux;
+    // pure pursuit 3 m ahead on the line
+    const tx = a[0] + ux * (along + 3);
+    const tz = a[1] + uz * (along + 3);
+    sim.step(inp({ down: ['forward', 'sprint'], yaw: yawTo(tx - p.pos.x, tz - p.pos.z) }), FIXED_DT);
+    const step = Math.hypot(p.pos.x - last.x, p.pos.z - last.z);
     last = { x: p.pos.x, z: p.pos.z };
-    hist.push({ x: p.pos.x, z: p.pos.z });
-    const m = p.motor.mode;
-    if (m === 'climb' || m === 'wallRun' || m === 'wallSlide' || m === 'ledgeHang') bad = `entered ${m} at ${JSON.stringify(p.pos)}`;
-    if (insideSolid(sim, p)) bad = `inside a solid at ${JSON.stringify(p.pos)}`;
-    if (bad) break;
-    if (steer && dodge === 0 && hist.length > 15) {
-      const a = hist[hist.length - 16];
-      if (Math.hypot(p.pos.x - a.x, p.pos.z - a.z) < 0.4 * SPEED[speed] * 0.25) {
-        // side-step long enough to clear a cane (≈ 0.9 m) at this speed; keep the side, flip it after two failed tries
-        dodge = Math.max(18, Math.ceil(0.9 / SPEED[speed] / FIXED_DT));
-        if (++tries % 3 === 0) side = -side;
-      } else if (Math.hypot(p.pos.x - a.x, p.pos.z - a.z) > 0.8 * SPEED[speed] * 0.25) tries = 0;
-    }
-    if (hist.length > 60) {
-      const a = hist[hist.length - 61];
-      if (Math.hypot(p.pos.x - a.x, p.pos.z - a.z) < 0.3) {
-        stuck = true;
-        break;
+    if (inside(p.pos.x, p.pos.z) && along > 0) {
+      dist += step;
+      time += FIXED_DT;
+      dev = Math.max(dev, Math.abs(lat));
+      if (sim.physics.inZone(p.bounds(), 'thicket')) {
+        inThicket++;
+        const st = p.stealth();
+        if (!st.hidden) hiddenMiss++;
+        if (st.noiseRadius === STEALTH.noiseThicketSprint) rustle++;
       }
     }
   }
-  const reached = Math.hypot(p.pos.x - end[0], p.pos.z - end[1]) < 1.2;
-  return { reached, stuck, bad, time: k * FIXED_DT, budget: (1.5 * len) / SPEED[speed] + 1, len, avgSpeed: travelled / Math.max(FIXED_DT, k * FIXED_DT), at: p.pos };
+  return { speed: dist / Math.max(time, FIXED_DT), dev, inThicket, hiddenMiss, rustle, time };
 }
 
-describe('bamboo groves with the real player and ninjas', () => {
-  it('the generator grew the groves: clumps of 1–3 canes, two carved paths each', () => {
+/** Which stealth assertions actually ran (the motor probe arms them): printed after the file. */
+const RAN = { hiding: 0, rustle: 0, lost: 0, hiddenTicks: 0 };
+afterAll(() => {
+  console.log(`thicket stealth assertions — ran: ${RAN.hiding} hiding lines (${RAN.hiddenTicks} hidden ticks checked), ${RAN.rustle} rustle lines, ${RAN.lost} lost-player scenes${RAN.hiding + RAN.rustle + RAN.lost ? '' : ' (pending: the motor does not conceal / rustle in thickets)'}`);
+});
+
+/**
+ * Capability probes (main's motor today vs movement's thicket delivery): does a player standing in a thicket zone
+ * report hidden, and does sprinting in one make the thicket rustle (STEALTH.noiseThicketSprint)? The two stealth
+ * assertions arm themselves when it does — every other assertion is unconditional.
+ */
+const thicketProbe = (() => {
+  const z = level.zones.find((zz) => zz.kind === 'thicket')!;
+  const sim = new Sim(structuredClone(level));
+  const x = (z.box.min.x + z.box.max.x) / 2;
+  const zz = (z.box.min.z + z.box.max.z) / 2;
+  const p = spawnPlayer(sim, x, zz, 0);
+  const hides = sim.physics.inZone(p.bounds(), 'thicket') && p.stealth().hidden;
+  let rustles = false;
+  for (let k = 0; k < 40 && !rustles; k++) {
+    sim.step(inp({ down: ['forward', 'sprint'], yaw: 0 }), FIXED_DT);
+    if (sim.physics.inZone(p.bounds(), 'thicket') && p.stealth().noiseRadius === STEALTH.noiseThicketSprint) rustles = true;
+  }
+  console.log(`thicket probe: hides ${hides}, rustles ${rustles}${hides && rustles ? '' : ' — the stealth assertions are pending until the motor conceals / rustles in thickets'}`);
+  return { hides, rustles };
+})();
+
+describe('bamboo groves (soft) with the real player and ninjas', () => {
+  it('the generator grew the groves: clumps of 1–3 canes, two carved paths, a clearing each — and no bamboo solid anywhere', () => {
     expect(groves.length).toBeGreaterThanOrEqual(4);
+    expect(level.solids.some((s) => s.material === 'bamboo')).toBe(false);
     for (const g of groves) {
       const canes = g.clumps.reduce((a, c) => a + c.canes.length, 0);
-      console.log(`grove '${g.spec.name}' (${g.spec.cx}, ${g.spec.cz}) ${2 * g.spec.rx} × ${2 * g.spec.rz} m: ${g.clumps.length} clumps, ${canes} canes, ${g.clearings.length} clearings, paths ${lineLen(g.paths[0]).toFixed(0)} / ${lineLen(g.paths[1]).toFixed(0)} m`);
+      console.log(`grove '${g.spec.name}' (${g.spec.cx}, ${g.spec.cz}) ${2 * g.spec.rx} × ${2 * g.spec.rz} m: ${g.clumps.length} clumps, ${canes} canes, ${g.clearings.length} clearings`);
       expect(g.clumps.every((c) => c.canes.length >= 1 && c.canes.length <= 3)).toBe(true);
-      expect(g.paths.length).toBe(2);
+      expect(g.paths.length).toBeGreaterThanOrEqual(2);
+      expect(g.clearings.some((c) => c.r >= 2)).toBe(true);
     }
   });
 
   for (const g of groves)
-    for (const ln of lines(g))
-      it(`'${g.spec.name}' ${ln.name}: walk / run / sprint across with simple steering — far side within 1.5× the straight time, never stuck, never on a cane`, () => {
-        const res: string[] = [];
-        for (const speed of ['walk', 'run', 'sprint'] as const) {
-          const r = cross(ln.pts, speed);
-          res.push(`${speed} ${r.time.toFixed(1)} s / ${r.budget.toFixed(1)} s`);
-          expect(r.bad, `${g.spec.name} ${ln.name} ${speed}`).toBeNull();
-          expect(r.stuck, `${g.spec.name} ${ln.name} ${speed}: stuck at ${JSON.stringify(r.at)}`).toBe(false);
-          expect(r.reached, `${g.spec.name} ${ln.name} ${speed}: not across in ${r.budget.toFixed(1)} s (at ${JSON.stringify(r.at)})`).toBe(true);
+    it(`'${g.spec.name}': the real player sprints straight through along ≥ 6 lines — ≤ 0.05 m off the line, ≥ 98 % of open-ground speed, hidden in the thicket, rustling`, () => {
+      const ls = lines(g, new Sim(structuredClone(level)));
+      expect(ls.length, `clear lines through '${g.spec.name}'`).toBeGreaterThanOrEqual(6);
+      let thicketSteps = 0;
+      const res: string[] = [];
+      for (const ln of ls) {
+        const r = sprintLine(level, g, ln.a, ln.b);
+        const o = sprintLine(openLevel, g, ln.a, ln.b);
+        res.push(`${ln.name} ${r.speed.toFixed(2)} / ${o.speed.toFixed(2)} m/s, ${(r.dev * 100).toFixed(1)} cm`);
+        expect(r.dev, `${g.spec.name} ${ln.name}: off its line`).toBeLessThanOrEqual(0.05);
+        expect(r.speed, `${g.spec.name} ${ln.name}: speed vs open ground`).toBeGreaterThanOrEqual(0.98 * o.speed);
+        if (thicketProbe.hides) {
+          expect(r.inThicket, `${g.spec.name} ${ln.name}: the line crosses the thicket`).toBeGreaterThan(0);
+          expect(r.hiddenMiss, `${g.spec.name} ${ln.name}: in a thicket but not hidden`).toBe(0);
+          RAN.hiding++;
+          RAN.hiddenTicks += r.inThicket;
         }
-        console.log(`crossing '${g.spec.name}' ${ln.name} (${lineLen(ln.pts).toFixed(0)} m): ${res.join(', ')}`);
-      }, 60000);
-
-  it('an unsteered sprint straight through each grove deflects round the canes and keeps ≥ 60 % of sprint speed (once the motor deflects)', () => {
-    // capability probe: sprint at a lone cane 0.25 m off-centre — does the motor slide round it (radial push-out) or stop?
-    const cane = level.solids.find((o) => o.tag === 'trunk' && o.material === 'bamboo')!;
-    const ccx = (cane.box.min.x + cane.box.max.x) / 2;
-    const ccz = (cane.box.min.z + cane.box.max.z) / 2;
-    const probe = structuredClone(level);
-    probe.solids = probe.solids.filter((o) => o.id === cane.id || Math.hypot((o.box.min.x + o.box.max.x) / 2 - ccx, (o.box.min.z + o.box.max.z) / 2 - ccz) > 12);
-    const ps = new Sim(probe);
-    const pp = spawnPlayer(ps, ccx + 0.25, ccz - 8, 0);
-    let after = 0;
-    for (let k = 0; k < 120; k++) {
-      ps.step(inp({ down: ['forward', 'sprint'], yaw: 0 }), FIXED_DT);
-      if (pp.pos.z > ccz + 1) {
-        after = Math.hypot(pp.motor.vel.x, pp.motor.vel.z);
-        break;
+        if (thicketProbe.rustles) {
+          expect(r.rustle, `${g.spec.name} ${ln.name}: sprinting in a thicket is heard (rustle)`).toBe(r.inThicket);
+          RAN.rustle++;
+        }
+        thicketSteps += r.inThicket;
       }
-    }
-    const deflects = after > 0.5 * MOVE.sprintSpeed;
-    console.log(`stem probe: sprint at a lone cane 0.25 m off-centre → ${deflects ? `slides past at ${after.toFixed(1)} m/s` : `stops (${JSON.stringify(pp.pos)}, ${pp.motor.mode})`}`);
-    for (const g of groves) {
-      const { cx, cz, rx, rz } = g.spec;
-      // a straight line along the long axis, offset from the carved path by a third of the short radius
-      const along = rx >= rz;
-      const off = (along ? rz : rx) / 3;
-      const L = (along ? rx : rz) * 1.15;
-      const pts: [number, number][] = along ? [[cx - L, cz + off], [cx + L, cz + off]] : [[cx + off, cz - L], [cx + off, cz + L]];
-      const r = cross(pts, 'sprint', false);
-      console.log(`unsteered sprint through '${g.spec.name}' (${deflects ? 'motor deflects round round stems' : 'motor STOPS at a stem: speed check off'}): ${r.avgSpeed.toFixed(1)} m/s average (${((100 * r.avgSpeed) / MOVE.sprintSpeed).toFixed(0)} % of sprint), reached ${r.reached}`);
-      expect(r.bad, g.spec.name).toBeNull();
-      if (deflects) expect(r.avgSpeed, `${g.spec.name}: average speed`).toBeGreaterThanOrEqual(0.6 * MOVE.sprintSpeed);
-    }
-  }, 60000);
+      expect(thicketSteps, `'${g.spec.name}': the lines pass through its thicket zones`).toBeGreaterThan(0);
+      console.log(`sprint through '${g.spec.name}': ${res.join('; ')}`);
+    }, 120000);
 
-  it('blades that PERCEIVE a target follow it through a grove without sticking on stems (runner kept revealed): no stall > 1.5 s while they see it, never inside a stem; step / ray costs printed', () => {
+  it('a shuriken thrown across each grove reaches a target beyond it; sight across a grove is the thicket rule only (no stem blocks a ray)', () => {
+    for (const g of groves) {
+      const sim = new Sim(structuredClone(level));
+      const ln = lines(g, sim, 8).sort((p, q) => Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]) - Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1]))[0];
+      const gy = (x: number, z: number) => sim.physics.groundHeight(x, z, 1e4).y;
+      // rays: eye to eye along every clear line, nothing in the way
+      for (const l of lines(g, sim, 8)) expect(sim.physics.lineOfSight({ x: l.a[0], y: gy(...l.a) + 1.55, z: l.a[1] }, { x: l.b[0], y: gy(...l.b) + 1.55, z: l.b[1] }), `'${g.spec.name}' ${l.name}: a clear line`).toBe(true);
+      // the throw: player at one end, an unaware ninja beyond the other, ≤ 17 m apart
+      const L = Math.hypot(ln.b[0] - ln.a[0], ln.b[1] - ln.a[1]);
+      const ux = (ln.b[0] - ln.a[0]) / L;
+      const uz = (ln.b[1] - ln.a[1]) / L;
+      const d = Math.min(L + 1, 17);
+      const t = { x: ln.a[0] + ux * d, z: ln.a[1] + uz * d };
+      const kit = createCombatKit();
+      const p = createPlayer({ spawn: { x: ln.a[0], y: gy(...ln.a) + 0.02, z: ln.a[1] }, yaw: yawTo(ux, uz), combat: kit.combat });
+      sim.add(p);
+      const n = createNinja({ id: 9201, kind: 'ninja', groupId: 97, yaw: yawTo(ux, uz), pos: { x: t.x, y: gy(t.x, t.z) + 0.02, z: t.z } }, level, { shuriken: kit.shuriken });
+      sim.add(n);
+      let hit = false;
+      sim.events.on('hit', (e: GameEvents['hit']) => {
+        if (e.targetId === 9201 && e.kind === 'shuriken') hit = true;
+      });
+      // the camera behind the player, looking down the line (the throw aims along the view; auto-target picks the ninja)
+      const view = (i: ReturnType<typeof inp>) => {
+        i.aimDir = { x: ux, y: 0, z: uz };
+        i.cameraPos = { x: p.pos.x - ux * 4, y: p.pos.y + 2, z: p.pos.z - uz * 4 };
+        return i;
+      };
+      for (let k = 0; k < 15; k++) sim.step(view(inp({ yaw: yawTo(ux, uz) })), FIXED_DT);
+      sim.step(view(inp({ pressed: ['throw'], yaw: yawTo(ux, uz) })), FIXED_DT);
+      sim.step(view(inp({ released: ['throw'], yaw: yawTo(ux, uz) })), FIXED_DT);
+      for (let k = 0; k < 90 && !hit; k++) sim.step(view(inp({ yaw: yawTo(ux, uz) })), FIXED_DT);
+      expect(hit, `'${g.spec.name}': a shuriken across ${d.toFixed(1)} m of grove hits the ninja beyond it`).toBe(true);
+    }
+  }, 120000);
+
+  it('blades chase a revealed runner through every grove: never inside a solid (no stem to snag on); step / ray costs printed', () => {
     const steps: number[] = [];
     const rays: number[] = [];
     for (const g of groves) {
@@ -244,14 +258,8 @@ describe('bamboo groves with the real player and ninjas', () => {
           expect(sim.physics.isFree(box3(b.min.x + 0.02, b.min.y + 0.05, b.min.z + 0.02, b.max.x - 0.02, b.max.y - 0.02, b.max.z - 0.02)), `ninja ${9001 + i} in '${g.spec.name}' inside a solid at ${JSON.stringify(n.pos)}`).toBe(true);
           hist[i].push({ x: n.pos.x, z: n.pos.z });
           const h = hist[i];
-          // a stall AT A STEM (a hold to throw is the squad's choice, not a snag): 1.5 s still while touching a cane
-          const touching = sim.physics.querySolids(box3(n.pos.x - 0.8, n.pos.y + 0.1, n.pos.z - 0.8, n.pos.x + 0.8, n.pos.y + 1.5, n.pos.z + 0.8)).some((o) => o.material === 'bamboo' && Math.hypot((o.box.min.x + o.box.max.x) / 2 - n.pos.x, (o.box.min.z + o.box.max.z) / 2 - n.pos.z) - (o.box.max.x - o.box.min.x) / 2 < 0.45);
           const perceives = n.awareness() === 'alert' && (n as unknown as { seen?: boolean }).seen === true;
           if (!perceives) h.length = 0; // a stall counts only while it sees its target and is not searching / holding
-          if (h.length > 90 && touching && Math.hypot(p.pos.x - n.pos.x, p.pos.z - n.pos.z) > 3) {
-            const a = h[h.length - 91];
-            expect(Math.hypot(n.pos.x - a.x, n.pos.z - a.z), `ninja ${9001 + i} in '${g.spec.name}' stalled 1.5 s at ${JSON.stringify(n.pos)}`).toBeGreaterThanOrEqual(0.3);
-          }
         });
       }
       // perception rays across the grove: 2,000 lineOfSight calls between random points 1.6 m above the ground
@@ -323,14 +331,16 @@ describe('bamboo groves with the real player and ninjas', () => {
     return null;
   };
 
-  it('a player HIDDEN in a thicket is lost: the squad goes to the noticed point 8 m away, never perceives him, searches within 12 s, never stands in a stem (once the motor hides in thickets)', () => {
+  it('a player HIDDEN in a thicket is lost: the squad goes to the noticed point 8 m away, never perceives him, searches within 12 s', () => {
     const sc = searchScene(false);
     expect(sc, 'a hiding spot with a clear approach exists').not.toBeNull();
     const { sim, p, ninjas, N, hide } = sc!;
-    if (!p.stealth().hidden) {
-      console.log(`thicket hiding: the motor does not hide a sneaking player in a thicket yet (zone ${sc!.zone.id}) — search check pending`);
+    if (!thicketProbe.hides) {
+      console.log('thicket hiding: pending (the motor does not conceal in thickets yet)');
       return;
     }
+    expect(p.stealth().hidden, 'sneaking in a thicket hides').toBe(true);
+    RAN.lost++;
     expect(Math.hypot(N.x - hide.x, N.z - hide.z)).toBeGreaterThanOrEqual(7);
     let searched = false;
     let reached = Infinity;
@@ -340,8 +350,6 @@ describe('bamboo groves with the real player and ninjas', () => {
         expect((n as unknown as { debug(): { seen: boolean } }).debug().seen, `ninja ${n.id} perceived the hidden player at ${JSON.stringify(n.pos)}`).toBe(false);
         if (n.awareness() === 'searching') searched = true;
         reached = Math.min(reached, Math.hypot(n.pos.x - N.x, n.pos.z - N.z));
-        const b = n.bounds();
-        expect(sim.physics.isFree(box3(b.min.x + 0.02, b.min.y + 0.05, b.min.z + 0.02, b.max.x - 0.02, b.max.y - 0.02, b.max.z - 0.02)), `ninja ${n.id} inside a stem at ${JSON.stringify(n.pos)}`).toBe(true);
       }
     }
     expect(reached, 'a ninja went to the noticed point').toBeLessThanOrEqual(3);
@@ -361,23 +369,4 @@ describe('bamboo groves with the real player and ninjas', () => {
     expect(seen, 'a ninja saw the player beside the noticed point').toBe(true);
   });
 
-  it('the player sprinting through the densest grove: step cost printed', () => {
-    const g = [...groves].sort((a, c) => c.clumps.length / (c.spec.rx * c.spec.rz) - a.clumps.length / (a.spec.rx * a.spec.rz))[0];
-    const sim = new Sim(structuredClone(level));
-    const path = g.paths[0];
-    const p = spawnPlayer(sim, path[0][0], path[0][1], yawTo(path[1][0] - path[0][0], path[1][1] - path[0][1]));
-    const steps: number[] = [];
-    let seg = 0;
-    for (let k = 0; k < 400; k++) {
-      while (seg < path.length - 1 && Math.hypot(path[seg + 1][0] - p.pos.x, path[seg + 1][1] - p.pos.z) < 2.5) seg++;
-      if (seg >= path.length - 1) seg = 0;
-      const t = path[Math.min(seg + 1, path.length - 1)];
-      const t0 = performance.now();
-      sim.step(inp({ down: ['forward', 'sprint'], yaw: yawTo(t[0] - p.pos.x, t[1] - p.pos.z) }), FIXED_DT);
-      steps.push(performance.now() - t0);
-    }
-    const n = sim.physics.querySolids(box3(g.spec.cx - 20, -1e4, g.spec.cz - 20, g.spec.cx + 20, 1e4, g.spec.cz + 20)).length;
-    console.log(`sprint through '${g.spec.name}' (densest; ${n} solids in the 40 × 40 m window round it): sim step p50 ${(median(steps) * 1000).toFixed(0)} µs, p99 ${(p99(steps) * 1000).toFixed(0)} µs`);
-    expect(steps.length).toBe(400);
-  });
 });
