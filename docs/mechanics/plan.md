@@ -795,3 +795,112 @@ always counts. Every attack INCLUDING the shove goes through the squad's slash s
 `canSlash` first, then the token). The thrust travels exactly its 5 m and is then rooted; it never leaves supported
 ground. The cleave tracks at `cleaveTurnRate` 0.5 rad/s so a sidestep at run speed beats it. A visible drop attack
 (`dropStart`) makes an uncommitted heavy step out of the landing ring; one committed to a strike takes the hit.
+
+## 11. THE RUN — four bosses up the valley (supersedes §10.1's route)
+
+User: "The game now has a goal: You defeat the following bosses in a run without dying. We record the leaderboard of
+times for a run, and number of kills. … The whole experience is fighting your way up this valley to the hill top to
+fight the shogun. … add an ability that you gain as you beat each mini boss … so that when you face the shogun you
+are almost equals." And: "I am not tied to anything that was part of the first design of the valley … I liked the
+river, a pond with an island and a large tree would be cool."
+
+### 11.1 Run rules
+
+- ONE life. The run starts at the ink-swipe spawn; the timer starts on the first input after it and stops when the
+  Shogun dies. Death (0 HP) ends the run: a death screen ("reached boss N"), unranked, restart from the spawn with
+  everything reset (abilities too). Completed runs rank by time; kills are a column.
+- No checkpoints in a run. Hazards (deep water, kill plane) still cost one pip and return the player to safe ground.
+- After each of the three mini-bosses a SHRINE BELL appears where the boss fell: interacting (E) grants that boss's
+  ability and restores HP and shurikens to full. That is the only heal besides the existing out-of-combat regen.
+- Bosses are fought in order; each arena's torii gate seals while its boss is engaged and opens on its defeat (the
+  fort-gate mechanism). The path beyond an arena is sealed until that boss is dead. Bosses reset if the player leaves
+  alive (leash) — but the sealed gate makes that rare.
+- PRACTICE mode (pause menu): shrine bells are checkpoints, death respawns at the last one; never ranked.
+- Targets for a full run: a skilled player 9–12 min; pure travel at a sprint ≈ 1 min; no single boss over 3 min.
+
+### 11.2 The ascent (layout; structures owns `src/world/ascent/layout.ts`, terrain builds the relief to it)
+
+South → north, rising ≈ 70 m over ≈ 550 m. Coordinates are guidance (± 20 m), elevations ± 2 m. The river springs
+below the hilltop, cascades past the ronin's shrine, fills the pond, falls to the lower valley and leaves south.
+
+| # | Place | Centre (x, z) | Ground y | What |
+|---|---|---|---|---|
+| 0 | Bamboo grove — spawn | (60, −250) | 2 | ink-swipe spawn in a clearing; a winding concealed footpath |
+| 1 | Sakura camp | (40, −195) | 3 | great sakura, campfire, 3–4 bandits sitting; the stealth tutorial (grass, perch, plunge) |
+| A1 | THE BANDIT KING — the toll camp | (0, −140) | 6 | palisaded camp at the river bridge, 30 × 30 m: tents, crate stacks and a watch platform (drop-in perches), cook fires |
+| 2 | Gate stairs + shrine alley | (−40, −95) | 6 → 18 | torii-gated stone stairs up the west bank; a 10 m shrine alley (walls 3 m apart: wall kicks); archers on terraces |
+| P | Mirror pond | (−30, −40) | 20 | 60 × 44 m still water on a shelf, an island (r 9 m) with the GREAT TREE, an arched bridge and stepping stones; waterfall out to the south |
+| A2 | THE DRAGON EMPRESS — the lantern court | (−20, 15) | 24 | vermilion pavilion court on the pond's north shore, 34 × 30 m: stone lanterns and pillars to kick off and drop from, a shallow reflecting channel across it (fire does not burn on water) |
+| 3 | The thousand gates | (30, 70) | 24 → 40 | a torii avenue climbing through cedar and bamboo; a slot ravine (wall kicks, drop-ins); phantoms begin |
+| A3 | THE HOLLOW RONIN — the sunken shrine | (60, 125) | 46 | a ruined shrine and graveyard in mist beside the cascade, 32 × 32 m: grave stones, broken walls, a collapsed hall |
+| 4 | The great stair + temple gate | (30, 190) | 46 → 62 | a long lantern-lined stair to the sanmon gate held by TWO heavy samurai + archers; the stealth way: a vine up the temple cliff, covered by an archer |
+| A4 | THE SHOGUN — the hilltop temple | (0, 245) | 72 | walled court 40 × 30 m and the great hall (36 × 24 m interior, pillars, braziers, roof beams), a pagoda behind |
+
+Everything outside the paths is foliage and landform (cedar, pine, maple, bamboo, ferns; outcrops, terraces, gullies).
+Close quarters, wall-kick walls, drop-in perches, vines and thickets follow the earlier rules. Path length ≈ 650 m.
+
+### 11.3 Abilities (combat; one per mini-boss, mirroring the Shogun's three masteries)
+
+Each has its own cooldown shown on the HUD; none costs ammo. Left hand: V, G, Z (index, index stretch, ring finger).
+
+| Ability (from) | Key | What | Risk |
+|---|---|---|---|
+| RUSH (Bandit King) | V, or attack while sprinting ≥ 0.4 s | 0.15 s plant, then a 7 m dash-strike in 0.22 s along the aim / lock: 18 damage, poise 30 (pierces hyper-armour), staggers blades, passes through light enemies; stops at walls and ledges | 0.4 s recovery, no i-frames; cooldown 4 s |
+| INK FIRE (Dragon Empress) | G: hold to charge, release to throw | charging lifts the player ≈ 1.2 m and roots him (0.4–1.2 s); release throws an ink-flame that bursts (radius 3 → 4.5 m, 16 → 28 damage) and leaves fire for 3 s (6 / s; enemies route around it) | a hit while charging drops him and cancels it; cooldown 8 s |
+| SHADOW STEP (Hollow Ronin) | Z | an instant 6 m step in the move direction — or behind the locked target within 9 m — through enemies and across gaps, never through solids; 0.25 s of i-frames; the next swipe within 0.6 s is a step-strike (× 1.5, heavy from behind) | needs a valid standable end point; cooldown 5 s |
+
+### 11.4 The bosses (each its own module; numbers go to shared tables after the first measured build)
+
+Common rules: every strike telegraphed ≥ 0.5 s (≥ 0.35 s for follow-ups in a chain) and avoidable by the intended
+answer with a ≥ 8-frame window; damage 1–2 pips; adds and boss share squad slash spacing (never two hits within
+0.25 s); `telegraphCommitted` set while a light hit will not interrupt; a mashing bot must lose every boss; targets
+are for the bots — a "decent" bot (0.25 s reactions, 20 % missed tells) and a "skilled" one.
+
+1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, damage taken × 0.8, poise 90). Rash: short tells
+   for his size, long reach, punishable recklessness. CHARGE — a 0.7 s snort-and-scrape tell, then a 14 m bull rush
+   (2 pips); into a wall, crate stack or palisade he is STUNNED 1.6 s (the intended punish; a sidestep or roll through
+   works). CLEAVER FLURRY — three swings (0.5 s tell, then 0.35 s apart, 1 pip each), ends in a 0.9 s recovery.
+   LEAPING CHOP — jumps to the player's position (0.8 s, landing ring), 2 pips in 3 m. CLEAVER THROW at range (1 pip,
+   cuttable). Henchmen: 3 BANDITS at the start; 2 more vault the palisade at 66 % and at 33 % (never more than 4
+   alive). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
+   ≥ 60 %.
+   BANDIT (new ninja class): a cleaver brawler — 30 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
+   1 pip), poor discipline (up to 3 may wind up at once, but spaced), flinches on every hit, no shurikens, no ring.
+2. **THE DRAGON EMPRESS** (human size; 360 HP, poise 70). Mobility and area denial. She dashes 9 m between points and
+   hops onto lanterns and pillars. FIRE: she LEVITATES 2.5 m and charges 1.2 s (the tell), then casts one of — a FAN
+   (five bolts in 60°), a LINE (a wall of fire across the court), a RING (closing on the player's position) — each
+   leaving burning ground for 4 s (1 pip per second in it; at most 35 % of the court burning; never on water). While
+   levitating she is out of sword reach: answer with shurikens (3 hits break the cast and drop her, stunned 1.5 s), a
+   drop attack from a lantern or wall kick, or — later — Shadow Step. After every cast she lands for 1.2 s. In melee:
+   a fast two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (never more: the two-heavies rule). Targets: skilled
+   80–110 s; decent wins ≥ 50 %.
+3. **THE HOLLOW RONIN** (human size; 300 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
+   any sword hit that would land makes him teleport away untouched (a free evade, 0.3 s) — shurikens too. EXPOSED:
+   for 0.9 s after any teleport of his own (attack or evade) and during his recoveries he cannot evade and takes
+   × 1.25 — the view says so (`exposed`). Attacks: STEP-STRIKE — vanishes, a portal opens behind / beside the player
+   (0.5 s tell), a single cut (2 pips); IAI DASH — a 0.6 s sheathed tell, then a 10 m line (2 pips); FEINT — three
+   portals, one real (0.6 s). Three PHANTOMS back him; the squad's phantom lock includes him (one teleport sequence at
+   a time, his own strikes have priority). He never appears in fire. Answers: dodge his strike, hit him in the 0.9 s;
+   throw a shuriken to force an evade and Rush to where he reappears; burn the ground to herd him. Targets: skilled
+   90–120 s; decent wins ≥ 45 %.
+4. **THE SHOGUN** (redesigned: a master, not a brute — radius 0.45 m, height 2.0 m; 520 HP, poise 120, no adds). He
+   has what the player has. Phase 1 (100–66 %): sword mastery — a three-cut chain with a delayed third, a counter
+   (two light hits inside 0.8 s and he sidesteps and ripostes, 0.35 s tell), and RUSH (0.6 s tell, 10 m, 2 pips).
+   Phase 2 (66–33 %): adds INK FIRE — a levitated cast (1.0 s) leaving fire; shurikens or a drop attack break it.
+   Phase 3 (below 33 %): adds SHADOW STEP — step-strikes and a teleport out of every third combo; EXPOSED for 0.7 s
+   after each step. Poise breaks stagger him 1.8 s in every phase. The hall's pillars, beams and braziers give wall
+   kicks, drop attacks and fire-free footing. Targets: skilled 120–180 s losing ≤ 2 pips; decent wins 30–40 %.
+
+### 11.5 Staffing (after the in-flight landings; load rule: one full check at a time, ≤ 2 reviews)
+
+| Work | Owner |
+|---|---|
+| Abilities (Rush, Ink Fire, Shadow Step), ability state on the HUD | combat coder |
+| Motor support: Shadow Step relocation, levitation while charging, rush lane — plus wall kicks (in flight) | movement coder |
+| Bandit class + the Bandit King (`src/mechanics/bandit/**`) | a NEW Opus coder |
+| The Dragon Empress (`src/mechanics/empress/**`) | the archer coder, after archer v1.2 |
+| The Hollow Ronin (`src/mechanics/ronin/**`, reusing the phantom's appear search), then the Shogun redesign (`src/mechanics/boss/**`) | the boss coder |
+| Roof pursuit, squads with bosses, boss-add coordination hooks | enemies coder |
+| `buildAscent`: layout table, arenas, paths, gates, foliage, spawns, route map | world structures coder |
+| The ascent's relief, river, cascade, pond and island; landforms off the paths | world terrain coder |
+| Shared: boss / ability tuning tables, the fire-field registry, `AbilityId` seams, arena gating | mechanics lead |

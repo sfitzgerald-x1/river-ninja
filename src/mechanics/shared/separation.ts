@@ -22,7 +22,8 @@ export const bodyWeightOf = (a: Actor): number => (a as { bodyWeight?: number })
 
 /** True while `a` ignores body contact both ways (a player in dodge i-frames). Use it when clipping your own planned
  *  travel (lunges, dashes) against other bodies, so the rule matches applySeparation. */
-export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && a.motor.dodgeInvulnerable;
+/** True while `a` ignores body contact both ways: a player in dodge i-frames, or one not there yet (the spawn-in ink swipe: `stealth().untargetable`). */
+export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && (a.motor.dodgeInvulnerable || !!a.stealth().untargetable);
 const passesThrough = passesThroughBodies;
 
 export interface SeparationOptions {
