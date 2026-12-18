@@ -112,9 +112,23 @@ export class Forest {
       // Short, non-climbable stems end at 45%, not 65%. Stretch the upper
       // graft down to meet that shoulder while leaving the treetop in place.
       const reach = (stem.box.max.y - matrix.elements[13]) / height < .55 ? 1.28 : 1;
-      const transform = matrix.clone().scale(new T.Vector3(8.6, 8.6 * reach, 8.6));
+      const ancient=kind==='blossom' && height>=8.6*1.65;
+      const spread = ancient ? 13.4 : 8.6;
+      const transform = matrix.clone().scale(new T.Vector3(spread, 8.6 * reach, spread));
       transform.elements[13] -= height * (reach - 1);
       groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, scenery });
+      if(ancient) {
+        // Old cherries fork low. Rotate two smaller scions so the weight
+        // falls on opposite sides, retaining the one physical trunk.
+        for(const side of [-1,1]) {
+          const scion=matrix.clone().multiply(new T.Matrix4().makeRotationY(side*1.93));
+          scion.scale(new T.Vector3(9.2,side>0?5.8:6.5,8.4));
+          const lean = side*.72;
+          scion.elements[4]+=scion.elements[5]*lean;
+          scion.elements[12]-=scion.elements[5]*lean*.42;
+          groups.get(key)!.push({matrix:scion,anchor:matrix,stem,scenery});
+        }
+      }
     }
     for (const [key, rows] of groups) {
       const parts = kit.variants.get(key)!;

@@ -9,6 +9,7 @@ export class Stem {
   readonly bounds: T.Sphere;
   readonly transform: T.Matrix4;
   readonly bamboo: boolean;
+  readonly legacyBox: boolean;
   visible = true;
   active = true;
 
@@ -17,7 +18,13 @@ export class Stem {
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
     this.bamboo = s.material === 'bamboo';
     const size = this.box.getSize(new T.Vector3()), p = this.bounds.center;
+    // Physics inscribes the cylinder in the shorter footprint dimension.
+    // Keep box bounds conservative for culling, but never stretch the bark.
+    if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
+    // Always draw the actual diameter, never an undersized decorative
+    // cluster. Only pre-cylinder maps need a bevelled square footprint.
+    this.legacyBox=this.bamboo && s.shape!=='cylinder' && Math.max(size.x,size.z)>.251;
   }
 }
 
@@ -54,12 +61,20 @@ export function bole() {
   return geometry.setIndex(indices);
 }
 
-function template(bamboo: boolean, width: number) {
-  if (!bamboo) return bole();
-  const forms = new Forms(), half = width / 2;
+function caneTemplate(legacyBox: boolean) {
+  const forms = new Forms(), width = .2, half = width / 2;
   forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
     box: { min: { x: -half, y: 0, z: -half }, max: { x: half, y: 6, z: half } } });
-  return forms.geometry().scale(1 / width, 1 / 6, 1 / width);
+  const geometry = forms.geometry().scale(1 / width, 1 / 6, 1 / width);
+  if (legacyBox) {
+    const p=geometry.attributes.position;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i), z=p.getZ(i), k=.5/Math.max(Math.abs(x),Math.abs(z));
+      const edge=Math.abs(Math.abs(x)-Math.abs(z))<.001 ? .974 : 1;
+      p.setXYZ(i,x*k*edge,p.getY(i),z*k*edge);
+    }
+  }
+  return geometry;
 }
 
 export class StemBatches {
@@ -71,29 +86,28 @@ export class StemBatches {
 
   constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
     this.direction = sun.clone().normalize();
-    for (const bamboo of [false, true]) {
-      const batch = stems.filter(s => s.bamboo === bamboo);
-      if (!batch.length) continue;
-      // Normalize the cane clump once; instances carry the exact box size.
-      const width = batch.reduce((w, s) => Math.max(w, s.transform.elements[0], s.transform.elements[10]), .8);
-      const geometry = template(bamboo, width);
+    for (const slot of [0,1,2]) {
+      const bamboo=slot!==0;
+      const capacity=stems.filter(s => Number(s.bamboo)+Number(s.legacyBox)===slot).length;
+      if (!capacity) continue;
+      const geometry = bamboo ? caneTemplate(slot===2) : bole();
       for (const near of [true, false]) {
-        const mesh = new T.InstancedMesh(geometry, material, batch.length);
+        const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : 'bark'}-${near ? 'near' : 'far'}`;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
-        this.bark[Number(bamboo) * 2 + Number(!near)] = mesh;
+        this.bark[slot * 2 + Number(!near)] = mesh;
         this.meshes.push(mesh);
       }
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
       const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
-      const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), batch.length);
+      const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       proxy.layers.set(SHADOW_LAYER);
       proxy.castShadow = true;
-      this.proxies[Number(bamboo)] = proxy;
+      this.proxies[slot] = proxy;
       this.meshes.push(proxy);
     }
     for (const mesh of this.meshes) {
@@ -108,15 +122,16 @@ export class StemBatches {
     for (const stem of this.stems) {
       if (!stem.active) continue;
       const near = stem.box.distanceToPoint(eye) <= 28;
+      const slot=Number(stem.bamboo)+Number(stem.legacyBox);
       if (stem.visible) {
-        const target = this.bark[Number(stem.bamboo) * 2 + Number(!near)];
+        const target = this.bark[slot * 2 + Number(!near)];
         target.setMatrixAt(target.count++, stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
       const v = this.offset.subVectors(stem.bounds.center, eye), along = v.dot(this.direction);
       if (Math.abs(along) <= 105 + stem.bounds.radius && v.lengthSq() - along * along <= (49 + stem.bounds.radius) ** 2) {
-        const proxy = this.proxies[Number(stem.bamboo)];
+        const proxy = this.proxies[slot];
         proxy.setMatrixAt(proxy.count++, stem.transform);
       }
     }

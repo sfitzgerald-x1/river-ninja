@@ -1,11 +1,17 @@
 import * as T from 'three';
 import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
+import { boulder } from './boulder';
+import { Strokes } from './trees';
+import type { Heightfield } from '../../core/terrain';
 
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const finishes = new Map([[ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
+const shale = '#718390';
+const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
+const finishes = new Map([[shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
+for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -23,6 +29,7 @@ function indexed(g: T.BufferGeometry) {
   compact.setIndex(indices);
   return compact;
 }
+const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 
@@ -44,9 +51,15 @@ export class Forms {
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
     const finish = finishes.get(color) ?? 0;
+    // Shale packs pressure and the two local shoulder coordinates in RGB.
+    const patina = g.attributes.patina;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
-      this.points.push(v.x, v.y, v.z); this.colors.push(red, green, blue, finish);
+      this.points.push(v.x, v.y, v.z);
+      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+        Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
+        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
+      else this.colors.push(red,green,blue,finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
@@ -118,7 +131,7 @@ export class Forms {
   // Pack a radial lighting vector into RG and a cane-specific node phase
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
-    const sides = cane ? 8 : 12, base = this.points.length / 3;
+    const sides = cane ? 16 : 12, base = this.points.length / 3;
     const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
@@ -150,18 +163,15 @@ export class Forms {
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
-        // A clump collider encloses several separate canes, not a timber post.
-        this.stem(0, 0, w * .123, d * .123, h, true, r.int(0, 255));
-        for (const side of [-1, 1]) {
-          const a = r.range(.08, .116), b = r.range(.082, .117);
-          this.stem(side * w * (.5 - a), 0, w * a, d * a, h * r.range(.84, .99), true, r.int(0, 255));
-          this.stem(0, side * d * (.5 - b), w * b, d * b, h * r.range(.86, .98), true, r.int(0, 255));
-        }
+        const radius = Math.min(w, d) / 2;
+        this.stem(0, 0, radius, radius, h, true, r.int(0, 255));
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
-    else if (s.material === 'rock' || s.material === 'earth') {
+    else if (s.material === 'rock' && s.tag === 'rock') {
+      this.add(boulder(w, h, d, s.id, true), shale, 0, 0, 0, 1, 1, 1);
+    } else if (s.material === 'rock' || s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
@@ -244,7 +254,7 @@ export class Forms {
         if (w > d) this.yaw = Math.PI / 2;
         const len = Math.max(w, d), wide = Math.min(w, d);
         const planks = Math.ceil(len / .32), spacing = len / planks;
-        for (let i = 0; i < planks; i++) this.box(r.pick(['#c1bbad', '#a69e97', '#d4d0c7']), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
+        for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
         for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len);
       } else {
         for (const side of [-1, 1]) for (const end of [-1, 1]) {
@@ -265,10 +275,132 @@ export class Forms {
     }
   }
 
-  decor(d: Decor) {
+  /** A low fan of broken slate in the ground wash. Every shard intersects
+   * terrain, even on steep banks; no false steps above ankle height. */
+  scree(s: Solid, field: Heightfield) {
+    const { min, max } = s.box, r = new Rng(s.id);
+    const w = max.x-min.x, d = max.z-min.z;
+    this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
+    // No tall spalls in physics-clear space. Follow the actual grade at
+    // every vertex (the downhill edge can be well below its centre).
+    const start = this.points.length;
+    if (s.tag==='rock') {
+      for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
+        const y=field.height(x,z);
+        if (y>max.y-.2 || y<min.y-.12) continue;
+        this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
+        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),false),shale,0,-.08,0,1,1,1);
+      }
+      this.origin.set(0,0,0); this.yaw=0;
+      for(let i=start;i<this.points.length;i+=3) {
+        const support=field.height(this.points[i],this.points[i+2]);
+        this.points[i+1]=Math.min(this.points[i+1],support+.135);
+      }
+    }
+    for (let j = 0; j < 4; j++) {
+      const alongX = j % 2 === 0, side = j < 2 ? 1 : -1;
+      const length = alongX ? w : d;
+      const patches = Math.min(12, Math.ceil(length/3));
+      for (let i = 0; i < patches; i++) {
+        const center = length * r.next();
+        for (let k = 0; k < 10; k++) {
+          const along = center + r.range(-.67,.67), out = r.next() ** 2;
+          const x = alongX ? min.x + along : (side > 0 ? max.x : min.x) + side*out;
+          const z = alongX ? (side > 0 ? max.z : min.z) + side*out : min.z + along;
+          const y = field.height(x,z);
+          if (y > max.y-.21 || y < min.y-.12) continue;
+          const size = (.45-.29*out)*r.range(.29,1.17);
+          const first = this.points.length;
+          this.add(stone, shale, x, y, z, size*1.38, size*.54, size, r.range(-.24,.24));
+          for (let i=first; i<this.points.length; i+=3) {
+            const support = field.height(this.points[i],this.points[i+2]);
+            this.points[i+1] = support + Math.min(.135, this.points[i+1] - y);
+          }
+        }
+      }
+    }
+  }
+
+  /** Twisting ribs wrap the physical bole rather than substituting a bent
+   * collider. Extend the flare past it only in the top 10 cm of soil. */
+  cherry(d: Decor, radius: number, ground: Heightfield) {
+    const r=new Rng(d.seed), g=new Strokes(true,r);
+    const {x,y,z}=d.pos;
+    this.origin.copy(d.pos); this.scale=1; this.yaw=0;
+    for(let i=0;i<10;i++) {
+      const a=d.yaw+i*2.4, h=r.range(2.8,5.3)*d.scale*.53;
+      let previous=new T.Vector3();
+      for(let j=0;j<=17;j++) {
+        const t=j/17, angle=a+.71*t+.21*Math.sin(t*6+a);
+        const width=radius*(.136+.048*Math.sin(t*8+a))*(1-.55*t);
+        const reach=radius-width+.025*Math.sin(a+12*t);
+        const p=new T.Vector3(reach*Math.cos(angle),h*t,reach*Math.sin(angle));
+        if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
+        previous=p;
+      }
+      const root=r.range(1.6,3.4)*radius;
+      for(let j=0;j<=12;j++) {
+        const t=j/12, angle=a+.12*Math.sin(t*4.5), distance=radius*.66+root*t;
+        const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
+        const dy=ground.height(x+dx,z+dz)-y;
+        const p=new T.Vector3(dx,dy-.05-.05*t,dz);
+        if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
+        previous=p;
+      }
+    }
+    const gnarls=g.finish();
+    this.add(gnarls,'#392e2d',0,0,0,1,1,1);
+    gnarls.dispose();
+  }
+
+  decor(d: Decor, ground?: Heightfield) {
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
     switch (d.kind) {
-      case 'rock': this.add(stone, '#73808a', 0, .22, 0, 1.72, 1.09, 1.35, .24); break;
+      case 'rock': {
+        const r = new Rng(d.seed);
+        // Non-solid stones never create a knee-high obstacle. Fit a low
+        // flake to the slope; reject a footprint that crosses a sharp fold.
+        if (!ground) return;
+        this.scale=Math.min(.4,d.scale*.29);
+        const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
+        const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
+        // On each grid cell the difference from a tangent plane is bilinear:
+        // its maximum is at a corner. Bound whole triangles, not just vertices.
+        const {originX,originZ,cellSize}=ground.data;
+        const extent=this.scale*1.65; // encloses the rotated flake including shear
+        const cuts=(center:number,origin:number)=>{
+          const a=center-extent, b=center+extent, result=[a,b];
+          for(let i=Math.floor((a-origin)/cellSize)+1;origin+i*cellSize<b;i++) result.push(origin+i*cellSize);
+          return result;
+        };
+        const xs=cuts(x,originX), zs=cuts(z,originZ);
+        let sink=0;
+        for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
+        if(sink>.14) return;
+        const start=this.points.length;
+        this.add(boulder(1.48,r.range(.67,1.08),1.18,d.seed,false),shale,0,-.29,0,1,1,1);
+        for(let i=start;i<this.points.length;i+=3) {
+          const surface=plane(this.points[i],this.points[i+2])-sink;
+          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+        }
+        break;
+      }
+      case 'campfire': {
+        const r=new Rng(d.seed);
+        this.add(stone,ink,0,-.04,0,1.51,.21,1.46);
+        for(let i=0;i<13;i++) {
+          const angle=i*2*Math.PI/13, radius=r.range(.62,.69);
+          this.add(stone,r.pick(['#544b49','#88817a','#665655']),radius*Math.cos(angle),.047,radius*Math.sin(angle),
+            r.range(.27,.45),r.range(.19,.36),r.range(.28,.41),r.range(-.56,.56));
+        }
+        for(let i=0;i<7;i++) {
+          this.yaw=d.yaw+i*2.4;
+          this.add(log, i%2 ? timber : ink,
+            .26,.24,0,.092,.78,.096,-1.95);
+          this.add(stone,lamp,.26,.15,.11,.23,.11,.16);
+        }
+        break;
+      }
       case 'torii':
         for (const side of [-1, 1]) {
           this.box('#aa3021', side * 2, 2.38, 0, .32, 4.76, .36, side * .045);
