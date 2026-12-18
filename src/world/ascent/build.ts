@@ -13,10 +13,9 @@ import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, CROSSINGS, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { ASCENT, CROSSINGS, legAt, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type Leg, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
-import { trunkClimbable } from '../metrics';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
@@ -212,7 +211,8 @@ function pondCrossing(b: LevelBuilder): void {
 function greatTree(b: LevelBuilder, x: number, z: number, scale: number, branch: number, dir: 1 | -1 = 1): void {
   const y = b.th(x, z);
   const t = greatTrunk(scale);
-  b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + t.rise), 'wood', { tag: 'trunk', climbable: true, shape: 'cylinder' });
+  // a plain trunk to the fork (≈ 3.5 m), not climbable: the great trees are landmarks, not perches
+  b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + Math.min(t.rise, 3.5)), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
   b.decorAt('blossom', x, z, { scale, yaw: 0.6, y, tag: 'great-tree' });
   if (branch > 0) {
     const [z0, z1] = dir > 0 ? [z + t.half, z + t.half + branch] : [z - t.half - branch, z - t.half];
@@ -303,10 +303,10 @@ function riverCrossings(b: LevelBuilder): void {
   {
     const c = CROSSINGS.bridge;
     const r = riverAt(b, c.x, c.z);
-    const half = r.half / Math.max(0.3, Math.abs(r.dx)) + 1.5; // the river crosses the road at an angle
-    const deck = r3(Math.max(r.y + 1.0, b.th(c.x, c.z - half), b.th(c.x, c.z + half)));
-    const z0 = r3(c.z - half);
-    const z1 = r3(c.z + half);
+    // the deck spans the road's straight stretch over the water (z −369.56 … −357.56): the river crosses it at an angle
+    const z0 = r3(c.z - 6);
+    const z1 = r3(c.z + 6);
+    const deck = r3(Math.max(r.y + 1.0, b.th(c.x, z0), b.th(c.x, z1)));
     // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
     b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
     for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
@@ -318,7 +318,7 @@ function riverCrossings(b: LevelBuilder): void {
     const c = CROSSINGS.stones;
     const r = riverAt(b, c.x, c.z);
     const across = r.half / Math.max(0.3, Math.abs(r.dx)) + 0.2;
-    const top = r3(r.y + 0.3);
+    const top = r3(r.y + 0.5);
     // stones 1.2 m across, touching: a walk across, no jump (no gap to wedge a body)
     for (let z = c.z - across + 0.6; z <= c.z + across - 0.6 + 1e-6; z += 1.2) b.grounded(rectXZ(c.x - 0.6, r3(z - 0.6), c.x + 0.6, r3(z + 0.6)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
   }
@@ -549,14 +549,34 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
   const B = ASCENT.bounds;
   // trees off the paths, from the terrain coder's biome (cedar drawn as pine; a little blossom in the maple and bamboo
   // zones); bamboo is decor only — one cane per point (the grid keeps them ≥ 1.4 m apart)
+  // the leg each point belongs to (the nearest path's), cached per 8 m cell: its season picks the tree
+  const legCache = new Map<string, Leg | null>();
+  const legOf = (x: number, z: number) => {
+    const k = `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+    if (!legCache.has(k)) legCache.set(k, legAt(Math.floor(x / 8) * 8 + 4, Math.floor(z / 8) * 8 + 4));
+    return legCache.get(k)!;
+  };
+  // leg 2's climb: sakura giving way to the green summer forest from the toll camp (z −124) to the lantern court (z 0)
+  const summerShare = (z: number) => Math.min(1, Math.max(0, (z + 124) / 124));
+  // trees off the paths by SEASON (the user): leg 1 bamboo and sakura only; leg 2 sakura giving way to summer green
+  // (maple 'summer', cedar on the cedar biome); leg 3 the turning maples; leg 4 bamboo in the snow. Trunks are plain
+  // cylinders to the fork, never climbable (trees are for looks); bamboo is decor only.
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
     const bm = biome(x, z);
     const roll = rng.next();
-    const kind0: TreeKind | null = bm.kind === 'cedar' || bm.kind === 'pine' ? 'pine' : bm.kind === 'maple' ? (roll < 0.15 ? 'blossom' : 'maple') : bm.kind === 'bamboo' ? 'bamboo' : null;
     const dense = rng.next();
-    if (!kind0 || dense > bm.density) return;
+    const leg = legOf(x, z);
+    if (!bm.kind || bm.kind === 'none' || dense > bm.density || !leg) return;
+    let kind: TreeKind;
+    let tag: string | undefined;
+    if (leg.season === 'spring') kind = bm.kind === 'bamboo' ? 'bamboo' : 'blossom';
+    else if (leg.season === 'spring-summer') {
+      if (roll >= summerShare(z)) kind = 'blossom';
+      else if (bm.kind === 'cedar' || bm.kind === 'pine') (kind = 'pine'), (tag = 'cedar');
+      else (kind = 'maple'), (tag = 'summer');
+    } else if (leg.season === 'autumn') kind = 'maple';
+    else kind = 'bamboo';
     if (inCorridor(x, z, 6) || rd(x, z) < 9 || inPond(x, z, 4) || kept(x, z)) return;
-    const kind = kind0;
     if (kind === 'bamboo') {
       // (the opening valley's floor is the bamboo valley grove's: no second set of canes there)
       if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE.bamboo || inCorridor(x, z, 10) || (x > 22 && x < 100 && z > SPAWN_GATE.z0 - 3 && z < SPAWN_GROVE.zEnd + 2)) return;
@@ -567,12 +587,8 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (nearSolid(b, x, z, 1.6)) return;
     const scale = kind === 'pine' ? rng.range(0.85, 1.5) : kind === 'maple' ? rng.range(0.8, 1.3) : rng.range(0.75, 1.15);
     const yaw = rng.range(0, Math.PI * 2);
-    // no climbable tree by a containment line (the biome's noClimbable band) or within 14 m of a seal
-    // no climbable tree by a containment line (the biome's noClimbable band), within 20 m of a seal, or within 18 m of an
-    // arena pad (its perch would be a reachable top over the arena: plan §11.2a)
-    const nearArena = ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 && x < st.pad.x1 + 18 && z > st.pad.z0 - 18 && z < st.pad.z1 + 18);
-    if (trunkClimbable(kind, Math.round(scale * 1000) / 1000) && (bm.noClimbable || nearArena || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 20))) return;
-    tree(b, kind, x, z, scale, yaw);
+    // a plain trunk to the fork (World Art's: 2.65 × scale tall, radius ≈ 0.28 × scale), never climbable
+    tree(b, kind, x, z, scale, yaw, { climbable: false, rise: r3(2.65 * scale), halfWidth: r3(0.28 * scale), tag });
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
@@ -612,6 +628,30 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
  * canes (≥ 2 canes within 3 m: the footpath is concealed too — only the clearings stay open), merged along rows.
  */
 const stopY = (id: string) => ASCENT.stops.find((st) => st.id === id)!.y;
+/** VIEW GAPS beside the bamboo road (the user: "I want to see the valley walls as I look up"): every ≈ 20 m of road, on
+ *  alternating sides, a 5 m patch 3.5 m off the centre line where only one cane in four stands (still thicket-zoned). */
+function viewGaps(): { x: number; z: number; r: number; keep: number }[] {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  const out: { x: number; z: number; r: number; keep: number }[] = [];
+  let run = 0;
+  let next = 15;
+  let side = 1;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const L = Math.hypot(bx - ax, bz - az);
+    while (next <= run + L) {
+      const t = (next - run) / L;
+      const nx = (bz - az) / L;
+      const nz = -(bx - ax) / L;
+      out.push({ x: ax + (bx - ax) * t + side * nx * 4.5, z: az + (bz - az) * t + side * nz * 4.5, r: 2.8, keep: 0.25 });
+      side = -side;
+      next += 20;
+    }
+    run += L;
+  }
+  return out;
+}
 /** The tallest a cane at (x, z) may be (its leaf crown 1.45 m + 0.3 m clear of every opening sight line). */
 function sightCap(b: LevelBuilder, x: number, z: number): number {
   const C = SPAWN_CAMERA;
@@ -853,7 +893,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       pathWidth: 3.6,
       clearings: [{ ...GLADE }],
       road: true,
+      // floor canes 8–12 m (the valley sides show above them), shorter under the opening sight lines
+      heights: [8, 12],
       heightCap: (x, z) => sightCap(b, x, z),
+      thin: viewGaps(),
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
@@ -881,7 +924,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
-  const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed };
+  const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   const level = b.build(bounds, backdrop);
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property

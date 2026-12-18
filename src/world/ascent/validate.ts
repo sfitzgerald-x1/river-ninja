@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
 import { GROVES } from './build';
-import { ASCENT, stop } from './layout';
+import { ASCENT, legAt, stop } from './layout';
 import { inCorridor } from './relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
@@ -373,6 +373,29 @@ export function riverProblems(level: Level): string[] {
   return out;
 }
 
+/** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
+ *  climbable — reaching above 2.2 m (no step to stand on). */
+export function legProblems(level: Level): { problems: string[]; table: Record<string, Record<string, number>> } {
+  const out: string[] = [];
+  const table: Record<string, Record<string, number>> = {};
+  const TREES = new Set(['pine', 'maple', 'blossom', 'bamboo']);
+  let bad = 0;
+  for (const d of level.decor) {
+    if (!TREES.has(d.kind)) continue;
+    const leg = legAt(d.pos.x, d.pos.z);
+    if (!leg) continue;
+    const key = `${d.kind}${d.tag ? `/${d.tag}` : ''}`;
+    (table[leg.id] ??= {})[key] = (table[leg.id][key] ?? 0) + 1;
+    if (!leg.trees.some((t) => t.kind === d.kind && (t.tag ?? undefined) === (d.tag ?? undefined)) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
+  }
+  if (bad > 8) out.push(`… ${bad - 8} more trees out of season`);
+  for (const sd of level.solids) {
+    if (sd.tag !== 'trunk') continue;
+    if (sd.climbable) out.push(`tree trunk ${sd.id} at (${((sd.box.min.x + sd.box.max.x) / 2).toFixed(1)}, ${((sd.box.min.z + sd.box.max.z) / 2).toFixed(1)}): climbable (trees are for looks)`);
+  }
+  return { problems: out.slice(0, 16), table };
+}
+
 /** A campfire stands on the terrain (± 0.1 m), never on a solid (a branch, a deck) — and never under ≤ 2 m of one. */
 export function campfireProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
@@ -559,7 +582,7 @@ export function validateAscent(level: Level, opts: ValidateOptions = {}): string
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

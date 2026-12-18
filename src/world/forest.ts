@@ -12,21 +12,30 @@ export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple
  * top at the crown base / perch). Saplings (h < 3 m) and bamboo (soft: decor only) get no collider. Returns false and adds NOTHING when
  * the trunk would come within TREE.minGap of another solid — the caller re-rolls another spot.
  */
-export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number): boolean {
+/** Trunk options: the ascent's trees are for looks (the user: "climbing them is not important"): a plain cylinder to the
+ *  fork, never climbable, and an optional decor tag (season). */
+export interface TreeOpts {
+  climbable?: boolean;
+  /** Trunk height to the fork (m above the ground) and its half width (m). */
+  rise?: number;
+  halfWidth?: number;
+  tag?: string;
+}
+export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number, opts: TreeOpts = {}): boolean {
   scale = Math.round(scale * 1000) / 1000; // the stored precision: decide sizes on the value the renderer sees
   x = Math.round(x * 1000) / 1000;
   z = Math.round(z * 1000) / 1000;
   const h = treeHeight(kind, scale);
   const y = b.th(x, z);
   if (h >= TREE.saplingH && kind !== 'bamboo') {
-    const hw = trunkHalfWidth(kind, scale);
+    const hw = opts.halfWidth ?? trunkHalfWidth(kind, scale);
     const rect = { x0: x - hw, z0: z - hw, x1: x + hw, z1: z + hw };
-    const top = y + trunkRise(kind, scale);
+    const top = y + (opts.rise ?? trunkRise(kind, scale));
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, TREE.minGap)) return false;
-    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale), shape: 'cylinder' });
+    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: opts.climbable ?? trunkClimbable(kind, scale), shape: 'cylinder' });
   }
-  b.decorAt(kind, x, z, { scale, yaw, y });
+  b.decorAt(kind, x, z, { scale, yaw, y, ...(opts.tag ? { tag: opts.tag } : {}) });
   return true;
 }
 
@@ -65,6 +74,10 @@ export interface GroveSpec {
   /** The tallest cane allowed at a point (m): a sight line passes over the bamboo there. Canes are drawn shorter (scale
    *  ≥ 0.35); none where even that would block. */
   heightCap?: (x: number, z: number) => number;
+  /** Cane heights (m) for this grove: the generated scale band (0.75 … 1.35) maps onto [min, max]. */
+  heights?: [number, number];
+  /** Thinner patches (view gaps): a candidate within `r` of a point is kept with probability `keep`. */
+  thin?: { x: number; z: number; r: number; keep: number }[];
   /** A ROAD grove: no generated footpaths or clearings — only the authored paths (open roads, never under a thicket)
    *  and clearings cut it. */
   road?: boolean;
@@ -204,7 +217,13 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const n = dn > 0.55 ? rng.int(2, 3) : dn > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
     const ang = rng.range(0, 6.28);
     const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dn) * 1000) / 1000);
+    const thinRoll = spec.thin ? rng.next() : 1; // (drawn only for groves with view gaps: the valley's groves keep their stream)
     if (edge <= 0 || dn < 0.04) continue;
+    if (spec.thin?.some((g) => Math.hypot(x - g.x, z - g.z) < g.r && thinRoll > g.keep)) continue;
+    if (spec.heights) {
+      const [h0, h1] = spec.heights;
+      for (let i = 0; i < scales.length; i++) scales[i] = Math.round(((h0 + ((h1 - h0) * Math.min(1, Math.max(0, scales[i] - 0.75))) / 0.6) / DECOR_SIZE.bamboo.h) * 1000) / 1000;
+    }
     if (spec.heightCap) {
       const cap = spec.heightCap(x, z) / DECOR_SIZE.bamboo.h;
       if (cap < 0.35) continue;
