@@ -140,6 +140,3 @@ export const DECOR_SIZE: Record<string, { h: number; w: number }> = {
   bridge: { h: 1.2, w: 4.5 },
   mist: { h: 9, w: 36 },
 };
-
-/** Archer lookouts (copied from src/mechanics/shared/tuning.ts ARCHER: maxRange, watchRadius; ≤ 8 points by ruling). */
-export const ARCHER_WATCH = { maxRange: 30, radius: 6, maxPoints: 8, chest: 1.7 * 0.6 } as const;

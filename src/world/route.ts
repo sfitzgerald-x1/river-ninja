@@ -5,15 +5,12 @@ import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, TREE } from './metrics';
 import { footprintGrade } from './terrain';
-import { CHECKPOINT_ROUTE_RADIUS, EXPLORE_ROUTE, GALLERY_ROUTE, MAIN_ROUTE, polyDist, STEALTH_ROUTE, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
+import { CHECKPOINT_ROUTE_RADIUS, GALLERY_ROUTE, MAIN_ROUTE, polyDist, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
 
 const STEP = 0.5;
-const MAX_RISE: Record<RouteMove, number> = { hop: 1.2, walk: ENVELOPE.autoStep, bridge: ENVELOPE.autoStep, slide: ENVELOPE.autoStep, gap: ENVELOPE.autoStep, vault: ENVELOPE.vault, jumpUp: ENVELOPE.ledgeGrabStep, climb: Infinity };
+const MAX_RISE: Record<RouteMove, number> = { walk: ENVELOPE.autoStep, bridge: ENVELOPE.autoStep, slide: ENVELOPE.autoStep, gap: ENVELOPE.autoStep, vault: ENVELOPE.vault, jumpUp: ENVELOPE.ledgeGrabStep, climb: Infinity };
 const GAP_MAX: Record<GapMove, number> = { run: ENVELOPE.safeRunGap, sprint: ENVELOPE.safeSprintGap, wallRun: ENVELOPE.safeWallRunGap, sprintDouble: ENVELOPE.safeDoubleGap };
 const f1 = (v: number) => v.toFixed(1);
-/** A HOP (stone to stone): at most this far (x/z, run jump) and this much up or down, onto a standable top. */
-const HOP_LEN = 4;
-const HOP_RISE = 1.2;
 /** A running jump over a gap may land up to this much higher than it took off (jump apex 2.2 m). */
 const GAP_LAND_RISE = 1;
 
@@ -27,19 +24,6 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
     const b = route[i];
     const move = b.move ?? 'walk';
     const leg = `${label} leg ${i} (${f1(a.x)}, ${f1(a.z)}) → (${f1(b.x)}, ${f1(b.z)}) [${move}${b.note ? `: ${b.note}` : ''}]`;
-    if (move === 'hop') {
-      // one jump from the current top onto the next: short, level within HOP_RISE, a dry standable landing
-      const len = Math.hypot(b.x - a.x, b.z - a.z);
-      const g = phys.groundHeight(b.x, b.z, prev + HOP_RISE + 0.01);
-      const w = phys.waterAt(b.x, b.z);
-      const head = phys.querySolids(box3(b.x - 0.3, g.y + 0.05, b.z - 0.3, b.x + 0.3, g.y + ENVELOPE.standClearance, b.z + 0.3));
-      if (len > HOP_LEN) out.push(`${leg}: a ${len.toFixed(2)} m hop (≤ ${HOP_LEN})`);
-      else if (Math.abs(g.y - prev) > HOP_RISE) out.push(`${leg}: lands ${(g.y - prev).toFixed(2)} m off the take-off height (≤ ${HOP_RISE})`);
-      else if (w && w.surfaceY - g.y > 0.3) out.push(`${leg}: lands in ${(w.surfaceY - g.y).toFixed(2)} m of water`);
-      else if (head.length) out.push(`${leg}: no headroom on the landing (solid ${head[0].id})`);
-      prev = g.y;
-      continue;
-    }
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     const startY = prev;
     let bigRises = 0;
@@ -71,7 +55,7 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
       } else if (rise > ENVELOPE.autoStep + 0.01) {
         bigRises++;
         if (move === 'walk' || move === 'bridge' || move === 'slide') fail = `needs a ${rise.toFixed(2)} m step at ${at} (walk ≤ ${ENVELOPE.autoStep})`;
-        else if (move === 'climb' && rise > ENVELOPE.wallRunUpStep && !g.solid?.climbable && !phys.querySolids(box3(x - 0.35, prev + 0.5, z - 0.35, x + 0.35, g.y - 0.5, z + 0.35)).some((o) => o.climbable)) fail = `${rise.toFixed(2)} m face at ${at} is not climbable (solid ${g.solid?.id ?? 'terrain'})`;
+        else if (move === 'climb' && rise > ENVELOPE.wallRunUpStep && !g.solid?.climbable) fail = `${rise.toFixed(2)} m face at ${at} is not climbable (solid ${g.solid?.id ?? 'terrain'})`;
         else if (move === 'climb' && bigRises === 1) fail = climbStartProblem(phys, a, b, x, z, prev, k, n);
       }
       const onSolid = g.solid !== null || phys.querySolids(box3(x - 0.05, g.y - 0.05, z - 0.05, x + 0.05, g.y + 0.01, z + 0.05)).some((s) => s.box.max.y >= g.y - 0.05);
@@ -136,12 +120,7 @@ function climbStartProblem(phys: PhysicsWorld, a: { x: number; z: number }, b: {
 /** Main route + gallery + shafts + checkpoints near the route + the route ends in a fort courtyard. */
 export function checkMainRoute(level: Level): string[] {
   const phys = new PhysicsWorld(level);
-  const out = [
-    ...checkRoute(level, MAIN_ROUTE, 'main route', phys),
-    ...checkRoute(level, STEALTH_ROUTE, 'stealth route', phys),
-    ...checkRoute(level, EXPLORE_ROUTE, 'explore route', phys),
-    ...checkRoute(level, GALLERY_ROUTE, 'gallery', phys),
-  ];
+  const out = [...checkRoute(level, MAIN_ROUTE, 'main route', phys), ...checkRoute(level, GALLERY_ROUTE, 'gallery', phys)];
   // wall-jump shafts: inner width between the flanking faces, 3 m above the floor
   for (const s of SHAFTS) {
     const x = s.x;
@@ -158,26 +137,20 @@ export function checkMainRoute(level: Level): string[] {
     const wallTop = Math.min(north.solid?.box.max.y ?? -Infinity, south.solid?.box.max.y ?? -Infinity);
     if (wallTop - (y - 3) < 6) out.push(`shaft at z ${s.z0}…${s.z1}: walls only ${(wallTop - y + 3).toFixed(1)} m tall`);
   }
-  const lines = [MAIN_ROUTE, STEALTH_ROUTE, EXPLORE_ROUTE].map(routeLine);
-  // no tree trunk crowds a route corridor (bamboo canes keep their path's half-width: they line the grove path)
+  const line = routeLine(MAIN_ROUTE);
+  // no tree trunk crowds the route corridor
   for (const s of level.solids)
     if (s.tag === 'trunk') {
       const hw = (s.box.max.x - s.box.min.x) / 2;
-      const clear = s.material === 'bamboo' ? 0.9 : TREE.laneClear;
-      const d = Math.min(...lines.map((l) => polyDist(l, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2))) - hw;
-      if (d < clear - 1e-6) out.push(`trunk ${s.id}: ${d.toFixed(2)} m from a route line (≥ ${clear})`);
+      const d = polyDist(line, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2) - hw;
+      if (d < TREE.laneClear) out.push(`trunk ${s.id}: ${d.toFixed(2)} m from the main route line (≥ ${TREE.laneClear})`);
     }
   for (const c of level.checkpoints) {
-    const d = Math.min(polyDist(lines[0], c.pos.x, c.pos.z), polyDist(lines[2], c.pos.x, c.pos.z));
-    if (d > CHECKPOINT_ROUTE_RADIUS) out.push(`checkpoint ${c.id}: ${d.toFixed(1)} m from the main / explore route (≤ ${CHECKPOINT_ROUTE_RADIUS})`);
+    const d = polyDist(line, c.pos.x, c.pos.z);
+    if (d > CHECKPOINT_ROUTE_RADIUS) out.push(`checkpoint ${c.id}: ${d.toFixed(1)} m from the main route (≤ ${CHECKPOINT_ROUTE_RADIUS})`);
   }
-  for (const [r, name] of [
-    [MAIN_ROUTE, 'main route'],
-    [STEALTH_ROUTE, 'stealth route'],
-  ] as const) {
-    const end = r[r.length - 1];
-    if (!level.forts.some((f) => boxContainsXZ(f.courtyard, end.x, end.z))) out.push(`${name}: does not end inside a fort courtyard`);
-  }
+  const end = MAIN_ROUTE[MAIN_ROUTE.length - 1];
+  if (!level.forts.some((f) => boxContainsXZ(f.courtyard, end.x, end.z))) out.push('main route: does not end inside a fort courtyard');
   return out;
 }
 

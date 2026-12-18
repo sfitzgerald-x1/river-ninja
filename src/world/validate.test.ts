@@ -386,8 +386,7 @@ describe('validateLevel', () => {
 
   it('S6: forts — reverse shogun link, 3D interior cover, closed climbable enclosure', () => {
     expectProblem((l) => (l.solids = l.solids.filter((s) => s.tag !== 'fort-wall')), /enclosure broken/);
-    // one sheer wall makes the fort sheer: its other climbable walls are then undeclared climb routes
-    expectProblem((l) => (l.solids.find((s) => s.tag === 'fort-wall')!.climbable = false), /is climbable on a sheer fort/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'fort-wall')!.climbable = false), /enclosure broken .* not climbable/);
     expectProblem((l) => (l.forts = []), /shogun 900: fortId 1 names no fort/);
     expectProblem((l) => {
       const z = l.zones.find((zz) => zz.kind === 'fortInterior')!;

@@ -21,9 +21,7 @@ import { bridge, crate, house, lowWall, VINE_WIDTH, vinedBlock } from './structu
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
 import { deepWaterBoxes } from './water';
 import type { RoofRow } from './roofs';
-import { segRectDist, SITES, type LandformCtx, type LandformHook, type Site } from './sites';
-import { ALLEY, CAMP, CRITICAL_PATH, FORK, MOAT, SPAWN, SPAWN_GROVE } from './criticalPath';
-import { carveMoat, criticalPieces, criticalSquads } from './designed';
+import { SITES, type LandformCtx, type LandformHook, type Site } from './sites';
 
 // ---------------------------------------------------------------------------------------------- layout tables
 type Knots = [number, number][];
@@ -134,10 +132,9 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
  * walk (steps ≤ 0.4 m, slopes ≤ 35°), vault (one obstacle ≤ 1.25 m), jumpUp (one ledge ≤ 3.6 m: jump + grab),
  * slide (headroom ≥ 1.15 m instead of 1.9), bridge (water crossed on a 'bridge' deck), climb (JUMP onto a climbable face
  * and hold toward it — climbs start from the air: ≥ 1.2 m of level run-up and jump headroom in front of the face),
- * gap (a pit crossed by `gap` move: ≤ 4.5 run, ≤ 7 sprint, ≤ 8 wall run, ≤ 11 sprint + double jump),
- * hop (one jump onto the next standable top — a stepping stone — ≤ 4 m away and within 1.2 m of the take-off height).
+ * gap (a pit crossed by `gap` move: ≤ 4.5 run, ≤ 7 sprint, ≤ 8 wall run, ≤ 11 sprint + double jump).
  */
-export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap' | 'hop';
+export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap';
 export type GapMove = 'run' | 'sprint' | 'wallRun' | 'sprintDouble';
 export interface RoutePoint {
   x: number;
@@ -150,44 +147,36 @@ export interface RoutePoint {
 }
 const P = (x: number, z: number, move: RouteMove = 'walk', note?: string, gap?: GapMove): RoutePoint => ({ x, z, move, ...(note ? { note } : {}), ...(gap ? { gap } : {}) });
 
-/** The critical path's road variant through the beats (criticalPath.ts), spawn → the Heron Gate courtyard. */
-const CRITICAL_ROAD: RoutePoint[] = [
-  P(74, -207, 'walk', 'spawn: the bamboo clearing'),
-  P(74, -203),
-  P(69.5, -196, 'walk', 'the grove path'),
-  P(77, -188),
-  P(70, -180),
-  P(76.5, -172),
-  P(71, -165, 'walk', 'the sakura camp'),
-  P(67, -158),
-  P(66, -150),
-  P(64, -142, 'walk', 'camp exit (checkpoint)'),
-  P(48, -131, 'walk', 'the descent by the river'),
-  P(31, -118),
-  P(27, -100),
-  P(33, -84),
-  P(42, -76, 'walk', 'before the shrine (checkpoint)'),
-  P(50, -70, 'walk', 'the alley mouth'),
-  P(62, -70, 'walk', 'the shrine alley (3 m between plain 5 m walls)'),
-  P(70, -70, 'walk', 'the shrine yard'),
-  P(80, -66),
-  P(86, -58, 'walk', 'up the ramp to the bench'),
-  P(88, -44),
-  P(92, -30),
-  P(95, -22, 'walk', 'the fork (checkpoint)'),
-];
 /**
- * Main route: the critical path's ROAD from the spawn into the Heron Gate courtyard, then on north through the gorge
- * and the plateau to the Kurokawa Keep courtyard (checked by `checkMainRoute`). Kept free of trees; painted as path.
+ * Main route from the spawn through every region to the Heron Gate courtyard and on to the Kurokawa Keep courtyard
+ * (checked by `checkMainRoute`). Kept free of trees; painted as path.
  */
 export const MAIN_ROUTE: RoutePoint[] = [
-  ...CRITICAL_ROAD,
-  P(108, 10, 'walk', 'the road'),
-  P(118, 32),
-  P(122, 40, 'walk', 'the bridge head (heavy samurai)'),
-  P(122, 66, 'bridge', 'the moat bridge'),
-  P(122, 72, 'walk', 'between the gate fights (checkpoint)'),
-  P(122, 82, 'walk', 'under the gate arch; the gate pair'),
+  P(-55, -268, 'walk', 'start'),
+  P(-55, -252, 'vault', 'village vault wall (1 m)'),
+  P(-55, -222),
+  P(-55, -186, 'walk', 'north village gate (gap in the wall)'),
+  P(-64, -166),
+  P(-78, -150, 'walk', 'terrace shelf 1'),
+  P(-78, -124, 'jumpUp', 'riser 2.0 m'),
+  P(-78, -100, 'jumpUp', 'riser 2.5 m'),
+  P(-78, -93),
+  P(-78, -86, 'slide', 'fallen trunk: 1.2 m slide gap'),
+  P(-78, -76, 'jumpUp', 'riser 2.0 m'),
+  P(-78, -52, 'jumpUp', 'riser 2.5 m'),
+  P(-78, -40, 'walk', 'shelf 5'),
+  P(-60, -28),
+  P(-36, -14),
+  P(-19, -5, 'walk', 'bridge 2 abutment'),
+  P(13, -5, 'bridge', 'bridge 2'),
+  P(24, -5),
+  P(45, -6),
+  P(61, -8, 'walk', 'foot of the cliff band'),
+  P(76, -8, 'climb', 'climb the cliff band (14 m, climbable)'),
+  P(104, 8, 'walk', 'along the bench, round the east end of the gallery slot'),
+  P(106, 32),
+  P(104, 58),
+  P(122, 78),
   P(122, 90, 'walk', 'Heron Gate (under the lintel)'),
   P(122, 104, 'walk', 'Heron Gate courtyard (shogun 1)'),
   // --- on to the north: back out of the gate, across the bench, drop off the cliff band, cross the river
@@ -223,86 +212,26 @@ export const MAIN_ROUTE: RoutePoint[] = [
   P(64, 253, 'walk', 'Kurokawa courtyard (shogun 2)'),
 ];
 
-/** The critical path's STEALTH variant: from the fork over the stepping stones, up the vine, along the wall into the barracks yard. */
-export const STEALTH_ROUTE: RoutePoint[] = [
-  ...CRITICAL_ROAD,
-  P(116, 10),
-  P(134, 30),
-  P(143.4, 47.6, 'walk', 'the moat bank'),
-  P(143.6, 51, 'hop', 'stone 1'),
-  P(145.4, 53.4, 'hop', 'stone 2'),
-  P(143.7, 55.8, 'hop', 'stone 3'),
-  P(145.3, 58.2, 'hop', 'stone 4'),
-  P(145.6, 61.5, 'hop', 'the north bank'),
-  P(143.5, 74, 'walk', 'grass up to the south-west tower'),
-  P(141, 82),
-  P(141.2, 86.5, 'walk', 'the foot of the vine'),
-  P(143.5, 86.5, 'climb', 'the vine up the sheer tower face (12 m)'),
-  P(143.5, 90.5, 'walk', 'the tower walkway (round the roof)'),
-  P(145.3, 90.5),
-  P(145.3, 92.5, 'walk', 'down onto the west wall top'),
-  P(143.5, 94.5, 'walk', 'the wall-walk'),
-  P(143.5, 100, 'walk', 'above the barracks yard'),
-  P(141.7, 104, 'walk', 'drop into the barracks yard'),
-  P(141.7, 122),
-  P(134, 122, 'walk', 'round the barracks into the courtyard'),
-  P(126, 112, 'walk', 'behind the shogun'),
-];
-
-/** The rest of the valley's way in (exploration): the village, the pine terraces, bridge 2, the cliff band, the bench — joining the road. */
-export const EXPLORE_ROUTE: RoutePoint[] = [
-  P(-55, -268, 'walk', 'start'),
-  P(-55, -252, 'vault', 'village vault wall (1 m)'),
-  P(-55, -222),
-  P(-55, -186, 'walk', 'north village gate (gap in the wall)'),
-  P(-64, -166),
-  P(-78, -150, 'walk', 'terrace shelf 1'),
-  P(-78, -124, 'jumpUp', 'riser 2.0 m'),
-  P(-78, -100, 'jumpUp', 'riser 2.5 m'),
-  P(-78, -93),
-  P(-78, -86, 'slide', 'fallen trunk: 1.2 m slide gap'),
-  P(-78, -76, 'jumpUp', 'riser 2.0 m'),
-  P(-78, -52, 'jumpUp', 'riser 2.5 m'),
-  P(-78, -40, 'walk', 'shelf 5'),
-  P(-60, -28),
-  P(-36, -14),
-  P(-19, -5, 'walk', 'bridge 2 abutment'),
-  P(13, -5, 'bridge', 'bridge 2'),
-  P(24, -5),
-  P(45, -6),
-  P(61, -8, 'walk', 'foot of the cliff band'),
-  P(76, -8, 'climb', 'climb the cliff band (14 m, climbable)'),
-  P(104, 8, 'walk', 'along the bench, round the east end of the gallery slot'),
-  P(106, 32),
-  P(118, 32, 'walk', 'joins the road'),
-];
-
 /** The optional wall-run gallery through the cliff band (checked by `checkMainRoute` as a declared feature). */
 export const GALLERY_ROUTE: RoutePoint[] = [P(66, 20, 'walk', 'gallery mouth'), P(76, 20), P(86.5, 20, 'gap', 'pit: wall run', 'wallRun'), P(96, 20)];
 
 /** x/z polyline of a route. */
 export const routeLine = (r: RoutePoint[]): [number, number][] => r.map((p) => [p.x, p.z]);
 const MAIN_LINE = routeLine(MAIN_ROUTE);
-const ROUTE_LINES = [MAIN_LINE, routeLine(STEALTH_ROUTE), routeLine(EXPLORE_ROUTE)];
 
-/** Flat spots (3 × 3 m pads) for the start and checkpoints: within 2.5 m of the main route (or the explore route). */
+/** Flat spots (3 × 3 m pads) for the start and checkpoints: within 2.5 m of the main route. */
 export const CHECKPOINTS: [number, number][] = [
-  // the critical path: the camp exit, before the shrine, the fork, between the gate fights
-  ...CRITICAL_PATH.filter((b) => b.checkpoint).map((b) => b.checkpoint!),
-  // inside Heron Gate
-  [124, 100],
-  // the explore route: the village, the terraces, bridge 2, the cliff foot, the bench
   [-55, -262],
   [-78, -44],
   [22, -5],
   [80, -7],
-  [107.5, 30],
+  [104, 57],
   [-16, 152], // gorge mouth
   [-20, 230], // top of the falls
   [-16, 254], // last chance, before the upper bridge
   [40, 253], // outside the Kurokawa gate
 ];
-const START: [number, number] = SPAWN.at;
+const START: [number, number] = [-55, -268];
 /** Every checkpoint lies within this distance of the main route (activation radius 3 m). */
 export const CHECKPOINT_ROUTE_RADIUS = 2.5;
 
@@ -426,14 +355,15 @@ const HERON: FortOpts = {
   towerRoof: 'walkable',
   wallWalks: ['+x', '-x'],
   gallery: '+z',
-  // the critical-path fort: SHEER walls; the one designed vine is the stepping-stone line's, up the south-west tower's
-  // east face south of the wall (in full view of the gatehouse archer); a stair inside leads to the east wall-walk
-  sheer: true,
-  towerVines: [{ corner: ['x1', 'z0'], side: '-x', at: 86.5 }],
+  // designed vine routes: the south faces of both gate-side towers, guarded by the gate archer
+  towerVines: [
+    { corner: ['x0', 'z0'], side: '-z' },
+    { corner: ['x1', 'z0'], side: '-z' },
+  ],
   boss: { id: 900, groupId: 50, yaw: Math.PI },
 };
 
-function composeTerrain(seed: number, hook?: LandformHook): { tc: TerrainComposer; river: River; depths: number[]; ctx: LandformCtx | null; moat: River } {
+function composeTerrain(seed: number, hook?: LandformHook): { tc: TerrainComposer; river: River; depths: number[]; ctx: LandformCtx | null } {
   const tc = new TerrainComposer(-300, -300, 2, 301, 301);
   const ns = seed * 1013 + 7;
   // --- base relief: flat floor, valley sides rising to ridges, side valleys, spurs, rim
@@ -510,9 +440,7 @@ function composeTerrain(seed: number, hook?: LandformHook): { tc: TerrainCompose
   tc.carveRiver(river, { depths, bankReach: 14 });
   // keep only the deep middle of the channel (≥ 1.6 m of water) between sheer walls: no wading strip along the edge
   tc.apply((_x, z, h, i) => (Math.abs(z) > 266 && tc.riverDist[i] > (z > 0 ? 3 : 4.2) && before[i] > h ? before[i] : h));
-  // --- the moat in front of Heron Gate (a still water body; the road crosses it on a bridge)
-  const moat = carveMoat(tc, HERON.groundY);
-  return { tc, river, depths, ctx, moat };
+  return { tc, river, depths, ctx };
 }
 
 function paintTerrain(tc: TerrainComposer, river: River): void {
@@ -528,11 +456,10 @@ function paintTerrain(tc: TerrainComposer, river: River): void {
     tc.paint[i] = p;
   }
   // the main route as path: only vertices near each route leg
-  for (const line of ROUTE_LINES)
-  for (let k = 0; k < line.length - 1; k++) {
-    const [ax, az] = line[k];
-    const [bx, bz] = line[k + 1];
-    const leg: [number, number][] = [line[k], line[k + 1]];
+  for (let k = 0; k < MAIN_LINE.length - 1; k++) {
+    const [ax, az] = MAIN_LINE[k];
+    const [bx, bz] = MAIN_LINE[k + 1];
+    const leg: [number, number][] = [MAIN_LINE[k], MAIN_LINE[k + 1]];
     tc.forEachIn(rectXZ(Math.min(ax, bx) - 2, Math.min(az, bz) - 2, Math.max(ax, bx) + 2, Math.max(az, bz) + 2), (i, x, z) => {
       if (polyDist(leg, x, z) < 1.8 && tc.slopeAt(i) < 35) tc.paint[i] = PAINT.path;
     });
@@ -550,11 +477,10 @@ export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
 
 export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   const hook = opts.landforms;
-  const { tc, river, ctx, moat } = composeTerrain(seed, hook);
+  const { tc, river, ctx } = composeTerrain(seed, hook);
   paintTerrain(tc, river);
   const b = new LevelBuilder(VALLEY_NAME, tc.toData());
   b.river(river);
-  b.river(moat);
   const rng = new Rng(seed * 7919 + 17);
 
   deepPools(b, river, BOUNDS);
@@ -568,11 +494,7 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   plateau(b);
   const keep = fort(b, KEEP);
   keepSurroundings(b, keep);
-  // --- the critical path: its set pieces, then its squads (actor ids from CRITICAL_ID0, classes from the data)
-  criticalPieces(b);
-  b.nextNinjaId(CRITICAL_ID0);
-  criticalSquads(b);
-  b.playerStart(START[0], START[1], SPAWN.yaw);
+  b.playerStart(START[0], START[1], 0);
   for (const [x, z] of CHECKPOINTS) b.checkpoint(x, z);
   forests(b, tc, river, rng);
   // --- the landform pass places its rocks now: every structure and trunk is in place, no zones yet
@@ -584,7 +506,6 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   }
   thickets(b, tc, river);
   assignClasses(b);
-  watchGuardedVines(b);
 
 
   b.zone('killVolume', box3(-320, -90, -320, 320, -30, 320), 'below-world');
@@ -628,19 +549,8 @@ export function valleySites(): Site[] {
     pad('abutment', rectXZ(br.to - 1, br.z - 3, br.to + 7, br.z + 3));
     sites.push({ kind: 'crossing', name: `bridge at z ${br.z}`, rect: rectXZ(br.from, br.z - 3, br.to, br.z + 3), margin: 3 });
   }
-  pad('start', rectXZ(START[0] - 1.5, START[1] - 1.5, START[0] + 1.5, START[1] + 1.5), 1);
-  for (const [x, z] of CHECKPOINTS) pad('checkpoint', rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), 1);
+  for (const [x, z] of [START, ...CHECKPOINTS]) pad('checkpoint', rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), 1);
   sites.push({ kind: 'route', name: 'main route', line: routeLine(MAIN_ROUTE), margin: 4 });
-  sites.push({ kind: 'route', name: 'stealth route', line: routeLine(STEALTH_ROUTE), margin: 4 });
-  sites.push({ kind: 'route', name: 'explore route', line: routeLine(EXPLORE_ROUTE), margin: 4 });
-  // the critical path's set pieces: the spawn and camp clearings, the shrine alley and yard, the moat, the view
-  // corridor from the fork to Heron Gate (terrain there may not rise into the sight line)
-  pad('spawn clearing', rectXZ(SPAWN.at[0] - 4, SPAWN.at[1] - 4, SPAWN.at[0] + 4, SPAWN.at[1] + 4));
-  pad('sakura camp', rectXZ(CAMP.centre[0] - CAMP.r, CAMP.centre[1] - CAMP.r, CAMP.centre[0] + CAMP.r, CAMP.centre[1] + CAMP.r));
-  pad('shrine alley', rectXZ(ALLEY.x0, ALLEY.zSouth - ALLEY.wallT, ALLEY.yard.x1, ALLEY.zNorth + ALLEY.wallT));
-  pad('shrine yard', rectXZ(ALLEY.yard.x0, ALLEY.yard.z0, ALLEY.yard.x1, ALLEY.yard.z1));
-  sites.push({ kind: 'crossing', name: 'the moat', rect: rectXZ(MOAT.x0 - 3, MOAT.z - MOAT.width / 2 - 4, MOAT.x1 + 3, MOAT.z + MOAT.width / 2 + 4), margin: 1 });
-  sites.push({ kind: 'view', name: 'the fork → Heron Gate', line: [FORK, [HERON.centre.x, HERON.centre.z - HERON.size.z / 2]], margin: 10 });
   sites.push({ kind: 'route', name: 'gallery', line: routeLine(GALLERY_ROUTE), margin: 4 });
   const ref = buildRiverValley(1);
   for (const e of ref.spawns.enemies) {
@@ -873,45 +783,15 @@ export function ambushBeam(b: LevelBuilder, fortId: number, post: { x: number; z
  * climbing body and arrow paths in src/poc/world/vines.test.ts): fort, archer, the vine's centre (x, z). Every other
  * fort vine is a BLIND-SIDE route (unguarded by design for now; v3a decides the final set).
  */
-/** The critical-path squads take actor ids from 200 (the rest of the valley keeps 100–122). */
-export const CRITICAL_ID0 = 200;
-/** The gatehouse archer of the gate pair (criticalPath beat 6, group 13). */
-export const GATEHOUSE_ARCHER = CRITICAL_ID0 + CRITICAL_PATH.slice(0, 6).reduce((a, b) => a + b.squads.reduce((c, q) => c + q.members.length, 0), 0) + 3 + 2;
 export const GUARDED_VINES: { fortId: number; archerId: number; at: { x: number; z: number } }[] = [
-  { fortId: 1, archerId: GATEHOUSE_ARCHER, at: { x: 143.08, z: 86.5 } }, // south-west tower, east face: the stepping-stone line
-  { fortId: 2, archerId: 118, at: { x: 43.08, z: 223.5 } }, // south-east tower, east face (seen from the gatehouse roof)
+  { fortId: 1, archerId: 110, at: { x: 98, z: 85.08 } }, // south-east tower, south face
+  { fortId: 1, archerId: 110, at: { x: 146, z: 85.08 } }, // south-west tower, south face
+  { fortId: 2, archerId: 122, at: { x: 43.08, z: 223.5 } }, // south-east tower, east face (seen from the gatehouse roof)
 ];
 /** The declared BLIND-SIDE fort vines (unguarded by design): fort, the vine's centre (x, z). */
 export const BLIND_VINES: { fortId: number; at: { x: number; z: number } }[] = [
   { fortId: 2, at: { x: 108.92, z: 282.5 } }, // north-west tower, west face: the back of the keep (squad 7's stealth route)
 ];
-
-/**
- * Archers watch the vines they guard (EnemySpawn.watch): the foot of the strand, a point 4 m out along its approach and
- * its mid-height point — so an unaware archer picks a climber up on the approach, before the climb.
- */
-function watchGuardedVines(b: LevelBuilder): void {
-  for (const gv of GUARDED_VINES) {
-    const a = b.enemies.find((e) => e.id === gv.archerId);
-    const v = b.solids.find((s) => s.material === 'vine' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - gv.at.x, (s.box.min.z + s.box.max.z) / 2 - gv.at.z) < 0.5);
-    if (!a || !v) continue;
-    const thinX = v.box.max.x - v.box.min.x <= v.box.max.z - v.box.min.z;
-    const mx = (v.box.min.x + v.box.max.x) / 2;
-    const mz = (v.box.min.z + v.box.max.z) / 2;
-    // the free face: the side with no other solid right behind it
-    const probe = (x: number, z: number) => b.query(box3(x - 0.01, v.box.max.y - 1.01, z - 0.01, x + 0.01, v.box.max.y - 0.99, z + 0.01)).some((o) => o.id !== v.id);
-    const n = thinX ? (probe(v.box.min.x - 0.05, mz) ? { x: 1, z: 0 } : { x: -1, z: 0 }) : probe(mx, v.box.min.z - 0.05) ? { x: 0, z: 1 } : { x: 0, z: -1 };
-    const face = { x: n.x > 0 ? v.box.max.x : n.x < 0 ? v.box.min.x : mx, z: n.z > 0 ? v.box.max.z : n.z < 0 ? v.box.min.z : mz };
-    const pt = (out: number, h: number) => {
-      const x = Math.round((face.x + n.x * out) * 1000) / 1000;
-      const z = Math.round((face.z + n.z * out) * 1000) / 1000;
-      return { x, y: Math.round((b.th(x, z) + h) * 1000) / 1000, z };
-    };
-    const foot = pt(0.6, 1);
-    const mid = { ...pt(0.4, 0), y: Math.round(((b.th(foot.x, foot.z) + v.box.max.y) / 2) * 1000) / 1000 };
-    a.watch = [...(a.watch ?? []), foot, pt(4, 1), mid];
-  }
-}
 
 /** Where the player stands to plunge on each fort's shogun (filled by buildRiverValley; read by the level-health tests). */
 export const AMBUSH_PERCHES: Record<number, { x: number; y: number; z: number }> = {};
@@ -919,20 +799,22 @@ export const AMBUSH_PERCHES: Record<number, { x: number; y: number; z: number }>
 function heronGateSurroundings(b: LevelBuilder, gate: { x: number; z: number }): void {
   // ambush perch: a beam from the north gallery roof (behind him — he faces the gate in the south) to just behind his post
   AMBUSH_PERCHES[HERON.id] = ambushBeam(b, HERON.id, HERON.centre, HERON.centre.z + HERON.size.z / 2 - 1.5 - GALLERY_DEPTH, 'z', 1, HERON.groundY + GALLERY_ROOF_TOP);
-  // the gate's guards are the critical path's (criticalPath.ts beat 6: the bridge heavy + 2 blades, the gate pair + the
-  // gatehouse archer) — placed with the other critical squads
+  // two gate guards (the wall top 8 m above is a perch) and a pair walking the approach
+  b.squad(4, [
+    // the squad's archer: 1.4 m out from the wall beside the gate (the wall top above is his plunge perch); from here
+    // both south-face tower vines are in sight and in bow range along their whole climb (GUARDED_VINES)
+    { x: gate.x - 4.2, z: gate.z - 1.4, yaw: Math.PI },
+    { x: gate.x + 4.5, z: gate.z - 2, yaw: Math.PI },
+    { x: 102, z: 76, yaw: Math.PI / 2, patrol: [[102, 76], [142, 76]] },
+    { x: 142, z: 80, yaw: -Math.PI / 2, patrol: [[142, 80], [102, 80]] },
+  ]);
+  b.grass(rectXZ(90, 66, 104, 78), 1.2, 'bench');
+  b.grass(rectXZ(140, 64, 156, 76), 1.2, 'bench');
   b.decorAt('banner', gate.x - 3.2, gate.z - 0.8, { yaw: Math.PI });
   b.decorAt('banner', gate.x + 3.2, gate.z - 0.8, { yaw: Math.PI });
   b.decorAt('stoneLantern', gate.x - 7, gate.z - 6, {});
   b.decorAt('stoneLantern', gate.x + 7, gate.z - 6, {});
-  // a stone stair inside, along the east wall, up to the east wall-walk (the fort's way up from its own courtyard)
-  const walkY = HERON.groundY + HERON.wallHeight - 1.1;
-  const sx0 = HERON.centre.x - HERON.size.x / 2 + 1.5 + 2;
-  for (let i = 0; i < 17; i++) {
-    const top = HERON.groundY + Math.min(walkY - HERON.groundY, (i + 1) * 0.4);
-    const z0 = 112 + i * 0.55;
-    b.grounded(rectXZ(sx0, z0, sx0 + 1.6, z0 + 0.55), top, 'stone', { tag: 'stair', group: HERON.id });
-  }
+  b.decorAt('torii', gate.x, gate.z - 24, { yaw: 0, scale: 1.1 });
   // courtyard: lanterns and blossoms in the corners
   for (const [dx, dz] of [
     [-16, -16],
@@ -1038,31 +920,20 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
 // ---------------------------------------------------------------------------------------------- thickets
 /** Bamboo clumps closer than this (x/z) belong to the same grove. */
 const GROVE_LINK = 5;
-/** First clump `group` of the bamboo canes (each clump's canes share one); grove i uses BAMBOO_GROUP0 + GROVE_GROUP_SPAN × i … */
+/** First clump `group` of the bamboo canes (each clump's canes share one). */
 export const BAMBOO_GROUP0 = 30000;
-export const GROVE_GROUP_SPAN = 1000;
-/** The authored grove a cane belongs to (by its clump group), or −1. */
-export const groveOf = (group: number | undefined): number => (group !== undefined && group >= BAMBOO_GROUP0 ? Math.floor((group - BAMBOO_GROUP0) / GROVE_GROUP_SPAN) : -1);
 /** Largest decor-rock scale (DECOR_SIZE.rock.h × scale ≤ DECOR_ROCK_MAX_H). */
 const DECOR_ROCK_MAX_SCALE = Math.floor((DECOR_ROCK_MAX_H / DECOR_SIZE.rock.h) * 1000) / 1000;
 /**
- * The bamboo groves (ellipses: centre, radii x / z): the SPAWN grove the critical path starts in (its winding path and
- * clearings carved), the phantom's grove between the sides of squad 3's patrol loop, the bank grove north of the
- * cliff band's shafts.
+ * The bamboo groves (ellipses: centre, radii x / z): the phantom's grove between the sides of squad 3's patrol loop,
+ * the big bench grove south of Heron Gate, the bank grove north of the cliff band's shafts, and the grove on the bench
+ * east of the gallery.
  */
 export const BAMBOO_GROVES: GroveSpec[] = [
-  {
-    ...SPAWN_GROVE,
-    // the critical path winds through it (beats 0–2); the spawn clearing and the camp clearing
-    paths: [CRITICAL_PATH.slice(0, 3).flatMap((bt, i) => (i ? bt.path.slice(1) : bt.path))],
-    pathWidth: CRITICAL_PATH[1].width,
-    clearings: [
-      { x: SPAWN.at[0], z: SPAWN.at[1], r: SPAWN.clearingR },
-      { x: CAMP.centre[0], z: CAMP.centre[1], r: CAMP.r },
-    ],
-  },
   { name: 'phantom grove', cx: 44, cz: 46, rx: 4.6, rz: 12 },
+  { name: 'bench grove', cx: 137, cz: 36, rx: 14, rz: 22 },
   { name: 'bank grove', cx: 30, cz: 108, rx: 7, rz: 10 },
+  { name: 'gallery grove', cx: 121, cz: -2, rx: 12, rz: 7 },
 ];
 /** The groves each built level grew (paths, clearings, clumps) — for tests and the POC. */
 export const GROVES = new WeakMap<Level, BambooGrove[]>();
@@ -1109,65 +980,56 @@ function thickets(b: LevelBuilder, tc: TerrainComposer, river: River): void {
   const vidx = (x: number, z: number) => Math.round((z - tc.originZ) / tc.cellSize) * tc.cols + Math.round((x - tc.originX) / tc.cellSize);
   const hwMax = Math.max(...river.widths) / 2;
   const legs: [number, number][][] = b.enemies.filter((e) => e.patrol && e.patrol.length > 1).map((e) => [...e.patrol!, e.patrol![0]].map((p) => [p.x, p.z] as [number, number]));
-  /** Exact distance from a polyline to a rectangle (0 when they touch). */
   const rectDist = (line: [number, number][], r: RectXZ) => {
+    // distance from a polyline to a rectangle (0 when they touch): sample the line every 0.25 m
     let best = Infinity;
-    for (let i = 0; i + 1 < line.length; i++) best = Math.min(best, segRectDist(line[i][0], line[i][1], line[i + 1][0], line[i + 1][1], r));
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [ax, az] = line[i];
+      const [cx, cz] = line[i + 1];
+      const n = Math.max(1, Math.ceil(Math.hypot(cx - ax, cz - az) / 0.25));
+      for (let k = 0; k <= n; k++) {
+        const x = ax + ((cx - ax) * k) / n;
+        const z = az + ((cz - az) * k) / n;
+        best = Math.min(best, Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1)));
+      }
+    }
     return best;
   };
+  const canes = b.solids.filter((s) => s.tag === 'trunk' && s.material === 'bamboo');
+  const canesIn = (r: RectXZ) => canes.filter((s) => {
+    const x = (s.box.min.x + s.box.max.x) / 2;
+    const z = (s.box.min.z + s.box.max.z) / 2;
+    return x >= r.x0 && x < r.x1 && z >= r.z0 && z < r.z1;
+  }).length;
   const ok = (r: RectXZ) => {
     if (legs.some((l) => rectDist(l, r) < 1)) return false;
+    if (rectDist(MAIN_LINE, r) < 1.5) return false;
     if (b.query(box3(r.x0 - 0.3, -1e4, r.z0 - 0.3, r.x1 + 0.3, 1e4, r.z1 + 0.3)).some((s) => !(s.tag === 'trunk' && s.material === 'bamboo'))) return false;
     for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2]])
       if (tc.riverDist[vidx(x, z)] < hwMax + 1) return false;
     return true;
   };
-  // per AUTHORED grove (its clumps' canes — never a re-clustering of the decor, which can split a grove)
-  for (const grove of GROVES_OF.get(b) ?? []) {
-    const canes = grove.clumps.flatMap((c) => c.canes);
-    if (!canes.length) continue;
-    const g = { x0: Math.min(...canes.map((c) => c.x)), z0: Math.min(...canes.map((c) => c.z)), x1: Math.max(...canes.map((c) => c.x)), z1: Math.max(...canes.map((c) => c.z)), n: canes.length };
+  for (const g of bambooGroves(b.decor)) {
     if (!isThicketGrove(g)) continue;
-    const near = (x: number, z: number, r: number) => canes.filter((c) => Math.hypot(c.x - x, c.z - z) <= r).length;
-    const canesIn = (r: RectXZ) => canes.filter((c) => c.x >= r.x0 && c.x < r.x1 && c.z >= r.z0 && c.z < r.z1).length;
-    const inClearing = (x: number, z: number) => grove.clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r);
-    const pathCell = (r: RectXZ) => {
-      // a cell the grove's own paths run through between nearby clumps (concealed too — only clearings stay open)
-      const cx = (r.x0 + r.x1) / 2;
-      const cz = (r.z0 + r.z1) / 2;
-      return !inClearing(cx, cz) && grove.paths.some((p) => rectDist(p, r) < 0.01) && near(cx, cz, 3) >= 2;
-    };
     const patches: { r: RectXZ; lo: number; hi: number }[] = [];
-    const consider = (c: RectXZ) => {
-      // a cell that touches a lane / route / structure is trimmed from one side (≤ 1.5 m) until it keeps clear
-      let r: RectXZ | null = ok(c) ? c : null;
-      for (let d = 0.5; !r && d <= 1.5; d += 0.5)
-        for (const t of [rectXZ(c.x0 + d, c.z0, c.x1, c.z1), rectXZ(c.x0, c.z0, c.x1 - d, c.z1), rectXZ(c.x0, c.z0 + d, c.x1, c.z1), rectXZ(c.x0, c.z0, c.x1, c.z1 - d)])
-          if (!r && ok(t)) r = t;
-      if (!r) return false;
-      const t = b.terrainRange(r);
-      const big = r.x1 - r.x0 > 2 && r.z1 - r.z0 > 2;
-      if (t.max - t.min > 1 || (canesIn(r) < (big ? 2 : 1) && !pathCell(r))) return false;
-      patches.push({ r, lo: t.min, hi: t.max });
-      return true;
-    };
     for (let z = Math.floor(g.z0) - 0.5; z < g.z1 + 0.5; z += 4)
       for (let x = Math.floor(g.x0) - 0.5; x < g.x1 + 0.5; x += 4) {
         const r4 = rectXZ(x, z, x + 4, z + 4);
         const t4 = b.terrainRange(r4);
-        // a 4 m cell, or its 2 m quarters where its ground varies by > 1 m, it touches a lane / structure, or it holds a
-        // clearing (clearings stay open)
-        const whole = t4.max - t4.min <= 1 && ok(r4) && !grove.clearings.some((c) => Math.hypot(Math.max(r4.x0 - c.x, 0, c.x - r4.x1), Math.max(r4.z0 - c.z, 0, c.z - r4.z1)) < c.r);
-        const cells = whole ? [r4] : [rectXZ(x, z, x + 2, z + 2), rectXZ(x + 2, z, x + 4, z + 2), rectXZ(x, z + 2, x + 2, z + 4), rectXZ(x + 2, z + 2, x + 4, z + 4)];
-        for (const c of cells) if (!(cells.length > 1 && inClearing((c.x0 + c.x1) / 2, (c.z0 + c.z1) / 2))) consider(c);
+        // a 4 m cell, or its 2 m quarters where its ground varies by > 1 m or it touches a lane / route / structure
+        const cells = t4.max - t4.min > 1 || !ok(r4) ? [rectXZ(x, z, x + 2, z + 2), rectXZ(x + 2, z, x + 4, z + 2), rectXZ(x, z + 2, x + 2, z + 4), rectXZ(x + 2, z + 2, x + 4, z + 4)] : [r4];
+        for (const c of cells) {
+          // a quarter that touches a lane / route / structure is trimmed from one side (≤ 1.5 m) until it keeps clear
+          let r: RectXZ | null = ok(c) ? c : null;
+          for (let d = 0.5; !r && d <= 1.5; d += 0.5)
+            for (const t of [rectXZ(c.x0 + d, c.z0, c.x1, c.z1), rectXZ(c.x0, c.z0, c.x1 - d, c.z1), rectXZ(c.x0, c.z0 + d, c.x1, c.z1), rectXZ(c.x0, c.z0, c.x1, c.z1 - d)])
+              if (!r && ok(t)) r = t;
+          if (!r) continue;
+          const t = b.terrainRange(r);
+          if (t.max - t.min > 1 || canesIn(r) < (r.x1 - r.x0 > 2 && r.z1 - r.z0 > 2 ? 2 : 1)) continue;
+          patches.push({ r, lo: t.min, hi: t.max });
+        }
       }
-    // a guard posted inside the grove (no patrol) stands IN a patch: reserve one round his post if none covers him
-    for (const e of b.enemies) {
-      if (e.patrol || e.pos.x < g.x0 || e.pos.x > g.x1 || e.pos.z < g.z0 || e.pos.z > g.z1) continue;
-      const body = rectXZ(e.pos.x - 0.35, e.pos.z - 0.35, e.pos.x + 0.35, e.pos.z + 0.35);
-      const covered = () => patches.some((p) => p.r.x0 < body.x1 && p.r.x1 > body.x0 && p.r.z0 < body.z1 && p.r.z1 > body.z0);
-      for (const half of [2, 1.5, 1]) if (!covered()) consider(rectXZ(e.pos.x - half, e.pos.z - half, e.pos.x + half, e.pos.z + half));
-    }
     // merge neighbours along each row while the merged ground varies by ≤ 1 m
     patches.sort((p, q) => p.r.z0 - q.r.z0 || p.r.z1 - q.r.z1 || p.r.x0 - q.r.x0);
     const merged: typeof patches = [];
@@ -1201,10 +1063,9 @@ function thickets(b: LevelBuilder, tc: TerrainComposer, river: River): void {
  *    Kurokawa Keep (125);
  *  - everyone else 'blade'.
  */
-export const PHANTOM_IDS = { village: 101, grove: 109, keep: 121 } as const;
+export const PHANTOM_IDS = { village: 101, grove: 109, keep: 125 } as const;
 function assignClasses(b: LevelBuilder): void {
-  // the critical path's squads carry their own classes (criticalPath.ts)
-  const ninjas = b.enemies.filter((e) => e.kind === 'ninja' && e.id < CRITICAL_ID0);
+  const ninjas = b.enemies.filter((e) => e.kind === 'ninja');
   for (const e of ninjas) e.class = 'blade';
   const groups = new Map<number, typeof ninjas>();
   for (const e of ninjas) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
@@ -1269,7 +1130,7 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
       const z = Math.round((t ? z0 + rng.range(-jitter, jitter) : z0) * 1000) / 1000;
       if (!inside(x, z) || inKeepOut(x, z, pad) || tc.riverDist[vidx(x, z)] < hwMax + 3) continue;
       if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE[kind] || inGrove(x, z, pad)) continue;
-      if (ROUTE_LINES.some((l) => polyDist(l, x, z) < 3) || onLane(x, z, 3)) continue;
+      if (polyDist(MAIN_LINE, x, z) < 3 || onLane(x, z, 3)) continue;
       if (tree(b, kind, x, z, scale, rng.range(0, Math.PI * 2))) return true;
     }
     return false;
@@ -1278,16 +1139,18 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   // first (before any other tree takes the ground) the bamboo groves: walkable, naturally spaced clumps of 1–3 thin
   // canes with two meandering paths each (forest.ts bambooGrove); the phantom's grove round squad 3's post (46, 46)
   const groves: BambooGrove[] = [];
-  for (const [gi, spec] of BAMBOO_GROVES.entries()) {
+  let group = BAMBOO_GROUP0;
+  for (const spec of BAMBOO_GROVES) {
     const allowed = (x: number, z: number, R: number) =>
       inside(x, z) &&
       !inKeepOut(x, z, R) &&
       tc.riverDist[vidx(x, z)] >= hwMax + 3 &&
       b.hf.slopeDeg(x, z) <= TREE_MAX_SLOPE.bamboo &&
-      ROUTE_LINES.every((l) => polyDist(l, x, z) >= 0.9 + R) &&
+      polyDist(MAIN_LINE, x, z) >= 1.5 + R &&
       !onLane(x, z, TREE.laneClear + R);
-    // each grove's clumps take groups from BAMBOO_GROUP0 + 1000 × its index: the authored grove is readable from the data
-    groves.push(bambooGrove(b, spec, rng, allowed, BAMBOO_GROUP0 + GROVE_GROUP_SPAN * gi));
+    const g = bambooGrove(b, spec, rng, allowed, group);
+    group += g.clumps.length;
+    groves.push(g);
   }
   GROVES_OF.set(b, groves);
   // later trees keep out of the groves (their paths and clearings stay open)

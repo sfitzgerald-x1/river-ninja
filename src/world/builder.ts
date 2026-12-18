@@ -160,12 +160,6 @@ export class LevelBuilder {
   }
 
   /** A squad of ninjas sharing `groupId`; ids are allocated from 100 upward. */
-  /** The next ninja actor id (ids already used must stay below it). */
-  nextNinjaId(id: number): void {
-    if (id < this.ids.ninja) throw new Error(`ninja id ${id} already in use (next is ${this.ids.ninja})`);
-    this.ids.ninja = id;
-  }
-
   squad(groupId: number, members: SquadMember[]): EnemySpawn[] {
     const out: EnemySpawn[] = [];
     for (const m of members) {

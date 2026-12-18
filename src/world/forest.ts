@@ -52,12 +52,6 @@ export interface GroveSpec {
   cz: number;
   rx: number;
   rz: number;
-  /** Authored paths carved through the grove besides the two meandering ones (e.g. the critical path). */
-  paths?: [number, number][][];
-  /** Width of the authored paths (default BAMBOO.pathWidth). */
-  pathWidth?: number;
-  /** Authored clearings besides the generated ones. */
-  clearings?: { x: number; z: number; r: number }[];
 }
 export interface Cane {
   x: number;
@@ -133,7 +127,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   const across: [number, number][] = [];
   for (let v = -S - 2; v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
   // --- clearings
-  const clearings: { x: number; z: number; r: number }[] = [...(spec.clearings ?? [])];
+  const clearings: { x: number; z: number; r: number }[] = [];
   const area = Math.PI * L * S;
   const nClear = area > B.clearingArea * 2 ? 2 : area > B.clearingArea ? 1 : 0;
   for (let k = 0; k < nClear; k++) {
@@ -166,7 +160,6 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     });
     const R = Math.max(...canes.map((c) => Math.hypot(c.x - x, c.z - z) + c.r));
     if (segDistXZ(along, x, z) < B.pathWidth / 2 + R + 0.05 || segDistXZ(across, x, z) < B.pathWidth / 2 + R + 0.05) continue;
-    if ((spec.paths ?? []).some((pp) => segDistXZ(pp, x, z) < (spec.pathWidth ?? B.pathWidth) / 2 + R + 0.05)) continue;
     if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + R)) continue;
     let ok = true;
     for (let i = -1; i <= 1 && ok; i++)
@@ -194,5 +187,5 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
       b.grounded(rect, y + trunkRise('bamboo', cane.scale), 'bamboo', { tag: 'trunk', climbable: false, shape: 'cylinder', group: c.group });
       b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
     }
-  return { spec, paths: [along, across, ...(spec.paths ?? [])], clearings, clumps };
+  return { spec, paths: [along, across], clearings, clumps };
 }

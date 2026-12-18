@@ -4,7 +4,6 @@
 // B switches to the greybox view (GreyboxWorld + instanced stand-ins + markers + labels + validator report).
 import * as THREE from 'three';
 import { FlyCamera, ThirdPersonCamera } from '../../core/camera';
-import { drawRouteMap } from './routeMap';
 import { pocOverlay } from '../../core/canvas';
 import type { CharacterRenderer, CharacterView, GameEvents, WorldRenderer } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -209,8 +208,7 @@ window.addEventListener('keydown', (e) => {
     // left hand: 1–5, Shift+1 / Shift+2 / Shift+3 = regions 6 / 7 / 8 (6–8 kept as aliases)
     const n = e.shiftKey && regionKeys[e.code] <= 3 ? regionKeys[e.code] + 5 : regionKeys[e.code];
     goRegion(n - 1);
-  } else if (e.code === 'KeyG') goOverview();
-  else if (e.code === 'KeyM') toggleMap();
+  } else if (e.code === 'KeyG' || e.code === 'KeyM') goOverview();
   else if (e.code === 'KeyB') greybox = !greybox;
   else if (e.code === 'KeyV') showFindings = !showFindings;
   else if (e.code === 'KeyT') showLabels = !showLabels;
@@ -219,26 +217,6 @@ window.addEventListener('keydown', (e) => {
     togglePlay();
   }
 });
-
-// ------------------------------------------------------------------------------------------- route map (M / ?map=1)
-let mapCanvas: HTMLCanvasElement | null = null;
-function toggleMap(): void {
-  if (mapCanvas) {
-    mapCanvas.remove();
-    mapCanvas = null;
-    return;
-  }
-  mapCanvas = document.createElement('canvas');
-  mapCanvas.width = window.innerWidth * Math.min(2, window.devicePixelRatio || 1);
-  mapCanvas.height = window.innerHeight * Math.min(2, window.devicePixelRatio || 1);
-  Object.assign(mapCanvas.style, { position: 'fixed', left: '0', top: '0', width: '100vw', height: '100vh', zIndex: '20' });
-  document.body.appendChild(mapCanvas);
-  const ctx = mapCanvas.getContext('2d')!;
-  const k = mapCanvas.width / window.innerWidth;
-  ctx.scale(k, k);
-  drawRouteMap(mapCanvas, level, window.innerWidth, window.innerHeight);
-}
-if (params.get('map') === '1') toggleMap();
 
 const view = params.get('view');
 const camParam = params.get('cam')?.split(',').map(Number);
@@ -272,10 +250,10 @@ const panel = pocOverlay('World Construction — the river valley', [
   '<b>Tab</b>: play ↔ fly. Play = the real game here (ink renderers, HUD, ninja squads, both shoguns, fort gates); you start where the camera looks.',
   'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto a wall or tree to climb it) · Shift dodge (hold / X sprint) · C or Ctrl sneak / slide · F or left click sword (hold: spin) · R or right click shuriken · E assassinate · Q lock-on',
   'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
-  'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview · M: the route map (critical path, beats, squads, both ways in)',
+  'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview',
   'B: greybox view with markers + labels (T toggles labels) · V: validator findings',
   'Greybox markers: black post = start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun · yellow box = fort · orange = courtyard · green = entrance.',
-  'URL: ?map=1 (route map), ?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1 (&at=x,z[,yawDeg]), &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)',
+  'URL: ?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1 (&at=x,z[,yawDeg]), &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)',
 ]);
 if (params.get('clean') === '1') panel.classList.add('hidden');
 
