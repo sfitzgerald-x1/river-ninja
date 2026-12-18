@@ -192,7 +192,9 @@ describe('K9: no henchman starts a wind-up while the King is in an opening', () 
       // same bench driving the pre-K9 game files (bandit.ts / common.ts / king.ts from main before the K9 pick)
       expect(fingerprint('decent', 1, 60)).toBe('245c2d04');
       expect(fingerprint('decent', 2, 60)).toBe('c89683d4');
-      expect(fingerprint('spam', 1, 30)).toBe('137f7348');
+      // K-RESUME re-pinned the spam fight: it ends on the player's death tick, where a henchman now stands down (walks
+      // home) instead of closing on the body — per-tick traces identical to K9.4's through all 905 earlier ticks
+      expect(fingerprint('spam', 1, 30)).toBe('5a7659f1');
     } finally {
       H.holdInOpenings = true;
     }
