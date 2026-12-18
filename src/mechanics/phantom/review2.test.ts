@@ -118,15 +118,18 @@ describe('B1 — a gate closing on the portal while it is non-physical', () => {
     let reached = 0;
     let blocked = 0;
     let worst = Infinity;
+    let closest = Infinity;
+    let transitions = 0;
     const halfFrames = Math.ceil((PHANTOM.hittablePresence * PHANTOM.appearTell) / DT);
     for (let k = 0; k < cases; k++) {
       const w = setupReal([spawn(101 + k, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel(), 0);
       w.run(0.05);
       const ph = w.phantoms[0];
       alertOn(w, ph);
-      const dest: { v: { x: number; z: number } | null } = { v: null };
+      const dest: { v: { x: number; z: number } | null; appear: { x: number; z: number } | null } = { v: null, appear: null };
       w.sim.events.on('teleport', (e) => {
         if (e.actorId === ph.id && e.phase === 'vanish') dest.v = { x: e.to.x, z: e.to.z };
+        if (e.actorId === ph.id && e.phase === 'appear') dest.appear = { x: e.to.x, z: e.to.z }; // the real portal (may differ after a re-pick)
       });
       let tellFrame = -1;
       let prevAlive = ph.alive();
@@ -137,14 +140,20 @@ describe('B1 — a gate closing on the portal while it is non-physical', () => {
         w.step(input);
         if (ph.debug().seq === 'tell' && tellFrame < 0) tellFrame = 0;
         else if (tellFrame >= 0) tellFrame++;
-        if (tellFrame === halfFrames - 1 && d && Math.hypot(w.player.pos.x - d.x, w.player.pos.z - d.z) < R + pr) reached++;
-        if (ph.alive() && !prevAlive) worst = Math.min(worst, distXZ(ph.pos, w.player.pos));
+        const portal = dest.appear ?? d;
+        if (portal && ph.debug().seq === 'tell') closest = Math.min(closest, Math.hypot(w.player.pos.x - portal.x, w.player.pos.z - portal.z));
+        if (tellFrame === halfFrames - 1 && portal && Math.hypot(w.player.pos.x - portal.x, w.player.pos.z - portal.z) < R + pr) reached++;
+        if (ph.alive() && !prevAlive) {
+          transitions++;
+          worst = Math.min(worst, distXZ(ph.pos, w.player.pos));
+        }
         prevAlive = ph.alive();
         if (tellFrame > halfFrames + 5) break;
       }
       blocked += cancels(w).filter((r) => r === 'blocked').length;
     }
-    console.log(`[phantom] interceptions from the vanish: ${cases} cases, ${reached} reached the portal, ${blocked} blocked, worst separation ${worst.toFixed(2)} m`);
+    console.log(`[phantom] interceptions from the vanish: ${cases} cases, ${reached} reached the portal (closest ${closest.toFixed(2)} m before any cancellation), ${blocked} blocked, ${transitions} physical transitions, worst separation after one ${worst.toFixed(2)} m`);
+    expect(transitions).toBeGreaterThan(0);
     expect(reached).toBeGreaterThan(0);
     expect(blocked).toBeGreaterThan(0);
     expect(worst).toBeGreaterThanOrEqual(0.55);
@@ -240,6 +249,17 @@ describe('S2 / S3 — the ground-leap fallback', () => {
       if (dAt !== null && dAt >= PHANTOM_AI.groundLeapMin - 0.05) fromTakeoff++;
     }
     expect(fromTakeoff).toBe(ids);
+  });
+  it('P-B1 (second pillar): room 2.6 + a pillar at (0.7…1.05, 1.28…1.63), phantom facing π, real player: a telegraph before 6 s and a pip', () => {
+    const w = setupReal([spawn(101, at(0, 0, 1.8), Math.PI)], at(0, 0, 0), flatLevel([...room(2.6), solid(box3(0.7, 0, 1.28, 1.05, 3, 1.63))]), 0);
+    w.run(0.05);
+    const ph = w.phantoms[0];
+    alertOn(w, ph);
+    w.run(8);
+    const t = w.events('enemyTelegraph', (p) => p.enemyId === ph.id && p.kind === 'leap');
+    expect(t.length).toBeGreaterThan(0);
+    expect(t[0].time).toBeLessThan(6);
+    expect(w.events('playerDamaged', (p) => (p.amount as number) > 0).length).toBeGreaterThan(0);
   });
   it('P-B1: a pillar between it and its take-off (5 × 5 m room, real player): the stall clock still runs — a telegraph before 6 s, and a real strike lands on the standing player', () => {
     const w = setupReal([spawn(101, at(0, 0, 1.8), 0)], at(0, 0, 0), flatLevel([...room(2.5), solid(box3(1.45, 0, 0.8, 1.8, 3, 1.15))]), 0);

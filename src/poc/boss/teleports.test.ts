@@ -6,6 +6,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { isBossActor, spawnEnemies } from '../../mechanics/shared/enemy';
 import { stubShuriken, StubPlayer } from '../../mechanics/shared/testing/stubs';
+import { DROP } from '../../mechanics/shared/tuning';
 import { PLAYER_START, TELEPORTS } from './teleports';
 
 describe('boss POC teleports (S5)', () => {
@@ -36,10 +37,13 @@ describe('boss POC teleports (S5)', () => {
     expect(boss.currentState()).toBe('dormant');
     go(1); // plunge: falling over his head
     let window = 0;
+    // (majors are never assassinated: the plunge is an AMBUSH — a drop attack onto him while he is dormant)
     run(60, () => {
-      if (boss.currentState() === 'dormant' && boss.canBeAssassinatedBy(player)) window++;
+      const above = player.pos.y > boss.pos.y + 2.9 && Math.hypot(player.pos.x - boss.pos.x, player.pos.z - boss.pos.z) <= DROP.aimRadius;
+      if (boss.currentState() === 'dormant' && above) window++;
+      expect(boss.canBeAssassinatedBy(player)).toBe(false);
     });
-    expect(window).toBeGreaterThan(5); // ≥ 0.08 s to press E
+    expect(window).toBeGreaterThan(5); // ≥ 0.08 s to start the drop
     expect(boss.currentState()).toBe('dormant');
     go(2); // courtyard, in plain view: he engages
     run(5);
