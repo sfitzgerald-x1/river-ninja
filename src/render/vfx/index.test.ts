@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as T from 'three';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { v3 } from '../../core/math';
+import { InkVfx } from './index';
+
+const pos = v3(3, 2, 1);
+const up = v3(0, 1, 0);
+function harness() {
+  // Build real Three batches in Node. Only the initial texture-painting surface needs a shim.
+  const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  vi.stubGlobal('Path2D', class {});
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+  const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene();
+  vfx.attach(bus); vfx.init(scene, new T.PerspectiveCamera());
+  const ribbons = scene.getObjectByName('Ink ribbons') as T.InstancedMesh;
+  const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
+  return { bus, scene, vfx, ribbons, stamps, ctx };
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe('InkVfx', () => {
+  it('aligns ribbons to the attack plane and reverses consecutive sweeps', () => {
+    const { bus, vfx, ribbons } = harness();
+    for (let comboIndex = 0; comboIndex < 2; comboIndex++) {
+      bus.emit('swipe', { ownerId: 1, pos, dir: up, planeNormal: v3(0, 0, 1), radius: 2, arc: 3, comboIndex, air: true });
+    }
+    vfx.update(0.11, [], 0.11);
+    const matrix = new T.Matrix4(); ribbons.getMatrixAt(0, matrix);
+    expect(new T.Vector3().setFromMatrixPosition(matrix)).toMatchObject(pos);
+    expect(new T.Vector3().setFromMatrixColumn(matrix, 2).normalize().z).toBe(1);
+    const args = ribbons.geometry.getAttribute('params');
+    expect(args.getZ(0)).toBe(3); expect(args.getZ(ribbons.count / 2)).toBe(-3);
+    vfx.update(1, [], 1.11); expect(ribbons.count).toBe(0);
+  });
+
+  it('removes an eliminated actor’s mark, tell and charge even when its next view is missing', () => {
+    const { bus, vfx, ribbons, stamps, ctx } = harness();
+    bus.emit('awareness', { enemyId: 2, pos, level: 'alert' });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1.3 });
+    bus.emit('chargeStart', { ownerId: 2, pos });
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: 3, kind: 'swipe', dir: up, killed: true, heavy: true });
+    vfx.update(0.01, [], 0.01);
+    const project = vi.fn(); vfx.drawScreen(ctx, 640, 480, 0.01, project);
+    expect(project).not.toHaveBeenCalled(); expect(ribbons.count).toBe(0);
+    vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(0);
+  });
+
+  it('follows a moving charge, cancels an interrupted one, and resets without leaking resources', () => {
+    const { bus, vfx, scene, ribbons, stamps } = harness();
+    const owner = { id: 1, pos, hp: 5, anim: 'chargeWindup', charge: 0.61 } as CharacterView;
+    bus.emit('chargeStart', { ownerId: 1, pos: v3() });
+    vfx.update(0.21, [owner], 0.21);
+    const m = new T.Matrix4(); ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x);
+    owner.anim = 'hurt'; vfx.update(0.02, [owner], 0.23); expect(ribbons.count).toBe(0);
+    bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
+    expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
+    expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(2);
+    vfx.dispose(); expect(scene.children).toHaveLength(0);
+  });
+
+  it('caps burst workloads and removes only the impacted trail', () => {
+    const { bus, vfx, scene, stamps } = harness();
+    for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(2);
+    expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
+    bus.emit('playerRespawn', { pos });
+    for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
+    bus.emit('projectileImpact', { projectileId: 2, pos, normal: up, onEntity: true });
+    vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(1);
+  });
+});
