@@ -520,6 +520,8 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer): void;
   /** Per frame: animate water/foliage, stream detail near the camera. */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
+  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
+  setGateClosed?(fortId: number, closed: boolean): void;
   dispose(): void;
 }
 
