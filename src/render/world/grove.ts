@@ -98,7 +98,14 @@ class Stand {
     }
     const make = (near: boolean) => {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
-      if (!templates.has(name)) templates.set(name, plantGeometry(this.kind, this.variant, near));
+      if (!templates.has(name)) {
+        const g=plantGeometry(this.kind,this.variant,near);
+        // A byte per template vertex, not per tree. Branches and leaves
+        // share the material; the UV gutter still selects the bark brush.
+        const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
+        g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
+        templates.set(name,g);
+      }
       const template = templates.get(name)!;
       const geometry = this.slope ? drape(template, clumps, center, this.slope, terrain) : template;
       const mesh = new T.InstancedMesh(geometry, material, this.transforms.length);
