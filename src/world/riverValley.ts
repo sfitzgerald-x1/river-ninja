@@ -13,7 +13,7 @@
 import type { Backdrop, Level, River } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { LevelBuilder } from './builder';
-import { bambooGrove, jitterGrid, nearSolid, tree, type BambooGrove, type GroveSpec } from './forest';
+import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type GroveSpec } from './forest';
 import { fort, fortPadRect, type FortOpts, type FortResult } from './fort';
 import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, TREE, trunkHalfWidth } from './metrics';
 import { fbm, ridged } from './noise';
@@ -937,7 +937,8 @@ export const BAMBOO_GROVES: GroveSpec[] = [
   { name: 'gallery grove', cx: 121, cz: -2, rx: 12, rz: 7 },
 ];
 /** The groves each built level grew (paths, clearings, clumps) — for tests and the POC. */
-export const GROVES = new WeakMap<Level, BambooGrove[]>();
+/** The groves each built valley grew (paths, clearings, clumps) — the shared registry (forest.ts GROVE_DATA). */
+export const GROVES = GROVE_DATA;
 const GROVES_OF = new WeakMap<LevelBuilder, BambooGrove[]>();
 
 /** A grove that must be a thicket (BAMBOO): ≥ thicketCanes canes over ≥ thicketMin × thicketMin m, one per thicketArea m². */
@@ -996,16 +997,12 @@ function thickets(b: LevelBuilder, tc: TerrainComposer, river: River): void {
     }
     return best;
   };
-  const canes = b.solids.filter((s) => s.tag === 'trunk' && s.material === 'bamboo');
-  const canesIn = (r: RectXZ) => canes.filter((s) => {
-    const x = (s.box.min.x + s.box.max.x) / 2;
-    const z = (s.box.min.z + s.box.max.z) / 2;
-    return x >= r.x0 && x < r.x1 && z >= r.z0 && z < r.z1;
-  }).length;
+  const canes = b.decor.filter((d) => d.kind === 'bamboo').map((d) => d.pos);
+  const canesIn = (r: RectXZ) => canes.filter((c) => c.x >= r.x0 && c.x < r.x1 && c.z >= r.z0 && c.z < r.z1).length;
   const ok = (r: RectXZ) => {
     if (legs.some((l) => rectDist(l, r) < 1)) return false;
     if (rectDist(MAIN_LINE, r) < 1.5) return false;
-    if (b.query(box3(r.x0 - 0.3, -1e4, r.z0 - 0.3, r.x1 + 0.3, 1e4, r.z1 + 0.3)).some((s) => !(s.tag === 'trunk' && s.material === 'bamboo'))) return false;
+    if (b.query(box3(r.x0 - 0.3, -1e4, r.z0 - 0.3, r.x1 + 0.3, 1e4, r.z1 + 0.3)).length) return false;
     for (const [x, z] of [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2]])
       if (tc.riverDist[vidx(x, z)] < hwMax + 1) return false;
     return true;
@@ -1027,7 +1024,7 @@ function thickets(b: LevelBuilder, tc: TerrainComposer, river: River): void {
               if (!r && ok(t)) r = t;
           if (!r) continue;
           const t = b.terrainRange(r);
-          if (t.max - t.min > 1 || canesIn(r) < (r.x1 - r.x0 > 2 && r.z1 - r.z0 > 2 ? 2 : 1)) continue;
+          if (t.max - t.min > 1 || canesIn(rectXZ(r.x0 - 2, r.z0 - 2, r.x1 + 2, r.z1 + 2)) < 1 || canesIn(rectXZ(r.x0 - 2, r.z0 - 2, r.x1 + 2, r.z1 + 2)) * BAMBOO.zoneArea < (r.x1 - r.x0) * (r.z1 - r.z0)) continue;
           patches.push({ r, lo: t.min, hi: t.max });
         }
       }
@@ -1036,7 +1033,9 @@ function thickets(b: LevelBuilder, tc: TerrainComposer, river: River): void {
     const merged: typeof patches = [];
     for (const p of patches) {
       const m = merged[merged.length - 1];
-      if (m && m.r.z0 === p.r.z0 && m.r.z1 === p.r.z1 && Math.abs(m.r.x1 - p.r.x0) < 1e-9 && Math.max(m.hi, p.hi) - Math.min(m.lo, p.lo) <= 1) {
+      const u = m ? rectXZ(m.r.x0, m.r.z0, p.r.x1, m.r.z1) : null;
+      const supported = !!u && canesIn(rectXZ(u.x0 - 2, u.z0 - 2, u.x1 + 2, u.z1 + 2)) * BAMBOO.zoneArea >= (u.x1 - u.x0) * (u.z1 - u.z0);
+      if (m && supported && m.r.z0 === p.r.z0 && m.r.z1 === p.r.z1 && Math.abs(m.r.x1 - p.r.x0) < 1e-9 && Math.max(m.hi, p.hi) - Math.min(m.lo, p.lo) <= 1) {
         m.r = rectXZ(m.r.x0, m.r.z0, p.r.x1, m.r.z1);
         m.lo = Math.min(m.lo, p.lo);
         m.hi = Math.max(m.hi, p.hi);

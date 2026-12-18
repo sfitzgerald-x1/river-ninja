@@ -6,7 +6,7 @@
 import type { Backdrop, EnemySpawn, Level } from '../../core/contract';
 import { box3, clamp, Rng } from '../../core/math';
 import { LevelBuilder } from '../builder';
-import { bambooGrove, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
+import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
 import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { rectXZ } from '../terrain';
@@ -33,7 +33,8 @@ export const CAMP_FIRE = { x: 35.5, z: -191.5 } as const;
 export const STONE_SIZE = 1.3;
 /** The spawn grove (bamboo). */
 export const SPAWN_GROVE = { name: 'spawn grove', cx: 54, cz: -232, rx: 17, rz: 30 } as const;
-export const GROVES = new WeakMap<Level, BambooGrove[]>();
+/** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
+export const GROVES = GROVE_DATA;
 export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
