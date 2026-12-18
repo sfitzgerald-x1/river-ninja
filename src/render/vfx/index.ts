@@ -1249,7 +1249,11 @@ export class InkVfx implements VfxSystem {
       fx.exposed(a.pos, a.height, 1 - this.exposureProgress);
     }
     if (a.telegraph === 'fire') {
-      if ((a.boss ?? this.boss) === 'dragonEmpress') fx.dragonCast(a.pos, a.yaw, a.height, unit(a.animProgress));
+      if ((a.boss ?? this.boss) === 'dragonEmpress') {
+        // She levitates: the actor pos rises 2.5 m. Shimmer on the ground beneath it.
+        const ground = this.sample?.(a.pos.x, a.pos.z, a.pos.y)?.y;
+        fx.dragonCast(a.pos, a.yaw, a.height, unit(a.animProgress), ground);
+      }
       else fx.levitate(a.pos, a.height, unit(a.animProgress));
     }
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {

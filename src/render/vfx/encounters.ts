@@ -185,8 +185,9 @@ export class Encounters {
   }
   /** Dragon Empress cast: she levitates, a young dragon coils up from her raised
    * palm as the cast charges, embers ride an updraft past her robes and heat
-   * shimmers below her feet. `power` is the windup progress (0..1). */
-  dragonCast(pos: Vec3, yaw: number, height: number, power: number) {
+   * shimmers on the ground below her. The dragon follows her live (raised) `pos`.
+   * `power` is the windup progress (0..1). */
+  dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number) {
     const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
     // Right palm in the rig's frame: local x −0.35 (her right), y 1.55, z +0.35 (forward).
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
@@ -208,22 +209,24 @@ export class Encounters {
     this.brush(palm, Stamp.Mist, 0.7, 0.7, t, orange, 0.55 * grow);
     this.flame(palm, 0.32 + 0.2 * grow, 0.1 * Math.sin(t * 7), 0.95);
     this.serpent(n, 0.95 + 0.6 * grow, unit(power * 6), 0.4);
-    // Updraft embers around her and a shimmer of heat beneath her.
+    // Updraft embers from the ground past her robes, and heat shimmering on the
+    // ground below her (she hangs up to 2.5 m above it). `ground` defaults to her feet.
+    const floor = Math.min(ground ?? pos.y, pos.y), lift = pos.y - floor, on = unit(power * 3);
     for (let i = 0; i < 16; i++) {
       const u = (t * (0.55 + 0.17 * Math.cos(i * 5)) + i * 0.618) % 1, a = i * 2.39996 + t * 0.6;
       const r = 0.45 + 0.22 * Math.sin(i * 3);
-      this.p.set(pos.x + r * Math.cos(a), pos.y - 0.75 + u * (height + 1.3), pos.z + r * Math.sin(a));
-      const fade = Math.sin(Math.PI * u) * unit(power * 3);
+      this.p.set(pos.x + r * Math.cos(a), floor + u * (lift + height + 0.6), pos.z + r * Math.sin(a));
+      const fade = Math.sin(Math.PI * u) * on;
       this.brush(this.p, Stamp.Brush, 0.13 + 0.1 * (1 - u), 0.036, 1.57 + 0.4 * Math.sin(a * 3 + t * 4), i % 3 ? ember : orange, fade);
     }
     for (let i = 0; i < 7; i++) {
       const u = (t * 1.3 + i / 7) % 1, x0 = (i - 3) * 0.13;
       this.p.copy(pos).addScaledVector(this.right, x0 + 0.05 * Math.sin(t * 9 + i * 2));
-      this.p.y += -0.85 + u * 0.8;
-      this.brush(this.p, Stamp.Brush, 0.34, 0.024, 1.57 + 0.3 * Math.sin(t * 11 + i), i % 2 ? ink : orange, 0.42 * Math.sin(Math.PI * u) * unit(power * 3));
+      this.p.y = floor + 0.08 + u * 0.8;
+      this.brush(this.p, Stamp.Brush, 0.34, 0.024, 1.57 + 0.3 * Math.sin(t * 11 + i), i % 2 ? ink : orange, 0.42 * Math.sin(Math.PI * u) * on);
     }
-    this.p.copy(pos); this.p.y -= 0.35;
-    this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * unit(power * 3));
+    this.p.copy(pos); this.p.y = floor + 0.3;
+    this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
   }
   /** Enemy fire bolt: a darting dragon head with its flame body streaming behind. */
   dragonBolt(pos: Vec3, vel: Vec3) {

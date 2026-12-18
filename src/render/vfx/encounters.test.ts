@@ -110,3 +110,11 @@ it('streams the dragon bolt behind its head, with the head leading the flight', 
   expect(Math.min(...xs)).toBeLessThan(-1.6);
   expect(stamps.list.length).toBeGreaterThan(40);
 });
+
+it('anchors the dragon to her raised position but the heat shimmer to the ground below', () => {
+  const raised = center.clone().setY(2.5);
+  fx.dragonCast(raised, 0, 2.1, 0.8, 0);
+  const mists = stamps.list.filter(s => s.kind === Stamp.Mist).map(s => s.transform.elements[13]);
+  expect(Math.max(...mists)).toBeGreaterThan(2.5 + 1.5); // the palm flame
+  expect(Math.min(...mists)).toBeLessThan(0.5); // the shimmer
+});
