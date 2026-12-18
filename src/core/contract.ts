@@ -70,9 +70,11 @@ export const CROUCH_HEIGHT = 1.05;
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
- *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
- *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  throw:    E (also R; right mouse untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range
+ *            (a lock-on target wins). User: "Maybe e is shuriken".
+ *  ASSASSINATE = attack (F / left click) when the assassination prompt shows — no separate key (user: "assassinate is
+ *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
+ *  interact: (no keyboard key; gamepad X) — non-combat context actions only; prefer contextual attack / proximity.
  *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
  *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
  *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
