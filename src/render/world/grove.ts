@@ -110,7 +110,7 @@ class Stand {
   }
 
   update(eye: T.Vector3) {
-    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizonDistance : 190;
+    const near = small(this.kind) || this.kind === 'thicket' ? 21 : 42, far = small(this.kind) || this.kind === 'thicket' ? 64 : this.variant === 3 ? horizonDistance : 190;
     this.near.count = this.far.count = 0;
     for (const m of this.transforms) {
       const e = m.elements;
@@ -150,7 +150,7 @@ export class Grove {
   constructor(level: Level) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
-      const rigid = (kind === 'pine' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
+      const rigid = (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
       if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
       const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
       const span = slope ? 8 : small(kind) ? 24 : 60;
@@ -158,7 +158,7 @@ export class Grove {
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
       const matrix = this.stands.get(key)!.place(p, scale, yaw);
       if (rigid) this.crowns.push({ kind, stem: rigid, matrix });
-      if (kind === 'pine' || kind === 'blossom') {
+      if (kind === 'pine' || kind === 'maple' || kind === 'blossom') {
         const radius = .344 * scale;
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
@@ -178,8 +178,18 @@ export class Grove {
       if (kind === 'grass' && d.tag !== 'bush' && coverZones.some(({ box: { min, max } }) =>
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
-      if (kind === 'pine' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
+      if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
         plant(kind === 'grass' && d.tag === 'bush' ? 'bush' : kind, pos, scale, yaw, seed);
+      }
+    }
+    for (const zone of level.zones) if (zone.kind === 'thicket') {
+      const { min, max } = zone.box, rng = new Rng(zone.id);
+      for (let x = min.x; x < max.x; x += 2.1) for (let z = min.z; z < max.z; z += 2.2) {
+        const px = x + rng.range(0, Math.min(1.8,max.x-x));
+        const pz = z + rng.range(0, Math.min(1.9,max.z-z));
+        const y = Math.max(min.y,terrain.height(px,pz));
+        if (y >= max.y) continue;
+        plant('thicket', { x:px, y, z:pz }, rng.range(.8,1.4), rng.range(0,6.28), zone.id);
       }
     }
     for (const zone of coverZones) {
@@ -198,7 +208,7 @@ export class Grove {
     if (!this.stands.size) return;
     const materials = new Map<boolean, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     for (const stand of this.stands.values()) {
-      const blossom = stand.kind === 'blossom';
+      const blossom = stand.kind === 'blossom' || stand.kind === 'maple';
       if (!materials.has(blossom)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
         const stamp = fanBrush(blossom);
@@ -212,7 +222,7 @@ export class Grove {
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
-      const { map, alphaTest } = materials.get(kind === 'blossom')!;
+      const { map, alphaTest } = materials.get(kind === 'blossom' || kind === 'maple')!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
@@ -234,7 +244,7 @@ export class Grove {
     this.forest = new Forest(this.trees, kit);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
-      if (stand.kind === 'pine' || stand.kind === 'blossom') {
+      if (stand.kind === 'pine' || stand.kind === 'maple' || stand.kind === 'blossom') {
         stand.hide(); this.stands.delete(key);
       }
     }

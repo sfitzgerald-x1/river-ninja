@@ -9,6 +9,7 @@ import { terrainTiles } from './tiles';
 import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
+import { mapleLeaves } from './leaves';
 import { mountains, skydome, mist } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
@@ -16,6 +17,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private sky?: T.Mesh;
   private grove?: Grove;
+  private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
   private sun?: T.DirectionalLight;
@@ -63,10 +65,14 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     for (const s of level.solids) if (!upright(s)) batch(s.box.min, f => f.solid(s));
     for (const d of level.decor) {
-      if (!['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
+      if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
     for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level);
+    if (level.decor.some(d => d.kind === 'maple')) {
+      this.leaves = mapleLeaves(level);
+      this.root.add(this.leaves.mesh);
+    }
     const formMaterial = batches.size || this.grove.stems.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     const forms = new Forms();
     for (const { id, gate } of level.forts) if (gate) {
@@ -109,6 +115,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number) {
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
+    this.leaves?.update(camera.position, time);
     if (this.grove?.update(camera)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -141,7 +148,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined;
+    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined; this.leaves = undefined;
     this.restore?.(); this.restore = undefined;
   }
 }
