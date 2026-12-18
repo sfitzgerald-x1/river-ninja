@@ -177,6 +177,51 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('shares a brief sim-timed impact across enemy layers, including held poses, without flashing the hull white', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemies: CharacterView[] = [];
+    for (const ninjaClass of ['blade', 'archer', 'phantom', 'heavy', 'bandit'] as const)
+      enemies.push({ ...hero(), kind: 'ninja', ninjaClass, id: enemies.length + 2 });
+    for (const boss of ['banditKing', 'hollowRonin', 'dragonEmpress', 'shogun'] as const)
+      enemies.push({ ...hero(), kind: 'shogun', boss, height: BODY_SIZE.shogun.height, id: enemies.length + 2 });
+    me.pos.z = -100;
+    const views = [me, ...enemies];
+    try {
+      renderer.sync(views, FIXED_DT, 0);
+      const layers = enemies.map(({ id }) => {
+        const actor = renderer['actors'].get(id)!;
+        return [...actor['coats'], actor.scarf.mesh.material];
+      });
+      expect(layers[5].some((mat) => mat.defines.PELT)).toBe(true);
+      let time = 0;
+      function sample(tick: number, elapsed: number, expected: number) {
+        for (const v of enemies) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
+        renderer.sync(views, elapsed, (time += elapsed));
+        for (const [i, v] of enemies.entries()) {
+          const actor = renderer['actors'].get(v.id)!;
+          const impact = layers[i][0].uniforms.impact;
+          expect(impact.value).toBeCloseTo(expected, 3);
+          for (const [j, mat] of layers[i].entries()) {
+            expect(actor['coats'][j] ?? actor.scarf.mesh.material).toBe(mat);
+            expect(mat.uniforms.impact).toBe(impact);
+            expect(mat.uniforms.flash.value).toBe(0);
+          }
+        }
+      }
+      sample(0, FIXED_DT, 1);
+      sample(1, FIXED_DT, 1);
+      sample(2, FIXED_DT, 0.9376);
+      sample(5, 3 * FIXED_DT, 0.2843); // skip two renders
+      sample(5, 0, 0.2843); // pause
+      sample(8, 3 * FIXED_DT, 0);
+      sample(0, FIXED_DT, 1); // another hit before the old timer would expire
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('freezes a hitch remainder on pause but refreshes ink, then spends it on resume', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

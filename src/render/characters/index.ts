@@ -46,6 +46,8 @@ class ActorInk {
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
+    if (this.kind === 'player') this.wash.flash.value = clamp(v.hitFlash, 0, 1);
+    else this.wash.impact.sample(v.hitFlash);
     this.pending += dt;
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
@@ -78,7 +80,6 @@ class ActorInk {
       if (this.scarf.mesh.visible) this.scarf.mesh.position.sub(this.root.position).add(v.pos);
       this.root.position.copy(v.pos);
       this.wash.updraft.value.y = time;
-      this.wash.flash.value = clamp(v.hitFlash, 0, 1);
       return;
     }
     this.lastAnim = quiet ? v.anim : undefined;
@@ -242,7 +243,6 @@ class ActorInk {
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
-    this.wash.flash.value = clamp(v.hitFlash, 0, 1);
     this.wash.charge.value =
       v.anim === 'chargeWindup'
         ? v.charge

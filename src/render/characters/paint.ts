@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 
@@ -51,6 +52,7 @@ export function washes(map: T.Texture) {
     flash: { value: 0 },
     fade: { value: 1 },
     ghost: { value: 0 },
+    impact: new Impact(),
     charge: { value: 0 },
     tension: { value: 0 },
     fury: { value: 0 },
@@ -62,6 +64,16 @@ export function washes(map: T.Texture) {
   };
 }
 export type Washes = ReturnType<typeof washes>;
+
+// A numeric uniform shared by the enemy's skin, costume, pelt and silk.
+// hitFlash already counts down in sim time from damage, even on a held pose.
+// Of its 180 ms, hold the first 18 ms and ease to dry ink by 119 ms.
+class Impact {
+  value = 0;
+  sample(remaining: number) {
+    this.value = remaining > 0.34 ? smoothstep(0.34, 0.9, remaining) : 0;
+  }
+}
 
 // Collapse narrow, offset strips around the vertical cut. Use the same
 // actor-relative coordinates on the skin, costume, outline and world-space silk.
@@ -89,7 +101,10 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,fade,charge,presence,phantom,spectral,ghost;
+  uniform float flash,impact,fade,charge,presence,phantom,spectral,ghost;
+  #ifndef SILK
+    varying float grazing;
+  #endif
   varying vec3 strip;
   varying vec2 st;
   #ifdef HEARTH
@@ -111,6 +126,19 @@ export const common = `
     // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
     #ifndef SILK
       if (ghost>0.) pigment=mix(pigment,vec3(.12,.31,.39)+.50*pigment,ghost*.84);
+    #endif
+    // Keep the outer brushstroke black. Rub vermilion just inside it,
+    // picking up warm paper only on the thinnest edge of the wash.
+    #ifndef HULL
+      if (impact>0.) {
+        #ifdef SILK
+          float rim=smoothstep(.48,.98,abs(st.y));
+        #else
+          float rim=1.-smoothstep(.08,.73,grazing);
+        #endif
+        vec3 stain=mix(vec3(.97,.063,.025),vec3(1.,.71,.35),rim*rim*rim);
+        pigment=mix(pigment,stain,impact*(.18+.62*rim));
+      }
     #endif
     gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
     #include <colorspace_fragment>
@@ -253,7 +281,6 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform float tension, fury;
       varying vec3 rest;
       varying vec3 dye,n;
-      varying float grazing;
       #ifdef PELT
         uniform vec4 bases[8],axes[8];
       #endif
