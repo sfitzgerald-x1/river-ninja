@@ -136,6 +136,14 @@ export class HeavyActor implements EnemyActor {
   private legBest = Infinity; // (job 3.8) closest approach to the current waypoint, and since when
   private legSince = 0;
   private penalised: { p: Vec3; until: number }[] = []; // (job 3.8) waypoints whose leg stalled (a body in the way)
+  private legStart: Vec3 | null = null; // (job 3.9a) where the current leg began (a validated clear point to back up to)
+  private stallBlockers: { id: number; pos: Vec3; wp: Vec3 }[] = []; // (job 3.10) bodies in stalled legs, where they stood, the leg's waypoint
+  private homeWait: { blockers: { id: number; pos: Vec3; wp: Vec3 }[]; fireSig: string; retryAt: number; at: Vec3 } | null = null; // (job 3.10)
+  private routeStart: Vec3 | null = null; // (job 3.10) where the current route was planned from (between the bypasses)
+  private retrying = false; // (job 3.11) walking a timed retry: a stall sends it straight back to waiting
+  private retryReplans = 0; // (job 3.11) re-plans inside the lane during this timed retry (at most one)
+  private retryFrom: { id: number; pos: Vec3 }[] = []; // (job 3.11) where the bodies stood when this retry began
+  private stallLog: { wp: Vec3; side: number; best: number }[] = []; // (job 3.11) every actual stall of this trip home
   private restorePending = false; // (job 3.7a) a synchronous restore ran: the next bossDisengaged is the same reset
   private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
@@ -499,7 +507,7 @@ export class HeavyActor implements EnemyActor {
     }
     // (job 3.7a) ANY guard of a boss that is unaware, away from its post and not escorting walks home by the fire-aware
     // route — not only one restored away from it (a guard moved or pushed after its restore takes the same way home)
-    if (!this.homeAfterReset && this.groupBossId !== null && this.aware === 'unaware' && distXZ(this.pos, this.post) > 0.4 && !this.findEscortBoss(ctx)) {
+    if (!this.homeAfterReset && this.groupBossId !== null && this.aware === 'unaware' && (distXZ(this.pos, this.post) > 0.4 || this.burnsPlayerSide(ctx, this.pos)) && !this.findEscortBoss(ctx)) {
       this.homeAfterReset = true;
       this.homeRoute = null;
       this.homePlanAt = -Infinity;
@@ -508,7 +516,7 @@ export class HeavyActor implements EnemyActor {
       // (job 3.6) after a restore it walks home by the SAME fire-aware route as a stood-down guard, until it stands on
       // its post; it still perceives, and an alert or its boss re-engaging lifts this at once
       this.perceive(ctx);
-      if (this.aware !== 'unaware' || this.findEscortBoss(ctx) || distXZ(this.pos, this.post) <= 0.4) {
+      if (this.aware !== 'unaware' || this.findEscortBoss(ctx) || (distXZ(this.pos, this.post) <= 0.4 && !this.burnsPlayerSide(ctx, this.pos))) {
         this.homeAfterReset = false;
         this.fireWaitSince = -1;
       } else {
@@ -817,32 +825,139 @@ export class HeavyActor implements EnemyActor {
    * edge, re-planning every 0.5 s.
    */
   private walkHomeFireAware(ctx: SimContext): void {
+    // (job 3.10) fire is checked BEFORE it is declared home: a patch lit on its post sends it out to the nearest valid
+    // point, where it waits until the patch has gone, then it walks back onto the post
+    if (this.burnsPlayerSide(ctx, this.pos)) {
+      const out = this.clearOfFire(ctx);
+      this.homeRoute = null;
+      this.homeWait = null;
+      if (out) this.moveTo(ctx, out, 0.1);
+      return;
+    }
     if (distXZ(this.pos, this.post) <= 0.4) {
       this.homeRoute = null;
+      this.homeWait = null;
+      this.retrying = false;
+      this.stallLog = [];
+      this.legBest = Infinity;
+      this.stallBlockers = [];
       this.fireWaitSince = -1;
       return;
     }
+    // (job 3.10 / 3.11) both bypasses ACTUALLY stalled: it WAITS at its safe point facing its post; it retries when a
+    // recorded blocker has moved (≥ 0.3 m from where it stood when its leg stalled), the fire changes (a patch lit /
+    // gone), or 3 s have passed — always; never on a penalty's expiry alone
+    if (this.homeWait) {
+      const W = this.homeWait;
+      const gone = (b: { id: number; pos: Vec3 }) => {
+        const a = ctx.actors.find((x) => x.id === b.id);
+        return !a || !a.alive() || distXZ(a.pos, b.pos) >= 0.3;
+      };
+      const moved = W.blockers.some(gone);
+      const fireChanged = this.fireSig(ctx) !== W.fireSig;
+      const timed = ctx.time >= W.retryAt;
+      if (moved || fireChanged || timed) {
+        this.homeWait = null;
+        if (fireChanged) this.penalised = [];
+        else if (moved) {
+          // a lane whose blocker is still where it stood keeps its penalty: the retry takes the lane that opened
+          this.penalised = W.blockers.filter((b) => !gone(b)).map((b) => ({ p: { ...b.wp }, until: ctx.time + 4 }));
+        } else {
+          // (job 3.11) every 3 s, ALWAYS, whoever the blocker is: walk the BETTER side again — the one whose stalls got
+          // furthest along — with ordinary separation, until it actually stalls (a stationary player or squad-mate is
+          // pushed past, never waited on forever); the other side's waypoints stay penalised for this attempt
+          let bestSide = 0;
+          let bestBest = Infinity;
+          for (const e of this.stallLog) if (e.best < bestBest) {
+            bestBest = e.best;
+            bestSide = e.side;
+          }
+          this.penalised = this.stallLog.filter((e) => e.side !== bestSide).map((e) => ({ p: { ...e.wp }, until: ctx.time + 4 }));
+          this.retrying = true;
+          this.retryReplans = 0;
+          this.retryFrom = ctx.actors.filter((a) => a !== this && a.alive()).map((a) => ({ id: a.id, pos: { ...a.pos } }));
+        }
+        this.stallBlockers = [];
+        this.homeRoute = null;
+        this.homePlanAt = -Infinity;
+        this.legBest = Infinity;
+      } else {
+        // it waits at the point its route was planned from (between the bypasses, nearest either lane opening)
+        if (distXZ(this.pos, W.at) > 0.3) this.moveTo(ctx, W.at, 0.2);
+        else this.wantYaw = yawToward(this.pos, this.post);
+        return;
+      }
+    }
     // drop reached waypoints; a route whose next leg is no longer open is re-planned
     while (this.homeRoute && this.homeRoute.length > 1 && distXZ(this.pos, this.homeRoute[0]) <= 0.3) {
+      this.legStart = { ...this.homeRoute[0] };
       this.homeRoute.shift();
-      this.legBest = Infinity;
-      this.legSince = ctx.time;
     }
     if (this.homeRoute && !this.legOpen(ctx, this.pos, this.homeRoute[0])) this.homeRoute = null;
     // (job 3.8) a leg that makes no progress (0.75 s without closing 0.2 m — a body in the way; bodies are never part of
     // the route's validity) is PENALISED and re-planned at once, so the other side is tried
     if (this.homeRoute) {
-      const d = distXZ(this.pos, this.homeRoute[0]);
+      // (job 3.11) progress = the REMAINING route length (here → each waypoint → its post), carried across waypoint
+      // advances and re-plans of an invalid leg; it restarts only with a new attempt (after a stall, a retry or a wake)
+      let d = distXZ(this.pos, this.homeRoute[0]);
+      for (let k = 1; k < this.homeRoute.length; k++) d += distXZ(this.homeRoute[k - 1], this.homeRoute[k]);
+      const dw = distXZ(this.pos, this.homeRoute[0]);
       if (d < this.legBest - 0.2) {
         this.legBest = d;
         this.legSince = ctx.time;
+      } else if (ctx.time - this.legSince > 0.75 && this.homeRoute.length > 1 && dw <= 1.1 && this.legOpen(ctx, this.pos, this.homeRoute[1])) {
+        // (job 3.11) held just short of a waypoint (a body standing on it) with the next leg open: the waypoint is reached
+        // (not progress by itself: the clock runs on, and the shorter remaining route counts once it is really walked)
+        this.legStart = { ...this.homeRoute[0] };
+        this.homeRoute.shift();
       } else if (ctx.time - this.legSince > 0.75) {
-        this.penalised.push({ p: { ...this.homeRoute[0] }, until: ctx.time + 4 });
+        // (job 3.11) an ACTUAL stall — the only thing that blocks a lane. Its waypoint is penalised and tagged with its
+        // SIDE of the fire; it re-plans at once, and any open route that avoids every stalled waypoint is taken (also a
+        // different line through the same lane). Only when both sides have stalled (or a timed retry stalls) and no such
+        // route is left does it wait
+        const wp = { ...this.homeRoute[0] };
+        const side = this.sideOf(ctx, wp);
+        this.penalised.push({ p: wp, until: ctx.time + 4 });
+        this.stallLog.push({ wp, side, best: this.legBest });
+        const blocker = this.nearestBody(ctx, 2.5);
+        if (blocker) this.stallBlockers.push({ id: blocker.id, pos: { ...blocker.pos }, wp });
         this.homeRoute = null;
         this.homePlanAt = -Infinity;
+        const viaPenalised = (r: Vec3[]) => r.some((q) => this.penalised.some((pq) => distXZ(pq.p, q) < 0.6));
+        let alt = this.planHome(ctx, this.pos, 0);
+        if ((!alt || viaPenalised(alt)) && this.legStart && distXZ(this.pos, this.legStart) > 0.3 && this.legOpen(ctx, this.pos, this.legStart)) {
+          const rest = this.planHome(ctx, this.legStart, 0);
+          if (rest && !viaPenalised(rest)) alt = [{ ...this.legStart }, ...rest];
+        }
+        const bothSides = this.stallLog.some((e) => e.side !== side);
+        // a timed retry gets one more line through the lane only if the body it stalled against has actually YIELDED
+        // (moved ≥ 0.1 m since the retry began: separation is working); otherwise it waits again at once
+        const was = blocker ? this.retryFrom.find((b) => b.id === blocker.id) : undefined;
+        const yielded = !!blocker && !!was && distXZ(blocker.pos, was.pos) >= 0.1;
+        const retrySpent = this.retrying && (this.retryReplans >= 1 || !yielded);
+        if (this.retrying) this.retryReplans++;
+        if (((!alt || viaPenalised(alt)) && (bothSides || this.retrying)) || retrySpent) {
+          const rs = this.routeStart;
+          // the first time it backs up to where its route was planned from; a timed retry waits where it stalled
+          const at = !this.retrying && rs && !this.burnsPlayerSide(ctx, rs) && this.legOpen(ctx, this.pos, rs) ? { ...rs } : { ...this.pos };
+          this.retrying = false;
+          this.homeWait = { blockers: [...this.stallBlockers], fireSig: this.fireSig(ctx), retryAt: ctx.time + 3, at };
+          return;
+        }
+        if (alt && !viaPenalised(alt)) {
+          this.homeRoute = alt;
+          this.legBest = Infinity;
+          this.legSince = ctx.time;
+        }
       }
     }
+    const pen = this.penalised.length;
     this.penalised = this.penalised.filter((q) => q.until > ctx.time);
+    if (this.penalised.length < pen) {
+      // (job 3.9a) a penalty EXPIRES into a real re-plan from scratch, with no memory of the stall
+      this.homeRoute = null;
+      this.homePlanAt = -Infinity;
+    }
     // (job 3.8) a START in fire (e.g. pushed in) is never a reason for no route: its first leg is the shortest way out
     if (this.burnsPlayerSide(ctx, this.pos)) {
       const out = this.clearOfFire(ctx);
@@ -852,9 +967,19 @@ export class HeavyActor implements EnemyActor {
     }
     if (!this.homeRoute && ctx.time >= this.homePlanAt) {
       this.homeRoute = this.planHome(ctx, this.pos, 0);
+      // (job 3.9a) no route from a stalled pose: back up to the start of the blocked leg (a validated clear point) and
+      // plan from there
+      const back = this.legStart;
+      if (!this.homeRoute && back && distXZ(this.pos, back) > 0.3 && this.legOpen(ctx, this.pos, back)) {
+        const rest = this.planHome(ctx, back, 0);
+        if (rest) this.homeRoute = [{ ...back }, ...rest];
+      }
+      if (this.homeRoute) {
+        this.legStart = { ...this.pos };
+        if (!this.penalised.length) this.routeStart = { ...this.pos }; // (job 3.10) the first plan of this trip home
+      }
       this.homePlanAt = ctx.time + 0.5;
-      this.legBest = Infinity;
-      this.legSince = ctx.time;
+      if (this.legBest === Infinity) this.legSince = ctx.time; // (a new attempt only; an invalid leg's re-plan keeps the clock)
     }
     if (!this.homeRoute) {
       // no side open: wait at the fire's edge (the integrate boundary stops it there)
@@ -865,6 +990,44 @@ export class HeavyActor implements EnemyActor {
     this.fireWaitSince = -1;
     const next = this.homeRoute[0];
     this.moveTo(ctx, next, this.homeRoute.length > 1 ? 0.25 : 0.3);
+  }
+  /** (job 3.10) The identity of the fire round it: hostile patch ids (a patch lit or gone changes it). */
+  private fireSig(ctx: SimContext): string {
+    return fireField(ctx.physics)
+      .views()
+      .filter((v) => v.faction !== 'player')
+      .map((v) => v.id)
+      .join(',');
+  }
+  /** (job 3.10) The nearest other living body within `within` m (what stands in a stalled leg). */
+  private nearestBody(ctx: SimContext, within: number): Actor | null {
+    let best: Actor | null = null;
+    let bd = within;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive()) continue;
+      const d = distXZ(a.pos, this.pos);
+      if (d < bd) {
+        bd = d;
+        best = a;
+      }
+    }
+    return best;
+  }
+  /** (job 3.11) Which side (±1) of the nearest hostile patch's patch → post axis a waypoint lies on. */
+  private sideOf(ctx: SimContext, wp: Vec3): number {
+    let best: { c: Vec3; r: number } | null = null;
+    let bd = Infinity;
+    for (const p of this.hostilePatches(ctx)) {
+      const d = distXZ(p.c, wp) - p.r;
+      if (d < bd) {
+        bd = d;
+        best = p;
+      }
+    }
+    if (!best) return 1;
+    const ax = this.post.x - best.c.x;
+    const az = this.post.z - best.c.z;
+    return ax * (wp.z - best.c.z) - az * (wp.x - best.c.x) >= 0 ? 1 : -1;
   }
   /** Patches that burn the player's side (what an escort keeps out of). */
   private hostilePatches(ctx: SimContext): { c: Vec3; r: number }[] {
@@ -888,14 +1051,17 @@ export class HeavyActor implements EnemyActor {
     return Math.hypot(x - this.post.x, z - this.post.z) <= HEAVY.guardLeash;
   }
   /** A leg of the route is open: every 0.2 m sample is in its court, supported, body-free and not burning. */
-  private legOpen(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+  private legOpen(ctx: SimContext, a: Vec3, b: Vec3, fromFire = false): boolean {
     const d = distXZ(a, b);
     const n = Math.max(1, Math.ceil(d / 0.2));
     let from = a;
+    let left = !fromFire; // (job 3.9a) an escape may cross the fire it starts in until it first leaves it
     for (let k = 1; k <= n; k++) {
       const t = k / n;
       const q = { x: a.x + (b.x - a.x) * t, y: from.y, z: a.z + (b.z - a.z) * t };
-      if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || this.burnsPlayerSide(ctx, q)) return false;
+      const burning = this.burnsPlayerSide(ctx, q);
+      if (!burning) left = true;
+      if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || (burning && left)) return false;
       const g = ctx.physics.groundHeight(q.x, q.z, from.y + MOVE.stepHeight + 0.05);
       const y = Number.isFinite(g.y) ? g.y : from.y;
       // body clearance ABOVE step height (a sloped bank or a kerb under the body's edge is walkable ground, not a wall)
@@ -929,8 +1095,20 @@ export class HeavyActor implements EnemyActor {
     if (depth >= 3) return null;
     let best: Vec3[] | null = null;
     let bestLen = Infinity;
+    // (job 3.9a) tangents on more than one axis: the line home from here, the patch → post axis and the here → patch axis
+    // (from a pose skewed against the patch's edge the first alone can put both sides outside a narrow court or into
+    // the fire)
+    const axes: { x: number; z: number }[] = [u];
+    for (const [vx, vz] of [
+      [post.x - first.c.x, post.z - first.c.z],
+      [first.c.x - from.x, first.c.z - from.z],
+    ]) {
+      const l = Math.hypot(vx, vz);
+      if (l > 1e-6 && axes.every((q) => Math.abs(q.x * (vx / l) + q.z * (vz / l)) < 0.999)) axes.push({ x: vx / l, z: vz / l });
+    }
+    for (const ax of axes)
     for (const s of [1, -1]) {
-      const n = { x: -u.z * s, z: u.x * s };
+      const n = { x: -ax.z * s, z: ax.x * s };
       // widen for patches overlapping this one (stacked fire is passed as one blob)
       let d = first.r;
       let along0 = -first.r;
@@ -938,13 +1116,13 @@ export class HeavyActor implements EnemyActor {
       for (const q of patches) {
         if (Math.hypot(q.c.x - first.c.x, q.c.z - first.c.z) > first.r + q.r + 2 * R + 0.6) continue;
         const off = (q.c.x - first.c.x) * n.x + (q.c.z - first.c.z) * n.z;
-        const al = (q.c.x - first.c.x) * u.x + (q.c.z - first.c.z) * u.z;
+        const al = (q.c.x - first.c.x) * ax.x + (q.c.z - first.c.z) * ax.z;
         d = Math.max(d, off + q.r);
         along0 = Math.min(along0, al - q.r);
         along1 = Math.max(along1, al + q.r);
       }
-      d += R + 0.3;
-      const mk = (al: number): Vec3 => ({ x: first!.c.x + n.x * d + u.x * al, y: from.y, z: first!.c.z + n.z * d + u.z * al });
+      d += R + (this.retrying ? 0.08 : 0.3); // (job 3.11) a timed retry hugs the fire, pressing a body in the lane outward
+      const mk = (al: number): Vec3 => ({ x: first!.c.x + n.x * d + ax.x * al, y: from.y, z: first!.c.z + n.z * d + ax.z * al });
       const A = mk(along0 * 0.8);
       const B = mk(along1 * 0.8);
       if (!this.legOpen(ctx, from, A) || !this.legOpen(ctx, A, B)) continue;
@@ -984,6 +1162,14 @@ export class HeavyActor implements EnemyActor {
     this.homeAfterReset = distXZ(this.pos, this.post) > 0.4; // (job 3.6) the fire-aware walk home
     this.homeRoute = null;
     this.homePlanAt = -Infinity;
+    this.legStart = null;
+    this.penalised = [];
+    this.stallBlockers = [];
+    this.homeWait = null;
+    this.routeStart = null;
+    this.retrying = false;
+    this.stallLog = [];
+    this.legBest = Infinity;
     this.hitFilter = null; // (job 3.6) a full reset clears a boss's filter
     this.escortBoss = null;
     this.flourish = 0; // (job 3.2 B3)
@@ -1080,7 +1266,9 @@ export class HeavyActor implements EnemyActor {
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * Math.PI * 2;
         const q = { x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r };
-        if (this.holdPointOk(ctx, q, false)) return q;
+        // (job 3.9a) the exit AND its route stay inside the court; the route may cross the fire it starts in only until
+        // it has left it — the nearest valid exit wins
+        if (this.holdPointOk(ctx, q, false) && (this.groupBossId === null || (this.inCourt(ctx, q.x, q.z) && this.legOpen(ctx, this.pos, q, true)))) return q;
       }
     }
     return null;
