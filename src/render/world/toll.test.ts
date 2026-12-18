@@ -4,7 +4,7 @@ import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
 import { Forms } from './forms';
-import { SlidingGate } from './gate';
+import { SwingGate } from './gate';
 import { InkWorldRenderer } from './index';
 import { WalkingPaths } from './paths';
 import { riverGeometry } from './river';
@@ -68,7 +68,7 @@ it('fills every authored entrance when closed, including taller containment door
   const material=new T.MeshBasicMaterial();
   for(const {min,max} of gates) for(const rise of [0,3.7]) {
     const opening={min,max:{...max,y:max.y+rise}};
-    const gate=new SlidingGate(opening,material);
+    const gate=new SwingGate(opening,{courtyard:level.forts[0].courtyard},material);
     gate.closed=true;
     const bounds=new T.Box3();
     for(const leaf of gate.leaves) bounds.expandByObject(leaf);
@@ -76,7 +76,8 @@ it('fills every authored entrance when closed, including taller containment door
       expect(bounds.min[k]).toBeCloseTo(min[k],4);
       expect(bounds.max[k]).toBeCloseTo(opening.max[k],4);
     }
-    gate.leaves[0].geometry.dispose();gate.impact.geometry.dispose();gate.impact.material.dispose();
+    for(const leaf of gate.leaves) leaf.geometry.dispose();
+    gate.impact.geometry.dispose();gate.impact.material.dispose();
   }
   material.dispose();
 });

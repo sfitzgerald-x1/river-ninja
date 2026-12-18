@@ -1,12 +1,12 @@
 // Kick-pass companions: thin round stems (bamboo) deflect and are never grab targets; vine strands on the world's
 // vinedBlock geometry in either solid order; spawn-in review items; vault / mantle onto an occupied landing; control cues
-// for clinging; the motor fuzz (always-on light; MEASURE=1 for 200 seeds × 60 s in an alley, a wall field, the valley).
+// for clinging; the motor fuzz (always-on light; MEASURE=1 for 200 seeds × 60 s in an alley, a wall field, the game's level — the ascent).
 import { describe, expect, it } from 'vitest';
 import type { Action, Actor, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { Sim } from '../../core/sim';
-import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world/ascent';
 import { MOVE } from '../shared/tuning';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { alleyWalls, flatLevel, singleWall } from './kickkit';
@@ -320,8 +320,10 @@ describe('motor fuzz: random input never breaks the speed cap, never NaN, never 
   const ACTIONS: Action[] = ['jump', 'dodge', 'sprint', 'sneak'];
   function fuzz(level: (l: Level) => void, spawn: { x: number; y: number; z: number }, seed: number, seconds: number, valley = false) {
     const r = valley ? null : rig(spawn, { level });
-    const sim = r ? r.sim : new Sim(valleyLevel());
-    const p = r ? r.p : createPlayer({ spawn: { x: 60 + (seed % 7) * 9, y: 60, z: 120 + (seed % 5) * 11 }, yaw: 0 });
+    const sim = r ? r.sim : new Sim(gameLevel());
+    // (VALLEY-FIX: the game's level — around the ascent's player spawn, spread like the old valley starts)
+    const sp = gameLevel().spawns.player;
+    const p = r ? r.p : createPlayer({ spawn: { x: sp.x + ((seed % 7) - 3) * 3, y: sp.y + 2, z: sp.z + ((seed % 5) - 2) * 3 }, yaw: 0 });
     if (!r) sim.add(p);
     const rng = new Rng(seed);
     let peak = 0;
@@ -355,13 +357,13 @@ describe('motor fuzz: random input never breaks the speed cap, never NaN, never 
         expect(f.invalid, `${name} seed ${seed}`).toBe(0);
       }
   }, 120_000);
-  it.skipIf(!MEASURE)('MEASURE: 200 seeds × 60 s in the alley, the wall field and the real valley', () => {
+  it.skipIf(!MEASURE)("MEASURE: 200 seeds × 60 s in the alley, the wall field and the game's level (the ascent)", () => {
     const rows: string[] = [];
-    for (const [name, level, spawn] of [...envs, ['valley', () => flatLevel([]), { x: 0, y: 0, z: 0 }] as (typeof envs)[number]]) {
+    for (const [name, level, spawn] of [...envs, ['ascent', () => flatLevel([]), { x: 0, y: 0, z: 0 }] as (typeof envs)[number]]) {
       let peak = 0;
       let invalid = 0;
       for (let seed = 1; seed <= 200; seed++) {
-        const f = fuzz(level(), spawn, seed, 60, name === 'valley');
+        const f = fuzz(level(), spawn, seed, 60, name === 'ascent');
         peak = Math.max(peak, f.peak);
         invalid += f.invalid;
       }
@@ -371,7 +373,13 @@ describe('motor fuzz: random input never breaks the speed cap, never NaN, never 
     console.info(`fuzz (200 seeds × 60 s):\n  ${rows.join('\n  ')}`);
   }, 3_600_000);
 });
-let valleyCache: Level | null = null;
-const valleyLevel = (): Level => (valleyCache ??= buildRiverValley());
+let gameCache: Level | null = null;
+const gameLevel = (): Level => {
+  if (!gameCache) {
+    gameCache = buildAscent(1);
+    gameCache.spawns.enemies = [];
+  }
+  return gameCache;
+};
 
 export type { Rig };

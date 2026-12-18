@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
+import { pack, type Sight } from '../ink/sight';
 import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { CaneSpring, leanCane } from './bamboo';
@@ -28,7 +29,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
   for (const solid of level.solids) {
     if (!upright(solid)) continue;
     const { min, max } = solid.box;
-    const stem = new Stem(solid);
+    const stem = new Stem(solid,true);
     stems.push(stem);
     // In integer millimetres, accept either neighbour of a half-mm centre.
     const x = (Math.round(min.x * 1000) + Math.round(max.x * 1000)) / 2;
@@ -82,6 +83,7 @@ class Stand {
   private transforms: T.Matrix4[] = [];
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
+  readonly backed=new Set<T.Matrix4>();
   constructor(readonly kind: Plant, readonly variant: number, readonly slope?: Zone) {}
 
   place(p: Vec3, scale: number, yaw: number) {
@@ -91,7 +93,7 @@ class Stand {
     return matrix;
   }
 
-  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield) {
+  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield,sight?:Sight) {
     const clumps = this.transforms, center = new T.Vector3();
     if (this.slope) {
       const p = new T.Vector3();
@@ -122,6 +124,7 @@ class Stand {
       return mesh;
     };
     this.near = make(true); this.far = make(false);
+    if(small(this.kind)||this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
     return [this.near, this.far];
   }
 
@@ -136,7 +139,7 @@ class Stand {
     const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
     if(d2 > far * far) return;
     const mesh = d2 <= near * near ? this.near : this.far;
-    mesh.setMatrixAt(mesh.count++, m);
+    pack(mesh,m);
   }
   finish() { this.refresh(this.near); this.refresh(this.far); }
 
@@ -216,7 +219,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const spawn=level.spawns.player;
     const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
@@ -267,7 +270,9 @@ export class Grove {
       const key = level.chunks?.length && !slope ? `${kind}-${variant}` :
         `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
-      const matrix = this.stands.get(key)!.place(p, scale, yaw);
+      const stand=this.stands.get(key)!;
+      const matrix = stand.place(p, scale, yaw);
+      if(rigid&&rigid.collidable) stand.backed.add(matrix);
       if (kind === 'bamboo' && rigid) {
         // Scale the crown independently of trunk radius.
         const top = rigid.box.max.y-p.y;
@@ -380,7 +385,7 @@ export class Grove {
         material.shadowSide = T.DoubleSide;
         materials.set(key, material);
       }
-      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain));
+      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain,occlusion));
       (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
     // One draw per species across all distant stands, not one per spatial bucket.
@@ -407,7 +412,7 @@ export class Grove {
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {

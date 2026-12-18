@@ -1,4 +1,4 @@
-// LOOKOUT on the guarded vines (world GUARDED_VINES), real player, archer UNAWARE at its post with the watch points the
+// LOOKOUT on the guarded vines (the river valley's GUARDED_VINES, frozen in fixtures/), real player, archer UNAWARE at its post with the watch points the
 // world will provide (proposed EnemySpawn.watch): per vine the FOOT, 4 m out from the foot along the approach, and the
 // MID-HEIGHT point. Measured:
 //  - a careless run-up (walk / run / sprint straight at the vine from 16 m out, jump on, climb, never react) at every
@@ -15,7 +15,9 @@ import { vineNormal } from '../../poc/world/vineCover';
 import { throwShuriken } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
 import { assassinationOpening } from '../shared/perception';
-import { buildRiverValley, GUARDED_VINES } from '../../world';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { HERON_LOOKOUT, HERON_LOOKOUT_VINES } from './fixtures/heronLookout';
+import { KUROKAWA_LOOKOUT, KUROKAWA_LOOKOUT_VINES } from './fixtures/kurokawaLookout';
 import { type ArcherActor } from './archer';
 import { arena, type Arena } from './testkit';
 
@@ -23,8 +25,12 @@ vi.setConfig({ testTimeout: 300_000 });
 const MEASURE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.MEASURE === '1';
 const PI = Math.PI;
 
-const level: Level = buildRiverValley();
-const vines = level.solids.filter((s) => s.material === 'vine');
+// VALLEY-FIX: the geometry is FROZEN — two pieces cut from the river valley (removed from the game) around archer 110's
+// post at Heron with its two guarded vines and archer 122's at Kurokawa with its one (fixtures/), physics inside each
+// piece bit-identical to the valley it was cut from (shared/testing/frozenLevel)
+const LEVELS: Record<number, Level> = { 110: thawLevel(HERON_LOOKOUT), 122: thawLevel(KUROKAWA_LOOKOUT) };
+const levelOf = (archerId: number): Level => LEVELS[archerId];
+const GUARDED_VINES = [...HERON_LOOKOUT_VINES, ...KUROKAWA_LOOKOUT_VINES];
 
 interface Route {
   g: (typeof GUARDED_VINES)[number];
@@ -41,6 +47,8 @@ interface Route {
 }
 
 function route(g: (typeof GUARDED_VINES)[number], startOut = 16, extraOut: number[] = []): Route {
+  const level = levelOf(g.archerId);
+  const vines = level.solids.filter((s) => s.material === 'vine');
   const v = vines.find((vv) => Math.hypot((vv.box.min.x + vv.box.max.x) / 2 - g.at.x, (vv.box.min.z + vv.box.max.z) / 2 - g.at.z) < 0.5)!;
   const w0 = arena([], { x: 0, y: 0, z: 0 }, { level });
   const phys = w0.sim.physics;
@@ -68,6 +76,7 @@ let LOOK: Lookout = {};
 let EXTRA_WATCH: Vec3[] = [];
 /** `frac` ∈ [0, 1): where in the ARCHER'S REAL scan cycle (ArcherActor.scanCycle) the approach starts. */
 function rig(r: Route, frac: number, sneakStart = false, wall = false, at?: Vec3) {
+  const level = levelOf(r.g.archerId);
   const spawn = level.spawns.enemies.find((e) => e.id === r.g.archerId)!;
   const yaw = Math.atan2(-r.n.x, -r.n.z);
   const from = at ?? (wall ? r.wallStart : r.start);
@@ -267,6 +276,7 @@ describe('lookout: the stealth answers stay possible', () => {
       expect(distXZ(a.pos, post)).toBeLessThan(0.5);
     }
     for (const id of [110, 122]) {
+      const level = levelOf(id);
       const spawn = level.spawns.enemies.find((e) => e.id === id)!;
       const probe = arena([], { x: 0, y: 0, z: 0 }, { level });
       let best = { x: spawn.pos.x, y: -Infinity, z: spawn.pos.z };
@@ -293,6 +303,7 @@ describe('lookout: the stealth answers stay possible', () => {
     const results: { imp: boolean; geometry: boolean; turned: boolean }[] = [];
     for (const g of GUARDED_VINES) {
       const r = route(g);
+      const level = levelOf(g.archerId);
       const spot = (() => {
         const p = { x: r.wallStart.x + r.n.x * 2, z: r.wallStart.z + r.n.z * 2 };
         const probe = arena([], { x: 0, y: 0, z: 0 }, { level });
