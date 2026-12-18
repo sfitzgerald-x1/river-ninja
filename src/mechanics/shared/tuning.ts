@@ -362,6 +362,7 @@ export const FEEL = {
   spin: { scale: 0.05, duration: 0.09, trauma: 0.35 },
   shuriken: { scale: 1, duration: 0, trauma: 0.05 },
   assassination: { scale: 0.15, duration: 0.18, trauma: 0.3 },
+  finisher: { scale: 0.12, duration: 0.2, trauma: 0.4 }, // the ink execution on a finishable enemy (HitKind 'finisher' once the contract has it)
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
   enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
@@ -770,12 +771,16 @@ export const REWARD = {
     duration: 0.6, // s: the execution (anim 'finisher')
     protect: 0.45, // s of protection from its start; the last 0.15 s are exposed
     protectGap: 1.5, // s that must separate two PROTECTED finishers: one inside the gap still kills, without protection
+    cancelsRecovery: true, // the attack press on a finishable enemy in range cancels the RECOVERY of a move of his that hit (never its start-up or active frames): the sweep, the launcher or the heavy that opened the window flows into the execution
     heavyHpFrac: 0.5,
   },
   // INK SPILL: every kill by the player adds recharge to his abilities (seconds; × finisherMul for a finisher, × the
   // streak's spillMul). Berserk: never while it is active, and at most berserkCap seconds off any one cooldown (it
   // doubles attack rate: uncapped, kills made in Berserk would buy the next Berserk).
-  spill: { fire: 2, phase: 2, berserk: 1.5, berserkCap: 12, finisherMul: 2 },
+  // berserkFromTier: an ORDINARY kill speeds Berserk only at this streak tier or above (a finisher always does) —
+  // measured (A10, 40 seeds): with every kill feeding it, a masher bought a second Berserk inside one gauntlet (1.55 per
+  // run) and cleared 22–24 of 40; a masher spends no time at tier 2.
+  spill: { fire: 2, phase: 2, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
   // STREAK: consecutive kills without TAKING DAMAGE (a hit turned away by Berserk is not damage). It ends only when he
   // is hit or dies — no timeout: it carries across a leg and into a boss fight. Index = tier 0…3.
   streak: {
