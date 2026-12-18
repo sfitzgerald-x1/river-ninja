@@ -65,13 +65,19 @@ describe('B10 — a climber never mantles into a living body', () => {
   const check = (w: W, climber: NinjaActor, others: Actor[]) => {
     let min = Infinity;
     let topAt = -1;
+    let climbFrames = 0;
+    let wasClimbing = false;
     w.run(9, emptyInput(), () => {
-      // the climb itself (hop, face, mantle): kinematic and validated against bodies; once on its feet the shared soft
-      // body separation applies
+      // the climb itself (hop, face, mantle) and the first grounded frame after the mantle: kinematic and validated
+      // against bodies; once on its feet the shared soft body separation applies
       const climbing = ['climbJump', 'climb', 'mantle'].includes(climber.debug().action);
-      for (const o of others) if (climbing && o.alive() && overlapsVertically(climber, o)) min = Math.min(min, distXZ(climber.pos, o.pos));
+      const landing = wasClimbing && !climbing && climber.view().grounded;
+      if (climbing) climbFrames++;
+      for (const o of others) if ((climbing || landing) && o.alive() && overlapsVertically(climber, o)) min = Math.min(min, distXZ(climber.pos, o.pos));
       if (topAt < 0 && climber.pos.y > 4.9 && climber.view().grounded) topAt = w.sim.time;
+      wasClimbing = climbing;
     });
+    expect(climbFrames).toBeGreaterThanOrEqual(1);
     return { min, topAt };
   };
   for (const withBarrier of [true, false]) {

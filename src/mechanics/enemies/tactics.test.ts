@@ -196,7 +196,7 @@ describe('EXPOSURE — ringers wait outside the player’s reach, angularly sepa
 
 describe('PINCER — the second melee attacker strikes from the opposite side, on the player’s commitment', () => {
   it('every wind-up of the non-lead attacker starts ≥ pincerMinDeg away from the lead (around the player)', () => {
-    let checked = 0;
+    const checkedBySize = new Map<number, number>();
     // several formations (4- and 6-squads, radius 3…5 m): token rotation timing differs, so non-lead wind-ups occur
     for (const [size, r] of [[4, 3], [4, 3.5], [4, 4], [4, 4.5], [4, 5], [6, 3.5], [6, 4.5]] as const) {
     const w = setup(squadOf(size, r), at(0, 0, 0), flatLevel());
@@ -213,14 +213,16 @@ describe('PINCER — the second melee attacker strikes from the opposite side, o
             const p = w.player.pos;
             const sep = angle(yawOf({ x: n.pos.x - p.x, y: 0, z: n.pos.z - p.z }), yawOf({ x: lead.pos.x - p.x, y: 0, z: lead.pos.z - p.z }));
             expect(sep).toBeGreaterThanOrEqual((TACTICS.pincerMinDeg * PI) / 180 - 0.05);
-            checked++;
+            checkedBySize.set(size, (checkedBySize.get(size) ?? 0) + 1);
           }
         }
         prev.set(n.id, a);
       }
     });
     }
-    expect(checked).toBeGreaterThanOrEqual(1);
+    // qualifying non-lead wind-ups happen in both squad sizes
+    expect(checkedBySize.get(4) ?? 0).toBeGreaterThanOrEqual(1);
+    expect(checkedBySize.get(6) ?? 0).toBeGreaterThanOrEqual(1);
   });
   it('a placed pincer attacker that sees the player swing starts its telegraph at once (real player)', () => {
     // lead in front (+z), pincer behind (−z); the player swings at the lead
@@ -245,6 +247,7 @@ describe('BACK-STEP — a combo target hops out of swipes 2 and 3', () => {
   const sword = (w: W, n: ReturnType<typeof setup>['ninjas'][number], heavy = false) =>
     deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 3, heavy }));
   it('a light sword hit → 0.3 s hop back ≈ 3 m (anim dodge, no telegraph), at most once per backstepCooldown; heavy still staggers', () => {
+    TACTICS.committed = false; // the hit may land inside a committed wind-up (depth.test.ts covers that rule)
     const w = setup([spawn(900, at(0, 0, 1.8), PI)], at(0, 0, 0), flatLevel());
     alertAll(w);
     w.run(0.6);

@@ -75,6 +75,11 @@ export class Input {
   private padDown = rec(false);
   private padMove: Vec2 = { x: 0, y: 0 };
   private padLook: Vec2 = { x: 0, y: 0 };
+  /** Virtual (touch) controls: set by the on-screen joystick / buttons layer (src/ui/touch). */
+  private touchDown = rec(false);
+  /** Mouse buttons held (attack / throw / lock), merged with keys in refresh(). */
+  private mouseHeld = rec(false);
+  private touchMove: Vec2 = { x: 0, y: 0 };
   private lookAcc: Vec2 = { x: 0, y: 0 };
   /** Keyboard keys currently held, per action (KEYMAP). */
   private keyHeld: Record<Action, boolean> = rec(false);
@@ -121,9 +126,16 @@ export class Input {
     on(window, 'blur', () => {
       for (const a of ACTIONS) {
         this.keyHeld[a] = false;
+        this.mouseHeld[a] = false;
         this.toggled[a] = false;
+        if (this.touchDown[a]) {
+          this.touchDown[a] = false;
+          if (!this.raw[a] && !this.padDown[a]) this.latchedRelease[a] = true;
+        }
         this.refresh(a);
       }
+      this.touchMove.x = 0;
+      this.touchMove.y = 0;
     });
     if (canvas) {
       const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -147,14 +159,14 @@ export class Input {
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         e.preventDefault();
-        if (!this.raw[a]) this.latchedPress[a] = true;
-        this.raw[a] = true;
+        this.mouseHeld[a] = true;
+        this.refresh(a);
       });
       on(window, 'mouseup', (e) => {
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
-        if (this.raw[a]) this.latchedRelease[a] = true;
-        this.raw[a] = false;
+        this.mouseHeld[a] = false;
+        this.refresh(a);
       });
       on(window, 'mousemove', (e) => {
         if (!this.locked() && this.pointerLock) return;
@@ -184,10 +196,40 @@ export class Input {
   }
 
   private refresh(a: Action): void {
-    const v = this.keyHeld[a] || this.toggled[a];
-    if (v && !this.raw[a]) this.latchedPress[a] = true;
-    if (!v && this.raw[a]) this.latchedRelease[a] = true;
+    const v = this.keyHeld[a] || this.mouseHeld[a] || this.toggled[a];
+    // Only latch an edge when no other source (pad / touch) already holds the action: a key pressed while a touch
+    // button holds the same action must not fire a second press, and releasing it must not release the touch hold.
+    const other = this.padDown[a] || this.touchDown[a];
+    if (!other) {
+      if (v && !this.raw[a]) this.latchedPress[a] = true;
+      if (!v && this.raw[a]) this.latchedRelease[a] = true;
+    }
     this.raw[a] = v;
+  }
+
+  /**
+   * Virtual controls (mobile touch layer): which actions its buttons currently hold and the joystick vector
+   * (x = strafe right, y = forward, length ≤ 1). Merged with keyboard / gamepad in `sample()` exactly like a pad.
+   */
+  setVirtual(down: Partial<Record<Action, boolean>>, move: Vec2): void {
+    for (const a of ACTIONS) {
+      const next = !!down[a];
+      // latch edges so a tap that presses and releases between two fixed steps still registers (like a key)
+      if (next && !this.touchDown[a] && CLEARS_SNEAK_TOGGLE.includes(a)) this.setToggle('sneak', false);
+      if (!this.raw[a] && !this.padDown[a] && next !== this.touchDown[a]) {
+        if (next) this.latchedPress[a] = true;
+        else this.latchedRelease[a] = true;
+      }
+      this.touchDown[a] = next;
+    }
+    this.touchMove.x = move.x;
+    this.touchMove.y = move.y;
+  }
+  /** Add a camera look delta in pixels (touch-drag look), like mouse movement under pointer lock. */
+  addLook(dx: number, dy: number): void {
+    this.lookAcc.x += dx;
+    this.lookAcc.y += dy;
+    this.lastLookAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
   }
 
   locked(): boolean {
@@ -230,7 +272,7 @@ export class Input {
     const pressed = rec(false);
     const released = rec(false);
     for (const a of ACTIONS) {
-      const d = this.raw[a] || this.padDown[a];
+      const d = this.raw[a] || this.padDown[a] || this.touchDown[a];
       down[a] = d;
       pressed[a] = this.latchedPress[a] || (d && !this.prevDown[a]);
       released[a] = this.latchedRelease[a] || (!d && this.prevDown[a]);
@@ -251,7 +293,8 @@ export class Input {
     }
     const kx = (down.right ? 1 : 0) - (down.left ? 1 : 0);
     const ky = (down.forward ? 1 : 0) - (down.back ? 1 : 0);
-    let move = Math.hypot(this.padMove.x, this.padMove.y) > Math.hypot(kx, ky) ? { ...this.padMove } : { x: kx, y: ky };
+    let move: Vec2 = { x: kx, y: ky };
+    for (const m of [this.padMove, this.touchMove]) if (Math.hypot(m.x, m.y) > Math.hypot(move.x, move.y)) move = { ...m };
     const ml = Math.hypot(move.x, move.y);
     if (ml > 1) move = { x: move.x / ml, y: move.y / ml };
     const cam = this.camera;
