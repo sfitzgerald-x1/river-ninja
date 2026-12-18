@@ -6,6 +6,8 @@ import { portalPosts } from '../../render/world/portal';
 
 /** Composition studies only. World owns the shipped route and combat bounds. */
 export const ascentViews:Record<string,[number,number,number,number,number,number]>={
+  route:[4,1.62,-46,-.36,.057,56], cloth:[4,1.62,-39,-.43,.081,55],
+  jump:[.59,3.43,-39,-.7,-.24,59], cache:[-3.62,3.55,-36.31,-1.28,-.36,46],
   bandit:[-3,1.65,-14,.18,.09,65], seal:[-.4,1.65,7,.05,.091,64],
   throat:[.92,1.65,19,-.095,.24,60], bell:[-1.84,1.56,1.21,-.285,.038,59], binding:[.31,1.63,-.65,-.17,.054,60],
   pond:[-10.5,1.69,35,.42,.18,66],
@@ -152,5 +154,25 @@ export function ascent():Level {
   level.forts.push({ id:1, name:'Bandit camp', bossSpawnId:900, shrine, gate, entrances:[gate],
     bounds:box3(-14,0,-14,14,8,14), courtyard:box3(-13,0,-13,13,8,13),
     seal:[box3(-3.2,0,13.2,3.2,4.5,13.8), box3(-3,0,27.7,3,8,28.3)] });
+
+  // Append only: existing rock shapes depend on IDs, and adding grounded
+  // decor anywhere here would shift the shared torii brush sequence.
+  // The cord is tied beside the jump, below it.
+  const wall=solid('wall',3.6,-34,7.2,5.1,2,'stone');
+  const ledge=solid('platform',-6,-35,4,2.4,4,'stone');
+  const start={x:7.4,y:0,z:-35.45}, end={x:-5.72,y:2.4,z:-35.4};
+  level.routes=[{id:1,kind:'cache',start,end,par:3.2,moves:[
+    {move:'wallRun',solidId:wall.id,at:{x:.32,y:2.1,z:-35.45}},
+    {move:'gap',mode:'jump',at:{x:-4.15,y:2.4,z:-35.45}},
+    {move:'ledge',solidId:ledge.id,at:end},
+  ]}];
+  level.pickups=[{id:1,kind:'pip',pos:end}];
+  function mark(tag:string,x:number,y:number,z:number,yaw:number,scale=1) {
+    level.decor.push({kind:'routeMarker',tag,id:id++,pos:{x,y,z},yaw,scale,seed:id*17});
+  }
+  for(const x of [6.14,3.75,1.36]) mark('banner',x,1.8-x*.205,-35,Math.PI,1.14);
+  mark('flags',-2,2.12,-34.87,-Math.PI/2,4);
+  mark('chalk',-4,2.4,-35.5,Math.PI/2);
+  mark('chalk',-5.35,2.4,-37,Math.PI,.94);
   return level;
 }

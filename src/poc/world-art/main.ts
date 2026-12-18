@@ -190,11 +190,11 @@ if (sim && vfx) {
   sim.events.on('gate', ({fortId, closed, seal}) => seal ? world.setSealOpen(fortId) : world.setGateClosed(fortId, closed));
   vfx.init(stage.scene, stage.camera); vfx.attach(sim.events);
 }
-let claimed = false;
+let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -265,7 +265,7 @@ const stops: Record<string, [number, number, number, number]> = {
 const physics = sim?.physics ?? (valley ? new PhysicsWorld(level) : null);
 let stop = 0;
 function visit(name: string) {
-  overlay.classList.add('hidden');
+  if (!kit || !['route','cloth','jump','cache'].includes(name)) overlay.classList.add('hidden');
   if (kit) {
     const names=Object.keys(ascentViews);
     stop=names.indexOf(name);
@@ -345,6 +345,11 @@ window.addEventListener('keydown', e => {
     const names = Object.keys(kit ? ascentViews : stops);
     if (sim && doors) {
       const { id: fortId, bossSpawnId: enemyId, name, shrine } = level.forts[0];
+      if (e.code === 'KeyK') {
+        const pip=level.pickups?.[0];
+        if (pip && !collected) { collected=true; sim.events.emit('pickup', pip); }
+        return;
+      }
       if (e.code === 'KeyF') {
         if (doors.isSealed(fortId)) sim.events.emit('bossDefeated', { fortId, enemyId, boss:'banditKing' });
         closed = false;
