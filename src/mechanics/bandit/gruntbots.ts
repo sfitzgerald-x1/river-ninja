@@ -4,6 +4,8 @@
 //   aimed      — aimed mash: aims at the nearest bandit, walks into range, clicks every 7 frames, never dodges
 //   deliberate — combo windows: strikes a bandit that is open (recovering, flinching, or early in an uncommitted tell),
 //                rhythm every 9 frames, and rolls away from a committed tell about to land within reach
+//                (B-REACH 3: a single committed grunt is rolled LATE and ACROSS for the perfect dodge, then the riposte)
+//   jumpmash   — the aimed masher that also JUMPS on every tell it sees (B-BAND: jumping answers one swing, not a pack)
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -16,7 +18,7 @@ import { aimedAt, alongYaw, gruntBackOffReach, gruntRollReach } from './botkit';
 import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
-export type GruntBot = 'facing' | 'aimed' | 'deliberate';
+export type GruntBot = 'facing' | 'aimed' | 'deliberate' | 'jumpmash';
 
 export interface PackResult {
   won: boolean;
@@ -63,6 +65,7 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
     riposted = false;
   });
   let i = 0;
+  let jumpHeld = false;
   let doing = 'start';
   const tellEnd = new Map<number, number>(); // enemy → centre distance at its last tell's end
   if (trace)
@@ -79,6 +82,24 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
     i++;
     const now = w.sim.time;
     if (kind === 'facing') return i % 7 === 0 ? alongYaw(p, fixedYaw, null, [], ['attack']) : alongYaw(p, fixedYaw, null, []);
+    if (kind === 'jumpmash') {
+      // B-BAND: the aimed masher that JUMPS on every tell it sees — a human reaction (0.25 s) after a grunt within 3 m
+      // starts one, jump held for 0.4 s — and keeps mashing (attacking every 7 frames, in the air too)
+      const t = nearest();
+      if (!t) return scriptedInput([]);
+      const seen = tells.some((tl) => {
+        const e = living().find((x) => x.id === tl.enemy);
+        const since = now - tl.t;
+        return !!e && distXZ(e.pos, p.pos) < 3 && since >= 0.25 && since < 0.25 + 0.4;
+      });
+      const go: Action[] = distXZ(p.pos, t.pos) > 1.9 ? ['forward'] : [];
+      const down: Action[] = seen ? [...go, 'jump'] : go;
+      const pressed: Action[] = [];
+      if (seen && !jumpHeld) pressed.push('jump');
+      jumpHeld = seen;
+      if (i % 7 === 0) pressed.push('attack');
+      return aimedAt(p, t, down, pressed);
+    }
     if (kind === 'aimed') {
       const t = nearest();
       if (!t) return scriptedInput([]);

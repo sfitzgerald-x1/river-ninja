@@ -284,6 +284,17 @@ describe('OPENERS 2: the link is gated by its timed window, and only an enemy hi
     expect(swipes(w).at(-1)!.comboIndex).toBe(0);
   });
 
+  it('openers 4 follow-up — with the link switched OFF the opener\'s `attack` cue is main\'s (shown from its chain point)', () => {
+    Object.assign(DEPTH, { sprintChain: false, sprintKnockback: NaN, slideChain: false, downedBonus: 1 });
+    const r = run('sprint', -1, false, 0);
+    let seen = false;
+    for (let f = 0; f < 40 && r.w.kit.combat.phase() === 'swipe'; f++) {
+      r.w.step(r.w.input([]));
+      if (((r.w.kit.combat.hud() as { affordances?: string[] }).affordances ?? []).includes('attack')) seen = true;
+    }
+    expect(seen).toBe(true);
+  });
+
   it('a projectile CUT earns no link: no swipeWindow, the next press is light one, and no whiff cost (sprint and slide into a head-on arrow, no enemies)', () => {
     for (const move of ['sprint', 'slide'] as const) {
       const w = makeArena(real, { x: O.x, y: 0, z: O.z }, 0, [], flat);

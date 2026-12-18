@@ -7,7 +7,6 @@ import { Loop } from '../../core/loop';
 import { clamp, forwardFromYaw, v3, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
-import type { GroundTell } from '../../render/vfx/fireTell';
 import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
 import type { ControlCue } from '../../ui/cues';
@@ -403,7 +402,7 @@ function action(code: string) {
     case 'KeyO': bladeStudy('wide'); break;
     case 'Digit9': case 'Digit0': {
       reset(); pitch = 0.6; distance = 6.25;
-      const tell: GroundTell = code === 'Digit9'
+      const tell: GameEvents['groundTell'] = code === 'Digit9'
         ? { ownerId: guard.id, kind: 'fireLine', a: v3(-2.7, 0, 0.9), b: v3(2.7, 0, -1.55), halfWidth: 0.86, duration: 1.2, startTime: time }
         : { ownerId: guard.id, kind: 'fireRing', a: v3(0, 0, -0.37), radius: 3.2, halfWidth: 0.52, duration: 1.6, startTime: time };
       events.emit('groundTell', tell); break;

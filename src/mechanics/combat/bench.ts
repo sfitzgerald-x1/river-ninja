@@ -9,7 +9,7 @@
 // BOTS see only what a player could see: character / projectile VIEWS, the player's own HUD and the event stream
 // (telegraphs, hits, perfect dodges, their own swipes). They never read enemy internals. Each bot is a closure
 // (it may remember what it saw) returning the step's InputState.
-import type { CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
+import type { AbilityId, AbilityView, CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, PLAYER, STROKES } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -71,6 +71,10 @@ export interface BotSense {
   aim(target: Vec3, down?: string[], pressed?: string[], released?: string[]): InputState;
   /** Approximate chest of a character view (feet + 1 m). */
   chest(v: { pos: Vec3 }): Vec3;
+  /** V3: the HUD's ability views (all three, ABILITY_ORDER). */
+  abilities?: AbilityView[];
+  /** The HUD's context prompt ('Assassinate'). */
+  prompt?: string | null;
 }
 export type Bot = (s: BotSense) => InputState;
 export type BotMaker = (rng: Rng) => Bot;
@@ -219,6 +223,15 @@ export const decentBot =
  * right after its own dodge; presses combo steps in the rhythm window; ripostes after a perfect dodge; charge-spins when
  * ≥ 2 enemies are within reach and none is winding up.
  */
+/**
+ * When the SKILLED bot rolls through a blade's slash: the press leads the hit by the MIDDLE of the window in which the
+ * roll's i-frames cover it even with up to REACT_MAX frames of reaction delay — from the tuning (the dodge's i-frame
+ * window, the blade's slash telegraph), not a frame-tight 0.86 (which fails with 2–3 frames of delay).
+ */
+const REACT_MAX = 3;
+const DODGE_LEAD = (MOVE.dodgeIFrameStart + REACT_MAX * FIXED_DT + MOVE.dodgeIFrameEnd) / 2;
+const DODGE_AT = Math.max(0.5, 1 - DODGE_LEAD / NINJA.slashTelegraph);
+
 export const skilledBot =
   (hint: RhythmHint = NO_RHYTHM): BotMaker =>
   () => {
@@ -237,7 +250,7 @@ export const skilledBot =
       const near = nearest(s);
       if (!near) return charging ? ((charging = false), scriptedInput([], [], ['attack'])) : emptyInput();
       // 1. a telegraph about to land, or a projectile about to arrive → roll (toward the threat's side: forward/aside)
-      const threat = s.enemies.find((n) => n.anim === 'windup' && n.animProgress > 0.86 && s.dist(n) < 3.2 && !handled.has(`${n.id}:${Math.floor(s.t)}`));
+      const threat = s.enemies.find((n) => n.anim === 'windup' && n.animProgress > DODGE_AT && s.dist(n) < 3.2 && !handled.has(`${n.id}:${Math.floor(s.t)}`));
       const incoming = s.projectiles.find((p) => {
         const c = s.chest(s.me);
         const d = { x: c.x - p.pos.x, y: c.y - p.pos.y, z: c.z - p.pos.z };
@@ -761,6 +774,151 @@ export const withHeavyPlay =
     };
   };
 
+const abReady = (s: BotSense, id: AbilityId): AbilityView | null => {
+  const v = s.abilities?.find((a) => a.id === id);
+  if (!v || !v.unlocked) return null;
+  if (id === 'berserk') return v.cooldown <= 1e-6 && !(v.active && v.active > 0) ? v : null;
+  if (id === 'fire') return (v.charges ?? 0) >= 1 ? v : null;
+  return (v.charges ?? 0) >= 0.5 ? v : null;
+};
+const press = (i: InputState, a: string): InputState => {
+  (i.pressed as Record<string, boolean>)[a] = true;
+  (i.down as Record<string, boolean>)[a] = true;
+  return i;
+};
+
+/** ABILITY-MASH: `inner`, and every ability pressed the moment it is ready (Phase standing still when it can). */
+export const withAbilityMash =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let lastFire = -Infinity;
+    return (s) => {
+      const i = bot(s);
+      if (!nearest(s)) return i;
+      if (abReady(s, 'berserk')) press(i, 'ability1');
+      if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        press(i, 'ability2');
+        lastFire = s.t;
+      }
+      if ((abReady(s, 'phase')?.charges ?? 0) >= 1) press(i, 'ability3');
+      return i;
+    };
+  };
+
+/** BERSERK-MASH: press X whenever it is ready, mash (SPAM) in between. */
+export const berserkMashBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const i = spam(s);
+    if (abReady(s, 'berserk') && nearest(s) && s.dist(nearest(s)!) < 5) press(i, 'ability1');
+    return i;
+  };
+};
+
+/**
+ * BERSERK → MASH → PHASE AWAY → FIRE (the abilities reviewer's loop): X when ready and mash while it lasts; when it
+ * ends, a Phase step straight back (half a charge) and Ink Fire at the nearest; mash again in between. Never dodges.
+ */
+export const berserkPhaseFireBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let wasBerserk = false;
+  let fleeAt = -Infinity;
+  let lastFire = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const b = abReady(s, 'berserk');
+    const active = !!s.abilities?.find((v) => v.id === 'berserk')?.active;
+    if (wasBerserk && !active) fleeAt = s.t;
+    wasBerserk = active;
+    if (!active && s.t - fleeAt < 0.05 && (abReady(s, 'phase')?.charges ?? 0) >= 0.5) return s.aim(s.chest(near), ['back'], ['ability3']);
+    if (!active && s.t - fleeAt < 1.2 && abReady(s, 'fire') && s.t - lastFire > 0.55) {
+      lastFire = s.t;
+      return s.aim(s.chest(near), [], ['ability2']);
+    }
+    const i = spam(s);
+    if (b && s.dist(near) < 5) press(i, 'ability1');
+    return i;
+  };
+};
+
+/** FIRE KITER: backs off, Ink Fire on every charge and shurikens on cooldown; never the sword. */
+export const fireKiterBot: BotMaker = (rng) => {
+  const kite = kiteBot(rng);
+  let lastFire = -Infinity;
+  return (s) => {
+    const i = kite(s);
+    if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+      press(i, 'ability2');
+      lastFire = s.t;
+    }
+    return i;
+  };
+};
+
+/**
+ * PHASE-ASSASSIN LOOP: go invisible (still Phase, whole charge), walk behind the nearest enemy (to 1.2 m behind its
+ * back), left click when the prompt shows; repeat when the charge is back; SPAM while waiting. Never dodges.
+ */
+export const phaseAssassinBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const phased = !!s.me.phased || (s.abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+    if (!phased) {
+      if ((abReady(s, 'phase')?.charges ?? 0) >= 1) return press(emptyInput(), 'ability3');
+      return spam(s);
+    }
+    const back = { x: near.pos.x - Math.sin(near.yaw) * 1.2, y: near.pos.y, z: near.pos.z - Math.cos(near.yaw) * 1.2 };
+    const d = Math.hypot(back.x - s.me.pos.x, back.z - s.me.pos.z);
+    const i = s.aim(s.chest(near), d > 0.4 ? ['forward'] : []);
+    // steer toward the point behind it (the aim looks at the enemy; move in the camera frame toward `back`)
+    const yaw = Math.atan2(back.x - s.me.pos.x, back.z - s.me.pos.z) - i.cameraYaw;
+    if (d > 0.4) i.move = { x: -Math.sin(yaw), y: Math.cos(yaw) };
+    if (s.prompt === 'Assassinate' || d <= 0.6) press(i, 'attack');
+    return i;
+  };
+};
+
+/** SKILLED WITH ABILITIES: `inner`, plus Berserk when ≥ 2 enemies are within 4 m, Ink Fire at an enemy 4 – 14 m away
+ *  (a group if it can), and a Phase step toward a target more than 8 m away. */
+export const withAbilities =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let lastFire = -Infinity;
+    // one Phase press per occasion: a step the motor refused (no teleport event) is not re-pressed until the bot has
+    // moved 1 m from where it was refused
+    let pressedPhaseAt: { x: number; z: number } | null = null;
+    let refusedAt: { x: number; z: number } | null = null;
+    return (s) => {
+      const i = bot(s);
+      const near = nearest(s);
+      if (pressedPhaseAt) {
+        if (!s.events.some((e) => e.type === 'teleport')) refusedAt = pressedPhaseAt;
+        pressedPhaseAt = null;
+      }
+      if (refusedAt && Math.hypot(s.me.pos.x - refusedAt.x, s.me.pos.z - refusedAt.z) >= 1) refusedAt = null;
+      if (!near) return i;
+      const close = s.enemies.filter((e) => s.dist(e) < 4).length;
+      if (close >= 2 && abReady(s, 'berserk')) press(i, 'ability1');
+      const d = s.dist(near);
+      if (d >= 4 && d <= 14 && abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        const j = s.aim(s.chest(near), [], ['ability2']);
+        lastFire = s.t;
+        return j;
+      }
+      if (d > 8 && abReady(s, 'phase') && !refusedAt) {
+        const j = s.aim(s.chest(near), ['forward'], ['ability3']);
+        pressedPhaseAt = { x: s.me.pos.x, z: s.me.pos.z };
+        return j;
+      }
+      return i;
+    };
+  };
+
 /** BACK-SLASH KITER (V2 fairness): back + attack whenever the back slash is off cooldown and a blade is within 3.5 m,
  *  backing away otherwise; never dodges. */
 export const backKiterBot: BotMaker = () => {
@@ -823,8 +981,19 @@ export interface FightOpts {
   maxTime?: number;
   /** Start the player on a pillar this tall (m) at its spawn point (the "from above" cohort). */
   pillar?: number;
+  /** V3: abilities unlocked for this fight (the real Player honours their directive fields). */
+  abilities?: readonly AbilityId[];
+  /** V3 GAUNTLET: this many squads in a row (default 1); between them `waveGap` s of no enemies (walking); pips,
+   *  charges and cooldowns carry over (no heal); each later squad spawns around the player where he stands. */
+  waves?: number;
+  waveGap?: number;
   /** The squad's ring centre this far NORTH (+Z) of the player (an approach from range); default 0 = around him. */
   approach?: number;
+  /** The SEED drives the fight (the gauntlet must not alias): each enemy's start point within a 0.75 m disc around its
+   *  ring slot, the bot's reaction delay (0–3 frames for the whole fight) and the wave gap (6–10 s; `waveGap` ignored). */
+  vary?: boolean;
+  /** With `vary`: the largest reaction delay in frames (default REACT_MAX = 3; the skilled bot leads its rolls for it). */
+  reactMax?: number;
 }
 
 export interface FightResult {
@@ -848,6 +1017,12 @@ export interface FightResult {
   dives: number;
   /** Enemies dead at the end. */
   kills: number;
+  /** V3: the player's assassinations, and still-Phase uses (abilityUsed phase without `to`). */
+  assassinations?: number;
+  phaseUses?: number;
+  /** V3: Phase steps taken, and how many of them the motor refused (snapResult 'blocked' → refunded). */
+  phaseSteps?: number;
+  phaseBlocked?: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -859,36 +1034,66 @@ export function fight(o: FightOpts): FightResult {
   const px = cx + (o.offset ?? 0);
   if (o.pillar) level.solids.push({ id: 9990, box: box3(px - 0.7, 0, cz - 0.7, px + 0.7, o.pillar, cz + 0.7), material: 'stone' });
   const rng = new Rng(o.seed ?? 1);
+  // (vary: an independent stream, so the bot's own random draws are not shifted by the variation)
+  const vrng = new Rng((o.seed ?? 1) * 7919 + 17);
+  const reactFrames = o.vary ? Math.floor(vrng.next() * ((o.reactMax ?? REACT_MAX) + 1)) : 0; // (0–reactMax frames, default REACT_MAX = 3)
+  const nextGap = () => (o.vary ? 6 + 4 * vrng.next() : (o.waveGap ?? 0));
+  const queued: InputState[] = [];
   const sim = new Sim(level);
   const log: BenchEvent[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
   const player = o.player({ spawn: { x: px, y: o.pillar ?? 0, z: cz }, yaw: 0, combat: kit.combat });
+  // (V3: the abilities through the REAL seams — the Player honours berserk / phased / vanish / snapTo itself)
+  if (o.abilities?.length) for (const id of o.abilities) kit.combat.grantAbility?.(id);
   sim.add(player);
   const enemies: EnemyActor[] = [];
-  for (let k = 0; k < size; k++) {
-    const a = (k * 2 * Math.PI) / size;
-    const az = cz + (o.approach ?? 0); // (the squad's ring centre: around the player, or `approach` m north of him)
-    const spawn: EnemySpawn = { id: 960 + k, kind: 'ninja', pos: { x: cx + Math.sin(a) * radius, y: 0, z: az + Math.cos(a) * radius }, yaw: a + Math.PI, groupId: 10 };
-    const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
-    const e = make(spawn, level, { shuriken: kit.shuriken });
-    enemies.push(e);
-    sim.add(e);
-  }
+  let wave: EnemyActor[] = [];
+  const spawnWave = (w: number, at: { x: number; z: number }) => {
+    wave = [];
+    for (let k = 0; k < size; k++) {
+      const a = (k * 2 * Math.PI) / size;
+      // (vary: a point in a 0.75 m disc around the ring slot, from the seed)
+      const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
+      const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: a + Math.PI, groupId: 10 + w };
+      const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
+      const e = make(spawn, level, { shuriken: kit.shuriken });
+      enemies.push(e);
+      wave.push(e);
+      sim.add(e);
+    }
+  };
+  spawnWave(0, { x: cx, z: cz + (o.approach ?? 0) }); // (around the player, or `approach` m north of him)
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
   const alertAt = sim.time;
   for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  const waves = o.waves ?? 1;
+  let waveNo = 0;
+  let gapLeft = -1;
   const bot = o.bot(rng);
-  const maxSteps = Math.round((o.maxTime ?? 60) / FIXED_DT);
+  const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
   let seen = log.length;
   for (let i = 0; i < maxSteps; i++) {
-    const living = enemies.filter((e) => e.alive());
+    const living = wave.filter((e) => e.alive());
     if (!living.length) {
-      clear = sim.time - alertAt;
-      break;
+      if (waveNo + 1 >= waves) {
+        clear = sim.time - alertAt;
+        break;
+      }
+      // between squads: walking time (no enemies); then the next squad around the player, alerted
+      if (gapLeft < 0) gapLeft = nextGap();
+      gapLeft -= FIXED_DT;
+      if (gapLeft <= 0) {
+        waveNo++;
+        gapLeft = -1;
+        spawnWave(waveNo, { x: player.pos.x, z: player.pos.z });
+        sim.step(emptyInput(), FIXED_DT);
+        for (const e of wave) e.notice(ctx(), player.pos, 'group');
+      }
     }
     if (log.slice(seen).some((e) => e.type === 'playerDied') || !player.alive()) {
       died = true;
@@ -901,7 +1106,9 @@ export function fight(o: FightOpts): FightResult {
       me: player.view(),
       hp: player.hud().hp,
       ammo: player.hud().shuriken,
-      enemies: enemies.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
+      abilities: player.hud().abilities ?? [],
+      prompt: player.hud().prompt,
+      enemies: wave.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
       projectiles: sim.projectiles.map((p) => p.view()).filter((v) => v.owner !== player.faction && !v.stuck),
       events,
       dist: (v) => Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z),
@@ -918,7 +1125,9 @@ export function fight(o: FightOpts): FightResult {
         return inp;
       },
     };
-    sim.step(bot(sense), FIXED_DT);
+    // (vary: the bot's input reaches the player reactFrames frames late — a reaction delay for the whole fight)
+    queued.push(bot(sense));
+    sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
   const pid = player.id;
@@ -948,6 +1157,10 @@ export function fight(o: FightOpts): FightResult {
     throws: log.filter((e) => e.type === 'throw' && e.p.ownerId === pid).length,
     dives: log.filter((e) => (e.type as string) === 'dropStart' && e.p.ownerId === pid).length,
     kills: enemies.filter((e) => !e.alive()).length,
+    assassinations: log.filter((e) => e.type === 'assassinate' && e.p.attackerId === pid).length,
+    phaseSteps: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !!e.p.to).length,
+    phaseBlocked: (kit.combat as unknown as { ab: { stepsRefunded: number } }).ab.stepsRefunded,
+    phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
   };
 }
 

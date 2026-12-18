@@ -174,6 +174,49 @@ export function bandit(b: Brush) {
     for (let i = 0; i < 3; i++)
       b.plate(i === 0 ? bronze : ash, 0, 0.108 + 0.065 * i, 0, 0.081, 0.057, 0.085, 0.87, 0.004);
   }
+  // A footed drinking bowl with rolled brass lip, and a pale whetstone.
+  b.joint = 'bow';
+  b.loft(
+    ink,
+    [
+      [0, -0.05, 0, 0.035],
+      [0, -0.027, 0, 0.062],
+      [0, 0.04, 0, 0.097],
+    ],
+    10,
+    0.005,
+  );
+  b.loft(
+    bronze,
+    [
+      [0, 0.034, 0, 0.096],
+      [0, 0.052, 0, 0.099],
+      [0, 0.053, 0, 0.083],
+    ],
+    10,
+    0.003,
+  );
+  b.loft(
+    black,
+    [
+      [0, 0.052, 0, 0.084],
+      [0, 0.03, 0, 0.001],
+    ],
+    10,
+    0,
+  );
+  b.joint = 'arrow';
+  b.loft(
+    steel,
+    [
+      [0, 0, -0.08, 0.046, 0.03],
+      [0, 0, 0.08, 0.046, 0.03],
+    ],
+    8,
+    0.004,
+    [1, 0, 0],
+    true,
+  );
   b.joint = 'sword';
   cleaver(b);
 }
@@ -442,8 +485,8 @@ export function ronin(b: Brush) {
       0.002,
       [0, 1, 0],
     );
-  // Bone fabric over a torn black kimono.
-  b.joint = 'chest';
+  // The spare bow socket follows the chest with a delayed shoulder hinge.
+  b.joint = 'bow';
   for (let i = 0; i < 21; i++) {
     const a = PI * (0.32 + i * 0.09),
       x = cos(a),

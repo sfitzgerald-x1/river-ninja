@@ -227,9 +227,43 @@ export abstract class Architecture {
     this.add(point,gold,0,y+2,0,.26,.84,.26);
   }
 
+  /** A timber bay between the gatehouse and the rock. Measure the iron
+   * straps down from the parapet so they line up across buried footings. */
+  private wing(span:number,h:number,depth:number,r:Rng) {
+    const n=Math.ceil(span/.37),pitch=span/n;
+    this.box(ink,0,(h-.36)/2,0,span,h-.36,depth*.76);
+    for(let i=0;i<n;i++) {
+      const x=(i+.5)*pitch-span/2;
+      this.box(r.pick(['#83604a','#4e3832','#823e28','#4e3832']),x,(h-.36)/2,0,pitch-.012,h-.36,depth*.9);
+    }
+    // A capped beam, fitted uprights and bronze dogs; no projecting steps.
+    this.capBox(ink,0,h-.18,0,span,.36,depth);
+    this.box(lacquer,0,h-.44,0,span,.15,depth*.97);
+    this.box(lacquer,-span/2+.13,(h-.36)/2,0,.24,h-.36,depth*.96);
+    for(let y=h-.77;y>.2;y-=2.85) {
+      this.box(ink,0,y,0,span,.235,depth);
+      for(const side of [-1,1]) for(const x of [-span/2+.13,.17]) {
+        this.add(bead,gold,x,y,side*depth/2,.108,.108,.036);
+      }
+    }
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
     switch(s.tag) {
+      case 'grate': {
+        // River bay: close iron lattice over the stream, panelled lintel above.
+        const lintel=Math.min(3.5,h*.47),bars=Math.ceil(w/.25);
+        this.box('#4e3832',0,h-lintel/2,0,w,lintel,d*.93);
+        for(let i=0;i<bars;i++) this.box(ink,w*((i+.5)/bars-.5),(h-lintel)/2,0,.092,h-lintel,d*.79);
+        for(let y=h-lintel;y>.12;y-=1.54) this.box(ink,0,y,0,w,.215,d);
+        for(const sign of [-1,1]) {
+          this.box('#823e28',0,h-lintel*.22,sign*d*.477,w,.28,d*.046);
+          this.box(lacquer,0,h-lintel*.91,sign*d*.477,w,.23,d*.046);
+          for(let i=-2;i<=2;i++)this.box(ink,i*w*.19,h-lintel*.56,sign*d*.477,.092,lintel*.64,d*.046);
+        }
+        break;
+      }
       case 'gatepost':
         this.box(lacquer,0,h*.5,0,w,h,d*.98);
         this.box(stone,0,h*.047,0,w+.014,h*.094,d);
@@ -339,6 +373,8 @@ export abstract class Architecture {
           this.box('#f4eadd',0,h*.69,0,span,h*.5,depth);
           this.capBox(slate,0,h*.97,0,span,h*.06,depth+.16);
           for(let x=.21;x<span;x+=3.2) this.box(ink,x-span/2,h*.68,0,.16,h*.48,depth+.046);
+        } else if(s.tag==='palisade' && s.group===1300) {
+          this.wing(span,h,depth,r);
         } else if(s.tag==='palisade') {
           const n=Math.max(1,Math.round(span/.46)), pitch=span/n;
           this.box('#342b29',0,h*.39,0,span,h*.78,depth*.86);

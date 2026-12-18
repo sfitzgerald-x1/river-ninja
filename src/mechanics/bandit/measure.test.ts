@@ -2,10 +2,14 @@
 // brief demands (spam loses, skill wins, the encounter's squad spacing holds). MEASURE=1 runs 40 seeds per bot and
 // asserts the boss-one DESIGN gates (GATE below). The reading bots (skilled, decent, camper) press the sword in the
 // kit's rhythm; the spammer mashes. Run it with --maxWorkers=1.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
 import { fight, type BotKind, type FightResult } from './bots';
 import { CONTACT_STATS } from './common';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 /** MEASURE: the 40-fight cohorts (seeds 1–40) the K6 tuning was set from; always on: a 3-seed subset. */

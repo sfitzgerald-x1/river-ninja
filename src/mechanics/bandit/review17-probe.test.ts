@@ -1,7 +1,7 @@
 // The reviewer's independent K8b.7 probe (kept as a regression, verbatim apart from an unused import): doorway and
 // raised near-fit with full body metrics, the leap arc under awnings, collision origins, kerbs / lips / slopes /
 // teeter / replay, orbit circuits, body-clipped step-ins on shelves and kerbs.
-import {expect,it} from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {FIXED_DT as dt} from '../../core/contract';
 import type {Action,EnemySpawn,Level} from '../../core/contract';
 import {scriptedInput} from '../../core/input';
@@ -11,6 +11,10 @@ import {deliverHit,makeHit} from '../shared/damage';
 import {ASCENT,ascentCampLevel} from './ascent';
 import {kingSpawn} from './arena';
 import {at,flatLevel,setupReal,solid,spawn,type World} from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 const n=(x:number)=>+x.toFixed(4);
 const angle=(a:Vec3,b:Vec3)=>Math.atan2(b.x-a.x,b.z-a.z);
 const ks=(p:Vec3,q:Vec3):EnemySpawn=>({...kingSpawn(),pos:p,yaw:angle(p,q)});
@@ -91,7 +95,7 @@ function orbit(clutter:boolean,doSprint:boolean){
 }
 it('orbit A/B 60s routes with and without clutter',()=>{
  for(const clutter of [false,true])for(const doSprint of [false,true]){const R=orbit(clutter,doSprint),{trace:_,...s}=R;console.log('orbit',JSON.stringify(s));expect(R.laps).toBeGreaterThan(2);if(clutter&&doSprint)expect(orbit(clutter,doSprint)).toEqual(R);}
-});
+}, 30_000); // five 60 s orbits: 1.2 s locally, 5.07 s on a loaded CI runner
 
 it('twelve body-clipped step-in frames retain the shelf or kerb support',()=>{
  for(const [label,y,up] of [['shelf',1.1,false],['drop onto floor',.35,false],['uphill kerb',.34,true]] as const){

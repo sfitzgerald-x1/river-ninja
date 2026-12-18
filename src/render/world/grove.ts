@@ -157,7 +157,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths)) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
@@ -216,7 +216,7 @@ export class Grove {
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
         if (!rigid) { stem.active = false; this.stems.push(stem); }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
+        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
       }
     };
     const terrain = this.terrain = new Heightfield(level.terrain);

@@ -1,6 +1,6 @@
 // K6 SHOULD — a vaulter is not in the world yet: attacks pass through it silently (EVADED: no deflect, no impact) and it
 // has no body contact (shared separation ignores it both ways); its own swept-body and landing checks still apply.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { distXZ } from '../../core/math';
 import { createCombatKit } from '../combat';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -8,6 +8,10 @@ import { throwShuriken } from '../shared/enemy';
 import type { BanditActor } from './bandit';
 import { KING_AI } from './king';
 import { at, flatLevel, setup, setupReal, spawn } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 function freshVaulter(real = false) {
   const w = (real ? setupReal : setup)([spawn(701, at(0, 0, 20), Math.PI, { groupId: 72 })], at(0, 0, -6), flatLevel(), 0, { henchmen: false });
