@@ -68,6 +68,7 @@ const perf = {
   csv: () => '',
   gpu: '',
   warm: null as null | WarmStats,
+  rekeys: [] as { material: string; objects: string; perFrame: number }[],
   level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
@@ -145,6 +146,7 @@ void (async () => {
   cap.invulnerable = true;
   const player = cap.player!;
   const startFrame = probe.frame;
+  cap.rekeys.clear();
   const allocStart = probe.allocMB;
   const whereByFrame: { frame: number; where: string }[] = [];
   let s = 0;
@@ -200,6 +202,21 @@ void (async () => {
   };
   const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
+  // program re-keys during the run, per frame, named by the objects that use each material
+  const users = new Map<unknown, string[]>();
+  cap.scene?.traverse((o) => {
+    const m = (o as { material?: unknown }).material;
+    for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+      const l = users.get(mat) ?? [];
+      if (l.length < 3) l.push(o.name || o.type);
+      users.set(mat, l);
+    }
+  });
+  const frameCount = Math.max(1, end - startFrame);
+  perf.rekeys = [...cap.rekeys]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([m, n]) => ({ material: `${m.type}${m.name ? ':' + m.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount }));
   perf.report = report;
   perf.csv = () => framesCsv(probe, startFrame, end);
   perf.done = true;
