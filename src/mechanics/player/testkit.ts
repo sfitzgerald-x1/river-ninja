@@ -136,18 +136,24 @@ export function coreBlocksClimb(level: (l: Level) => void, start: Vec3, yaw: num
 }
 
 /**
- * Is the player standing over terrain really too steep to stand on — the centre normal AND the normal a body radius
- * uphill are both steeper than MAX_WALK_SLOPE_DEG (a steep centre with the flat top right uphill is a rounded lip the
- * footprint stands on: the motor counts that as ground)?
+ * Is the player standing over terrain really too steep to stand on — by the motor's rule for a GROUNDED body: the centre
+ * normal AND the normal a body radius uphill are both below the walk limit minus the grounded hysteresis (0.01 in
+ * normal y), unless that uphill sample is a lip within 0.1 m of the five-point footprint support (the motor counts a
+ * rounded lip the footprint stands on as ground)?
  */
 export function onSteepTerrain(r: Rig): boolean {
   const t = r.sim.physics.terrain;
   const { x, z } = r.p.pos;
-  const ny = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+  const ny = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180) - 0.01;
   const n = t.normal(x, z);
   if (n.y >= ny) return false;
   const h = Math.hypot(n.x, n.z);
   if (h < 1e-9) return true;
   const R = BODY_SIZE.player.radius;
-  return t.normal(x - (n.x / h) * R, z - (n.z / h) * R).y < ny;
+  const ux = x - (n.x / h) * R;
+  const uz = z - (n.z / h) * R;
+  if (t.normal(ux, uz).y < ny) return true;
+  const k = R * 0.9;
+  const support = Math.max(t.height(x, z), t.height(x - k, z - k), t.height(x - k, z + k), t.height(x + k, z - k), t.height(x + k, z + k));
+  return Math.abs(t.height(ux, uz) - support) > 0.1;
 }

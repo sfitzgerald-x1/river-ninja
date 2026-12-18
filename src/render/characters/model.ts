@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterKind } from '../../core/contract';
+import type { CharacterKind, NinjaClass } from '../../core/contract';
 
 // The costume is an indexed mesh. The named sockets are children of UAL
 // bones, sampled together for two batched draws (wash and broken outline).
@@ -20,6 +20,10 @@ export const joints = [
   'thighL',
   'armR',
   'armL',
+  'bow',
+  'topString',
+  'bottomString',
+  'arrow',
 ] as const;
 export type Joint = (typeof joints)[number];
 const [ink, red, gold, black, ivory, silver, bladeGold, ember, shadow] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -282,14 +286,103 @@ function sword(b: Brush, boss: boolean) {
   b.loft(ivory, edge, 5, 0, [0, 1, 0]);
 }
 
-export function model(kind: CharacterKind) {
+function archer(b: Brush) {
+  b.joint = 'hood';
+  // Sloped woven kasa with a swept black rim and vermilion binding.
+  b.loft(
+    gold,
+    [
+      [0, 0.18, 0, 0.768, 0.72],
+      [0, 0.22, 0, 0.75, 0.71],
+      [0, 0.45, 0, 0.28],
+      [0, 0.525, 0, 0.063],
+      [0, 0.52, 0, 0.001],
+    ],
+    32,
+  );
+  b.plate(black, 0, 0.16, 0, 0.77, 0.047, 0.72, 1);
+  b.plate(red, 0, 0.426, 0, 0.34, 0.046, 0.34, 0.68);
+  const bowSilk = 9;
+  b.joint = 'bow';
+  for (const sign of [-1, 1]) {
+    b.loft(
+      ink,
+      [
+        [0, 0, 0, 0.021],
+        [0, sign * 0.19, 0.026, 0.027],
+        [0, sign * 0.38, -0.016, 0.023],
+        [0, sign * 0.61, -0.167, 0.016],
+        [0, sign * 0.685, -0.194, 0.015],
+        [0, sign * 0.76, -0.145, 0.003],
+      ],
+      10,
+      0.004,
+    );
+    b.oval(gold, 0, sign * 0.678, -0.193, 0.022, 0.043, 0.02);
+    b.oval(red, 0, sign * 0.19, 0.026, 0.03, 0.061, 0.03);
+  }
+  for (const j of ['topString', 'bottomString'] as const) {
+    b.joint = j;
+    b.loft(
+      bowSilk,
+      [
+        [0, 0, 0, 0.005],
+        [0, 0, 0.19, 0.005],
+        [0, 0, 0.31, 0.005],
+        [0, 0, 1, 0.005],
+      ],
+      6,
+      0.001,
+    );
+  }
+  b.joint = 'arrow';
+  b.oval(bowSilk, 0, 0, 0.103, 0.024, 0.026, 0.029, 0, 8);
+  b.loft(
+    black,
+    [
+      [0, 0, 0, 0.009],
+      [0, 0, 0.9, 0.009],
+      [0, 0, 0.901, 0.032],
+      [0, 0, 1, 0.001],
+    ],
+    6,
+    0.002,
+  );
+  b.loft(
+    red,
+    [
+      [0, 0, 0, 0.017, 0.039],
+      [0, 0, 0.124, 0.009, 0.009],
+    ],
+    6,
+  );
+}
+
+export function model(kind: CharacterKind, variant: NinjaClass = 'blade') {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
     scarf = kind === 'player' ? red : ink;
   if (boss) armor(b);
   else {
-    hood(b, c);
+    hood(b, variant === 'phantom' ? ink : c);
+    if (variant === 'phantom') {
+      for (const side of [-1, 1])
+        for (let i = 0; i < 4; i++) {
+          const x = side * (0.3 - i * 0.039),
+            z = -0.12 - i * 0.06;
+          b.loft(
+            black,
+            [
+              [x, 0.09, z, 0.1],
+              [x * 1.14, -0.18, z - 0.085, 0.067],
+              [x * 1.2, -0.31, z - 0.16, 0.025],
+              [x * 1.12, -0.5 - 0.12 * (i % 3), z - 0.26, 0.001],
+            ],
+            7,
+          );
+        }
+    }
     b.joint = 'hips';
     b.plate(shadow, 0, 0.018, 0, 0.188, 0.096, 0.153, 0.97, 0.004);
     for (const side of [-1, 1]) {
@@ -417,6 +510,7 @@ export function model(kind: CharacterKind) {
       for (let i = 0; i < 4; i++)
         b.plate(gold, 0, 0.065 + i * 0.068, 0, 0.092 - i * 0.005, 0.062, 0.108 - i * 0.005, 0.94);
   }
-  sword(b, boss);
+  if (variant === 'archer') archer(b);
+  else sword(b, boss);
   return b.geometry();
 }

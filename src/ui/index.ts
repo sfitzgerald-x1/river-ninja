@@ -39,7 +39,7 @@ function emblem(c: Ctx, charge: number) {
   }
 }
 
-function vitality(c: Ctx, hp: number, flash: number) {
+function vitality(c: Ctx, hp: number, flash: number, pair: number) {
   c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0);
   for (let i = 0; i < 5; i++) {
     c.fillStyle = P.ink; c.globalAlpha = 0.81;
@@ -51,6 +51,22 @@ function vitality(c: Ctx, hp: number, flash: number) {
     c.fillRect(i * 24 + 1, -5, 21 * remaining, 9 - 0.45 * i);
     c.globalAlpha = 0.51; c.fillStyle = P.enemyRedDark;
     c.fillRect(i * 24 + 1, 1, remaining * 21, 2);
+  }
+  // The empty sockets are visible immediately. Lift both lacquer chips in one
+  // motion, then fan out beyond the bar, away from the ammunition row.
+  if (pair > 0) {
+    const t = 1 - pair, lift = Math.sin(Math.PI * t) * 15;
+    for (let i = 0; i < 2; i++) {
+      const x = (Math.round(hp * 5) + i) * 24 + 12;
+      c.save(); c.translate(x, 0);
+      c.globalAlpha = Math.min(1, 3 * pair);
+      c.save(); c.rotate(-0.8); c.fillStyle = P.eyeWhite; c.fillRect(-8, -1, 16, 2); c.restore();
+      c.translate(t * (20 + i * 31), -lift + t * t * (14 - 10 * i));
+      c.rotate(t * (i ? 1.7 : -1.2));
+      c.fillStyle = P.ink; c.fillRect(-11, -5, 22, 10);
+      c.fillStyle = P.scarfRed; c.fillRect(-10, -4, 20, 8);
+      c.fillStyle = P.eyeWhite; c.fillRect(-10, -4, 20, 1.5); c.restore();
+    }
   }
   c.globalAlpha = 0.92; c.translate(-6, -5);
   streak(c, 147, 2.9, P.ink, 195);
@@ -114,6 +130,7 @@ function interlude(c: Ctx, width: number, height: number, dead: boolean) {
 export class InkHud implements Hud {
   private view: HudView | null = null;
   private flash = 0;
+  private pair = 0;
   private focus = 0;
   private conceal = 0;
   private wash?: CanvasGradient;
@@ -123,11 +140,14 @@ export class InkHud implements Hud {
 
   attach(bus: EventBus<GameEvents>) {
     for (const unsubscribe of this.off) unsubscribe();
-    this.view = null; this.flash = this.focus = this.conceal = 0;
+    this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
-      bus.on('playerDamaged', () => { this.flash = 1; }),
+      bus.on('playerDamaged', e => {
+        this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
+        this.flash = this.pair ? 0 : 1;
+      }),
       bus.on('lockOn', e => { this.focus = e.targetId === null ? 0 : 1; }),
-      bus.on('playerRespawn', () => { this.flash = this.focus = this.conceal = 0; }),
+      bus.on('playerRespawn', () => { this.flash = this.pair = this.focus = this.conceal = 0; }),
     ];
   }
 
@@ -135,6 +155,7 @@ export class InkHud implements Hud {
     this.view = hud;
     this.conceal += (Number(hud.hidden) - this.conceal) * (1 - Math.exp(-dt * 8));
     this.flash = Math.max(0, this.flash - dt * 4);
+    this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
     if (hud.prompt !== this.prompt) {
       this.prompt = hud.prompt;
@@ -166,7 +187,7 @@ export class InkHud implements Hud {
     c.save(); c.translate(-51, 33); c.globalAlpha = 0.74;
     streak(c, 299, 54, P.paper, 64); c.restore();
     emblem(c, v.charge);
-    vitality(c, ratio(v.hp, v.maxHp), this.flash);
+    vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair);
     c.fillStyle = P.ink;
     const step = Math.min(21, 118 / Math.max(1, v.shurikenMax));
     for (let i = 0; i < v.shurikenMax; i++) {
