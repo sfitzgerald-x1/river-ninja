@@ -1,8 +1,9 @@
-import type { ControlCue, HudView } from '../core/contract';
+import type { HudView } from '../core/contract';
 import { clamp, smoothstep } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
-import type { CueQueue } from './cues';
+import type { ControlCue, CueQueue } from './cues';
+import { powers } from './run';
 
 type Ctx = CanvasRenderingContext2D;
 type Label = readonly [key: string, verb: string];
@@ -11,22 +12,18 @@ const labels: Record<ControlCue, Label> = {
   move: ['W A S D', 'Move'], jump: ['Space', 'Jump'], doubleJump: ['Space', 'Jump again'],
   sprint: ['Shift', 'Dodge · hold to sprint'], dodge: ['Shift', 'Tap to dodge'], sneak: ['C', 'Toggle sneak'],
   slide: ['C', 'Slide while running'], climb: ['Space', 'Jump onto the wall to climb'],
-  wallRun: ['X', 'Sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
-  ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['X', 'Sprint across water'],
+  wallRun: ['Shift', 'Hold to sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
+  ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['Shift', 'Hold to sprint across water'],
   swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
-  throw: ['Right click', 'Throw shuriken'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
-  assassinate: ['E', 'Assassinate'], plunge: ['E', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut the arrow'],
+  throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
+  assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
+  cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
+  ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {
   if (id === 'climb' && v.player && !v.player.grounded) return ['W', 'Hold toward the wall'];
   if (id === 'wallJump' && v.player?.anim === 'climb') return ['S + Space', 'Jump away'];
-  if (id === 'charge' && v.charge) return [v.mouseLocked ? 'Left click' : 'F', 'Release to spin'];
-  // The first click captures the pointer instead of attacking.
-  if (v.mouseLocked === false) {
-    if (id === 'throw') return ['R', labels[id][1]];
-    if (id === 'attack' || id === 'charge' || id === 'cutArrow' || id === 'dropAttack') return ['F', labels[id][1]];
-  }
+  if (id === 'charge' && v.charge) return [labels.charge[0], 'Release to spin'];
   return labels[id];
 }
 const serif = '"Iowan Old Style", Georgia, serif';
@@ -85,27 +82,33 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const narrowBoss = v.boss && w / scale < 1040;
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
-  if (v.prompt) caption(c, ['E', v.prompt.replace(/^\[?E\b\]?\s*[—:\-]?\s*/i, '')], w / 2, y, scale * 0.91, 1);
-  else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
+  if (v.prompt) {
+    const verb = v.prompt.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+    const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
+    caption(c, action, w / 2, y, scale * 0.91, 1);
+  } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }
 
 // The sheet is the only full reference. In portrait, flow both columns into one.
 const movement: Label[] = [
   ['W A S D', 'Move relative to the camera'], ['Space', 'Jump · press again in air'],
-  ['Shift', 'Dodge or dash now · hold to sprint'], ['X', 'Sprint directly · run on water'],
+  ['Shift', 'Dodge or dash now · hold to sprint'], ['Shift', 'Hold to sprint across water'],
   ['Ctrl / C', 'Hold Ctrl or tap C to sneak'], ['Ctrl / C', 'Slide while running · drop from wall'],
   ['Space', 'Jump toward a tree or wall to climb'], ['W A S D', 'Climb or swim · Space to leap'],
-  ['X', 'Sprint beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
+  ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
+  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Fire · blast foes back · 3 charges'],
+  [powers.phase[0], 'Phase · move to hop (½) · still to hide (1)'],
 ];
 const combat: Label[] = [
-  ['Left click / F', 'Strike · time it to cut an arrow'], ['Left click / F', 'Strike on gold glint for a strong chain'],
-  ['Left click / F', 'Hold, then release to spin'], ['Left click / F', 'Dive from a high fall or wall kick'],
-  ['Right click / R', 'Throw a shuriken'], ['E', 'Interact · assassinate from behind'], ['E', 'Plunge from above an unaware foe'],
+  [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
+  [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
+  labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
   ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
+  [labels.shrine[0], 'Strike the bell · heal and claim power'],
   ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 
@@ -122,14 +125,14 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number) {
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
   const tall = w / h < 0.97;
-  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1140 : 668), 1.55);
+  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55);
   c.translate(w / 2, h / 2); c.scale(scale, scale);
-  const top = tall ? -508 : -272;
+  const top = tall ? -575 : -317;
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & parkour', movement, tall ? -211 : -445, top + 65);
-  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 542 : 65));
+  column(c, 'Movement & powers', movement, tall ? -211 : -445, top + 65);
+  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 649 : 65));
   c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
   c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
   c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
