@@ -43,13 +43,16 @@ document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
+let restartArmed = false; // a restart needs a NEW press after a short guard (the killing blow's own click must not restart)
+const RESTART_GUARD_MS = 400;
 sim.events.on('runEnd', () => {
   runEnded = true;
+  setTimeout(() => (restartArmed = true), RESTART_GUARD_MS);
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();
   touch.dispose();
   // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
-  setTimeout(() => stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true }), 400);
+  setTimeout(() => stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true }), RESTART_GUARD_MS);
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -129,7 +132,8 @@ const loop = new Loop({
     const i = input.sample(dt);
     if (!run.running && !awaitingStart) {
       // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
-      if (i.pressed.throw || i.pressed.jump || i.pressed.attack) location.reload();
+      // input keeps being sampled (and discarded) during the guard, so a press held from the fight never restarts
+      if (restartArmed && (i.pressed.throw || i.pressed.jump || i.pressed.attack)) location.reload();
       return;
     }
     if (i.pressed.pause) paused = !paused;
