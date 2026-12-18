@@ -13,7 +13,7 @@ import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
-import { tree, type TreeKind } from './forest';
+import { type TreeKind } from './forest';
 import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
@@ -919,7 +919,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     // the slide band's angle — the spur's end falls to the reveal's low band, never a face across the valley)
     // (the end's own pitch is 68°: where it meets the slide band the spur's crest still falls at > 53° — a ridge
     // between two planes is gentler than either)
-    if (tv && z <= tv.revealZ) return Math.min(carved(d, x, z, bendBonus(x, z)), 3 + Math.tan((CARVE.endDeg * Math.PI) / 180) * (tv.revealZ - z));
+    // (a SMOOTH minimum, 6 m: the spur's crest is rounded, never a knife between the two planes)
+    if (tv && z <= tv.revealZ) return smin(carved(d, x, z, bendBonus(x, z)), 3 + Math.tan((CARVE.endDeg * Math.PI) / 180) * (tv.revealZ - z), 6);
     // THE REVEAL: for VALLEY_OPEN m past the sides' end the valley opens (low ground ≤ 3 m over the floor right across);
     // the hillsides' ends round down into it as spurs at the slide band's angle (no end face)
     if (tv && z <= tv.revealZ + VALLEY_OPEN + 60) {
@@ -2386,7 +2387,10 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
 }
 
 // ---------------------------------------------------------------------------------------------- biome
-export type BiomeKind = 'bamboo' | 'cedar' | 'pine' | 'maple' | 'meadow' | 'rock' | 'none';
+/** The forest kinds (the user's SEASONS BY LEG): leg 1 spring — the bamboo road + SAKURA ('sakura'); leg 2 sakura giving
+ *  way to a green SUMMER forest ('summer', 'cedar' where it suits); leg 3 MAPLE turning orange and red ('maple'); leg 4
+ *  ONLY BAMBOO in snow ('bamboo'). 'pine' is kept for the type only (no leg plants pines now). */
+export type BiomeKind = 'bamboo' | 'sakura' | 'summer' | 'cedar' | 'pine' | 'maple' | 'meadow' | 'rock' | 'none';
 export interface Biome {
   kind: BiomeKind;
   density: number;
@@ -2412,6 +2416,14 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   const viewNearB = viewAxisNear(layout);
   const g = info.grid;
   const idx = (x: number, z: number) => Math.round((z - g.originZ) / g.cellSize) * g.cols + Math.round((x - g.originX) / g.cellSize);
+  const legEnds = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legOf = (z: number) => 1 + legEnds.filter((e) => z > e).length;
+  const legT = (z: number) => {
+    const k = legOf(z) - 1;
+    const z0 = k === 0 ? layout.bounds.z0 : legEnds[k - 1];
+    const z1 = legEnds[k] ?? layout.bounds.z1;
+    return clamp((z - z0) / Math.max(1, z1 - z0), 0, 1);
+  };
   return (x: number, z: number): Biome => {
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
@@ -2470,31 +2482,37 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const nearGates = gates ? Math.min(...gates.points.slice(0, -1).map((p, k) => segNear(p[0], p[2], gates.points[k + 1][0], gates.points[k + 1][2], x, z).d)) : 1e9;
     let kind: BiomeKind;
     let density: number;
-    if (pq < 1.9) {
+    // THE SEASONS BY LEG (the user): the leg is the stretch up to each arena's pad (its north edge)
+    const leg = legOf(z);
+    if (leg === 1) {
+      // spring: the bamboo road (the tight valley's floor, above) — every other tree a sakura; river meadows away from
+      // the paths
+      kind = moist > 0.6 && info.pathD[i] > 30 ? 'meadow' : 'sakura';
+      density = kind === 'meadow' ? 0.25 : 0.6;
+      // the bamboo CLIMBS the valley's hillsides (the lead): canes step up the toe and the lower slide band in layers,
+      // thinning toward the crest (gaps let rock, soil and scrub show)
+      if (info.tight && above < 16 && z < info.tight.revealZ) {
+        kind = 'bamboo';
+        density = 0.75 * (1 - above / 18) * (0.7 + 0.3 * valueNoise(x / 9, z / 9, 101));
+      }
+    } else if (leg === 2) {
+      // a sakura forest (round the pond and its island too) giving way along the climb to the green summer forest
+      // (cedar on the steeper ground)
+      const t = legT(z);
+      const sak = pq < 1.9 || valueNoise(x / 15, z / 15, 95) * 0.5 + 0.5 > t * 1.3 - 0.15;
+      kind = sak ? 'sakura' : slope > 30 || above > 6 ? 'cedar' : 'summer';
+      density = sak ? 0.6 : 0.7;
+    } else if (leg === 3) {
+      // the maple forest turning orange and red (the thousand gates' avenue and the ravine included)
       kind = 'maple';
-      density = 0.55;
-    } else if (nearGates < 22) {
-      kind = valueNoise(x / 11, z / 11, 91) > 0 ? 'bamboo' : 'cedar';
-      density = 0.75;
-    } else if (f < 0.32) {
-      // (river meadows only away from the paths: within 30 m of a path the riverside is reed-bamboo — the guided
-      // corridor never opens onto a field)
-      kind = moist > 0.6 && info.pathD[i] > 30 ? 'meadow' : valueNoise(x / 18, z / 18, 93) > -0.25 || moist > 0.6 ? 'bamboo' : 'pine';
-      density = kind === 'meadow' ? 0.25 : 0.7;
-    } else if (f < 0.55) {
-      kind = valueNoise(x / 16, z / 16, 95) > 0.15 ? 'maple' : 'pine';
-      density = 0.55;
-    } else if (f < 0.86) {
-      kind = slope > 30 || above > 6 ? 'cedar' : valueNoise(x / 14, z / 14, 97) > 0.3 ? 'bamboo' : 'cedar';
-      density = 0.75;
+      density = 0.65;
+      void nearGates;
     } else {
-      kind = slope > 25 ? 'pine' : 'meadow';
-      density = slope > 25 ? 0.35 : 0.15;
+      // the snow: only bamboo
+      kind = slope > 25 && f > 0.95 ? 'rock' : 'bamboo';
+      density = kind === 'rock' ? 0.1 : 0.55;
     }
-    if (slope > 44 && kind !== 'pine') {
-      kind = 'pine';
-      density *= 0.5;
-    }
+    if (slope > 44 && kind !== 'rock' && kind !== 'meadow') density *= 0.5;
     // thick right up to the path edges: the fringe 1–8 m off a path is dense whatever the zone (meadow and rock aside)
     let dens = density * (0.85 + 0.3 * valueNoise(x / 9, z / 9, 99));
     if (info.pathD[i] < 8 && kind !== 'meadow') dens = Math.max(dens, 0.7);
@@ -2641,10 +2659,12 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       if (pz > B.z1 - 2 || px > B.x1 - 2) continue;
       const bm = biome(px, pz);
       if (bm.kind === 'none' || bm.kind === 'meadow' || bm.kind === 'rock' || rng.next() > bm.density) continue;
-      // within reach of a containment line nothing climbable grows: bamboo (decor) instead of a tree
-      const kind: TreeKind = bm.noClimbable ? 'bamboo' : bm.kind === 'cedar' ? 'pine' : bm.kind;
-      const scale = kind === 'bamboo' ? rng.range(0.9, 1.3) : kind === 'maple' ? rng.range(0.7, 1.05) : rng.range(0.9, 1.6);
-      if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 38 : 44)) continue;
+      // the seasons' decor kinds (until the captain adds summer / cedar kinds: an existing kind + a tag); NO tree is
+      // climbable any more (the user: "climbing them is not important") — see `seasonTree`
+      const { kind, tag } = SEASON_DECOR[bm.kind as Exclude<BiomeKind, 'none' | 'meadow' | 'rock'>];
+      const scale = kind === 'bamboo' ? rng.range(0.9, 1.3) : kind === 'maple' || kind === 'blossom' ? rng.range(0.75, 1.1) : rng.range(0.9, 1.4);
+      // (trees stand on walkable ground or as decor on the slopes: no trunk collider on the slide band)
+      if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 62 : 64)) continue;
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
       // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
       if (kind === 'bamboo') {
@@ -2665,8 +2685,41 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
         bamboo.set(key, arr);
         b.decorAt('bamboo', px, pz, { scale, yaw, y: b.th(px, pz) });
       }
-      else tree(b, kind, px, pz, scale, rng.range(0, Math.PI * 2));
+      else seasonTree(b, kind, tag, px, pz, scale, rng.range(0, Math.PI * 2), !!bm.noClimbable);
     }
+}
+
+/** The biome's forest kinds as decor (kind + tag): sakura = 'blossom'; summer = 'maple' tagged 'summer'; cedar = 'pine'
+ *  tagged 'cedar'; the autumn maple = 'maple' (untagged: World Art's default); bamboo; pine (unused) = 'pine'. */
+export const SEASON_DECOR: Record<Exclude<BiomeKind, 'none' | 'meadow' | 'rock'>, { kind: TreeKind; tag?: string }> = {
+  sakura: { kind: 'blossom' },
+  summer: { kind: 'maple', tag: 'summer' },
+  cedar: { kind: 'pine', tag: 'cedar' },
+  maple: { kind: 'maple' }, // (World Art's default maple is the autumn one: untagged)
+  bamboo: { kind: 'bamboo' },
+  pine: { kind: 'pine' },
+};
+/** A tree for looks, not climbing (the user): its decor, and on walkable ground (≤ 45°) a PLAIN trunk cylinder matching
+ *  the drawn trunk to its fork — r 0.28 × scale, 2.65 × scale tall (the structures coder's plainTrunk), never climbable;
+ *  no tree at all where the biome says noClimbable (containment bands, round seals and arenas) or on the slide band. On the
+ *  slide band (> 45°) decor only: a trunk there would be a foothold. Returns false when the trunk would crowd a solid. */
+export function seasonTree(b: LevelBuilder, kind: TreeKind, tag: string | undefined, x: number, z: number, scale: number, yaw: number, noTrunk = false): boolean {
+  const y = b.th(x, z);
+  // (the structures coder's `plainTrunk`: r 0.28 × scale, 2.65 × scale to the fork — World Art draws to it; none where
+  // the biome says noClimbable: a flat trunk top near a hard line is a relay for the reach closure)
+  // (every tree has its trunk — the world's rule — so where no trunk may stand, no tree: the slide band, the bands near
+  // a hard line; bamboo and the undergrowth dress those)
+  if (kind !== 'bamboo' && (noTrunk || b.hf.slopeDeg(x, z) > 45)) return false;
+  if (kind !== 'bamboo') {
+    const r = 0.28 * scale;
+    const top = y + 2.65 * scale;
+    const rect = { x0: x - r, z0: z - r, x1: x + r, z1: z + r };
+    const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
+    if (!b.clearOf(probe, 0.85)) return false;
+    b.grounded(rect, top, 'wood', { tag: 'trunk', shape: 'cylinder' });
+  }
+  b.decorAt(kind, x, z, { scale, yaw, y, ...(tag ? { tag } : {}) });
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------- analyses
@@ -3441,6 +3494,11 @@ export interface TightValley {
 }
 /** Cliff height (m over the floor) of the tight valley's walls: ≥ the hard line's 8.2 m over the undulating floor. */
 export const VALLEY_WALL = 12;
+/** A smooth minimum (polynomial, blend width k m): where two surfaces meet the crest is rounded over ≈ k. */
+function smin(a: number, b: number, k: number): number {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - (h * h * k) / 4;
+}
 /** The carved valley side's three bands (1A-2): toe rise / run, slide band angle (± 4° of noise) and rise, crest run. */
 export const CARVE = { toeRise: 3.5, toeRun: 6.5, slideDeg: 62, slideNoise: 3, endDeg: 68, slideRise: 26, crestRun: 14 } as const;
 /** Depth (m, along the road) of the open band past the tight valley's end (the reveal). */
