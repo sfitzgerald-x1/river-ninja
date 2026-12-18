@@ -12,6 +12,7 @@ import { RiverIndex } from './water';
 vi.setConfig({ testTimeout: 120_000 });
 const CROSSINGS = new Map<number, string>();
 const CONTAINS = new Map<number, string>();
+const OPENERS = new Map<number, string>();
 const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 
 /** The rock solids the terrain adds (relief + landforms): everything but trunks. */
@@ -72,6 +73,20 @@ describe('the ascent relief', () => {
       }
       expect(deepest).toBeGreaterThanOrEqual(1.2);
       expect(hf.height(-30, -15.5), 'north landing dry').toBeGreaterThan(pond.surfaceY + 0.05);
+      // OPENERS (§11.11): runnable faces ≥ 6 m long and ≥ 3 m tall, ledges 2.6–8 m over the path with a ≥ 2 × 2 m top,
+      // no hazard zone within 3 m; FALL ROCK WORK only at falls that close no arena
+      for (const o of p.info.openers) {
+        const F = o.face;
+        expect(Math.max(F.x1 - F.x0, F.z1 - F.z0), `${o.name} face length`).toBeGreaterThanOrEqual(6);
+        expect(F.top - F.ground, `${o.name} face height`).toBeGreaterThanOrEqual(3);
+        expect(o.aboveSquad, `${o.name} ledge`).toBeGreaterThanOrEqual(2.6);
+        expect(o.aboveSquad, `${o.name} ledge`).toBeLessThanOrEqual(8);
+        expect(o.ledge.w).toBeGreaterThanOrEqual(2);
+        const hz = lv.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
+        expect(hz.some((z) => z.box.max.x > F.x0 - 3 && z.box.min.x < F.x1 + 3 && z.box.max.z > F.z0 - 3 && z.box.min.z < F.z1 + 3 && z.box.max.y > F.ground - 2), `${o.name}: a hazard within 3 m`).toBe(false);
+      }
+      OPENERS.set(seed, p.info.openers.map((o) => `${o.name} [face ${Math.max(o.face.x1 - o.face.x0, o.face.z1 - o.face.z0).toFixed(1)} × ${(o.face.top - o.face.ground).toFixed(1)} m at (${((o.face.x0 + o.face.x1) / 2).toFixed(0)}, ${((o.face.z0 + o.face.z1) / 2).toFixed(0)}), ledge (${o.ledge.x.toFixed(0)}, ${o.ledge.z.toFixed(0)}) +${o.aboveSquad.toFixed(1)} m]`).join(' · ') + ` · falls ${p.info.fallWork.map((f) => `(${f.x.toFixed(0)}, ${f.z.toFixed(0)}) ${f.drop.toFixed(1)} m: ${f.pieces} rocks${f.climb ? ', climb' : ''}`).join(' · ')}`);
+      expect(p.info.openers.length, 'openers').toBeGreaterThanOrEqual(1);
       // the island's bank: ≥ 0.5 m of depth change within 1 m of its edge all round
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
         const at = (rr: number) => hf.height(isl.centre[0] + Math.cos(a) * rr, isl.centre[1] + Math.sin(a) * rr);
@@ -162,6 +177,7 @@ describe('the ascent relief', () => {
           `  sight ${sights.map((s) => `${s.name} ${s.min.toFixed(1)} m`).join(' · ')}; pond deepest ${deepest.toFixed(2)} m\n` +
           `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
           `  containment ${CONTAINS.get(seed)}\n` +
+          `  openers ${OPENERS.get(seed)}\n` +
           `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
           `  landforms ${JSON.stringify(li?.counts)}`,
       );

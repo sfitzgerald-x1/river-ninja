@@ -82,6 +82,10 @@ export interface ReliefInfo {
   keepOut: Rect[];
   /** The tors (archer posts / perches): centre, flat top height, height above the nearest path, top width. */
   tors: { x: number; z: number; top: number; above: number; w: number; step: [number, number] }[];
+  /** Opener lines' natural half (plan §11.11): a runnable face beside the path and the grab ledge it leads to. */
+  openers: { group: number; name: string; path: string; face: { x0: number; z0: number; x1: number; z1: number; top: number; ground: number }; ledge: { x: number; z: number; top: number; w: number }; squad: [number, number]; aboveSquad: number }[];
+  /** Rock work at the falls that close no arena. */
+  fallWork: { x: number; z: number; drop: number; pieces: number; climb: boolean }[];
   grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 }
 
@@ -655,6 +659,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       if (!changed) break;
     }
   }
+  const wallZone = new Uint8Array(N);
   // CUT WALLS, re-imposed after every cleanup: beside each climbing leg (above its foot shelf) the band from its floor's
   // edge to 4 m beyond takes the leg's upper group (pads and annexes excepted) — a cut's wall can never erode away, and
   // nothing lies level with the cut floor beyond a seal
@@ -674,7 +679,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
         const g = groupCeil(y);
         if (g <= lo || label[i] >= g) return;
         if (padsAndAnnexes.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
-        if (pathDist(x, z) - hw <= PATH_SHOULDER) return; // another path's floor
+        if (pathDist(x, z) <= 1.6) return; // on another path's walking line
+        wallZone[i] = 1; // (the path pass leaves it a wall: another leg's shoulder does not flatten it)
         label[i] = g;
         const gr = groups[g];
         shelfY[i] = gr.lo === gr.hi ? gr.lo : Math.max(gr.lo, Math.min(gr.hi, y));
@@ -969,6 +975,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     if (inPond(x, z, -0.5)) continue; // the bridge and the stones stand in the pond: the basin is carved later
     const P = pathY[i];
     const E = H[i];
+    if (wallZone[i] && d > 0.3) continue; // a climbing leg's cut wall: no other leg's shoulder flattens it
     if (d <= PATH_SHOULDER) {
       H[i] = P;
       continue;
@@ -1116,6 +1123,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     slopeEnd,
     keepOut: [],
     tors: [],
+    openers: [],
+    fallWork: [],
     grid: { originX: tc.originX, originZ: tc.originZ, cellSize: tc.cellSize, cols: tc.cols, rows: tc.rows },
   };
   RELIEF.set(tc, info);
@@ -1231,8 +1240,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     if (k + 1 < depths.length) depths[k + 1] = DEPTH.plunge;
     plunges.push({ x: rp[k + 1].x, z: rp[k + 1].z, drop, hazard: false });
   }
-  // the two biggest falls are the proposed hazards
+  // hazards: the two biggest falls, and every fall on a containment line (a swimmer in its plunge rides the record's
+  // interpolated surface up the fall — the hazard returns him to safe ground first)
   [...plunges].sort((a, b) => b.drop - a.drop).slice(0, 2).forEach((p) => (p.hazard = true));
+  for (const p of plunges) if (info.containD[clamp(Math.round((p.z - tc.originZ) / tc.cellSize), 0, tc.rows - 1) * tc.cols + clamp(Math.round((p.x - tc.originX) / tc.cellSize), 0, tc.cols - 1)] < 6) p.hazard = true;
   const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map(() => width), surfaceY: rp.map((p) => p.y), flow: 1.4 };
   const inPond = (x: number, z: number, grow = 0) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
   const prev = tc.riverShaper;
@@ -1468,6 +1479,183 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     b.solid(box3(box.min.x, r.min - 0.5, box.min.z, box.max.x, r.max + rng.range(0.5, 1.1), box.max.z), 'rock', { tag: 'rock' });
     keep.push({ x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z });
   }
+  // --- STAGE 2 ---------------------------------------------------------------------------------------------------
+  // OPENERS (plan §11.11): at each squad off the arenas, a plain RUNNABLE rock face beside the path on the approach
+  // (6.5–8 m long, 3.2–3.5 m tall, 1.4 m thick, 1.2–2 m off the path's edge) ending at a GRAB ledge block whose flat
+  // top (2.6 × 2.6 m) stands 4.2–4.8 m over the path: wall-run the face and jump to the ledge, or grab the face's top
+  // (≤ 3.5 m: a jump + grab), mantle, and step up 1–1.3 m — a perch over the squad for a drop attack
+  const openers: ReliefInfo['openers'] = [];
+  // near a containment line an opener may stand only on its UPPER side (beyond the line it raises no launch point for
+  // the arena): every line cell within a chain's reach + 2 m is of a lower shelf group than the spot
+  const upperSideOnly = (x: number, z: number) => {
+    const gi = info.shelfIndex(x, z);
+    const R = Math.ceil((CONTAIN.reachH + 2) / g.cellSize);
+    const c0 = Math.round((x - g.originX) / g.cellSize);
+    const r0 = Math.round((z - g.originZ) / g.cellSize);
+    for (let dr = -R; dr <= R; dr++)
+      for (let dc = -R; dc <= R; dc++) {
+        const rr = r0 + dr;
+        const cc = c0 + dc;
+        if (rr < 0 || rr >= g.rows || cc < 0 || cc >= g.cols || Math.hypot(dr, dc) * g.cellSize > CONTAIN.reachH + 2) continue;
+        const j = rr * g.cols + cc;
+        if (info.containD[j] > 0.01) continue;
+        // a LOW-side line cell (a 4-neighbour of a higher group) of this spot's group or above: the spot is inside
+        const lx = g.originX + cc * g.cellSize;
+        const lz = g.originZ + rr * g.cellSize;
+        const lj = info.shelfIndex(lx, lz);
+        const low = [[g.cellSize, 0], [-g.cellSize, 0], [0, g.cellSize], [0, -g.cellSize]].some(([ddx, ddz]) => info.shelfIndex(lx + ddx, lz + ddz) > lj);
+        if (low && lj >= gi) return false;
+      }
+    return true;
+  };
+  const openerFloorOK = (x0: number, z0: number, x1: number, z1: number) => {
+    for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
+      if (fallPts.some((f) => Math.hypot(f.x - x, f.z - z) < 12)) return false;
+      if (info.containD[vi(x, z)] < CONTAIN.reachH + 2 && !upperSideOnly(x, z)) return false;
+      if (arenaPads.some((p) => x > p.x0 - 8 && x < p.x1 + 8 && z > p.z0 - 8 && z < p.z1 + 8)) return false;
+      const [xl, xr] = info.floorEdges(z);
+      if (x < xl - 4 || x > xr + 4) return false;
+      if (info.boundaryDistance(x, z) < 4) return false;
+    }
+    return true;
+  };
+  for (const grp of info.layout.groups) {
+    if (grp.arena) continue;
+    let placed = false;
+    for (const p of info.layout.paths) {
+      if (placed) break;
+      for (let k = 0; k + 1 < p.points.length && !placed; k++) {
+        const [ax, ay, az] = p.points[k];
+        const [bx2, by2, bz] = p.points[k + 1];
+        const L = Math.hypot(bx2 - ax, bz - az);
+        if (L < 9 || Math.abs(by2 - ay) / L > 0.45) continue;
+        const tx = (bx2 - ax) / L;
+        const tz = (bz - az) / L;
+        for (let u = 1; u + 8 < L && !placed; u += 1.5) {
+          // the face ends 8–20 m before the squad (on the approach)
+          const ex = ax + tx * (u + 8);
+          const ez = az + tz * (u + 8);
+          const dg = Math.hypot(ex - grp.at[0], ez - grp.at[1]);
+          if (dg < 6 || dg > 30) continue;
+          for (const side of [1, -1]) {
+            const len = rng.range(6.5, 8);
+            const off = p.width / 2 + PATH_SHOULDER + rng.range(1.2, 2) + 0.7; // the face 1.2–2 m off the path's flat floor
+            const cx = ax + tx * (u + len / 2) - tz * off * side;
+            const cz = az + tz * (u + len / 2) + tx * off * side;
+            const alongX = Math.abs(tx) >= Math.abs(tz);
+            const hx = alongX ? len / 2 : 0.7;
+            const hz = alongX ? 0.7 : len / 2;
+            // (a box: the face runs along the leg's dominant axis — within 45° of the path, still a wall to run)
+            void 0;
+            const fx0 = cx - hx;
+            const fz0 = cz - hz;
+            const fx1 = cx + hx;
+            const fz1 = cz + hz;
+            if (!openerFloorOK(fx0 - 2, fz0 - 2, fx1 + 2, fz1 + 2) || nearWater(cx, cz, 4)) continue;
+            const r = b.terrainRange(rectXZ(fx0, fz0, fx1, fz1));
+            if (r.max - r.min > 1) continue;
+            const py = ay + (by2 - ay) * ((u + len / 2) / L);
+            if (Math.abs(r.min - py) > 1.2 || Math.abs(r.max - py) > 1.5) continue; // on the path's own level (not up on a cut's rim)
+            const fh = rng.range(3.2, 3.5);
+            const face = box3(fx0, r.min - 0.5, fz0, fx1, py + fh, fz1);
+            // the ledge block at the face's far end (towards the squad), overlapping it 0.1 m
+            const lw = 2.6;
+            const ax2 = alongX ? Math.sign(tx) : 0;
+            const az2 = alongX ? 0 : Math.sign(tz);
+            const nx2 = alongX ? 0 : -Math.sign(tz) * side;
+            const nz2 = alongX ? Math.sign(tx) * side : 0;
+            const lcx = cx + ax2 * (len / 2 + lw / 2 - 0.1) + nx2 * 1.2;
+            const lcz = cz + az2 * (len / 2 + lw / 2 - 0.1) + nz2 * 1.2;
+            const lr2 = b.terrainRange(rectXZ(lcx - lw / 2, lcz - lw / 2, lcx + lw / 2, lcz + lw / 2));
+            const ledgeTop = py + fh + rng.range(1, 1.3);
+            const ledge = box3(lcx - lw / 2, lr2.min - 0.5, lcz - lw / 2, lcx + lw / 2, ledgeTop, lcz + lw / 2);
+            if (!openerFloorOK(ledge.min.x - 2, ledge.min.z - 2, ledge.max.x + 2, ledge.max.z + 2)) continue;
+            if ([[ledge.min.x, ledge.min.z], [ledge.max.x, ledge.min.z], [ledge.min.x, ledge.max.z], [ledge.max.x, ledge.max.z], [fx0, fz0], [fx1, fz0], [fx0, fz1], [fx1, fz1]].some(([qx, qz]) => info.pathD[vi(qx, qz)] < PATH_SHOULDER + 1)) continue;
+            // (beside the path on purpose: the path's site corridor is no bar here; its floor, pads and solids are)
+            const onPad = (q: Box3) => info.layout.stops.some((st) => [...(st.pad ? [st.pad] : []), ...(st.annex ?? [])].some((pr) => q.max.x > pr.x0 - 1 && q.min.x < pr.x1 + 1 && q.max.z > pr.z0 - 1 && q.min.z < pr.z1 + 1));
+            const clear = (q: Box3) => !onPad(q) && b.query(box3(q.min.x - 1, -1e4, q.min.z - 1, q.max.x + 1, 1e4, q.max.z + 1)).filter((o) => o !== undefined).length === 0;
+            if (!clear(face) || !clear(box3(ledge.min.x, ledge.min.y, ledge.min.z, ledge.max.x, ledge.max.y, ledge.max.z))) continue;
+            b.solid(face, 'rock', { tag: 'runnable' });
+            b.solid(ledge, 'rock', { tag: 'grab' });
+            keep.push({ x0: face.min.x, z0: face.min.z, x1: face.max.x, z1: face.max.z }, { x0: ledge.min.x, z0: ledge.min.z, x1: ledge.max.x, z1: ledge.max.z });
+            openers.push({
+              group: grp.id,
+              name: grp.name,
+              path: p.id,
+              face: { x0: face.min.x, z0: face.min.z, x1: face.max.x, z1: face.max.z, top: face.max.y, ground: r.min },
+              ledge: { x: lcx, z: lcz, top: ledgeTop, w: lw },
+              squad: [grp.at[0], grp.at[1]],
+              aboveSquad: ledgeTop - py,
+            });
+            placed = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  info.openers = openers;
+  // FALL ROCK WORK at the falls that close no arena (≥ 16 m from every containment line): boulder steps on the bank
+  // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
+  // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
+  const fallWork: ReliefInfo['fallWork'] = [];
+  for (const k of lr.fallAfter) {
+    const top = lr.points[k];
+    const foot = lr.points[k + 1];
+    if (info.containD[vi(top.x, top.z)] < CONTAIN.reachH + 2 || info.containD[vi(foot.x, foot.z)] < CONTAIN.reachH + 2) continue;
+    const dx = foot.x - top.x;
+    const dz = foot.z - top.z;
+    const L = Math.hypot(dx, dz) || 1;
+    const ux = dx / L;
+    const uz = dz / L;
+    const rk = riverIdx.sample(foot.x, foot.z);
+    const hw = rk ? rk.halfWidth : 3;
+    const pieces: Box3[] = [];
+    for (const side of [1, -1]) {
+      if (pieces.length) break;
+      // a column of boulders on this bank, from below the drop to its top
+      const bankOff = hw + 2.2;
+      const steps: Box3[] = [];
+      const drop = top.y - foot.y;
+      const n = Math.max(2, Math.ceil(drop / 1.6));
+      let ok = true;
+      for (let s2 = 0; s2 < n && ok; s2++) {
+        const back = 2.0 * (n - s2); // downstream of the lip, stepping up toward it (blocks 2.1 m wide: they overlap, no wedge gap)
+        const sx = top.x + ux * back - uz * bankOff * side;
+        const sz = top.z + uz * back + ux * bankOff * side;
+        const w = 2.1;
+        const sr = b.terrainRange(rectXZ(sx - w / 2, sz - w / 2, sx + w / 2, sz + w / 2));
+        const stepTop = Math.min(top.y + 0.6, sr.min + 1 + 1.5 * (s2 + 1) - (sr.min - foot.y));
+        const tY = Math.max(sr.max + 0.6, foot.y + 1.5 * (s2 + 1));
+        const bx4 = box3(sx - w / 2, sr.min - 0.5, sz - w / 2, sx + w / 2, Math.min(tY, top.y + 0.8), sz + w / 2);
+        void stepTop;
+        if (bx4.max.y < sr.max + 0.4 || nearWater(sx, sz, 0.6) || !free(bx4, 0.15) || info.pathD[vi(sx, sz)] < 4) ok = false;
+        else steps.push(bx4);
+      }
+      if (!ok) continue;
+      for (const st of steps) {
+        b.solid(st, 'rock', { tag: 'rock', climbable: st === steps[steps.length - 1] });
+        keep.push({ x0: st.min.x, z0: st.min.z, x1: st.max.x, z1: st.max.z });
+        pieces.push(st);
+      }
+    }
+    // rim boulders round the plunge pool (out of the water)
+    for (let j = 0; j < 4; j++) {
+      const a = rng.range(0, Math.PI * 2);
+      const d = hw + rng.range(2.5, 4.5);
+      const x = foot.x + ux * 4 + Math.cos(a) * d;
+      const z = foot.z + uz * 4 + Math.sin(a) * d;
+      const w = rng.range(1.2, 2.2);
+      const rr = b.terrainRange(rectXZ(x - w / 2, z - w / 2, x + w / 2, z + w / 2));
+      const bx5 = box3(x - w / 2, rr.min - 0.4, z - w / 2, x + w / 2, rr.max + rng.range(0.8, 1.6), z + w / 2);
+      if (nearWater(x, z, 0.8) || rr.max - rr.min > 1.2 || !free(bx5, 0.5) || info.pathD[vi(x, z)] < 4) continue;
+      b.solid(bx5, 'rock', { tag: 'rock' });
+      keep.push({ x0: bx5.min.x, z0: bx5.min.z, x1: bx5.max.x, z1: bx5.max.z });
+      pieces.push(bx5);
+    }
+    fallWork.push({ x: top.x, z: top.z, drop: top.y - foot.y, pieces: pieces.length, climb: pieces.some((q) => q.max.y >= top.y) });
+  }
+  info.fallWork = fallWork;
   info.keepOut.push(...keep);
   return keep;
 }
@@ -1631,7 +1819,7 @@ export interface AscentPreview {
  * The ascent built by the terrain alone (relief + landforms + water + relief solids + a biome-planted forest + markers as
  * checkpoints at the stops): for the terrain POC and tests until the structures coder's `buildAscent` exists.
  */
-export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean } = {}): AscentPreview {
+export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean; seals?: boolean } = {}): AscentPreview {
   const t0 = performance.now();
   const B = layout.bounds;
   const cs = 2;
@@ -1660,7 +1848,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14)) b.zone('deepWater', box, 'plunge-pool');
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
-  for (const sb of sealBoxes(layout, info)) {
+  for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }

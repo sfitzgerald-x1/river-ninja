@@ -15,7 +15,8 @@ import { driveFlow } from './flowDriver';
 
 vi.setConfig({ testTimeout: 300_000 });
 
-const preview = buildAscentPreview(ASCENT, 1);
+// (the seals open: the paths are run end to end as after each boss; containment.search.test.ts runs them closed)
+const preview = buildAscentPreview(ASCENT, 1, { seals: false });
 const level = preview.level;
 
 function fresh(): { sim: Sim; player: Player } {
@@ -85,6 +86,25 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
           : [{ x: L.x0 - ext - 4, z: mz }, { x: mx, z: mz }, { x: L.x1 + ext + (free ? 3 : -2), z: mz }];
       lines.push({ name: `${c.name}: run the floor between the walls`, kind: 'cut', points: pts });
     }
+    // OPENERS (the natural half of §11.11's lines): from the path beside the runnable face, jump and grab its top, run
+    // along it, step up onto the grab ledge over the squad
+    for (const o of preview.info.openers) {
+      const F = o.face;
+      const alongX = F.x1 - F.x0 > F.z1 - F.z0;
+      const fcx = (F.x0 + F.x1) / 2;
+      const fcz = (F.z0 + F.z1) / 2;
+      // the path side of the face (towards the squad's path: the side nearer the layout path's walking line)
+      const dPath = (x: number, z: number) => preview.info.pathD[Math.round((z - level.terrain.originZ) / 2) * level.terrain.cols + Math.round((x - level.terrain.originX) / 2)];
+      const n = alongX ? (dPath(fcx, F.z0 - 2) < dPath(fcx, F.z1 + 2) ? { x: 0, z: -1 } : { x: 0, z: 1 }) : dPath(F.x0 - 2, fcz) < dPath(F.x1 + 2, fcz) ? { x: -1, z: 0 } : { x: 1, z: 0 };
+      const half = alongX ? (F.z1 - F.z0) / 2 : (F.x1 - F.x0) / 2;
+      const sx = fcx + n.x * (half + 6);
+      const sz = fcz + n.z * (half + 6);
+      lines.push({
+        name: `opener at ${o.name} (ledge ${o.aboveSquad.toFixed(1)} m over the path)`,
+        kind: 'opener',
+        points: [{ x: sx, z: sz }, { x: fcx + n.x * (half + 1.6), z: fcz + n.z * (half + 1.6) }, { x: fcx, z: fcz, move: 'jumpUp' }, { x: o.ledge.x, z: o.ledge.z, move: 'jumpUp' }],
+      });
+    }
     const ok: string[] = [];
     const failed: string[] = [];
     const kinds = new Set<string>();
@@ -100,13 +120,14 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
     expect(ok.length).toBeGreaterThanOrEqual(5);
     expect(kinds.has('tor')).toBe(true);
     expect(kinds.has('cut')).toBe(true);
+    if (preview.info.openers.length) expect(kinds.has('opener')).toBe(true);
   });
 
   it('≥ 40 real-actor escapes from floors and drops: the player follows the grid way out', () => {
     // on the relief without the stand-in forest (trees are the structures coder's: they are walked round, not escaped
     // from; the grid way out does not model trunks); a hazard (a plunge pool) returning the player to the start counts
     // as an escape — it is the game's own way out
-    const bare = buildAscentPreview(ASCENT, 1, { trees: false }).level;
+    const bare = buildAscentPreview(ASCENT, 1, { trees: false, seals: false }).level;
     const freshBare = () => {
       const lv = structuredClone(bare);
       const sim = new Sim(lv);
