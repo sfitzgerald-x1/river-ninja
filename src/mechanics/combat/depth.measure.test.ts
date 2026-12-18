@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { decentBot, fight, HEADER, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { decentBot, fight, fromAbove, HEADER, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -74,6 +74,21 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     for (const size of [3, 6, 1]) console.log(table('ALL ON (A+B+C)', size, { whiffCost: true, rhythm: true, riposte: true }));
     expect(true).toBe(true);
   }, 3_600_000);
+  it('DROP: from a 4 m pillar above the squad vs from the ground (ALL ON)', () => {
+    if (env.ONLY && !'DROP'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true });
+    const lines = ['── DROP opener · 4-squad · 15 layouts (ALL ON)', HEADER];
+    for (const [name, bot] of [
+      ['SKILLED ground', skilledBot(hintFor())],
+      ['SKILLED from above', fromAbove(skilledBot(hintFor()))],
+      ['SPAM ground', spamBot],
+      ['SPAM from above', fromAbove(spamBot)],
+    ] as [string, BotMaker][])
+      lines.push(row(name, runCohort({ ...base, bot, size: 4, pillar: name.includes('above') ? 4 : undefined })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 900_000);
   it('kiting (back away + throw), baseline', () => {
     if (env.ONLY && !'KITE'.startsWith(env.ONLY)) return;
     console.log(table('BASELINE kite', 4, DEPTH_OFF, [['KITE', kiteBot]]));

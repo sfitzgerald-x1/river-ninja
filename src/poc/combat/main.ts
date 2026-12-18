@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterRenderer, CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterRenderer, CharacterView, GameEvents, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
@@ -20,18 +20,26 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createCombatKit, type CombatKitEx } from '../../mechanics/combat';
 import { DEPTH, DEPTH_OFF } from '../../mechanics/combat/depth';
+import { airUnder, APEX_VY, diveTarget, dropNumbers } from '../../mechanics/combat/drop';
 import { createNinja } from '../../mechanics/enemies';
 import { buildHudView, throwShuriken, type EnemyActor } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
-import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
+import { ARCHER, DROP, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
 const stage = createStage();
 const level: Level = makeTestLevel();
+/** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */
+const PLATFORMS = [
+  { h: 4, x: -24, z: -8, dummy: { x: -24, z: -5.3 } },
+  { h: 8, x: -14, z: -9, dummy: { x: -14, z: -6.3 } },
+];
+for (const [k, p] of PLATFORMS.entries()) level.solids.push({ id: 9800 + k, box: { min: { x: p.x - 1, y: 0, z: p.z - 1 }, max: { x: p.x + 1, y: p.h, z: p.z + 1 } }, material: 'wood', tag: 'crate' });
+let platformAt = -1;
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
 const greyChars = new GreyboxCharacters();
 greyChars.init(stage.scene);
@@ -62,6 +70,9 @@ const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   // on the top crate, toward its +X side: the overhead prompt shows from x ≈ 10.2 (head sight line, shared perception)
   crates: { x: 10.2, y: 5.01, z: 28 },
   ledge: { x: 0, y: 6.45, z: 79.1 },
+  // on the drop platforms (facing their dummy: walk off the edge and attack while falling)
+  drop4: { x: -24, y: 4.01, z: -8.3 },
+  drop8: { x: -14, y: 8.01, z: -9.3 },
   // the centre of a ring of four real, alerted blades (createNinja): the depth bench's 4-squad, to feel the rhythm
   squad: { x: -12, y: 0, z: -5 },
 };
@@ -125,6 +136,8 @@ function build(): World {
     new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
+    // below the drop platforms
+    ...PLATFORMS.map((p, k) => new TrainingDummy({ id: 64 + k, pos: { x: p.dummy.x, y: 0, z: p.dummy.z }, yaw: Math.PI, hp: 40, reviveAfter: 3 })),
     // the arrow turret (an archer stand-in: telegraphed arrows every 3 s, archer hp)
     new TrainingDummy({ id: TURRET_ID, pos: { x: -16, y: 0, z: 11 }, yaw: Math.PI, hp: ARCHER.hp, reviveAfter: 5 }),
   ];
@@ -188,8 +201,39 @@ function reset(): void {
 
 // ---------------------------------------------------------------------------------------------- events → POC feedback
 const fmt = (v: Vec3) => `${v.x.toFixed(1)},${v.y.toFixed(1)},${v.z.toFixed(1)}`;
+let dropRing: { to: Vec3; radius: number; until: number } | null = null;
+/**
+ * `?demo=dive` (with ?at=drop4 / drop8): after 1.5 s the POC walks the player off the platform toward its dummy, dives
+ * as soon as he falls and switches to ¼× slow motion — a hands-free look at the drop attack (headless screenshots).
+ */
+const DEMO_DIVE = new URLSearchParams(location.search).get('demo') === 'dive';
+let demoPhase: 'wait' | 'walk' | 'fall' | 'done' = DEMO_DIVE ? 'wait' : 'done';
+function demoDive(i: InputState): void {
+  if (demoPhase === 'done') return;
+  if (demoPhase === 'wait') {
+    if (W.sim.time >= 1.5) demoPhase = 'walk';
+    return;
+  }
+  if (demoPhase === 'walk') {
+    i.move = { x: 0, y: 1 };
+    i.cameraYaw = 0;
+    if (!W.player.motor.grounded) demoPhase = 'fall';
+    return;
+  }
+  if (W.player.vel.y < 0) {
+    i.pressed.attack = true;
+    i.down.attack = true;
+    slowmo = 0.25;
+    debug = true;
+    demoPhase = 'done';
+  }
+}
 function onEvent<K extends keyof GameEvents>(type: K, e: GameEvents[K]): void {
   const any = e as Record<string, unknown>;
+  if (type === 'dropStart') {
+    const d = e as GameEvents['dropStart'];
+    dropRing = { to: d.to, radius: d.radius, until: W.sim.time + d.duration + 0.6 };
+  }
   switch (type) {
     case 'timeScale': {
       const ts = e as GameEvents['timeScale'];
@@ -419,7 +463,7 @@ function drawStatus(ctx: CanvasRenderingContext2D): void {
   const c = W.kit.combat;
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
-  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T) · turret ${turretOn ? 'on' : 'off'} (5)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
+  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (Z) · turret ${turretOn ? 'on' : 'off'} (5)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
   const w = ctx.measureText(text).width;
   const x = (stage.width - w) / 2;
   ctx.fillStyle = 'rgba(242,238,228,0.78)';
@@ -524,8 +568,42 @@ function drawRhythm(ctx: CanvasRenderingContext2D): void {
   }
 }
 
+/** F1: the drop attack's predicted landing ring (while it is available, and during a dive) and the height factor. */
+function drawDrop(ctx: CanvasRenderingContext2D): void {
+  const p = W.player;
+  let ring: { to: Vec3; radius: number; label: string } | null = null;
+  if (dropRing && W.sim.time <= dropRing.until) ring = { to: dropRing.to, radius: dropRing.radius, label: 'DIVE' };
+  else if (!p.motor.grounded && p.vel.y <= APEX_VY) {
+    const g = airUnder(W.sim.context(emptyInput(), FIXED_DT), p, p.pos);
+    if (g.height >= DROP.minHeight) {
+      const { to } = diveTarget(W.sim.context(emptyInput(), FIXED_DT), p, p.pos, g.below, W.kit.combat.lock.target);
+      const n = dropNumbers(g.height);
+      ring = { to, radius: n.waveRadius, label: `drop ${g.height.toFixed(1)} m → ×${n.factor.toFixed(2)} (direct ${n.directDamage.toFixed(0)})` };
+    }
+  }
+  if (!ring) return;
+  ctx.strokeStyle = P.scarfRed;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k <= 40; k++) {
+    const a = (k / 40) * Math.PI * 2;
+    const s = stage.project({ x: ring.to.x + Math.sin(a) * ring.radius, y: ring.to.y + 0.05, z: ring.to.z + Math.cos(a) * ring.radius });
+    if (k === 0) ctx.moveTo(s.x, s.y);
+    else ctx.lineTo(s.x, s.y);
+  }
+  ctx.stroke();
+  const c = stage.project({ x: ring.to.x, y: ring.to.y + 0.05, z: ring.to.z });
+  ctx.fillStyle = P.scarfRed;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  if (c.visible) ctx.fillText(ring.label, c.x, c.y - 8);
+}
+
 function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
-  if (debug) drawRhythm(ctx);
+  if (debug) {
+    drawRhythm(ctx);
+    drawDrop(ctx);
+  }
   // floating damage numbers
   ctx.textAlign = 'center';
   for (let i = floaters.length - 1; i >= 0; i--) {
@@ -624,17 +702,23 @@ pocOverlay('Combat & Weapons', [
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
-  'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
+  'Swipes cut the sentry\'s red shurikens out of the air · Z: sentry on / off',
+  'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
   'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
-  'F1: hit volumes + body boxes + the timing bar (timed / mash / late / riposte / whiff) · G: reset · page ?at=squad: inside a ring of four real blades · ?depth=off: today’s sword · ?at=arena / behind / crates / ledge: near the dummies / an assassination',
+  'F1: hit volumes + body boxes + the timing bar (timed / mash / late / riposte / whiff) · G: reset · page ?at=squad: inside a ring of four real blades · ?depth=off: today’s sword · ?at=drop4 / drop8: on a drop platform · ?at=arena / behind / crates / ledge: near the dummies / an assassination',
 ]);
 
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return; // held B / V / T / G must not re-toggle
   if (e.code === 'KeyG') reset();
-  if (e.code === 'KeyT') sentryOn = !sentryOn;
+  if (e.code === 'KeyZ') sentryOn = !sentryOn;
+  if (e.code === 'KeyT') {
+    platformAt = (platformAt + 1) % PLATFORMS.length;
+    const pl = PLATFORMS[platformAt];
+    W.player.teleport({ x: pl.x, y: pl.h + 0.01, z: pl.z - 0.3 }, W.sim.context(emptyInput(), FIXED_DT), 0);
+  }
   if (e.code === 'Digit5') turretOn = !turretOn;
   if (e.code === 'KeyB') setInkMode(!inkMode);
   if (e.code === 'KeyV') stickySneak = !stickySneak;
@@ -654,6 +738,7 @@ const loop = new Loop({
     if (i.pressed.debug) debug = !debug;
     if (i.pressed.pause) paused = !paused;
     if (paused) return;
+    demoDive(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;

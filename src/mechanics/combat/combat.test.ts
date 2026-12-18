@@ -219,9 +219,14 @@ describe('shadow swipe', () => {
     const airTotal = COMBAT.airSwipe.startup + COMBAT.airSwipe.active + COMBAT.airSwipe.recovery;
     expect(w.directives[6].anim!.progress).toBeCloseTo((6 * FIXED_DT) / airTotal, 5);
 
-    // two per airtime: finish both air swipes (whiffs: their longer recovery), then a third press while still airborne
-    // and idle does nothing
-    const v = arena(AT(-20, 0, 24), 0);
+    // two per airtime: finish both air swipes, then a third press while still airborne and idle does nothing. Launched
+    // up at 12 m/s (apex ≈ 2.2 m: below the drop attack's 2.5 m, so every press is an air swipe); swinging at air, so
+    // the whiff cost is switched off to fit both swipes in one airtime
+    const savedWhiff = DEPTH.whiffCost;
+    DEPTH.whiffCost = false;
+    const v = arena(AT(-20, 0), 0);
+    v.settle();
+    v.p.vel.y = 12;
     v.step();
     for (let k = 0; k < 2; k++) {
       v.tap('attack');
@@ -246,6 +251,7 @@ describe('shadow swipe', () => {
     expect(v.p.grounded).toBe(false);
     v.tap('attack');
     expect(v.events('swipe')).toHaveLength(3);
+    DEPTH.whiffCost = savedWhiff;
   });
 
   it('walls block melee: neither swipe nor spin hits a dummy behind the shaft wall', () => {

@@ -313,6 +313,9 @@ describe('combat on the real parkour player', () => {
           i.move = { x: 0, y: w.p.pos.y < 6.8 ? 1 : 0 };
           return i;
         };
+        // the charge starts from an air swipe pressed while RISING (a press while falling from this height would be the
+        // drop attack): a short upward kick, then the press, then the hold
+        if (charging) w.p.vel.y = 5;
         w.step(toward(w.input([], charging ? ['attack'] : [])));
         let n = 0;
         let charged = false;

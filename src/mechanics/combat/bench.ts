@@ -266,6 +266,30 @@ export const skilledBot =
     };
   };
 
+/**
+ * FROM ABOVE: the opener for a fight that starts on a pillar above the squad — hop off toward the nearest enemy and
+ * press attack once falling (the drop attack), then play `inner`.
+ */
+export const fromAbove =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let phase: 'hop' | 'fall' | 'done' = 'hop';
+    return (s) => {
+      const near = nearest(s);
+      if (phase === 'done' || !near) return bot(s);
+      if (phase === 'hop') {
+        phase = 'fall';
+        return s.aim(s.chest(near), ['forward', 'jump'], ['jump']);
+      }
+      if (s.me.vel.y < 0) {
+        phase = 'done';
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      return s.aim(s.chest(near), ['forward', 'jump']);
+    };
+  };
+
 /** KITE: backs away from the nearest enemy and throws shurikens whenever it has ammo (for the ammo variant). */
 export const kiteBot: BotMaker = () => {
   let next = 0;
@@ -292,6 +316,8 @@ export interface FightOpts {
   /** 'range' = the test range meadow at (−10, 10) (the enemies' harness); 'flat' = open flat ground at (0, 0). */
   ground?: 'range' | 'flat';
   maxTime?: number;
+  /** Start the player on a pillar this tall (m) at its spawn point (the "from above" cohort). */
+  pillar?: number;
 }
 
 export interface FightResult {
@@ -319,12 +345,14 @@ export function fight(o: FightOpts): FightResult {
   const ground = o.ground ?? 'range';
   const level = ground === 'flat' ? flatArena() : makeTestLevel();
   const [cx, cz] = ground === 'flat' ? [0, 0] : [-10, 10];
+  const px = cx + (o.offset ?? 0);
+  if (o.pillar) level.solids.push({ id: 9990, box: box3(px - 0.7, 0, cz - 0.7, px + 0.7, o.pillar, cz + 0.7), material: 'stone' });
   const rng = new Rng(o.seed ?? 1);
   const sim = new Sim(level);
   const log: BenchEvent[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
-  const player = o.player({ spawn: { x: cx + (o.offset ?? 0), y: 0, z: cz }, yaw: 0, combat: kit.combat });
+  const player = o.player({ spawn: { x: px, y: o.pillar ?? 0, z: cz }, yaw: 0, combat: kit.combat });
   sim.add(player);
   const enemies: EnemyActor[] = [];
   for (let k = 0; k < size; k++) {

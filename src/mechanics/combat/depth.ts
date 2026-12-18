@@ -41,22 +41,13 @@ export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false
 export type SwipeRhythm = 'normal' | 'timed' | 'mash' | 'late' | 'riposte';
 
 /**
- * The extra fields combat adds to `GameEvents.swipe` until the contract has them (proposal: `timed?: boolean`,
- * `rhythm?: SwipeRhythm`, `riposte?: boolean`). Renderers can read them already; they are optional.
+ * The fields combat puts on `GameEvents.swipe`: `timed` is in the contract; `rhythm` and `riposte` are extras until the
+ * contract has them (proposal: `rhythm?: SwipeRhythm`, `riposte?: boolean`). Renderers can read them already.
  */
 export interface SwipeEventExtra {
   rhythm: SwipeRhythm;
   timed: boolean;
   riposte: boolean;
-}
-
-/**
- * The local `swipeWindow` event shim (proposal for the contract: `swipeWindow { ownerId, duration }`): emitted when the
- * timed-swipe window opens, for the blade glint. `duration` = how long it stays open (s).
- */
-export interface SwipeWindowEvent {
-  ownerId: number;
-  duration: number;
 }
 
 /** Start-up and active times of a swipe of `base` timings pressed with `rhythm` (what a player sees). */

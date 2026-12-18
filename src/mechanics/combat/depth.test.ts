@@ -93,7 +93,10 @@ describe('A. whiffs cost', () => {
   });
 
   it('an air swipe that whiffs: no pogo, the longer recovery', () => {
-    const w = makeArena(stub, AT(-20, 0, 12), 0);
+    // launched up at 12 m/s (apex ≈ 2.2 m, below the drop attack's height): the press is an air swipe
+    const w = makeArena(stub, AT(-20, 0), 0);
+    w.settle();
+    w.p.vel.y = 12;
     w.step();
     w.clear();
     w.tap('attack');
