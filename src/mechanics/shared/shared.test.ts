@@ -14,7 +14,7 @@ import { canStartAttack, FREE, isPlayerActor, ROOTED, type MotorDirective, type 
 import { separationPush } from './separation';
 import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
 import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
-import { ARCHER, CLASS_VARIANCE, COMBAT, HEAVY, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
+import { ARCHER, CLASS_VARIANCE, COMBAT, DROP, HEAVY, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
 
 // Flat meadow of the test range near the spawn (terrain ≈ 0 there).
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -775,6 +775,30 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
     // without a camera the body's yaw and eye are used
     expect(inPlayerView(ctx(), p, ahead, PHANTOM.appearViewHalfDeg)).toBe(true);
     expect(inPlayerView(ctx(), p, behind, PHANTOM.appearViewHalfDeg)).toBe(false);
+  });
+});
+
+describe('drop attack + spawn-in rules', () => {
+  it('the drop attack numbers hold together: it kills a blade from height, breaks a heavy only from the top, and a miss costs', () => {
+    expect(DROP.directDamageMax).toBeGreaterThanOrEqual(NINJA.hp); // a full-height dive kills a blade outright
+    expect(DROP.directDamageMin).toBeLessThan(NINJA.hp); // a low one does not
+    expect(DROP.directPoiseMax).toBeGreaterThanOrEqual(HEAVY.poise);
+    expect(DROP.directPoiseMin).toBeLessThan(HEAVY.poise);
+    expect(DROP.waveDamageMax).toBeLessThan(DROP.directDamageMin);
+    expect(DROP.landMiss).toBeGreaterThan(NINJA.slashTelegraph); // a whiffed dive beside an attacker is punishable
+    expect(DROP.landHit).toBeLessThan(DROP.landMiss);
+    expect(DROP.minHeight).toBeGreaterThan(2.2); // above an ordinary jump's apex: a plain hop is never a dive
+  });
+  it('an untargetable target is never seen, even point blank', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    sim.add(p);
+    settle();
+    const watcher = { pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z - 1.5 }, yaw: 0 };
+    expect(canSee(ctx(), watcher, p, VISION).seen).toBe(true);
+    const stealth = p.stealth.bind(p);
+    p.stealth = () => ({ ...stealth(), untargetable: true, noiseRadius: 0 });
+    expect(canSee(ctx(), watcher, p, VISION).seen).toBe(false);
   });
 });
 

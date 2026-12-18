@@ -252,6 +252,35 @@ export const COMBAT = {
 } as const;
 
 /** Hit-stop + shake per hit kind (deliverHit emits them). scale/duration feed `timeScale`, trauma feeds `shake`. */
+/**
+ * DROP ATTACK (plan §10.4): attack while falling from height dives onto the ground below. The direct hit and the
+ * shockwave grow with the height fallen DURING THE DIVE; a dive that hits nobody costs a long landing.
+ */
+export const DROP = {
+  minHeight: 2.5, // m of air under the feet needed to start a dive…
+  kickWindow: 0.45, // …or any height ≥ kickMinHeight within this long after a wall kick
+  kickMinHeight: 1.5,
+  diveSpeed: 26, // m/s downward, reached at once (the dive is committed: no steering, no cancel)
+  aimRadius: 4, // a hostile within this horizontal distance of the point below the player pulls the dive onto it…
+  aimMaxAngleDeg: 55, // …if it lies within this angle of straight down
+  startup: 0.08, // hang before the dive (the tell: 'dropAttack' starts, the landing ring appears)
+  directRadius: 1.3, // the hit under the blade
+  directDamageMin: 20, // at minHeight
+  directDamageMax: 40, // at fullHeight and above
+  directPoiseMin: 30,
+  directPoiseMax: 60, // from fullHeight it breaks a heavy samurai's poise outright
+  waveRadiusMin: 2.5,
+  waveRadiusMax: 3.6,
+  waveDamageMin: 6,
+  waveDamageMax: 12, // light: flinches blades, knocks them back, never interrupts a committed strike
+  waveKnockback: 7,
+  fullHeight: 8, // m fallen for the maximum
+  landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
+  landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
+  landMissLock: 0.3,
+  noise: 12, // m: a drop attack is loud
+} as const;
+
 export const FEEL = {
   swipe: { scale: 0.1, duration: 0.05, trauma: 0.15 },
   spin: { scale: 0.05, duration: 0.09, trauma: 0.35 },
@@ -260,6 +289,7 @@ export const FEEL = {
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
   enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
+  drop: { scale: 0.08, duration: 0.12, trauma: 0.5 }, // the drop attack's direct hit (HitKind 'drop' once the contract has it)
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
