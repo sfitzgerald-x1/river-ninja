@@ -472,6 +472,8 @@ export class BanditKing implements BossActor {
     this.setState('return', 0);
   }
 
+  /** His henchmen's stand-down filter: a player outside his arena while his chip-timeout reset is latched (K8a.6). */
+  private readonly latchFilter = (q: Vec3): boolean => this.resetLatched && !boxContains(this.courtyard, q);
   /**
    * The latch ends once the camp is restored (he stands at his post, dormant; every henchman unaware, none owed) and the
    * player is back on ground he can reach inside his arena — or at once when the player backs out beyond the leash, or
@@ -486,9 +488,9 @@ export class BanditKing implements BossActor {
     const restored = this.state === 'dormant' && distXZ(this.pos, this.post) <= 0.6 && !this.refillPending && hench.every((h) => h.awareness() === 'unaware');
     const fighting = hench.some((h) => h.awareness() === 'alert');
     if (beyond || (inside && (restored || fighting))) this.resetLatched = false;
-    // standing down: his henchmen do not pursue that player outside the arena on their way home
-    const ignore = this.resetLatched ? (q: Vec3) => !boxContains(this.courtyard, q) : null;
-    for (const h of hench) h.ignorePlayer = ignore;
+    // standing down: his henchmen do not pursue — nor take thrown hits from — that player outside the arena on their
+    // way home. The filter reads the LIVE latch, so every exit (restored, leash, fighting, a blade) ends it at once
+    for (const h of hench) h.ignorePlayer = this.latchFilter;
   }
 
   /** Cleavers still in flight vanish (the kit's projectile `cut()`: removed the way it expires — no impact event). */
@@ -550,6 +552,7 @@ export class BanditKing implements BossActor {
         else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) {
           this.disengage(ctx);
           this.resetLatched = true;
+          for (const h of this.henchmen) if (h.alive()) h.ignorePlayer = this.latchFilter;
         }
       }
     }
