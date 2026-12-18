@@ -15,17 +15,14 @@ const KEYMAP: Record<string, Action> = {
   ArrowRight: 'right',
   Space: 'jump',
   ShiftLeft: 'dodge',
-  KeyF: 'attack',
   KeyE: 'throw', // shuriken (user: "Maybe e is shuriken"); auto-aims at the nearest eligible enemy
-  KeyR: 'throw', // alternate
-  // assassinate = attack (F / left click) when the assassination prompt shows; no separate key (user)
+  // assassinate = attack (left click) when the assassination prompt shows; no separate key (user)
   ControlLeft: 'sneak', // hold
   // KeyC toggles sneak (see TOGGLES) — tap once instead of holding a key while steering
   KeyQ: 'lock',
-  KeyX: 'sprint',
-  KeyV: 'ability1', // Rush
-  KeyG: 'ability2', // Ink Fire (hold to charge)
-  KeyZ: 'ability3', // Shadow Step
+  KeyX: 'ability1', // Berserk (Bandit King's ability)
+  KeyR: 'ability2', // Fire (Dragon Empress's ability)
+  KeyF: 'ability3', // Phase (Hollow Ronin's ability)
   Tab: 'pause',
   KeyP: 'pause',
   Escape: 'pause',

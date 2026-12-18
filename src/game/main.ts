@@ -108,10 +108,10 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
-  'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · X: sprint (while held) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
+  'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
   'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
-  'Sword: left click or F (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims)',
+  'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Fire · F Phase',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);

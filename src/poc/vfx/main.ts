@@ -23,18 +23,18 @@ rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events
 const characters = new InkCharacterRenderer();
 characters.init(scene);
 pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
-  '<b>1–4</b> Choose boss', '<b>F</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
-  '<b>F / Click</b> Strike the bell', '<b>V / G / Z</b> Rush · fire · step',
-  '<b>C / X</b> Victory / defeat', '<b>R</b> Restart', '<b>Mouse</b> Orbit · zoom',
+  '<b>1–4</b> Choose boss', '<b>Click</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
+  '<b>Click</b> Strike the bell', '<b>X / R</b> Berserk · Fire', '<b>F</b> Phase · hold WASD to teleport',
+  '<b>C / K</b> Victory / defeat', '<b>R</b> Restart after result', '<b>Mouse</b> Orbit · zoom',
   '<a href="vfx.html">Return to combat studies</a>',
 ] : [
   '<a href="?run">Rehearse the four bosses</a>',
-  '<b>F</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
+  '<b>Click</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
-  '<b>Space twice</b> F on fall to dive', '<b>G</b> Hit · Z deflect',
-  '<b>Q</b> Lock on', '<b>X</b> Take damage',
+  '<b>Space twice</b> Click on fall to dive', '<b>G</b> Hit · Z deflect',
+  '<b>Q</b> Lock on', '<b>K</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
-  '<b>C</b> Hide · F finish', '<b>B</b> Shogun',
+  '<b>C</b> Hide · click to finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>5</b> Phantom · repeat to cancel', '<b>6</b> Rear portal',
   '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
@@ -282,7 +282,7 @@ function toggleBoss() {
   }
 }
 function action(code: string) {
-  if (study) return study.key(code);
+  if (study) return study.key(code, yaw);
   if (code === 'KeyH' || code === 'Backquote') return;
   if (code === 'Digit4' || code === 'Digit7' || view.dead) {
     const respawn = view.dead || code === 'Digit7';
@@ -296,14 +296,14 @@ function action(code: string) {
   if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
-    case 'KeyF':
+    case 'Mouse0':
       if (view.prompt) {
         events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
         strike(enemy, true, true); view.prompt = null;
       } else if (canDive()) startDive();
       else if (held < 0) held = time;
       break;
-    case 'KeyE': case 'KeyR': launch(); break;
+    case 'KeyE': launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
@@ -326,7 +326,7 @@ function action(code: string) {
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
       jump = time; player.grounded = false; break;
     case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
-    case 'KeyX': takeHit(1); break;
+    case 'KeyK': takeHit(1); break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
       view.prompt = view.hidden ? 'Assassinate' : null; break;
@@ -351,13 +351,21 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) action(e.code);
 }, listeners);
-window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); }, listeners);
-window.addEventListener('blur', cancelAttack, listeners);
+window.addEventListener('keyup', e => study?.up(e.code), listeners);
+window.addEventListener('blur', () => { cancelAttack(); study?.releaseDirections(); }, listeners);
 canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
+let lockFailedAt = -Infinity;
+const lockDenied = () => { lockFailedAt = performance.now(); };
+document.addEventListener('pointerlockerror', lockDenied, listeners);
 canvas.addEventListener('mousedown', e => {
   if (study && view.run?.state !== 'running') { study.key('KeyR'); return; }
-  if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
-  action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'KeyF');
+  if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+    try { canvas.requestPointerLock()?.catch(lockDenied); }
+    catch { lockDenied(); }
+    // Mirror game input: capture first, but keep clicks playable during denials.
+    if (performance.now() - lockFailedAt > 1500) return;
+  }
+  if (e.button <= 2) action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'Mouse0');
 }, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
 document.addEventListener('pointerlockchange', cancelAttack, listeners);

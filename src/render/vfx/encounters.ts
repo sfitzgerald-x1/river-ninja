@@ -134,6 +134,49 @@ export class Encounters {
       this.flame(this.p, 0.46 + 0.5 * power, a - 0.64, 0.87);
     }
   }
+  /** Two broken protective strokes behind the silhouette. Spatter accelerates
+   * up and out of the loaded edges; nothing keeps emitting when the flag drops. */
+  berserk(pos: Vec3, height: number) {
+    const p = this.center.copy(pos).addScaledVector(this.eye, -0.41);
+    p.y += height * 0.52;
+    if (this.depth(p) < 0.85) return;
+    const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14));
+    this.brush(p, Stamp.Mist, 3.7 * r, 3.5 * r, 0, scarlet, 0.76);
+    for (let side = -1; side <= 1; side += 2) {
+      const a = (side < 0 ? Math.PI : 0) + t * 3;
+      this.ring(p, r, this.eye, this.right, a, 2.86, -0.34, ink);
+      this.ring(p, r * 0.94, this.eye, this.right, a + 0.05, 2.82, -0.16, scarlet);
+      this.ring(p, r * 0.85, this.eye, this.right, a + 0.12, 2.71, 0.046, ember);
+    }
+    for (let i = 0; i < 66; i++) {
+      const u = (t * (1.76 + 0.46 * Math.cos(i)) + i * 0.618) % 1;
+      const side = i % 2 ? 1 : -1, a = Math.sin(8 * i + t * 1.7);
+      const reach = (0.6 + 0.21 * Math.cos(i * 3) + u * (0.36 + 0.42 * a * a)) * r;
+      this.p.copy(p).addScaledVector(this.right, side * reach);
+      this.p.y += (a * 0.77 - 0.53 + u * 1.57) * r;
+      const size = (1 - u * 0.8) * r, alpha = unit(3 * (1 - u));
+      if (!(i % 5)) this.brush(this.p, Stamp.Spill, size * 0.7, size * 0.81, a, ink, alpha * 0.89);
+      this.brush(this.p, i % 3 ? Stamp.Brush : Stamp.Spill, size * (i % 3 ? 0.44 : 0.23),
+        size * (0.12 + 0.065 * a), 1.57 - side * (0.39 + 0.28 * a), i % 4 < 2 ? ink : i % 7 ? scarlet : ember, alpha);
+    }
+  }
+  /** The rig handles transparency. Sparse paired hairlines and drifting ink
+   * curls keep its location legible even against dark stone or white fog. */
+  veil(pos: Vec3, h: number) {
+    const p = this.center.copy(pos); p.y += 0.5 * h;
+    this.brush(p, Stamp.Mist, h, h * 1.62, 0, steel, 0.34);
+    for (let i = 0; i < 22; i++) {
+      const side = i % 2 ? -1 : 1, u = (this.t * 0.58 + i * 0.619) % 1;
+      const a = u * 8.2 + side * this.t * 1.4, fade = Math.sin(u * Math.PI);
+      const offset = (0.125 + 0.049 * Math.sin(a) + 0.058 * Math.cos(i * 2) - 0.43 * Math.max(0, u - 0.78)) * h;
+      this.p.copy(pos).addScaledVector(this.right, side * offset).addScaledVector(this.eye, 0.18 * Math.cos(a));
+      this.p.y += u * h * 1.18;
+      this.brush(this.p, Stamp.Brush, h * 0.37, 0.052, 1.57 - side * Math.cos(a) * 0.32, steel, fade * 0.62);
+      this.p.addScaledVector(this.right, side * 0.021);
+      this.brush(this.p, Stamp.Brush, h * 0.23, 0.023, 1.57 - side * Math.cos(a) * 0.32, ice, fade * 0.91);
+      if (i % 3 === 0) this.brush(this.p, Stamp.Mist, 0.69, 0.94, a, steel, fade * 0.38);
+    }
+  }
   fireball(pos: Vec3, vel: Vec3) {
     const dir = this.axis.copy(vel).normalize();
     const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
@@ -195,31 +238,44 @@ export class Encounters {
       this.stamps.add(this.m, i < 1 ? ink : enemy ? bronze : scarlet, alpha, Stamp.Brush);
     }
   }
-  /** A forward-raking plume, not the burning ground signal used by enemies. */
-  burst(pos: Vec3, dir: Vec3, r: number, t: number) {
-    const spread = 1 - (1 - t) ** 3, alpha = unit(1.6 * (1 - t));
-    const yaw = Math.atan2(dir.x, dir.z);
-    for (let i = -6; i <= 6; i++) {
-      const angle = yaw + 0.107 * i;
-      const d = r * spread * (0.86 + Math.cos(i * 11) * 0.13);
-      const h = (1 - t) * (1.18 + Math.cos(6 + i * 7) * 0.42) + 0.52;
-      this.p.copy(pos); this.p.x += d * Math.sin(angle); this.p.z += d * Math.cos(angle); this.p.y += 0.45 * h;
+  /** An airborne pressure front and radially thrown flames, not a fire patch. */
+  burst(pos: Vec3, r: number, t: number) {
+    const spread = 1 - (1 - t) ** 4, alpha = unit(1.65 * (1 - t));
+    const p = this.center.copy(pos); p.y += 0.09;
+    this.ring(p, r * spread, y, x, t * 2, tau, -0.18, ink, alpha, 0.19);
+    this.ring(p, r * spread, y, x, t, tau, 0.11, orange, alpha, 0.24);
+    this.ring(p, r * spread, y, x, t, tau, 0.047, bone, alpha, 0.26);
+    this.brush(p, Stamp.Mist, 4.9, 4.65, t, orange, alpha);
+    this.brush(p, Stamp.Star, 3.7, 2.78, t, bone, unit(1.35 - 3 * t));
+    for (let i = 0; i < 21; i++) {
+      const angle = i * 2.39996, d = r * spread * (0.62 + Math.cos(i * 11) * 0.23);
+      const h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
+      this.p.copy(p); this.p.x += d * Math.sin(angle); this.p.z += d * Math.cos(angle);
+      this.p.y += 0.24 * h + t * Math.cos(i * 3);
       this.brush(this.p, Stamp.Mist, h, h, angle, smoke, alpha);
-      this.flame(this.p, h, i * 0.07, alpha);
+      this.flame(this.p, h, -0.9 * Math.sin(angle), alpha);
     }
-    const p = this.center.copy(pos); p.y += 0.19;
-    const axis = this.axis.set(Math.sin(yaw), 0, Math.cos(yaw));
-    this.ring(p, r * spread, y, axis, -0.8, 1.6, -0.45, ink, alpha, 0.4);
-    this.ring(p, r * spread, y, axis, -0.7, 1.4, 0.13, orange, alpha, 0.55);
   }
-  step(pos: Vec3, t: number, arrival: boolean) {
+  step(pos: Vec3, dir: Vec3, t: number, arrival: boolean) {
     const a = Math.sin(Math.PI * Math.sqrt(t)), h = 3.02 * unit(t * 6);
     const p = this.center.copy(pos).addScaledVector(this.eye, arrival ? -0.4 : 0);
     p.y += h * 0.44;
+    const axis = this.axis.copy(dir).normalize(), lean = -0.48 * axis.dot(this.right);
     this.brush(p, Stamp.Mist, 2.9 * a, h, 0, steel, a * 0.51);
-    this.brush(p, Stamp.Rift, 1.47 * a, h, -0.41, ink, a);
-    this.brush(p, Stamp.Brush, h * 1.06, 0.45 * a, 1.15, ink, a);
-    this.brush(p, Stamp.Brush, h * 0.8, 0.12 * a, 1.14, scarlet, a);
+    this.brush(p, Stamp.Rift, 1.47 * a, h, lean, ink, a);
+    this.brush(p, Stamp.Brush, h * 1.06, 0.45 * a, 1.57 + lean, ink, a);
+    this.brush(p, Stamp.Brush, h * 0.8, 0.12 * a, 1.57 + lean, ice, a);
+    const length = Math.min(2.4, Math.hypot(dir.x, dir.y, dir.z) * 0.57) * a;
+    if (length > 0.01) {
+      this.side.crossVectors(this.eye, axis).normalize();
+      if (this.side.lengthSq() < 0.01) this.side.copy(this.right);
+      for (let i = -1; i <= 1; i++) {
+        this.p.copy(pos).addScaledVector(axis, (arrival ? -1 : 1) * length * 0.5);
+        this.p.y += 0.83 + i * 0.24;
+        this.m.makeBasis(axis, this.side, this.eye).scale(this.scale.set(length, i ? 0.09 : 0.4, 1)).setPosition(this.p);
+        this.stamps.add(this.m, i === 1 ? ice : ink, a, Stamp.Brush);
+      }
+    }
     this.p.copy(pos); this.p.y += 0.08;
     this.ring(this.p, 1.16 * (arrival ? 0.3 + t : 1 - t), y, x, t * 5, 5.6, 0.36, ink, a);
   }
