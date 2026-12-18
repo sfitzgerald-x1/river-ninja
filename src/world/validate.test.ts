@@ -7,6 +7,8 @@ import { makeTestLevel } from '../core/testLevel';
 import { LevelBuilder } from './builder';
 import { fort } from './fort';
 import { crate, house, lowWall } from './structures';
+import { tree } from './forest';
+import { TREE, trunkHalfWidth } from './metrics';
 import { rectXZ, TerrainComposer } from './terrain';
 import { validateLevel } from './validate';
 
@@ -50,7 +52,9 @@ function mini(): Level {
   b.grass(rectXZ(-10, -40, 0, -32));
   b.playerStart(0, -80, 0);
   b.checkpoint(0, -76);
-  b.decorAt('pine', 40, -40, { scale: 1 });
+  tree(b, 'pine', 40, -40, 1, 0); // 8.6 m: climbable trunk, 0.344 m half-width, top at 0.65 × h
+  tree(b, 'pine', 50, -40, 0.3, 0); // 2.6 m sapling: no collider
+  tree(b, 'bamboo', 60, -40, 1, 0);
   b.zone('killVolume', box3(-120, -60, -120, 120, -20, 120));
   return b.build(box3(-98, -30, -98, 98, 60, 98), { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 0.5, z: 0.86 }, fog: 0.01, seed: 1 });
 }
@@ -66,6 +70,34 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
 };
 
 describe('validateLevel', () => {
+  it('trees: collision = the visible trunk (one centred, sized, grounded trunk per tree; saplings exempt)', () => {
+    const l = mini();
+    const trunks = l.solids.filter((s) => s.tag === 'trunk');
+    expect(trunks.length).toBe(2); // the pine and the bamboo; the sapling has none
+    const pine = trunks.find((s) => s.material === 'wood')!;
+    expect(pine.climbable).toBe(true);
+    expect((pine.box.max.x - pine.box.min.x) / 2).toBeCloseTo(trunkHalfWidth('pine', 1), 3);
+    expect(pine.box.max.y).toBeCloseTo(TREE.perchRatio * 8.6, 2);
+    const bamboo = trunks.find((s) => s.material === 'bamboo')!;
+    expect(bamboo.climbable).toBeUndefined();
+    expectProblem((l) => (l.solids = l.solids.filter((s) => s !== l.solids.find((t) => t.tag === 'trunk'))), /0 trunk solids centred on it/);
+    expectProblem((l) => {
+      const t = l.solids.find((s) => s.tag === 'trunk')!;
+      t.box.min.x += 0.05;
+      t.box.max.x += 0.05;
+    }, /0 trunk solids centred on it/);
+    expectProblem((l) => {
+      const t = l.solids.find((s) => s.tag === 'trunk')!;
+      t.box.min.x -= 0.1;
+      t.box.max.x += 0.1;
+    }, /half-width/);
+    expectProblem((l) => (l.decor = l.decor.filter((d) => d.kind !== 'pine')), /belongs to 0 tree decor/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.box.min.y = 0.2), /sunk/);
+    expectProblem((l) => l.solids.push({ id: 9999, box: box3(41, 0, -40.2, 41.6, 3, -39.8), material: 'rock', tag: 'rock' }), /within 1.2 m of solid 9999/);
+    expectProblem((l) => (l.checkpoints[0].pos = { x: 40, y: 0.02, z: -41.1 }), /within 1 m of checkpoint/);
+  });
+
+
   it('accepts a well-formed level', () => {
     expect(validateLevel(mini())).toEqual([]);
   });

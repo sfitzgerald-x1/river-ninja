@@ -1,29 +1,32 @@
-// Forest & set-dressing helpers: trees (decor + optional trunk collider), jittered-grid scatter.
+// Forest & set-dressing helpers: trees (decor + trunk collider), jittered-grid scatter.
 import type { DecorKind } from '../core/contract';
 import { box3, type Rng } from '../core/math';
 import type { LevelBuilder } from './builder';
-import { DECOR_SIZE } from './metrics';
+import { TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import type { RectXZ } from './terrain';
 
 export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom'>;
 
 /**
- * A tree: decor entry plus, when `trunk`, a 0.6 × 0.6 m trunk solid at the same x/z (tag 'trunk').
- * Trees ≥ 6 m tall get a climbable trunk 85 % of their height; smaller ones a 2.5 m stump.
- * Returns false (and adds nothing) when a trunk was requested but would crowd another solid.
+ * A tree: its decor entry plus its trunk collider (metrics.ts TREE: square, centred on the decor, sunk into the terrain,
+ * top at the crown base / perch / clump top). Saplings (h < 3 m) get no collider. Returns false and adds NOTHING when
+ * the trunk would come within TREE.minGap of another solid — the caller re-rolls another spot.
  */
-export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number, trunk: boolean): boolean {
-  scale = Math.round(scale * 1000) / 1000; // the stored precision: decide climbability on the value the renderer sees
-  const h = (DECOR_SIZE[kind]?.h ?? 8) * scale;
-  if (trunk) {
-    const rect = { x0: x - 0.3, z0: z - 0.3, x1: x + 0.3, z1: z + 0.3 };
-    const base = b.terrainRange(rect);
-    const top = h >= 6 ? base.min + h * 0.85 : base.min + 2.5;
-    const probe = box3(rect.x0, base.min - 1, rect.z0, rect.x1, top + 1, rect.z1);
-    if (!b.clearOf(probe, 1.0)) return false;
-    b.grounded(rect, top, kind === 'bamboo' ? 'bamboo' : 'wood', { tag: 'trunk', climbable: h >= 6 });
+export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number): boolean {
+  scale = Math.round(scale * 1000) / 1000; // the stored precision: decide sizes on the value the renderer sees
+  x = Math.round(x * 1000) / 1000;
+  z = Math.round(z * 1000) / 1000;
+  const h = treeHeight(kind, scale);
+  const y = b.th(x, z);
+  if (h >= TREE.saplingH) {
+    const hw = trunkHalfWidth(kind, scale);
+    const rect = { x0: x - hw, z0: z - hw, x1: x + hw, z1: z + hw };
+    const top = y + trunkRise(kind, scale);
+    const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
+    if (!b.clearOf(probe, TREE.minGap)) return false;
+    b.grounded(rect, top, kind === 'bamboo' ? 'bamboo' : 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale) });
   }
-  b.decorAt(kind, x, z, { scale, yaw, y: b.th(x, z) });
+  b.decorAt(kind, x, z, { scale, yaw, y });
   return true;
 }
 

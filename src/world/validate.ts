@@ -3,7 +3,8 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP } from './metrics';
+import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkHalfWidth } from './metrics';
+import { polyDist } from './riverValley';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
 const MAX_GRID = 4096;
@@ -80,7 +81,6 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     // crates standing on the terrain (not stacked) are load-bearing too
     const standingCrate = s.tag === 'crate' && b.min.y <= Math.max(hf.height(b.min.x, b.min.z), hf.height(b.max.x, b.max.z), hf.height(b.min.x, b.max.z), hf.height(b.max.x, b.min.z)) + 0.05;
     if (!s.tag || (!GROUNDED_TAGS.has(s.tag) && !standingCrate)) continue;
-    if (s.tag === 'trunk' && b.max.y - b.min.y < Math.max(b.max.x - b.min.x, b.max.z - b.min.z)) continue; // a fallen (horizontal) trunk
     let minT = Infinity;
     const sx = Math.max(1, Math.ceil((b.max.x - b.min.x) / 2));
     const sz = Math.max(1, Math.ceil((b.max.z - b.min.z) / 2));
@@ -89,6 +89,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
+  out.push(...treeProblems(level, phys));
 
   // ------------------------------------------------------------------ actors on the ground
   const rivers = level.rivers.filter((r) => r.points.length >= 2 && r.widths.length === r.points.length && r.surfaceY.length === r.points.length).map((r) => new RiverIndex(r));
@@ -411,4 +412,70 @@ export function bodyInWater(phys: PhysicsWorld, deep: { id: number; box: Box3 }[
   if (phys.querySolids(body).length) return null; // a rock / pillar / bridge occupies the spot
   const zone = deep.find((d) => boxesOverlap(d.box, body));
   return { depth: surfaceY - feet, zone: zone ? zone.id : null };
+}
+
+/**
+ * Trees: collision = the visible trunk. Every pine / blossom / bamboo decor at least TREE.saplingH tall has exactly one
+ * 'trunk' solid centred on it (≤ 1 cm) with the half-width of metrics.ts `trunkHalfWidth`; every 'trunk' solid belongs
+ * to exactly one tree; trunks keep TREE.minGap from every other solid and TREE.laneClear from patrol legs, spawns,
+ * checkpoints and the player start. (Grounding is the GROUNDED_TAGS rule; the main-route clearance is checkMainRoute.)
+ */
+function treeProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const trunks = level.solids.filter((s) => s.tag === 'trunk');
+  const cell = new Map<string, Solid[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+  const cx = (s: Solid) => (s.box.min.x + s.box.max.x) / 2;
+  const cz = (s: Solid) => (s.box.min.z + s.box.max.z) / 2;
+  for (const s of trunks) cell.set(key(cx(s), cz(s)), [...(cell.get(key(cx(s), cz(s))) ?? []), s]);
+  const owners = new Map<number, number>();
+  let bad = 0;
+  const report = (m: string) => {
+    if (bad++ < 12) out.push(m);
+  };
+  for (const d of level.decor) {
+    if (!TREE_KINDS.has(d.kind)) continue;
+    const scale = d.scale ?? 1;
+    if (treeHeight(d.kind, scale) < TREE.saplingH) continue;
+    const near: Solid[] = [];
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const s of cell.get(`${Math.floor(d.pos.x / 4) + i},${Math.floor(d.pos.z / 4) + j}`) ?? []) if (Math.hypot(cx(s) - d.pos.x, cz(s) - d.pos.z) <= 0.01) near.push(s);
+    if (near.length !== 1) {
+      report(`tree decor ${d.id} (${d.kind}) at (${d.pos.x.toFixed(2)}, ${d.pos.z.toFixed(2)}): ${near.length} trunk solids centred on it (needs exactly 1)`);
+      continue;
+    }
+    const s = near[0];
+    owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
+    const hw = trunkHalfWidth(d.kind, scale);
+    if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
+      report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
+  }
+  for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
+  // clearance: other solids, lanes, spawns, checkpoints
+  const lanes: { what: string; line: [number, number][] }[] = [];
+  const pt = (x: number, z: number): [number, number][] => [
+    [x, z],
+    [x + 1e-3, z],
+  ];
+  for (const e of level.spawns.enemies) {
+    lanes.push({ what: `enemy ${e.id}`, line: pt(e.pos.x, e.pos.z) });
+    if (e.patrol && e.patrol.length > 1) lanes.push({ what: `patrol of ${e.id}`, line: [...e.patrol, e.patrol[0]].map((p) => [p.x, p.z] as [number, number]) });
+  }
+  for (const c of level.checkpoints) lanes.push({ what: `checkpoint ${c.id}`, line: pt(c.pos.x, c.pos.z) });
+  lanes.push({ what: 'the player start', line: pt(level.spawns.player.x, level.spawns.player.z) });
+  const g = TREE.minGap;
+  for (const s of trunks) {
+    const b = s.box;
+    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id);
+    if (others.length) report(`trunk ${s.id}: within ${g} m of solid ${others[0].id}${others[0].tag ? ` (${others[0].tag})` : ''}`);
+    const hw = (b.max.x - b.min.x) / 2;
+    for (const l of lanes)
+      if (polyDist(l.line, cx(s), cz(s)) - hw < TREE.laneClear) {
+        report(`trunk ${s.id}: within ${TREE.laneClear} m of ${l.what}`);
+        break;
+      }
+  }
+  if (bad > 12) out.push(`… ${bad - 12} more tree problems`);
+  return out;
 }
