@@ -287,7 +287,7 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private jumpWanted(ctx: SimContext, motor: MotorView): boolean {
     if (ctx.input.pressed.jump) return true;
-    const published = (motor as MotorView & { jumpBuffered?: boolean }).jumpBuffered;
+    const published = motor.jumpBuffered;
     if (published !== undefined) return published;
     return this.jumpPressT <= MOVE.jumpBuffer + EPS;
   }
