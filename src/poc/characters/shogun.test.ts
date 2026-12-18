@@ -411,6 +411,70 @@ it.each([30, 60, 144])('clips a moving cut to its emitted wedge and fades throug
   r.dispose();
 });
 
+it.each([30, 60, 144])('shows cut 2 when poise breaks before its first render at %i Hz', (hz) => {
+  const w = setup(at(0, 0, 1)); // 5 m
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const control = new Rig(library, 'shogun', 'shogun');
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
+  w.master.debugStartAttack('chain', w.ctx());
+  let tick = 0,
+    previous = w.master.view();
+  function advance(t: number) {
+    while (tick < Math.floor(t)) {
+      previous = w.master.view();
+      w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+    return v;
+  }
+  const dt = 1 / hz;
+  const edge = rig.parts.offhand.matrixWorld;
+  for (let frame = Math.floor((50 * hz) / 60); frame >= 0; frame--) {
+    const v = advance(50.5 - (frame * 60) / hz);
+    rig.pose(v, dt);
+    control.pose(v, dt);
+  }
+  expect(edge.determinant()).toBe(0);
+  expect(w.events('swipe')).toHaveLength(1);
+  expect(advance(51).anim).toBe('attack');
+  const cue = w.events('swipe')[1].p as GameEvents['swipe'];
+  expect(cue.comboIndex).toBe(1);
+  // Tick 52 interrupts tick 51 before either is drawn. At high rates
+  // deliberately skip the intervening renders, as during a frame hitch.
+  deliverHit(
+    w.ctx(),
+    w.master,
+    makeHit(w.player, w.master, { kind: 'swipe', heavy: true, damage: 1, poiseDamage: 999, knockback: 0 }),
+  );
+  let prior = 0;
+  for (let frame = 0; frame <= Math.ceil(0.25 * hz); frame++) {
+    const v = advance(52.5 + (frame * 60) / hz);
+    expect(v.anim).toBe('stagger');
+    rig.pose(v, dt);
+    control.pose(v, dt);
+    expect(rig.parts.sword.matrixWorld.elements).toEqual(control.parts.sword.matrixWorld.elements);
+    const length = new Vector3().setFromMatrixColumn(edge, 2).length();
+    if (!frame) {
+      expect(length).toBeGreaterThan(0);
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw)
+        .add(v.pos)
+        .sub(cue.pos);
+      expect(Math.hypot(end.x, end.z)).toBeCloseTo(cue.radius, 5);
+    } else {
+      expect(length).toBeLessThanOrEqual(prior);
+      if (frame === 1) expect(length).toBeGreaterThan(0);
+    }
+    prior = length;
+  }
+  expect(prior).toBe(0);
+  rig.dispose();
+  control.dispose();
+});
+
 // Compare the final displayed wrists in actor space, excluding rush travel.
 function checkWrists(rig: Rig) {
   const previous = { handL: new Vector3(), handR: new Vector3() };

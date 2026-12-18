@@ -42,6 +42,9 @@ export class Disciplines {
   // The first displayed animTime is zero even when progress is already
   // nonzero. Differences also work with skipped ticks and repeated poses.
   readSlash(v: CharacterView, dt: number, swipe?: GameEvents['swipe']) {
+    // A later tick can break poise before the swipe is drawn. Keep the
+    // horizontal contact for the ink only, not the attack pose or lunge.
+    const interrupted = this.horizontal && !!swipe && v.anim === 'stagger';
     if (v.anim === 'windup' && v.telegraph === 'slash') {
       const advance = v.animProgress - this.slashProgress;
       if (this.slashProgress < 0 || advance < 0) this.rising = false;
@@ -59,7 +62,7 @@ export class Disciplines {
     // Start at full reach even if the first displayed sample is a tick late,
     // then let the ink dry on the render clock across repeated views.
     const cut = this.horizontal && v.anim === 'attack' ? v.comboIndex : -1;
-    if (cut > this.lastCut) {
+    if (interrupted || cut > this.lastCut) {
       this.inkAge = 0;
       // The wedge fires BEFORE the step moves him. For view-only studies
       // without the bus, use the last planted root before the swipe.
