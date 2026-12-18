@@ -513,9 +513,8 @@ export class PlayerCombat implements PlayerCombatModule {
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
       abilities: this.ab.views(),
-      // A9 (proposed HudView fields): Fire's charge while R is held, and the attack rate (2 in Berserk)
+      // A9 (proposed HudView field): Fire's charge while R is held (the attack rate is CharacterView's: attackRate())
       ...(this.casting?.holding ? { fireCharge: this.fireChargeView() } : {}),
-      ...(this.attackRate() !== 1 ? { attackRate: this.attackRate() } : {}),
     } as CombatHud & { affordances: ControlCue[] };
   }
 
@@ -2559,8 +2558,11 @@ export class PlayerCombat implements PlayerCombatModule {
     const L = F.levels[level - 1];
     this.ab.spendFire(L.charges);
     // a TAP keeps the press's target and aim (A2 / A4: the marked enemy at the press is the one hit); a CHARGED release
-    // aims where the mark is at the release (the hold may have turned the camera)
-    if (c.held >= F.levelTimes[0] - EPS) {
+    // aims where the mark is at the release (the hold may have turned the camera); and — one rule with the shuriken — a
+    // LOCK that changed during the cast owns the release (the new lock, in sight)
+    const lt = this.lockLive(ctx);
+    if (lt && lt !== c.target && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) c.target = lt;
+    else if (c.held >= F.levelTimes[0] - EPS) {
       const o = motor.center();
       c.target = this.fireTargetAt(ctx, self, o, ctx.input);
       c.dir = this.boltDir(ctx, o, ctx.input, c.target);
@@ -2641,8 +2643,7 @@ export class PlayerCombat implements PlayerCombatModule {
       ({
         ...makeHit(self, t, { kind: 'fire', damage: (direct ? F.damage : F.splashDamage) * mul, poiseDamage: direct ? F.poise : F.splashPoise, knockback: F.knockback, from: at, lift: F.lift, heavy: shadow && ABILITY.phase.strikeHeavy }),
         thrown: true,
-        castBreakWeight: F.castBreakWeight, // A9: the burst's weight against a boss's cast (proposed MechanicsHitInfo field)
-        fireLevel: level,
+        level, // A9: the cast's level on the direct hit AND the splash (receivers weigh a cast break with castBreakOf)
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)

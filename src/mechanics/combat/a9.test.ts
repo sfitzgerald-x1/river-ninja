@@ -2,7 +2,8 @@
 // Berserk doubles the rate of every attack (melee, throws and Fire), Phase's step is free (the invisibility is the
 // only charge: 15 s, refilled 10 s after it ends). Real Player and kit.
 import { describe, expect, it } from 'vitest';
-import type { Action, InputState } from '../../core/contract';
+import type { Action, HitInfo, InputState } from '../../core/contract';
+import { castBreakOf } from '../shared/damage';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -40,7 +41,8 @@ const view = (w: Arena, down: string[] = [], pressed: string[] = []): InputState
 };
 const ev = (w: Arena, type: string) => w.log.filter((e) => (e[0] as string) === type).map((e) => e[1] as Record<string, unknown>);
 const fireView = (w: Arena) => w.kit.combat.hud().abilities!.find((v) => v.id === 'fire')!;
-const hud = (w: Arena) => w.kit.combat.hud() as unknown as { fireCharge?: { level: number; progress: number; holding: boolean }; attackRate?: number; affordances: string[]; throwTarget?: Vec3 | null };
+const hud = (w: Arena) => w.kit.combat.hud() as unknown as { fireCharge?: { level: number; progress: number; holding: boolean }; affordances: string[]; throwTarget?: Vec3 | null };
+const rate = (w: Arena) => (w.kit.combat as unknown as { attackRate(): number }).attackRate();
 /** Hold R for `secs` of sim time (press on the first step), then release and let the bolt fly. */
 const hold = (w: Arena, secs: number, during?: (k: number) => void) => {
   w.step(view(w, [R], [R]));
@@ -72,10 +74,13 @@ describe('A9 FIRE: hold to charge', () => {
       expect(hits.map((h) => h.targetId).sort()).toEqual([50, 51]);
       expect(hits.find((h) => h.targetId === 50)!.damage).toBe(L.damage);
       expect(hits.find((h) => h.targetId === 51)!.damage).toBe(L.splashDamage);
-      const d50 = w.ds[0].log.at(-1) as { poiseDamage?: number; castBreakWeight?: number; fireLevel?: number };
-      expect(d50.poiseDamage).toBe(L.poise);
-      expect(d50.castBreakWeight).toBe(L.castBreakWeight);
-      expect(d50.fireLevel).toBe(level);
+      const d50 = w.ds[0].log.at(-1) as HitInfo;
+      const d51 = w.ds[1].log.at(-1) as HitInfo;
+      expect((d50 as { poiseDamage?: number }).poiseDamage).toBe(L.poise);
+      expect((d50 as { level?: number }).level).toBe(level);
+      expect((d51 as { level?: number }).level).toBe(level); // (the splash carries it too)
+      expect(castBreakOf(d50)).toBe(L.castBreakWeight); // the receivers' one source of truth
+      expect(castBreakOf(d51)).toBe(0);
       const im = ev(w, 'projectileImpact') as { level?: number; radius?: number; reach?: number[] }[];
       expect(im).toHaveLength(1);
       expect(im[0].level).toBe(level);
@@ -150,10 +155,11 @@ describe('A9 BERSERK: ×2 attack rate (melee, throws, Fire)', () => {
     expect(fast).toBeLessThanOrEqual(Math.ceil(plain / 2) + 1);
     expect(fast).toBeLessThan(plain);
   });
-  it('Fire: the hold reaches level 2 at levelTimes[0] / 2 and the cooldown between casts halves; the HUD reports attackRate 2', () => {
+  it('Fire: the hold reaches level 2 at levelTimes[0] / 2; combat reports attackRate 2 (for CharacterView.attackRate)', () => {
     const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    expect(rate(w)).toBe(1);
     w.step(view(w, [], [X]));
-    expect(hud(w).attackRate).toBe(ABILITY.berserk.attackRate);
+    expect(rate(w)).toBe(ABILITY.berserk.attackRate);
     hold(w, F.levelTimes[0] / ABILITY.berserk.attackRate + 0.05);
     expect(fireHits(w).at(-1)!.damage).toBe(F.levels[1].damage);
   });
@@ -186,5 +192,38 @@ describe('A9 PHASE: the invisibility is the only charge (15 s; refilled 10 s aft
     expect(w.kit.combat.hud().abilities!.find((v) => v.id === 'phase')!.charges).toBe(0);
     w.step(emptyInput(), 6);
     expect(w.kit.combat.hud().abilities!.find((v) => v.id === 'phase')!.charges).toBe(1);
+  });
+});
+
+describe('A9: Fire follows a lock that changes during the cast (one rule with the shuriken)', () => {
+  useDepth(ALL_ON);
+  it('lock #51, start a tap, switch the lock to #50 before the release: the bolt goes to #50', () => {
+    const w = arena([dummy(50, AT(-23, 10), ALERT), dummy(51, AT(-17, 10), ALERT)]);
+    const look = (x: number) => {
+      const i = view(w);
+      const c = chestOf(w.p);
+      const dx = x - c.x;
+      const dz = 10 - c.z;
+      const l = Math.hypot(dx, dz);
+      i.aimDir = { x: dx / l, y: 0, z: dz / l };
+      i.cameraPos = { x: c.x - (dx / l) * 3, y: c.y + 0.4, z: c.z - (dz / l) * 3 };
+      i.cameraYaw = Math.atan2(dx, dz);
+      return i;
+    };
+    const at = (x: number, pressed: string[]) => {
+      const i = look(x);
+      for (const p of pressed) (i.pressed as Record<string, boolean>)[p] = true;
+      return i;
+    };
+    w.step(look(-17), 2);
+    w.step(at(-17, ['lock']));
+    w.step(look(-17));
+    expect(w.events('lockOn').at(-1)?.targetId).toBe(51);
+    w.step(at(-17, ['ability2'])); // the tap: picked #51 (the lock)
+    w.step(at(-23, ['lock'])); // (Q again with another enemy framed: switch)
+    w.step(look(-23));
+    expect(w.events('lockOn').at(-1)?.targetId).toBe(50);
+    w.step(look(-23), 70);
+    expect(fireHits(w).find((h) => (h.damage as number) === F.damage)?.targetId).toBe(50);
   });
 });
