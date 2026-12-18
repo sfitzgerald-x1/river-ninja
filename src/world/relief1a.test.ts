@@ -22,7 +22,15 @@ describe('the tight valley (cut 1A)', () => {
       // (SET ASIDE until the shared TREE metrics follow the user's direction C — "climbing them is not important": the
       // world's trunk rules still want climbable trunks up to the crown; the preview's trunks are plain 2.5–3.5 m
       // cylinders, never climbable. Every other rule holds.)
-      expect(validateLevel(lv).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
+      // (the SLOPE FOREST — decor tagged 'slope' on ground steeper than the walk limit — is outside the floor's cane and
+      // tree rules: validated without it; its own rule: no solid, no zone under any of it, never on walkable ground)
+      const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
+      expect(validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d)) }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
+      {
+        const hfS = new Heightfield(lv.terrain);
+        const bad = lv.decor.filter(isSlope).filter((d) => hfS.slopeDeg(d.pos.x, d.pos.z) < 40 || lv.zones.some((zn) => d.pos.x >= zn.box.min.x && d.pos.x <= zn.box.max.x && d.pos.z >= zn.box.min.z && d.pos.z <= zn.box.max.z && zn.kind === 'thicket'));
+        expect(bad.slice(0, 5).map((d) => `${d.id} ${d.kind} (${d.pos.x}, ${d.pos.z}) ${hfS.slopeDeg(d.pos.x, d.pos.z).toFixed(0)}°`)).toEqual([]);
+      }
       // the floor-width profile along the road: walkable ground (≤ 45°, within 1.5 m of the floor's level) round the
       // road's x, per 10 m of z
       const prof: string[] = [];
@@ -122,7 +130,7 @@ describe('the tight valley (cut 1A)', () => {
       });
       console.log(
         `1A seed ${seed}: gate ${gateW.toFixed(1)} m; slide band ≥ ${lowest.toFixed(1)} m of rise, ${Math.min(...body.map((q) => q.slideMinDeg)).toFixed(0)}–${Math.max(...body.map((q) => q.slideMaxDeg)).toFixed(0)}°, toe ${Math.min(...body.map((q) => q.toeRise)).toFixed(1)}–${Math.max(...body.map((q) => q.toeRise)).toFixed(1)} m ≤ ${Math.max(...body.map((q) => q.toeMaxDeg)).toFixed(0)}°, top ≥ ${Math.min(...body.map((q) => q.top)).toFixed(0)} m; 25° look (spawn → glade, ${looks.length} looks) hits ${Math.min(...looks.map((q) => q.rayHit?.r ?? 99)).toFixed(0)}–${Math.max(...looks.map((q) => q.rayHit?.r ?? 0)).toFixed(0)} m out, ≥ ${Math.min(...looks.map((q) => q.rayHit?.y ?? 0)).toFixed(1)} m up; floor ${prof.join(' · ')}\n` +
-          `  stretch coverage ${covered}/${cells} = ${((covered / Math.max(1, cells)) * 100).toFixed(1)} % (canes ${canes}, undergrowth ${under}); valley flood ${valley.reached} cells, crossed ${valley.crossed}; view lane solids ${inLane.length}`,
+          `  stretch coverage ${covered}/${cells} = ${((covered / Math.max(1, cells)) * 100).toFixed(1)} % (canes ${canes}, undergrowth ${under}); valley flood ${valley.reached} cells, crossed ${valley.crossed}; view lane solids ${inLane.length}\n  slope forest ${JSON.stringify(p.slopeForest)} (leg 1: ${lv.decor.filter((d) => (d.tag ?? '').includes('slope') && d.pos.z < tv.revealZ).length}); decor total ${lv.decor.length}`,
       );
       // THE REVEAL: from the road's last bamboo-edge point (eye 1.6 m) the first fort's camp (its centre 2 m up, its
       // corners at palisade height, 3 m up), and the bridge are in view over the ground
