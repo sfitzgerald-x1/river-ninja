@@ -26,6 +26,7 @@ import { buildHudView, throwShuriken, type EnemyActor } from '../../mechanics/sh
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { KnockdownDummy } from './knockdown';
 import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
@@ -77,6 +78,8 @@ const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   drop8: { x: -14, y: 8.01, z: -9.3 },
   // the centre of a ring of four real, alerted blades (createNinja): the depth bench's 4-squad, to feel the rhythm
   squad: { x: -12, y: 0, z: -5 },
+  // 17.5 m south of the middle arena dummy: a run-up for the sprint attack / slide cut (?demo=sprint / slide)
+  lane: { x: -16, y: 0, z: -14 },
 };
 const SQUAD = new URLSearchParams(location.search).get('at') === 'squad';
 // the POC plays with every combat-depth rule on (rhythm is still off by default in the game until a cross-team test
@@ -124,7 +127,8 @@ function build(): World {
   const kit = createCombatKit();
   const player = createPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
   sim.add(player); // the player first: enemies see this step's state
-  const ninja = (id: number, x: number, z: number) => new TrainingDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
+  // light dummies get the KNOCKDOWN reaction (a slide attack's leg cut puts them down); the gold shogun does not
+  const ninja = (id: number, x: number, z: number) => new KnockdownDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
   const dummies = [
     ninja(50, -20, 2),
     ninja(51, -16, 3.5),
@@ -208,8 +212,49 @@ let dropRing: { to: Vec3; radius: number; until: number } | null = null;
  * `?demo=dive` (with ?at=drop4 / drop8): after 1.5 s the POC walks the player off the platform toward its dummy, dives
  * as soon as he falls and switches to ¼× slow motion — a hands-free look at the drop attack (headless screenshots).
  */
-const DEMO_DIVE = new URLSearchParams(location.search).get('demo') === 'dive';
+const DEMO = new URLSearchParams(location.search).get('demo');
+const DEMO_DIVE = DEMO === 'dive';
 let demoPhase: 'wait' | 'walk' | 'fall' | 'done' = DEMO_DIVE ? 'wait' : 'done';
+/**
+ * `?demo=sprint` / `?demo=slide` (with ?at=lane): after 1 s the POC sprints the player at the middle dummy; at 4.5 m it
+ * sprint-attacks (sprint) — or at 6.5 m it slides and cuts its legs once the slide has lasted minSlideTime (slide) — and
+ * switches to ¼× slow motion with F1 on (headless screenshots of the C3 moves).
+ */
+let specialPhase: 'wait' | 'run' | 'slide' | 'done' = DEMO === 'sprint' || DEMO === 'slide' ? 'wait' : 'done';
+function demoSpecial(i: InputState): void {
+  if (specialPhase === 'done') return;
+  if (specialPhase === 'wait') {
+    if (W.sim.time >= 1) specialPhase = 'run';
+    return;
+  }
+  const target = W.dummies.find((d) => d.id === 51)!;
+  const dist = Math.hypot(target.pos.x - W.player.pos.x, target.pos.z - W.player.pos.z);
+  i.move = { x: 0, y: 1 };
+  i.cameraYaw = 0;
+  if (specialPhase === 'run') {
+    i.down.sprint = true;
+    if (DEMO === 'sprint' && dist <= 4.5) {
+      i.pressed.attack = true;
+      i.down.attack = true;
+      slowmo = 0.25;
+      debug = true;
+      specialPhase = 'done';
+    } else if (DEMO === 'slide' && dist <= 6.5) {
+      i.pressed.sneak = true;
+      i.down.sneak = true;
+      specialPhase = 'slide';
+    }
+    return;
+  }
+  i.down.sneak = true;
+  if (W.player.motor.mode === 'slide' && W.player.motor.modeTime >= 0.12) {
+    i.pressed.attack = true;
+    i.down.attack = true;
+    slowmo = 0.25;
+    debug = true;
+    specialPhase = 'done';
+  }
+}
 function demoDive(i: InputState): void {
   if (demoPhase === 'done') return;
   if (demoPhase === 'wait') {
@@ -706,6 +751,7 @@ pocOverlay('Combat & Weapons', [
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
   'Left click when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, left click lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · Z: sentry on / off',
+  'Sprint (hold Shift) + left click: a rush slash that pushes the enemy back · slide (Ctrl / C while sprinting) + left click: a leg cut that knocks light enemies down (?at=lane&demo=sprint / slide)',
   'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open. It needs a real height advantage (a roof, ledge, wall or a wall kick — never a jump from the same ground) · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
   'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
@@ -742,6 +788,7 @@ const loop = new Loop({
     if (i.pressed.pause) paused = !paused;
     if (paused) return;
     demoDive(i);
+    demoSpecial(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;

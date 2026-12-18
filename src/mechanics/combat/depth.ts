@@ -41,7 +41,7 @@ export const DEPTH = {
   // at strike distance. While charging the body moves only by the player's own move input (charge move speed), and a
   // run-in brakes to it at `chargeBrake` m/s² (from a 12.5 m/s sprint to a stop in 0.125 s).
   footPlant: true,
-  stepFrac: { swipe: [0.4, 0.4, 0.4] as [number, number, number], riposte: 0.8, spin: 0.4 },
+  stepFrac: { swipe: [0.4, 0.4, 0.4] as [number, number, number], riposte: 0.8, spin: 0.4, sprint: 0.8 },
   /**
    * The riposte's dash keeps its 2.64 m reach on a gentler curve: over 0.8 of its start-up + active, a PLATEAU ease-out
    * (speed ∝ 1 − u^k, still zero at the plant) — peak (k + 1) / k × distance / time = 37.5 m/s (the quadratic curve at

@@ -9,7 +9,7 @@
 // BOTS see only what a player could see: character / projectile VIEWS, the player's own HUD and the event stream
 // (telegraphs, hits, perfect dodges, their own swipes). They never read enemy internals. Each bot is a closure
 // (it may remember what it saw) returning the step's InputState.
-import type { CharacterView, EnemySpawn, GameEvents, InputState, Level, ProjectileView } from '../../core/contract';
+import type { CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, PLAYER } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, PLAYER } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -368,6 +368,146 @@ export const throwThenSword =
       opened = true;
       return bot(s);
     };
+  };
+
+/**
+ * SPRINT-ATTACK LOOP (C3 fairness): back off to ≥ 8 m, sprint at the nearest enemy, sprint-attack from ≤ 4.5 m, wait
+ * out the recovery, repeat. Never dodges.
+ */
+export const sprintLoopBot: BotMaker = () => {
+  let phase: 'back' | 'run' | 'rec' = 'back';
+  let until = 0;
+  let runFrom = 0;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const d = s.dist(near);
+    if (phase === 'back') {
+      if (d >= 8 || s.t >= until + 1.5) {
+        phase = 'run';
+        runFrom = s.t;
+      }
+      return s.aim(s.chest(near), ['back']);
+    }
+    if (phase === 'run') {
+      if (d <= 4.5 && s.t - runFrom >= COMBAT.sprintAttack.minSprint + 0.1) {
+        phase = 'rec';
+        until = s.t + COMBAT.sprintAttack.startup + COMBAT.sprintAttack.active + COMBAT.sprintAttack.recovery + 0.15;
+        return s.aim(s.chest(near), ['forward', 'sprint'], ['attack']);
+      }
+      if (s.t - runFrom > 3) phase = 'back';
+      return s.aim(s.chest(near), ['forward', 'sprint']);
+    }
+    if (s.t >= until) {
+      phase = 'back';
+      until = s.t;
+    }
+    return s.aim(s.chest(near));
+  };
+};
+
+/**
+ * SLIDE-CUT LOOP (C3 fairness): back off to ≥ 9 m, sprint at the nearest, slide from ≤ 6 m, cut its legs, then mash
+ * swipes for 1 s on the (hopefully) downed blade, repeat. Never dodges.
+ */
+export const slideLoopBot: BotMaker = () => {
+  let phase: 'back' | 'run' | 'slide' | 'mash' = 'back';
+  let t0 = 0;
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const d = s.dist(near);
+    if (phase === 'back') {
+      if (d >= 9 || s.t - t0 >= 1.8) {
+        phase = 'run';
+        t0 = s.t;
+      }
+      return s.aim(s.chest(near), ['back']);
+    }
+    if (phase === 'run') {
+      if (d <= 6 && s.t - t0 >= 0.6) {
+        phase = 'slide';
+        t0 = s.t;
+        return s.aim(s.chest(near), ['forward', 'sprint', 'sneak'], ['sneak']);
+      }
+      if (s.t - t0 > 3) {
+        phase = 'back';
+        t0 = s.t;
+      }
+      return s.aim(s.chest(near), ['forward', 'sprint']);
+    }
+    if (phase === 'slide') {
+      if (s.t - t0 >= COMBAT.slideAttack.minSlideTime + 0.03) {
+        phase = 'mash';
+        t0 = s.t;
+        return s.aim(s.chest(near), ['forward', 'sneak'], ['attack']);
+      }
+      return s.aim(s.chest(near), ['forward', 'sneak']);
+    }
+    if (s.t - t0 >= 1.0 + COMBAT.slideAttack.recovery) {
+      phase = 'back';
+      t0 = s.t;
+      return s.aim(s.chest(near));
+    }
+    const press = d <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return approach(s, near, press ? ['attack'] : []);
+  };
+};
+
+/** An opener for `inner`: back off to ≥ `gap` m once, then a sprint attack ('sprint') or a slide cut ('slide'). */
+export const withOpener =
+  (move: 'sprint' | 'slide', inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    const opener = move === 'sprint' ? sprintLoopBot(rng) : slideLoopBot(rng);
+    let done = false;
+    let started = -1;
+    return (s) => {
+      if (done) return bot(s);
+      if (started < 0) started = s.t;
+      const i = opener(s);
+      // the opener's first strike has happened (and a beat after it): hand over
+      if (s.events.some((e) => e.type === 'swipe' && (e.p as { kind?: string }).kind === move) || s.t - started > 4) done = true;
+      return i;
+    };
+  };
+
+/**
+ * A KNOCKDOWN stand-in around any enemy (until the enemies module implements shared KNOCKDOWN): a surviving 'legSweep'
+ * hit puts it down for KNOCKDOWN.down + getUp — it does not update (no AI, no attacks), reads 'knockdown', takes
+ * damage normally, the down time is never extended — then KNOCKDOWN.immunity of only-flinch. Bench only.
+ */
+export const withKnockdown =
+  (make: EnemyMaker): EnemyMaker =>
+  (spawn, level, deps) => {
+    const inner = make(spawn, level, deps);
+    let downT = 0;
+    let immuneT = 0;
+    return new Proxy(inner, {
+      get(t, k) {
+        if (k === 'update')
+          return (ctx: SimContext) => {
+            if (downT > 0 && t.alive()) {
+              downT -= ctx.dt;
+              if (downT <= 0) immuneT = KNOCKDOWN.immunity;
+              return;
+            }
+            immuneT = Math.max(0, immuneT - ctx.dt);
+            t.update(ctx);
+          };
+        if (k === 'receiveHit')
+          return (hit: HitInfo, ctx: SimContext) => {
+            const r = t.receiveHit(hit, ctx);
+            if (r.applied && !r.killed && (hit.kind as string) === 'legSweep' && downT <= 0 && immuneT <= 0) downT = KNOCKDOWN.down + KNOCKDOWN.getUp;
+            return r;
+          };
+        if (k === 'view') return () => (downT > 0 && t.alive() ? { ...t.view(), anim: 'knockdown' as CharacterView['anim'], telegraph: undefined } : t.view());
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
   };
 
 // ------------------------------------------------------------------------------------------------ the fight

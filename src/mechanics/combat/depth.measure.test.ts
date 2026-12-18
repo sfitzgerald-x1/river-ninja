@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { decentBot, diveLoopBot, fight, fromAbove, HEADER, throwThenSword, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { decentBot, diveLoopBot, fight, fromAbove, HEADER, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -106,6 +106,24 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
       Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: auto });
       lines.push(row(name, runCohort({ ...base, bot, size: 4 })));
     }
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('SPECIAL (C3): sprint-attack / slide-cut loops and SKILLED openers — main blades and a KNOCKDOWN stand-in (ALL ON)', () => {
+    if (env.ONLY && !'SPECIAL'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const kd = withKnockdown(createNinja);
+    const lines = ['── SPECIAL · 4-squad · 15 layouts (ALL ON) · "KD" = blades wrapped in the bench KNOCKDOWN stand-in', HEADER];
+    for (const [name, bot, enemy] of [
+      ['SPRINT LOOP', sprintLoopBot, createNinja],
+      ['SLIDE LOOP', slideLoopBot, createNinja],
+      ['SLIDE LOOP KD', slideLoopBot, kd],
+      ['SKILLED', skilledBot(hintFor()), createNinja],
+      ['SKILLED sprint opener', withOpener('sprint', skilledBot(hintFor())), createNinja],
+      ['SKILLED slide opener KD', withOpener('slide', skilledBot(hintFor())), kd],
+    ] as [string, BotMaker, FightOpts['enemy']][])
+      lines.push(row(name, runCohort({ ...base, enemy, bot, size: 4 })));
     Object.assign(DEPTH, DEFAULTS);
     console.log(lines.join('\n'));
     expect(true).toBe(true);

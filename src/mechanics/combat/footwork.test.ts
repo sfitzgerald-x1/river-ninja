@@ -111,7 +111,7 @@ describe('FOOT PLANT: one front-loaded step per attack, then planted (real playe
     });
   }
 
-  it('after a sprint entry: the swipe step replaces the run (no glide), then planted', () => {
+  it('after a sprint entry: the attack (a SPRINT ATTACK, C3) is one front-loaded step that replaces the run (no glide), then planted', () => {
     const w = arena('flat');
     w.settle();
     for (let k = 0; k < 50; k++) w.step(w.input(['forward', 'sprint']));
@@ -127,7 +127,9 @@ describe('FOOT PLANT: one front-loaded step per attack, then planted (real playe
       track.push(flat(w));
     }
     // the swipe's last step is planted too (index = the last step combat still ran the swipe)
-    checkCurve(track, swipeStepEnd(0, 'normal'), track.length - 2, 'sprint entry');
+    const S = COMBAT.sprintAttack;
+    expect(w.directives.some((d) => (d.anim?.anim as string | undefined) === 'sprintAttack')).toBe(true);
+    checkCurve(track, stepAt(DEPTH.stepFrac.sprint * (S.startup + S.active)), track.length - 2, 'sprint entry');
   });
 
   it('with a target: the step stops at strike distance and the feet stay planted while the hit lands', () => {
