@@ -5,12 +5,13 @@ import { Heightfield } from '../core/terrain';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, largestFlat, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 vi.setConfig({ testTimeout: 120_000 });
 const CROSSINGS = new Map<number, string>();
+const CONTAINS = new Map<number, string>();
 const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 
 /** The rock solids the terrain adds (relief + landforms): everything but trunks. */
@@ -30,9 +31,7 @@ describe('the ascent relief', () => {
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
       // the level is valid
-      // (bamboo is decor only now — the user's ruling; the world validator on this branch still wants a trunk under every
-      // cane until the structures coder's update lands: that one stale rule is set aside here, remove after merging it)
-      expect(validateLevel(lv).filter((f) => !/\(bamboo\) at .*trunk solids centred on it/.test(f) && !/more tree problems/.test(f))).toEqual([]);
+      expect(validateLevel(lv)).toEqual([]);
       // pads flat at their y (± 0.2 m) off any path at another height (the toll road climbs 0.43 m inside the camp pad)
       const pads = padErrors(lv, ASCENT, p.info);
       for (const e of pads) expect(e.err, `${e.id} pad`).toBeLessThanOrEqual(0.2);
@@ -44,7 +43,7 @@ describe('the ascent relief', () => {
       }
       // the hilltop is in view from the spawn grove's north edge and the pond's south shore
       const sights = sightTargets(ASCENT).map((st) => ({ name: st.name, ...sightClearance(lv, st.from, st.to) }));
-      for (const s of sights) expect(s.min, s.name).toBeGreaterThan(0.5);
+      for (const s of sights) expect(s.min, `${s.name} at (${s.at.map((v) => v.toFixed(1))})`).toBeGreaterThan(0.5);
       // water: the river's surface never rises downstream; the pond is still, ≥ 1.2 m deep in its middle ring, its rim
       // shallow (≤ 0.4 m over the first 2 m), the island dry to ≥ 6.5 m from its centre, the north landing dry
       const r = lv.rivers[0];
@@ -73,6 +72,42 @@ describe('the ascent relief', () => {
       }
       expect(deepest).toBeGreaterThanOrEqual(1.2);
       expect(hf.height(-30, -15.5), 'north landing dry').toBeGreaterThan(pond.surfaceY + 0.05);
+      // the island's bank: ≥ 0.5 m of depth change within 1 m of its edge all round
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+        const at = (rr: number) => hf.height(isl.centre[0] + Math.cos(a) * rr, isl.centre[1] + Math.sin(a) * rr);
+        expect(at(isl.r) - at(isl.r + 1), `island bank at ${a.toFixed(2)}`).toBeGreaterThanOrEqual(0.5);
+      }
+      // ARENA PERCHES (a perch the boss cannot reach lets the player farm it): inside each arena's pad + 6 m nothing
+      // standable stands > 2.6 m over the floor unless its top is ≥ 2 × 2 m flat with 3 m of headroom
+      // (judged on what the player can stand on: the cells the containment flood reaches from that arena — a fin of the
+      // next shelf 9 m over the floor is no perch; the last arena, without a flood, is judged on everything)
+      const perchProblems: string[] = [];
+      const contAll = containmentReport(lv, ASCENT, p.info);
+      const T = lv.terrain;
+      const vIdx = (x: number, z: number) => Math.round((z - T.originZ) / T.cellSize) * T.cols + Math.round((x - T.originX) / T.cellSize);
+      for (const st of ASCENT.stops.filter((q) => q.boss && q.pad)) {
+        const P = st.pad!;
+        const mask = contAll.find((c) => c.arena === st.id)?.mask;
+        const reach = (x: number, z: number) => !mask || mask[vIdx(x, z)] === 1;
+        for (const so of lv.solids) {
+          const b = so.box;
+          if (b.max.x < P.x0 - 6 || b.min.x > P.x1 + 6 || b.max.z < P.z0 - 6 || b.min.z > P.z1 + 6 || b.max.y <= st.y + 2.6) continue;
+          if (!reach((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2)) continue;
+          if (so.tag === 'trunk' && !so.climbable) continue;
+          const wide = b.max.x - b.min.x >= 2 && b.max.z - b.min.z >= 2;
+          const headroom = !lv.solids.some((o) => o !== so && o.box.min.y > b.max.y && o.box.min.y < b.max.y + 3 && o.box.max.x > b.min.x && o.box.min.x < b.max.x && o.box.max.z > b.min.z && o.box.min.z < b.max.z);
+          if (!wide || !headroom) perchProblems.push(`${st.id}: ${so.tag ?? 'solid'} ${so.id} top ${(b.max.y - st.y).toFixed(1)} m over the floor`);
+        }
+        for (let x = P.x0 - 6; x <= P.x1 + 6; x += 2)
+          for (let z = P.z0 - 6; z <= P.z1 + 6; z += 2) {
+            const y = hf.height(x, z);
+            if (y <= st.y + 2.6 || hf.slopeDeg(x, z) > 50 || !reach(x, z)) continue;
+            // a 2 × 2 m flat square at this vertex (any of the four round it)
+            const flat = [[0, 0], [-2, 0], [0, -2], [-2, -2]].some(([ox, oz]) => [[0, 0], [2, 0], [0, 2], [2, 2]].every(([dx, dz]) => Math.abs(hf.height(x + ox + dx, z + oz + dz) - y) <= 0.4));
+            if (!flat) perchProblems.push(`${st.id}: ground (${x}, ${z}) ${(y - st.y).toFixed(1)} m over the floor, no 2 × 2 m top`);
+          }
+      }
+      expect(perchProblems.slice(0, 6)).toEqual([]);
       // the seal: off the paths, no arena's shelf reaches the next arena's
       const by = bypassAnalysis(lv, ASCENT, p.info);
       for (const b of by) expect(b.bypass, `${b.from} → ${b.to}: ${b.trail}`).toBe(false);
@@ -83,6 +118,15 @@ describe('the ascent relief', () => {
       const bs = bypassAnalysis(lv, ASCENT, p.info, { seals: seals.map((q) => q.box) });
       for (const b of bs) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
       CROSSINGS.set(seed, JSON.stringify(stepCrossings(ASCENT, p.info).map((q) => [q.path, q.from, q.to, q.x, q.z])));
+      // CONTAINMENT with the real motor's reach (7.5 m chain cap from any standable, 14 m across, rock / tor / log /
+      // seal tops and climbable tree perches as launch points, seals closed): no arena's flood gets beyond its line, and
+      // every line stands ≥ 8 m over the highest reached standable within 12 m of it on the low side
+      const cont = containmentReport(lv, ASCENT, p.info);
+      CONTAINS.set(seed, cont.map((c) => `${c.arena}: margin ${c.margin.toFixed(2)} m (line (${c.lineAt.join(', ')}) over ${c.lowKind} (${c.lowAt.join(', ')}))${c.crossed ? ` CROSSED at ${c.crossAt}` : ''}`).join(' · '));
+      for (const c of cont) {
+        expect(c.crossed, `${c.arena} crossed: ${c.trail}`).toBe(false);
+        expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
+      }
       // escapes: no pocket on any shelf
       const esc = shelfEscapes(lv, p.info, p.sites);
       for (const e of esc) expect(e.pockets, `shelf ${e.shelf} pocket at ${e.example}`).toBe(0);
@@ -117,6 +161,7 @@ describe('the ascent relief', () => {
           `  pads ${pads.map((e) => `${e.id} ${e.err.toFixed(2)}`).join(' · ')}\n  grades ${grades.map((g) => `${g.id}${g.stairs ? ' (stairs)' : ''} ${g.max.toFixed(0)}°`).join(' · ')}\n` +
           `  sight ${sights.map((s) => `${s.name} ${s.min.toFixed(1)} m`).join(' · ')}; pond deepest ${deepest.toFixed(2)} m\n` +
           `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
+          `  containment ${CONTAINS.get(seed)}\n` +
           `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
           `  landforms ${JSON.stringify(li?.counts)}`,
       );
@@ -146,7 +191,14 @@ describe('the ascent relief', () => {
         zone?.set(b.kind, (zone.get(b.kind) ?? 0) + 1);
         // thick right up to the path edges: 2–6 m off a path
         const pd = p.info.pathD[Math.round((z - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((x - p.info.grid.originX) / 2)];
-        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow') {
+        // (off the sight corridors to the hilltop, where the trees are thinned on purpose)
+        const inSight = sightTargets(ASCENT).some((st) => {
+          const dx = st.to[0] - st.from[0];
+          const dz = st.to[2] - st.from[2];
+          const t = Math.max(0, Math.min(1, ((x - st.from[0]) * dx + (z - st.from[2]) * dz) / (dx * dx + dz * dz)));
+          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 14;
+        });
+        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow' && !inSight) {
           near++;
           if (b.density >= 0.4) dense++;
         }
