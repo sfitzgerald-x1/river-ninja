@@ -19,7 +19,7 @@ describe('four-boss scroll', () => {
   });
   it('prints only the finished score on an unranked victory, even if the running totals differ', () => {
     const { c, lines } = paper();
-    const result = { time: 90.03, kills: 22, bosses: 4, completed: true, at: 0 };
+    const result = { time: 90.03, kills: 22, bosses: 4, completed: true, at: 0, deaths: 0 };
     results(c, 1280, 720, { state: 'won', time: 90, kills: 21, bosses: 3, result, rank: null });
     expect(lines).toEqual(['Victory', '01:30.030', '22 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   });
@@ -41,7 +41,8 @@ describe('four-boss scroll', () => {
     expect(veil(FALLEN_IN, 'dead')).toHaveLength(4);
     // The full-screen wash stays slight (the band behind the text is separate).
     expect(fills[0]).toBeGreaterThanOrEqual(0.25); expect(fills[0]).toBeLessThanOrEqual(0.35);
-    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
+    // (No deaths field: the run makes no claim either way.)
+    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', expect.stringContaining('New run')]);
     expect(fills[0]).toBe(0.925);
   });
   it.each([[1280, 720], [960, 540], [844, 390], [390, 844], [320, 568]])('keeps text clear of the DOM link at %i×%i', (w, h) => {
@@ -89,5 +90,42 @@ describe('four-boss scroll', () => {
     inscription(c, 1200, 800, 5, 0, 'Bandit King');
     inscription(c, 1200, 800, 5, 0, '', '1');
     expect(c.save).not.toHaveBeenCalled();
+  });
+});
+
+describe('deaths', () => {
+  it('prints the real count on a victory, and the "No deaths" flourish only when it is actually 0', () => {
+    for (const [deaths, line] of [[0, 'No deaths'], [1, '1 death'], [3, '3 deaths']] as const) {
+      const { c, lines } = paper();
+      const result = { time: 90, kills: 22, bosses: 4, completed: true, at: 0, deaths };
+      results(c, 1280, 720, { state: 'won', time: 90, kills: 22, bosses: 4, result, rank: null });
+      expect(lines[3]).toBe(line);
+      expect(lines.filter(l => l === 'No deaths').length).toBe(deaths === 0 ? 1 : 0);
+    }
+    // A run that does not track deaths claims nothing.
+    const { c, lines } = paper();
+    results(c, 1280, 720, { state: 'won', time: 90, kills: 22, bosses: 4, result: { time: 90, kills: 22, bosses: 4, completed: true, at: 0 }, rank: null });
+    expect(lines.some(l => /death/i.test(l))).toBe(false);
+  });
+  it('adds the count to the fallen screen when the run tracks it', () => {
+    const { c, lines } = paper();
+    results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses: 2, rank: null, deaths: 4 } as Parameters<typeof results>[3]);
+    expect(lines).toContain('9 kills   ·   2/4 bosses defeated   ·   4 deaths');
+  });
+  it('shows the running count next to the time and kills: faint at 0, dark red once he has fallen', () => {
+    const run = new RunInk();
+    const draw = (deaths?: number) => {
+      const texts: [string, number, string][] = [];
+      const c = new Proxy({ globalAlpha: 1, fillStyle: '', fillText(s: string) { texts.push([s, (this as { globalAlpha: number }).globalAlpha, (this as { fillStyle: string }).fillStyle]); } }, {
+        get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+      }) as unknown as CanvasRenderingContext2D;
+      run.draw(c, 1280, 720, 1, 61, 7, undefined, false, deaths);
+      return texts;
+    };
+    expect(draw().some(([s]) => /death/.test(s))).toBe(false);
+    const none = draw(0).find(([s]) => s === '0 deaths')!;
+    expect(none[1]).toBeLessThan(0.5);
+    const two = draw(2).find(([s]) => s === '2 deaths')!;
+    expect(two[1]).toBe(1); expect(two[2]).not.toBe(none[2]);
   });
 });
