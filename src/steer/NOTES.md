@@ -32,24 +32,16 @@ game unless the user decides it should be. Nothing under `src/core`, `src/mechan
 - POC page: `pages/steer.html` (`src/poc/steer/main.ts`). URL options: `?valley`, `?bot=<scenario>`, `?debug`.
   `src/poc/steer/capture.mjs` records headless screenshots and webm video of a bot run.
 
-## Porting into the main game (once the user confirms the feel)
+## Stage 2: ported into the game (game.html)
 
-Main keeps every module it has. The port changes the wiring in `src/game/main.ts` (captain) only:
+User: *"Movement yes, but the locked over the shoulder camera is really difficult to use … You should attack in the
+direction you are looking/clicking"*. The game keeps its own camera, and only the movement changes:
 
-1. **Input mapping.** Each fixed step: `raw = input.sample(dt)`, then `i = steer.update(raw, subject, dt)`, where
-   `subject` is the player's motor `{ mode, pos, vel, yaw, wallNormal, sprinting }` plus the lock target's feet. Then set
-   `i.cameraPitch / cameraPos / aimDir` from the camera and step the sim with `i`.
-   - If `steer.sincePivot === 0`, call `cam.snapBehind()`.
-   - Build the player with `combat: steerCombat(kit.combat, () => steer.hint)`. It only adds `faceYaw` when combat sets
-     no facing of its own: turning on the spot, and facing the target while circle-strafing.
-   - The lock target id is `player.currentDirective().targetId`. A FREE directive carries none, so keep the last one,
-     as `SteerSession.lockActor` does.
-2. **Camera.** Replace `ThirdPersonCamera` with `new ChaseCamera('hybrid')`.
-   - Each frame: `cam.look(input.takeLook(dt))`, then `cam.update(subject(interpolated feet), dt, sim.physics)`.
-   - Delete main's `followYaw`; the recentre is built in.
-   - `ChaseCamera` implements `CameraRig` (`position / target / fov / shake`) and `CameraSource` (`yaw / pitch /
-     position / forward()`), so `stage.applyCamera(cam)` and `input.camera = cam` work as they are.
-   - Bind snap-behind to a free left-hand key (the POC uses Z).
-3. **Contract / docs.** `InputState.move` stays camera-relative for the motor: the steering layer supplies the
-   heading as `cameraYaw`. Nothing in `src/core` or `src/mechanics` has to change. Only the controls text
-   (`contract.ts` comments, the HUD's key lessons) would move from "camera-relative WASD" to "W runs, A/D steer".
+- `src/game/main.ts`: `const steer = new SteerDriver(spawnYaw)`. The player is built with
+  `createPlayer(sim, level, (c) => steer.wrapCombat(c))`, and each fixed step runs `si = steer.map(input.sample(dt), player, dt)`.
+- `src/game/registry.ts`: `createPlayer` takes an optional `wrapCombat`.
+- Camera fields stay truthful. Combat gets the real `cameraYaw` and the raw stick; combat owns "attack where you look"
+  (rn/combat 3557a67). The motor gets the steered heading as a camera-relative `move`.
+- The HUD's controls text lives in `src/ui/controls.ts` (VFX & HUD owner). It still says "W A S D · Move relative to the
+  camera"; the requested text is "W run · A/D steer · S turn around · mouse look".
+- The comparison builds are on `pages/steer.html`: `?hybrid` (stage 1.5) and `?chase` (stage 1).
