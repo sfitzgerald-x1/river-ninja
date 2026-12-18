@@ -121,7 +121,9 @@ function toriiAlong(b: LevelBuilder): void {
         const clear = [-1, 1].every((s) => {
           const px = x + cx * s * TORII.postX * sc;
           const pz = z + cz * s * TORII.postX * sc;
-          return b.query(box3(px - 1.2, -1e4, pz - 1.2, px + 1.2, 1e4, pz + 1.2)).every((o) => o.tag === 'temple-step');
+          // …and never on another path's walked band (a corner where two paths meet)
+          const onPath = ASCENT.paths.some((q) => q.points.some((pt, k) => k > 0 && Math.hypot(...nearestOn(q.points[k - 1], pt, px, pz)) < q.width / 2 + 0.3));
+          return !onPath && b.query(box3(px - 1.2, -1e4, pz - 1.2, px + 1.2, 1e4, pz + 1.2)).every((o) => o.tag === 'temple-step');
         });
         // no torii within 18 m of a seal: a post top there would be a relay over the hard line
         const nearSeal = SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 18 + TORII.postX);
@@ -305,8 +307,9 @@ function riverCrossings(b: LevelBuilder): void {
     const deck = r3(Math.max(r.y + 1.0, b.th(c.x, c.z - half), b.th(c.x, c.z + half)));
     const z0 = r3(c.z - half);
     const z1 = r3(c.z + half);
-    b.solid(box3(c.x - 1.8, r3(deck - 0.35), z0, c.x + 1.8, deck, z1), 'wood', { tag: 'bridge', group: G });
-    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.1 : c.x + 1.8, deck, z0 + 0.6, sx < 0 ? c.x - 1.8 : c.x + 2.1, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
+    b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
@@ -316,7 +319,8 @@ function riverCrossings(b: LevelBuilder): void {
     const r = riverAt(b, c.x, c.z);
     const across = r.half / Math.max(0.3, Math.abs(r.dx)) + 0.2;
     const top = r3(r.y + 0.3);
-    for (let z = c.z - across + 0.55; z <= c.z + across - 0.55 + 1e-6; z += 1.5) b.grounded(rectXZ(c.x - 0.55, r3(z - 0.55), c.x + 0.55, r3(z + 0.55)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+    // stones 1.2 m across, touching: a walk across, no jump (no gap to wedge a body)
+    for (let z = c.z - across + 0.6; z <= c.z + across - 0.6 + 1e-6; z += 1.2) b.grounded(rectXZ(c.x - 0.6, r3(z - 0.6), c.x + 0.6, r3(z + 0.6)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
   {
@@ -882,7 +886,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
-  (level as Level & { falls?: unknown }).falls = water.falls;
+  level.falls = water.falls;
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
