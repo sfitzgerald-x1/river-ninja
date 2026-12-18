@@ -8,6 +8,8 @@ import { stroke, sweepBearing, swing } from './strikes';
 const axis = new T.Vector3(0, 0, 1);
 const sides = [-1, 1];
 const inkDuration = 0.3;
+const brake = 0.08;
+const pullTime = inkDuration - brake / 2;
 // The master grows around the same katana. Its local +Z runs from the
 // grip to the point; leave the cross-section fitted to his gauntlets.
 const pointZ = 1.059 * 1.85;
@@ -74,9 +76,11 @@ export class Disciplines {
       if (swipe) this.inkCentre.copy(swipe.pos);
       this.inkRadius = swipe?.radius ?? 2.6;
     } else if (v.anim === 'stagger') {
-      // Without the lunge the ink covers more of the arc. Give that
-      // longer stroke another 14 ms to retract on a poise break.
-      this.inkAge += (agile ? 1.5 : 1.4) * dt;
+      // On a scaled cut the body can close the remaining ink span in
+      // 100 ms. Dry it in that time, limiting the pull to 6.5 m/s.
+      const pull =
+        v.height > 2 && this.inkLength > 0 ? Math.min(3, (6.5 * pullTime) / this.inkLength) : agile ? 1.5 : 1.4;
+      this.inkAge += pull * dt;
     } else if (v.anim === 'attack' || v.anim === 'recover') this.inkAge += dt;
     else this.inkAge = Infinity;
     if (this.inkAge >= inkDuration) this.inkCentre.copy(v.pos);
@@ -108,7 +112,6 @@ export class Disciplines {
   // Use the free offhand slot in the same costume batch; neither the
   // steel nor the arm length changes to fake the final span of the arc.
   inkEdge(steel: T.Matrix4, edge: T.Matrix4, v: CharacterView, yaw: number) {
-    const brake = 0.08;
     const remaining = inkDuration - this.inkAge;
     if (remaining <= 0) return edge.makeScale(0, 0, 0);
     const tip = this.point.set(0, 0, pointZ).applyMatrix4(steel);
@@ -127,7 +130,7 @@ export class Disciplines {
     // Constant pull, easing to a stop over the last 80 ms. The average
     // speed in that interval is half the initial speed.
     const travel = remaining < brake ? remaining ** 2 / (2 * brake) : remaining - brake / 2;
-    const fraction = travel / (inkDuration - brake / 2);
+    const fraction = travel / pullTime;
     // Shorten the rest of the fade too: no pause or regrowth when the
     // wrist returns after a forward step clipped the ink.
     if (this.inkAge === 0) this.inkLength = limit;

@@ -421,8 +421,9 @@ it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 
       shown = 0,
       tick = 0;
     w.sim.events.on('swipe', (e) => {
-      cue = { ...e, radius: 2.6 };
-      rig.swipe(cue);
+      // The wedge stays at 2.6 m on both the live and larger producers.
+      cue = e;
+      rig.swipe(e);
       contacts++;
     });
     expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
@@ -435,7 +436,7 @@ it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 
         tick++;
       }
       const v = w.master.view();
-      v.height = 2.5;
+      if (v.height === 2) v.height = 2.5; // simulate size only on the old producer
       v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
       rig.pose(v, 1 / hz);
       const steel = rig.parts.sword.matrixWorld;

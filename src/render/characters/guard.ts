@@ -97,6 +97,7 @@ export class Guard {
   private switching = false;
   private valid = false;
   private grip = new T.Vector3();
+  private advance = 0;
   private offset = new T.Vector3();
   private edge = new T.Quaternion();
   private size = new T.Vector3();
@@ -194,6 +195,12 @@ export class Guard {
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
     const carry = dt > 0 && this.recorded && this.origin.distanceToSquared(v.pos) <= 2.25;
     const returning = active && !this.active && carry;
+    // The cut's step can continue after poise breaks. Leave the outgoing
+    // wrist in place as the body catches up, until it reaches close guard.
+    this.advance =
+      master && carry && v.height > 2 && v.anim === 'stagger'
+        ? Math.max(0, (v.pos.x - this.origin.x) * Math.sin(v.yaw) + (v.pos.z - this.origin.z) * Math.cos(v.yaw))
+        : 0;
     // A single idle tick between attacks may never reach the renderer.
     // Begin from the last displayed boots on *any* grounded wind-up entry.
     const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
@@ -579,6 +586,7 @@ export class Guard {
       this.offset.sub(this.grip);
     }
     if (this.transfer < 1 && this.size.x) {
+      if (this.advance) this.grip.z -= Math.min(this.advance, Math.max(0, this.grip.z - 0.29));
       // With the lower pommel the rising cut has farther to travel. Lead
       // with the grip instead of accelerating twice at mid-windup.
       const t = lifting ? 1 - (1 - this.transfer) ** 2 : smoothstep(0, 1, this.transfer);
