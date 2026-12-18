@@ -43,6 +43,9 @@ export class SwingGate {
   private amount=0;
   private target=0;
   private solid=false;
+  private animated=false;
+  private openingTime=0;
+  private lastFrame=0;
   private struck=-Infinity;
 
   constructor(gate:Box3, fort:Doorway, material:T.Material) {
@@ -60,6 +63,21 @@ export class SwingGate {
       forms.door(width,height,depth);
       const panel=forms.mesh(material);
       panel.geometry.translate(width/2,height/2,back);
+      // Rebate the meeting stile (including straps, core and studs). A
+      // rectangular outside corner sweeps a radius hypot(width, depth),
+      // cutting into the opposite panel before latch. This straight bevel
+      // lies inside the hinge circle; by convexity so does every triangle.
+      // Keep the court face full width so the shut seam is light-tight.
+      const p=panel.geometry.attributes.position;
+      const rebate=width-Math.sqrt(Math.max(0,width*width-depth*depth))+.003;
+      for(let i=0;i<p.count;i++) {
+        // Taper all courses together. Clamping just their tips would put
+        // the core and the straps on the very same plane as the stile.
+        const reach=width-rebate*Math.abs(p.getZ(i))/depth;
+        p.setX(i,Math.max(0,p.getX(i)*reach/width));
+      }
+      panel.geometry.computeBoundingBox();panel.geometry.computeBoundingSphere();
+      panel.visible=false;
       panel.position.copy(hinge);
       panel.rotation.y=open;
       panel.castShadow=panel.receiveShadow=true;
@@ -72,9 +90,10 @@ export class SwingGate {
     this.impact.visible=false;
   }
 
-  closing(seconds:number) {
+  closing(seconds:number,at=this.time) {
     if(this.target===1) return;
-    this.swing(1,seconds);
+    this.animated=true;
+    this.swing(1,seconds,at);
   }
 
   set closed(value:boolean) {
@@ -84,7 +103,8 @@ export class SwingGate {
     } else {
       if(!this.target) return;
       // An aborted swing hasn't hit the stop. No dust or phantom impact.
-      this.swing(0,this.reopen*this.amount);
+      this.swing(0,this.animated ? this.reopen*this.amount : 0);
+      this.animated=false;
     }
     if(this.solid!==value) {
       this.solid=value;
@@ -95,25 +115,36 @@ export class SwingGate {
     }
   }
 
-  private swing(target:number,seconds:number) {
+  private swing(target:number,seconds:number,at=this.time) {
     this.from=this.amount;
     this.target=target;
-    this.start=this.time;
+    this.start=at;
+    this.openingTime=0;
+    if(!target) this.lastFrame=performance.now();
     this.duration=Math.max(0,seconds);
-    if(!this.duration) this.place(target);
+    this.place(this.duration ? this.from : target);
   }
 
-  update(time:number) {
-    // Rebase without a jump on a sim clock reset. Render dt never moves a leaf.
+  update(time:number,dt?:number) {
+    // Closing is authoritative sim time, including multi-tick render gaps.
+    // On victory the sim stops. Advance the non-solid return and its dust
+    // with the later clock, never adding a render frame to a sim tick.
     if(time<this.time) { this.start+=time-this.time;this.struck+=time-this.time; }
     this.time=time;
+    if(!this.target && (this.duration||this.impact.visible)) {
+      // game/main also zeros dt at end-of-run. Only a non-solid return
+      // may use wall time; a paused close must stay on the exact sim tick.
+      const now=performance.now();
+      const elapsed=dt===0 ? (now-this.lastFrame)/1000 : dt??0;
+      this.lastFrame=now;
+      this.openingTime=Math.max(time-this.start,this.openingTime+Math.max(0,elapsed));
+      time=this.start+this.openingTime;
+    }
     if(this.duration) {
-      const t=Math.min(1,(time-this.start)/this.duration);
-      let ease=T.MathUtils.smoothstep(t,0,.84);
-      // One small recoil inside the arc before the latch; never cross the stop.
-      if(t>.84 && t<1) ease-=.012*Math.sin(Math.PI*(t-.84)/.16)**2;
-      this.place(this.from+(this.target-this.from)*ease);
-      if(t>=1) this.duration=0;
+      const t=(time-this.start)/this.duration;
+      const ease=T.MathUtils.smoothstep(t,0,1);
+      if(t>=1-1e-9) this.duration=0;
+      this.place(this.duration ? this.from+(this.target-this.from)*ease : this.target);
     }
     if(this.impact.visible) {
       const age=Math.min(1,(time-this.struck)/.32);
@@ -126,6 +157,7 @@ export class SwingGate {
     this.amount=amount;
     for(let i=0;i<this.hinges.length;i++) {
       const {open,turn}=this.hinges[i];
+      this.leaves[i].visible=!!(amount||this.duration);
       this.leaves[i].rotation.y=open+turn*amount;
     }
   }

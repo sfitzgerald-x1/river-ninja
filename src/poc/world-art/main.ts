@@ -370,7 +370,7 @@ window.addEventListener('keydown', e => {
       closed=false;latchAt=Infinity;
     } else {
       const swing=hallGate.gateCloseTime??.9;
-      world.setGateClosing(hallGate.id,swing);
+      world.setGateClosing(hallGate.id,swing,last/1000);
       latchAt=last/1000+swing;
     }
     return;

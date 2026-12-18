@@ -128,7 +128,11 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
-    if(toll) batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+    if(toll) {
+      batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+      const gate=level.forts.find(f=>f.id===1)?.gate;
+      if(gate) batch(toll.bridge.box.min,f=>f.tollJambs(gate));
+    }
     for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
       batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
     }
@@ -235,6 +239,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.cover.push(roof);
     }
     for (const fort of level.forts) if (fort.gate) {
+      forms.gateOpenings.push(fort.gate);
       const door = new SwingGate(fort.gate, fort, formMaterial!);
       this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
@@ -304,8 +309,8 @@ export class InkWorldRenderer implements WorldRenderer {
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
-  setGateClosing(fortId: number, seconds: number) {
-    this.gates.get(fortId)?.closing(seconds);
+  setGateClosing(fortId: number, seconds: number, at?: number) {
+    this.gates.get(fortId)?.closing(seconds,at);
   }
 
   setGateClosed(fortId: number, closed: boolean) {
@@ -317,7 +322,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
-    for (const gate of this.gates.values()) gate.update(time);
+    for (const gate of this.gates.values()) gate.update(time,dt);
     this.sky?.position.copy(camera.position);
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
