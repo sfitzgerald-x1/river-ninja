@@ -169,6 +169,56 @@ describe('motion ink', () => {
   });
 });
 
+describe('player entrance and heavy samurai', () => {
+  it.each(['start', 'respawn'] as const)('splits a heroic upstroke on %s; no phantom cue, only flecks after the snap', reason => {
+    const { bus, vfx, ctx, stamps, drops } = harness();
+    const at = v3(0, 0, -6);
+    if (reason === 'respawn') bus.emit('playerRespawn', { pos: at });
+    bus.emit('playerSpawn', { pos: at, yaw: Math.PI, duration: 0.85, reason });
+    at.x = 20; // the swipe stays at the event position
+    vfx.update(0, [], 0); vfx.update(0.05, [], 0.24);
+    const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+    expect(params.getY(1)).toBe(Stamp.Seal); expect(params.getY(2)).toBe(Stamp.Rise);
+    stamps.getMatrixAt(2, m); expect(Math.abs(m.elements[12])).toBeLessThan(0.2);
+    expect(m.elements[5]).toBeGreaterThan(3);
+    const translate = vi.fn(); ctx.translate = translate;
+    vfx.drawScreen(ctx, 1120, 660, 0.24, vi.fn()); expect(translate).not.toHaveBeenCalled();
+    vfx.update(0.02, [], 0.53);
+    stamps.getMatrixAt(2, m); expect(m.elements[12]).toBeLessThan(-0.6);
+    stamps.getMatrixAt(4, m); expect(m.elements[12]).toBeGreaterThan(0.6);
+    vfx.update(0.5, [], 0.53); expect(stamps.count).toBeGreaterThan(0);
+    vfx.update(0.01, [], 0.86); expect(drops.count).toBeGreaterThan(30);
+    for (let i = 0; i < stamps.count; i++) expect(params.getY(i)).toBe(Stamp.Brush);
+    vfx.update(0.8, [], 1.66); expect(stamps.count + drops.count).toBe(0);
+  });
+
+  it.each(['slash', 'sweep', 'slam', 'thrust'] as const)('widens the heavy %s and cancels when interrupted', kind => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(), m = new T.Matrix4(); actor.pos = v3(0, 0, -10); actor.telegraph = kind;
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: actor.pos, kind, duration: 1 });
+    vfx.update(0, [actor], 0); vfx.update(0.1, [actor], 0.75);
+    stamps.getMatrixAt(0, m); const ordinary = m.elements[0];
+    actor.ninjaClass = 'heavy'; vfx.update(0, [actor], 0.75);
+    stamps.getMatrixAt(0, m); expect(m.elements[0]).toBeGreaterThan(ordinary * 1.3);
+    expect(stamps.count).toBe(5);
+    actor.anim = 'hurt'; actor.telegraph = undefined;
+    vfx.update(0, [actor], 0.75); expect(stamps.count).toBe(0);
+  });
+
+  it('reserves the impact splash for the heavy attacker, not an ordinary heavy flag', () => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup();
+    for (const ninjaClass of ['blade', 'heavy'] as const) {
+      actor.ninjaClass = ninjaClass; vfx.update(0, [actor], 0);
+      bus.emit('hit', { attackerId: 2, targetId: 1, pos: v3(0, 1, -5), damage: 2, heavy: true, killed: false, kind: 'enemySlash', dir: up });
+      vfx.update(0.06, [actor], 0.06);
+      const tiles = stamps.geometry.getAttribute('params');
+      expect(Array.from({ length: stamps.count }, (_, i) => tiles.getY(i)).includes(Stamp.Spill)).toBe(ninjaClass === 'heavy');
+      bus.emit('playerRespawn', { pos });
+    }
+  });
+});
+
 describe('phantoms and archers', () => {
   const from = v3(-2, 0, -4), to = v3(2, 0, -5);
   it('anchors the slash at the phase endpoint, freezes the tell with simulation time and bursts on exit', () => {
