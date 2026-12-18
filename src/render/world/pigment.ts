@@ -294,7 +294,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // Fracture a boulder across the grain, not in concentric rings.
             // Two oblique cuts give each plate a lit cheek and an ink seam.
             vec2 q=tint.gb*2.-1.;
-            vec2 bed=vec2(2.29*q.x+1.77*q.y+.46*p.y, 1.16*p.y+.91*q.x-1.13*q.y);
+            // A seam belongs to the whole bank. Continue it in world space
+            // through overlapping crowns rather than wrapping each solid.
+            vec2 bed=vec2(1.47*p.x+.69*p.z-.44*p.y,1.91*p.y+.57*p.x-.73*p.z);
             vec3 stone=texture2D(field,bed*vec2(.25,.38)).rgb;
             bed+=.51*(stone.rg-.5)+.11*grain;
             bed.x+=.92*abs(fract(bed.y*.51)-.5);
@@ -308,9 +310,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             paperInk=shade*value*(.3+.7*seam)*(.48+.53*level);
             paperInk+=vec3(.23,.21,.16)*smoothstep(.83,1.,cut.y)*stone.g;
             float top=smoothstep(.28,.93,N.y);
-            float shoulder=smoothstep(.42,.97,length(q)+.31*(cut.x-.5)+.16*grain);
+            float shoulder=smoothstep(.38,.84,face+.24*grain-.32*q.y);
             float plate=smoothstep(.02,.54,tint.r+.21*grain+.17*stone.b+.23*cut.y);
-            paperInk*=.29+.65*plate+top*(.68-.49*shoulder);
+            paperInk*=.26+.69*plate+top*(.33-.45*shoulder);
+            float shelf=fract(bed.y*.72+.11*cut.x);
+            paperInk*=.61+.43*smoothstep(.005,.07+fwidth(shelf),shelf)+.28*smoothstep(.82,.99,shelf);
             paperInk+=vec3(.21,.18,.14)*step(.78,cut.y)*stone.g*bevel*face;
             // A stain crosses the arris without changing its height.
             float wet=texture2D(field,.29*p.xz+vec2(.037,.29)*p.y).r+.21*grain+.17*stone.g+.12*top;

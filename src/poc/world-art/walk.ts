@@ -43,6 +43,15 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
       shape:round && tag!=='cut-wall' ? 'cylinder' : 'box',
       box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
   }
+  // Interlocking basalt groups, each shoulder still backed by its own solid.
+  if(round) for(const [x,z,r,h] of [
+    [-6.58,69.62,.72,.98],[-5.17,69.54,.81,.63],[-5.61,70.75,.61,.48],
+    [-9.7,73.45,1.32,2.34],[-7.73,73.61,1.26,1.57],
+  ]) {
+    const y=terrain.height(x,z);
+    level.solids.push({id:level.solids.length+80,tag:'outcrop',material:'rock',shape:'cylinder',
+      box:box3(x-r,y-.62,z-r,x+r,y+h,z+r)});
+  }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
   // Short right-angle approach behind the camp. The deck and stone
   // treads are actual solids; neither surface should receive road paint.

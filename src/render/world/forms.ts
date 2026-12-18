@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, roundBoulder } from './boulder';
+import { boulder, fracturedRock, roundBoulder } from './boulder';
 import { Architecture } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
@@ -171,11 +171,10 @@ export class Forms extends Architecture {
     }
   }
 
-  private lanternFoot(seed:number,ground?:Heightfield) {
+  private footing(r:number,bottom:number,ground?:Heightfield) {
     // Cell corners and the boundary of the bounding square bound all
-    // bilinear heights across the turned plinth, even on a grid crease.
-    const {x,y,z}=this.origin, r=.49*this.scale;
-    let bottom=y-.21*this.scale;
+    // bilinear heights across the footprint, even on a grid crease.
+    const {x,z}=this.origin;
     if(ground) {
       const {originX,originZ,cellSize}=ground.data;
       const cuts=(c:number,o:number)=>{
@@ -186,6 +185,12 @@ export class Forms extends Architecture {
       const zs=cuts(z,originZ);
       for(const px of cuts(x,originX)) for(const pz of zs) bottom=Math.min(bottom,ground.height(px,pz)-.075);
     }
+    return bottom;
+  }
+
+  private lanternFoot(seed:number,ground?:Heightfield) {
+    const y=this.origin.y;
+    const bottom=this.footing(.49*this.scale,y-.21*this.scale,ground);
     this.toro(seed,(bottom-y)/this.scale);
   }
 
@@ -213,8 +218,14 @@ export class Forms extends Architecture {
       // at the arrises: bedding and joints continue in world-space ink.
       this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
-      // A high outcrop can still be reached from a neighbouring ledge.
-      // Bevel only below the contact plane, never the landing itself.
+      if(s.shape==='cylinder' && s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop')) {
+        const radius=Math.min(w,d)*.5;
+        this.origin.y=this.footing(radius+.11,a.y,ground);
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id);
+        this.add(g,basalt,0,0,0,1,1,1);g.dispose();
+        return;
+      }
+      // Stepping stones and parkour landings retain their full contact plane.
       const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
       this.add(g,s.shape==='cylinder'?basalt:shale,0,0,0,1,1,1);g.dispose();
     } else if (s.material === 'earth') {
@@ -406,7 +417,7 @@ export class Forms extends Architecture {
       for(let i=-2;i<=2;i++) {
         const a=phase+offset+i*width*.92/radius;
         const q=width*r.range(.57,1)*(1-.21*Math.abs(i));
-        const d=radius-1.2*q-r.range(.021,.05);
+        const d=radius-1.2*q-r.range(.101,.119);
         f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
       // Strands start in a side crack below the support plane. Keep their

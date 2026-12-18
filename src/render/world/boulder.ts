@@ -1,6 +1,46 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
+/** Natural basalt only. Broad fault planes alternate with short chip faces.
+ * Limit chord loss per edge, leaving the remaining radial allowance for
+ * chipping. One continuous shell, no coplanar topping discs or lips. */
+export function fracturedRock(radius:number,h:number,seed:number) {
+  const rng=new Rng(seed),phase=rng.range(0,Math.PI*2);
+  const n=Math.max(8,2*Math.ceil(Math.PI*.63/Math.acos(1-Math.min(.079/radius,.4))));
+  const chord=radius*(1-Math.cos(1.26*Math.PI/n));
+  const chipLimit=.098-chord, gouge=.116-chord;
+  const points:number[]=[],patina:number[]=[],index:number[]=[];
+  const ledge=Math.min(.32,h*.38),bank=h-ledge;
+  const rows=7, peak=rows*n, relief=Math.min(.046,ledge*.15);
+  for(let i=0;i<n;i++) {
+    const a=phase+2*Math.PI*(i+(i%2)*.26)/n,x=Math.cos(a),z=Math.sin(a);
+    const cheek=Math.sin(3*a+phase),shear=Math.sin(2*a-phase),fault=rng.next();
+    const chip=chipLimit*(i%3===0 ? 1 : .04+.84*fault**2);
+    const lip=bank*(.62+.14*shear+.095*cheek+.07*fault);
+    const levels=[0,bank*(.17+.095*shear),lip-.075*bank,lip,bank,h-(.32+.17*shear)*ledge,h];
+    const cuts=[.103,.062+.034*cheek,-gouge*(.8+.2*shear),.05+.049*cheek,-gouge*(.5-.49*shear),-.91*chip,-chip];
+    const values=[.29,.57,.09,.94,.31,.55,.63];
+    for(let row=0;row<levels.length;row++) {
+      const d=radius+Math.max(-.25*radius,cuts[row]);
+      const top=row===levels.length-1;
+      const y=levels[row]+(top ? relief*(.42*cheek+.56*shear) : 0);
+      points.push(d*x,y,d*z);
+      patina.push(values[row]*(.58+.42*fault),.5+.5*x,.5+.5*z);
+      const j=i*levels.length+row,k=((i+1)%n)*levels.length+row;
+      if(row) index.push(j-1,j,k-1,k-1,j,k);
+      if(top) index.push(j,peak,k);
+      if(!row) index.push(j,k,peak+1);
+    }
+  }
+  // Offset the high point so one dipped cheek runs into the next rock.
+  points.push(radius*.23,h+relief,-radius*.18,0,0,0);
+  patina.push(.95,.615,.41,.12,.5,.5);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** A circle, never its bounding box. The last ring is tangent to the
  * complete collision disc (polygon excess < 3 mm); carve only below it. */
 export function roundBoulder(radius:number,h:number,seed:number) {
