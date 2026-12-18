@@ -403,14 +403,18 @@ export class Disciplines {
       const open = ronin.open;
       const seat = smoothstep(0.32, 1, stow);
       ronin.sheathed = stow;
-      const angle =
-        -0.93 + 2.71 * stow + 1.18 * reach + 0.91 * through - 0.65 * open - 0.171 * this.line * (1 - sweep) * keep;
+      const line = this.line * (1 - sweep) * keep;
+      const angle = -0.93 + 2.71 * stow + 1.18 * reach + 0.91 * through - 0.65 * open - 0.171 * line;
       const lift = -0.435 - 0.19 * stow + 0.456 * reach - 0.17 * through - 0.235 * spent + 0.17 * open;
       this.point.set(
         -0.435 + 0.33 * stow + 0.245 * reach + 0.28 * through - 0.21 * open,
         0.536 + 0.065 * stow + 0.34 * reach - 0.095 * through - 0.127 * spent + 0.165 * open,
         0.449 + 0.2 * stow + 0.234 * reach - 0.102 * through - 0.32 * open,
       );
+      // Bend the elbow, not the blade. At this bearing the full katana
+      // projects 1.012 m from the wrist; seat its tip at chest height just
+      // inside the iai capsule's 0.60 m lead + 0.90 m radius.
+      this.point.lerp(this.dir.set(-0.19, 1.105, 0.487), line);
       if (seat > 0) {
         // Place the guard just in front of the last wrap, allowing the
         // thickness of the tsuba and the grip-to-wrist offset in hold().

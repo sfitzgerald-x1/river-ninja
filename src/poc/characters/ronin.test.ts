@@ -5,7 +5,9 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { at, engage, graveyard, roninSpawns, setup, setupReal, solid } from '../../mechanics/ronin/testkit';
+import { RONIN } from '../../mechanics/shared/tuning';
 import { Library } from '../../render/characters/library';
+import { joints, model } from '../../render/characters/model';
 import { Rig } from '../../render/characters/pose';
 
 let library: Library;
@@ -80,6 +82,14 @@ it('dips the near reeds and shifts his weight without dragging either foot', () 
   rig.dispose();
 });
 
+// dashStep's capsule ends 60 cm in front of the Ronin at chest height.
+const iaiReach = 0.6 + RONIN.iaiDash.halfWidth;
+function onLine(tip: Vector3) {
+  expect(Math.abs(tip.x)).toBeLessThan(0.01);
+  expect(tip.z).toBeGreaterThan(iaiReach - 0.005);
+  expect(Math.hypot(tip.x, tip.y - RONIN.height * 0.62, tip.z - 0.6)).toBeLessThanOrEqual(RONIN.iaiDash.halfWidth);
+}
+
 // Use actual published ticks: neither the first thrust progress nor the
 // duration of the feint's invisible half is specified by the renderer.
 it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s contact and follow-through', (kind) => {
@@ -133,7 +143,7 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
       expect(tip.z).toBeGreaterThan(1.45);
       expect(Math.abs(tip.x)).toBeLessThan(0.24);
       expect(tip.y).toBeGreaterThan(0.8);
-      expect(tip.z).toBeCloseTo(dash ? 1.536 : 1.573, 2);
+      expect(tip.z).toBeCloseTo(dash ? iaiReach : 1.573, 2);
       if (dash) expect(held).toBeGreaterThanOrEqual(16);
       struck = true;
     } else if (struck && ++follow === 9) {
@@ -176,13 +186,12 @@ it.each([0, 7, 14])('centres the actual enemyRush hit against a player advancing
     }
     if (v.anim === 'thrust') {
       expect(steel).toBeGreaterThan(0.83);
-      expect(Math.abs(tip.x)).toBeLessThan(0.01);
-      expect(tip.z).toBeGreaterThan(1.5);
-      expect(tip.y).toBeGreaterThan(0.85);
+      onLine(tip);
     }
     if (w.events('hit', (h) => h.kind === 'enemyRush' && h.targetId === w.player.id).length) {
       expect(v.anim).toBe('thrust');
       expect(v.animProgress).toBeLessThan(0.4);
+      expect(tip.z).toBeGreaterThanOrEqual(v.pos.z - w.player.bounds().max.z);
       struck = true;
       break;
     }
@@ -194,7 +203,7 @@ it.each([0, 7, 14])('centres the actual enemyRush hit against a player advancing
 
 // A full dash can deal damage even on the last, fractional travel tick.
 // Check the entire active interval, not just the first frame that hit.
-it.each([6, 8, 9, 9.6])(
+it.each([6, 8, 9, 9.6, 9.94])(
   'holds the iai line through a real stationary hit at z = -%s and sweeps only in recovery',
   (distance) => {
     const w = setupReal(roninSpawns(), at(0, 0, -distance));
@@ -214,13 +223,12 @@ it.each([6, 8, 9, 9.6])(
       if (!hitAt && w.events('hit', (h) => h.kind === 'enemyRush' && h.targetId === w.player.id).length) {
         expect(v.anim).toBe('thrust');
         hitAt = v.animProgress;
-        expect(tip.z).toBeGreaterThanOrEqual(Math.hypot(w.player.pos.x - v.pos.x, w.player.pos.z - v.pos.z));
+        // In this straight −Z lane, the body's max Z is its near face.
+        expect(tip.z).toBeGreaterThanOrEqual(v.pos.z - w.player.bounds().max.z);
       }
       if (v.anim === 'thrust') {
         planted(rig);
-        expect(Math.abs(tip.x)).toBeLessThan(0.01);
-        expect(tip.z).toBeGreaterThan(1.5);
-        expect(tip.y).toBeGreaterThan(0.85);
+        onLine(tip);
         lastTravel = v.animProgress;
       } else if (v.anim === 'recover') {
         expect(tip.distanceTo(previous)).toBeLessThan(v.animProgress === 0 ? 0.01 : 0.3);
@@ -232,12 +240,50 @@ it.each([6, 8, 9, 9.6])(
       previous.copy(tip);
     }
     expect(hitAt).toBeGreaterThan(distance >= 8 ? 0.8 : 0.6);
-    if (distance === 9.6) expect(hitAt).toBe(1);
+    if (distance >= 9.6) expect(hitAt).toBe(1);
     expect(lastTravel).toBe(1);
     expect(swept).toBe(true);
     rig.dispose();
   },
 );
+
+it.each([9.951, 10])('keeps the visible edge short of the real player on a miss at z = -%s', (distance) => {
+  const w = setupReal(roninSpawns(), at(0, 0, -distance));
+  w.run(0.05);
+  engage(w);
+  expect(w.ronin.debugStartAttack('dash', w.ctx())).toBe(true);
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  // Check the actual steel, including the thickness of the final ring.
+  const geometry = model('shogun', 'hollowRonin');
+  const { position, swatch } = geometry.attributes;
+  const blade = [];
+  for (let i = 0; i < position.count; i++) {
+    if (joints[swatch.getX(i)] === 'sword') blade.push(new Vector3().fromBufferAttribute(position, i));
+  }
+  expect(blade.length).toBeGreaterThan(0);
+  const point = new Vector3();
+  let finished = false;
+  for (let i = 0; i < 120; i++) {
+    w.step();
+    const v = w.ronin.view();
+    rig.pose(v, FIXED_DT);
+    if (v.anim === 'recover' && v.animProgress > 0.95) {
+      finished = true;
+      break;
+    }
+    let farthest = -Infinity;
+    for (const vertex of blade) {
+      point.copy(vertex).applyMatrix4(rig.parts.sword.matrixWorld);
+      farthest = Math.max(farthest, point.z);
+    }
+    if (v.anim === 'thrust') expect(farthest).toBeLessThanOrEqual(iaiReach);
+    expect(farthest, `${v.anim} ${v.animProgress}`).toBeLessThan(v.pos.z - w.player.bounds().max.z);
+  }
+  expect(finished).toBe(true);
+  expect(w.events('hit', (h) => h.kind === 'enemyRush')).toHaveLength(0);
+  geometry.dispose();
+  rig.dispose();
+});
 
 it('keeps the support toe in place while steering after a live evade', () => {
   const w = setupReal(roninSpawns(), at(0, 0, -6));
