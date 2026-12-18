@@ -5,7 +5,7 @@ import type { AbilityId } from '../../core/contract';
 import { createNinja } from '../enemies';
 import { createHeavy } from '../heavy';
 import { createArcher } from '../archer';
-import { COMBAT, HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
+import { ABILITY, COMBAT, HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
 import { berserkMashBot, fireKiterBot, phaseAssassinBot, withAbilities, withAbilityMash, fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
@@ -285,6 +285,32 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
         lines.push(`   phase-assassin: ${all} assassinations over ${uses} still phases (${(all / Math.max(1, uses)).toFixed(2)} per charge cycle)`);
       }
     }
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 3_600_000);
+  it('GAUNTLET (V3): three 4-squads in a row, 8 s between, pips / charges / cooldowns carried (no heal); abilities via the shim', () => {
+    if (env.ONLY && !'GAUNTLET'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const ALL: AbilityId[] = ['berserk', 'fire', 'phase'];
+    const FD = ABILITY.fire as { damage: number };
+    const keep = FD.damage;
+    const g = { waves: 3, waveGap: 8, size: 4, enemy: createNinja };
+    const lines = ['── GAUNTLET · 3 × 4-squad, 8 s apart, carry-over · 15 runs (ALL ON) · clear = from the first alert to the last kill', HEADER];
+    const run = (name: string, bot: BotMaker, abilities: AbilityId[]) => lines.push(row(name, runCohort({ ...base, ...g, bot, abilities })));
+    run('SPAM', spamBot, []);
+    run('SPAM + berserk', withAbilityMash(spamBot), ['berserk']);
+    run('SPAM + all three', withAbilityMash(spamBot), ALL);
+    for (const dmg of [18, 12]) {
+      FD.damage = dmg;
+      run(`SPAM + fire (damage ${dmg})`, withAbilityMash(spamBot), ['fire']);
+      run(`SPAM + all three (fire ${dmg})`, withAbilityMash(spamBot), ALL);
+      run(`DECENT + all three (fire ${dmg})`, withAbilities(decentBot(hintFor())), ALL);
+      run(`SKILLED + all three (fire ${dmg})`, withAbilities(skilledBot(hintFor())), ALL);
+    }
+    FD.damage = keep;
+    run('DECENT', decentBot(hintFor()), []);
+    run('SKILLED', skilledBot(hintFor()), []);
     Object.assign(DEPTH, DEFAULTS);
     console.log(lines.join('\n'));
     expect(true).toBe(true);

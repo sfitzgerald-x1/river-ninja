@@ -2,7 +2,9 @@
 // (The Player honouring berserk / phased / vanish — refusing hits, stealth, presence — is movement's v4; these tests
 // pin what COMBAT owns: the presses, clocks, charges, events, the directive it returns, the fireball and its burst.)
 import { describe, expect, it } from 'vitest';
-import type { Action, InputState } from '../../core/contract';
+import type { Action, EnemySpawn, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { createNinja } from '../enemies';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { createPlayer } from '../player';
@@ -62,7 +64,7 @@ describe('V3 abilities: locks, the HUD and the cues', () => {
 
 describe('V3 BERSERK (X)', () => {
   useDepth(ALL_ON);
-  it(`${ABILITY.berserk.duration} s of berserk in the directive (no damage boost), then a ${ABILITY.berserk.cooldown} s cooldown from the END`, () => {
+  it(`${ABILITY.berserk.duration} s of berserk in the directive (no damage boost); the ${ABILITY.berserk.cooldown} s cooldown runs from the PRESS`, () => {
     const w = arena([dummy(50, AT(-20, 1.6), { hp: 999 })]);
     press(w, X);
     expect(ev(w, 'abilityUsed')[0].id).toBe('berserk');
@@ -78,8 +80,13 @@ describe('V3 BERSERK (X)', () => {
     expect(last(w).berserk).toBeFalsy();
     press(w, X); // on cooldown
     expect(ev(w, 'abilityUsed')).toHaveLength(1);
-    expect(views(w)[0].cooldown).toBeGreaterThan(ABILITY.berserk.cooldown - 0.5);
-    w.step(emptyInput(), stepAt(ABILITY.berserk.cooldown));
+    // the cooldown counts from the press: ≈ cooldown − duration left now
+    expect(views(w)[0].cooldown).toBeCloseTo(ABILITY.berserk.cooldown - ABILITY.berserk.duration, 0);
+    let n = 0;
+    while (views(w)[0].cooldown > 0.1 && n++ < 2000) w.step();
+    press(w, X); // 0.1 s before the cooldown ends: still refused
+    expect(ev(w, 'abilityUsed')).toHaveLength(1);
+    w.step(emptyInput(), 8);
     press(w, X);
     expect(ev(w, 'abilityUsed')).toHaveLength(2);
   });
@@ -222,3 +229,32 @@ describe('V3 PHASE (F)', () => {
 });
 void TrainingDummy;
 export type _I = InputState;
+
+describe('V3 FIRE vs a committed wind-up (the ruling: it trades, like a light hit)', () => {
+  useDepth(ALL_ON);
+  it('a real blade past its commit point, caught by a burst: it takes the damage and its slash still comes out; caught earlier it flinches', () => {
+    for (const late of [true, false]) {
+      const w = arena();
+      const n = createNinja({ id: 80, kind: 'ninja', pos: AT(-20, 2.2), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+      w.sim.add(n);
+      w.step(emptyInput(), 5);
+      n.notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+      let k = 0;
+      while (k++ < 600 && !(late ? n.view().telegraphCommitted : n.view().telegraph === 'slash' && !n.view().telegraphCommitted)) {
+        w.p.health.invuln = 1;
+        w.step();
+      }
+      expect(n.view().telegraph, `late ${late}`).toBe('slash');
+      w.clear();
+      (w.kit.combat as unknown as { fireBurst: (c: unknown, s: unknown, at: Vec3, sh: boolean) => void }).fireBurst(w.sim.context(emptyInput(), FIXED_DT), w.p, { x: n.pos.x, y: n.pos.y + 1, z: n.pos.z }, false);
+      expect(w.events('hit').some((h) => h.targetId === 80 && h.kind === 'fire')).toBe(true);
+      let slashed = false;
+      for (let j = 0; j < 40; j++) {
+        w.p.health.invuln = 1;
+        w.step();
+        if (w.events('swipe').some((s) => s.ownerId === 80)) slashed = true;
+      }
+      expect(slashed, `late ${late}`).toBe(late);
+    }
+  });
+});

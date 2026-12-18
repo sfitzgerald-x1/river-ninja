@@ -826,6 +826,10 @@ export interface FightOpts {
   pillar?: number;
   /** V3: abilities unlocked for this fight (with the ABILITY SHIM: see abilityShim). */
   abilities?: readonly AbilityId[];
+  /** V3 GAUNTLET: this many squads in a row (default 1); between them `waveGap` s of no enemies (walking); pips,
+   *  charges and cooldowns carry over (no heal); each later squad spawns around the player where he stands. */
+  waves?: number;
+  waveGap?: number;
 }
 
 export interface FightResult {
@@ -874,28 +878,49 @@ export function fight(o: FightOpts): FightResult {
   }
   sim.add(player);
   const enemies: EnemyActor[] = [];
-  for (let k = 0; k < size; k++) {
-    const a = (k * 2 * Math.PI) / size;
-    const spawn: EnemySpawn = { id: 960 + k, kind: 'ninja', pos: { x: cx + Math.sin(a) * radius, y: 0, z: cz + Math.cos(a) * radius }, yaw: a + Math.PI, groupId: 10 };
-    const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
-    const e = make(spawn, level, { shuriken: kit.shuriken });
-    enemies.push(e);
-    sim.add(e);
-  }
+  let wave: EnemyActor[] = [];
+  const spawnWave = (w: number, at: { x: number; z: number }) => {
+    wave = [];
+    for (let k = 0; k < size; k++) {
+      const a = (k * 2 * Math.PI) / size;
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius, y: 0, z: at.z + Math.cos(a) * radius }, yaw: a + Math.PI, groupId: 10 + w };
+      const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
+      const e = make(spawn, level, { shuriken: kit.shuriken });
+      enemies.push(e);
+      wave.push(e);
+      sim.add(e);
+    }
+  };
+  spawnWave(0, { x: cx, z: cz });
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
   const alertAt = sim.time;
   for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  const waves = o.waves ?? 1;
+  let waveNo = 0;
+  let gapLeft = -1;
   const bot = o.bot(rng);
-  const maxSteps = Math.round((o.maxTime ?? 60) / FIXED_DT);
+  const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.waveGap ?? 0) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
   let seen = log.length;
   for (let i = 0; i < maxSteps; i++) {
-    const living = enemies.filter((e) => e.alive());
+    const living = wave.filter((e) => e.alive());
     if (!living.length) {
-      clear = sim.time - alertAt;
-      break;
+      if (waveNo + 1 >= waves) {
+        clear = sim.time - alertAt;
+        break;
+      }
+      // between squads: walking time (no enemies); then the next squad around the player, alerted
+      if (gapLeft < 0) gapLeft = o.waveGap ?? 0;
+      gapLeft -= FIXED_DT;
+      if (gapLeft <= 0) {
+        waveNo++;
+        gapLeft = -1;
+        spawnWave(waveNo, { x: player.pos.x, z: player.pos.z });
+        sim.step(emptyInput(), FIXED_DT);
+        for (const e of wave) e.notice(ctx(), player.pos, 'group');
+      }
     }
     if (log.slice(seen).some((e) => e.type === 'playerDied') || !player.alive()) {
       died = true;
@@ -910,7 +935,7 @@ export function fight(o: FightOpts): FightResult {
       ammo: player.hud().shuriken,
       abilities: player.hud().abilities ?? [],
       prompt: player.hud().prompt,
-      enemies: enemies.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
+      enemies: wave.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
       projectiles: sim.projectiles.map((p) => p.view()).filter((v) => v.owner !== player.faction && !v.stuck),
       events,
       dist: (v) => Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z),

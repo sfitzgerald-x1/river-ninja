@@ -9,7 +9,7 @@ const EPS = 1e-9;
 
 export class AbilityState {
   private readonly unlockedSet = new Set<AbilityId>();
-  // BERSERK: invincible for `duration`; the cooldown runs from the moment it ENDS
+  // BERSERK: invincible for `duration`; the cooldown runs from the PRESS (the lead's ruling: up 5 s in every 30)
   berserkLeft = 0;
   berserkCd = 0;
   // FIRE: charges, one back every `recharge` (one at a time); `cooldown` between casts
@@ -55,13 +55,9 @@ export class AbilityState {
 
   /** Advance every clock by `dt` (sim seconds). */
   tick(dt: number): void {
-    if (this.berserkLeft > 0) {
-      this.berserkLeft = Math.max(0, this.berserkLeft - dt);
-      if (this.berserkLeft <= EPS) {
-        this.berserkLeft = 0;
-        this.berserkCd = ABILITY.berserk.cooldown; // from the moment it ends
-      }
-    } else this.berserkCd = Math.max(0, this.berserkCd - dt);
+    this.berserkLeft = Math.max(0, this.berserkLeft - dt);
+    if (this.berserkLeft <= EPS) this.berserkLeft = 0;
+    this.berserkCd = Math.max(0, this.berserkCd - dt);
     this.fireCd = Math.max(0, this.fireCd - dt);
     if (this.fireCharges < ABILITY.fire.charges) {
       this.fireRecharge -= dt;
@@ -87,6 +83,7 @@ export class AbilityState {
   }
   startBerserk(): void {
     this.berserkLeft = ABILITY.berserk.duration;
+    this.berserkCd = ABILITY.berserk.cooldown; // from the press
   }
   fireReady(): boolean {
     return this.unlocked('fire') && this.fireCharges >= 1 && this.fireCd <= EPS;
