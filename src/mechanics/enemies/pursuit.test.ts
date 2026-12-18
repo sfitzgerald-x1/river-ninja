@@ -10,7 +10,7 @@ import { buildRiverValley } from '../../world';
 import { deliverHit, makeHit } from '../shared/damage';
 import { passesThroughBodies } from '../shared/separation';
 import { NINJA } from '../shared/tuning';
-import { NinjaActor, squadFor } from './index';
+import { NinjaActor, Squad, squadFor } from './index';
 import { GROUND, kickSweep, navFor, prepareNav, PURSUIT, surfaceAt } from './nav';
 import { hazardAt } from './steer';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
@@ -507,6 +507,7 @@ describe('review B14–B17 / S50–S53', () => {
       const r = graceRun(mk(), 14);
       if (LOGR) console.log(`[B15] ${name}: arrivals ${JSON.stringify([...r.occ].map(([id, t]) => [id, +t.toFixed(2)]))}, tells ${JSON.stringify(r.tells.map((x) => [x.id, Math.round(x.own * 60), Math.round(x.sq * 60)]))}`);
       expect(r.occ.size).toBeGreaterThan(0);
+      expect(r.tells.length).toBeGreaterThan(0); // the grace rule was actually exercised
       expectGrace(r);
     });
   it('B15: a ninja already on the player\'s surface when the alert begins keeps ordinary ground behaviour (it may attack at once)', () => {
@@ -661,5 +662,159 @@ describe('review B14–B17 / S50–S53', () => {
       if (LOGR) console.log(`[S53] valley tower roof at ${JSON.stringify(roofAt)}: first ${r.first.toFixed(2)} s, second ${r.second.toFixed(2)} s`);
       expect(r.first).toBeGreaterThan(0);
     }
+  });
+});
+
+// --------------------------------------------------------------------------------------------- v4 E1 (S54–S56)
+describe('v4 E1 — narrow corridors, one approach snapshot per tick, swept dynamic blocking', () => {
+  /** A 3.4 m wall (z 0…7) at the end of a corridor of width `wd` (walls z −14…−0.05): the take-off is at its end. */
+  const corridor = (wd: number, n = 1) => {
+    const h = wd / 2;
+    const level = flatLevel([solid(box3(-10, 0, 0, 10, 3.4, 7)), solid(box3(-6, 0, -14, -h, 5, -0.05)), solid(box3(h, 0, -14, 6, 5, -0.05))]);
+    return setup(Array.from({ length: n }, (_, i) => spawn(990 + i, at(0, 0, -3 - i * 1.5), 0, { groupId: 60 })), at(0, 3.4, 2), level);
+  };
+  const arrivalsIn = (w: W, seconds: number) => {
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const sq = squadFor(w.sim.physics, 60);
+    const t0 = w.sim.time;
+    const arr: number[] = [];
+    let maxApproach = 0;
+    let granted = 0;
+    w.run(seconds, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      assertSafe(w);
+      // the hard caps: committed climbers ≤ maxInTransit, and this tick's approach snapshot never grants more than the
+      // tokens that were free at the same tick boundary (S55 / v4.1 S2)
+      const snap = sq['upSnap'] as { t: number; allowed: Set<number> };
+      const fresh = Math.abs(w.sim.time - snap.t) <= 1 / 60 + 1e-9;
+      const busyPrev = [...sq.heldLastTick()].length; // the frozen previous tick's holders (independent of stamping order)
+      if (fresh) granted = Math.max(granted, snap.allowed.size + busyPrev);
+      maxApproach = Math.max(maxApproach, sq.climbers.size, fresh ? snap.allowed.size + busyPrev : 0);
+      for (const n of w.ninjas) if (!arr[n.id - 990] && n.view().grounded && n.pos.y > 3.3) arr[n.id - 990] = w.sim.time - t0;
+    });
+    return { arrivals: arr.filter((x) => x !== undefined), maxApproach, granted };
+  };
+  it('S54: the reviewer\'s 1.7 m corridor — a lone ninja commits to the validated take-off and lands', () => {
+    const r = arrivalsIn(corridor(1.7), 10);
+    if (LOGR) console.log(`[S54] 1.7 m solo: landed at ${r.arrivals.map((t) => t.toFixed(2)).join(', ')} s`);
+    expect(r.arrivals.length).toBe(1);
+    expect(r.arrivals[0]).toBeLessThan(5);
+  });
+  for (const wd of [1.1, 1.7, 2.1, 3.2])
+    it(`S54: corridor ${wd} m, a 4-squad: arrivals on the wall top within 60 s (logged), never more committed or granted than tokens`, () => {
+      const r = arrivalsIn(corridor(wd, 4), 60);
+      if (LOGR) console.log(`[S54] corridor ${wd} m, 4-squad: ${r.arrivals.length} arrivals at ${r.arrivals.map((t) => t.toFixed(2)).join(', ')} s; max committed / granted+busy ${r.maxApproach} (snapshot ${r.granted})`);
+      expect(r.granted).toBeGreaterThan(0); // the snapshot really was observed
+      expect(r.arrivals.length).toBeGreaterThan(0);
+      expect(r.maxApproach).toBeLessThanOrEqual(PURSUIT.maxInTransit);
+    });
+  it('S55: one approach snapshot per tick — from last tick\'s reports, by distance then id, whatever the query order', () => {
+    const dt = 1 / 60;
+    const ask = (rev: boolean) => {
+      const sq = new Squad(70);
+      for (const id of [1, 2, 3, 4]) sq.join({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true });
+      // last tick (t = 0): 1 at 3 m, 2 and 3 at 1 m; 4 did not report
+      sq.reportApproach(1, 3, 0);
+      sq.reportApproach(2, 1, 0);
+      sq.reportApproach(3, 1, 0);
+      const ids = rev ? [4, 3, 2, 1] : [1, 2, 3, 4];
+      const out: Record<number, boolean> = {};
+      for (const id of ids) {
+        out[id] = sq.approachAllowed(id, dt, dt);
+        sq.reportApproach(id, 0, dt); // reports during this tick never change this tick's snapshot
+      }
+      return out;
+    };
+    const a = ask(false);
+    expect(ask(true)).toEqual(a);
+    expect(a).toEqual({ 1: false, 2: true, 3: true, 4: false }); // top two by distance, ties by id
+  });
+  it('S56: a dynamic slab across the front column blocks the front ledges (swept volume) — routes take another face', () => {
+    const wall = solid(box3(-4, 0, 0, 4, 3, 4), 'plaster');
+    const w = setup([spawn(990, at(0, 0, -6), 0, { groupId: 61 })], at(0, 3, 0.6), flatLevel([wall]));
+    w.sim.physics.setDynamicSolids([{ ...solid(box3(-8, 2.2, -1, 8, 2.4, -0.05), 'wood'), tag: 'gate' }]);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let front = false;
+    let routed = false;
+    w.run(8, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      assertSafe(w);
+      const r = n['route'] as { normal: Vec3; kind: string; to: number }[] | null;
+      if (r && r.length) routed = true;
+      if (r && r.some((l) => l.to === wall.id && l.normal.z === -1 && l.kind !== 'walk' && l.kind !== 'drop')) front = true;
+    });
+    expect(routed).toBe(true);
+    expect(front).toBe(false);
+    // v4.2 S4: foreign solids are checked LAZILY — only the links of chosen routes, never per expanded link
+    const g = navFor(w.sim.physics);
+    expect(g.queries).toBeGreaterThan(0);
+    expect(g.liveChecks).toBeLessThanOrEqual(g.queries * 8 * (PURSUIT.liveRetries + 1));
+    expect(g.liveChecks).toBeLessThan(g.relaxed / 10);
+  });
+});
+
+// --------------------------------------------------------------------------------------------- v4.1 S1–S3
+describe('v4.1 — S1 occupancy by overlap, S2 snapshot at one tick boundary, S3 public dynamic check', () => {
+  it('S1: a 1.1 m corridor, the blade off-centre at (0.1, 0, −2.4), the player at (0.03, 3.5, 1.7): it lands ≤ 4 s', () => {
+    const level = flatLevel([solid(box3(-10, 0, 0, 10, 3.5, 7)), solid(box3(-6, 0, -14, -0.55, 5, -0.05)), solid(box3(0.55, 0, -14, 6, 5, -0.05))]);
+    const w = setup([spawn(990, at(0.1, 0, -2.4), 0, { groupId: 62 })], at(0.03, 3.5, 1.7), level);
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const t0 = w.sim.time;
+    let landed = -1;
+    w.run(8, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      assertSafe(w);
+      if (landed < 0 && n.view().grounded && n.pos.y > 3.4) landed = w.sim.time - t0;
+    });
+    if (LOGR) console.log(`[S1] offset 1.1 m corridor: landed at ${landed.toFixed(2)} s`);
+    expect(landed).toBeGreaterThan(0);
+    expect(landed).toBeLessThanOrEqual(4);
+  });
+  it('S2 (v4.2): reports and holders are double-buffered — a holder stamping before or after the first query of a tick gives the same grant', () => {
+    const dt = 1 / 60;
+    const T0 = 10 * dt;
+    const T1 = 11 * dt;
+    const ask = (holderFirst: boolean) => {
+      const sq = new Squad(71);
+      for (const id of [1, 2, 3]) sq.join({ id, pos: { x: 0, y: 0, z: 0 }, alive: () => true });
+      // tick T0: member 1 holds a token, 2 and 3 approach
+      sq.reportClimbHeld(1, T0);
+      sq.reportApproach(2, 1, T0);
+      sq.reportApproach(3, 2, T0);
+      // tick T1: the holder stamps again either before or after the first query
+      const out: Record<number, boolean> = {};
+      if (holderFirst) sq.reportClimbHeld(1, T1);
+      out[2] = sq.approachAllowed(2, T1, dt);
+      if (!holderFirst) sq.reportClimbHeld(1, T1);
+      out[3] = sq.approachAllowed(3, T1, dt);
+      // the prior holder counted independently of the stamping
+      expect([...sq.heldLastTick()]).toEqual([1]);
+      return out;
+    };
+    const a = ask(true);
+    expect(ask(false)).toEqual(a);
+    expect(a).toEqual({ 2: true, 3: false }); // one token held at the boundary: one free
+  });
+  it('S3: a solid ADDED at runtime (not dynamic) across the front column also blocks the front ledges — the check fails closed', () => {
+    const wall = solid(box3(-4, 0, 0, 4, 3, 4), 'plaster');
+    const w = setup([spawn(990, at(0, 0, -6), 0, { groupId: 63 })], at(0, 3, 0.6), flatLevel([wall]));
+    navFor(w.sim.physics); // graph built first
+    w.sim.physics.addSolid({ ...solid(box3(-8, 2.2, -1, 8, 2.4, -0.05), 'wood'), tag: 'gate' });
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let front = false;
+    w.run(6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      assertSafe(w);
+      const r = n['route'] as { normal: Vec3; kind: string; to: number }[] | null;
+      if (r && r.some((l) => l.to === wall.id && l.normal.z === -1 && l.kind !== 'walk' && l.kind !== 'drop')) front = true;
+    });
+    expect(front).toBe(false);
   });
 });

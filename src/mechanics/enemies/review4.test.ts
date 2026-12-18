@@ -424,6 +424,9 @@ describe('body discovery across classes (hasCorpse)', () => {
       bounds: () => ({ min: { x: pos.x - 0.35, y: pos.y, z: pos.z - 0.35 }, max: { x: pos.x + 0.35, y: pos.y + 0.4, z: pos.z + 0.35 } }),
       notice: () => {},
       awareness: () => 'unaware' as const,
+      update: () => {},
+      receiveHit: () => ({ applied: false, damage: 0, killed: false }),
+      view: () => ({ id, kind: 'archer', pos: { ...pos }, anim: 'dead' }),
       ...(o.withCorpse === false ? {} : { corpseExpired: () => !!o.expired }),
     };
     return a;
@@ -432,7 +435,9 @@ describe('body discovery across classes (hasCorpse)', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0, { groupId: 1 })], at(40, 0, -40), flatLevel());
     w.run(0.05);
     const sq = squadFor(w.sim.physics, 1);
-    sq.join(stub(5000, at(0, 0, 6), o) as unknown as Parameters<typeof sq.join>[0]);
+    const corpse = stub(5000, at(0, 0, 6), o);
+    sq.join(corpse as unknown as Parameters<typeof sq.join>[0]);
+    w.sim.add(corpse as unknown as Parameters<typeof w.sim.add>[0]); // a real actor of the Sim (placeholders are not)
     w.run(12);
     return w.events('awareness', (p) => p.enemyId === 900).map((e) => `${e.p.level}:${e.p.reason}`);
   };

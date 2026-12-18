@@ -169,11 +169,12 @@ export class Steering {
     this.walls = walls;
   }
 
-  /** Probe one direction from `pos`. */
-  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3): Probe {
+  /** Probe one direction from `pos` (each probe distance clamped to `cap`). */
+  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity): Probe {
     let jump = false;
     let carry = -Infinity; // feet height carried over a jumped obstacle
-    for (const d of [STEER.probeClose, STEER.probeNear, STEER.probeFar]) {
+    for (const d0 of [STEER.probeClose, STEER.probeNear, STEER.probeFar]) {
+      const d = Math.min(d0, cap);
       const x = pos.x + dir.x * d;
       const z = pos.z + dir.z * d;
       const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
@@ -205,7 +206,12 @@ export class Steering {
    * Steer toward `goal` at up to `speed`. Writes `wish` (+ `jump`); 'arrived' within `arrive` m (x/z), 'blocked' when
    * no direction is passable or the episode gave up, else 'moving'.
    */
-  seek(phys: PhysicsWorld, body: SteerBody, goal: Vec3, speed: number, arrive: number, dt: number): SteerResult {
+  /**
+   * `capDirect` (S54): clamp each DIRECT probe toward the goal to the remaining distance — for an approach to a
+   * validated take-off right in front of a wall (a narrow corridor), where the fixed look-ahead would see the wall
+   * beyond the goal. Deflection probes keep their full distance; every hazard / footing / contact check still runs.
+   */
+  seek(phys: PhysicsWorld, body: SteerBody, goal: Vec3, speed: number, arrive: number, dt: number, capDirect = false): SteerResult {
     this.clearOutputs();
     if (!this.goal || distXZ(this.goal, goal) > STEER.goalMoved) {
       this.resetEpisode();
@@ -225,7 +231,7 @@ export class Steering {
     const goalDir = forwardFromYaw(goalYaw);
     let dir: Vec3 | null = null;
     let jump = false;
-    const direct = this.probe(phys, body.pos, goalDir);
+    const direct = this.probe(phys, body.pos, goalDir, capDirect ? dist : Infinity);
     if (direct.ok && !(body.grounded && this.pressed(goalDir))) {
       this.following = false;
       dir = goalDir;
@@ -287,7 +293,7 @@ export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: nu
   return y;
 }
 
-export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean): number {
+export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean, hazards = true): number {
   const probeY = from.y + MOVE.stepHeight + 0.05;
   // support under the body's inner half (centre + corners at R/2): the body may never end hanging over the edge
   const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => ({ y: innerSupport(phys, x, z, fromY) });
@@ -309,7 +315,7 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
       const back = hs[Math.max(0, hs.length - win)];
       if (prev - g.y > maxDrop || back - g.y > Math.min(1, s) + maxDrop) break;
     }
-    if (hazardAt(phys, { x, y: g.y, z })) break;
+    if (hazards && hazardAt(phys, { x, y: g.y, z })) break;
     hs.push(g.y);
     ok = s;
   }
