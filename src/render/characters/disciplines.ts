@@ -30,7 +30,9 @@ export class Disciplines {
   private rising = false;
   private horizontal = false;
   extension = 0;
-  private edge = 0;
+  private lastCut = -1;
+  private inkAge = Infinity;
+  private inkLength = 0;
 
   // All three tells use 'slash'. Measure the duration from two samples:
   // the master's vertical cut takes 0.40 s, counter 0.35 s, chain 0.50 s.
@@ -49,12 +51,21 @@ export class Disciplines {
       if (v.anim !== 'attack' || v.telegraph) this.rising = false;
       if (v.anim !== 'attack') this.horizontal = false;
     }
+    // Attack entry and each increasing combo index are swipe contacts.
+    // The final follow-through resets the index to zero without a swipe.
+    // Start at full reach even if the first displayed sample is a tick late,
+    // then let the ink dry on the render clock across repeated views.
+    const cut = this.horizontal && v.anim === 'attack' ? v.comboIndex : -1;
+    if (cut > this.lastCut) this.inkAge = 0;
+    else if (cut >= 0 || v.anim === 'recover') this.inkAge += dt;
+    else this.inkAge = Infinity;
+    this.lastCut = cut;
+
     // Chain progress restarts on contact. The counter instead reports
     // progress through recovery, with 125 ms of visible follow-through.
     if (!this.horizontal) {
       // The last swipe can be shorter than a full arm return.
       this.extension = v.anim === 'recover' ? Math.max(0, this.extension - dt * 4.5) : 0;
-      this.edge = 0;
       return;
     }
     const p = v.animProgress;
@@ -67,27 +78,34 @@ export class Disciplines {
         ? 1 - p
         : Math.min(p, 1 - p);
     this.extension = 1 - smoothstep(0, tail ? 1.9 : v.anim === 'windup' ? 0.72 : 0.5, travel);
-    // The body anticipates the cut, the ink cannot. Only 'attack' and
-    // the progress reset on each swipe are contact cues. Never mirror
-    // the previous cut's ink into the approach to the next one.
-    this.edge = v.anim === 'attack' ? 1 - smoothstep(0.045, tail ? 0.74 : 0.245, tail ? travel : p) : 0;
   }
 
   // A single taper from the actual tip to the leading edge of the cut.
   // Use the free offhand slot in the same costume batch; neither the
   // steel nor the arm length changes to fake the final span of the arc.
   inkEdge(steel: T.Matrix4, edge: T.Matrix4, height: number) {
-    if (!this.edge) return edge.makeScale(0, 0, 0);
+    const duration = 0.3,
+      brake = 0.08;
+    const remaining = duration - this.inkAge;
+    if (remaining <= 0) return edge.makeScale(0, 0, 0);
     const tip = this.point.set(0, 0, 1.059 * 1.85).applyMatrix4(steel);
-    const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
-    const a = d.x * d.x + d.z * d.z;
-    const b = tip.x * d.x + tip.z * d.z;
-    const range = 1.3 * height;
-    const c = tip.x * tip.x + tip.z * tip.z - range * range;
-    const length = a > 0.5 && c < 0 ? (-b + Math.sqrt(b * b - a * c)) / a : 0;
+    if (this.inkAge === 0) {
+      // Solve the reach only at contact. Re-solving against a rotating,
+      // retreating blade would stretch the ink again between samples.
+      const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
+      const a = d.x * d.x + d.z * d.z;
+      const b = tip.x * d.x + tip.z * d.z;
+      const range = 1.3 * height;
+      const c = tip.x * tip.x + tip.z * tip.z - range * range;
+      this.inkLength = a > 0.5 && c < 0 ? (-b + Math.sqrt(b * b - a * c)) / a : 0;
+    }
+    // Constant pull, easing to a stop over the last 80 ms. The average
+    // speed in that interval is half the initial speed.
+    const travel = remaining < brake ? remaining ** 2 / (2 * brake) : remaining - brake / 2;
+    const fraction = travel / (duration - brake / 2);
     steel.decompose(this.pole, this.rotation, this.dir);
-    const width = this.edge * height * 0.5;
-    edge.compose(tip, this.rotation, this.dir.set(width, width, this.edge * length));
+    const width = fraction * height * 0.5;
+    edge.compose(tip, this.rotation, this.dir.set(width, width, fraction * this.inkLength));
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
