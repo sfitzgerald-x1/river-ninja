@@ -12,7 +12,24 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
     Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21))+
     // World 1A: a 12 m rise over one 2 m cell at the valley mouth.
     12*Math.min(1,Math.max(0,(Math.abs(x)-6-Math.max(0,z+17)*.54)/2)));
-  level.terrain.paint=level.terrain.heights.map(()=>1);
+  // Sweep a fault ridge through the actual height samples, not through a
+  // stack of flat-topped solids. The uphill end has the steepest break;
+  // the shale tongue rolls away toward the path. Physics reads the same grid.
+  const {cols,heights,originX,originZ,cellSize}=level.terrain;
+  const paint=heights.map(()=>1);
+  level.terrain.paint=paint;
+  if(round) for(let i=0;i<heights.length;i++) {
+    const x=originX+i%cols*cellSize+9,z=originZ+Math.floor(i/cols)*cellSize-74;
+    const along=x*.92+z*.39,across=z*.92-x*.39;
+    const notch=across+.38*Math.sin(along*1.47);
+    const crest=Math.min(4.78-.34*along,7.4-1.32*Math.abs(along)-2.62*Math.abs(notch));
+    const spur=Math.min(2.58-.23*x,4.3-1.12*Math.abs(x-1.2)-2.2*Math.abs(z-1.7+.38*x));
+    // Taper to a walkable apron behind the tor; keep the paved forecourt flat.
+    const apron=.85*(3-z)+1.5*Math.max(0,2-z);
+    const relief=Math.max(0,Math.min(Math.max(crest,spur),apron,3.5*(3-x)));
+    heights[i]+=relief;
+    if(relief>.29) paint[i]=2;
+  }
   level.backdrop.fog=.008;
   level.solids=[]; level.zones=[]; level.rivers=[]; level.forts=[]; level.decor=[];
   const terrain=new Heightfield(level.terrain);
@@ -34,29 +51,26 @@ export function walkStudy(bare: boolean, round=false, stand:string|null=null): L
     {id:10,tag:'gatehouse-roof',material:'roof',box:box3(-6,foot+10,-19.5,6,foot+10.6,-16.5)},
   );
   // Natural bank cover beside a cut face and a climbable tor with its step.
-  for (const [x,z,w,h,tag] of [
-    [-5.9,70,1.84,1.16,'outcrop'],[-8.4,75,3.57,4.08,'rock'],
-    [-6.4,75,1.68,1.78,'rock'],[-9.6,82,5,2.8,'cut-wall'],
+  for (const [id,x,z,w,h,tag] of [
+    [85,-5.9,70,1.84,1.16,'outcrop'],[86,-8.4,75,3.57,4.08,'rock'],
+    [87,-6.4,75,1.68,1.78,'rock'],[88,-9.6,82,5,2.8,'cut-wall'],
   ] as const) {
+    if(round && tag==='rock') continue;
     const y=terrain.height(x,z);
-    level.solids.push({id:level.solids.length+80,tag,material:'rock',climbable:h>4,
+    level.solids.push({id,tag,material:'rock',climbable:h>4,
       shape:round && tag!=='cut-wall' ? 'cylinder' : 'box',
       box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
   }
-  // A ridge pitches down towards the path; a taller tor breaks into
-  // ledges. Back each change of height with an actual landing cylinder.
+  // Keep separate walkable fragments only on the low bank.
+  let fragment=89;
   if(round) for(const [x,z,r,h] of [
     [-6.84,69.1,.79,.51],[-5.01,69.84,.66,.56],[-5.25,70.59,.47,.38],
-    [-6.32,69.53,.68,1.39],[-6.64,69.29,.47,1.51],[-5.42,69.61,.58,.93],
+    [-6.32,69.53,.68,1.31],[-6.69,69.48,.54,1.35],[-5.42,69.61,.58,.93],
     [-6.54,70.27,.66,.63],[-6.23,70.43,.46,.98],[-4.59,69.85,.43,.24],
     [-6.21,69.05,.52,.81],[-5.89,69.31,.47,1.24],[-6.98,69.42,.51,1.06],
-    [-9.7,73.45,1.32,2.34],[-7.73,73.61,1.26,1.57],
-    [-8.76,74.18,1.2,4.39],[-9.24,73.84,.93,4.74],[-9.76,73.89,.68,4.94],
-    [-10.1,73.59,1.04,3.48],[-10.47,73.94,.89,2.91],[-10.94,73.21,.77,1.57],
-    [-7.47,73.99,1.13,2.67],[-7.79,73.98,.94,3.32],[-6.71,74.29,.91,2.18],
   ]) {
     const y=terrain.height(x,z);
-    level.solids.push({id:level.solids.length+80,tag:'outcrop',material:'rock',shape:'cylinder',
+    level.solids.push({id:fragment++,tag:'outcrop',material:'rock',shape:'cylinder',
       box:box3(x-r,y-.62,z-r,x+r,y+h,z+r)});
   }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};

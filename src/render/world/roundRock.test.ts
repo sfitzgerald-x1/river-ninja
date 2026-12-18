@@ -2,17 +2,74 @@ import * as T from 'three';
 import {it,expect} from 'vitest';
 import {box3} from '../../core/math';
 import {PhysicsWorld} from '../../core/physics';
+import {BODY_SIZE} from '../../core/contract';
+import {ground} from './ground';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import {makeTestLevel} from '../../core/testLevel';
 import {Forms} from './forms';
 import {fracturedRock} from './boulder';
 import {walkStudy} from '../../poc/world-art/walk';
 
+it('supports the full player footprint even when only its outside corner catches a rock',()=>{
+  const level=walkStudy(false,true),field=new Heightfield(level.terrain);
+  const material=new T.MeshBasicMaterial(),ray=new T.Raycaster();
+  ray.ray.direction.set(0,-1,0);
+  const size=BODY_SIZE.player,foot=size.radius;
+  const drop=(physics:PhysicsWorld,x:number,z:number,from:number)=>{
+    const body={pos:{x,y:from,z},vel:{x:0,y:-8,z:0},...size};
+    for(let i=0;i<90;i++) {
+      const c=physics.moveAndCollide(body,1/60);
+      if(c.grounded || body.vel.y===0) return {y:body.pos.y,solid:c.groundSolid,grounded:c.grounded};
+    }
+    throw new Error('unresolved drop');
+  };
+  const rocks=level.solids.filter(s=>s.shape==='cylinder' && s.material==='rock');
+  const f=new Forms();
+  for(const s of rocks) { f.solid(s,field); f.moss(s,field); f.scree(s,field); }
+  const tor=[ground(level.terrain,material,level.solids),f.mesh(material)];
+  expect(rocks).toHaveLength(13);
+  const at=drop(new PhysicsWorld(level),-7.95,77.115,8);
+  let support=-Infinity;
+  for(const i of [-1,-.9,0,.9,1]) for(const j of [-1,-.9,0,.9,1]) {
+    ray.ray.origin.set(-7.95+i*foot,8,77.115+j*foot);
+    support=Math.max(support,ray.intersectObjects(tor)[0]?.point.y??-Infinity);
+  }
+  expect(Math.abs(at.y-support),`reported landing on ${at.solid?.id??'terrain'}`).toBeLessThan(.052);
+  expect(at.solid).toBeNull();
+  expect(at.grounded).toBe(true);
+  expect(field.height(-9,74)).toBeGreaterThan(5);
+  for(const mesh of tor) mesh.geometry.dispose();
+
+  // Drop against each solid in isolation: neighbours cannot hide a bad rim.
+  // A square foot first touches the disc at its nearest corner, or along a
+  // side on the cardinal axes. Sweep inward from a 1 mm overlap.
+  for(const s of rocks) {
+    const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,r=(max.x-min.x)/2;
+    expect(max.y-field.height(x,z)).toBeLessThan(1.5);
+    const physics=new PhysicsWorld({...level,solids:[s]});
+    const forms=new Forms();forms.solid(s,field);const mesh=forms.mesh(material);
+    for(let j=0;j<64;j++) for(const inset of [.001,.02,.08]) {
+      const a=j*Math.PI/32,dx=Math.cos(a),dz=Math.sin(a);
+      const px=x+(r-inset)*dx,pz=z+(r-inset)*dz;
+      const tx=px+(Math.abs(dx)<1e-8?0:Math.sign(dx)*foot);
+      const tz=pz+(Math.abs(dz)<1e-8?0:Math.sign(dz)*foot);
+      const hit=drop(physics,tx,tz,max.y+1);
+      expect(hit.solid).toBe(s);
+      expect(hit.grounded).toBe(true);
+      ray.ray.origin.set(px,max.y+1,pz);
+      const top=ray.intersectObject(mesh)[0]?.point.y??-Infinity;
+      expect(Math.abs(hit.y-top),`${s.id} angle=${j} inset=${inset}`).toBeLessThan(.052);
+    }
+    mesh.geometry.dispose();
+  }
+  material.dispose();
+});
+
 it('starts the low shoulder at least a third of a metre below the high cheek on each crest profile',()=>{
   for(const seed of [84,85,86]) {
     const g=fracturedRock(1,2,seed),p=g.attributes.position;
     const roll=[];
-    for(let i=4;i<p.count-2;i+=8) roll.push(p.getY(i));
+    for(let i=4;i<p.count && p.getY(i-4)===0;i+=8) roll.push(p.getY(i));
     expect(Math.max(...roll)-Math.min(...roll)).toBeGreaterThan(.33);
     g.dispose();
   }
@@ -21,7 +78,7 @@ it('starts the low shoulder at least a third of a metre below the high cheek on 
 it('keeps every exposed study flank and the mossy upper 30 cm inside the cylinder',()=>{
   const level=walkStudy(false,true), field=new Heightfield(level.terrain);
   const rocks=level.solids.filter(s=>s.shape==='cylinder' && s.material==='rock');
-  expect(rocks.map(s=>s.id)).toEqual(expect.arrayContaining([86,89]));
+  expect(rocks.map(s=>s.id)).toEqual(expect.arrayContaining([85,89]));
   for(const s of rocks) {
     const {min,max}=s.box, cx=(min.x+max.x)/2,cz=(min.z+max.z)/2,r=Math.min(max.x-min.x,max.z-min.z)/2;
     for(const stone of [true,false]) {

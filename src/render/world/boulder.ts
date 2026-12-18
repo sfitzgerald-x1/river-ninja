@@ -12,8 +12,9 @@ export function fracturedRock(radius:number,h:number,seed:number) {
   const points:number[]=[],patina:number[]=[],index:number[]=[];
   const rows=8, peak=rows*n, relief=Math.min(.049,h*.09);
   const profile=seed%3; // cross-bedded slab, stepped fault, slumped dome
+  const angle=(i:number)=>phase+2*Math.PI*(i+(i%2)*.26)/n;
   for(let i=0;i<n;i++) {
-    const a=phase+2*Math.PI*(i+(i%2)*.26)/n,x=Math.cos(a),z=Math.sin(a);
+    const a=angle(i),x=Math.cos(a),z=Math.sin(a);
     const cheek=Math.sin(3*a+phase),shear=Math.sin(2*a-phase),fault=rng.next();
     const tilt=Math.cos(a-2*phase);
     const ramp=T.MathUtils.clamp(.5+.44*tilt+.18*shear-.13*cheek,0,1);
@@ -35,7 +36,7 @@ export function fracturedRock(radius:number,h:number,seed:number) {
       points.push(d*x,levels[row],d*z);
       patina.push(values[row]*(.58+.42*fault),.5+.5*x,.5+.5*z);
       const j=i*levels.length+row,k=((i+1)%n)*levels.length+row;
-      if(row) index.push(j-1,j,k-1,k-1,j,k);
+      if(row && row!==6) index.push(j-1,j,k-1,k-1,j,k);
       if(top) index.push(j,peak,k);
       if(!row) index.push(j,k,peak+1);
     }
@@ -43,6 +44,29 @@ export function fracturedRock(radius:number,h:number,seed:number) {
   // Offset the high point so one dipped cheek runs into the next rock.
   points.push(radius*.32*Math.cos(phase*2),h+relief,radius*.32*Math.sin(phase*2),0,0,0);
   patina.push(.95,.615,.41,.12,.5,.5);
+
+  // A square foot can land on a sliver of the circle. Carry the fracture
+  // planes out to that contact instead of ending them at the chipped ridge.
+  // Refine only this edge (≤0.4 mm chord loss), not the whole side wall.
+  const first=peak+2, span=2*Math.acos(1-.0004/radius);
+  for(let i=0;i<n;i++) {
+    const j=i*rows+6,k=((i+1)%n)*rows+6;
+    const a=angle(i), arc=angle(i+1)-a, steps=Math.ceil(arc/span);
+    for(let s=0;s<steps;s++) {
+      const t=s/steps,x=Math.cos(a+arc*t),z=Math.sin(a+arc*t);
+      const at=points.length/3, next=i===n-1 && s===steps-1 ? first : at+1;
+      // Do not trace a continuous level outline. Let a few downward
+      // cleaves cut through the highlighted planes along the perimeter.
+      const cut=Math.max(0,Math.cos(5*(a+arc*t)-phase));
+      const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
+      points.push(radius*x,y,radius*z);
+      patina.push(.28+.14*Math.cos(arc*t+a+phase),.5+.5*x,.5+.5*z);
+      // Fan each half of the arc to its nearest pair of ridge vertices.
+      const anchor=s<steps/2?j:k;
+      index.push(anchor-1,at,next,at,anchor,next);
+      if(s===Math.ceil(steps/2)-1) index.push(j-1,next,k-1,next,j,k);
+    }
+  }
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(points,3));
   g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
