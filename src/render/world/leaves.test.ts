@@ -42,6 +42,8 @@ it('keeps red leaves out of summer stands and suppresses shedding above the snow
     mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();return mesh.count;
   };
   expect(count()).toBe(0);
+  for(const d of level.decor) d.tag='slope summer';
+  expect(count()).toBe(0);
   for(const d of level.decor) d.kind='bamboo';
   level.backdrop.snow={line:11,full:15};expect(count()).toBe(10);
   level.backdrop.snow.line=9;expect(count()).toBe(0);
