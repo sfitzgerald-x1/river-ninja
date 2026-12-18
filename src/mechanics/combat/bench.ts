@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, PLAYER } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -96,6 +96,28 @@ export const spamBot: BotMaker = () => {
     const press = s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
     if (press) lastPress = s.t;
     return approach(s, near, press ? ['attack'] : []);
+  };
+};
+
+/** FIXED-LOOK (§11.10a): the camera never turns (it keeps its first heading), the stick never moves, attack every
+ *  7 frames whenever anything is within 3.5 m — it should only hit what walks into its crosshair. */
+export const fixedLookBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  let yaw: number | null = null;
+  return (s) => {
+    const near = nearest(s);
+    const i = emptyInput();
+    yaw ??= near ? Math.atan2(near.pos.x - s.me.pos.x, near.pos.z - s.me.pos.z) : 0;
+    i.cameraYaw = yaw;
+    const fwd = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+    i.aimDir = fwd;
+    i.cameraPos = { x: s.me.pos.x - fwd.x * 3, y: s.me.pos.y + 1.8, z: s.me.pos.z - fwd.z * 3 };
+    if (near && s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9) {
+      lastPress = s.t;
+      i.pressed.attack = true;
+      i.down.attack = true;
+    }
+    return i;
   };
 };
 
@@ -482,32 +504,183 @@ export const withOpener =
 export const withKnockdown =
   (make: EnemyMaker): EnemyMaker =>
   (spawn, level, deps) => {
+    // (methods patched on the INSTANCE — never a Proxy: the sim and the enemy's own code compare actor identity)
     const inner = make(spawn, level, deps);
     let downT = 0;
     let immuneT = 0;
-    return new Proxy(inner, {
-      get(t, k) {
-        if (k === 'update')
-          return (ctx: SimContext) => {
-            if (downT > 0 && t.alive()) {
-              downT -= ctx.dt;
-              if (downT <= 0) immuneT = KNOCKDOWN.immunity;
-              return;
-            }
-            immuneT = Math.max(0, immuneT - ctx.dt);
-            t.update(ctx);
-          };
-        if (k === 'receiveHit')
-          return (hit: HitInfo, ctx: SimContext) => {
-            const r = t.receiveHit(hit, ctx);
-            if (r.applied && !r.killed && (hit.kind as string) === 'legSweep' && downT <= 0 && immuneT <= 0) downT = KNOCKDOWN.down + KNOCKDOWN.getUp;
-            return r;
-          };
-        if (k === 'view') return () => (downT > 0 && t.alive() ? { ...t.view(), anim: 'knockdown' as CharacterView['anim'], telegraph: undefined } : t.view());
-        const v = Reflect.get(t, k, t) as unknown;
-        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
-      },
-    });
+    const update = inner.update.bind(inner);
+    const recv = inner.receiveHit.bind(inner);
+    const view = inner.view.bind(inner);
+    inner.update = (ctx: SimContext) => {
+      if (downT > 0 && inner.alive()) {
+        downT -= ctx.dt;
+        if (downT <= 0) immuneT = KNOCKDOWN.immunity;
+        return;
+      }
+      immuneT = Math.max(0, immuneT - ctx.dt);
+      update(ctx);
+    };
+    inner.receiveHit = (hit: HitInfo, ctx: SimContext) => {
+      const r = recv(hit, ctx);
+      if (r.applied && !r.killed && (hit.kind as string) === 'legSweep' && downT <= 0 && immuneT <= 0) downT = KNOCKDOWN.down + KNOCKDOWN.getUp;
+      return r;
+    };
+    inner.view = () => (downT > 0 && inner.alive() ? { ...view(), anim: 'knockdown' as CharacterView['anim'], telegraph: undefined } : view());
+    return inner;
+  };
+
+/** HEAVY-MASH (V1 fairness): the heavy button every 7 frames within 3.5 m of the nearest; walks at it; never dodges. */
+export const heavyMashBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const press = s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return approach(s, near, press ? ['heavy'] : []);
+  };
+};
+/** MIXED-MASH: alternating light / heavy presses every 7 frames within 3.5 m; never dodges. */
+export const mixedMashBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  let heavy = false;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const press = s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) {
+      lastPress = s.t;
+      heavy = !heavy;
+    }
+    return approach(s, near, press ? [heavy ? 'heavy' : 'attack'] : []);
+  };
+};
+/**
+ * SKILLED + STROKES: `inner` (SKILLED), plus the heavy button where it pays — a heavy into a blade's COMMITTED wind-up
+ * (CharacterView.telegraphCommitted) within reach, a launcher (heavy on the third press of a combo) on an ISOLATED light
+ * enemy, and heavies instead of lights against armour (a heavy samurai).
+ */
+export const withStrokes =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let lastHeavy = -Infinity;
+    let lastIdx = -1;
+    let lastSwipeAt = -Infinity;
+    return (s) => {
+      for (const e of s.events) {
+        const p = e.p as { ownerId?: number; comboIndex?: number; style?: string };
+        if (e.type === 'swipe' && p.ownerId === s.me.id) {
+          lastIdx = p.style ? -1 : (p.comboIndex ?? -1);
+          lastSwipeAt = s.t;
+        }
+      }
+      const i = bot(s);
+      const near = nearest(s);
+      if (!near) return i;
+      const d = s.dist(near);
+      const pr = i.pressed as Record<string, boolean>;
+      const armoured = near.ninjaClass === 'heavy' || near.kind === 'shogun';
+      const isolated = !s.enemies.some((o) => o !== near && Math.hypot(o.pos.x - near.pos.x, o.pos.z - near.pos.z) < 5);
+      if (near.telegraphCommitted && d <= 3.2 && s.t - lastHeavy > 0.8) {
+        pr.attack = false;
+        pr.heavy = true;
+        lastHeavy = s.t;
+      } else if (pr.attack && armoured) {
+        pr.attack = false;
+        pr.heavy = true;
+        lastHeavy = s.t;
+      } else if (pr.attack && lastIdx === 1 && s.t - lastSwipeAt < 0.6 && isolated) {
+        pr.attack = false;
+        pr.heavy = true;
+        lastHeavy = s.t;
+      }
+      return i;
+    };
+  };
+
+/**
+ * HEAVY PLAY vs armour (V2 bench, the lead's policy): `inner` (SKILLED), but against an armoured target the heavy
+ * button only where it pays — as the counter-heavy right after a perfect dodge, and into the target's recovery /
+ * stagger (L, L, H when its third press would land in an opening); everything else stays light.
+ */
+export const withHeavyPlay =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let perfectAt = -Infinity;
+    let lastIdx = -1;
+    let lastSwipeAt = -Infinity;
+    return (s) => {
+      for (const e of s.events) {
+        const p = e.p as { id?: number; ownerId?: number; comboIndex?: number; style?: string };
+        if (e.type === 'perfectDodge' && p.id === s.me.id) perfectAt = s.t;
+        if (e.type === 'swipe' && p.ownerId === s.me.id) {
+          lastIdx = p.style ? -1 : (p.comboIndex ?? -1);
+          lastSwipeAt = s.t;
+        }
+      }
+      const i = bot(s);
+      const near = nearest(s);
+      if (!near) return i;
+      const pr = i.pressed as Record<string, boolean>;
+      const armoured = near.ninjaClass === 'heavy' || near.kind === 'shogun';
+      if (!armoured || !pr.attack) return i;
+      const open = OPEN.has(near.anim as string);
+      const counter = s.t - perfectAt < STROKES.heavy.counterStartup + 0.5;
+      const third = lastIdx === 1 && s.t - lastSwipeAt < 0.6;
+      if (counter || (open && (third || lastIdx < 0))) {
+        pr.attack = false;
+        pr.heavy = true;
+      }
+      return i;
+    };
+  };
+
+/** BACK-SLASH KITER (V2 fairness): back + attack whenever the back slash is off cooldown and a blade is within 3.5 m,
+ *  backing away otherwise; never dodges. */
+export const backKiterBot: BotMaker = () => {
+  let lastBack = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const d = s.dist(near);
+    if (d <= 3.5 && s.t - lastBack >= STROKES.backSlash.cooldown + 0.05) {
+      lastBack = s.t;
+      return s.aim(s.chest(near), ['back'], ['attack']);
+    }
+    return s.aim(s.chest(near), d < 6 ? ['back'] : ['forward']);
+  };
+};
+
+/** CIRCLE-MASH (V2 fairness): circle the nearest with A / D (switching every second) and press attack every 7 frames
+ *  within 3.5 m — sideways presses are wide arcs. Never dodges. */
+export const circleMashBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const side = Math.floor(s.t) % 2 === 0 ? 'left' : 'right';
+    const d = s.dist(near);
+    const press = d <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return s.aim(s.chest(near), d > 2.5 ? ['forward', side] : [side], press ? ['attack'] : []);
+  };
+};
+
+/**
+ * PIERCE SHIM (until the enemy modules honour MechanicsHitInfo.pierce in their own commit): a hit with `pierce` reaches
+ * an armoured receiver as if its armour multiplier were 1 (shared armourMul) — its damage is divided by `armourMul` so
+ * the receiver's own multiplication cancels out. Bench only.
+ */
+export const withPierce =
+  (make: EnemyMaker, mul: number): EnemyMaker =>
+  (spawn, level, deps) => {
+    // (methods patched on the INSTANCE — never a Proxy: the sim and the enemy's own code compare actor identity)
+    const inner = make(spawn, level, deps);
+    const recv = inner.receiveHit.bind(inner);
+    inner.receiveHit = (hit: HitInfo, ctx: SimContext) => recv((hit as { pierce?: boolean }).pierce && mul < 1 ? { ...hit, damage: hit.damage / mul } : hit, ctx);
+    return inner;
   };
 
 // ------------------------------------------------------------------------------------------------ the fight
@@ -623,7 +796,9 @@ export function fight(o: FightOpts): FightResult {
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
   const pid = player.id;
   const swipes = log.filter((e) => e.type === 'swipe' && e.p.ownerId === pid);
-  const mine = log.filter((e) => (e.type === 'hit' && e.p.attackerId === pid && e.p.kind === 'swipe') || (e.type === 'deflect' && e.p.attackerId === pid));
+  // (every blade stroke counts: swipes, the heavy / launcher, the sprint / slide attack — not shurikens, drops or spins)
+  const BLADE = new Set(['swipe', 'heavy', 'launcher', 'sprintSlash', 'legSweep']);
+  const mine = log.filter((e) => (e.type === 'hit' && e.p.attackerId === pid && BLADE.has(e.p.kind as string)) || (e.type === 'deflect' && e.p.attackerId === pid));
   let whiffs = 0;
   for (let k = 0; k < swipes.length; k++) {
     const t0 = swipes[k].time;

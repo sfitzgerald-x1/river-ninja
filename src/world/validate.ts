@@ -1057,9 +1057,9 @@ export function vineProblems(level: Level, phys: PhysicsWorld): string[] {
 
 /**
  * THE RIVER NEVER FOLDS (a fall is its own record): every flowing reach descends — never rising downstream — at ≤ 10°
- * per segment (a steeper drop is a `Fall`, the reach split at its lip), and every height change between two consecutive
- * flowing reaches is exactly one `Fall` whose lip / foot lie within 0.5 m of the upper reach's end / the lower reach's
- * start surface (and within their half widths + 1 m in plan).
+ * per segment (a steeper drop is a `Fall`, the reach split at its lip), and every height change between two reaches of
+ * one course (joined by continuity, not by their order in `level.rivers`) is exactly one `Fall` whose lip / foot lie
+ * within 0.5 m of the upper reach's end / the lower reach's start surface (and within their half widths + 1 m in plan).
  */
 export function riverFallProblems(level: Level): string[] {
   const out: string[] = [];

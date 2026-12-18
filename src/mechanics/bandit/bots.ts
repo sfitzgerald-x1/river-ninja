@@ -15,6 +15,8 @@ import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
 import { MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
+import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
+import { ROAD, roadAmbushers, roadLevel } from './road';
 import { isBandit } from './bandit';
 import { isKing, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
@@ -66,10 +68,17 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
-  const start = kind === 'camper' ? at((PLATFORM.min.x + PLATFORM.max.x) / 2 + rng.range(-0.4, 0.4), PLATFORM.top + 0.001, (PLATFORM.min.z + PLATFORM.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
-  const w = setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
+  const ascent = (opts.camp ?? 'toll') === 'ascent';
+  const deck = ascent ? ASCENT.deck : PLATFORM;
+  const start = kind === 'camper' ? at((deck.min.x + deck.max.x) / 2 + rng.range(-0.4, 0.4), deck.top + 0.001, (deck.min.z + deck.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
+  const road = !!opts.ambush;
+  const w = road
+    ? setupReal(roadAmbushers(opts.ambush!), { x: rng.range(-0.8, 0.8), y: 0, z: ROAD.start.z + rng.range(-1, 1) }, roadLevel(), 0, { check: true })
+    : ascent
+    ? setupReal(ascentSpawns(), start, ascentCampLevel(), 0, { henchmen: opts.henchmen ?? true, check: true })
+    : setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
   const p = w.player as unknown as Player;
   const decent = kind === 'decent' || kind === 'camper';
   const tells: Tell[] = [];
@@ -155,6 +164,20 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     }
     return best;
   };
+  /**
+   * BAIT (skilled play: "bait him into a wall"): a backing-off direction near `away` with a SOLID wall 2.5–8 m behind
+   * the player (his charge will end in it) and room to back off first; null when none.
+   */
+  const baitYaw = (away: number): number | null => {
+    for (const o of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+      const yaw = away + o;
+      if (space(yaw) < 1.5) continue;
+      const a = { x: p.pos.x, y: p.pos.y + 1.2, z: p.pos.z };
+      const hit = w.sim.physics.raycast(a, { x: a.x + Math.sin(yaw) * 8, y: a.y, z: a.z + Math.cos(yaw) * 8 });
+      if (hit && hit.solid && hit.t * 8 >= 2.5) return yaw;
+    }
+    return null;
+  };
   /** Yaw from `q` toward the player (the "away from q" direction). */
   const awayYaw = (q: { x: number; z: number }) => Math.atan2(p.pos.x - q.x, p.pos.z - q.z);
   const D90 = Math.PI / 2;
@@ -191,13 +214,19 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const k = king && king.alive() ? king : null;
     const kd = k ? distXZ(p.pos, k.pos) : Infinity;
     if (now < sideUntil) return along(p, sideYaw, k ?? nearest() ?? null);
+    // THE ROAD: walk it until the ambush springs (nobody fights a bamboo grove it has not seen)
+    if (road && living().every((a) => isBandit(a) && a.isLurking())) return along(p, 0, null, ['forward']);
+    // knocked down the river bank (the ascent camp's east side): back to the bank and up its climbable face
+    if (ascent && p.pos.y < -1) return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
+    // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
+    if (yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
       // on the perch with the King below: answer his cleaver tells (a step along the platform), else throw at him
       const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
       if (tell && tell.dur - (now - tell.t) <= 0.2 + kd / 20) {
         // the platform is small: step toward its roomier side, across the cleaver's line
-        const cx = (PLATFORM.min.x + PLATFORM.max.x) / 2 - p.pos.x;
-        const cz = (PLATFORM.min.z + PLATFORM.max.z) / 2 - p.pos.z;
+        const cx = (deck.min.x + deck.max.x) / 2 - p.pos.x;
+        const cz = (deck.min.z + deck.max.z) / 2 - p.pos.z;
         const away = awayYaw(k.pos);
         const a = Math.sin(away + D90) * cx + Math.cos(away + D90) * cz >= 0 ? away + D90 : away - D90;
         sideYaw = a;
@@ -300,7 +329,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     }
     // 5. kite the King at 6–8 m (backing off into free ground; walls behind make his charges stun him)
     if (k) {
-      if (kd < 6) return along(p, freest(awayYaw(k.pos), ESCAPE), k);
+      if (kd < 6) return along(p, baitYaw(awayYaw(k.pos)) ?? freest(awayYaw(k.pos), ESCAPE), k);
       if (kd > 8.5) return aimed(p, k, ['forward']);
       return aimed(p, k, []);
     }
@@ -317,6 +346,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   for (let i = 0; i < Math.round(maxT / DT) && p.alive(); i++) {
     if (!king) king = (w.sim.actors.find(isKing) as BanditKing | undefined) ?? null;
     if (king && !king.alive()) break;
+    if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
     const inp = policy();
     w.step(inp);
     if (king) {
@@ -345,7 +375,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   for (let a = 1; a < playerHits.length; a++) if (playerHits[a] - playerHits[a - 1] < 0.25 - 1e-6) hitPairs++;
   const kk = king as BanditKing | null;
   return {
-    won: !!kk && !kk.alive(),
+    won: road ? !living().length : !!kk && !kk.alive(),
     died: !p.alive(),
     t,
     pipsLost: pips,

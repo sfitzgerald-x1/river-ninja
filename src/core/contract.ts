@@ -354,6 +354,10 @@ export interface Level {
    *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
    *  emitted. Absent = none. */
   pickups?: Pickup[];
+  /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
+   *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
+   *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
+  sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
   /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
    *  physics, AI and validators never read these. Absent = none drawn. */
   paths?: LevelPath[];
@@ -976,6 +980,8 @@ export interface VfxSystem {
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
   setGroundSampler?(sample: GroundSampler): void;
+  /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
+  setLevel?(level: Pick<Level, 'backdrop'>): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
