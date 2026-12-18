@@ -14,7 +14,8 @@ import type { Player } from '../player';
 import { chestOf, yawToward } from '../shared/targeting';
 import { MOVE, RONIN } from '../shared/tuning';
 import { RONIN_ID } from './testkit';
-import { graveyard, roninSpawns, setupReal, at, engage } from './testkit';
+import { graveyard, roninSpawns, setupReal, at, engage, solid } from './testkit';
+import { box3 } from '../../core/math';
 
 const DT = FIXED_DT;
 
@@ -29,7 +30,7 @@ export function aimedAt(from: Actor, target: Actor, down: Action[] = [], pressed
   return i;
 }
 
-export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge';
+export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge' | 'percher';
 export interface RoninFight {
   won: boolean;
   died: boolean;
@@ -43,7 +44,10 @@ export interface RoninFight {
 
 export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: number; maxTime?: number; trace?: boolean } = {}): RoninFight {
   const rng = new Rng(0x40417 + seed * 7919);
-  const w = setupReal(roninSpawns(opts.phantoms ?? 0), at(rng.range(-3, 3), 0, rng.range(-8, -5)), graveyard(), 0);
+  const level = graveyard();
+  // the perch camper: a 1.2 m pillar 3.1 m high (no footprint for him on it; too high for his rising cut)
+  if (kind === 'percher') level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
+  const w = setupReal(roninSpawns(opts.phantoms ?? 0), kind === 'percher' ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
   const p = w.player as unknown as Player;
   const r = w.ronin;
   w.step();
@@ -70,6 +74,7 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
+    if (kind === 'percher') return r.alive() && n % 30 === 0 ? aimedAt(p, r, [], ['throw']) : aimedAt(p, r, []);
     if (kind === 'aimed' && r.alive()) {
       // mashes at the Ronin himself, walking in, never dodging
       const go: Action[] = distXZ(p.pos, r.pos) > 2.0 ? ['forward'] : [];

@@ -107,9 +107,17 @@ export function findEvadePoint(ctx: SimContext, b: Blinker, from: Vec3, radii: r
   return null;
 }
 
+export interface PortalPass {
+  radii: readonly number[];
+  /** Lowest / highest allowed (portal feet − target feet). */
+  below: number;
+  above: number;
+}
 export interface PortalSearch {
   /** Distances from the target (the cut must reach). */
   radii: readonly number[];
+  /** Explicit passes (radii + height band each), tried in order; when given, `bands` is ignored. */
+  passes?: readonly PortalPass[];
   /** Points already taken (feint portals) and the spacing to keep from them. */
   exclude?: Vec3[];
   spacing?: number;
@@ -128,14 +136,33 @@ export interface PortalRejects {
  * first (`preferHidden`), else the first valid in view. Valid spot + a clear line chest to chest.
  */
 export function findPortal(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, rejects?: PortalRejects): Vec3 | null {
-  for (const below of s.bands) {
-    const hit = findPortalBand(ctx, b, target, preferHidden, s, below, rejects);
+  const passes: readonly PortalPass[] = s.passes ?? s.bands.map((below) => ({ radii: s.radii, below, above: 1.0 }));
+  for (const pass of passes) {
+    const hit = findPortalBand(ctx, b, target, preferHidden, s, pass, rejects);
     if (hit) return hit;
   }
   return null;
 }
 
-function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, below: number, rejects?: PortalRejects): Vec3 | null {
+/** Every valid portal point of one pass (for a feint's comparable triple): position, bearing from the target, distance. */
+export function portalCandidates(ctx: SimContext, b: Blinker, target: Vec3, pass: PortalPass, minGap: number): { pos: Vec3; angle: number; dist: number }[] {
+  const out: { pos: Vec3; angle: number; dist: number }[] = [];
+  const p = ctx.player;
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    for (const r of pass.radii) {
+      const g = groundAt(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
+      if (!g || g.y - target.y > pass.above || g.y - target.y < pass.below) continue;
+      if (p && distXZ(g, p.pos) < minGap) continue;
+      if (!blinkSpotOk(ctx, b, g, p ?? undefined)) continue;
+      if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + b.chest, z: g.z }, { x: target.x, y: target.y + b.chest, z: target.z })) continue;
+      out.push({ pos: g, angle: a, dist: r });
+    }
+  }
+  return out;
+}
+
+function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, pass: PortalPass, rejects?: PortalRejects): Vec3 | null {
   const p = ctx.player;
   const view = p ? playerView(p) : { yaw: 0 };
   let fallback: Vec3 | null = null;
@@ -146,9 +173,9 @@ function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden:
   }
   for (let i = 0; i < 16; i++) {
     const a = view.yaw + Math.PI + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8;
-    for (const r of s.radii) {
+    for (const r of pass.radii) {
       const g = groundAt(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
-      if (!g || g.y - target.y > 1.0 || g.y - target.y < below) {
+      if (!g || g.y - target.y > pass.above || g.y - target.y < pass.below) {
         if (rejects) rejects.ground++;
         continue;
       }

@@ -22,11 +22,12 @@ function cohort(kind: RoninBot, seeds: number, phantoms: number) {
     medianWinT: median(wins.map((f) => f.t)),
     medianPips: median(fights.map((f) => f.pipsLost)),
     medianWinPips: median(wins.map((f) => f.pipsLost)),
+    medianDealt: median(fights.map((f) => 360 - f.hpLeft)),
     evades: median(fights.map((f) => f.evades)),
     closeHits: fights.reduce((a, f) => a + f.closeHits, 0),
   };
   console.log(
-    `[ronin] ${kind.padEnd(7)} phantoms ${phantoms}: wins ${row.wins}/${seeds}, median winning time ${row.medianWinT.toFixed(1)} s, median pips lost ${row.medianPips} (winners ${row.medianWinPips}), median evades ${row.evades}, hit pairs < 0.25 s: ${row.closeHits}`,
+    `[ronin] ${kind.padEnd(7)} phantoms ${phantoms}: wins ${row.wins}/${seeds}, median winning time ${row.medianWinT.toFixed(1)} s, median pips lost ${row.medianPips} (winners ${row.medianWinPips}), median evades ${row.evades}, median damage dealt ${row.medianDealt.toFixed(0)}, hit pairs < 0.25 s: ${row.closeHits}`,
   );
   return row;
 }
@@ -42,7 +43,7 @@ describe('the Hollow Ronin bench (real player + kit, base kit)', () => {
 
   it.runIf(MEASURE)('MEASURE: spam / decent / skilled / second × alone / three phantoms (20 seeds)', () => {
     const rows = [];
-    for (const phantoms of [0, 3]) for (const kind of ['spam', 'aimed', 'decent', 'skilled', 'second', 'kiter', 'kiterNoDodge'] as RoninBot[]) rows.push(cohort(kind, 20, phantoms));
+    for (const phantoms of [0, 3]) for (const kind of ['spam', 'aimed', 'decent', 'skilled', 'second', 'kiter', 'kiterNoDodge', 'percher'] as RoninBot[]) rows.push(cohort(kind, 20, phantoms));
     for (const r of rows) expect(r.closeHits).toBe(0);
   }, 3_600_000);
 });

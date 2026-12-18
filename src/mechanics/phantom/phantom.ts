@@ -30,7 +30,6 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { animOf, hitIs } from '../heavy/ambush';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 
 /** Phantom timings not in the tuning table. */
@@ -167,6 +166,35 @@ export function wantTeleportLock(sq: Squad, id: number, want: boolean): void {
   if (want) seqPriority.set(sq, id);
   else if (seqPriority.get(sq) === id) seqPriority.delete(sq);
 }
+/**
+ * STRIKE INTERVALS (emulates `Squad.reserveInterval(key, ownerId, from, to)` from rn/enemies until it is on main — TODO:
+ * replace with it): an owner reserves the whole window in which its strike may touch the player (the Ronin's iai dash);
+ * a phantom may not land a strike within the squad's slash spacing of another owner's window.
+ */
+const intervals = new WeakMap<Squad, Map<number, { from: number; to: number }>>();
+export function reserveInterval(sq: Squad, ownerId: number, from: number, to: number): void {
+  let m = intervals.get(sq);
+  if (!m) intervals.set(sq, (m = new Map()));
+  m.set(ownerId, { from, to });
+}
+export function cancelInterval(sq: Squad, ownerId: number): void {
+  intervals.get(sq)?.delete(ownerId);
+}
+/** May `id` land a strike at `at` (not within `spacing` of another owner's reserved window)? */
+export function intervalAllows(sq: Squad, id: number, at: number, spacing = 0.25): boolean {
+  const m = intervals.get(sq);
+  if (!m) return true;
+  for (const [owner, w] of m) {
+    if (owner === id || !sq.members.has(owner)) continue;
+    if (at > w.from - spacing && at < w.to + spacing) return false;
+  }
+  return true;
+}
+/** Tests / debug: an owner's reserved window. */
+export function intervalOf(sq: Squad, ownerId: number): { from: number; to: number } | null {
+  return intervals.get(sq)?.get(ownerId) ?? null;
+}
+
 /** Tests: the raw lock record (whoever claimed it last and has not released it) and the pending priority claim. */
 export function teleportLockRecord(sq: Squad): { holder: number | null; priority: number | null } {
   return { holder: seqLock.get(sq) ?? null, priority: seqPriority.get(sq) ?? null };
@@ -433,7 +461,7 @@ export class PhantomActor implements EnemyActor {
     // LEG SWEEP that lands on an eligible (not downed, not knockdown-immune) phantom: it knocks a light enemy down
     // whatever it is doing
     const downed = this.react === 'down' || this.react === 'getUp';
-    const sweepDown = hitIs(hit, 'legSweep') && !downed && ctx.time >= this.knockImmuneUntil;
+    const sweepDown = hit.kind === 'legSweep' && !downed && ctx.time >= this.knockImmuneUntil;
     const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed && !sweepDown;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
@@ -944,7 +972,7 @@ export class PhantomActor implements EnemyActor {
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
     // S3: the slash slot first, then the token — a rejected attempt never keeps a token
-    if (!sq.canSlash(this.id, landAt)) {
+    if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) {
       this.releaseStrikeWindow();
       this.releaseMelee();
       return;
@@ -990,7 +1018,7 @@ export class PhantomActor implements EnemyActor {
    */
   private reserveStrike(landAt: number): boolean {
     const sq = this.squad!;
-    if (!sq.canSlash(this.id, landAt)) return false;
+    if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) return false;
     sq.reserveSlash(this.id, landAt);
     return true;
   }
@@ -1429,8 +1457,8 @@ export class PhantomActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
-    if (this.react === 'down') return animOf('knockdown');
-    if (this.react === 'getUp') return animOf('getUp');
+    if (this.react === 'down') return 'knockdown';
+    if (this.react === 'getUp') return 'getUp';
     switch (this.seq) {
       case 'vanish':
       case 'gone':

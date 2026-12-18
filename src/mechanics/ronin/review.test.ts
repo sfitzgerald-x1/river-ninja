@@ -126,8 +126,8 @@ describe('B2: the one reset', () => {
   });
 });
 
-describe('B3: no portal reaches a perched player → no priority held; his phantoms fight; he walks in and holds', () => {
-  it('the player on a 3.1 m perch in an open court: the Ronin never holds priority > 0.5 s, phantoms strike, he walks to the perch', () => {
+describe('B3: no portal reaches a perched player → no priority held; his phantoms fight; he holds the arena centre', () => {
+  it('the player on a 3.1 m perch in an open court: the Ronin never holds priority > 0.5 s, phantoms strike, he holds the centre (R2: never under the perch)', () => {
     const level = graveyard();
     level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
     const w = setup(roninSpawns(3), at(0, 3.1, -6), level, 0);
@@ -142,10 +142,10 @@ describe('B3: no portal reaches a perched player → no priority held; his phant
       longest = Math.max(longest, held);
     });
     const phantomSwipes = w.events('swipe', (p) => (p.ownerId as number) !== RONIN_ID);
-    console.log(`[ronin] perch 3.1 m: longest priority ${(longest / 60).toFixed(2)} s, phantom swipes ${phantomSwipes.length}, Ronin ${distXZ(w.ronin.pos, w.player.pos).toFixed(1)} m from the player`);
+    console.log(`[ronin] perch 3.1 m: longest priority ${(longest / 60).toFixed(2)} s, phantom swipes ${phantomSwipes.length}, Ronin ${distXZ(w.ronin.pos, at(0, 0, 2)).toFixed(1)} m from the arena centre`);
     expect(longest).toBeLessThanOrEqual(steps(RONIN_AI.priorityMax) + 1);
     expect(phantomSwipes.length).toBeGreaterThan(0);
-    expect(distXZ(w.ronin.pos, w.player.pos)).toBeLessThan(3.5);
+    expect(distXZ(w.ronin.pos, at(0, 0, 2))).toBeLessThan(1.5); // his arena centre (his post), not under the perch
   });
 });
 
