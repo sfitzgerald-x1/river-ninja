@@ -1,0 +1,246 @@
+// Ground steering for enemy ninjas (no navmesh in v1, plan §4 "Movement").
+// Seek the goal in a straight line, probing 0.75 m and 1.5 m ahead along the wanted direction:
+//   - a rise ≤ MOVE.stepHeight is walked (moveAndCollide steps it), and so is continuous walkable terrain (slope < 50°);
+//   - a SOLID obstacle up to JUMP_CLEARANCE (the real fixed-step jump apex minus a margin) is jumped;
+//   - a drop ≤ STEER.maxDrop is taken;
+//   - anything else — taller solids, steep terrain, deep drops, 'deepWater' / 'killVolume' — is refused.
+// When the straight line is refused (or the body is pressed against a wall, from moveAndCollide's contacts) the
+// steerer WALL-FOLLOWS: it keeps one side (deflecting up to 170° from the goal direction on that side) until the
+// straight line is clear again. A stall (no movement) of STEER.followTimeout switches to the other side once; a second
+// stall gives up ('blocked') until the goal changes. Callers add their own net-progress timeouts on top.
+import type { ZoneKind } from '../../core/contract';
+import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import { distXZ, forwardFromYaw, yawOf } from '../../core/math';
+import { bodyBox, type PhysicsWorld, type WallContact } from '../../core/physics';
+import { jumpArc } from '../shared/kinematics';
+import { MOVE, NINJA } from '../shared/tuning';
+
+export const STEER = {
+  probeClose: 0.3, // m ahead: the first step (hazard edges, corners)
+  probeNear: 0.75, // m ahead: obstacle / jump trigger distance
+  probeFar: 1.5, // m ahead: look-ahead for walls, drops and hazards
+  clearanceMargin: 0.15, // m kept below the real jump apex
+  hazardMargin: 0.12, // m the steered body keeps clear of hazard zones (the final per-step check uses none)
+  maxDrop: 6, // m: drops deeper than this are refused
+  followTimeout: 2.5, // s stalled while wall-following → try the other side (once)
+  stallSpeed: 0.3, // m/s: slower than this counts as stalled
+  goalMoved: 1, // m: a goal that moves this much starts a fresh steering episode
+  deflectDeg: [25, 50, 75, 100, 125, 150, 170] as readonly number[],
+} as const;
+
+/** Highest obstacle a ninja jumps: the fixed-step apex of NINJA.jumpSpeed (≈ 1.97 m) minus a margin (≈ 1.82 m). */
+export const JUMP_CLEARANCE = jumpArc(NINJA.jumpSpeed, false).apex - STEER.clearanceMargin;
+
+const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
+const R = BODY_SIZE.ninja.radius;
+const H = BODY_SIZE.ninja.height;
+const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+
+export type SteerResult = 'arrived' | 'moving' | 'blocked';
+
+export interface SteerBody {
+  readonly pos: Vec3;
+  readonly vel: Vec3;
+  readonly grounded: boolean;
+}
+
+/** Is a ninja body standing with its feet at `feet` inside (or with its feet dipping into) a hazard zone? */
+export function hazardAt(phys: PhysicsWorld, feet: Vec3, margin = 0): boolean {
+  const b: Box3 = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: R + margin, height: H + 0.5 });
+  for (const k of HAZARDS) if (phys.inZone(b, k)) return true;
+  return false;
+}
+
+/** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid made it. */
+export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean } {
+  let y = -Infinity;
+  let solid = false;
+  for (const [sx, sz] of [
+    [0, 0],
+    [-R, -R],
+    [R, -R],
+    [-R, R],
+    [R, R],
+  ]) {
+    const g = phys.groundHeight(x + sx, z + sz, fromY);
+    if (g.y > y + 1e-6) {
+      y = g.y;
+      solid = g.solid !== null;
+    }
+  }
+  return { y, solid };
+}
+
+/**
+ * Is it safe for a ninja to stand with its feet over x/z when it now stands at `from`? False over a hazard zone or past a
+ * drop deeper than STEER.maxDrop. Used for lunges and as the final check on every voluntary move.
+ */
+export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number): boolean {
+  const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05).y;
+  if (from.y - top > STEER.maxDrop) return false;
+  return !hazardAt(phys, { x, y: top, z });
+}
+
+/** Farthest distance (≤ `want`) a ninja can travel from `from` along `dir` without entering a hazard or a deep drop. */
+export function safeTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, stepLen = 0.1): number {
+  let ok = 0;
+  for (let s = stepLen; s < want; s += stepLen) {
+    if (!safeFooting(phys, from, from.x + dir.x * s, from.z + dir.z * s)) return ok;
+    ok = s;
+  }
+  return want > 0 && safeFooting(phys, from, from.x + dir.x * want, from.z + dir.z * want) ? want : ok;
+}
+
+interface Probe {
+  ok: boolean;
+  /** A solid obstacle within JUMP_CLEARANCE sits at the near probe: jump now. */
+  jump: boolean;
+}
+
+export class Steering {
+  /** Wanted horizontal velocity (x/z) for this step. */
+  wish: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Set when the path needs a jump this step (the body applies NINJA.jumpSpeed when grounded). */
+  jump = false;
+  /** Yaw of the direction actually taken (for facing). */
+  moveYaw: number | null = null;
+  /** True while wall-following (debug). */
+  following = false;
+  private side: 1 | -1;
+  private flips = 0;
+  private gaveUp = false;
+  private stallT = 0;
+  private goal: Vec3 | null = null;
+  private walls: WallContact[] = [];
+  private jumpCd = 0;
+
+  constructor(side: 1 | -1 = 1) {
+    this.side = side;
+  }
+
+  /** Clear this step's outputs (call once per update before seeking). */
+  clearOutputs(): void {
+    this.wish = { x: 0, y: 0, z: 0 };
+    this.jump = false;
+    this.moveYaw = null;
+  }
+
+  /** Forget the current episode (new goal, new behaviour). */
+  resetEpisode(): void {
+    this.following = false;
+    this.flips = 0;
+    this.gaveUp = false;
+    this.stallT = 0;
+    this.goal = null;
+  }
+
+  tick(dt: number): void {
+    this.jumpCd = Math.max(0, this.jumpCd - dt);
+  }
+
+  /** Feed the wall contacts of the last moveAndCollide (a body pressed into a wall counts as blocked). */
+  observeWalls(walls: WallContact[]): void {
+    this.walls = walls;
+  }
+
+  /** Probe one direction from `pos`. */
+  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3): Probe {
+    let jump = false;
+    let carry = -Infinity; // feet height carried over a jumped obstacle
+    for (const d of [STEER.probeClose, STEER.probeNear, STEER.probeFar]) {
+      const x = pos.x + dir.x * d;
+      const z = pos.z + dir.z * d;
+      const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
+      const rise = g.y - pos.y;
+      if (rise < -STEER.maxDrop) return { ok: false, jump };
+      if (hazardAt(phys, { x, y: g.y, z }, STEER.hazardMargin)) return { ok: false, jump };
+      const step = rise > MOVE.stepHeight;
+      if (step && !g.solid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return { ok: false, jump }; // steep terrain = wall
+      const obstacle = step && g.solid; // a discontinuous rise: must be jumped
+      const feetY = Math.max(step ? g.y + 0.02 : Math.max(g.y, pos.y) + MOVE.stepHeight + 0.02, carry);
+      if (!phys.isFree(bodyBox({ pos: { x, y: feetY, z }, radius: R * 0.85, height: H - 0.05 }))) return { ok: false, jump };
+      if (obstacle) {
+        carry = g.y + 0.02;
+        if (d <= STEER.probeNear) jump = true;
+      }
+    }
+    return { ok: true, jump };
+  }
+
+  /** Is the body pressed against a wall that faces the direction `dir`? */
+  private pressed(dir: Vec3): boolean {
+    for (const w of this.walls) if (w.normal.x * dir.x + w.normal.z * dir.z < -0.7) return true;
+    return false;
+  }
+
+  /**
+   * Steer toward `goal` at up to `speed`. Writes `wish` (+ `jump`); 'arrived' within `arrive` m (x/z), 'blocked' when
+   * no direction is passable or the episode gave up, else 'moving'.
+   */
+  seek(phys: PhysicsWorld, body: SteerBody, goal: Vec3, speed: number, arrive: number, dt: number): SteerResult {
+    this.clearOutputs();
+    if (!this.goal || distXZ(this.goal, goal) > STEER.goalMoved) {
+      this.resetEpisode();
+      this.goal = { ...goal };
+    }
+    const dx = goal.x - body.pos.x;
+    const dz = goal.z - body.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= arrive) {
+      this.following = false;
+      return 'arrived';
+    }
+    if (this.gaveUp) return 'blocked';
+    const brake = Math.sqrt(2 * NINJA.accel * Math.max(0, dist - arrive * 0.5));
+    const v = Math.min(speed, brake);
+    const goalYaw = yawOf({ x: dx, y: 0, z: dz });
+    const goalDir = forwardFromYaw(goalYaw);
+    let dir: Vec3 | null = null;
+    let jump = false;
+    const direct = this.probe(phys, body.pos, goalDir);
+    if (direct.ok && !(body.grounded && this.pressed(goalDir))) {
+      this.following = false;
+      dir = goalDir;
+      jump = direct.jump;
+    } else {
+      // entering a wall-follow: pick the side whose free direction is closest to the goal; then commit to it
+      const sides: (1 | -1)[] = this.following ? [this.side] : [this.side, -this.side as 1 | -1];
+      this.following = true;
+      search: for (const deg of STEER.deflectDeg) {
+        for (const s of sides) {
+          const d = forwardFromYaw(goalYaw + s * ((deg * Math.PI) / 180));
+          const pr = this.probe(phys, body.pos, d);
+          if (pr.ok && !(body.grounded && this.pressed(d))) {
+            dir = d;
+            jump = pr.jump;
+            this.side = s;
+            break search;
+          }
+        }
+      }
+    }
+    // stall detection while wall-following (or fully blocked): other side once, then give up
+    const moving = Math.hypot(body.vel.x, body.vel.z) > STEER.stallSpeed;
+    if ((this.following || !dir) && !moving) this.stallT += dt;
+    else if (moving) this.stallT = 0;
+    if (this.stallT >= STEER.followTimeout) {
+      this.stallT = 0;
+      if (this.flips === 0) {
+        this.flips = 1;
+        this.side = -this.side as 1 | -1;
+      } else {
+        this.gaveUp = true;
+        return 'blocked';
+      }
+    }
+    if (!dir) return 'blocked';
+    if (jump && body.grounded && this.jumpCd <= 0) {
+      this.jump = true;
+      this.jumpCd = 0.4;
+    }
+    this.wish = { x: dir.x * v, y: 0, z: dir.z * v };
+    this.moveYaw = yawOf(dir);
+    return 'moving';
+  }
+}

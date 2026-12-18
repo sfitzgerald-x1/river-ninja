@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'blossom' | 'bamboo' | 'grass' | 'reeds' | 'bush';
+export type Plant = 'pine' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -175,5 +175,11 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       g.stem(tip, tip.clone().add(radial(a, .044, .23)), .04, .021, '#5e4938', 4);
     } else g.blade(foot, tip, a, r.range(.016, .048), r.pick(['#323638', '#282a2f', '#68645b']));
   }
-  return g.finish();
+  const geometry = g.finish();
+  if (kind === 'cover') {
+    // Stealth-zone scale is the actual tip height in metres at either LOD.
+    geometry.computeBoundingBox();
+    geometry.scale(1.3, 1 / geometry.boundingBox!.max.y, 1.3);
+  }
+  return geometry;
 }

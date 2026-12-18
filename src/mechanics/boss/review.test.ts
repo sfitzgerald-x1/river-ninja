@@ -66,10 +66,14 @@ describe('B2 — one slam (impact + every ring) hits a target at most once', () 
       h.boss.debugStartAttack('slam', h.ctx());
       const away = yawToward(h.player.pos, h.boss.pos);
       let peakRings = 0;
-      h.step(steps(3), (i) => {
+      // the whole slam: wind-up, impact, both rings (they end ≈ 1.15 s after the impact) and the 1.3 s recovery — then stop
+      // (from phase 2 on he may follow up with a thrust, which is a different attack)
+      const span = steps(SHOGUN.slam.telegraph * SHOGUN.enrageTelegraphMul + SHOGUN.slam.active + SHOGUN.slam.recover);
+      h.step(span, (i) => {
         peakRings = Math.max(peakRings, h.boss.debugInfo().rings.length);
         return i < retreat ? scriptedInput(['back'], [], [], away) : undefined;
       });
+      expect(h.boss.debugInfo().rings).toHaveLength(0); // every ring of this slam has run out
       expect(peakRings).toBe(2); // both rings really ran
       const applied = bossHits(h).filter((e) => e.targetId === h.player.id);
       expect(applied).toHaveLength(1);
@@ -175,10 +179,11 @@ describe('S2 — the phase is snapshotted per attack; one roar per threshold', (
     pure(h, 2 * (h.boss.hp() - 0.3 * SHOGUN.hp)); // → exactly 30 %: phase 3 mid-windup
     expect(h.boss.bossInfo().phase).toBe(3);
     let windup = 10;
-    while (h.boss.view().anim === 'windup') {
+    while (h.boss.view().anim === 'windup' && windup < 600) {
       h.step(1);
       windup++;
     }
+    expect(h.boss.view().anim).toBe('slam');
     expect(windup).toBe(steps(SHOGUN.slam.telegraph)); // not × 0.8
     let peak = 0;
     h.step(steps(1), () => void (peak = Math.max(peak, h.boss.debugInfo().rings.length)));
@@ -193,13 +198,15 @@ describe('S2 — the phase is snapshotted per attack; one roar per threshold', (
     pure(h, 2 * (0.6 - 0.3) * SHOGUN.hp);
     expect(h.boss.bossInfo().phase).toBe(3);
     expect(h.boss.debugInfo().pendingRoars).toBe(2);
-    while (h.boss.view().anim !== 'alerted') h.step(1);
+    for (let n = 0; n < 600 && h.boss.view().anim !== 'alerted'; n++) h.step(1);
+    expect(h.boss.view().anim).toBe('alerted');
     let roar = 0;
     while (h.boss.view().anim === 'alerted' && roar < 600) {
       h.step(1);
       roar++;
     }
     expect(roar).toBe(2 * steps(SHOGUN.roarTime));
+    expect(h.boss.view().anim).not.toBe('alerted');
     expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(2);
   });
 

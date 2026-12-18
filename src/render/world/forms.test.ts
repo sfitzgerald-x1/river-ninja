@@ -44,6 +44,14 @@ describe('collidable ink architecture', () => {
     }
   });
 
+  it('leaves just one rock face on the landing plane', () => {
+    const s: Solid = { id: 3, material: 'rock', box: box3(0, 0, 0, 6, 3, 4) };
+    const ray = new T.Raycaster(new T.Vector3(2.18, 4, 1.71), new T.Vector3(0, -1, 0));
+    const hits = ray.intersectObject(meshFor(s));
+    expect(hits[0].point.y).toBe(3);
+    expect(hits[1].point.y).toBeCloseTo(2.97, 5);
+  });
+
   it('compacts cliff details and resets the builder after each spatial batch', () => {
     const batch = new Forms();
     for (const tag of ['cliff', 'plateau']) batch.solid(tagged(tag));

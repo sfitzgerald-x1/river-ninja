@@ -49,10 +49,13 @@ const composite = `
     color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));
     vec2 corner = st-.5;
     color *= 1.-.21*dot(corner,corner);
-    gl_FragColor = vec4(color,1.);
+    // Apply pressure and paper in linear light on both direct and upscaled
+    // paths. Scale grain with luminance so black silhouettes retain their ink.
+    float pressureFade=1.-.56*line;
+    color*=pressureFade*pressureFade;
+    color+=grain*1.9*sqrt(max(color,vec3(.0001)));
+    gl_FragColor = vec4(max(color,vec3(0.)),1.);
     #include <colorspace_fragment>
-    gl_FragColor.rgb *= 1.-.56*line;
-    gl_FragColor.rgb += grain*.95;
   }`;
 
 export class InkPost implements PostProcessor {
