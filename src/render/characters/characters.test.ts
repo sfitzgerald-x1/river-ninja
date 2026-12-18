@@ -88,6 +88,42 @@ describe('3D character renderer', () => {
     expect.soft(box.min.y).toBeCloseTo(0, 1);
     expect.soft(box.max.y).toBeLessThanOrEqual(height);
   });
+  it.each(['idle', 'walk', 'sweep', 'slam', 'thrust'] as const)(
+    'keeps the Shogun inside the contact cylinder during %s',
+    (anim) => {
+      const { radius, height } = BODY_SIZE.shogun;
+      const rig = new Rig(library, 'shogun');
+      const armour = model('shogun');
+      const v: CharacterView = { ...hero(), kind: 'shogun', anim, height };
+      if (anim === 'walk') v.vel.z = 2;
+      // A box permits diagonal corners up to sqrt(2) * radius. Test radial
+      // distance over the whole cycle, including the collar, crest and hands.
+      const p = new T.Vector3();
+      let plates = 0,
+        body = 0,
+        crown = 0;
+      for (let i = 0; i <= 24; i++) {
+        v.animProgress = i / 24;
+        v.animTime = i / 8;
+        rig.pose(v, 1 / 8);
+        samples(rig, armour, (point, joint) => {
+          if (joint === 'sword') return;
+          plates = Math.max(plates, Math.hypot(point.x, point.z));
+          crown = Math.max(crown, point.y);
+        });
+        for (let j = 0; j < library.skin.attributes.position.count; j++) {
+          rig.body.getVertexPosition(j, p);
+          body = Math.max(body, Math.hypot(p.x, p.z));
+        }
+      }
+      const edge = radius + (anim === 'idle' || anim === 'walk' ? 0 : 0.05);
+      expect(plates).toBeLessThanOrEqual(edge);
+      expect(body).toBeLessThanOrEqual(edge);
+      if (anim === 'idle' || anim === 'walk') expect(crown).toBeGreaterThan(height * 0.85);
+      rig.dispose();
+      armour.dispose();
+    },
+  );
   it.each(['wallRun', 'climb', 'wallRunUp'] as const)('plants %s contact surfaces on both wall sides', (anim) => {
     const v = hero(),
       r = new Rig(library, 'player'),
