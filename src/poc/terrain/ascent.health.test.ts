@@ -151,37 +151,93 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
         const z = T.originZ + r * T.cellSize;
         if (needsMove(x, z)) starts.push({ x, z, y: 0 });
       }
+    // + every point a reviewer / an earlier pass saw stall (fixtures: each must walk out or be returned by a hazard)
+    const fixtures = [[-77, -153.8], [80, 34.6], [78.9, 35], [-26.7, 92.4], [-8.2, 94.2], [-18.2, -46.9], [78, 36], [92, 109], [-5, 40], [82, 42], [-24, 98], [-30, 112]];
     const stride = Math.max(1, Math.floor(starts.length / 48));
-    const picked = starts.filter((_, k) => k % stride === 0);
+    const picked = [...fixtures.filter(([x, z]) => e.isReachable(x, z)).map(([x, z]) => ({ x, z, y: 0, fixture: true })), ...starts.filter((_, k) => k % stride === 0).slice(0, 48).map((q) => ({ ...q, fixture: false }))];
     let tried = 0;
     let escaped = 0;
+    let firstTry = 0;
     const stuck: string[] = [];
+    const replanned: string[] = [];
+    // THE REAL MOTOR IS THE JUDGE: follow the grid's way out; when a leg stalls (the scripted driver meets a corner or
+    // an edge case), plan again from where the body stands and go on — up to 4 plans; out = on the checkpoint-connected
+    // ground (a plan of ≤ 1 step) or returned to safe ground by a hazard
     for (const p of picked) {
-      if (tried >= 48) break;
-      const path = e.pathOut(p.x, p.z);
-      if (!path || path.length < 2 || path.length > 80) continue;
+      const path0 = e.pathOut(p.x, p.z);
+      if (!path0 || path0.length < 2 || path0.length > 120) continue;
       tried++;
       const { sim, player } = freshBare();
-      place(sim, player, p.x, p.z, path[1]);
-      const pts: FlowPoint[] = [{ x: p.x, z: p.z }];
-      path.forEach((s, k) => {
-        const move = s.move === 'jumpUp' || s.move === 'climb' ? s.move : 'walk';
-        if (move !== 'walk' || k % 2 === 1 || k === path.length - 1 || Math.abs(s.y - (path[k - 1]?.y ?? s.y)) > 0.5) pts.push({ x: s.x, z: s.z, move });
-      });
-      const r = driveFlow(sim, player, pts, { sprint: false, legTimeout: 8, arrive: 1.3 });
-      const at = player.motor.pos;
-      const returned = Math.hypot(at.x - sp.x, at.z - sp.z) < 30 && Math.hypot(p.x - sp.x, p.z - sp.z) > 100;
-      if (r.ok) escaped++;
-      else if (returned) {
-        escaped++;
-        hazardReturns++;
-      } else stuck.push(`(${p.x.toFixed(0)}, ${p.z.toFixed(0)}): ${r.failure}`);
+      place(sim, player, p.x, p.z, path0[1]);
+      let out = false;
+      let why = '';
+      for (let plan = 0; plan < 4 && !out; plan++) {
+        const at = player.motor.pos;
+        const path = plan === 0 ? path0 : e.pathOut(at.x, at.z);
+        if (!path || path.length <= 1) {
+          out = !!path;
+          if (!path) why = `no way out from (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`;
+          break;
+        }
+        const pts: FlowPoint[] = [{ x: at.x, z: at.z }];
+        path.forEach((st, k) => {
+          const move = st.move === 'jumpUp' || st.move === 'climb' ? st.move : 'walk';
+          // (a replan follows every vertex of the way, tightly: the first plan's every-other-vertex legs cut corners)
+          if (plan > 0 || move !== 'walk' || k % 2 === 1 || k === path.length - 1 || Math.abs(st.y - (path[k - 1]?.y ?? st.y)) > 0.5) pts.push({ x: st.x, z: st.z, move });
+        });
+        const r = driveFlow(sim, player, pts, { sprint: false, legTimeout: 8, arrive: plan > 0 ? 0.7 : 1.3 });
+        const now = player.motor.pos;
+        const returned = Math.hypot(now.x - sp.x, now.z - sp.z) < 30 && Math.hypot(p.x - sp.x, p.z - sp.z) > 100;
+        if (r.ok || returned) {
+          out = true;
+          if (returned) hazardReturns++;
+          if (plan === 0) firstTry++;
+          else replanned.push(`(${p.x.toFixed(0)}, ${p.z.toFixed(0)}) after ${plan + 1} plans`);
+        } else why = r.failure ?? '';
+      }
+      // still in: free movement as a player would try it — 24 headings, 3 s each of sprinting with a jump when the body
+      // stops, each followed by a fresh plan from wherever it ends; out if any of those gets to the main ground
+      if (!out) {
+        for (let h = 0; h < 24 && !out; h++) {
+          const yaw = (h / 24) * Math.PI * 2;
+          let last = { ...player.motor.pos };
+          for (let t = 0; t < 3; t += FIXED_DT) {
+            const i = emptyInput();
+            i.cameraYaw = yaw;
+            i.move = { x: 0, y: 1 };
+            i.down.forward = true;
+            i.down.sprint = true;
+            i.held.sprint = 1;
+            const now = player.motor.pos;
+            const stalled = Math.hypot(now.x - last.x, now.z - last.z) < 0.05;
+            if (stalled && player.motor.mode === 'ground') {
+              i.pressed.jump = true;
+              i.down.jump = true;
+            }
+            last = { ...now };
+            sim.step(i, FIXED_DT);
+          }
+          const at = player.motor.pos;
+          const path = e.pathOut(at.x, at.z);
+          const returned = Math.hypot(at.x - sp.x, at.z - sp.z) < 30 && Math.hypot(p.x - sp.x, p.z - sp.z) > 100;
+          if (returned || (path && path.length <= 1)) {
+            out = true;
+            replanned.push(`(${p.x.toFixed(0)}, ${p.z.toFixed(0)}) by free movement`);
+          } else if (path) {
+            const pts: FlowPoint[] = [{ x: at.x, z: at.z }, ...path.map((st) => ({ x: st.x, z: st.z, move: (st.move === 'jumpUp' || st.move === 'climb' ? st.move : 'walk') as FlowPoint['move'] }))];
+            if (driveFlow(sim, player, pts, { sprint: false, legTimeout: 6, arrive: 0.7 }).ok) {
+              out = true;
+              replanned.push(`(${p.x.toFixed(0)}, ${p.z.toFixed(0)}) by free movement + a plan`);
+            }
+          }
+        }
+      }
+      if (out) escaped++;
+      else stuck.push(`(${p.x.toFixed(0)}, ${p.z.toFixed(0)})${p.fixture ? ' [fixture]' : ''}: ${why}`);
     }
-    console.log(`ascent real-actor escapes: ${escaped}/${tried} (${hazardReturns} by a hazard return)${stuck.length ? `; stuck: ${stuck.slice(0, 6).join(' | ')}` : ''}`);
+    console.log(`ascent real-actor escapes: ${escaped}/${tried} (${firstTry} on the first plan, ${hazardReturns} by a hazard return; replanned: ${replanned.join(' · ') || '—'})${stuck.length ? `; STUCK: ${stuck.join(' | ')}` : ''}`);
     expect(tried).toBeGreaterThanOrEqual(40);
-    // the grid analysis (relief.test.ts) finds no pocket; the stragglers here are the scripted driver against motor edge
-    // cases (a 3 m jump onto a gully lip, swimming over the island's shallow skirt, 45–52° vertices the grid calls
-    // walkable) — printed above and reported
-    expect(escaped / tried).toBeGreaterThanOrEqual(0.85);
+    // every start — the fixtures included — walks out or is returned by a hazard
+    expect(stuck, stuck.join(' | ')).toEqual([]);
   });
 });

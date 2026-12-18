@@ -1912,8 +1912,22 @@ export function escapeAnalysis(level: Level, sites: readonly Site[], opts: { dro
       cover(zn, (i) => {
         if (stand[i] !== 2) hazard[i] = 1;
       });
-  /** Can a body move from cell i to neighbour j? */
+  /** Can a body move from cell i to neighbour j? (a DIAGONAL step needs one of its two corner cells open: squeezing
+   *  between two cells that both stand > 0.6 m over the step is no way — the interpolated ground there is a ridge) */
   const can = (i: number, j: number): EscapeMove | null => {
+    const m = can0(i, j);
+    if (!m) return null;
+    const ci = i % C;
+    const cj = j % C;
+    if (ci !== cj && Math.abs(j - i) !== 1) {
+      const a = i + (cj - ci); // the corner along x
+      const b = j - (cj - ci); // the corner along z
+      const top = Math.max(Number.isNaN(water[i]) ? g[i] : water[i], Number.isNaN(water[j]) ? g[j] : water[j]) + 0.6;
+      if (g[a] > top && g[b] > top) return null;
+    }
+    return m;
+  };
+  const can0 = (i: number, j: number): EscapeMove | null => {
     if (!inside[j]) return null;
     const wi = !Number.isNaN(water[i]);
     const wj = !Number.isNaN(water[j]);
