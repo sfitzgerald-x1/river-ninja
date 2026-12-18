@@ -186,8 +186,12 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   type Plan = { src: string; P: number; W: number; err: number; missed: boolean; commit?: boolean; started?: number };
   const plans: Plan[] = [];
   const punishStarts: { src: string; t: number; P: number }[] = [];
+  // RULE 2b: an anticipated punish never enters a hit area that is still TELEGRAPHED — of his attacks only the shadow
+  // step draws one (its portal marks where the cut lands), so its error applies only as LATENESS; his chain / counter /
+  // rush / anti-air draw no area in the game (the rush lane is the POC's debug layer only): early stays possible there
   function addPlan(src: string, P: number, W: number, missed: boolean): void {
-    const err = kind === 'decent' ? rng.range(-0.08, 0.08) : delay;
+    const e0 = kind === 'decent' ? rng.range(-0.08, 0.08) : delay;
+    const err = src === 'step' ? Math.abs(e0) : e0;
     plans.push({ src, P, W, err, missed });
     if (plans.length > 8) plans.shift();
   }
@@ -328,6 +332,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     }
     return !r.miss && w.sim.time - r.t >= r.react - 1e-9;
   };
+  // the bot's own roll (it knows when it pressed it): what is left of it, and how far it still carries (≤ the linear
+  // 12 → 5 m/s profile over MOVE.dodgeTime)
+  let rollAt = -Infinity;
+  const rollLeft = (t: number) => Math.max(0, MOVE.dodgeTime - (t - rollAt));
+  const rollCarry = (left: number) => {
+    const T = MOVE.dodgeTime;
+    const v = (u: number) => MOVE.dodgeSpeedStart + (MOVE.dodgeSpeedEnd - MOVE.dodgeSpeedStart) * (u / T);
+    return ((v(T - left) + MOVE.dodgeSpeedEnd) / 2) * left;
+  };
   let fireEpisode = -1;
   let openEpisode = -1;
   let n = 0;
@@ -467,9 +480,12 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     if (!punish && plan) {
       if (!plan.missed) {
         if (plan.commit === undefined && now >= plan.P + plan.err - 1e-9) {
-          // RULE 3 (reach), decided once: its timing + closing at sprint + one swipe's start-up fits with ≥ 0.1 s to spare
-          const close = Math.max(0, d - 1.8) / MOVE.sprintSpeed;
-          plan.commit = Math.max(0, plan.err) + close + COMBAT.swipes[0].startup + 0.1 <= plan.W + 1e-9;
+          // RULE 3 (reach), decided once AT its anticipated moment: its lateness + what is left of its own roll + closing
+          // at sprint from where that roll ends (≤ the roll's remaining carry farther) + one swipe's start-up fits with
+          // ≥ 0.1 s to spare
+          const left = rollLeft(now);
+          const close = Math.max(0, d + rollCarry(left) - 1.8) / MOVE.sprintSpeed;
+          plan.commit = Math.max(0, plan.err) + left + close + COMBAT.swipes[0].startup + 0.1 <= plan.W + 1e-9;
         }
         if (plan.commit && now >= plan.P + plan.err - 1e-9) {
           punish = true;
@@ -511,7 +527,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let phaseReached = 1;
   for (let k = 0; k < Math.round(maxT / DT) && m.alive() && p.alive(); k++) {
     const hpBefore = p.hp();
-    w.step(policy());
+    const pin = policy();
+    if (pin.pressed.dodge) rollAt = w.sim.time;
+    w.step(pin);
     if (opts.noRegen && p.alive() && p.hp() > hpBefore) {
       regenSuppressed += p.hp() - hpBefore;
       (p as unknown as { health: { hp: number } }).health.hp = hpBefore;
