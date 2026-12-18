@@ -32,18 +32,24 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
   expect(hud.drawsRun).toBe(true);
   const fillText = vi.fn();
-  const c = new Proxy({ fillText, globalAlpha: 1 }, {
+  const c = new Proxy({ fillText, globalAlpha: 1, createLinearGradient: () => ({ addColorStop() {} }) }, {
     get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
   }) as unknown as CanvasRenderingContext2D;
   const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0, boss: null,
     hidden: false, prompt: null, paused: false, dead: true, lockOn: null,
     run: { state: 'dead', time: 73.75, kills: 17, bosses: 2, rank: null } };
-  function draw() {
-    fillText.mockClear(); hud.update(0.3, view); hud.draw(c, 1280, 720, 0, vi.fn());
+  function draw(dt = 0.3) {
+    fillText.mockClear(); hud.update(dt, view); hud.draw(c, 1280, 720, 0, vi.fn());
     return fillText.mock.calls.map(([text]) => text);
   }
   bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
-  expect(draw()).toEqual(['Defeated', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
+  // The death beat: the body falls in the world under the ordinary HUD, with no sheet over it.
+  view.run = { state: 'running', time: 73.75, kills: 17, bosses: 2 };
+  expect(draw()).not.toContain('Defeated');
+  view.run = { state: 'dead', time: 73.75, kills: 17, bosses: 2, rank: null };
+  // Brushed in first, then the score and the restart hint, all within FALLEN_IN of runEnd.
+  expect(draw(0.3)).toEqual(['Fallen']);
+  expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
   const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
   view.run = { ...result, result, rank: null, state: 'won' };
   expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
