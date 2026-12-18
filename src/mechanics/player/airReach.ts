@@ -237,3 +237,93 @@ export function measureAir(comfort = true) {
   }
   return { runUp: AIR_RUN_UPS, rise: AIR_RISES, ...out, runUpToFullSprint: runUpToFullSprint() };
 }
+
+// ================================================================================================= lips (hard lines)
+// The highest wall top (a plain solid face, top `H` above the line's FOOT at y 0) a player lands STANDING on, from a
+// take-off deck `L` m above / below the foot with a 14 m run-up, the face `D` m beyond the deck's edge (a pit between;
+// a 1 m strip of ground at the foot when D ≥ 1). Full kit: sprint, coyote take-off, held jump, double jump, air dash,
+// and whatever the face gives (run up a plain wall after a jump, Space kicks on contact, ledge grab + mantle).
+export const LIP_LAUNCH = [-4, -2, 0, 2, 4, 6];
+export const LIP_DIST = [0, 2, 5, 10, 15, 20, 25, 30];
+const LIP_RUN = 14;
+export interface LipScript extends AirScript {
+  /** Space this many ticks after each wall contact (a kick, up to the cap), or null. */
+  kick: number | null;
+}
+export function lipLevel(L: number, D: number, H: number) {
+  return (l: Level) => {
+    const floor = Math.min(L, 0) - 3;
+    const solids = [S(-6, floor - 1, -LIP_RUN - 3, 6, L, 0), S(-30, floor - 1, D, 30, H, D + 6)];
+    if (D >= 1) solids.push(S(-30, floor - 1, D - 1, 30, 0, D));
+    flatLevel(solids)(l);
+    l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => floor);
+    l.bounds = box3(-40, floor - 10, -60, 40, 60, 80);
+  };
+}
+export function lipScripts(): LipScript[] {
+  const out: LipScript[] = [];
+  for (const d of [1, 0.5, 0, -0.4, -0.8, -1.2])
+    for (const dj of [null, 12, 20, 28, 36, 44, 52])
+      for (const dash of [null, 10, 30, 50, 70, 90]) for (const kick of [null, 0, 6]) out.push({ d, dj, dash, kick, yaw: 0 });
+  return out;
+}
+/** Fly a lip script: { ok: standing on the top, maxFeet near the face }. */
+export function flyLip(L: number, D: number, H: number, s: LipScript): { ok: boolean; maxFeet: number } {
+  const r: Rig = rig({ x: 0, y: L, z: -LIP_RUN }, { yaw: s.yaw, level: lipLevel(L, D, H) });
+  let jt = -1;
+  let contactAt = -1;
+  let maxFeet = -Infinity;
+  for (let i = 0; i < 700; i++) {
+    const m = r.p.motor;
+    const pressed: Action[] = [];
+    if (jt < 0 && r.p.pos.z + R >= -s.d) {
+      pressed.push('jump');
+      jt = i;
+    }
+    const onWall = m.mode === 'wallRun' || m.mode === 'wallSlide';
+    if (onWall && contactAt < 0) contactAt = i;
+    if (!onWall) contactAt = -1;
+    if (jt >= 0) {
+      if (s.dj !== null && i === jt + s.dj) pressed.push('jump');
+      if (s.dash !== null && i === jt + s.dash) pressed.push('dodge');
+      if (s.kick !== null && onWall && i - contactAt === s.kick) pressed.push('jump');
+    }
+    const rising = !m.grounded && r.p.vel.y > 0;
+    const down: Action[] = ['forward', 'sprint', ...(pressed.includes('jump') || rising ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
+    r.step({ yaw: s.yaw, down, pressed });
+    if (r.p.motor.mode === 'ledgeHang') r.step({ yaw: s.yaw, down: ['forward'], pressed: ['jump'] });
+    if (r.p.pos.z + R > D - 0.6) maxFeet = Math.max(maxFeet, r.p.pos.y);
+    if (r.p.pos.z > D + 0.1 && r.p.motor.grounded && Math.abs(r.p.pos.y - H) < 0.08) return { ok: true, maxFeet };
+    if (jt >= 0 && i > jt + 30 && r.p.motor.grounded && r.p.pos.y < Math.max(L, 0) - 0.5) break;
+    if (jt >= 0 && i > jt + 300) break;
+  }
+  return { ok: false, maxFeet };
+}
+/** The highest lip top landed on from (L, D): every script screened against a 40 m face, the best six bisected. */
+export function lipReach(L: number, D: number): { H: number; best: LipScript } {
+  const ranked = lipScripts()
+    .map((s) => ({ s, p: flyLip(L, D, 40, s).maxFeet + 1.7 + MOVE.ledgeReachUp }))
+    .sort((a, b) => b.p - a.p);
+  let best = { s: ranked[0].s, H: -Infinity };
+  for (const { s, p } of ranked.slice(0, 6)) {
+    const ok = (H: number) => flyLip(L, D, H, s).ok;
+    let lo = -Infinity;
+    for (let h = p; h > L - 2 && lo === -Infinity; h -= 0.25) if (ok(h)) lo = h;
+    if (lo === -Infinity) continue;
+    let hi = lo + 0.25;
+    if (ok(hi)) {
+      lo = hi;
+      hi += 0.5;
+    }
+    while (hi - lo > 0.02) {
+      const m = (lo + hi) / 2;
+      if (ok(m)) lo = m;
+      else hi = m;
+    }
+    if (lo > best.H) best = { s, H: lo };
+  }
+  return { H: best.H === -Infinity ? NaN : round(best.H), best: best.s };
+}
+export function measureLips() {
+  return LIP_LAUNCH.map((L) => LIP_DIST.map((D) => lipReach(L, D)));
+}

@@ -2,8 +2,9 @@
 // (long approaches, the double jump saved for after the fourth kick, moving facing walls, a four-sided shaft) and the
 // should-fix items S1–S4. Heavy sweeps with MEASURE=1; an always-on subset here.
 import { describe, expect, it } from 'vitest';
-import type { Action, Solid } from '../../core/contract';
+import type { Action, Level, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
@@ -47,7 +48,7 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean; pit?: number };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
@@ -70,6 +71,10 @@ const GEOS: Geo[] = [
   // v4: a PHASE step (combat's snapTo, ≤ 6 m horizontal, at the current height) once at a random moment of the airtime
   { name: 'single wall with a phase step', solids: (h) => [P(5331, -25, -1, 20, 25, h, 23)], never: 7.5, phase: true },
   { name: 'alley 3 m with a phase step', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5340 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, phase: true },
+  // the air-reach review: an EDGE before the wall (the take-off deck at y 0, a pit `pit` m deep, the wall beyond) — the
+  // coyote take-off off that edge with the late double jump / dash (the long-jump technique) into the face
+  { name: 'deck edge, 4 m pit, single wall', solids: (h) => [P(5351, -25, -4, -30, 25, 0, 16), P(5352, -25, -4, 20, 25, h, 23)], never: 7.5, pit: 3 },
+  { name: 'deck edge, 1.5 m pit, 3 m alley', solids: (h) => [P(5361, -6, -4, -30, 6, 0, 18.5), ...alleyWalls(3, h).map((s, k) => ({ ...s, id: 5362 + k, box: { min: { ...s.box.min, y: -4, z: 20 }, max: { ...s.box.max, z: 90 } } }))], never: 7.5, pit: 3 },
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 
@@ -97,7 +102,13 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
         hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
       }
     : undefined;
-  const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids), combat });
+  const level = (l: Level) => {
+    flatLevel(solids)(l);
+    if (g.pit) l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => -g.pit!);
+  };
+  const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level, combat });
+  let leftAt = -1;
+  let jumped = false;
   const base: Action[] = rng.next() < 0.6 ? ['forward', 'sprint'] : ['forward'];
   let yaw = rng.range(-1.3, 1.3);
   const jumpAt = Math.round(rng.range(4, 90)); // (with the start 0–14 m out: approaches of 0.6–9 m and more)
@@ -108,6 +119,11 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const phaseYaw = rng.range(-Math.PI, Math.PI);
   const kickDelay = Math.round(rng.range(0, 12));
   const turns = Array.from({ length: 5 }, () => ({ at: jumpAt + Math.round(rng.range(0, 140)), yaw: rng.range(-Math.PI, Math.PI) }));
+  // (the air-reach review: the COYOTE take-off — off an edge without a jump, Space 0–5 ticks later; drawn last so the
+  //  earlier geometries' trials are unchanged)
+  const coyote = Math.round(rng.range(0, 5));
+  // (edge geometries: half the trials run to the edge and take off ONLY by the coyote jump)
+  const edgeOnly = g.pit ? rng.next() < 0.5 : false;
   let maxY = 0;
   let contactAt = -1;
   let djDone = false;
@@ -132,7 +148,9 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
     const onWall = m.mode === 'wallRun' || m.mode === 'wallSlide';
     if (onWall && contactAt < 0) contactAt = i;
     if (!onWall) contactAt = -1;
-    let press = i === jumpAt || m.mode === 'ledgeHang';
+    if (!jumped && !m.grounded && leftAt < 0 && i > 1) leftAt = i;
+    let press = (i === jumpAt && !jumped && !edgeOnly) || m.mode === 'ledgeHang' || (!jumped && leftAt >= 0 && i === leftAt + coyote);
+    if (press && !jumped && m.mode !== 'ledgeHang') jumped = true;
     if (onWall && contactAt >= 0 && i - contactAt === kickDelay && r.p.body.kickCount < LOCAL.maxKicks) press = true;
     if (!djDone && !m.grounded && (saveDj ? r.p.body.kickCount >= LOCAL.maxKicks && r.p.vel.y < 1 : i === djAt)) {
       press = true;
