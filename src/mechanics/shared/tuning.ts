@@ -555,6 +555,21 @@ export const HEAVY = {
   turnRate: 3.5, // rad/s — slow to turn: get behind it
   turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
   cleaveTurnRate: 0.5, // the narrow cleave tracks even less: a plain sidestep at run speed beats it
+  /**
+   * ESCORT mode — a heavy samurai whose squad has a living BOSS (the Dragon Empress's two guards; user: "Has 2 heavy
+   * guards with the 2 hand katanas that fight with her"). Bodyguards, not a second and third boss: measured with two
+   * full heavies a decent player won 3 of 20 (guards crowded him inside her burning ground). An escort
+   *  - holds `holdMin`–`holdMax` m from the player while it has no melee token (never closer than `crowdMin` then),
+   *    preferring the side between the player and the boss;
+   *  - never walks into burning ground and walks out of it when lit under it (fire does not hurt it, but its body
+   *    must not close the player's way out);
+   *  - after its strike's recovery gives the token back and keeps off for `tokenRest` s;
+   *  - keeps `fireClear` m from a player who stands in enemy fire (so he can always step out of it).
+   * FOOTWORK ONLY: an escort is a FULL heavy (same HP, poise and 2-pip strikes — captain's ruling). Weaker escort
+   * stats or a late second guard are measured fallbacks, not applied. A heavy with no boss in its squad (the
+   * temple gate) behaves as before.
+   */
+  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 1.5, fireClear: 2 },
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -754,12 +769,12 @@ export const BANDIT_KING = {
   walkSpeed: 3.4,
   turnRate: 3.2,
   charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
-  flurry: { telegraph: 0.5, gap: 0.35, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
-  enrageTellMul: 0.85,
+  enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
 } as const;
 
@@ -814,7 +829,7 @@ export const SHOGUN_MASTER = {
   staggerTime: 1.8,
   runSpeed: 8.5,
   phases: [0.66, 0.33], // HP fractions where phase 2 (adds fire) and phase 3 (adds shadow step) begin
-  chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 1, lastDamage: 2, recover: 0.9 }, // the third cut is delayed
+  chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 2, lastDamage: 2, recover: 0.9 }, // the third cut is delayed. damage 2 (was 1): measured with stand-in abilities, a decent player wins 14 of 20 instead of 19 of 20; skilled still 20 of 20
   counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
   rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
   fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 3, breakStun: 1.5, cooldown: 6 },
@@ -917,8 +932,8 @@ export const STROKES = {
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
 export const LAUNCH = {
-  vy: 9.5, // m/s up: apex ≈ 1.4 m, ≈ 0.6 s of air
-  juggleVy: 5, // the first air hit lifts by this …
+  vy: 11.5, // m/s up: apex ≈ 2.1 m, ≈ 0.72 s of air (at 9.5 only one follow-up hit landed before the body came down)
+  juggleVy: 6, // the first air hit lifts by this …
   juggleFalloff: 0.6, // … each later one by × this
   juggleMax: 3, // air hits that still lift; later hits only damage
   landGetUp: 0.4, // s of 'getUp' on landing (then KNOCKDOWN.immunity runs)
