@@ -782,5 +782,32 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
   }
   if (variant === 'archer') archer(b);
   else sword(b, boss);
+  if (variant === 'shogun') {
+    b.joint = 'offhand';
+    const axis: Point = [0, 1, 0];
+    b.loft(
+      ink,
+      [
+        [0, -0.005, -0.24, 0.043, 0.01],
+        [0, 0, 0, 0.033, 0.015],
+        [0, -0.002, 0.64, 0.009, 0.008],
+        [0, 0, 1, 0.001],
+      ],
+      6,
+      0.002,
+      axis,
+    );
+    b.loft(
+      41,
+      [
+        [0, 0.033, -0.25, 0.011],
+        [0, 0.028, 0.01, 0.01],
+        [0, 0.006, 0.88, 0.001],
+      ],
+      5,
+      0,
+      axis,
+    );
+  }
   return b.geometry();
 }
