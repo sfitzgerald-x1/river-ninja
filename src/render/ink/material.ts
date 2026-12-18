@@ -97,7 +97,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
     const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
-    shader.vertexShader = `${bloom}\nvarying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+    shader.vertexShader = `${bloom}
+      #ifdef INK_CROWN_END
+        attribute vec3 crownTarget;
+      #endif
+      varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
       #ifdef INK_BLOOM
         bloomTier=0.;
@@ -105,7 +109,14 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           bloomTier=smoothstep(10.,17.,length(instanceMatrix[0].xyz));
         #endif
       #endif
-      #include <begin_vertex>`);
+      #include <begin_vertex>
+      #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
+        // Continuous, camera-relative detail reduction, not alpha dithering.
+        // Keep the original rest-space wash and full-sized landmark trees.
+        float reach=max(1.,length(instanceMatrix[0].xyz)/float(INK_CROWN_WIDTH));
+        float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
+        transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
+      #endif`);
     shader.fragmentShader = `${inkWash}
       ${bloom}
       varying vec3 inkPos;
