@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { readRunParams, runDeadline } from './params';
+import { SCRIPTABLE_KEYS, SCRIPT_ACTIONS, codeHeldAt, keyGroups, keyHeldAt, readRunParams, runDeadline } from './params';
 
 const read = (s: string) => readRunParams(new URLSearchParams(s));
 
 describe('perf run timing inputs', () => {
   it('defaults', () => {
-    expect(read('run=1')).toEqual({ params: { speed: 9, look: 1, tail: 2, hold: 0, foliage: 0, deadline: null }, errors: [] });
+    expect(read('run=1')).toEqual({ params: { speed: 9, look: 1, tail: 2, hold: 0, foliage: 0, deadline: null, engage: false, keys: [] }, errors: [] });
     expect(read('run=1&foliage').params.foliage).toBe(1);
-    expect(read('run=1&speed=0&tail=0&hold=25&deadline=5&look=0').params).toEqual({ speed: 0, look: 0, tail: 0, hold: 25, foliage: 0, deadline: 5 });
+    expect(read('run=1&speed=0&tail=0&hold=25&deadline=5&look=0').params).toMatchObject({ speed: 0, look: 0, tail: 0, hold: 25, foliage: 0, deadline: 5 });
   });
   it('rejects non-finite and out-of-range values instead of carrying a NaN', () => {
     for (const bad of ['tail=oops', 'speed=NaN', 'hold=Infinity', 'deadline=0', 'deadline=-3', 'deadline=Infinity', 'look=', 'speed=-1', 'foliage=x', 'tail=1e999']) {
       const r = read(`run=1&${bad}`);
       expect(r.errors, bad).toHaveLength(1);
       expect(r.errors[0]).toContain(bad.split('=')[0]);
-      for (const v of Object.values(r.params)) if (v !== null) expect(Number.isFinite(v), bad).toBe(true);
+      for (const v of Object.values(r.params)) if (typeof v === 'number') expect(Number.isFinite(v), bad).toBe(true);
     }
     expect(read('tail=oops&speed=x').errors).toHaveLength(2);
   });
@@ -33,5 +33,59 @@ describe('perf run timing inputs', () => {
       expect(d, q).toBe(1800);
       expect(Number.isFinite(d * 1000), q).toBe(true);
     }
+  });
+});
+
+describe('scripted key presses', () => {
+  it('parses Code@t[/every] and rejects bad items', () => {
+    const r = readRunParams(new URLSearchParams('keys=KeyR@2/3,KeyX@5'));
+    expect(r.errors).toEqual([]);
+    expect(r.params.keys).toEqual([{ code: 'KeyR', at: 2, every: 3 }, { code: 'KeyX', at: 5, every: null }]);
+    for (const bad of ['KeyR', 'KeyR@x', 'KeyR@-1', 'KeyR@1/0.1', 'KeyR@1/Infinity', '@3', 'KeyRR@3', 'Tab@1', 'KeyC@1', 'KeyR@1,', ',KeyR@1', 'KeyR@1,,KeyX@2'])
+      expect(readRunParams(new URLSearchParams(`keys=${encodeURIComponent(bad)}`)).errors, bad).toHaveLength(1);
+  });
+  it('presses last 0.15 s, repeating', () => {
+    const k = { code: 'KeyR', at: 2, every: 3 };
+    expect([1.9, 2, 2.1, 2.2, 5.05, 5.2].map((t) => keyHeldAt(k, t))).toEqual([false, true, true, false, true, false]);
+    expect(keyHeldAt({ code: 'KeyX', at: 5, every: null }, 8.05)).toBe(false);
+  });
+});
+
+describe('key script codes and overlaps', () => {
+  const src = Object.values(import.meta.glob('../core/input.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+  const block = (name: string) => src.slice(src.indexOf(`const ${name}`), src.indexOf('};', src.indexOf(`const ${name}`)));
+  it('every scriptable code is a held game binding (not pause / debug / a toggle) with the action the game gives it', () => {
+    const keymap = block('KEYMAP');
+    for (const code of SCRIPTABLE_KEYS) {
+      const m = new RegExp(`\\b${code}: '([a-z0-9]+)'`).exec(keymap);
+      expect(m, code).not.toBeNull();
+      expect(['pause', 'debug']).not.toContain(m![1]);
+      expect(SCRIPT_ACTIONS[code], code).toBe(m![1]);
+      expect(block('TOGGLES')).not.toContain(code);
+    }
+  });
+  it('aliases of one action (KeyW + ArrowUp → forward) merge into one key state: no early release', () => {
+    const g = keyGroups([{ code: 'KeyW', at: 0, every: null }, { code: 'ArrowUp', at: 0.1, every: null }]);
+    expect(g).toHaveLength(1);
+    expect(g[0]).toMatchObject({ action: 'forward', code: 'KeyW' });
+    // KeyW alone would release at 0.15; ArrowUp holds forward to 0.25
+    expect([0, 0.14, 0.16, 0.24, 0.26].map((t) => codeHeldAt(g[0], t))).toEqual([true, true, true, true, false]);
+  });
+  it('entries for the same code merge into one key state (no early release, one count per rising edge)', () => {
+    const g = keyGroups([{ code: 'KeyR', at: 1, every: null }, { code: 'KeyR', at: 1.1, every: null }, { code: 'KeyX', at: 1, every: null }]);
+    expect(g.map((x) => x.code)).toEqual(['KeyR', 'KeyX']);
+    expect(g.map((x) => x.action)).toEqual(['ability2', 'ability1']);
+    const r = g[0];
+    // held 1.0 … 1.25 continuously (the first entry's release at 1.15 does not cut the second's hold)
+    const states = [0.95, 1, 1.1, 1.16, 1.2, 1.26].map((t) => codeHeldAt(r, t));
+    expect(states).toEqual([false, true, true, true, true, false]);
+    let edges = 0;
+    let prev = false;
+    for (let t = 0; t < 2; t += 1 / 60) {
+      const h = codeHeldAt(r, t);
+      if (h && !prev) edges++;
+      prev = h;
+    }
+    expect(edges).toBe(1);
   });
 });

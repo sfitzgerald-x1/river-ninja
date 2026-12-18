@@ -85,13 +85,13 @@ export class Motion {
 
   // Cache the displayed delta, not the whole pose: the UAL mixer already
   // fades the underlying clip, and throw layers own their own envelope.
-  restore(v: CharacterView, dt: number) {
-    const changed = this.lastState !== v.anim;
+  restore(anim: CharacterView['anim'], dt: number) {
+    const changed = this.lastState !== anim;
     if (changed) {
       this.blend =
-        dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(v.anim) ? 0 : 1;
+        dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(anim) ? 0 : 1;
       if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
-      this.lastState = v.anim;
+      this.lastState = anim;
     }
     for (let i = 0; i < this.count; i++) {
       const item = this.changed[i];
@@ -147,7 +147,7 @@ export class Motion {
       bone.quaternion.premultiply(q.fromArray(this.arc));
     }
   }
-  update(v: CharacterView, dt: number) {
+  update(v: CharacterView, dt: number, stance = 1) {
     const { x, y, z } = v.vel,
       speed = Math.sqrt(x * x + z * z);
     this.speed = speed;
@@ -162,7 +162,7 @@ export class Motion {
     }
     const red = v.kind === 'ninja';
     const strength = red ? 0.74 : 1;
-    if (v.kind === 'player' && v.berserk) this.rage = damp(this.rage, 1, 19, dt);
+    if (v.kind === 'player' && v.berserk && stance > 0) this.rage = Math.min(stance, damp(this.rage, 1, 19, dt));
     else if (this.rage > 0) {
       this.rage = 0;
       // restore() may have just captured the hunch for a gait transition.
@@ -216,7 +216,7 @@ export class Motion {
     }
   }
   private style(v: CharacterView, phase: number, right: boolean, fade: number) {
-    const a = v.anim,
+    const a = this.lastState,
       speed = this.speed;
     const fast = this.intensity;
     const red = v.kind === 'ninja';
