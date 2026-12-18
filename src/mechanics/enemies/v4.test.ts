@@ -1531,6 +1531,39 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
       expect(n.alive(), k).toBe(true);
     }
   });
+  it('8 (v5.6): a blade held on a 3 m ledge by its footprint (centre 0.29 m past the lip) can be pushed INWARD onto the deck; outward it still stops (drop limit)', () => {
+    const push = (dx: number) => {
+      const w = setup([spawn(900, at(0.29, 3, 0), PI)], at(-6, 3, -4), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+      const n = w.ninjas[0];
+      w.run(0.05);
+      n.pos.x = 0.29;
+      w.step();
+      expect(n['grounded']).toBe(true);
+      n['backstepCd'] = 99;
+      const x0 = n.pos.x;
+      const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+      h.knockback = { x: dx, y: 0, z: 0 };
+      deliverHit(w.ctx(), n, h);
+      let minY = Infinity;
+      let ext = 0;
+      const planned = n.pushInfo()?.len ?? 0;
+      // the PUSH only (while it lasts): signed travel along the blow (the alert blade walks on afterwards)
+      for (let i = 0; i < 40 && n.pushInfo(); i++) {
+        w.player.health.invuln = 5;
+        w.step(emptyInput());
+        minY = Math.min(minY, n.pos.y);
+        ext = Math.max(ext, (n.pos.x - x0) * Math.sign(dx));
+      }
+      return { moved: ext, minY, x: n.pos.x, planned };
+    };
+    const inward = push(-9);
+    const outward = push(9);
+    if (LOG) console.log(`[v5.6 lip] inward: planned ${inward.planned.toFixed(3)} m, pushed ${inward.moved.toFixed(3)} m; outward: planned ${outward.planned.toFixed(3)} m, pushed ${outward.moved.toFixed(3)} m, lowest feet ${outward.minY.toFixed(3)}`);
+    expect(inward.moved).toBeGreaterThan(1.5);
+    expect(inward.minY).toBeGreaterThan(2.9);
+    expect(outward.minY).toBeGreaterThan(2.9);
+    expect(outward.moved).toBeLessThan(0.1);
+  });
   it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
     const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
       const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
