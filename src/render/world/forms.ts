@@ -23,8 +23,11 @@ const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
+// World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
+const cut = '#978977';
+const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -261,7 +264,7 @@ export class Forms extends TollKit {
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
       // World sinks the back into the slope. Keep flat kick planes, even
       // at the arrises: bedding and joints continue in world-space ink.
-      this.box(strata,0,h*.5,0,w,h,d);
+      this.box(cutWall(s)?cut:strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
@@ -357,7 +360,7 @@ export class Forms extends TollKit {
    * leaving the centre, chalked ledges and pond crossings entirely free. */
   moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
-    if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(cutWall(s) || s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
     if(s.shape==='cylinder') return this.roundMoss(s);
     const bank=s.tag==='outcrop'||s.tag==='rock';
     if(bank && field) this.bank(s,field);

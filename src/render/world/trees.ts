@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
+export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern' | 'sasa' | 'scrub';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -263,6 +263,41 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
     cane(g, r, variant === 3);
+  }
+  else if (kind === 'sasa') {
+    // Short jointed culms; opposite sprays of broad, drooping spear tips.
+    for(let i=0;i<5;i++) {
+      const a=i*2.4, root=radial(a,.077,-.09);
+      const tip=radial(a,r.range(.14,.32),r.range(.39,.74));
+      const node=root.clone().lerp(tip,.59);
+      const green=r.pick(['#568069','#82934a','#6f8a65','#355849']);
+      if(near) g.stem(root,tip,.014,.007,'#435540',3);
+      else g.blade(root,tip,a,.024,'#435540');
+      for(let j=0;j<(near?6:3);j++) {
+        const p=j%2?node:tip, theta=a+(j%3-1)*1.23;
+        const b=p.clone().add(radial(theta,r.range(.26,.41),r.range(-.16,.09)));
+        g.blade(p,b,theta,near ? .056 : .087,green);
+      }
+    }
+  }
+  else if (kind === 'scrub') {
+    // Authored at .28–.45 scale. Split from ground level: no tree cylinder
+    // or high canopy, just bent twigs under fans of persimmon and cinnabar.
+    for(let i=0;i<7;i++) {
+      const a=i*2.4, root=new V(0,-.2,0);
+      const fork=radial(a+.27,.48,r.range(.48,.86));
+      const tip=radial(a,r.range(.66,1.16),r.range(.92,1.77));
+      const leaf=r.pick(['#f36017','#cc3413','#ff9219','#ac2414']);
+      if(near) {
+        g.stem(root,fork,.054,.035,bark,3);
+        g.stem(fork,tip,.036,.012,bark,3);
+        const twig=fork.clone().lerp(tip,.56).add(radial(a+1.46,.51,.27));
+        g.stem(fork,twig,.028,.012,bark,3);
+        g.fan(twig,.53,'#dd4914',a+.7,.84);
+      } else g.blade(root,tip,a,.064,bark);
+      g.fan(tip,near ? .67 : .84,leaf,a,1.14);
+      if(near) g.fan(tip,.59,leaf,a+1.53,.37);
+    }
   }
   else if (kind === 'fern') {
     // Alternating pinnae on arching stems. Distant plants reduce each

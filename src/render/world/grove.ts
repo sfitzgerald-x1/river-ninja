@@ -38,7 +38,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
 }
 
 const maple = (kind: Plant): kind is 'maple' | 'summer' => kind==='maple' || kind==='summer';
-const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
+const small = (kind: Plant) => kind === 'sasa' || kind === 'scrub' || kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
 
 // Flat clumps (including elevated solids) can still share their template. Cover
 // spreads at most (.19 + .49) * 1.3 * 1.2 m. Check every touched bilinear cell.
@@ -163,7 +163,7 @@ export class Grove {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
       if (small(kind)) {
-        const radius = kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
+        const radius = kind==='scrub' ? 2.7 : kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
       let rigid = (kind === 'pine' || kind === 'cedar' || maple(kind) || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
@@ -229,8 +229,14 @@ export class Grove {
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        const plantKind = kind==='maple' && d.tag?.split(' ').includes('summer') ? 'summer' : kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
-          d.tag === 'fern' ? 'fern' : 'grass';
+        let plantKind:Plant=kind;
+        if(kind==='maple' && d.tag==='shrub') plantKind='scrub';
+        else if(kind==='maple' && d.tag?.split(' ').includes('summer')) plantKind='summer';
+        else if(kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria')) plantKind='cedar';
+        else if(kind==='grass') {
+          if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
+          else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
+        }
         plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
       }
     }
@@ -254,7 +260,8 @@ export class Grove {
     // in a snow level. One owner per stamp; the whole grove retires together.
     const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
-      winter && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind) ? 'blossom' : 'green';
+      winter && (kind==='pine'||kind==='cedar'||kind==='sasa') ? 'needles' :
+      kind==='blossom' ? 'blossom' : 'green';
     const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     let green:T.Texture|undefined;
     this.activeStands = Array.from(this.stands.values());
@@ -263,6 +270,7 @@ export class Grove {
       const key = surface(stand.kind);
       if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
+        if(key==='blossom') material.defines={...material.defines,INK_PETALS:1};
         if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
         if(key==='bamboo'||key==='needles') frost(material,level.backdrop);
         if(key!=='blossom' && green) material.map=green;

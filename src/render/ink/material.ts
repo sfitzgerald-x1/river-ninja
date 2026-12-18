@@ -166,11 +166,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           float bloom = texture2D(inkMap,inkPos.xz*.32+inkPos.y*.19).r;
           vec3 wet = diffuseColor.rgb*(.26+.84*bloom);
           outgoingLight=mix(wet,outgoingLight,.25);
-          #ifdef USE_COLOR
-          if (vColor.r > vColor.g * 1.25) {
-            vec3 rose=mix(vec3(.49,.055,.045),vec3(1.,.71,.61),clamp(diffuseColor.g*1.22+bloom*.48,.0,1.));
-            outgoingLight=mix(rose,diffuseColor.rgb,.18);
-          }
+          #ifdef INK_PETALS
+          // The same fan also carries vermilion maple leaves. Only cherry
+          // blossom should dilute to rose at the tips.
+          vec3 rose=mix(vec3(.49,.055,.045),vec3(1.,.71,.61),clamp(diffuseColor.g*1.22+bloom*.48,.0,1.));
+          outgoingLight=mix(rose,diffuseColor.rgb,.18);
           #endif
           outgoingLight+=vec3(.031,.036,.041)*pow(1.-diffuseColor.a,2.);
         } else {

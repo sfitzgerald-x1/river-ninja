@@ -6,7 +6,8 @@ import { walkStudy } from '../../poc/world-art/walk';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
 import { buildRiverValley } from '../../world';
-import { surveyDensity, surveyFog } from './sky';
+import { mountains, mist, surveyDensity, surveyFog } from './sky';
+import { makeTestLevel } from '../../core/testLevel';
 import { vineRoutes, vines } from './vines';
 
 it('supports the entire physics shoulder of the jumpable 1.16 m outcrop in the walking study',()=>{
@@ -93,6 +94,44 @@ it('keeps shoulder moss off the landing centre and off pond stones',()=>{
   f.moss({...rock,group:2003});
   const pond=f.geometry(); expect(pond.attributes.position.count).toBe(0);
   pond.dispose(); g.dispose();
+});
+
+it('leaves each slot wall exactly on the collision planes with no hanging moss',()=>{
+  const wall={id:11,group:9101,material:'rock' as const,tag:'runnable',box:box3(36,33.6,78,39.7,42,82.05)};
+  const f=new Forms();f.solid(wall);f.moss(wall);
+  const g=f.geometry(),{position:p,color:c}=g.attributes;
+  expect(p.count).toBe(8);
+  for(let i=0;i<p.count;i++) {
+    expect(Math.round(c.getW(i)*255)).toBe(14);
+    expect(Math.abs(p.getX(i)-37.85)).toBeCloseTo(1.85,4);
+    expect(Math.abs(p.getY(i)-37.8)).toBeCloseTo(4.2,4);
+    expect(Math.abs(p.getZ(i)-80.025)).toBeCloseTo(2.025,4);
+  }
+  g.dispose();
+});
+
+it('recesses only the distant peaks behind the marked drop and keeps the mist outside play',()=>{
+  const level=makeTestLevel(), field=new T.Texture();
+  level.decor=[];level.rivers=[];level.zones=[];
+  const before=mountains(level), z=level.bounds.max.z;
+  level.zones.push({kind:'killVolume',id:1,tag:'hilltop edge',box:box3(-62,12,z-7,62,64,z+2)});
+  const after=mountains(level), clouds=mist(level,field), m=new T.Matrix4();
+  let changed=0;
+  after.forEach((belt,k)=>{
+    const p=belt.geometry.attributes.position, q=before[k].geometry.attributes.position;
+    for(let i=0;i<p.count;i++) if(p.getY(i)!==q.getY(i)) {
+      if(p.getZ(i)<=z || p.getY(i)>q.getY(i)) throw Error('displaced a peak outside the pass');
+      changed++;
+    }
+  });
+  expect(changed).toBeGreaterThan(0);
+  expect(clouds.count).toBeGreaterThan(0);
+  for(let i=0;i<clouds.count;i++) {
+    clouds.getMatrixAt(i,m);
+    expect(m.elements[14]-m.elements[10]).toBeGreaterThan(z);
+  }
+  for(const mesh of [...before,...after,clouds]) { mesh.geometry.dispose();mesh.material.dispose(); }
+  clouds.dispose();field.dispose();
 });
 
 it('drapes the ends of run walls, never the central banner or landing',()=>{

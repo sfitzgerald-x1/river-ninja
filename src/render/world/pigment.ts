@@ -217,7 +217,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float cliff=surfaceMix.a*(1.-smoothstep(.31,.46,plane.y));
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
-          float cliff=step(12.5,finish);
+          float cliff=1.-step(.5,abs(finish-13.));
           float mineralSlope=max(slope,cliff);
         #endif
         if(slope>0.) {
@@ -373,6 +373,40 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>13.5) {
+            // Split the run plane into tilted, interlocking plates. Project
+            // through both walls and the cap, never restarting at a box seam.
+            vec2 bed=vec2(.59*p.x+.68*p.z-.17*p.y,.34*p.y+.29*p.x-.31*p.z);
+            vec3 stain=texture2D(field,bed*.099).rgb;
+            vec2 q=bed+.23*stain.rg+.13*grain+.16*abs(fract(bed*1.86)-.5);
+            // Four jittered corners in parallel. Keep jitter small enough
+            // that switching neighbourhoods cannot introduce a new winner.
+            vec2 cell=floor(q), uv=fract(q);
+            vec4 x=vec4(0.,1.,0.,1.), y=vec4(0.,0.,1.,1.);
+            vec4 h=fract((cell.x+x)*.317+(cell.y+y)*.693);
+            h=fract(h*(h+17.73));
+            x+=.32*(h-.5)-uv.x;
+            y+=.32*(fract(h*31.7)-.5)-uv.y;
+            vec4 d=x*x+y*y;
+            vec2 lo=min(d.xy,d.zw), hi=max(d.xy,d.zw);
+            float first=min(lo.x,lo.y), second=min(max(lo.x,lo.y),min(hi.x,hi.y));
+            vec4 nearest=step(d,vec4(first));
+            vec2 facet=vec2(dot(x,nearest),dot(y,nearest));
+            float value=dot(h,nearest);
+            float joint=second-first, aa=min(.15,fwidth(joint));
+            float lip=smoothstep(.012,.06+aa,joint)*(1.-smoothstep(.061,.22,joint));
+            float crack=smoothstep(.004,.027+aa+.051*stain.b,joint);
+            float lit=clamp(.39+facet.x*.37-facet.y*.64+.38*value+.46*grain,0.,1.);
+            vec3 shale=mix(vec3(.045,.049,.054),tint,lit);
+            float vein=texture2D(field,bed*vec2(.73,.21)+value*.21).b;
+            paperInk=shale*(.49+.63*level+.78*pool+.53*stain.g-.44*vein)*(.16+.84*crack);
+            paperInk+=vec3(.28,.229,.145)*lip*lit*(.26+.89*stain.r);
+            // The thin, broken splinters follow a second family of faults.
+            float score=bed.x*1.79+bed.y*.57+.22*abs(fract(bed.y*2.)-.46)+.57*value+.14*grain+.41*stain.g;
+            float line=fract(score), width=min(.25,fwidth(score));
+            float dry=smoothstep(.37,.77,stain.r+.37*vein+.26*grain);
+            paperInk*=1.-.79*dry*(1.-smoothstep(.005,.042+width,line));
+            paperInk+=vec3(.16,.136,.094)*dry*smoothstep(.91,.99,line)*(1.-4.*width);
           } else if(finish>12.5) {
             // The projecting rock and the face share the same ink below.
             paperInk=tint*(.41+.72*level+.41*grain);
