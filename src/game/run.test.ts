@@ -57,9 +57,10 @@ describe('RunTracker (four-boss run, share to X)', () => {
     const v = t.view();
     expect(v).toMatchObject({ state: 'dead', rank: null, result: { completed: false, bosses: 1, kills: 1 } });
     expect(ends[0].rank).toBeNull();
-    expect(shareText(v.result!)).toContain('1 of 4 bosses');
-    expect(shareText(v.result!)).toContain('I fell on the way to the Dragon Empress');
-    expect(shareText(v.result!)).toContain('1 kill,');
+    const text = shareText(v.result!);
+    expect(text).toContain('I cut down the Bandit King, then the road to the Dragon Empress claimed me.');
+    expect(text).toContain('▰▱▱▱ 1/4 bosses · 1 kill · 1:30.0');
+    expect(text).toContain('#RiverNinja');
     kill(bus); // nothing counts after the end
     expect(t.view().kills).toBe(1);
   });
@@ -99,5 +100,17 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(formatRunTime(59.99)).toBe('1:00.0');
     const url = shareIntentUrl({ time: 30, kills: 2, bosses: 4, completed: true, at: 0 }, 'https://a.test/?x=1&y=2');
     expect(new URL(url).searchParams.get('url')).toBe('https://a.test/?x=1&y=2');
+  });
+
+  it('share copy: tells the story of the run, scores it, and stays under 280 characters with the link', () => {
+    const r = (bosses: number, completed = false) => ({ time: 7 * 60 + 42.3, kills: 58, bosses, completed, at: 0 });
+    expect(shareText(r(0))).toContain('The valley claimed me before I ever reached the Bandit King.');
+    expect(shareText(r(0))).toContain('▱▱▱▱ 0/4 bosses · 58 kills · 7:42.3');
+    expect(shareText(r(3))).toContain('I cut down the Bandit King, the Dragon Empress and the Hollow Ronin, then the road to the Shogun claimed me.');
+    const win = shareText(r(4, true));
+    expect(win).toContain('I climbed the whole valley and cut down all four bosses. The Shogun fell at 7:42.3.');
+    expect(win).toContain('▰▰▰▰ 4/4 bosses · 58 kills · not one death');
+    // X counts every link as 23 characters, plus the separating space
+    for (const t of [shareText(r(0)), shareText(r(3)), win]) expect([...t].length + 24).toBeLessThanOrEqual(280);
   });
 });

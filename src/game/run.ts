@@ -20,12 +20,42 @@ export function formatRunTime(sec: number): string {
   return `${m}:${s < 10 ? '0' : ''}${s}.${rest % 10}`;
 }
 
-/** The post text for a finished run. */
+/** Lower-case a leading "The" for use mid-sentence ("the Bandit King"). */
+const mid = (name: string): string => name.replace(/^The /, 'the ');
+
+/** "a", "a and b", "a, b and c" */
+function list(names: string[]): string {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+/** ▰▰▱▱ — bosses down out of the run's four. */
+const bossBar = (n: number): string => '▰'.repeat(n) + '▱'.repeat(Math.max(0, BOSS_ORDER.length - n));
+
+/** The post text for a finished run (X adds the game link after it). Kept well under 280 characters with the link. */
 export function shareText(r: RunResult): string {
   const kills = `${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`;
-  if (r.completed) return `I climbed the valley and defeated the Shogun in River Ninja: ${formatRunTime(r.time)} with ${kills}, without dying. Can you beat it?`;
-  const next = BOSS_ORDER[Math.min(r.bosses, BOSS_ORDER.length - 1)];
-  return `I fought my way up the valley in River Ninja: ${r.bosses} of ${BOSS_ORDER.length} bosses down, ${kills}, ${formatRunTime(r.time)}. I fell on the way to ${BOSS_NAMES[next].replace(/^The /, 'the ')}. Can you reach the Shogun?`;
+  const time = formatRunTime(r.time);
+  if (r.completed)
+    return [
+      `I climbed the whole valley and cut down all four bosses. The Shogun fell at ${time}. 🗡️`,
+      '',
+      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · not one death`,
+      'One life. Can you beat my time?',
+      '#RiverNinja',
+    ].join('\n');
+  const down = BOSS_ORDER.slice(0, r.bosses).map((b) => mid(BOSS_NAMES[b]));
+  const next = mid(BOSS_NAMES[BOSS_ORDER[Math.min(r.bosses, BOSS_ORDER.length - 1)]]);
+  const story = down.length
+    ? `I cut down ${list(down)}, then the road to ${next} claimed me. 🗡️`
+    : `The valley claimed me before I ever reached ${next}. 🗡️`;
+  return [
+    story,
+    '',
+    `${bossBar(r.bosses)} ${r.bosses}/${BOSS_ORDER.length} bosses · ${kills} · ${time}`,
+    'One life up the valley. Can you reach the Shogun?',
+    '#RiverNinja',
+  ].join('\n');
 }
 
 /** X (Twitter) web intent for the post: text + a link to the game. */
