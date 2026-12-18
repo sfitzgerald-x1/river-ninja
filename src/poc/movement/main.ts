@@ -21,10 +21,14 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { FLOW_START, flowLevel, flowScript } from '../../mechanics/player/flowline';
 import { FEEL, MOVE, PLAYER } from '../../mechanics/shared/tuning';
 
 const stage = createStage();
 const level = makeTestLevel();
+// ?demo=flow runs the FLOW LINE (fence → shed roof → alley wall-run chain → 6 m building → roof gap) on its own level
+const flowDemo = new URLSearchParams(location.search).get('demo') === 'flow';
+if (flowDemo) flowLevel(level);
 const sim = new Sim(level);
 const kit = createCombatKit();
 const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
@@ -137,7 +141,8 @@ pocOverlay('Movement & Parkour', [
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Flow: vault fences and low walls at speed without slowing · run at a ledge with W held to pull straight over it · wall jump from a wall run onto the next wall to chain runs up an alley · jump head-on into a plain wall to run up it · vines climb faster · chained moves keep their speed',
+  'Scripted demos: add ?demo=flow, sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -186,7 +191,21 @@ const hold = (i: InputState, ...as: Action[]) => {
 };
 let demoJumped = false;
 let demoRan = false;
+const flowDrive = flowScript();
 const DEMOS: Record<string, Demo> = {
+  flow: {
+    // the flow line with sprint held (the same script as the flow-line unit test)
+    start: { pos: { ...FLOW_START }, yaw: 0 },
+    drive(i) {
+      const m = player.motor;
+      const s = flowDrive({ pos: player.pos, grounded: m.grounded, mode: m.mode, modeTime: m.modeTime });
+      Object.assign(i.down, s.down);
+      Object.assign(i.pressed, s.pressed);
+      i.held.sprint = s.held.sprint;
+      i.move = { ...s.move };
+      i.cameraYaw = s.cameraYaw;
+    },
+  },
   sprint: {
     // a slalom on the meadow: X held, the stick swinging ± 45° every 0.3 s (carved turns keep the speed)
     start: { pos: { x: -20, y: 0, z: -8 }, yaw: 0 },
@@ -279,7 +298,7 @@ const loop = new Loop({
     if (demo) {
       demo.drive(i);
       // wallrun / water: the camera swings out to watch from the side
-      const side = demoName === 'wallrun' ? -0.9 : demoName === 'water' || demoName === 'swim' ? 0.9 : i.cameraYaw;
+      const side = demoName === 'wallrun' || demoName === 'flow' ? -0.9 : demoName === 'water' || demoName === 'swim' ? 0.9 : i.cameraYaw;
       cam.yaw = dampAngle(cam.yaw, side, 3, FIXED_DT);
     }
     if (i.pressed.debug) debug = !debug;
@@ -393,7 +412,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, pv: CharacterView) {
   const lines = [
     `mode ${m.mode}  anim ${pv.anim}  t ${pv.animTime.toFixed(2)}  progress ${pv.animProgress.toFixed(2)}`,
     `speed ${m.speedXZ().toFixed(1)} m/s  vy ${m.vel.y.toFixed(1)}  ${m.grounded ? 'grounded' : 'airborne'}  height ${m.height.toFixed(2)}`,
-    `sprint ${m.sprinting ? 'ON' : 'off'}  held ${m.sprintHeld ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
+    `flow ${m.flowT > 0 ? m.flowT.toFixed(2) + ' s' : '—'}  sprint ${m.sprinting ? 'ON' : 'off'}  held ${m.sprintHeld ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
     `coyote ${(m.coyoteLeft() * 1000).toFixed(0)} ms  buffer ${(m.bufferLeft() * 1000).toFixed(0)} ms  dodge cd ${(m.dodgeCd * 1000).toFixed(0)} ms`,
     `i-frames ${m.dodgeInvulnerable ? 'YES' : 'no'}  wall n ${n ? fmt(n) : '—'}  climbDir ${pv.climbDir ? `${pv.climbDir.x.toFixed(1)},${pv.climbDir.y.toFixed(1)}` : '—'}`,
     `HP ${player.hp()}/${player.maxHp()}  pos ${fmt(m.pos)}  next T: ${FEATURES[(featureIdx + 1) % FEATURES.length].name}`,

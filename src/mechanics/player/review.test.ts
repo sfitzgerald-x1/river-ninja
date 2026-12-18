@@ -402,7 +402,9 @@ describe('S-sneak, S-latch, S-reset', () => {
     expect(r.p.body.sprintHeld).toBe(true);
     r.until(() => r.p.motor.grounded, { down: ['forward', 'sprint'] }, 120);
     r.run(30, { down: ['forward', 'sprint'] });
-    expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
+    // (≥ sprint speed: the long jump's slide boost is kept for the flow window — a chain keeps its speed)
+    expect(r.p.vel.z).toBeGreaterThanOrEqual(MOVE.sprintSpeed - 0.05);
+    expect(r.p.vel.z).toBeLessThanOrEqual(MOVE.slideMaxSpeed);
     // slide → back to sprint (X held)
     r.step({ down: ['forward', 'sprint', 'sneak'], pressed: ['sneak'] });
     r.until(() => r.p.motor.mode === 'ground', { down: ['forward', 'sprint'] }, 120);

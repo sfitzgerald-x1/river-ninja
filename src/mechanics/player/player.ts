@@ -5,11 +5,11 @@ import type { Awareness, CharacterView, HitInfo, SimContext } from '../../core/c
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
-import type { StealthProfile } from '../shared/perception';
+import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
-import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../shared/tuning';
-import { LOCAL, Motor } from './motor';
+import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
+import { Motor } from './motor';
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -23,6 +23,12 @@ export class Player implements PlayerActor {
   private directive: MotorDirective = FREE;
   private perfectSerial = -1;
   private hidden = false;
+  /** Seconds a thicket still gives the position away after an attack, a throw or a hit (STEALTH.thicketRevealTime). */
+  private revealT = 0;
+  /** Inside a 'thicket' zone after the last step (sprint / run rustle louder there). */
+  private inThicket = false;
+  /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
+  private cam: PlayerCamera | null = null;
   private noise = 0;
   private deadTime = 0;
   private regenT = 0;
@@ -70,6 +76,10 @@ export class Player implements PlayerActor {
   awareness(): Awareness {
     return 'unaware';
   }
+  camera(): PlayerCamera | null {
+    return this.cam;
+  }
+
   stealth(): StealthProfile {
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
@@ -126,6 +136,7 @@ export class Player implements PlayerActor {
     if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
+    this.revealT = STEALTH.thicketRevealTime; // a hit gives a thicket position away
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     if (r.killed) this.die(ctx, hit.knockback);
     else {
@@ -139,8 +150,10 @@ export class Player implements PlayerActor {
   update(ctx: SimContext): void {
     const dt = ctx.dt;
     const m = this.body;
+    this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     // 1. timers: health, respawn, regen, checkpoints
     this.health.tick(dt);
+    this.revealT = Math.max(0, this.revealT - dt);
     if (m.mode === 'dead') {
       this.directive = FREE;
       this.hidden = false;
@@ -188,7 +201,16 @@ export class Player implements PlayerActor {
     }
     // 4. stealth outputs
     const dd = this.directive;
-    this.hidden = m.sneaking && ctx.physics.inZone(b, 'grass') && !dd.anim;
+    // thicket (plan §9.1): hidden standing, walking, running or sprinting; grass only while sneaking. Revealed while
+    // attacking / throwing, and in a thicket for thicketRevealTime after an attack, a throw or a hit.
+    // judged on the ORIGINAL combat directive `d` (an attack + dodge on one step still emits the swipe even though the
+    // directive in force became FREE); quiet poses (assassinations) never reveal
+    const revealing = !!d.anim && !d.quiet;
+    if (revealing) this.revealT = STEALTH.thicketRevealTime;
+    const cover = concealment(ctx.physics, b, m.sneaking);
+    this.inThicket = cover === 'thicket';
+    const revealed = revealing || (cover === 'thicket' && this.revealT > 0);
+    this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
     this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
@@ -208,11 +230,16 @@ export class Player implements PlayerActor {
     if (m.skimming) n = STEALTH.noiseSprint;
     else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
       if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
-      else n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+      else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
+      else {
+        // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
+        const band = m.sprinting && sp > MOVE.runSpeed * 0.95 ? Math.max(sp, MOVE.runSpeed + 0.3) : sp;
+        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed);
+      }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
-    else if (m.steepSliding && m.mode === 'air' && sp > LOCAL.steepNoiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
+    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }

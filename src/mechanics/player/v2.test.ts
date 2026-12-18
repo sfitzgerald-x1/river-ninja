@@ -650,8 +650,9 @@ describe('v2 review S1: surface following is limited and collision-checked', () 
 });
 
 describe('v2 review S2: late obstruction of a vault', () => {
-  for (const frame of [10, 15])
-    it(`a dynamic solid covering the current pose at vault frame ${frame}: no embedding, no ejection`, () => {
+  // (a full-speed approach is a SPEED vault — 9 frames here — so the obstruction comes at its thirds)
+  for (const frame of [3, 6])
+    it(`a dynamic solid covering the current pose at speed-vault frame ${frame}: no embedding, no ejection`, () => {
       const r = rig({ x: 4, y: 0, z: 13 });
       r.until(() => r.p.motor.mode === 'mantle', { down: ['forward'] }, 200);
       r.run(frame - 1, { down: ['forward'] });

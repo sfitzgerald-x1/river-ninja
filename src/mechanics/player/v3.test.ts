@@ -241,8 +241,9 @@ describe('a: a short swim-jump tap returns to swimming', () => {
 });
 
 describe('b: a fully obstructed vault falls back to the validated search', () => {
-  for (const frame of [10, 15])
-    it(`a solid over the whole route, the shoreline and lastSafe at vault frame ${frame}: never embedded`, () => {
+  // (a full-speed approach is a SPEED vault — 9 frames here — so the obstruction comes at its thirds)
+  for (const frame of [3, 6])
+    it(`a solid over the whole route, the shoreline and lastSafe at speed-vault frame ${frame}: never embedded`, () => {
       const r = rig({ x: 4, y: 0, z: 13 });
       r.until(() => r.p.motor.mode === 'mantle', { down: ['forward'] }, 200);
       r.run(frame - 1, { down: ['forward'] });
