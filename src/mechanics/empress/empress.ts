@@ -617,7 +617,7 @@ export class EmpressActor implements BossActor {
         this.adopted = false;
         throw new Error(`Dragon Empress ${this.id}: a live Empress with the same id is still in the sim`);
       }
-      prev.teardown(prev.liveCtx ?? ctx, !this.engaged);
+      prev.teardown(ctx, !this.engaged); // the CURRENT sim context (a removed guard is not in its actors), not the old instance's
     }
     if (!this.dead) reg.set(this.id, this);
   }
