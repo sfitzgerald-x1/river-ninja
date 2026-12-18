@@ -23,7 +23,7 @@ import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForA
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH, STROKES } from '../shared/tuning';
-import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
+import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
 import { hiddenButAlive, LockOn } from './lockOn';
@@ -365,7 +365,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private ripostePending = false;
   private bus: SimContext['events'] | null = null;
   /** Kind of the last swipe and whether it whiffed (POC debug / HUD). */
-  private last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number } | null = null;
+  private last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number; move?: SpecialMove } | null = null;
   /** CONTROL CUES computed at the end of the last update (empty when dead / interrupted). */
   private cues: ControlCue[] = [];
   /** Combat clock of the last wall kick (a 'wall' jump event). */
@@ -374,6 +374,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private backReadyAt = -Infinity;
   /** HEAVY button buffer (s left), like the attack buffer. */
   private heavyBuffer = 0;
+  /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
+  private pressSnap: { cameraYaw: number; move: { x: number; y: number } } | null = null;
   /** C4: the throw auto-target — one sticky pick shared by every thrown projectile (the Fire bolt reuses it). */
   readonly autoAim = new AutoAim();
   /** A throw is possible right now (ammo, cooldown, mode, nothing pending): the auto-target is kept fresh while it is. */
@@ -533,6 +535,9 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
+    // B1 (V2.1): the attack goes where the player LOOKED at the CLICK — the camera yaw and the stick are saved with each
+    // accepted light / heavy press and a buffered press executes with that snapshot (a live lock still resolves live)
+    if (input.pressed.attack || input.pressed.heavy) this.pressSnap = { cameraYaw: input.cameraYaw, move: { ...input.move } };
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
     this.jumpPressT += dt;
     if (input.pressed.jump && this.action?.kind === 'swipe') this.jumpPressT = 0;
@@ -603,7 +608,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
     this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
-    if (!jumpCancelled) this.start(ctx, self, motor);
+    if (!jumpCancelled) this.start(this.pressSnap ? { ...ctx, input: { ...ctx.input, cameraYaw: this.pressSnap.cameraYaw, move: this.pressSnap.move } } : ctx, self, motor);
     else if (this.buffer > EPS) this.carryAttack = true;
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     // a release past chargeHold while the swipe still runs: keep the spin for when it ends
@@ -684,12 +689,11 @@ export class PlayerCombat implements PlayerCombatModule {
     // HEAVY / LAUNCHER cues: the heavy against armour (a major, a heavy samurai) or a COMMITTED wind-up; the launcher when
     // the combo's third step is pending against a light enemy
     if (free && motor.grounded) {
-      const launcherNext = this.nextIndex() === 2 || (a?.kind === 'swipe' && !a.move && !a.air && a.index === 1);
+      const launcherNext = this.heavyPressBecomes(a) === 'launcher';
       const armouredOf = (t: Actor) => isMajorEnemy(t) || t.view().ninjaClass === 'heavy';
       if (launcherNext) {
-        // (only against a LAUNCHABLE light enemy: not armoured, not already down / rising / in the air)
-        const anim = mt?.view().anim as string | undefined;
-        if (mt && !armouredOf(mt) && anim !== 'knockdown' && anim !== 'getUp' && anim !== 'launched') out.push(CUE_LAUNCHER);
+        // (only against a LAUNCHABLE light enemy the launcher itself would reach: see launchable())
+        if (this.launchable(ctx, self, motor)) out.push(CUE_LAUNCHER);
       } else {
         // the heavy is taught from the first encounter: an armoured (or committed-wind-up) soft / locked target within
         // HEAVY_CUE_RANGE, before the player has ever pressed it
@@ -697,8 +701,8 @@ export class PlayerCombat implements PlayerCombatModule {
         if (ht && Math.hypot(ht.pos.x - motor.pos.x, ht.pos.z - motor.pos.z) <= HEAVY_CUE_RANGE && (armouredOf(ht) || ht.view().telegraphCommitted)) out.push(CUE_HEAVY);
       }
     }
-    if (!a && canSlideAttack(motor) && !this.slideCutUsed) out.push(CUE_SLIDE);
-    else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS) out.push(CUE_SPRINT);
+    if (!a && canSlideAttack(motor) && !this.slideCutUsed && !this.specialOffBearing(ctx, motor)) out.push(CUE_SLIDE);
+    else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, motor)) out.push(CUE_SPRINT);
     if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
@@ -744,6 +748,11 @@ export class PlayerCombat implements PlayerCombatModule {
     // R5 S2: while the next press would be a SPRINT / SLIDE attack the cue is suppressed (its own planner is not
     // previewed yet)
     if (!a && ((canSlideAttack(motor) && !this.slideCutUsed) || (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS))) return false;
+    // S3 (V2.1): nor while the next press would be a DIRECTIONAL light (its stroke and step are not previewed)
+    if (motor.grounded) {
+      const idx = !a ? this.nextIndex() : a.kind === 'swipe' && !a.air && chainsAsLight(a.move) && a.index < 2 ? a.index + 1 : -1;
+      if (idx >= 0 && this.directionalOf(ctx, self, motor, idx)) return false;
+    }
     const index = Math.min(2, a?.kind === 'swipe' ? a.index + 1 : this.nextIndex());
     // the SPEC the next press would really start: the combo step and how the press lands in the rhythm window
     let rhythm: SwipeRhythm = 'normal';
@@ -937,7 +946,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // a body is a landing surface only while it is in the world, alive, vertically at the feet (−0.5 … 0.3 m to its
       // head), within directRadius and with nothing solid between the feet and its head (B1)
       const t = a.target;
-      if (t && t.alive() && ctx.actors.includes(t)) {
+      if (t && t.alive() && ctx.actors.includes(t) && !bodyless(t)) {
         const head = t.bounds().max.y;
         const gap = motor.pos.y - head;
         const onHead =
@@ -1042,10 +1051,13 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const g = airUnder(ctx, self, motor.pos);
     const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
-    const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt);
+    const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt, { yaw: ctx.input.cameraYaw, half: COMBAT.softHalfAngle });
     const dive = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
     const duration = DROP.startup + dive / DROP.diveSpeed;
-    const yaw = target ? yawToward(motor.pos, target.pos) : ctx.input.cameraYaw;
+    // B3 (V2.1): FACING is separate from the landing: the live lock (wherever it is), else the camera at the press —
+    // an assisted target is inside the camera cone, so facing it never turns the body away from the look
+    const llive = this.lockLive(ctx);
+    const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : target && Math.hypot(target.pos.x - motor.pos.x, target.pos.z - motor.pos.z) >= 0.5 ? yawToward(motor.pos, target.pos) : ctx.input.cameraYaw;
     this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
@@ -1112,6 +1124,13 @@ export class PlayerCombat implements PlayerCombatModule {
         this.startSpecial(ctx, self, motor, 'sprint');
         return;
       }
+      // B2 (V2.1): a REFUSED sprint / slide attack (the camera too far off the run) is a PLAIN swipe along the camera —
+      // never a directional light, never nothing
+      if ((canSlideAttack(motor) && !this.slideCutUsed) || (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS)) {
+        this.buffer = 0;
+        this.startSwipe(ctx, self, motor, this.nextIndex(), false, 'normal');
+        return;
+      }
     }
     if (!canStartAttack(motor)) return;
     // HEAVY / LAUNCHER (plan §11.10): the heavy button on the ground. In the air it does nothing in V1 (the drop above
@@ -1126,14 +1145,16 @@ export class PlayerCombat implements PlayerCombatModule {
           this.ripostePending = false;
           this.riposteUsed = true;
           this.startStroke(ctx, self, motor, 'heavy', H.counterStartup);
-        } else if (this.nextIndex() === 2) this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
+        } else if (this.heavyPressBecomes(a) === 'launcher') this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
         else this.startStroke(ctx, self, motor, 'heavy', H.startup);
         return;
       }
-      // from a LIGHT swipe's chain window: L → H (start-up chainStartup), or L, L → the LAUNCHER
-      if (a.kind === 'swipe' && !a.air && !a.move && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS) {
+      // from a LIGHT swipe's chain window (a wide arc counts as a light): L → H (start-up chainStartup), or L, L → the
+      // LAUNCHER (L, wide, H is a legal string)
+      const next = this.heavyPressBecomes(a);
+      if (next && a.kind === 'swipe' && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS) {
         this.heavyBuffer = 0;
-        if (a.index === 1) this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
+        if (next === 'launcher') this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
         else this.startStroke(ctx, self, motor, 'heavy', H.chainStartup);
         return;
       }
@@ -1380,7 +1401,7 @@ export class PlayerCombat implements PlayerCombatModule {
       target, struck: false, once: new HitOnce(), pogo: false, rhythm: 'normal', startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false, move, carry: move === 'slide' ? { x: motor.vel.x, z: motor.vel.z } : undefined,
     };
-    this.last = { rhythm: 'normal', whiffed: false, air: false, index: 0 };
+    this.last = { rhythm: 'normal', whiffed: false, air: false, index: 0, move };
     this.prevActiveEnd = Infinity; // never timed, opens no window
     this.window = null;
     const extra: SwipeEventExtra & { kind: SpecialMove } = { rhythm: 'normal', timed: false, riposte: false, kind: move };
@@ -1419,7 +1440,7 @@ export class PlayerCombat implements PlayerCombatModule {
       target, struck: false, once: new HitOnce(), pogo: false, rhythm: 'normal', startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false, move: kind,
     };
-    this.last = { rhythm: 'normal', whiffed: false, air: false, index: kind === 'launcher' ? 2 : 0 };
+    this.last = { rhythm: 'normal', whiffed: false, air: false, index: kind === 'launcher' ? 2 : 0, move: kind };
     this.prevActiveEnd = Infinity; // never timed, opens no window
     this.window = null;
     const dir = forwardFromYaw(yaw);
@@ -1446,7 +1467,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const lt = this.lockLive(ctx);
     const soft = lt ? null : pickSoftTarget(ctx, self, camF);
     const t = lt ?? soft;
-    const bearing = lt && this.lockUnseen && this.lockSeen ? yawToward(motor.pos, this.lockSeen) : t ? yawToward(motor.pos, t.pos) : ctx.input.cameraYaw;
+    // S1 (V2.1): the stick is classified against the CAMERA (the lock's bearing when locked); soft aim applies only
+    // after the verb is chosen (the soft target only decides whether a forward press is a thrust)
+    const bearing = lt ? yawToward(motor.pos, this.lockUnseen && this.lockSeen ? this.lockSeen : this.lockAimPos(lt)) : ctx.input.cameraYaw;
     const ang = Math.abs(Math.atan2(Math.sin(yawOf(stick) - bearing), Math.cos(yawOf(stick) - bearing))) * (180 / Math.PI);
     if (ang <= STROKES.dirForwardDeg + EPS) {
       if (index !== 0) return null;
@@ -1500,7 +1523,7 @@ export class PlayerCombat implements PlayerCombatModule {
       target, struck: false, once: new HitOnce(), pogo: false, rhythm: 'normal', startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false, move, stepYaw, stepFrom,
     };
-    this.last = { rhythm: 'normal', whiffed: false, air: false, index: comboIndex };
+    this.last = { rhythm: 'normal', whiffed: false, air: false, index: comboIndex, move };
     this.prevActiveEnd = Infinity; // directional strokes are never timed
     this.window = null;
     const dir = forwardFromYaw(yaw);
@@ -1635,8 +1658,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const f = forwardFromYaw(a.stepYaw ?? a.yaw);
       const t = a.stepYaw !== undefined ? null : a.target;
       const st = a.t - (a.stepFrom ?? 0);
-      // the hop / sidestep must not run into a hazard zone either
-      if (a.stepYaw !== undefined && this.hazardAhead(ctx, motor, f, a.stepDist - a.done + LEDGE_PROBE)) {
+      // S2 (V2.1): NO attack step ever enters a hazard zone (thrust, riposte, hop, sidestep, sprint, plain swipes)
+      if (this.hazardAhead(ctx, motor, f, a.stepDist - a.done + LEDGE_PROBE)) {
         a.driving = false;
         return { x: 0, z: 0 };
       }
@@ -1665,6 +1688,10 @@ export class PlayerCombat implements PlayerCombatModule {
           const v = stepVelocity(dist, T, a.t, ctx.dt);
           a.done += v * ctx.dt;
           return { x: f.x * v, z: f.z * v };
+        }
+        if (this.hazardAhead(ctx, motor, f, dist - a.done + LEDGE_PROBE)) {
+          a.done = dist; // S2: the spin's drive never enters a hazard zone either
+          return { x: 0, z: 0 };
         }
         const r = this.stepDrive(ctx, motor, f, dist, T, a.t, a.done, s.active, undefined, (v) => v);
         a.done = r.finished ? dist : a.done + r.v * ctx.dt;
@@ -1712,6 +1739,32 @@ export class PlayerCombat implements PlayerCombatModule {
       out.push(t);
     }
     return out;
+  }
+
+  /**
+   * B4 (V2.1): THE heavy / launcher transition — what a heavy press becomes now (timing aside): with nothing running,
+   * the launcher when combo step 3 is pending; inside a ground LIGHT swipe (a wide arc counts), the launcher from step
+   * 2, else the chained heavy; null while anything else runs. Dispatch and the HUD both use this.
+   */
+  private heavyPressBecomes(a: CombatAction | null): 'heavy' | 'launcher' | null {
+    if (!a) return this.nextIndex() === 2 ? 'launcher' : 'heavy';
+    if (a.kind === 'swipe' && !a.air && chainsAsLight(a.move)) return a.index === 1 ? 'launcher' : 'heavy';
+    return null;
+  }
+
+  /** The launcher would launch someone: the stroke's own target choice, within its reach (lunge included), in sight,
+   *  a light enemy standing on the ground (not armoured, down, rising or airborne). */
+  private launchable(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
+    const L = STROKES.launcher;
+    const lt = this.lockLive(ctx);
+    const t = lt && !this.lockUnseen ? lt : pickSoftTarget(ctx, self, this.wantDir(ctx), L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius);
+    if (!t || isMajorEnemy(t) || t.view().ninjaClass === 'heavy') return false;
+    const anim = t.view().anim as string;
+    if (anim === 'knockdown' || anim === 'getUp' || anim === 'launched') return false;
+    if (surfaceGap(self, t) - COMBAT.strikeDistance > L.lungeMax + EPS && surfaceGap(self, t) > L.radius) return false;
+    const g = ctx.physics.groundHeight(t.pos.x, t.pos.z, t.pos.y + 0.5).y;
+    if (t.pos.y - g > 0.15) return false; // airborne
+    return ctx.physics.lineOfSight(motor.center(), chestOf(t));
   }
 
   /** A deepWater / killVolume zone within `dist` m along `f` from the feet (the hop's footing validation). */
@@ -2245,7 +2298,7 @@ export class PlayerCombat implements PlayerCombatModule {
     return null;
   }
   /** Rhythm / riposte state for the POC debug bar: the combat clock, the open window, the last swipe, riposte time left. */
-  rhythmDebug(): { clock: number; window: { opens: number; closes: number } | null; last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number } | null; riposteLeft: number } {
+  rhythmDebug(): { clock: number; window: { opens: number; closes: number } | null; last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number; move?: SpecialMove } | null; riposteLeft: number } {
     return {
       clock: this.rclock, // the rhythm clock (real seconds): the window is on it
       window: this.window ? { opens: this.window.opens, closes: this.window.closes } : null,

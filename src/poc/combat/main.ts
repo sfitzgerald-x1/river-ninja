@@ -261,6 +261,14 @@ function demoSpecial(i: InputState): void {
  * then switches to ¼ speed and F1 (for headless screenshots of the V1 / V2 verbs).
  */
 let strokeT = -1;
+let launcherJumpAt = -1;
+let launcherStage = 0;
+let launcherWin = -1;
+/** The rhythm window is open right now. */
+const openWindow = () => {
+  const r = W.kit.combat.rhythmDebug();
+  return !!r.window && r.clock >= r.window.opens && r.clock <= r.window.closes;
+};
 function demoStrokes(i: InputState): void {
   if (DEMO !== 'thrust' && DEMO !== 'heavy' && DEMO !== 'launcher') return;
   if (W.sim.time < 1 || strokeT === -2) return;
@@ -292,14 +300,36 @@ function demoStrokes(i: InputState): void {
     debug = true;
     strokeT = -2;
   } else {
-    if (t < 1e-6) press('attack');
-    else if (Math.abs(t - 0.4) < 0.009) press('attack');
-    else if (Math.abs(t - 0.8) < 0.009) {
-      press('heavy');
-      slowmo = 0.25;
+    // light, light, launcher — then (once it has hit) jump-cancel toward the launched dummy and two air swipes
+    // (threshold triggers: a headless frame may step the sim several times)
+    const last = W.kit.combat.rhythmDebug().last;
+    if (launcherStage === 0) {
+      press('attack');
+      launcherStage = 1;
+    } else if (launcherStage === 1 && openWindow()) {
+      press('attack'); // swipe 2, in swipe 1's timing window
+      launcherWin = W.kit.combat.rhythmDebug().window!.opens;
+      launcherStage = 2;
+    } else if (launcherStage === 2 && openWindow() && W.kit.combat.rhythmDebug().window!.opens !== launcherWin) {
+      press('heavy'); // the launcher, in swipe 2's window
+      launcherStage = 3;
+    } else if (launcherStage === 3 && last?.move === 'launcher' && W.player.motor.grounded && W.player.view().attackPhase === 'recovery') {
+      i.pressed.jump = true;
+      i.down.jump = true;
+      i.move = { x: 0, y: 1 };
+      launcherJumpAt = t;
+      launcherStage = 4;
+    } else if (launcherStage === 4 && t > launcherJumpAt) {
+      i.move = { x: 0, y: 1 };
+      press('attack');
+      launcherStage = 5;
+    } else if (launcherStage === 5 && t >= launcherJumpAt + 0.15) {
+      i.move = { x: 0, y: 1 };
+      press('attack');
+      slowmo = 0.1;
       debug = true;
       strokeT = -2;
-    }
+    } else if (launcherStage >= 4) i.move = { x: 0, y: 1 };
   }
 }
 
@@ -678,7 +708,10 @@ function drawRhythm(ctx: CanvasRenderingContext2D): void {
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
   ctx.fillStyle = P.ink;
-  const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
+  // the stroke by name: directional lights, the heavy / launcher and the sprint / slide attacks are not combo swipes
+  const STROKE: Record<string, string> = { thrust: 'THRUST', back: 'BACK SLASH', wide: 'WIDE ARC', heavy: 'HEAVY', launcher: 'LAUNCHER', sprint: 'SPRINT ATTACK', slide: 'SLIDE CUT' };
+  const what = r.last?.move ? STROKE[r.last.move] : null;
+  const lab = r.last ? `${what ?? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}`}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
   const charging = W.kit.combat.phase() === 'windup' ? '   hold attack: charge — you can step slowly while holding it' : '';
   ctx.fillText(`timing window (orange) · now (red)   ${lab}${charging}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
   if (r.last) {
