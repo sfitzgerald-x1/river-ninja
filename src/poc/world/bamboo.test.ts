@@ -270,44 +270,95 @@ describe('bamboo groves with the real player and ninjas', () => {
     console.log(`grove chase (player + 4 ninjas, all groves): sim step p50 ${(median(steps) * 1000).toFixed(0)} µs, p99 ${(p99(steps) * 1000).toFixed(0)} µs over ${steps.length} steps; lineOfSight through groves p50 ${(median(rays) * 1000).toFixed(1)} µs, p99 ${(p99(rays) * 1000).toFixed(1)} µs`);
   }, 120000);
 
-  it('a player HIDDEN in a thicket is lost: the alerted squad searches, and no ninja walks through a stem while searching (once the motor hides in thickets)', () => {
+  /**
+   * The search scenario: a hiding spot inside a thicket patch of the biggest grove, a NOTICED point 8 m from it and three
+   * ninjas starting 16–18 m out along the same line (so their walk to the noticed point stays ≥ 3.5 m from the spot).
+   * `near` puts the player 1.5 m from the noticed point instead (the positive control).
+   */
+  const searchScene = (near: boolean) => {
     const g = groves.find((gg) => gg.clumps.length > 20)!;
     const lv = structuredClone(level);
     const sim = new Sim(lv);
     const kit = createCombatKit();
-    const zone = lv.zones.find((z) => z.kind === 'thicket' && z.box.max.x - z.box.min.x >= 4 && z.box.min.x >= g.spec.cx - g.spec.rx && z.box.max.x <= g.spec.cx + g.spec.rx)!;
-    const hx = (zone.box.min.x + zone.box.max.x) / 2;
-    const hz = (zone.box.min.z + zone.box.max.z) / 2;
-    const free = (x: number, z: number) => sim.physics.isFree(box3(x - 0.36, sim.physics.groundHeight(x, z, 1e4).y + 0.05, z - 0.36, x + 0.36, sim.physics.groundHeight(x, z, 1e4).y + 1.7, z + 0.36));
-    let spot = { x: hx, z: hz };
-    for (let r = 0; r <= 2 && !free(spot.x, spot.z); r += 0.25) for (let a = 0; a < 8 && !free(spot.x, spot.z); a++) spot = { x: hx + Math.sin(a * 0.785) * r, z: hz + Math.cos(a * 0.785) * r };
-    const p = spawnPlayer(sim, spot.x, spot.z, 0);
-    for (let k = 0; k < 40; k++) sim.step(inp({ down: ['sneak'] }), FIXED_DT);
-    const hides = p.stealth().hidden;
-    if (!hides) {
-      console.log(`thicket hiding: the motor does not hide a sneaking player in a thicket yet (zone ${zone.id}) — search check pending`);
+    const gy = (x: number, z: number) => sim.physics.groundHeight(x, z, 1e4).y;
+    const free = (x: number, z: number) => sim.physics.isFree(box3(x - 0.36, gy(x, z) + 0.05, z - 0.36, x + 0.36, gy(x, z) + 1.7, z + 0.36));
+    const inGrove = (x: number, z: number) => ((x - g.spec.cx) / g.spec.rx) ** 2 + ((z - g.spec.cz) / g.spec.rz) ** 2 <= 1.3;
+    const zones = lv.zones.filter((z) => z.kind === 'thicket' && inGrove((z.box.min.x + z.box.max.x) / 2, (z.box.min.z + z.box.max.z) / 2));
+    // a free hiding spot inside a patch, with a direction whose noticed point (8 m) and ninja starts (16–18 m) are free
+    for (const zn of zones)
+      for (let ox = 0.5; ox < zn.box.max.x - zn.box.min.x; ox += 0.5)
+        for (let oz = 0.5; oz < zn.box.max.z - zn.box.min.z; oz += 0.5) {
+          const hide = { x: zn.box.min.x + ox, z: zn.box.min.z + oz };
+          if (!free(hide.x, hide.z)) continue;
+          for (let a = 0; a < 8; a++) {
+            const d = { x: Math.sin((a * Math.PI) / 4), z: Math.cos((a * Math.PI) / 4) };
+            const N = { x: hide.x + d.x * 8, z: hide.z + d.z * 8 };
+            const starts = [16, 17, 18].map((r, i) => ({ x: hide.x + d.x * r - d.z * (i - 1) * 1.2, z: hide.z + d.z * r + d.x * (i - 1) * 1.2 }));
+            if (!free(N.x, N.z) || !starts.every((st) => free(st.x, st.z))) continue;
+            if ([N, ...starts].some((q) => Math.abs(gy(q.x, q.z) - gy(hide.x, hide.z)) > 1.5)) continue;
+            // the walks start → N keep ≥ 3.5 m from the spot (a straight-line check; steering bends little over 10 m)
+            const segD = (q: { x: number; z: number }) => {
+              const ex = N.x - q.x;
+              const ez = N.z - q.z;
+              const t = Math.max(0, Math.min(1, ((hide.x - q.x) * ex + (hide.z - q.z) * ez) / (ex * ex + ez * ez)));
+              return Math.hypot(hide.x - (q.x + ex * t), hide.z - (q.z + ez * t));
+            };
+            if (starts.some((st) => segD(st) < 3.5)) continue;
+            const at = near ? { x: N.x - d.x * 1.5, z: N.z - d.z * 1.5 } : hide;
+            if (!free(at.x, at.z)) continue;
+            const p = spawnPlayer(sim, at.x, at.z, Math.atan2(d.x, d.z));
+            for (let k = 0; k < 40; k++) sim.step(inp({ down: ['sneak'] }), FIXED_DT);
+            const ninjas = starts.map((st, i) => {
+              const spawn: EnemySpawn = { id: 9101 + i, kind: 'ninja', groupId: 98, yaw: Math.atan2(-d.x, -d.z), pos: { x: st.x, y: gy(st.x, st.z) + 0.02, z: st.z } };
+              const n = createNinja(spawn, lv, { shuriken: kit.shuriken });
+              sim.add(n);
+              return n;
+            });
+            const ctx = sim.context(emptyInput(), FIXED_DT);
+            const noticed = { x: N.x, y: gy(N.x, N.z) + 0.02, z: N.z };
+            for (const n of ninjas) n.notice(ctx, noticed, 'group');
+            return { sim, p, ninjas, hide, N, at, zone: zn };
+          }
+        }
+    return null;
+  };
+
+  it('a player HIDDEN in a thicket is lost: the squad goes to the noticed point 8 m away, never perceives him, searches within 12 s, never stands in a stem (once the motor hides in thickets)', () => {
+    const sc = searchScene(false);
+    expect(sc, 'a hiding spot with a clear approach exists').not.toBeNull();
+    const { sim, p, ninjas, N, hide } = sc!;
+    if (!p.stealth().hidden) {
+      console.log(`thicket hiding: the motor does not hide a sneaking player in a thicket yet (zone ${sc!.zone.id}) — search check pending`);
       return;
     }
-    const ninjas = [0, 1, 2].map((i) => {
-      const x = spot.x + 8 + i;
-      const z = spot.z + (i - 1) * 1.5;
-      const spawn: EnemySpawn = { id: 9101 + i, kind: 'ninja', groupId: 98, yaw: -Math.PI / 2, pos: { x, y: sim.physics.groundHeight(x, z, 1e4).y + 0.02, z } };
-      const n = createNinja(spawn, lv, { shuriken: kit.shuriken });
-      sim.add(n);
-      return n;
-    });
-    const ctx = sim.context(emptyInput(), FIXED_DT);
-    for (const n of ninjas) n.notice(ctx, p.pos, 'group');
+    expect(Math.hypot(N.x - hide.x, N.z - hide.z)).toBeGreaterThanOrEqual(7);
     let searched = false;
-    for (let k = 0; k < 60 * 12; k++) {
+    let reached = Infinity;
+    for (let k = 0; k < 60 * 12 && !searched; k++) {
       sim.step(inp({ down: ['sneak'] }), FIXED_DT);
       for (const n of ninjas) {
+        expect((n as unknown as { debug(): { seen: boolean } }).debug().seen, `ninja ${n.id} perceived the hidden player at ${JSON.stringify(n.pos)}`).toBe(false);
         if (n.awareness() === 'searching') searched = true;
+        reached = Math.min(reached, Math.hypot(n.pos.x - N.x, n.pos.z - N.z));
         const b = n.bounds();
         expect(sim.physics.isFree(box3(b.min.x + 0.02, b.min.y + 0.05, b.min.z + 0.02, b.max.x - 0.02, b.max.y - 0.02, b.max.z - 0.02)), `ninja ${n.id} inside a stem at ${JSON.stringify(n.pos)}`).toBe(true);
       }
     }
+    expect(reached, 'a ninja went to the noticed point').toBeLessThanOrEqual(3);
     expect(searched, 'the squad lost the hidden player and searched').toBe(true);
+    expect(p.stealth().hidden).toBe(true);
+  });
+
+  it('positive control: the same squad, the player sneaking 1.5 m from the noticed point, IS discovered (seen while alert)', () => {
+    const sc = searchScene(true);
+    expect(sc).not.toBeNull();
+    const { sim, ninjas } = sc!;
+    let seen = false;
+    for (let k = 0; k < 60 * 12 && !seen; k++) {
+      sim.step(inp({ down: ['sneak'] }), FIXED_DT);
+      for (const n of ninjas) if ((n as unknown as { debug(): { seen: boolean } }).debug().seen && n.awareness() === 'alert') seen = true;
+    }
+    expect(seen, 'a ninja saw the player beside the noticed point').toBe(true);
   });
 
   it('the player sprinting through the densest grove: step cost printed', () => {
