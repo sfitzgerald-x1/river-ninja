@@ -6,6 +6,8 @@ import { portalPosts } from '../../render/world/portal';
 
 /** Composition studies only. World owns the shipped route and combat bounds. */
 export const ascentViews:Record<string,[number,number,number,number,number,number]>={
+  route:[4,1.62,-46,-.36,.057,56], cloth:[4,1.62,-39,-.43,.081,55],
+  jump:[.59,3.43,-39,-.7,-.24,59], cache:[-3.62,3.55,-36.31,-1.28,-.36,46],
   bandit:[-3,1.65,-14,.18,.09,65], seal:[-.4,1.65,7,.05,.091,64],
   throat:[.92,1.65,19,-.095,.24,60], bell:[-1.84,1.56,1.21,-.285,.038,59], binding:[.31,1.63,-.65,-.17,.054,60],
   pond:[-10.5,1.69,35,.42,.18,66],
@@ -139,6 +141,26 @@ export function ascent():Level {
       put(i%6?'grass':'rock',x,z,r.range(.42,1.49),i%7===1?'fern':i%5===1?'shrub':undefined,r.range(-3.14,3.14));
     }
   }
+  // A high line beside the walk-in path. Surface roles belong to the
+  // route, not the wall tags. The cord is tied beside the jump, below it.
+  const wall=solid('wall',3.6,-34,7.2,5.1,2,'stone');
+  const ledge=solid('platform',-6,-35,4,2.4,4,'stone');
+  const start={x:7.4,y:0,z:-35.45}, end={x:-5.72,y:2.4,z:-35.4};
+  level.routes=[{id:1,kind:'cache',start,end,par:3.2,moves:[
+    {move:'wallRun',solidId:wall.id,at:{x:.32,y:2.1,z:-35.45}},
+    {move:'gap',mode:'jump',at:{x:-4.15,y:2.4,z:-35.45}},
+    {move:'ledge',solidId:ledge.id,at:end},
+  ]}];
+  level.pickups=[{id:1,kind:'pip',pos:end}];
+  function mark(tag:string,x:number,y:number,z:number,yaw:number,scale=1) {
+    level.decor.push({kind:'routeMarker',tag,id:id++,pos:{x,y,z},yaw,scale,seed:id*17});
+  }
+  for(const x of [6.14,3.75,1.36]) mark('banner',x,1.8-x*.205,-35,Math.PI,1.14);
+  mark('flags',-2,2.12,-34.87,-Math.PI/2,4);
+  mark('chalk',-4,2.4,-35.5,Math.PI/2);
+  mark('chalk',-5.35,2.4,-37,Math.PI,.94);
+  put('maple',-8.8,-31,1.2); put('pine',8.7,-31,1.4);
+  for (const x of [-9.3,-8.5,-7.7,8.4,9.1]) put('grass',x,-37,1.1,'fern');
   // Permanent shoulders tie the high panel into the outer outcrops.
   // Only the six-metre opening between the jambs clears on defeat.
   for (const side of [-1,1]) {

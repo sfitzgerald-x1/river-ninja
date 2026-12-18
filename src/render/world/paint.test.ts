@@ -19,7 +19,7 @@ it.each([true, false])('markers do not alter subsequent seeded ground washes (pr
     return strokes;
   }
   const props = [item('banner'), item('torii')];
-  const marker = 'routeMarker' as DecorKind;
+  const marker = 'routeMarker';
   expect(trace([props[0]])).toHaveLength(preview ? 1 : 21);
   expect(trace([item(marker), item(marker, pos.y+5), item('mist'), ...props])).toEqual(trace(props));
 });

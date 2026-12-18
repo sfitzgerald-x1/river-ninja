@@ -41,8 +41,8 @@ export class Forms extends Architecture {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
-  private origin = new T.Vector3();
-  private scale = 1;
+  protected origin = new T.Vector3();
+  protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
