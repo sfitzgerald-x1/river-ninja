@@ -13,7 +13,7 @@
 // He senses only through shared/perception (canSee / canHear) and hits only through deliverHit (wall checks on).
 // Every attack owns ONE HitOnce shared by all of its volumes (sweep wedge / slam impact + every ring it releases).
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, GRAVITY } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, Rng, sphereOverlapsBox, wrapAngle } from '../../core/math';
 import type { Contacts } from '../../core/physics';
@@ -80,6 +80,30 @@ const { slam, thrust, upSlash } = SHOGUN;
 const WALL_STUN_COS = Math.cos((WALL_STUN_ANGLE_DEG * Math.PI) / 180);
 /** The anti-air only hits bodies whose feet are at least this far above his (ruling: maxTargetHeight × 0.5 = 1 m). */
 const ANTI_AIR_MIN_FEET = SHOGUN.maxTargetHeight * 0.5;
+/** After an anti-air that hit nothing: no anti-air against that player until a ground attack was tried, or this long (s). */
+const ANTI_AIR_RETRY = 4;
+/** Attack selection survives an unsupported blip this short (s) — stepping, a bump — if the ground is near below. */
+const COYOTE = 0.1;
+const COYOTE_DROP = 0.35;
+/** Blocked progress: this long (s) of intended walking with < STUCK_RATIO of the intended distance covered → detour. */
+const STUCK_TIME = 0.4;
+const STUCK_RATIO = 0.25;
+/** Detour waypoints keep this clearance (m) from the blocking solid, beyond his radius. */
+const DETOUR_MARGIN = 0.35;
+/** A detour waypoint counts as reached within this distance (m). */
+const WP_REACHED = 0.3;
+/** Detours tried (alternating sides) before he rests DETOUR_REST s and starts over. */
+const DETOUR_TRIES = 4;
+const DETOUR_REST = 2;
+/**
+ * Solids lower than this above his feet do not block his walk line. 0.05 m: core's step-up does not lift a 0.85 m-radius
+ * body (groundUnder probes 0.9 × radius; repro sent to the Mechanics Lead) — raise to the step height (0.4) once fixed.
+ */
+const WALK_STEP_OVER = 0.05;
+/** A dash steps over solids up to the default step height; taller ones stop it (a wall → stun). */
+const DASH_STEP_OVER = 0.4;
+/** Footprint outside the courtyard by more than this (m): he shuffles back in before he may attack. */
+const INSIDE_TOL = 0.02;
 
 export class Shogun implements BossActor {
   readonly kind = 'shogun' as const;
@@ -104,7 +128,6 @@ export class Shogun implements BossActor {
   private rings: Ring[] = [];
   private phase: 1 | 2 | 3 = 1;
   private pendingRoars = 0;
-  private engagedEmitted = false;
   private defeatedEmitted = false;
   private aware: Awareness = 'unaware';
   private ambushUsed = false;
@@ -126,6 +149,18 @@ export class Shogun implements BossActor {
   private dashDone = false;
   /** Seconds the player has been out of reach overhead (see think). */
   private unreachable = 0;
+  /** Thrust dash time left (s): each step moves dashSpeed × min(dt, dashLeft), so the travel is exact at any dt. */
+  private dashLeft = 0;
+  /** Seconds since he last stood on the ground (grounded-coyote for attack selection). */
+  private airTime = 0;
+  /** Blocked-progress window for approach / return: where it started and how far he meant to walk since. */
+  private walkWindow = { x: 0, z: 0, intended: 0 };
+  /** Detour around a solid that blocked him: remaining waypoints and the side (±1) of the blocker he passes on. */
+  private detour: { wps: Vec3[]; side: 1 | -1 } | null = null;
+  private detourTries = 0;
+  private detourRest = 0;
+  /** Anti-air lockout (s) after a whiffed anti-air; cleared when he tries a ground attack. */
+  private antiAirLock = 0;
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
 
@@ -248,10 +283,12 @@ export class Shogun implements BossActor {
     const inYard = !!target && boxContains(this.courtyard, target.pos);
     if (this.engaged) {
       this.outside = inYard ? 0 : this.outside + dt;
-      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight();
+      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight(ctx);
     }
     // 2. Shockwaves of the fight in progress.
     this.updateRings(ctx);
+    if (this.antiAirLock > 0) this.antiAirLock = Math.max(0, this.antiAirLock - dt);
+    if (this.detourRest > 0) this.detourRest = Math.max(0, this.detourRest - dt);
     // 3. Poise regeneration.
     if (this.state !== 'stagger') {
       this.poiseIdle += dt;
@@ -259,6 +296,7 @@ export class Shogun implements BossActor {
     }
 
     let speed = 0; // forward walking speed this step
+    let slide: { x: number; z: number } | null = null; // world-space shuffle (back into the courtyard)
     switch (this.state) {
       case 'dormant': {
         if (target && inYard) {
@@ -276,14 +314,21 @@ export class Shogun implements BossActor {
           this.startRoar(ctx);
           break;
         }
-        if (target) speed = this.think(ctx, target, inYard);
+        if (!target) break;
+        // footprint outside the courtyard (knocked / spawned there): shuffle back in first; attacks resume once inside
+        slide = this.inwardSlide(dt);
+        if (slide) {
+          this.turnToward(yawToward(this.pos, target.pos), SHOGUN.turnRate, dt);
+          break;
+        }
+        speed = this.think(ctx, target, inYard);
         break;
       }
       case 'telegraph': {
         if (target) this.turnToward(yawToward(this.pos, target.pos), SHOGUN.windupTurnRate, dt);
         if (this.attack && this.stateTime >= this.attack.telegraph - EPS) {
           this.beginActive(ctx);
-          // the thrust moves from its very first active frame: 0.45 s × 15 m/s = 6.75 m at any dt
+          // the thrust moves from its very first active frame: dashSpeed × dashTime (6.75 m) at any dt
           if (this.attack?.def.id === 'thrust') speed = this.dashSpeed(ctx);
         }
         break;
@@ -307,6 +352,7 @@ export class Shogun implements BossActor {
         const a = this.attack;
         if (!a || this.stateTime >= a.def.recover - EPS) {
           if (a && a.def.id === 'sweep' && !a.landed) this.forceNext = 'slam'; // a whiffed sweep → slam
+          if (a && a.def.id === 'upSlash' && !a.landed) this.antiAirLock = ANTI_AIR_RETRY; // no anti-air bait loop
           this.attack = null;
           this.afterAction(ctx);
         }
@@ -326,77 +372,150 @@ export class Shogun implements BossActor {
       }
       case 'return': {
         if (target && inYard) {
-          this.enter('approach');
+          this.engage(ctx); // a new fight: bossEngaged again (the gate closes again)
           break;
         }
         const post = this.spawn.pos;
         if (distXZ(this.pos, post) <= ARRIVE) this.enter('waiting');
         else {
-          this.turnToward(yawToward(this.pos, post), SHOGUN.turnRate, dt);
-          if (Math.abs(angleDiff(this.yaw, yawToward(this.pos, post))) < WALK_CONE) speed = Math.min(SHOGUN.walkSpeed, distXZ(this.pos, post) / dt);
+          const aim = this.detourWaypoint(ctx, post) ?? post;
+          this.turnToward(yawToward(this.pos, aim), SHOGUN.turnRate, dt);
+          if (Math.abs(angleDiff(this.yaw, yawToward(this.pos, aim))) < WALK_CONE) speed = Math.min(SHOGUN.walkSpeed, distXZ(this.pos, aim) / dt);
         }
         break;
       }
       case 'waiting': {
         this.turnToward(this.spawn.yaw, SHOGUN.turnRate, dt);
-        if (target && inYard) this.enter('approach');
+        if (target && inYard) this.engage(ctx);
         break;
       }
     }
     this.targetId = this.engaged && target ? target.id : null;
-    const contacts = this.move(ctx, speed);
-    if (this.state === 'active' && this.attack?.def.id === 'thrust' && !this.dashDone) this.afterDashMove(ctx, contacts);
+    const walking = this.state === 'approach' || this.state === 'return';
+    const { contacts, clamped } = this.move(ctx, speed, slide);
+    if (this.state === 'active' && this.attack?.def.id === 'thrust' && !this.dashDone) this.afterDashMove(ctx, contacts, clamped);
+    if (walking && (this.state === 'approach' || this.state === 'return')) {
+      const goal = this.state === 'return' ? this.spawn.pos : target?.pos;
+      if (goal) this.trackProgress(ctx, goal, speed * dt);
+    }
   }
 
-  /** Thrust dash speed for this step; ends the dash (→ recover, no stun) at its time, at a courtyard opening or a drop. */
+  /**
+   * Thrust dash speed for this step. Moves dashSpeed × min(dt, time left) — exact travel at any dt — and ends the dash
+   * (→ recover, no stun) at its time, at a courtyard opening (exactly at the line) or before a drop.
+   */
   private dashSpeed(ctx: SimContext): number {
-    if (this.dashDone || this.stateTime >= thrust.dashTime - EPS) {
+    if (this.dashDone || this.dashLeft <= EPS) {
       this.dashDone = false;
       this.enter('recover');
       return 0;
     }
-    const cut = (): number => {
-      this.dashDone = true; // finish the lunge pose (progress 1) on this step; recover from the next
-      return 0;
-    };
-    const f = forwardFromYaw(this.yaw);
-    const step = thrust.dashSpeed * ctx.dt;
-    const next = { x: this.pos.x + f.x * step, y: this.pos.y, z: this.pos.z + f.z * step };
-    // his footprint would leave the courtyard: a wall there stops him with a stun (afterDashMove); an opening (the gate)
-    // just ends the dash at the line
-    if (!this.footprintInside(next.x, next.z) && !this.wallAt(ctx, next.x, next.z)) return cut();
-    const lead = { x: next.x + f.x * BOSS_RADIUS, z: next.z + f.z * BOSS_RADIUS };
-    if (ctx.physics.groundHeight(lead.x, lead.z, this.pos.y + 0.5).y < this.pos.y - 0.6) return cut(); // never off a drop
-    return thrust.dashSpeed;
+    const h = Math.min(ctx.dt, this.dashLeft);
+    this.dashLeft -= h;
+    const r = this.dashStep(ctx, this.pos, forwardFromYaw(this.yaw), thrust.dashSpeed * h);
+    if (r.end === 'line' || r.end === 'drop') this.dashDone = true; // finish the lunge pose (progress 1) on this step; recover from the next
+    return r.travel / ctx.dt;
   }
 
-  /** Would his body (+ 0.1 m) at this centre touch a solid? — tells a wall from an opening at the courtyard line. */
-  private wallAt(ctx: SimContext, x: number, z: number): boolean {
-    return !ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: BOSS_RADIUS + 0.1, height: BOSS_HEIGHT - 0.1 }));
+  /**
+   * THE boundary predicate for a dash step of `len` m from `from` along `f` (used both to plan — safeDashTravel — and to
+   * execute — dashSpeed): 'wall' = a solid his ACTUAL footprint would touch there (physics stops him: wall stun);
+   * 'line' = his footprint would leave the courtyard through an opening (travel = exactly to the line); 'drop' = the
+   * ground ahead falls away (no travel).
+   */
+  private dashStep(ctx: SimContext, from: Vec3, f: Vec3, len: number): { travel: number; end: 'wall' | 'line' | 'drop' | null } {
+    const x = from.x + f.x * len;
+    const z = from.z + f.z * len;
+    if (this.solidAt(ctx, x, z, from.y, DASH_STEP_OVER)) return { travel: len, end: 'wall' };
+    if (!this.footprintInside(x, z)) return { travel: this.travelToLine(from, f, len), end: 'line' };
+    if (ctx.physics.groundHeight(x + f.x * BOSS_RADIUS, z + f.z * BOSS_RADIUS, from.y + 0.5).y < from.y - 0.6) return { travel: 0, end: 'drop' };
+    return { travel: len, end: null };
+  }
+
+  /** Does a solid taller than `stepOver` above his feet overlap his actual collision footprint at this centre? */
+  private solidAt(ctx: SimContext, x: number, z: number, feet: number, stepOver: number): boolean {
+    const b = bodyBox({ pos: { x, y: feet + 0.02, z }, radius: BOSS_RADIUS, height: BOSS_HEIGHT - 0.04 });
+    return ctx.physics.querySolids(b).some((s) => s.box.max.y > feet + stepOver && s.box.min.y < feet + BOSS_HEIGHT);
+  }
+
+  /** Largest move ≤ len along f that keeps his footprint inside the courtyard (0 if it is already at / past the line). */
+  private travelToLine(from: Vec3, f: Vec3, len: number): number {
+    const c = this.courtyard;
+    let t = len;
+    for (const ax of ['x', 'z'] as const) {
+      if (f[ax] > 1e-9) t = Math.min(t, (c.max[ax] - BOSS_RADIUS - from[ax]) / f[ax]);
+      else if (f[ax] < -1e-9) t = Math.min(t, (c.min[ax] + BOSS_RADIUS - from[ax]) / f[ax]);
+    }
+    return Math.max(0, t);
   }
 
   /** Is his whole footprint (centre ± BOSS_RADIUS on x and z) inside the courtyard? */
   private footprintInside(x: number, z: number): boolean {
+    return this.outside2(x, z) <= EPS;
+  }
+
+  /** How far (m, summed over x and z) his footprint at this centre sticks out of the courtyard. */
+  private outside2(x: number, z: number): number {
     const c = this.courtyard;
-    return x - BOSS_RADIUS >= c.min.x - EPS && x + BOSS_RADIUS <= c.max.x + EPS && z - BOSS_RADIUS >= c.min.z - EPS && z + BOSS_RADIUS <= c.max.z + EPS;
+    const R = BOSS_RADIUS;
+    return Math.max(0, c.min.x + R - x) + Math.max(0, x - (c.max.x - R)) + Math.max(0, c.min.z + R - z) + Math.max(0, z - (c.max.z - R));
   }
 
   /**
-   * Distance a thrust from here along `yaw` could safely travel: dashSpeed × dashTime, cut short where his footprint
-   * would leave the courtyard through an opening or the ground ahead drops away; a wall ends it at the wall.
+   * Courtyard invariant, after EVERY movement of his (walk, dash, knockback): no move may take his footprint further out
+   * of the courtyard than it already was. Per axis, clamps to [inset limit, where he was]. Returns whether it clamped.
+   */
+  private keepInside(before: { x: number; z: number }): boolean {
+    const c = this.courtyard;
+    let clamped = false;
+    for (const ax of ['x', 'z'] as const) {
+      const lo = Math.min(c.min[ax] + BOSS_RADIUS, before[ax]);
+      const hi = Math.max(c.max[ax] - BOSS_RADIUS, before[ax]);
+      const v = clamp(this.pos[ax], lo, hi);
+      if (Math.abs(v - this.pos[ax]) > 1e-9) {
+        this.pos[ax] = v;
+        this.vel[ax] = 0;
+        if (ax === 'x') this.push.x = 0;
+        else this.push.z = 0;
+        clamped = true;
+      }
+    }
+    return clamped;
+  }
+
+  /** Already outside (knocked / placed there)? A world-space walk back to the nearest inside point, else null. */
+  private inwardSlide(dt: number): { x: number; z: number } | null {
+    if (this.outside2(this.pos.x, this.pos.z) <= INSIDE_TOL) return null;
+    const c = this.courtyard;
+    const tx = clamp(this.pos.x, c.min.x + BOSS_RADIUS, c.max.x - BOSS_RADIUS);
+    const tz = clamp(this.pos.z, c.min.z + BOSS_RADIUS, c.max.z - BOSS_RADIUS);
+    const dx = tx - this.pos.x;
+    const dz = tz - this.pos.z;
+    const d = Math.hypot(dx, dz);
+    const v = Math.min(SHOGUN.walkSpeed, d / dt);
+    return { x: (dx / d) * v, z: (dz / d) * v };
+  }
+
+  /**
+   * Distance a thrust from here along `yaw` could safely travel: steps exactly like the dash (dashStep), ending at a
+   * wall, at the courtyard line through an opening, or before a drop.
    */
   private safeDashTravel(ctx: SimContext, yaw: number): number {
     const f = forwardFromYaw(yaw);
-    const step = thrust.dashSpeed * FIXED_DT;
-    const max = thrust.dashSpeed * thrust.dashTime;
-    for (let d = step; d <= max + EPS; d += step) {
-      const x = this.pos.x + f.x * d;
-      const z = this.pos.z + f.z * d;
-      if (this.wallAt(ctx, x, z)) return d - step; // a wall (or any solid) ahead
-      if (!this.footprintInside(x, z)) return d - step; // an opening in the courtyard line
-      if (ctx.physics.groundHeight(x + f.x * BOSS_RADIUS, z + f.z * BOSS_RADIUS, this.pos.y + 0.5).y < this.pos.y - 0.6) return d - step; // drop
+    const p = { ...this.pos };
+    let total = 0;
+    let left = thrust.dashTime;
+    while (left > EPS) {
+      const h = Math.min(FIXED_DT, left);
+      left -= h;
+      const r = this.dashStep(ctx, p, f, thrust.dashSpeed * h);
+      if (r.end === 'wall') return total;
+      total += r.travel;
+      if (r.end) return total;
+      p.x += f.x * r.travel;
+      p.z += f.z * r.travel;
     }
-    return max;
+    return total;
   }
 
   /** Could a thrust started now reach the player at all (safe travel + capsule reach, in height too)? */
@@ -420,7 +539,7 @@ export class Shogun implements BossActor {
   }
 
   /** After a dash step: capsule hits (shared HitOnce), then a wall contact opposing the dash → wall stun. */
-  private afterDashMove(ctx: SimContext, c: Contacts): void {
+  private afterDashMove(ctx: SimContext, c: Contacts, clamped: boolean): void {
     const a = this.attack;
     if (!a) return;
     const cap = thrustCapsule(this.pos, this.yaw);
@@ -434,7 +553,7 @@ export class Shogun implements BossActor {
       this.push.x = this.push.z = 0;
       this.vel.x = this.vel.z = 0;
       this.enter('stun');
-    }
+    } else if (clamped) this.dashDone = true; // the courtyard invariant stopped him at the line: no stun, lunge ends
   }
 
   /** End of a sweep's / slam's / anti-air's strike frames: maybe chain a second sweep (phase 2+), else recover. */
@@ -452,21 +571,28 @@ export class Shogun implements BossActor {
     this.enter('recover');
   }
 
-  /** Engaged decision making: turn toward the player, attack when he is in range and in the cone, else walk. */
+  /** Engaged decision making: turn toward the player (or a detour waypoint), attack when an attack fits, else walk. */
   private think(ctx: SimContext, target: Actor, inYard: boolean): number {
+    const dt = ctx.dt;
+    const wp = inYard ? this.detourWaypoint(ctx, target.pos) : null;
     const want = yawToward(this.pos, target.pos);
-    let d = angleDiff(this.yaw, want);
-    // Committed turn: once the player is behind his shoulders he keeps turning the way he started, so a player who
-    // circles him faster than SHOGUN.turnRate stays behind him (the free window) instead of meeting him head-on.
-    if (Math.abs(d) > Math.PI / 2 && this.turnDir !== 0 && Math.sign(d) !== this.turnDir) d += this.turnDir * 2 * Math.PI;
-    const step = clamp(d, -SHOGUN.turnRate * ctx.dt, SHOGUN.turnRate * ctx.dt);
-    this.turnDir = Math.abs(d) > 1e-4 ? (Math.sign(d) as -1 | 1) : 0;
-    this.yaw = wrapAngle(this.yaw + step);
+    if (wp) this.turnToward(yawToward(this.pos, wp), SHOGUN.turnRate, dt);
+    else {
+      let d = angleDiff(this.yaw, want);
+      // Committed turn: once the player is behind his shoulders he keeps turning the way he started, so a player who
+      // circles him faster than SHOGUN.turnRate stays behind him (the free window) instead of meeting him head-on.
+      if (Math.abs(d) > Math.PI / 2 && this.turnDir !== 0 && Math.sign(d) !== this.turnDir) d += this.turnDir * 2 * Math.PI;
+      const step = clamp(d, -SHOGUN.turnRate * dt, SHOGUN.turnRate * dt);
+      this.turnDir = Math.abs(d) > 1e-4 ? (Math.sign(d) as -1 | 1) : 0;
+      this.yaw = wrapAngle(this.yaw + step);
+    }
     const ang = Math.abs(angleDiff(this.yaw, want));
     const dist = distXZ(this.pos, target.pos);
-    const id = this.grounded ? this.chooseAttack(ctx, target, dist, ang) : null; // never starts an attack mid-air (stepping off a dais)
+    const id = this.canSelectAttack(ctx) ? this.chooseAttack(ctx, target, dist, ang) : null; // never from mid-air (off a dais)
     if (id) {
       this.unreachable = 0;
+      this.detour = null;
+      this.detourTries = 0;
       this.startAttack(ctx, id);
       return 0;
     }
@@ -474,20 +600,167 @@ export class Shogun implements BossActor {
     // ground facing the player; then he walks to the point below him and waits there for the drop (poise regenerates
     // as usual; the leash only counts while the player is OUTSIDE the courtyard volume, so a climber inside never resets him).
     if (this.isOverhead(target)) {
-      this.unreachable += ctx.dt;
+      this.unreachable += dt;
       if (this.unreachable < UNREACHABLE_WAIT - EPS || !inYard || dist <= BELOW_DISTANCE) return 0;
-      const f = forwardFromYaw(this.yaw);
-      const v = Math.min(SHOGUN.walkSpeed, (dist - BELOW_DISTANCE) / ctx.dt);
-      return ang < WALK_CONE && this.footprintInside(this.pos.x + f.x * v * ctx.dt, this.pos.z + f.z * v * ctx.dt) ? v : 0;
+      if (wp) return this.walkSpeedToward(wp);
+      const v = Math.min(SHOGUN.walkSpeed, (dist - BELOW_DISTANCE) / dt);
+      return ang < WALK_CONE ? this.walkSpeedToward(target.pos, v) : 0;
     }
     this.unreachable = 0;
+    // He holds the courtyard: no chasing a player who left it, and never a step out of it.
+    if (!inYard) return 0;
+    if (wp) return this.walkSpeedToward(wp);
     // A queued slam closes in to its own range even inside the usual stop distance.
     const stop = this.forceNext ? Math.min(SHOGUN.stopDistance, ATTACKS[this.forceNext].range * 0.9) : SHOGUN.stopDistance;
-    // He holds the courtyard: no chasing a player who left it, and never a step out of it.
-    if (!inYard || ang >= WALK_CONE || dist <= stop) return 0;
+    // close enough AND a clear shot: hold (keep turning) until an attack fits; no clear shot (a pillar between): walk on —
+    // the blocked-progress detector then takes him around it
+    if (dist <= stop && clearPath(ctx, this.chest(), target.bounds())) return 0;
+    if (ang >= WALK_CONE) return 0;
+    return this.walkSpeedToward(target.pos);
+  }
+
+  /** Forward walking speed (≤ walkSpeed, ≤ `cap`) — 0 if facing too far off `aim` or the step would leave the courtyard. */
+  private walkSpeedToward(aim: Vec3, cap: number = SHOGUN.walkSpeed): number {
+    if (Math.abs(angleDiff(this.yaw, yawToward(this.pos, aim))) >= WALK_CONE) return 0;
+    const v = Math.min(SHOGUN.walkSpeed, cap);
     const f = forwardFromYaw(this.yaw);
-    const walk = SHOGUN.walkSpeed * ctx.dt;
-    return this.footprintInside(this.pos.x + f.x * walk, this.pos.z + f.z * walk) ? SHOGUN.walkSpeed : 0;
+    const walk = v * FIXED_DT;
+    return this.footprintInside(this.pos.x + f.x * walk, this.pos.z + f.z * walk) ? v : 0;
+  }
+
+  /** Grounded, or an unsupported blip ≤ COYOTE s with the ground right below (stepping, a bump — never off a ledge). */
+  private canSelectAttack(ctx: SimContext): boolean {
+    if (this.grounded) return true;
+    if (this.airTime > COYOTE + EPS) return false;
+    return ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y >= this.pos.y - COYOTE_DROP;
+  }
+
+  // ---------------------------------------------------------------- blocked progress → detour (approach / return)
+  private resetWalkWindow(): void {
+    this.walkWindow = { x: this.pos.x, z: this.pos.z, intended: 0 };
+  }
+
+  /**
+   * Blocked-progress detector: once he has meant to walk STUCK_TIME s worth (walkSpeed × STUCK_TIME) but covered less than
+   * STUCK_RATIO of it, he plans a detour around the solid in his way (or, already detouring, tries the other side).
+   */
+  private trackProgress(ctx: SimContext, goal: Vec3, intended: number): void {
+    if (intended <= 0) return;
+    const w = this.walkWindow;
+    w.intended += intended;
+    if (w.intended < SHOGUN.walkSpeed * STUCK_TIME - EPS) return;
+    const moved = Math.hypot(this.pos.x - w.x, this.pos.z - w.z);
+    const stuck = moved < w.intended * STUCK_RATIO;
+    this.resetWalkWindow();
+    if (stuck) this.planDetour(ctx, goal);
+  }
+
+  /** The detour waypoint to walk to now, or null (none, done, or the straight line to the goal is clear again). */
+  private detourWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+    const d = this.detour;
+    if (!d) return null;
+    while (d.wps.length && distXZ(this.pos, d.wps[0]) <= WP_REACHED) d.wps.shift();
+    if (!d.wps.length || this.walkLineClear(ctx, goal)) {
+      this.detour = null;
+      if (this.walkLineClear(ctx, goal)) this.detourTries = 0;
+      return null;
+    }
+    return d.wps[0];
+  }
+
+  private planDetour(ctx: SimContext, goal: Vec3): void {
+    if (this.detourRest > 0) return;
+    const blocker = this.blockingSolid(ctx, goal);
+    if (!blocker) return;
+    const prevSide = this.detour?.side ?? null;
+    if (++this.detourTries > DETOUR_TRIES) {
+      this.detour = null;
+      this.detourTries = 0;
+      this.detourRest = DETOUR_REST;
+      return;
+    }
+    const gx = goal.x - this.pos.x;
+    const gz = goal.z - this.pos.z;
+    const gl = Math.hypot(gx, gz) || 1;
+    const dir = { x: gx / gl, z: gz / gl };
+    const perp = { x: -dir.z, z: dir.x };
+    const m = BOSS_RADIUS + DETOUR_MARGIN;
+    const b = blocker;
+    const corners = [
+      { x: b.min.x - m, z: b.min.z - m },
+      { x: b.max.x + m, z: b.min.z - m },
+      { x: b.min.x - m, z: b.max.z + m },
+      { x: b.max.x + m, z: b.max.z + m },
+    ].map((c) => ({ p: (c.x - this.pos.x) * perp.x + (c.z - this.pos.z) * perp.z, d: (c.x - this.pos.x) * dir.x + (c.z - this.pos.z) * dir.z }));
+    const latPlus = Math.max(...corners.map((c) => c.p));
+    const latMinus = Math.min(...corners.map((c) => c.p));
+    const far = Math.min(Math.max(...corners.map((c) => c.d)), gl);
+    // the side nearer the target (the shorter way round) first; a detour that got stuck again tries the other side
+    const side: 1 | -1 = prevSide !== null ? (-prevSide as 1 | -1) : Math.abs(latPlus) <= Math.abs(latMinus) ? 1 : -1;
+    const lat = side > 0 ? latPlus : latMinus;
+    const at = (along: number): Vec3 => this.clampInside({ x: this.pos.x + perp.x * lat + dir.x * along, y: this.pos.y, z: this.pos.z + perp.z * lat + dir.z * along });
+    this.detour = { wps: [at(0), at(far)], side };
+  }
+
+  /** The nearest solid (taller than WALK_STEP_OVER) his body would run into within ≈ 0.4 m toward `goal`. */
+  private blockingSolid(ctx: SimContext, goal: Vec3): Box3 | null {
+    const gx = goal.x - this.pos.x;
+    const gz = goal.z - this.pos.z;
+    const gl = Math.hypot(gx, gz) || 1;
+    let best: Box3 | null = null;
+    let bestD = Infinity;
+    const feet = this.groundFeet(ctx);
+    for (const ahead of [0.2, 0.4]) {
+      const p = { x: this.pos.x + (gx / gl) * ahead, y: feet + 0.02, z: this.pos.z + (gz / gl) * ahead };
+      for (const s of ctx.physics.querySolids(bodyBox({ pos: p, radius: BOSS_RADIUS, height: BOSS_HEIGHT - 0.04 }))) {
+        if (s.box.max.y <= feet + WALK_STEP_OVER || s.box.min.y >= feet + BOSS_HEIGHT) continue;
+        const dx = Math.max(s.box.min.x - this.pos.x, 0, this.pos.x - s.box.max.x);
+        const dz = Math.max(s.box.min.z - this.pos.z, 0, this.pos.z - s.box.max.z);
+        const d = Math.hypot(dx, dz);
+        if (d < bestD) {
+          bestD = d;
+          best = s.box;
+        }
+      }
+      if (best) return best;
+    }
+    return best;
+  }
+
+  /** Can his body walk the straight line from here to `goal` without touching a solid (taller than WALK_STEP_OVER)? */
+  private walkLineClear(ctx: SimContext, goal: Vec3): boolean {
+    const gx = goal.x - this.pos.x;
+    const gz = goal.z - this.pos.z;
+    const len = Math.hypot(gx, gz);
+    const n = Math.ceil(len / 0.3);
+    const feet = this.groundFeet(ctx);
+    for (let i = 1; i <= n; i++) {
+      const t = Math.min(1, i / n);
+      if (this.solidAt(ctx, this.pos.x + gx * t, this.pos.z + gz * t, feet, WALK_STEP_OVER)) return false;
+    }
+    return true;
+  }
+
+  /** His feet height for walk-blocking decisions: the ground under him (a bump against a step does not lift it). */
+  private groundFeet(ctx: SimContext): number {
+    return this.grounded ? this.pos.y : Math.min(this.pos.y, ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y);
+  }
+
+  private clampInside(p: Vec3): Vec3 {
+    const c = this.courtyard;
+    const R = BOSS_RADIUS + 0.05;
+    return { x: clamp(p.x, c.min.x + R, c.max.x - R), y: p.y, z: clamp(p.z, c.min.z + R, c.max.z - R) };
+  }
+
+  /**
+   * An airborne (rising or falling) player must still be in the anti-air's overhead band when it strikes: feet projected ballistically
+   * (GRAVITY) to telegraph + half the active time must stay ≥ ANTI_AIR_MIN_FEET above his.
+   */
+  private staysOverhead(target: Actor): boolean {
+    if (Math.abs(target.vel.y) <= 1e-3) return true; // standing on a ledge: stays there
+    const t = telegraphFor(ATTACKS.upSlash, this.phase) + upSlash.active / 2;
+    const feet = target.pos.y + target.vel.y * t - 0.5 * GRAVITY * t * t;
+    return feet >= this.pos.y + ANTI_AIR_MIN_FEET;
   }
 
   /** Feet above his ground-attack reach (the anti-air, when he has it, already answered within its own reach). */
@@ -499,7 +772,11 @@ export class Shogun implements BossActor {
     const fits = (a: AttackDef) => this.phase >= a.minPhase && dist >= a.rangeMin && dist <= a.range && ang <= a.cone;
     // a player overhead (on a wall / ledge above him, mid-plunge): only the anti-air (phase 2+) can answer
     // (only when it can actually connect: sphere overlap with the overhead band and a clear path — never a futile swing)
-    if (target.pos.y - this.pos.y > SHOGUN.maxTargetHeight) return fits(ATTACKS.upSlash) && this.antiAirCanReach(ctx, target) ? 'upSlash' : null;
+    if (target.pos.y - this.pos.y > SHOGUN.maxTargetHeight) {
+      return fits(ATTACKS.upSlash) && this.antiAirLock <= 0 && this.antiAirCanReach(ctx, target) && this.staysOverhead(target) ? 'upSlash' : null;
+    }
+    // ground attacks need a clear shot from his chest (never a futile swing into a pillar between them)
+    if (!clearPath(ctx, this.chest(), target.bounds())) return null;
     // at range (phase 2+): the thrust, along a clear line, only when the safe dash + reach can contact the player —
     // it overrides a queued slam he could not walk into range for
     if (fits(ATTACKS.thrust) && ctx.physics.lineOfSight(this.chest(), chestOf(target)) && this.thrustCanReach(ctx, target)) {
@@ -520,6 +797,7 @@ export class Shogun implements BossActor {
 
   private startAttack(ctx: SimContext, id: AttackId, chain?: { chained: true; phase: 1 | 2 | 3 }): void {
     const def = ATTACKS[id];
+    if (id !== 'upSlash') this.antiAirLock = 0; // a ground attack was tried: the anti-air may answer a jump again
     // the phase is snapshotted here (a chained sweep keeps its first sweep's): a threshold crossed mid-attack changes nothing
     const phase = chain?.phase ?? this.phase;
     this.attack = { def, phase, telegraph: telegraphFor(def, phase, !!chain), once: new HitOnce(), landed: false, chained: !!chain };
@@ -531,7 +809,10 @@ export class Shogun implements BossActor {
     const a = this.attack;
     this.enter('active');
     if (!a) return;
-    if (a.def.id === 'thrust') return; // the dash moves and hits in update / afterDashMove
+    if (a.def.id === 'thrust') {
+      this.dashLeft = thrust.dashTime; // the dash moves and hits in update / afterDashMove
+      return;
+    }
     if (a.def.id === 'sweep') {
       const w = sweepWedge(this.pos, this.yaw);
       ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 0), radius: w.radius, arc: w.arc, comboIndex: a.chained ? 1 : 0, air: false });
@@ -558,8 +839,7 @@ export class Shogun implements BossActor {
     if (a.def.id === 'sweep') targets = targetsInWedge(ctx, sweepWedge(this.pos, this.yaw), hostile);
     else if (a.def.id === 'upSlash') {
       // overhead only: a body whose feet are below ANTI_AIR_MIN_FEET (e.g. a player who has landed beside him) is not hit
-      const minFeet = this.pos.y + ANTI_AIR_MIN_FEET;
-      targets = targetsInSphere(ctx, upSlashCenter(this.pos), upSlash.radius, (t) => hostile(t) && t.bounds().min.y >= minFeet, { origin: this.chest() });
+      targets = targetsInSphere(ctx, upSlashCenter(this.pos), upSlash.radius, hostile, { origin: this.chest(), feetMin: this.pos.y + ANTI_AIR_MIN_FEET });
     }
     else {
       targets = targetsInSphere(ctx, this.impactCenter(), slam.radius, hostile, { origin: this.chest() });
@@ -591,21 +871,23 @@ export class Shogun implements BossActor {
     this.rings = keep;
   }
 
-  private move(ctx: SimContext, speed: number): Contacts {
+  private move(ctx: SimContext, speed: number, slide: { x: number; z: number } | null = null): { contacts: Contacts; clamped: boolean } {
     const dt = ctx.dt;
+    const before = { x: this.pos.x, z: this.pos.z };
     // received knockback decays on its own; walking never overwrites it
     const h = Math.hypot(this.push.x, this.push.z);
     const k = h > 1e-9 ? Math.max(0, h - FRICTION * dt) / h : 0;
     this.push.x *= k;
     this.push.z *= k;
     const f = forwardFromYaw(this.yaw);
-    this.vel.x = f.x * speed + this.push.x;
-    this.vel.z = f.z * speed + this.push.z;
+    this.vel.x = f.x * speed + (slide?.x ?? 0) + this.push.x;
+    this.vel.z = f.z * speed + (slide?.z ?? 0) + this.push.z;
     this.blockAgainstBodies(ctx);
     this.vel.y = applyGravity(this.vel.y, dt); // semi-implicit Euler: gravity first, then move
     const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, radius: BOSS_RADIUS, height: BOSS_HEIGHT }, dt, { wasGrounded: this.grounded });
     this.grounded = c.grounded;
-    return c;
+    this.airTime = c.grounded ? 0 : this.airTime + dt;
+    return { contacts: c, clamped: this.keepInside(before) };
   }
 
   /**
@@ -637,6 +919,8 @@ export class Shogun implements BossActor {
   // ---------------------------------------------------------------- transitions
   private enter(s: ShogunState): void {
     if (s !== 'approach') this.turnDir = 0;
+    if (s !== this.state || s === 'approach' || s === 'return') this.resetWalkWindow();
+    if (s !== 'approach' && s !== 'return') this.detour = null;
     if (s !== 'active') this.dashDone = false;
     this.state = s;
     this.stateTime = 0;
@@ -667,23 +951,26 @@ export class Shogun implements BossActor {
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: a });
   }
 
+  /**
+   * Start (or keep) fighting. `bossEngaged` fires on EVERY engagement — each one is paired with exactly one
+   * `bossDisengaged` (cancelFight) or the final `bossDefeated` — so the fort gate closes and re-opens with each fight.
+   */
   private engage(ctx: SimContext): void {
     if (!this.alive()) return;
-    if (!this.engagedEmitted) {
-      this.engagedEmitted = true;
-      ctx.events.emit('bossEngaged', { enemyId: this.id, fortId: this.fortId, name: this.name });
-    }
     this.setAwareness(ctx, 'alert');
     this.lookYaw = null;
     if (!this.engaged) {
+      ctx.events.emit('bossEngaged', { enemyId: this.id, fortId: this.fortId, name: this.name });
       this.outside = 0;
       this.enter('approach');
     }
   }
 
   /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. */
-  private cancelFight(): void {
+  private cancelFight(ctx: SimContext): void {
+    ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId }); // the gate re-opens
     this.unreachable = 0;
+    this.detourTries = 0;
     this.attack = null;
     this.rings = [];
     this.forceNext = null;
@@ -796,7 +1083,8 @@ export class Shogun implements BossActor {
       case 'telegraph':
         return clamp(t / (this.attack?.telegraph ?? 1), 0, 1);
       case 'active':
-        return this.dashDone ? 1 : clamp(t / (this.attack?.def.active ?? 1), 0, 1);
+        if (this.attack?.def.id === 'thrust') return this.dashDone ? 1 : clamp(1 - this.dashLeft / thrust.dashTime, 0, 1);
+        return clamp(t / (this.attack?.def.active ?? 1), 0, 1);
       case 'recover':
         return clamp(t / (this.attack?.def.recover ?? 1), 0, 1);
       case 'stagger':

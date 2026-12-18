@@ -81,17 +81,20 @@ export interface HarnessOptions<P extends TestPlayer> {
   bossYaw?: number;
   settle?: boolean;
   solids?: Omit<Solid, 'id'>[];
+  /** Use this level instead of the courtyard fixture (e.g. buildRiverValley()); its first shogun spawn is the boss —
+   *  bossPos / bossYaw override that spawn's post. `solids` are appended. */
+  level?: Level;
   /** Build the player (default: StubPlayer). Test files inject createPlayer here (boss code never imports player/). */
   makePlayer?: (spawn: Vec3) => P;
 }
 
 export function harness<P extends TestPlayer = StubPlayer>(opts: HarnessOptions<P> = {}): Harness<P> {
-  const level = makeCourtyardLevel(opts.bossPos, opts.bossYaw, opts.solids);
+  const level = opts.level ? withBoss(opts.level, opts) : makeCourtyardLevel(opts.bossPos, opts.bossYaw, opts.solids);
   const sim = new Sim(level);
   const spawn = opts.player ?? level.spawns.player;
   const player = (opts.makePlayer ? opts.makePlayer(spawn) : new StubPlayer({ spawn })) as P;
   sim.add(player); // player FIRST
-  const boss = createShogun(level.spawns.enemies[0], level, { shuriken: stubShuriken }) as Shogun;
+  const boss = createShogun(level.spawns.enemies.find((e) => e.kind === 'shogun')!, level, { shuriken: stubShuriken }) as Shogun;
   sim.add(boss);
   const log: Logged[] = [];
   sim.events.onAny((type, e) => log.push({ type, e } as Logged));
@@ -119,4 +122,11 @@ export function harness<P extends TestPlayer = StubPlayer>(opts: HarnessOptions<
     log.length = 0;
   }
   return h;
+}
+
+/** A copy of `level` whose (first) shogun spawn is moved to opts.bossPos / bossYaw, plus opts.solids. */
+function withBoss(level: Level, opts: { bossPos?: Vec3; bossYaw?: number; solids?: Omit<Solid, 'id'>[] }): Level {
+  let id = Math.max(0, ...level.solids.map((s) => s.id)) + 1;
+  const enemies = level.spawns.enemies.map((e) => (e.kind === 'shogun' ? { ...e, pos: opts.bossPos ? { ...opts.bossPos } : e.pos, yaw: opts.bossYaw ?? e.yaw } : e));
+  return { ...level, solids: [...level.solids, ...(opts.solids ?? []).map((s) => ({ ...s, id: id++ }))], spawns: { ...level.spawns, enemies } };
 }

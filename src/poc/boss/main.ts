@@ -8,6 +8,7 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
 import type { GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { GateController } from '../../core/gates';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
 import { InkCharacterRenderer } from '../../render/characters';
@@ -17,7 +18,7 @@ import { createCombatKit } from '../../mechanics/combat';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { Loop } from '../../core/loop';
 import type { Vec3 } from '../../core/math';
-import { forwardFromYaw } from '../../core/math';
+import { box3, forwardFromYaw } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
@@ -52,6 +53,15 @@ let ghost = false;
 let debug = true; // F1: attack volumes on the ground + state text
 let greybox = false; // B: greybox characters + the POC bars / event log instead of the ink characters
 let tpIndex = 0;
+let gates: GateController;
+/** The Test Keep's gate opening (between the jambs, below the lintel) — POC-local: the test level defines no Fort.gate. */
+const TEST_KEEP_GATE = box3(-3, 0, 150, 3, 4, 151.5);
+const gateMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(TEST_KEEP_GATE.max.x - TEST_KEEP_GATE.min.x, TEST_KEEP_GATE.max.y - TEST_KEEP_GATE.min.y, TEST_KEEP_GATE.max.z - TEST_KEEP_GATE.min.z),
+  new THREE.MeshLambertMaterial({ color: 0x4a3426 }),
+);
+gateMesh.position.set((TEST_KEEP_GATE.min.x + TEST_KEEP_GATE.max.x) / 2, (TEST_KEEP_GATE.min.y + TEST_KEEP_GATE.max.y) / 2, (TEST_KEEP_GATE.min.z + TEST_KEEP_GATE.max.z) / 2);
+gateMesh.visible = false;
 const log: { text: string; t: number }[] = [];
 const prevPos = new Map<number, Vec3>();
 let slowT = 0;
@@ -64,7 +74,10 @@ function say(text: string): void {
 
 function reset(): void {
   level = makeTestLevel();
+  if (level.forts[0] && !level.forts[0].gate) level.forts[0].gate = TEST_KEEP_GATE;
   sim = new Sim(level);
+  gates = new GateController(sim); // closes on bossEngaged (once the opening is clear), opens on bossDisengaged / bossDefeated
+  gateMesh.visible = false;
   const kit = createCombatKit(); // one per Sim
   player = createPlayer({ spawn: PLAYER_START, yaw: 0, combat: kit.combat });
   sim.add(player); // player FIRST
@@ -93,6 +106,13 @@ function reset(): void {
         break;
       case 'bossDefeated':
         say('☗ Shogun defeated');
+        break;
+      case 'bossDisengaged':
+        say('⚑ Shogun disengaged (leash / death / ghost) → walks home');
+        break;
+      case 'gate':
+        gateMesh.visible = !!p.closed;
+        say(p.closed ? '▮ the gate slams shut' : '▯ the gate opens');
         break;
       case 'enemyTelegraph':
         say(`telegraph: ${p.kind} (${(p.duration as number).toFixed(2)} s)`);
@@ -167,11 +187,12 @@ window.addEventListener('keydown', (e) => {
 
 pocOverlay('Shogun Boss', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox fort. Click the view to capture the mouse; Esc releases it.',
-  'W A S D move (camera-relative) · Space jump — jump the sweep and the shockwave ring · run at the fort wall to climb it, Space on a wall = wall jump',
+  'W A S D move (camera-relative) · Space jump — jump the sweep and the shockwave ring · run at the fort wall and JUMP onto it to climb · Space on a wall = wall jump',
   'Shift tap: dodge roll (i-frames: roll THROUGH his attacks and his body) · in the air: air dash · Shift hold or X: sprint',
-  'Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken (× 0.25 on him) · Q: lock-on',
-  'C or Ctrl: sneak — E (or click) on the "Assassinate" prompt behind him, or plunging onto him, before he notices = ambush (30 % once)',
+  `Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on`,
+  `C or Ctrl: sneak — E (or click) on the "Assassinate" prompt behind him, or plunging onto him, before he notices = ambush (${Math.round(SHOGUN.ambushDamageFrac * 100)} % once)`,
   `T: teleport (wall top → plunge over his head, still unaware → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset`,
+  'The gate closes behind you when he engages and opens again when he is defeated or disengages (T outside → 6 s leash → he walks home, the gate opens).',
   `Demo attacks now: V slam · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
   'F1: debug layer — attack volumes on the ground (red outline = wind-up, filled = active; dark ring = shockwave) + boss state / timers · B: greybox characters + POC bars ⇄ ink + HUD',
 ]);
@@ -179,6 +200,7 @@ pocOverlay('Shogun Boss', [
 // ---------------------------------------------------------------- telegraph volumes in the scene
 const fx = new THREE.Group();
 stage.scene.add(fx);
+stage.scene.add(gateMesh);
 const outlineMat = new THREE.LineBasicMaterial({ color: 0xc8231c });
 const fillMat = new THREE.MeshBasicMaterial({ color: 0xc8231c, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
 const ringMat = new THREE.MeshBasicMaterial({ color: 0x151515, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
@@ -301,7 +323,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   ctx.textAlign = 'left';
   ctx.fillText(`HP ${boss.hp().toFixed(1)} / ${boss.maxHp()}`, bx, by + 42);
   ctx.textAlign = 'right';
-  const stateText = d.state === 'stun' ? 'WALL STUN (× 1.5 damage)' : d.state === 'stagger' ? 'STAGGERED (× 1.5 damage)' : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
+  const stateText = d.state === 'stun' ? `WALL STUN (× ${SHOGUN.staggerDamageMul} damage)` : d.state === 'stagger' ? `STAGGERED (× ${SHOGUN.staggerDamageMul} damage)` : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
   ctx.fillText(`poise ${d.poise.toFixed(0)} / ${d.poiseMax}   state ${stateText}`, bx + bw, by + 42);
   ctx.globalAlpha = 1;
   // player pips (top left)
@@ -346,7 +368,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
 function drawDebug(ctx: CanvasRenderingContext2D): void {
   const d = boss.debugInfo();
   const H = stage.height;
-  const state = d.state === 'stun' ? 'WALL STUN (× 1.5 dmg)' : d.state === 'stagger' ? 'STAGGERED (× 1.5 dmg)' : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
+  const state = d.state === 'stun' ? `WALL STUN (× ${SHOGUN.staggerDamageMul} dmg)` : d.state === 'stagger' ? `STAGGERED (× ${SHOGUN.staggerDamageMul} dmg)` : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
   const lines = [
     `boss ${state} t=${d.stateTime.toFixed(2)} phase ${d.phase} hp ${boss.hp().toFixed(0)} poise ${d.poise.toFixed(0)} awareness ${boss.awareness()}${ghost ? '  GHOST' : ''}`,
     `outside courtyard ${d.outside.toFixed(1)} s (leash ${6} s) · player out of reach overhead ${d.unreachable.toFixed(1)} s${d.unreachable >= 4 ? ' → waiting below' : ''}`,
@@ -385,6 +407,7 @@ const loop = new Loop({
     }
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale);
+    gates.step();
   },
   render(alpha, frameDt) {
     const look = input.takeLook(frameDt);

@@ -134,11 +134,12 @@ describe('S2 — no futile attacks: nothing he starts can fail to connect for ge
 });
 
 describe('S3 — the anti-air never hits a body that has landed at his level', () => {
-  it('player descending past 2.2 m beside him triggers the slash, lands, and is not hit', () => {
+  it('player descending past 2.2 m beside him: a FORCED slash (the S1 landing projection no longer picks it) does not hit him once landed', () => {
     const h = harness({ player: { x: 1.5, y: 0, z: 5 } });
     toPhase(h, 2);
     h.player.pos = { x: 1.5, y: 2.2, z: 5 };
     h.player.vel.y = -6;
+    h.boss.debugStartAttack('upSlash', h.ctx());
     h.step(1);
     expect(tele(h, 'slash')).toHaveLength(1);
     h.step(steps(SHOGUN.upSlash.telegraph + SHOGUN.upSlash.active) + 2);

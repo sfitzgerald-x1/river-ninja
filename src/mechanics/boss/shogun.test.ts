@@ -22,6 +22,13 @@ function hit(h: Harness, spec: Partial<HitSpec> & { damage: number }) {
 const swipe = (h: Harness) => hit(h, { kind: 'swipe', damage: COMBAT.swipes[0].damage, poiseDamage: COMBAT.swipes[0].poise });
 /** Damage with no poise (for phase tests). */
 const pure = (h: Harness, damage: number) => hit(h, { kind: 'spin', damage, poiseDamage: 0 });
+// Everything below derives from SHOGUN / PLAYER / COMBAT (no literals tied to the current tuning):
+const ARMOUR = SHOGUN.damageTakenMul;
+const SW = COMBAT.swipes[0];
+/** Swipes that break a full poise bar. */
+const BREAK = Math.ceil(SHOGUN.poise / SW.poise);
+/** Pure (poise-free) raw damage that brings him from his current HP to `target` (a hair below it: thresholds are ≤). */
+const toHp = (h: Harness, target: number) => pure(h, (h.boss.hp() - target) / ARMOUR + 1e-9);
 
 /** Count consecutive steps whose boss anim equals `anim`, starting now. */
 function countAnim(h: Harness, anim: string, max = 600, input?: Parameters<Harness['step']>[1]): number {
@@ -105,15 +112,14 @@ describe('shogun: sweep', () => {
     expect(Math.abs(recover * DT - SHOGUN.sweep.recover)).toBeLessThanOrEqual(DT);
   });
 
-  it('hits a standing player for 2 of 5 pips through deliverHit (shogunHeavy, heavy)', () => {
+  it(`hits a standing player for SHOGUN.sweep.damage (${SHOGUN.sweep.damage}) of PLAYER.maxHp (${PLAYER.maxHp}) pips through deliverHit (shogunHeavy, heavy)`, () => {
     const h = harness({ player: inFront(3) });
     h.boss.debugStartAttack('sweep', h.ctx());
     h.step(steps(SHOGUN.sweep.telegraph) + 2);
     expect(h.player.hp()).toBe(PLAYER.maxHp - SHOGUN.sweep.damage);
-    expect(h.player.hp()).toBe(3);
     const hits = h.events('hit').filter((e) => e.attackerId === BOSS_ID);
     expect(hits).toHaveLength(1);
-    expect(hits[0]).toMatchObject({ targetId: h.player.id, kind: 'shogunHeavy', damage: 2, heavy: true });
+    expect(hits[0]).toMatchObject({ targetId: h.player.id, kind: 'shogunHeavy', damage: SHOGUN.sweep.damage, heavy: true });
     expect(h.player.mode).toBe('hurt');
   });
 
@@ -161,7 +167,7 @@ describe('shogun: sweep', () => {
 });
 
 describe('shogun: slam and shockwave', () => {
-  it('telegraph 0.9 s → active 0.12 s → recover 1.3 s; shake on impact; 3 pips to a standing player', () => {
+  it(`telegraph ${SHOGUN.slam.telegraph} s → active ${SHOGUN.slam.active} s → recover ${SHOGUN.slam.recover} s; shake on impact; SHOGUN.slam.damage pips to a standing player`, () => {
     const h = harness({ player: inFront(2.6) });
     h.boss.debugStartAttack('slam', h.ctx());
     expect(h.events('enemyTelegraph').at(-1)).toMatchObject({ kind: 'slam', duration: SHOGUN.slam.telegraph });
@@ -171,7 +177,6 @@ describe('shogun: slam and shockwave', () => {
     const active = countAnim(h, 'slam');
     expect(Math.abs(active * DT - SHOGUN.slam.active)).toBeLessThanOrEqual(DT);
     expect(h.player.hp()).toBe(PLAYER.maxHp - SHOGUN.slam.damage);
-    expect(h.player.hp()).toBe(2);
     const recover = countAnim(h, 'recover');
     expect(Math.abs(recover * DT - SHOGUN.slam.recover)).toBeLessThanOrEqual(DT);
   });
@@ -300,69 +305,73 @@ describe('shogun: animation sync (plan §1.6)', () => {
   }
   it('stagger and roar report progress 0 → 1 over staggerTime / 1 s', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
-    for (let i = 0; i < 13; i++) swipe(h);
-    pure(h, 100); // staggered (× 0.75): 255 → 180 hp crosses 60 % only: one roar follows the stagger
+    for (let i = 0; i < BREAK; i++) swipe(h);
+    expect(h.boss.currentState()).toBe('stagger');
+    // staggered (× staggerDamageMul): down to between the two thresholds — one roar follows the stagger
+    pure(h, (h.boss.hp() - ((SHOGUN.phase2At + SHOGUN.phase3At) / 2) * SHOGUN.hp) / (ARMOUR * SHOGUN.staggerDamageMul));
     checkStates(trace(h), ['stagger', 'alerted']);
   });
 });
 
 describe('shogun: defence, poise, phases', () => {
-  it('takes damage × 0.5, shuriken × 0.25, knockback × 0.15', () => {
+  it(`takes damage × ${SHOGUN.damageTakenMul}, shuriken × ${SHOGUN.shurikenTakenMul}, knockback × ${SHOGUN.knockbackTakenMul}`, () => {
     const h = harness();
-    expect(swipe(h).damage).toBe(5);
-    expect(h.boss.hp()).toBe(315);
+    expect(swipe(h).damage).toBeCloseTo(SW.damage * ARMOUR, 9);
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp - SW.damage * ARMOUR, 9);
     const s = hit(h, { kind: 'shuriken', damage: COMBAT.shurikenDamage, poiseDamage: COMBAT.shurikenPoise });
-    expect(s.damage).toBe(2);
-    expect(h.boss.hp()).toBe(313);
+    expect(s.damage).toBeCloseTo(COMBAT.shurikenDamage * SHOGUN.shurikenTakenMul, 9);
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp - SW.damage * ARMOUR - COMBAT.shurikenDamage * SHOGUN.shurikenTakenMul, 9);
     const h2 = harness();
     hit(h2, { damage: 10, knockback: 10, lift: 0 }); // player outside at z −25: pushes him +Z; he stands (holds the courtyard)
     h2.step(1);
     expect(h2.boss.vel.z).toBeCloseTo(10 * SHOGUN.knockbackTakenMul - 30 * DT, 6); // resisted impulse, decaying 30 m/s²
   });
 
-  it('poise breaks on the 13th swipe (8 poise each), staggers 1.8 s with × 1.5 damage, then refills', () => {
+  it(`poise breaks on swipe ⌈poise / swipe poise⌉ (${BREAK}), staggers staggerTime with × staggerDamageMul damage, then refills`, () => {
     const h = harness();
-    for (let i = 0; i < 12; i++) expect(swipe(h).staggered).toBe(false);
-    expect(h.boss.poise).toBe(4);
+    for (let i = 0; i < BREAK - 1; i++) expect(swipe(h).staggered).toBe(false);
+    expect(h.boss.poise).toBeCloseTo(SHOGUN.poise - (BREAK - 1) * SW.poise, 9);
     const r = swipe(h);
     expect(r.staggered).toBe(true);
     expect(h.boss.view().anim).toBe('stagger');
-    expect(swipe(h).damage).toBe(COMBAT.swipes[0].damage * SHOGUN.damageTakenMul * SHOGUN.staggerDamageMul); // 7.5
+    expect(swipe(h).damage).toBeCloseTo(SW.damage * ARMOUR * SHOGUN.staggerDamageMul, 9);
     const len = countAnim(h, 'stagger');
     expect(len).toBe(steps(SHOGUN.staggerTime) - 0);
     expect(h.boss.poise).toBe(SHOGUN.poise);
-    expect(swipe(h).damage).toBe(5);
+    expect(swipe(h).damage).toBeCloseTo(SW.damage * ARMOUR, 9);
   });
 
-  it('poise is read from the hit (never scaled by armour): a full spin takes 55', () => {
+  it('poise is read from the hit (never scaled by armour): a full spin takes its whole poise damage', () => {
     const h = harness();
-    hit(h, { kind: 'spin', damage: 40, poiseDamage: 55, heavy: true });
-    expect(h.boss.poise).toBe(45);
-    expect(h.boss.hp()).toBe(300);
+    const spin = { damage: 40, poise: 55 };
+    hit(h, { kind: 'spin', damage: spin.damage, poiseDamage: spin.poise, heavy: true });
+    expect(h.boss.poise).toBe(SHOGUN.poise - spin.poise);
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp - spin.damage * ARMOUR, 9);
   });
 
-  it('poise regenerates 12/s after 2 s without a hit', () => {
+  it(`poise regenerates poiseRegen (${SHOGUN.poiseRegen}/s) after poiseRegenDelay (${SHOGUN.poiseRegenDelay} s) without a hit`, () => {
     const h = harness({ player: { x: 0, y: 0, z: -25 } });
     for (let i = 0; i < 5; i++) swipe(h);
-    expect(h.boss.poise).toBe(60);
-    h.step(steps(1.9));
-    expect(h.boss.poise).toBe(60);
+    const low = SHOGUN.poise - 5 * SW.poise;
+    expect(h.boss.poise).toBeCloseTo(low, 9);
+    h.step(steps(SHOGUN.poiseRegenDelay - 0.1));
+    expect(h.boss.poise).toBeCloseTo(low, 9);
     h.step(steps(1.1));
-    expect(h.boss.poise).toBeGreaterThan(60 + SHOGUN.poiseRegen * 0.9 - 0.5);
-    expect(h.boss.poise).toBeLessThan(60 + SHOGUN.poiseRegen * 1.0 + 0.5);
+    expect(h.boss.poise).toBeGreaterThan(low + SHOGUN.poiseRegen * 0.9 - 0.5);
+    expect(h.boss.poise).toBeLessThan(low + SHOGUN.poiseRegen * 1.0 + 0.5);
   });
 
-  it('phases switch at 60 % and 30 % HP, each with a 1 s roar and a shake', () => {
+  it(`phases switch at ${SHOGUN.phase2At * 100} % and ${SHOGUN.phase3At * 100} % HP, each with a roarTime roar and a shake`, () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
-    pure(h, 2 * (320 - 193)); // hp 193 > 60 %
+    toHp(h, SHOGUN.phase2At * SHOGUN.hp + 1); // just above the phase-2 threshold
     expect(h.boss.bossInfo().phase).toBe(1);
-    pure(h, 2); // hp 192 = 60 %
-    expect(h.boss.hp()).toBe(192);
+    toHp(h, SHOGUN.phase2At * SHOGUN.hp); // = the threshold
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.phase2At * SHOGUN.hp, 6);
     expect(h.boss.bossInfo().phase).toBe(2);
     expect(h.boss.view().anim).toBe('alerted');
     expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(1);
-    expect(countAnim(h, 'alerted')).toBe(steps(1));
-    pure(h, 2 * 96); // hp 96 = 30 %
+    expect(countAnim(h, 'alerted')).toBe(steps(SHOGUN.roarTime));
+    toHp(h, SHOGUN.phase3At * SHOGUN.hp); // = the phase-3 threshold
     expect(h.boss.bossInfo().phase).toBe(3);
     expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(2);
   });
@@ -370,7 +379,7 @@ describe('shogun: defence, poise, phases', () => {
   it('the roar waits for the current attack to finish and cannot be staggered', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
     h.boss.debugStartAttack('sweep', h.ctx());
-    pure(h, 260); // → 190 hp: phase 2
+    toHp(h, ((SHOGUN.phase2At + SHOGUN.phase3At) / 2) * SHOGUN.hp); // → between the thresholds: phase 2
     expect(h.boss.bossInfo().phase).toBe(2);
     expect(h.boss.view().anim).toBe('windup');
     h.step(steps(SHOGUN.sweep.telegraph + SHOGUN.sweep.active + SHOGUN.sweep.recover) + 2);
@@ -391,14 +400,14 @@ describe('shogun: ambush', () => {
     expect(h.boss.canBeAssassinatedBy(h.player)).toBe(true);
     const r = hit(h, { kind: 'assassination', damage: COMBAT.assassinDamage, heavy: true, knockback: 0 });
     expect(r.damage).toBeCloseTo(SHOGUN.ambushDamageFrac * SHOGUN.hp, 9);
-    expect(h.boss.hp()).toBe(224);
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp * (1 - SHOGUN.ambushDamageFrac), 9);
     expect(r.staggered).toBe(true);
     expect(h.events('bossEngaged')).toHaveLength(1);
     expect(h.boss.canBeAssassinatedBy(h.player)).toBe(false);
-    expect(countAnim(h, 'stagger', 600, scriptedInput(['sneak']))).toBe(steps(1));
-    // engaged: another assassination hit is just a finisher (14 × 0.5)
+    expect(countAnim(h, 'stagger', 600, scriptedInput(['sneak']))).toBe(steps(SHOGUN.ambushStagger));
+    // engaged: another assassination hit is just a finisher (finisher damage × his armour)
     const again = hit(h, { kind: 'assassination', damage: COMBAT.assassinDamage, heavy: true, knockback: 0 });
-    expect(again.damage).toBe(7);
+    expect(again.damage).toBeCloseTo(COMBAT.swipes[2].damage * ARMOUR, 9);
   });
 
   it('a plunge from above opens it without sneaking; never once engaged', () => {
@@ -454,7 +463,7 @@ describe('shogun: turning, speed, leash, death, HUD', () => {
     expect(z0 - h.boss.pos.z).toBeLessThan(SHOGUN.walkSpeed * 1.05);
   });
 
-  it('leash: 6 s outside the courtyard → walks back to his post with poise refilled, waits alert; re-engages without a new bossEngaged', () => {
+  it('leash: 6 s outside the courtyard → walks back to his post with poise refilled, waits alert; re-engages with a new bossEngaged (one per fight, paired with bossDisengaged)', () => {
     const h = harness({ player: { x: 0, y: 0, z: -12 } });
     h.step(steps(2));
     expect(h.boss.bossInfo().engaged).toBe(true);
@@ -470,11 +479,12 @@ describe('shogun: turning, speed, leash, death, HUD', () => {
     expect(h.boss.currentState()).toBe('waiting');
     expect(distXZ(h.boss.pos, { x: 0, y: 0, z: 5 })).toBeLessThan(0.2);
     expect(h.boss.awareness()).toBe('alert');
-    expect(h.boss.hp()).toBe(305); // HP is not refilled
+    expect(h.boss.hp()).toBeCloseTo(SHOGUN.hp - 3 * SW.damage * ARMOUR, 9); // HP is not refilled
     h.player.pos = { x: 0, y: 0, z: -8 };
     h.step(2);
     expect(h.boss.bossInfo().engaged).toBe(true);
-    expect(h.events('bossEngaged')).toHaveLength(1);
+    expect(h.events('bossEngaged')).toHaveLength(2);
+    expect(h.events('bossDisengaged')).toHaveLength(1);
   });
 
   it('player death sends him home', () => {
@@ -490,9 +500,9 @@ describe('shogun: turning, speed, leash, death, HUD', () => {
     const h = harness({ player: { x: 0, y: 0, z: -25 } });
     expect(buildHudView(h.sim.actors, h.player).boss).toBeNull(); // dormant
     swipe(h);
-    expect(buildHudView(h.sim.actors, h.player).boss).toEqual({ name: 'Yard Keep Shogun', hp: 315, maxHp: 320 });
+    expect(buildHudView(h.sim.actors, h.player).boss).toEqual({ name: 'Yard Keep Shogun', hp: SHOGUN.hp - SW.damage * ARMOUR, maxHp: SHOGUN.hp });
     let killed = false;
-    for (let i = 0; i < 20 && !killed; i++) killed = pure(h, 100).killed;
+    for (let i = 0; i < 40 && !killed; i++) killed = pure(h, 100).killed;
     expect(killed).toBe(true);
     expect(h.boss.alive()).toBe(false);
     expect(pure(h, 100).applied).toBe(false);
