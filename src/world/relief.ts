@@ -57,6 +57,11 @@ export interface Band {
 
 export interface ReliefInfo {
   layout: AscentLayout;
+  /** Vertices `gradeWalk` brought down to a forest walk's grade (the far side of a line at its path's height, not its
+   *  shelf's): the containment flood and the air caps count them as the far side all the same. */
+  graded?: Uint8Array;
+  /** Per forest walk: the metres of path that stay in the cut (within `GRADE.line1` of a containment line). */
+  gradeCut?: Record<string, number>;
   bands: Band[];
   /** The levels (profile stops) south → north: z, y, id. */
   levels: { z: number; y: number; id: string }[];
@@ -1408,6 +1413,81 @@ export function spawnGorgeLip(tc: TerrainComposer, info: ReliefInfo, water: read
   return n;
 }
 
+/** The forest walks: paths run AT GRADE through the forest (the user's reference: a torii tunnel over a flagstone path
+ *  through lush forest), not in a trench — the cut stays only where a hard line needs it. */
+export const GRADE_WALKS = ['thousand-gates'];
+/** A walk's profile across it: the path + `verge` m each side at its height (lantern rows), a rounded bank ≤ `bank` m
+ *  over `bankRun` m, then the forest floor rising at ≤ `floorDeg` back to its shelf; full within `reach` m of the path,
+ *  faded out between `line1` and `line0` m of any containment line (the cut stays where a hard line needs it). */
+export const GRADE = { verge: 1.2, bank: 1.5, bankRun: 4, floorDeg: 18, reach: 32, line0: 8, line1: 14 } as const;
+/**
+ * THE FOREST WALKS (the lead's T-ART 2 ruling; the user's reference `ref-torii-path.png`): along each GRADE_WALKS path
+ * the shelf it climbs through comes DOWN to the path's own grade — the walk runs on the forest floor, its banks gentle
+ * and rounded — except within `GRADE.line1` m of a containment line, where the cut keeps its walls (the hard line's way
+ * on: the stair cut beyond the seal). Only lowers; marks every vertex it lowered (`info.graded`). Returns the vertices
+ * lowered and, per walk, the length of path that stays in the cut (the path centre within `GRADE.line1` of a line).
+ */
+export function gradeWalk(tc: TerrainComposer, info: ReliefInfo): { lowered: number; cut: Record<string, number> } {
+  const H = tc.heights;
+  const N = H.length;
+  const graded = info.graded ?? new Uint8Array(N);
+  info.graded = graded;
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const tFloor = Math.tan((GRADE.floorDeg * Math.PI) / 180);
+  let lowered = 0;
+  const cut: Record<string, number> = {};
+  const g = info.grid;
+  const cD = (x: number, z: number) => info.containD[clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1)];
+  for (const id of GRADE_WALKS) {
+    const path = info.layout.paths.find((q) => q.id === id);
+    if (!path || path.points.length < 2) continue;
+    const pts = path.points;
+    const hw = path.width / 2;
+    // the cut's length: the path centre within GRADE.line1 m of a line
+    let cl = 0;
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const [ax, , az] = pts[k];
+      const [bx, , bz] = pts[k + 1];
+      const L = Math.hypot(bx - ax, bz - az);
+      for (let u = 0.25; u < L; u += 0.5) if (cD(ax + ((bx - ax) * u) / L, az + ((bz - az) * u) / L) < GRADE.line1) cl += 0.5;
+    }
+    cut[id] = cl;
+    const xs = pts.map((p) => p[0]);
+    const zs = pts.map((p) => p[2]);
+    tc.forEachIn(rectXZ(Math.min(...xs) - GRADE.reach, Math.min(...zs) - GRADE.reach, Math.max(...xs) + GRADE.reach, Math.max(...zs) + GRADE.reach), (i, x, z) => {
+      const f = smoothstep(GRADE.line0, GRADE.line1, info.containD[i]);
+      if (f <= 0 || pads.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1)) return;
+      let best = { d: Infinity, y: 0 };
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const sn = segNear(pts[k][0], pts[k][2], pts[k + 1][0], pts[k + 1][2], x, z);
+        if (sn.d < best.d) best = { d: sn.d, y: pts[k][1] + (pts[k + 1][1] - pts[k][1]) * sn.t };
+      }
+      if (best.d > GRADE.reach) return;
+      const e = best.d - hw - GRADE.verge;
+      const target = best.y + (e <= 0 ? 0 : e <= GRADE.bankRun ? GRADE.bank * smoothstep(0, GRADE.bankRun, e) : GRADE.bank + (e - GRADE.bankRun) * tFloor);
+      if (target >= H[i]) return;
+      H[i] -= f * (H[i] - target);
+      graded[i] = 1;
+      lowered++;
+    });
+  }
+  info.gradeCut = cut;
+  return { lowered, cut };
+}
+
+/** Within a forest walk's lantern verge (`GRADE.verge` + 0.5 m of its edge — a trunk's radius clear of the rows). */
+export function onWalkVerge(info: ReliefInfo, x: number, z: number): boolean {
+  for (const id of GRADE_WALKS) {
+    const q = info.layout.paths.find((pp) => pp.id === id);
+    if (!q) continue;
+    for (let k = 0; k + 1 < q.points.length; k++) {
+      const sn = segNear(q.points[k][0], q.points[k][2], q.points[k + 1][0], q.points[k + 1][2], x, z);
+      if (sn.d - q.width / 2 <= GRADE.verge + 0.5) return true;
+    }
+  }
+  return false;
+}
+
 /** The structures coder's gate tops (the lintel's top, m) on each hard line — the seal stand-ins stop lower. */
 export const GATE_LINTEL_TOP: Record<string, number> = { A1: 19.0, A2: 36.0, A3: 58.0 };
 /**
@@ -1966,6 +2046,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     widths.push(ls - isl.r + 1);
   }
   const pondRec: River = { points: pts, widths, surfaceY: pts.map(() => pond.surfaceY), flow: 0 };
+  // THE FOREST WALKS (the thousand gates at grade, not in a trench) — before the carve and the rims judge the ground
+  gradeWalk(tc, info);
   // every sheer face outside the declared features becomes slope (before the rims: they measure the filled ground)
   // (alternated: the rims lift the upper side where the fill's foot came near; the fill then carves the new step —
   // twice, ending on the fill so no face is left)
@@ -2735,6 +2817,8 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
     if (info.pathD[i] < 0.4) return { kind: 'none', density: 0, noClimbable: true }; // (the path and its rock edging; the fringe starts there)
+    // (a forest walk's lantern verge: no trunk, no tall cover — the structures coder's lantern rows stand there)
+    if (info.pathD[i] < GRADE.verge + 0.6 && onWalkVerge(info, x, z)) return { kind: 'none', density: 0, noClimbable: true };
     // roughened crags and buttresses: bare rock
     if (info.cliffs?.[i]) return { kind: 'rock', density: 0, noClimbable: true };
     // the lower valley's walls (the tight valley to A1's shelf + 60 m): nothing climbable on a ledge ≥ 6 m over the floor
@@ -3987,7 +4071,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const feet = fallFeet.filter((f) => info.shelfIndex(f.x, f.z) <= ga);
     // (pool cells only: under the foot's surface, never the face or the lip above it)
     const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
-    out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && g[i] >= info.shelf(vx(i), vz(i)) - 2, ga));
+    out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && (g[i] >= info.shelf(vx(i), vz(i)) - 2 || !!info.graded?.[i]), ga));
   }
   // THE TIGHT VALLEY (1A): from the spawn, nothing behind the gate and nothing up on the walls is reached
   const tv = info.tight;
@@ -4361,6 +4445,7 @@ export function designatedOpen(info: ReliefInfo, river: River): (x: number, z: n
   return (x, z) => {
     const i = vi(x, z);
     if (info.pathD[i] <= 0.5) return 'path';
+    if (info.pathD[i] < GRADE.verge + 0.6 && onWalkVerge(info, x, z)) return 'path'; // (a forest walk's lantern rows)
     if (arenas.some((r) => inR(r, x, z))) return 'arena';
     if (clearings.some((r) => inR(r, x, z)) || circles.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) return 'clearing';
     if (lines.some((r) => inR(r, x, z))) return 'line';
@@ -5476,7 +5561,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       if (label[i] <= ga || info.containD[i] > RAD + 4) continue;
       const x = tc.vx(i % C);
       const z = tc.vz(Math.floor(i / C));
-      if (!standable(i) || H[i] < info.shelf(x, z) - 2 || wet(x, z)) continue;
+      if (!standable(i) || (H[i] < info.shelf(x, z) - 2 && !info.graded?.[i]) || wet(x, z)) continue;
       far[i] = 1;
       any = true;
     }
