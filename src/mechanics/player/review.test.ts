@@ -391,24 +391,22 @@ describe('S-sneak, S-latch, S-reset', () => {
     expect(r.p.body.speedXZ()).toBeLessThanOrEqual(MOVE.sneakSpeed + 1e-6);
     expect(r.p.stealth()).toMatchObject({ sneaking: true, noiseRadius: 0 });
   });
-  it('a fast C tap keeps the sprint latch through the slide; slide → jump and slide → sprint keep it with W held', () => {
+  it('v2.3: with X held, a fast C tap slides and the sprint resumes after it; slide → jump keeps sprint speed with X held', () => {
     const r = rig(MEADOW);
     r.run(30, { down: ['forward', 'sprint'] });
-    r.run(10, { down: ['forward'] });
-    expect(r.p.body.sprintLatched).toBe(true);
-    r.step({ down: ['forward', 'sneak'], pressed: ['sneak'] });
+    expect(r.p.body.sprintHeld).toBe(true);
+    r.step({ down: ['forward', 'sprint', 'sneak'], pressed: ['sneak'] });
     expect(r.p.motor.mode).toBe('slide');
-    expect(r.p.body.sprintLatched).toBe(true);
-    r.run(10, { down: ['forward'] });
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'] });
-    expect(r.p.body.sprintLatched).toBe(true);
-    r.until(() => r.p.motor.grounded, { down: ['forward'] }, 120);
-    r.run(30, { down: ['forward'] });
+    r.run(10, { down: ['forward', 'sprint'] });
+    r.step({ down: ['forward', 'sprint', 'jump'], pressed: ['jump'] });
+    expect(r.p.body.sprintHeld).toBe(true);
+    r.until(() => r.p.motor.grounded, { down: ['forward', 'sprint'] }, 120);
+    r.run(30, { down: ['forward', 'sprint'] });
     expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
-    // slide → back to sprint
-    r.step({ down: ['forward', 'sneak'], pressed: ['sneak'] });
-    r.until(() => r.p.motor.mode === 'ground', { down: ['forward'] }, 120);
-    r.run(30, { down: ['forward'] });
+    // slide → back to sprint (X held)
+    r.step({ down: ['forward', 'sprint', 'sneak'], pressed: ['sneak'] });
+    r.until(() => r.p.motor.mode === 'ground', { down: ['forward', 'sprint'] }, 120);
+    r.run(30, { down: ['forward', 'sprint'] });
     expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
   });
   for (const [what, act, expectKind] of [

@@ -108,18 +108,15 @@ describe('ground + jump', () => {
 });
 
 describe('sprint', () => {
-  it('sprints while X is held and latches while the stick stays pushed', () => {
+  it('sprints only while X is held (v2.3: no latch) — released, back to run speed', () => {
     const r = rig(MEADOW);
     r.run(30, { down: ['forward', 'sprint'] });
     expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
     expect(r.p.motor.sprinting).toBe(true);
-    r.run(60, { down: ['forward'] }); // X released, W still held: latched
-    expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
-    r.run(Math.ceil(MOVE.sprintGrace / DT) + 2, {}); // stick released past the grace → latch drops
-    expect(r.p.body.sprintLatched).toBe(false);
-    r.run(40, { down: ['forward'] });
-    expect(r.p.vel.z).toBeCloseTo(MOVE.runSpeed, 1);
+    r.run(30, { down: ['forward'] }); // X released, W still held: no latch
+    expect(r.p.body.sprintHeld).toBe(false);
     expect(r.p.motor.sprinting).toBe(false);
+    expect(r.p.vel.z).toBeCloseTo(MOVE.runSpeed, 1);
   });
 
   it('a Shift press dodges first; Shift still held turns into a sprint', () => {

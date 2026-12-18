@@ -79,14 +79,17 @@ export interface InkOptions {
   flatShading?: boolean;
   /** Internal fan-brush atlas: the blank gutter carries wood, the rest is foliage. */
   foliage?: boolean;
+  /** Neutral Quaternius albedo, with artist cutouts kept in alpha. */
+  nature?: 'bloom' | 'needle' | 'bark' | 'maple';
 }
 
 /** Three handles skinning, instancing, lights, shadow maps, fog and output conversion.
  * Keep the bristles registered to the original model even as a bone bends or rotates. */
 export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1, scale = 1.35,
-  vertexColors = false, flatShading = false, side = T.FrontSide, foliage = false }: InkOptions) {
+  vertexColors = false, flatShading = false, side = T.FrontSide, foliage = false, nature }: InkOptions) {
   const material = new T.MeshLambertMaterial({ color, vertexColors, side, flatShading });
   if (foliage) material.defines = { ...material.defines, INK_GROVE: 1 };
+  if (nature) material.defines = { ...material.defines, [`INK_${nature.toUpperCase()}`]: 1 };
   const uniforms = inkUniforms(material, strength, bands);
   const shade = new T.Color(shadowColor ?? 0).clone();
   material.onBeforeCompile = shader => {
@@ -111,6 +114,29 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       vec3 deep = inkCustom ? inkShade : diffuseColor.rgb*vec3(.29,.34,.43);
       vec3 tint = loadInk(inkPos*inkScale,diffuseColor.rgb,deep,(intensity-.23)*1.16,1.-facing);
       outgoingLight=mix(outgoingLight,tint,.87)+totalEmissiveRadiance*.87;
+      #if defined(INK_BLOOM) || defined(INK_NEEDLE) || defined(INK_MAPLE)
+        // One continuous mass of wash across a spray, not a hard crease at
+        // every change in the orientation of a leaf card.
+        vec2 pos = inkPos.xz * 2.8 + vec2(inkPos.y*1.42,inkPos.y*.46);
+        vec4 wet = texture2D(inkMap,pos);
+        float i = clamp(.26 + .42*inkPos.y + (wet.r-.5)*1.36 + (wet.g-.5)*.52,0.,1.);
+        #ifdef INK_MAPLE
+          vec3 red = mix(vec3(.16,.009,.008),vec3(1.,.087,.024),i);
+          vec3 gold = mix(vec3(.27,.033,.003),vec3(1.,.447,.054),i);
+          float tip = smoothstep(.22,.79,wet.b+diffuse.g-.18);
+          outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
+        #elif defined(INK_BLOOM)
+          vec3 rose = mix(vec3(.42,.066,.065),vec3(1.,.77,.679),i);
+          outgoingLight = mix(rose,outgoingLight,.19);
+        #else
+          outgoingLight = mix(vec3(.009,.014,.019),vec3(.098,.147,.14),i*i)*.71 + .42*outgoingLight;
+        #endif
+      #endif
+      #ifdef INK_BARK
+        vec2 grainUV = vec2(inkPos.y*1.7, (inkPos.x-inkPos.z)*11.);
+        float bristle = texture2D(inkMap,grainUV).g;
+        outgoingLight = .004 + (.65 + bristle*1.22)*outgoingLight;
+      #endif
       #if defined(INK_GROVE) && defined(USE_MAP)
         if(vMapUv.x > .15) {
           // Opposing faces share one wet bloom, not a faceted normal response.

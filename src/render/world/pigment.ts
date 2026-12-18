@@ -63,6 +63,11 @@ const shadowVertex = `
   #include <shadowmap_pars_vertex>`;
 const cast = `
   vec4 worldPosition = vec4(p,1.);
+  // Welded solids have fragment normals only. Offset the shadow lookup
+  // toward the light and above the cap, without moving the visible geometry.
+  #ifdef WELDED
+    worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
+  #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
 const shadowFragment = `
@@ -82,11 +87,12 @@ const shadowFragment = `
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
   const material = new T.ShaderMaterial({
-    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : {},
+    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
       #include <fog_pars_vertex>
       ${shadowVertex}
       varying vec3 p,n,tint;
+      uniform vec3 sun;
       varying float finish;
       void main(){
         vec4 local=vec4(position,1.);
@@ -171,6 +177,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float grey=dot(col,vec3(.27,.63,.10));
           if(col.r < col.g*3. || col.r < .18) col=mix(vec3(grey)*vec3(.94,.98,1.),col,.21);
           vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
+          if(finish<.5 && N.y>.88) {
+            // Broad horizontal landings need a lower-frequency mineral wash
+            // than vertical faces, not high-contrast crosshatching at grazing angles.
+            vec3 wet=col*(.81+.23*level+.34*pool+.24*grain);
+            paperInk=mix(paperInk,wet,.68);
+          }
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
@@ -206,9 +218,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               paperInk=vec3(.072,.10,.071)*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
             } else {
-              float veins=smoothstep(.58,.78,scar.g)*scar.r;
-              paperInk=vec3(.024,.025,.029)*(.41+1.46*smoothstep(.34,.65,scar.g)+.43*streak);
-              paperInk+=vec3(.11,.10,.091)*veins;
+              float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
+              vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
+              float veins=smoothstep(.57,.76,hair.g)*scar.r;
+              paperInk=vec3(.032,.027,.025)*(.26+1.42*smoothstep(.36,.68,hair.g)+.36*streak);
+              paperInk*=.5+.77*smoothstep(.35,.64,scar.g);
+              paperInk+=vec3(.12,.105,.09)*veins;
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);

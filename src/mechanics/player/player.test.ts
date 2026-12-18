@@ -13,7 +13,7 @@ import { FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModu
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, PLAYER, REACH, STEALTH } from '../shared/tuning';
 import { createPlayer } from './index';
-import { rig as moveRig } from './testkit';
+import { rig as moveRig, onTop } from './testkit';
 
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 /** Steps a timed state of duration T is shown for (modeTime 0, dt, … while < T). */
@@ -391,7 +391,7 @@ describe('events, stealth and view', () => {
     const r4 = moveRig({ x: 39, y: 0, z: 85 }, { yaw: -Math.PI / 2 });
     const up: number[] = [];
     const mantle: number[] = [];
-    r4.until(() => r4.p.motor.grounded && r4.p.pos.y > 4.9, () => {
+    r4.until(() => onTop(r4, 5, (s) => s.tag === 'wall'), () => {
       const v = r4.p.view();
       if (v.anim === 'wallRunUp') up.push(v.animProgress);
       if (v.anim === 'mantle') mantle.push(v.animProgress);

@@ -13,6 +13,27 @@ function release(grove: Grove) {
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
+it('layers thicket canes through a sloped zone without creating extra colliders', () => {
+  const level = makeTestLevel();
+  level.terrain = terrainFromFn(0, 0, 1, 11, 11, (x, z) => x * .36 + z * .05);
+  level.decor = []; level.solids = [];
+  level.zones = [{ id: 341, kind: 'thicket', box: box3(0, 0, 0, 10, 6, 10) }];
+  const grove = new Grove(level);
+  expect(grove.stems).toHaveLength(0);
+  for (const z of [1, 44]) {
+    grove.update(new T.Vector3(0, 2, z));
+    const mesh = grove.meshes.find(m => m.visible)!;
+    expect(mesh.count).toBe(25);
+    const m = new T.Matrix4();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      const [x,y,p] = m.elements.slice(12);
+      expect(y).toBeCloseTo(x*.36+p*.05, 5);
+    }
+  }
+  release(grove);
+});
+
 it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blade on %s and caps tips at both LODs', fixture => {
   const raised = fixture === 'raised solid', level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 5, (x, z) => fixture === 'broken slope'

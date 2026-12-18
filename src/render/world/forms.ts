@@ -203,8 +203,8 @@ export class Forms {
         }
       }
     } else if (s.material === 'stone') {
-      const cap = s.tag === 'fort-wall' ? .45 : .07;
-      this.box('#87909b', 0, h * .5, 0, w, h, d);
+      const cap = Math.min(h * .45, s.tag === 'fort-wall' ? .45 : .07);
+      this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
       if (w < d) this.yaw = Math.PI / 2;
       const width = Math.max(w, d), depth = Math.min(w, d);
       for (let j = .5; j < h - cap; j += .65) {
@@ -218,7 +218,9 @@ export class Forms {
       this.box(ink, 0, h - cap, 0, width + .16, .10, depth + .18);
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
-      const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : 0, body = h - cap;
+      const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
+      const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : rail ? .18 * h : 0;
+      const body = h - cap;
       this.box(s.material === 'bamboo' ? '#545756' : wood, 0, body / 2, 0, w, body, d);
       if (s.tag === 'gate') {
         this.landing(body, w, cap, d);
@@ -228,14 +230,14 @@ export class Forms {
           this.box(ink, 0, body * .51, side * (d / 2 + .02), w * .41, Math.min(.97, body * .7), .06);
           for (let j = -1; j <= 1; j++) this.add(stone, '#cc9b56', j * w * .11, body * .51, side * (d / 2 + .06), .22, .35, .07, j * .38);
         }
-      } else if (s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5) {
+      } else if (rail) {
         if (w < d) this.yaw = Math.PI / 2;
         const span = Math.max(w, d), thick = Math.min(w, d), posts = Math.ceil(span / 2.4);
         this.box(ink, 0, h * .91, 0, span, h * .18, thick + .088);
         this.box(timber, 0, h * .22, 0, span, h * .1, thick + .06);
         for (let i = 0; i <= posts; i++) {
           const x = (i / posts - .5) * (span - .2);
-          this.box('#862d1d', x, h * .5, 0, .156, h, thick + .126);
+          this.box('#862d1d', x, h * .435, 0, .156, h * .87, thick + .126);
           this.box(ink, x, h * .95, 0, .20, h * .16, thick + .158);
         }
       } else if (s.tag === 'bridge') {

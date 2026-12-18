@@ -92,6 +92,16 @@ describe('collidable ink architecture', () => {
     expect(hits[1].point.y).toBeCloseTo(2.97, 5);
   });
 
+  it.each(['stone', 'wood'] as const)('exposes just one top hit across %s rail and cap', material => {
+    const mesh = meshFor({ id: 24, tag: 'beam', material, box: box3(0, 0, 0, 11, 1, .15) });
+    const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+    for (const x of [.3, 1.2, 3.7, 7.4, 9.6]) {
+      ray.ray.origin.set(x, 2, .054);
+      expect(ray.intersectObject(mesh).filter(h => h.point.y > .999)).toHaveLength(1);
+    }
+    mesh.geometry.dispose();
+  });
+
   it('compacts cliff details and resets the builder after each spatial batch', () => {
     const batch = new Forms();
     for (const tag of ['cliff', 'plateau']) batch.solid(tagged(tag));
