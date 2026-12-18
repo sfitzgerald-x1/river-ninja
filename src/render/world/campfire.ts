@@ -2,16 +2,25 @@ import * as T from 'three';
 import type { Decor } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
+/** Find the signal fire and its tree together. The second great cherry on
+ * the island has no fire, and ordinary camps don't get a blossom drift. */
+export function sakuraCamp(decor: readonly Decor[]) {
+  for (const tree of decor) {
+    if (tree.kind !== 'blossom' || tree.scale < 1.65) continue;
+    const fire=decor.find(d=>d.kind==='campfire' && d.tag!=='brazier' &&
+      (tree.pos.x-d.pos.x)**2+(tree.pos.z-d.pos.z)**2<16**2);
+    if (fire) return { tree, fire };
+  }
+}
+
 // One indexed strip batch for the whole valley. The brush tip follows a
 // rising centreline in world space; only the width faces the viewer.
-export function campfires(decor: Decor[], field: T.Texture) {
+export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(decor), atToll?: (d:Decor)=>boolean) {
   const sites = decor.filter(d => d.kind === 'campfire');
   if (!sites.length) return;
   // The great sakura marks the clearing. Only its signal fire sends a
   // column above the grove; smaller hearths and braziers stay local.
-  const heights=sites.map(site=>site.tag==='brazier' ? 4.2 : decor.some(tree=>
-    tree.kind==='blossom' && tree.scale>=1.65 &&
-    (tree.pos.x-site.pos.x)**2+(tree.pos.z-site.pos.z)**2<16**2) ? 33 : 10.7);
+  const heights=sites.map(site=>site.tag==='brazier' ? 4.2 : site===camp?.fire ? 33 : atToll?.(site) ? 14.5 : 10.7);
   const points: number[] = [], strokes: number[] = [], index: number[] = [];
   // Wash and bristles first, then the outer flame and the hotter core.
   for (let k = -8; k < 15; k++) {
@@ -53,11 +62,25 @@ export function campfires(decor: Decor[], field: T.Texture) {
           p=vec3((3.9-1.7*beacon)*t*t+(.054+t*(.63+.7*beacon))*curl, .69+instanceMatrix[1].y*t,
             .69*t+5.7*beacon*t*t+(.045+.45*t)*sin(wave*1.23));
           float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
+          // Unwind the signal plume in broad alternating S strokes rather
+          // than drawing a straight bundle of dark bristles over the tree.
+          if(beacon>0.) {
+            float eddy=sin(25.*t-clock*.91);
+            p.xz+=vec2(.82*curl-.4*eddy,1.05*eddy)*smoothstep(0.,.23,t);
+            w*=1.27+.34*eddy;
+            width*=k< -5.5 ? 1.13 : .74;
+          } else if(instanceMatrix[1].y>14.) {
+            // Carry the cook smoke across the stockade in the same wind
+            // as the banner tails. Leave the fight clear below the drift.
+            p.z+=t*t*4.6+.72*t*curl;
+            w*=1.+.67*t;
+          }
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
           // Hold the broad wash and dark key line at the far overlook;
           // ordinary cooking fires and braziers still fade locally.
           fade=(1.-smoothstep(65.+85.*beacon,142.+48.*beacon,d))*smoothstep(.0,.08-.05*beacon,t)
-            *(1.-smoothstep(.32+.28*beacon,1.,t))*(1.+.76*beacon);
+            *(1.-smoothstep(.32+.28*beacon,1.,t))*(1.+beacon*mix(-.44,.73,smoothstep(19.,68.,d)));
+          if(instanceMatrix[1].y>14. && beacon==0.) fade*=mix(.59,1.64,smoothstep(16.,41.,d));
         }else{
           float phase=clock*(5.1+1.8*sin(4.*k))+k*2.39;
           float core=step(9.5,k);
@@ -68,6 +91,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
           p.x+=t*t*.21;
           float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
           p+=right*(x*width+.235*t*sin(phase-5.*t));
+          if(instanceMatrix[1].y>15.) p*=vec3(1.13,1.23,1.13);
           fade=1.-smoothstep(64.,105.,d);
         }
         gl_Position=projectionMatrix*viewMatrix*vec4(root+p*s,1.);
@@ -103,6 +127,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
   // One unshadowed light for nearby characters. Don't vary the number of
   // lights (and therefore the shader program) as the camera approaches.
   const lamp = new T.PointLight('#ff8b37',0,5);
+  lamp.name='hearth-light';
   let nearest = sites[0];
   return { mesh, lamp, update(camera: Vec3,time: number) {
     material.uniforms.time.value=time;
@@ -128,9 +153,10 @@ export function campfires(decor: Decor[], field: T.Texture) {
       }
       mesh.count=count; mesh.visible=count>0;
       if(count) mesh.instanceMatrix.needsUpdate=true;
-      lamp.position.copy(nearest.pos); lamp.position.y+=.73*nearest.scale;
+      lamp.position.copy(nearest.pos); lamp.position.y+=(nearest===camp?.fire ? 1.17 : .73)*nearest.scale;
       lamp.distance=5*nearest.scale;
     }
-    lamp.intensity=(8+1.4*Math.sin(9*time)+.9*Math.sin(13*time))*nearest.scale**2;
+    const pulse=1.4*Math.sin(9*time)+.9*Math.sin(13*time);
+    lamp.intensity=(nearest===camp?.fire ? 15+1.3*pulse : 8+pulse)*nearest.scale**2;
   }};
 }

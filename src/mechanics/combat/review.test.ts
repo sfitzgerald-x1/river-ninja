@@ -100,7 +100,11 @@ describe('B3: the whiff dodge lock belongs to combat (a buffered next swipe cann
         expect(mode(w)).not.toBe('dodge');
       }
       w.step(); // the step the lock ends
-      if (mode(w) === 'dodge') fired.push(k);
+      if (mode(w) === 'dodge') {
+        fired.push(k);
+        // A2.2: the directive itself requests it (MotorDirective.dodgeNow)
+        expect((w.directives.at(-1) as { dodgeNow?: boolean }).dodgeNow).toBe(true);
+      }
     }
     expect(fired).toEqual([1, 2, 3, 4, 5, 6]);
   });

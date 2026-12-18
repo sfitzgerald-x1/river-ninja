@@ -44,6 +44,9 @@ export function makeArena<P extends PlayerActor>(make: PlayerMaker<P>, spawn: Ve
     },
     interrupt: (r) => kit.combat.interrupt(r),
     hud: () => kit.combat.hud(),
+    // (the shared optional hooks pass straight through: a Player that calls them must reach the real module)
+    afterMotor: (c, s, m) => kit.combat.afterMotor(c, s, m),
+    tickClocks: (c) => kit.combat.tickClocks(c),
   };
   const p = make({ spawn, yaw, combat: spy });
   sim.add(p);

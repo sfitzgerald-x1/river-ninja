@@ -125,6 +125,10 @@ for (let run = 1; run <= runs; run++) {
     console.error(res.error);
     process.exit(1);
   }
+  if (res.report?.until && !res.report.until.reached) {
+    console.error(`bench: the run never entered "${res.report.until.section}"`);
+    process.exitCode = 1;
+  }
   const r = res.report;
   writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
@@ -132,8 +136,9 @@ for (let run = 1; run <= runs; run++) {
   const st = r.steady;
   const sy = r.systems;
   console.log(`\n== ${r.label}  [${res.gpu}]  ${unlimited ? 'uncapped' : 'vsync'}  ${fmt(r.durationS)} s, ${f.frames} frames  (wall ${fmt((Date.now() - navStart) / 1000)} s)`);
-  console.log(`load: module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   const lv = res.level ?? {};
+  if (lv.routeNotes) console.log(`route: starts at ${fmt(lv.routeStart ?? 0, 0)} m; sections: ${lv.routeNotes.join(' → ')}`);
+  console.log(`load: buildLevel ${fmt(res.load.buildLevelMs, 0)} ms; module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   console.log(`notes: ${res.notes.slice(0, 8).join(' | ')}`);
   if (res.warm) console.log(`warm-up: ${fmt(res.warm.ms, 0)} ms, +${res.warm.programs} programs (${res.warm.drawPrograms} in draws), ${res.warm.objects} objects, ${res.warm.batches} empty batches filled, ${res.warm.extras} extra scenes`);
   if (lv.stress) console.log(`synthetic foliage: +${lv.stress.added} (${Object.entries(lv.stress.byKind).map(([k, v]) => `${k} ${v}`).join(', ')})`);
@@ -144,6 +149,14 @@ for (let run = 1; run <= runs; run++) {
   for (const [k, v] of Object.entries(sy)) console.log(`${k.padEnd(10)} ${fmt(v.mean, 2).padStart(6)} ${fmt(v.p95, 2).padStart(6)} ${fmt(v.p99, 2).padStart(6)} ${fmt(v.max, 1).padStart(6)}`);
   console.log(`renderer: draws mean ${fmt(r.renderer.callsMean, 0)} max ${r.renderer.callsMax}  tris mean ${fmt(r.renderer.trisMeanK, 0)}k max ${fmt(r.renderer.trisMaxK, 0)}k  programs ${r.renderer.programs}  textures ${r.renderer.textures}`);
   console.log(`heap: ${fmt(r.heap.startMB)} → ${fmt(r.heap.endMB)} MB, alloc ≈ ${fmt(r.heap.allocMBps, 2)} MB/s, GC drops ${r.heap.gcDrops}`);
+  // three's program cache growth (each new program is a compile — a first sight or a new variant): frames that grew it
+  // and programs added. The render-call attribution events of the same growth are listed, not counted.
+  const growth = r.events.filter((e) => e.kind === 'program' && (e.added ?? 0) > 0);
+  const added = growth.reduce((n, e) => n + e.added, 0);
+  console.log(`program-cache growth during the run: +${added} programs in ${growth.length} frame(s)`);
+  for (const e of r.events.filter((e) => e.kind === 'program').slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
+  if (r.fight) console.log(`fight: ${JSON.stringify(r.fight)}`);
+  if (r.until) console.log(`until "${r.until.query}": ${r.until.reached ? `REACHED the entry of ${r.until.section} (${fmt(r.until.entryAt, 0)} m) at frame #${r.until.frame}` : `NOT REACHED (${r.until.section}, entry ${fmt(r.until.entryAt, 0)} m)`}`);
   console.log(`hitches (${r.hitches.length} > 33 ms):`);
   for (const h of r.hitches.slice(0, 40))
     console.log(`  #${h.frame} ${fmt(h.ms)} ms @ ${h.where}  cpu ${fmt(h.cpu)} steps ${h.steps}  ${h.top.map(([c, v]) => `${c} ${fmt(v)}`).join(', ')}${h.events.length ? '  | ' + h.events.join(' ; ') : ''}`);

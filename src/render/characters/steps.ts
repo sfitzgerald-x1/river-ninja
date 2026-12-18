@@ -126,7 +126,7 @@ export class CombatSteps {
       a === 'chargeSpin' ||
       a === 'assassinate' ||
       a === 'dropLand' ||
-      ((a === 'throw' || a === 'cast') && speedXZ <= 9.5);
+      (a === 'throw' && speedXZ <= 9.5);
     const locked = strafing(v);
     const recovering = this.active && (a === 'idle' || this.stagger || this.settling);
     // Let the last airborne stride land before handing its world anchor to

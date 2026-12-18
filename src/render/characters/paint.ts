@@ -92,7 +92,13 @@ export const common = `
   uniform float flash,fade,charge,presence,phantom,spectral,ghost;
   varying vec3 strip;
   varying vec2 st;
+  #ifdef HEARTH
+    varying float warmth;
+  #endif
   void finishInk(vec3 pigment){
+    #ifdef HEARTH
+      pigment+=vec3(.57,.253,.063)*warmth;
+    #endif
     if(presence<1.){
       vec2 uv=vec2(strip.x*.16+strip.z*.07,strip.y*.49-strip.x*.17);
       vec4 ink=texture2D(brush,uv,-1.4);
@@ -101,20 +107,23 @@ export const common = `
       pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
     }
     if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
-    // Cool the ink but leave enough vermilion to read the scarf direction.
-    if (ghost>0.) pigment=mix(pigment,vec3(.19,.39,.46)+.42*pigment,ghost*.7);
+    // Phase washes the layered body into cool ink, not the vermilion brush
+    // stroke behind it. Keep the red tail distinct from the blue VFX wisp.
+    #ifndef SILK
+      if (ghost>0.) pigment=mix(pigment,vec3(.12,.31,.39)+.50*pigment,ghost*.84);
+    #endif
     gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
     #include <colorspace_fragment>
     #include <fog_fragment>
     // A single ribbon is much thinner than the overlapping costume layers.
     #ifdef SILK
-      gl_FragColor.a = 1. - .60 * ghost;
+      gl_FragColor.a = 1. - .66 * ghost;
     #elif defined(HULL)
       gl_FragColor.a = 1. - .93 * ghost;
     #elif defined(BASE_SKIN)
-      gl_FragColor.a = 1. - .71 * ghost;
+      gl_FragColor.a = 1. - .77 * ghost;
     #else
-      gl_FragColor.a = 1. - .82 * ghost;
+      gl_FragColor.a = 1. - .87 * ghost;
     #endif
   }
 `;
@@ -134,6 +143,10 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
       uniform float charge, tension, fury;
+      #ifdef HEARTH
+        uniform vec4 hearth;
+        varying float warmth;
+      #endif
       uniform vec2 updraft;
       attribute vec3 swatch;
       varying vec3 dye,n;
@@ -224,6 +237,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
+        #ifdef HEARTH
+          vec3 incident=hearth.xyz-(modelMatrix*vec4(p,1.)).xyz;
+          float light=dot(normalize(n),normalize(incident));
+          float rim=1.-smoothstep(.05,.62,grazing);
+          warmth=hearth.w*smoothstep(-.14,.7,light)*(.32+.91*rim);
+        #endif
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,

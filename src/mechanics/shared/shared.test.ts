@@ -401,11 +401,27 @@ describe('player seam (StubPlayer reference)', () => {
     sim.step(scriptedInput([], ['dodge']), FIXED_DT); // cooldown was reset too
     expect(p.motor.mode).toBe('dodge');
   });
-  it('hazards cost one pip and return the player to safe ground; they kill only at 0 HP', () => {
+  it('water never hurts: a deepWater zone returns the player to safe ground with no pip lost and no playerDamaged', () => {
     const { sim, p } = rig();
+    let damaged = 0;
+    sim.events.on('playerDamaged', () => damaged++);
     p.pos.x = -18; // the deep pool of the test stream ('deepWater' zone)
     p.pos.y = -2;
     p.pos.z = 50;
+    sim.step(emptyInput(), FIXED_DT);
+    expect(p.hp()).toBe(PLAYER.maxHp);
+    expect(damaged).toBe(0);
+    expect(p.alive()).toBe(true);
+    expect(Math.hypot(p.pos.x + 15, p.pos.z)).toBeLessThan(0.1);
+  });
+  it('a kill volume still costs one pip and returns the player to safe ground; it kills only at 0 HP', () => {
+    const level = makeTestLevel();
+    level.zones.push({ id: 9_901, kind: 'killVolume', box: { min: { x: -19, y: -4, z: 20 }, max: { x: -11, y: 6, z: 26 } } });
+    const sim = new Sim(level);
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    p.pos.z = 23;
     sim.step(emptyInput(), FIXED_DT);
     expect(p.hp()).toBe(PLAYER.maxHp - PLAYER.hazardDamage);
     expect(p.alive()).toBe(true);
@@ -947,5 +963,20 @@ describe('MOTOR_REACH.air: the measured air reach and its safe lookup', () => {
     expect(AIR_REACH_MAX).toBeCloseTo(top, 2);
     // monotone in rise for max (reach never grows with the landing's height)
     for (const row of MOTOR_REACH.air.maxSolid) for (let k = 1; k < row.length; k++) expect(row[k]).toBeLessThanOrEqual(row[k - 1] + 1e-9);
+  });
+});
+
+describe('MOTOR_REACH.lip: the highest top reached by distance', () => {
+  it('is the vertical budget near the face, falls with distance, and is an upper bound between grid points', async () => {
+    const { lipReach, LINE_TOP_MARGIN, AIR_REACH_MAX } = await import('./motorReach');
+    expect(lipReach(0)).toBeCloseTo(6.7, 2); // never less than a farther point's
+    expect(lipReach(5)).toBeCloseTo(6.7, 2);
+    expect(lipReach(12)).toBeCloseTo(5.89, 2);
+    expect(lipReach(18)).toBeCloseTo(5.81, 2);
+    expect(lipReach(22)).toBeCloseTo(3.93, 2);
+    expect(lipReach(27)).toBeCloseTo(-0.65, 2);
+    expect(lipReach(AIR_REACH_MAX + 2.01)).toBe(-Infinity);
+    expect(lipReach(3) + LINE_TOP_MARGIN).toBeCloseTo(7.5, 2);
+    for (let d = 0; d < 29; d += 0.5) expect(lipReach(d + 0.5)).toBeLessThanOrEqual(lipReach(d) + 1e-9);
   });
 });

@@ -20,6 +20,9 @@ import { describeError } from './window';
 
 /** Hooks a scripted run installs: it drives the player before each fixed step and the camera before each follow. */
 export interface Driver {
+  /** Before each fixed step's INPUT SAMPLE (the game samples input before Sim.step): scripted key events sent here are
+   *  read by that same step — never left latched for a step after the measurement closed. */
+  beforeInput?(dt: number): void;
   beforeStep?(sim: Sim, dt: number): void;
   beforeFollow?(cam: ThirdPersonCamera, feet: Vec3, dt: number): FollowOptions | undefined;
   afterFrame?(frameMs: number): void;
@@ -40,7 +43,11 @@ export interface Captured {
   firstFrameAt: number;
   /** performance.now() when the game module finished evaluating (level, sim, nav, renderers built) */
   bootedAt: number;
+  /** the attack workload: the player's incoming hits LAND (hurt, knockback, the attacker's landed state) but can never
+   *  kill (HP lifted for the hit, then set to max); `refill()` also tops HP up after hazards */
   invulnerable: boolean;
+  /** HP back to max (when `invulnerable`; the driver calls it every step) */
+  refill(): void;
   driver: Driver | null;
   /** a driver hook threw: it is detached (the game keeps running) and the error is reported here */
   driverError(e: unknown): void;
@@ -76,7 +83,7 @@ function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
 const PHYSICS = ['querySolids', 'isFree', 'groundHeight', 'zonesAt', 'inZone', 'waterAt', 'moveAndCollide', 'raycast', 'lineOfSight'];
 
 export function instrument(probe: Probe): Captured {
-  const cap: Captured = { countRekeys, world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
+  const cap: Captured = { countRekeys, world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, refill: () => undefined, driver: null,
     driverError(e) {
       // never throws: it runs inside the game loop's frame, before the loop schedules its next one
       cap.driver = null;
@@ -108,6 +115,11 @@ export function instrument(probe: Probe): Captured {
       step(dt) {
         const t0 = now();
         if (frameStart < 0) frameStart = t0;
+        try {
+          cap.driver?.beforeInput?.(dt);
+        } catch (e) {
+          cap.driverError(e); // (as for every driver hook: never escapes the game loop)
+        }
         hooks.step(dt);
         probe.add('step', now() - t0);
         probe.add('steps', 1);
@@ -156,7 +168,21 @@ export function instrument(probe: Probe): Captured {
       if (isPlayer && !cap.player) {
         cap.player = actor;
         const hit = actor.receiveHit.bind(actor);
-        actor.receiveHit = (h, c): HitResult => (cap.invulnerable ? { applied: false, damage: 0, killed: false } : hit(h, c));
+        const health = (actor as { health?: { hp: number; max: number } }).health;
+        cap.refill = () => {
+          if (cap.invulnerable && health && health.hp > 0) health.hp = health.max;
+        };
+        actor.receiveHit = (h, c): HitResult => {
+          if (!cap.invulnerable) return hit(h, c);
+          if (!health) return { applied: false, damage: 0, killed: false }; // (no health to lift: evade, as before)
+          // the hit lands as in play (hurt, knockback, mercy window; the attacker sees it land) but cannot kill
+          health.hp = 1e9;
+          try {
+            return hit(h, c);
+          } finally {
+            health.hp = health.max;
+          }
+        };
       }
     }
     return origAdd.call(this, actor);

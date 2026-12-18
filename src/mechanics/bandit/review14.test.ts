@@ -1,10 +1,14 @@
 // K8b.2 — the review of K8b.1: the flurry is only CHOSEN when its step-in can bring the first swing within reach (cover,
 // a body or an edge between → he repositions round it, or answers with what reaches); a flurry whose first swing
 // whiffs beyond reach ends into movement; a step shortened for a body re-validates its height at the final x / z.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { at, flatLevel, setup, spawn } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 

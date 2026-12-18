@@ -3,9 +3,12 @@ import type {
   CharacterKind,
   CharacterView,
   CharacterRenderer,
+  GameEvents,
   GroundSampler,
   ProjectileView,
 } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
 import { butcher } from './brute';
@@ -19,6 +22,8 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 
+type WarmVariant = { name: string; apply(): void; restore(): void };
+
 class ActorInk {
   root = new T.Group();
   rig: Rig;
@@ -26,6 +31,7 @@ class ActorInk {
   private traces: Traces;
   private toes?: ToeInk;
   private pelt?: Pelt;
+  hearth?: T.Vector4;
   private wash;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
@@ -122,6 +128,13 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
+    if (variant === 'bandit') {
+      const hearth = { value: (this.hearth = new T.Vector4(0, 0, 0, 0)) };
+      for (const mat of [skinInk, this.coats[0]]) {
+        mat.defines.HEARTH = 1;
+        mat.uniforms.hearth = hearth;
+      }
+    }
     // The hanfu supplies its own face, neck, hands and slippers. The
     // skeleton remains live, but the heavy fighter's skin would pierce it.
     if (variant !== 'dragonEmpress') this.root.add(skin, line);
@@ -145,11 +158,44 @@ class ActorInk {
     // Ronin haori tails live in the socket batch and unravel with the spirit.
     if (variant !== 'hollowRonin') scene.add(this.scarf.mesh);
   }
+  private phasePass(translucent: boolean) {
+    if (this.coats[0].transparent === translucent) return;
+    for (let i = 0; i <= this.coats.length; i++) {
+      const m = this.coats[i] ?? this.scarf.mesh.material;
+      m.transparent = translucent;
+      m.depthWrite = !translucent;
+      m.needsUpdate = true;
+    }
+  }
+  // Warm the same five materials and program keys as held Phase. Do not
+  // advance the veil clock, move the player or simulate a second frame.
+  phaseVariant(): WarmVariant {
+    let oldGhost = 0;
+    let oldPass = false;
+    return {
+      name: 'player: held Phase (translucent coats)',
+      apply: () => {
+        oldGhost = this.wash.ghost.value;
+        oldPass = this.coats[0].transparent;
+        this.wash.ghost.value = 1;
+        this.phasePass(true);
+      },
+      restore: () => {
+        this.phasePass(oldPass);
+        this.wash.ghost.value = oldGhost;
+      },
+    };
+  }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
     const fallen = this.kind === 'player' && v.anim === 'dead';
-    const presence = fallen || heldPhase ? 1 : clamp(v.presence ?? 1, 0, 1);
+    const ability = this.rig.abilities;
+    const departing = ability?.launching;
+    const imprint = ability?.blink(v, time) ?? 0;
+    if (departing && !ability.launching) this.scarf.detach();
+    const origin = ability?.launching ? ability.from : v.pos;
+    const presence = fallen || heldPhase ? 1 : imprint || clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
     // The run study keeps the underlying idle/throw pose on a directional
@@ -157,7 +203,7 @@ class ActorInk {
     if (presence === 1) this.blinking = false;
     else if (presence > 0 && presence < this.previousPresence && v.anim !== 'shadowStep') this.blinking = true;
     this.previousPresence = presence;
-    const entering = this.kind === 'player' && presence < 1 && v.anim !== 'shadowStep' && !this.blinking;
+    const entering = this.kind === 'player' && presence < 1 && !imprint && v.anim !== 'shadowStep' && !this.blinking;
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
@@ -170,14 +216,7 @@ class ActorInk {
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
       // without writing any ghost fragments into the contour depth buffer.
-      const translucent = this.ghost > 0;
-      if (this.coats[0].transparent !== translucent) {
-        for (const m of [...this.coats, this.scarf.mesh.material]) {
-          m.transparent = translucent;
-          m.depthWrite = !translucent;
-          m.needsUpdate = true;
-        }
-      }
+      this.phasePass(this.ghost > 0);
     }
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
@@ -185,7 +224,7 @@ class ActorInk {
     this.wash.updraft.value.set(0, time);
     this.wash.fury.value =
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
-    this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
+    this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     this.root.visible = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     this.scarf.mesh.visible =
       this.root.visible &&
@@ -196,10 +235,10 @@ class ActorInk {
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';
     if (!this.root.visible) return;
-    this.rig.pose(v, dt, clothDt);
+    this.rig.pose(v, dt, clothDt, time);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
-    this.root.position.copy(v.pos);
+    this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
@@ -281,6 +320,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private releaseBasis = new T.Matrix4();
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
+  warmVariants(): WarmVariant[] {
+    const variants: WarmVariant[] = [];
+    for (const actor of this.actors.values()) if (actor.kind === 'player') variants.push(actor.phaseVariant());
+    return variants;
+  }
   private thrownCleaver() {
     if (!this.axe) {
       const b = new Brush();
@@ -308,16 +352,59 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private library?: Library;
   private generation = 0;
   ready?: Promise<void>;
+  // World lamps are attached before character init. Keep references, not a
+  // frozen light sample: the shared lamp follows the nearest animated fire.
+  private hearths: T.PointLight[] = [];
+  private lamps: T.PointLight[] = [];
+  private lampPosition = new T.Vector3();
+  private light(out: T.Vector4, v: CharacterView) {
+    out.w = 0;
+    this.nearestLight(this.hearths, out, v);
+    if (!out.w) this.nearestLight(this.lamps, out, v);
+  }
+  private nearestLight(lights: T.PointLight[], out: T.Vector4, v: CharacterView) {
+    let nearest = Infinity;
+    for (let i = 0; i < lights.length; i++) {
+      const lamp = lights[i];
+      if (!lamp.visible || lamp.intensity <= 0 || !lamp.parent) continue;
+      const { x, y, z } = lamp.getWorldPosition(this.lampPosition);
+      const d2 = (x - v.pos.x) ** 2 + (y - v.pos.y - 0.7) ** 2 + (z - v.pos.z) ** 2;
+      const radius = lamp.distance || 5;
+      if (d2 >= nearest || d2 >= radius * radius) continue;
+      nearest = d2;
+      out.set(x, y, z, Math.min(1.25, (lamp.intensity * 3.125) / (radius * radius)) * (1 - d2 / (radius * radius)));
+    }
+  }
   init(scene: T.Scene) {
     this.scene = scene;
+    this.hearths.length = this.lamps.length = 0;
+    scene.traverse((o) => {
+      if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
+    });
     const generation = ++this.generation;
     this.ready = loadLibrary().then((lib) => {
       if (this.generation === generation) this.library = lib;
       else lib.dispose();
     });
   }
+  private lastSync = 0;
+  private offFire?: () => void;
+  private offStep?: () => void;
+  attach(events: EventBus<GameEvents>, eventTime?: () => number) {
+    this.offFire?.();
+    this.offStep?.();
+    // The game can give us the exact end of this step, even when scaled.
+    // Event-only viewers assume the first fixed tick since their last pose.
+    this.offFire = events.on('abilityUsed', (e) =>
+      this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
+    );
+    this.offStep = events.on('teleport', (e) => {
+      if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
+    });
+  }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
+    this.lastSync = time;
     if (!this.library) return;
     const seen = this.actorIDs;
     seen.clear();
@@ -338,8 +425,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const shape = this.shapes.get(key) ?? model(v.kind, variant);
         this.shapes.set(key, shape);
         actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
+        if (v.kind === 'player') {
+          // The load-time exposure pass draws hidden children. Use the real
+          // cleaver geometry and iron program, never a projectile-pool entry.
+          const warm = new T.Mesh(this.thrownCleaver(), this.iron);
+          warm.name = 'cleaver-warm';
+          warm.visible = false;
+          actor.root.add(warm);
+        }
         this.actors.set(v.id, actor);
       }
+      if (actor.hearth) this.light(actor.hearth, v);
       actor.rig.groundSampler = this.sample;
       const d2 = player && v.kind !== 'player' ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
       // Nested phases keep the 2x and 4x schedules aligned across bands.
@@ -422,8 +518,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.offFire?.();
+    this.offStep?.();
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.hearths.length = this.lamps.length = 0;
     this.generation++;
     this.library?.dispose();
     this.library = undefined;

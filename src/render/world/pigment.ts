@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
+import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { snowBand, snowGLSL } from './snow';
@@ -170,6 +171,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #ifdef TERRAIN
         varying vec4 surfaceMix;
         uniform sampler2D contactMap;
+        #ifdef TOLL
+          uniform vec2 toll;
+        #endif
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
           // Staggered flags with chipped joints, a pale lip and diluted ink
@@ -187,6 +191,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float shade=.91+visible*(.23*(grey-.5)+.21*lip-.69*(1.-smoothstep(.002,.035,join)));
             return vec3(.57,.57,.515)*shade;
           }
+        #endif
+        #ifdef GLADE
+          uniform vec4 glade;
         #endif
         uniform bool rawContact;
         uniform vec4 bounds;
@@ -293,6 +300,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
+            #ifdef TOLL
+              // Keep the ochre line continuous through the dark reeds. Let
+              // the track dissolve once more on the sunlit far bank.
+              vec2 bend=(p.xz-toll)*vec2(.033,.041);
+              float nearBank=(1.-smoothstep(.49,1.44,dot(bend,bend)))*smoothstep(.04,.46,bend.x);
+              col*=1.-nearBank*(1.-mask)*vec3(.27,.23,.31)*(.91+.79*grain);
+              col+=nearBank*vec3(.19,.078,.015)*mask*wear;
+            #endif
             // Retain grounded rock contacts without blackening the road
             // under the long ambient shadows of the entire bamboo screen.
             col*=mix(ground.r,.72+.28*ground.r,mask);
@@ -304,6 +319,28 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
+          #ifdef GLADE
+            // A broken wash of spent petals; folds in the turf catch the
+            // same long bands as the loose petals in the wind buffer.
+            vec2 root=p.xz-glade.xy;
+            if(dot(root,root)<96.) {
+              float shade=1.-smoothstep(2.,9.7,length(root)+1.7*grain);
+              float drift=root.y-.57*sin(root.x*1.25)+.36*root.x;
+              float swath=smoothstep(.02,.66,cos(2.5*drift)*.41+grain+.73*(fine.g-.5)+.12);
+              paperInk*=1.-shade*vec3(.19,.33,.17);
+              paperInk=mix(paperInk,vec3(.77,.29,.32)*(.87+.44*grain),.68*shade*swath);
+            }
+            vec2 ash=p.xz-glade.zw;
+            if(dot(ash,ash)<25.) {
+              float r=length(ash)+.58*grain+.25*(fine.g-.5);
+              float ring=smoothstep(1.27,1.68,r)*(1.-smoothstep(2.,2.48,r));
+              float worn=1.-smoothstep(1.3,3.68,r);
+              vec3 earth=mix(vec3(.064,.031,.029),vec3(.39,.208,.099),smoothstep(.49,1.78,r));
+              float scuff=1.-smoothstep(.015,.1,abs(r-2.36+.09*fine.r));
+              paperInk=mix(paperInk,earth*(.63+.92*grain+.45*pool+.52*ring),.91*worn);
+              paperInk*=1.-.36*scuff*smoothstep(.34,.6,fine.g);
+            }
+          #endif
         #else
           if (finish>8.5) col.r=.165;
           float grey=dot(col,vec3(.27,.63,.10));
@@ -618,8 +655,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = []) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing) {
   const geo=riverGeometry(r);
+  const site=toll?.river===r ? toll : undefined;
+  const landing=site ? new T.Vector2(site.x,site.z) : null;
+  const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
   // Pigment only on the flowing reach over the crossing. The stream
   // stays opaque and continuous, with its original sampled swim plane.
   let ford:T.Vector4|undefined;
@@ -648,9 +688,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length},
+    defines:{PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
-      ford:{value:ford}, stones:{value:stones},
+      ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
       cap:{value:new T.Vector3(end.x,end.y,r.widths.at(-1)!*.5)} },
@@ -675,6 +715,12 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      #ifdef TOLL
+        uniform vec2 landing;
+        #if PILE_COUNT > 0
+          uniform vec3 piles[PILE_COUNT];
+        #endif
+      #endif
       #ifdef FORD
         uniform vec4 ford;
       #endif
@@ -757,6 +803,26 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
             col*=.26+.74*smoothstep(.0,.4,bank);
             col+=vec3(.88,.97,.96)*(.89*foam+.61*tail*ripple)*ripple;
           }
+        #endif
+        #ifdef TOLL
+        {
+          // Carry the upstream wash through the crossing. A little grey
+          // jade settles only in pools; reserve lifted paper for the piles.
+          vec2 toBridge=p.xz-landing;
+          float reach=1.-smoothstep(18.,53.,length(toBridge));
+          float shore=smoothstep(.76,.99,abs(x)+.11*tooth);
+          float shade=1.-smoothstep(.95,4.8,abs(toBridge.y+.46*tooth));
+          col=mix(col,vec3(.19,.29,.275),.32*pools*reach);
+          col*=1.-reach*(.13+.12*shore+.34*shade);
+          #if PILE_COUNT > 0
+            if(shade>0. && reach>0.) for(int j=0;j<PILE_COUNT;j++) {
+              vec2 offset=p.xz-piles[j].xy;
+              float wake=length(offset*vec2(1.,.81))-piles[j].z+.06*tooth;
+              float lift=1.-smoothstep(.024,.15,abs(wake-.073));
+              col=mix(col,vec3(.79,.84,.84),lift*(.4+.58*tooth));
+            }
+          #endif
+        }
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
         #ifdef PLUNGE

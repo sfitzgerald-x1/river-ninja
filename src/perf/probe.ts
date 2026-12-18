@@ -34,6 +34,9 @@ export interface FrameEvent {
   kind: 'program' | 'texture' | 'gc' | 'longtask' | 'note';
   detail: string;
   ms?: number;
+  /** 'program' events: programs added to three's cache this frame (the frame summary; render-call attributions of the
+   *  same growth carry no count) */
+  added?: number;
 }
 
 interface GpuQuery {
@@ -102,7 +105,7 @@ export class Probe {
           const g = p as { name?: string; type?: string };
           return `${g.type ?? '?'}${g.name ? ':' + g.name : ''}`;
         });
-        this.events.push({ frame: this.count, t: now, kind: 'program', detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs });
+        this.events.push({ frame: this.count, t: now, kind: 'program', added: progs - this.lastPrograms, detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs });
       }
       if (this.lastTextures >= 0 && tex > this.lastTextures)
         this.events.push({ frame: this.count, t: now, kind: 'texture', detail: `+${tex - this.lastTextures} textures (${tex}) ${this.where}`, ms: frameMs });

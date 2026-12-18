@@ -4,7 +4,7 @@ import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
-import { crownRange, Forest, type Sapling, type readForest } from './nature';
+import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -157,7 +157,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths)) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
@@ -216,7 +216,7 @@ export class Grove {
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
         if (!rigid) { stem.active = false; this.stems.push(stem); }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
+        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
       }
     };
     const terrain = this.terrain = new Heightfield(level.terrain);
@@ -344,11 +344,12 @@ export class Grove {
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
     for (const { kind, matrix, stem } of this.crowns) {
       if (!stem.visible) continue;
+      // Once installed, deciduous grafts thin in place all the way to fog.
+      if (this.forest && (kind==='blossom' || maple(kind))) continue;
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      const range=this.forest ? crownRange(kind,matrix,horizonDistance) : horizonDistance;
-      if (d2 <= range ** 2) continue;
+      if (d2 <= horizonDistance ** 2) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

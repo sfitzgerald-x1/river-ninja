@@ -1,7 +1,7 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -17,6 +17,12 @@ import { Motor } from './motor';
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
 export type PlayerOptionsEx = PlayerOptions & { autoRespawn?: boolean };
 const SPAWN_CLEAR_RADIUS = 1.5;
+
+/** Combat overrides that replace only the UPPER body's pose (the motor still drives the legs): the view also
+ *  publishes the motor's own animation for them (motorAnim). */
+const UPPER_BODY: ReadonlySet<string> = new Set(['cast', 'throw', 'chargeWindup']);
+/** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
+const WATER_RETRY_TICKS = 10;
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -59,6 +65,10 @@ export class Player implements PlayerActor {
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
   private warnedUnsafeSpawn = false;
+  /** v5.0: ticks until a failed boundary-water return search is retried (he swims meanwhile). */
+  private waterRetryT = 0;
+  /** Hazard returns made so far (boundary water and kill volumes alike; a probe for tests — a water return emits nothing). */
+  hazardReturns = 0;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
@@ -200,6 +210,27 @@ export class Player implements PlayerActor {
   maxHp(): number {
     return this.health.max;
   }
+  /** The shrine bell (PlayerActor seam, src/game/shrines.ts): unlock a boss ability — forwarded to the combat module
+   *  (idempotent there; a module without abilities ignores it). */
+  grantAbility(id: AbilityId): void {
+    this.combat.grantAbility?.(id);
+  }
+  /** A new run: lock every ability again and clear their cooldowns (forwarded to the combat module). */
+  clearAbilities(): void {
+    this.combat.clearAbilities?.();
+  }
+  /**
+   * The bell's full restore (PlayerActor seam): HP to the maximum and combat's `refill` (shurikens, ability charges /
+   * cooldowns); the regen timer restarts. Emits nothing (the game emits `abilityUnlocked`). A DEAD player is not
+   * restored (only respawn brings him back; nothing changes); during the spawn-in he is alive and is restored. Hurt /
+   * knockdown, the mercy window and an active ability are left as they are (a restore is not a reset).
+   */
+  restore(_ctx: SimContext): void {
+    if (!this.alive()) return;
+    this.health.hp = this.health.max;
+    this.regenT = 0;
+    this.combat.refill?.();
+  }
   awareness(): Awareness {
     return 'unaware';
   }
@@ -251,6 +282,7 @@ export class Player implements PlayerActor {
 
   respawn(pos: Vec3, ctx: SimContext): void {
     this.passThrough.clear();
+    this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;
@@ -426,7 +458,31 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+    const killing = ctx.physics.inZone(b, 'killVolume') || m.pos.y < ctx.level.bounds.min.y + 2;
+    const water = !killing && ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater');
+    if (!water) this.waterRetryT = 0;
+    // v5.0 (user ruling: WATER NEVER HURTS THE PLAYER): a 'deepWater' zone is boundary water — "the current" returns
+    // him to the last safe ground (the same search and pose rules) with no pip, no playerDamaged, no hurt, no mercy
+    // window; combat is interrupted as 'hazard' only (buffered attacks dropped, a still Phase ends), never as 'hurt'.
+    // A failed search costs nothing: he stays and swims, and it is retried every WATER_RETRY_TICKS while he is in it.
+    // (A kill volume / the kill plane wins over water: unchanged below.)
+    if (water) {
+      if (this.waterRetryT > 0) this.waterRetryT--;
+      else {
+        const safe = this.findReturn(ctx);
+        if (!safe) this.waterRetryT = WATER_RETRY_TICKS - 1;
+        else {
+          m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — no second placement)
+          this.hazardReturns++;
+          this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
+          this.phased = false;
+          if (this.berserk) return; // (the ability and the action carry on, as for every hazard return)
+          this.clearCombatState();
+          return;
+        }
+      }
+    }
+    if (killing) {
       // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
       // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death (Berserk or
       // not: it is not a hit). Berserk: the hazard still returns him to safe ground, without a pip (ABILITY.berserk.hazardReturn)
@@ -440,6 +496,7 @@ export class Player implements PlayerActor {
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
       }
       m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      this.hazardReturns++;
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
@@ -493,14 +550,16 @@ export class Player implements PlayerActor {
       this.pendingSpawn = null;
       m.reset(e.pos, ctx.physics, e.yaw); // (ground-snapped; clears every motor buffer)
       this.clearCombatState();
+      // pick 2: the interval before this step runs on the OLD clocks first (an active Berserk ages, THEN the spawn's
+      // interrupt ends it — its cooldown reads its full value on this frame, not one tick less); still once per step
+      this.hooks().tickClocks?.(ctx);
       this.combat.interrupt('respawn');
-    }
+    } else this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.health.tick(ctx.dt);
     this.spawnT = Math.max(0, this.spawnT - ctx.dt);
     const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
     m.prepare(ctx.physics, ctx.dt);
     m.step(ctx, none, FREE);
-    this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.directive = FREE;
     this.hidden = true;
     this.noise = 0;
@@ -659,6 +718,10 @@ export class Player implements PlayerActor {
       ...((o as { attackPhase?: CharacterView['attackPhase'] } | null | undefined)?.attackPhase !== undefined ? { attackPhase: (o as { attackPhase?: CharacterView['attackPhase'] }).attackPhase } : {}),
       ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : this.vanish ? { presence: 0 } : this.phased ? { presence: 0.25 } : {}),
       ...(this.berserk ? { berserk: true } : {}),
+      // the motor's own animation under an UPPER-BODY override (Fire's cast, the shuriken throw, the charge wind-up —
+      // the legs keep running / jumping / landing beneath them): CharacterView.motorAnim / Time / Progress (contract
+      // #179); absent when no such override replaces `anim`
+      ...(o && UPPER_BODY.has(o.anim) ? { motorAnim: m.anim, motorAnimTime: m.animTime, motorAnimProgress: m.animProgress() } : {}),
       ...(this.phased ? { phased: true } : {}),
     };
   }
