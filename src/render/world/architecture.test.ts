@@ -269,6 +269,10 @@ describe('still-water reflection',()=>{
     expect(pond.mesh.material.uniforms.time.value).toBe(1);
     expect(setRenderTarget).toHaveBeenLastCalledWith(original);
     const scene:T.Scene=render.mock.calls[0][0];
+    const warm=pond.warmExtra();
+    expect(warm.scene).toBe(scene);
+    expect(warm.target).toBe(setRenderTarget.mock.calls[0][0]);
+    expect(warm.target.texture).toBe(pond.mesh.material.uniforms.pool.value);
     const reflected=scene.children[0].children[0];
     expect(reflected.getWorldPosition(new T.Vector3()).y).toBeCloseTo(2*river.surfaceY[0]-3);
     camera.lookAt(0,5,-40); camera.updateMatrixWorld(); pond.update(renderer,camera,2);

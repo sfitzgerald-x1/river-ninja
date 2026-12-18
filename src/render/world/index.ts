@@ -221,6 +221,9 @@ export class InkWorldRenderer implements WorldRenderer {
     });
   }
 
+  /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
+  warmExtras() { return this.ponds.map(p => p.warmExtra()); }
+
   setGateClosed(fortId: number, closed: boolean) {
     const gate = this.gates.get(fortId);
     if (gate) gate.closed = closed;
