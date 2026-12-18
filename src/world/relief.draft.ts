@@ -69,23 +69,40 @@ export const LEG3_RAVINE = {
   ],
 };
 /**
- * DRAFT — THE TEMPLE GROUND (leg 4; proposed to the structures coder, delete once ASCENT carries it): the great stair
- * arrives on the east side of a FOREcourt 44 × 26 m (y 62) with the valley open behind it; the UPPER STAIR leaves the
- * forecourt's north edge square (not along it) and climbs 10 m in 15 m through a cut in the court's rock to the GATE
- * HALL terrace (y 72: the hall 20 × 11 m stands across the stair's top), and behind it the COURT 44 × 40 m with the
- * main hall (30 × 14) at its far side. The stair's foot stands 7 m off the forecourt (a paved apron): the court gate
- * closes it there, clear of the forecourt's ground. The step forecourt → court is 10 m, not 6: the motor's chain reaches 7.5 m, so
- * a 6 m step would be a way in round the gate hall. The court gate (the hard line's closure) is at the stair's foot.
+ * DRAFT — THE TEMPLE GROUND (leg 4; for the structures coder, cut 2): the reference is Kiyomizu-dera's Niōmon — a GRAND
+ * OPEN STONE STAIRCASE. The great stair arrives on the east side of a FORECOURT 44 × 26 m (y 62); from its north edge
+ * (z 205) an open stair climbs 10 m in 16 m (32°) to the gate-hall terrace (z 221, y 72): a CENTRAL flight 10 m wide
+ * (x −5…5), two FLANKING flights 4 m wide (x ±9…±13), and between them stepped RETAINING TERRACES (x ±5…±9: four
+ * benches 4 m deep, 2.5 m apart). The terrace holds the GATE HALL 22 × 10 m (z 227…237) with a 6 m apron in front;
+ * behind it the COURT 44 × 40 m (z 237…277) with the main hall (30 × 14) at its far side. The court is the last boss's:
+ * NOT a hard line — scrambling up beside the stair is an allowed optional line; its edges are soft (terraces falling
+ * away; behind it the hilltop's lip and open sky, a kill volume below the drop).
  */
 export const LEG4_TEMPLE = {
   forecourt: { centre: [0, 190] as [number, number], y: 62, pad: { x0: -22, z0: 177, x1: 22, z1: 203 } },
-  court: { centre: [0, 250] as [number, number], y: 72, pad: { x0: -22, z0: 225, x1: 22, z1: 276 } },
-  gateHall: { x0: -10, z0: 225, x1: 10, z1: 236 },
-  mainHall: { x0: -15, z0: 262, x1: 15, z1: 276 },
+  court: { centre: [0, 249] as [number, number], y: 72, pad: { x0: -22, z0: 221, x1: 22, z1: 277 } },
+  gateHall: { x0: -11, z0: 227, x1: 11, z1: 237 },
+  mainHall: { x0: -15, z0: 263, x1: 15, z1: 277 },
+  stair: {
+    foot: 205,
+    top: 221,
+    rise: 10,
+    central: { x0: -5, x1: 5 },
+    flanks: [{ x0: -13, x1: -9 }, { x0: 9, x1: 13 }],
+    /** The retaining terraces between the flights (both sides, x ±5…±9): bench tops, south → north. */
+    benches: [
+      { z0: 205, z1: 209, y: 64.5 },
+      { z0: 209, z1: 213, y: 67 },
+      { z0: 213, z1: 217, y: 69.5 },
+      { z0: 217, z1: 221, y: 72 },
+    ],
+  },
   greatStair: [[46, 46, 149], [40, 47, 160], [40, 47, 166], [22, 62, 190]] as P3[],
-  templeGate: [[22, 62, 190], [6, 62, 194], [0, 62, 199], [0, 62, 210]] as P3[],
-  upperStair: [[0, 62, 210], [0, 72, 225]] as P3[],
-  a4Floor: [[0, 72, 225], [0, 72, 240], [0, 72, 262]] as P3[],
+  templeGate: [[22, 62, 190], [6, 62, 194], [0, 62, 199], [0, 62, 205]] as P3[],
+  upperStair: [[0, 62, 205], [0, 72, 221]] as P3[],
+  flankWest: [[-11, 62, 205], [-11, 72, 221]] as P3[],
+  flankEast: [[11, 62, 205], [11, 72, 221]] as P3[],
+  a4Floor: [[0, 72, 221], [0, 72, 240], [0, 72, 262]] as P3[],
 };
 /** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
 export const VALLEY_RIVER_FROM_Z = -150;
@@ -131,6 +148,11 @@ export function ascent1ADraft(): AscentLayout {
     set('temple-gate', LEG4_TEMPLE.templeGate);
     set('upper-stair', LEG4_TEMPLE.upperStair);
     set('A4-floor', LEG4_TEMPLE.a4Floor);
+    const up = L.paths.find((p) => p.id === 'upper-stair');
+    if (up) up.width = 10;
+    // the two flanking flights (open stairs, 4 m)
+    L.paths.push({ id: 'temple-stair-west', name: 'the west flight', width: 4, stairs: true, points: LEG4_TEMPLE.flankWest.map((v) => [...v] as P3) } as AscentLayout['paths'][number]);
+    L.paths.push({ id: 'temple-stair-east', name: 'the east flight', width: 4, stairs: true, points: LEG4_TEMPLE.flankEast.map((v) => [...v] as P3) } as AscentLayout['paths'][number]);
     for (const cq of L.closeQuarters) if (cq.stop === 'A4') cq.lane = { x0: -12, z0: 248, x1: -9, z1: 262 };
   }
   // leg 3: the ravine (DRAFT, above)
