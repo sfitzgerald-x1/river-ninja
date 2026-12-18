@@ -71,7 +71,8 @@ class ActorInk {
   update(v: CharacterView, dt: number, time: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
-    const presence = heldPhase ? 1 : clamp(v.presence ?? 1, 0, 1);
+    const fallen = this.kind === 'player' && v.anim === 'dead';
+    const presence = fallen || heldPhase ? 1 : clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
     // The run study keeps the underlying idle/throw pose on a directional
@@ -113,7 +114,7 @@ class ActorInk {
       time,
     );
     this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
-    this.root.visible = presence > 0 && !(v.anim === 'dead' && v.animTime > 3);
+    this.root.visible = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     this.scarf.mesh.visible =
       this.root.visible &&
       silk > 0 &&
@@ -124,7 +125,7 @@ class ActorInk {
     this.rig.pose(v, dt);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
-    const solid = v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.flash.value = clamp(v.hitFlash, 0, 1);
     this.wash.charge.value = v.anim === 'chargeWindup' ? v.charge : 0;
@@ -134,7 +135,11 @@ class ActorInk {
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
-    if (this.scarf.mesh.visible) this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
+    if (this.scarf.mesh.visible) {
+      const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
+      if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
+      this.scarf.update(v, this.neck, this.rig.yaw, dt, time, plane);
+    }
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
     if (presence < 1 || this.ghost > 0.5) {
