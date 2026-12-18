@@ -76,17 +76,19 @@ it('omits redundant decor tufts inside cover, but keeps shrubs and separate elev
   const level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 11, x => x * .5);
   level.zones = [{ id: 1, kind: 'grass', box: box3(0, 0, 0, 6, 4.2, 6) }];
-  level.decor = [[3, 1.5], [4, 2], [3, 7], [8, 4]].map(([x, y], id) => ({
-    id, kind: 'grass', tag: id === 1 ? 'bush' : undefined, pos: { x, y, z: 3 }, scale: 1, yaw: 0, seed: id,
+  level.decor = [[3, 1.5], [4, 2], [3, 7], [8, 4], [5, 2.5]].map(([x, y], id) => ({
+    id, kind: 'grass', tag: id === 1 ? 'bush' : id === 4 ? 'shrub' : undefined, pos: { x, y, z: 3 }, scale: 1, yaw: 0, seed: id,
   }));
   const grove = new Grove(level);
   for (const z of [0, 50]) {
     grove.update(new T.Vector3(2, 2, z));
     const count = (kind: string) => grove.meshes.filter(m => m.name.startsWith(kind)).reduce((n, m) => n + m.count, 0);
     expect(count('grass')).toBe(2);
-    expect(count('bush')).toBe(1);
+    expect(count(z === 0 ? 'bush-0-near' : 'bush-0-far')).toBe(2);
     expect(count('cover')).toBeGreaterThan(0);
   }
+  grove.update(new T.Vector3(2, 2, 70));
+  expect(grove.meshes.filter(m => m.name.startsWith('bush')).every(m => !m.visible)).toBe(true);
   release(grove);
 });
 
