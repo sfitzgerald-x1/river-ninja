@@ -68,6 +68,24 @@ describe('tuning envelope (discrete 60 Hz integration, see kinematics.ts)', () =
     expect(jumpArc(MOVE.jumpSpeed).apex).toBeGreaterThan(SHOGUN.slam.waveBand + 0.5);
     expect(PLAYER.hurtInvuln).toBeGreaterThan(PLAYER.hitstunHeavy);
   });
+  it('timed states stay within ~3x of their animation clips (public/models/clips.json)', () => {
+    const total = (w: { startup: number; active: number; recovery: number }) => w.startup + w.active + w.recovery;
+    const clip = { lightA: 0.37, lightB: 0.43, lightC: 0.87, aerialA: 0.4, heavyA: 0.73, roll: 1.47, climbLedge: 0.63, vault: 0.73, hitChest: 0.33 };
+    const ratio = (clipLen: number, state: number) => clipLen / state;
+    expect(ratio(clip.lightA, total(COMBAT.swipes[0]))).toBeLessThan(1.5);
+    expect(ratio(clip.lightB, total(COMBAT.swipes[1]))).toBeLessThan(1.5);
+    expect(ratio(clip.lightC, total(COMBAT.swipes[2]))).toBeLessThan(2);
+    expect(ratio(clip.aerialA, total(COMBAT.airSwipe))).toBeLessThan(1.5);
+    expect(ratio(clip.heavyA, COMBAT.spin.active + COMBAT.spin.recovery)).toBeLessThan(1.5);
+    expect(ratio(clip.roll, MOVE.dodgeTime)).toBeLessThan(3.5);
+    expect(ratio(clip.climbLedge, MOVE.mantleTime)).toBeLessThan(2.1);
+    expect(ratio(clip.vault, MOVE.vaultTime)).toBeLessThan(2.6);
+    expect(ratio(clip.hitChest, PLAYER.hitstun)).toBeLessThan(1.5);
+    // the sword is still quick: 4 frames to the first active frame, and chaining starts when the active frames end
+    expect(COMBAT.swipes[0].startup).toBeLessThanOrEqual(4 / 60 + 1e-9);
+    expect(COMBAT.comboChainFrom).toBeGreaterThanOrEqual(COMBAT.swipes[0].startup + COMBAT.swipes[0].active - 1e-9);
+    expect(MOVE.dodgeCancelFrom).toBeGreaterThanOrEqual(MOVE.dodgeIFrameEnd);
+  });
   it('a full combo deals 34 and kills a ninja; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
     expect(COMBAT.swipes.reduce((s, w) => s + w.damage, 0)).toBe(34);
     expect(NINJA.hp).toBeLessThanOrEqual(34);
