@@ -258,9 +258,11 @@ describe('S7 — the drop-attack response (hand-emitted dropStart)', () => {
   const emitDrop = (w: World, to: { x: number; y: number; z: number }, radius = 2.2) =>
     w.sim.events.emit('dropStart', { ownerId: w.player.id, from: { x: to.x, y: to.y + 6, z: to.z }, to: { ...to }, duration: 0.35, radius });
   it('an uncommitted heavy inside the landing ring steps out of it at walk speed; one outside it does nothing', () => {
-    const w = setup([spawn(301, at(0, 0, 6), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const w = setup([spawn(301, at(0, 0, 10), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.run(0.05);
     const h = w.heavies[0];
+    alertOn(w, h as never);
+    w.run(0.5); // past its alert flourish, still walking in (beyond every attack band)
     const ring = { x: h.pos.x + 0.5, y: 0, z: h.pos.z };
     emitDrop(w, ring);
     w.step();
@@ -271,6 +273,8 @@ describe('S7 — the drop-attack response (hand-emitted dropStart)', () => {
     expect(w.events('enemyTelegraph')).toHaveLength(0);
     const w2 = setup([spawn(301, at(0, 0, 6), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w2.run(0.05);
+    alertOn(w2, w2.heavies[0] as never);
+    w2.run(0.5);
     emitDrop(w2, { x: 5, y: 0, z: 6 });
     w2.step();
     expect(w2.heavies[0].debug().evading).toBe(false);
@@ -291,6 +295,55 @@ describe('S7 — the drop-attack response (hand-emitted dropStart)', () => {
     w2.run(1, (t) => (t < 0.1 ? scriptedInput(['jump'], ['jump']) : emptyInput()), () => (evaded ||= w2.heavies[0].debug().evading));
     expect(evaded).toBe(false);
   });
+  it('H-S1: an unaware heavy, or one that cannot see the dive\'s origin, does not react; ten dives 0.7 s apart do not stop it attacking', () => {
+    // unaware, behind a 4 m wall
+    const w = setup([spawn(301, at(0, 0, 6), 0)], at(0, 0, 0), flatLevel([solid(box3(-4, 0, 3, 4, 4, 3.5))]), 0);
+    w.run(0.05);
+    const h = w.heavies[0];
+    emitDrop(w, { x: h.pos.x + 0.3, y: 0, z: h.pos.z });
+    w.step();
+    expect(h.debug().evading).toBe(false);
+    // alert but the origin hidden (a roof over it) and the player not seen
+    const w2 = setup([spawn(301, at(0, 0, 6), 0)], at(0, 0, -8), flatLevel([solid(box3(-3, 2.6, 3, 3, 3, 9))]), 0);
+    w2.run(0.05);
+    const h2 = w2.heavies[0];
+    alertOn(w2, h2 as never);
+    w2.run(0.5);
+    w2.sim.events.emit('dropStart', { ownerId: w2.player.id, from: { x: h2.pos.x, y: 8, z: h2.pos.z }, to: { ...h2.pos }, duration: 0.35, radius: 2.2 });
+    w2.step();
+    expect(h2.debug().evading).toBe(false);
+    // ten visible warnings 0.7 s apart on an alerted heavy in front of a standing player: it still attacks
+    const w3 = setup([spawn(301, at(0, 0, 2.4), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    w3.run(0.05);
+    const h3 = w3.heavies[0];
+    alertOn(w3, h3 as never);
+    let evasions = 0;
+    let was = false;
+    w3.run(6.7, (t) => {
+      if (Math.abs(t / 0.7 - Math.round(t / 0.7)) < DT / 1.4 / 0.7 && t > 0.1) w3.sim.events.emit('dropStart', { ownerId: w3.player.id, from: { x: h3.pos.x, y: 6, z: h3.pos.z + 0.01 * t }, to: { ...h3.pos }, duration: 0.35, radius: 2.2 });
+      return emptyInput();
+    }, () => {
+      const e = h3.debug().evading;
+      if (e && !was) evasions++;
+      was = e;
+    });
+    expect(w3.events('enemyTelegraph', (p) => p.enemyId === h3.id).length).toBeGreaterThan(0);
+    expect(evasions).toBeLessThanOrEqual(4);
+  });
+
+  it('H-S2: no thrust is announced up a rise it cannot mount (0.5 / 1.1 m); a step it can (0.3 m) is fine', () => {
+    const go = (rise: number) => {
+      const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, rise + 0.02, 0), flatLevel([solid(box3(-4, 0, -4, 4, rise, 2))]), 0);
+      w.run(0.05);
+      alertOn(w, w.heavies[0] as never);
+      w.run(2.5);
+      return w.events('enemyTelegraph', (p) => p.kind === 'thrust').length;
+    };
+    expect(go(1.1)).toBe(0);
+    expect(go(0.5)).toBe(0);
+    expect(go(0.3)).toBeGreaterThan(0);
+  });
+
   it(`a player on a perch above it: it keeps max(3 m, DROP.aimRadius + 0.5) = ${HEAVY_AI.plungeClear} m away`, () => {
     const w = setup([spawn(301, at(0, 0, 3), Math.PI)], at(0, 3.02, 0), flatLevel([solid(box3(-1.5, 0, -1.5, 1.5, 3, 1.5), 'wood', 'roof')]), 0);
     w.run(0.05);

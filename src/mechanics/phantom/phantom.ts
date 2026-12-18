@@ -12,7 +12,7 @@
 //   telegraph 'leap' of appearTell + leapTime) — and it retries the portal every fallbackRetry s while not committed.
 //   Every way a teleport ends early (hit, death, player lost, blocked re-pick, reservation timeout) goes through
 //   restoreSafely (a valid spot near where it vanished, else it stays non-physical until one exists) and emits
-//   teleportCancelled (local shim until the contract has it). Leash: PHANTOM_AI.leash of its post; never across its
+//   GameEvents.teleportCancelled. Leash: PHANTOM_AI.leash of its post; never across its
 //   fort's closed gate.
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
@@ -365,7 +365,8 @@ export class PhantomActor implements EnemyActor {
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
-    // any hit cancels a teleport in progress (vanish / tell / leap): the body is back, fully present, where it safely can be
+    // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
+    // where it safely can be
     // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does
     const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
@@ -695,7 +696,8 @@ export class PhantomActor implements EnemyActor {
       // sticky: re-picked only when it is no longer valid (checked every 0.5 s)
       if (!this.takeoff || (this.takeoffAge >= 0.5 && !this.takeoffOk(ctx, this.takeoff, target))) this.takeoff = this.pickTakeoff(ctx, target);
       if (this.takeoffAge >= 0.5) this.takeoffAge = 0;
-      this.fallbackStall = this.takeoff ? 0 : this.fallbackStall + ctx.dt;
+      // the stall clock runs until it actually reaches its minimum range (a valid take-off it cannot walk to counts too)
+      this.fallbackStall += ctx.dt;
     } else {
       this.takeoff = null;
       this.fallbackStall = 0;
@@ -761,17 +763,28 @@ export class PhantomActor implements EnemyActor {
     const base = Math.atan2(this.pos.x - target.x, this.pos.z - target.z);
     let best: Vec3 | null = null;
     let bestD = Infinity;
+    const consider = (x: number, z: number) => {
+      const g = groundAtLanding(ctx, x, z, target.y + 1.5);
+      if (!g || !this.takeoffOk(ctx, g, target)) return;
+      const d = distXZ(this.pos, g);
+      if (d < bestD) {
+        bestD = d;
+        best = g;
+      }
+    };
     for (const r of [PHANTOM_AI.groundLeapMin + 0.2, PHANTOM_AI.groundLeapMin + 0.8, PHANTOM_AI.groundLeapMin + 1.5]) {
+      // 16 bearings around its own, plus the four fixed world diagonals (the corners of a small room)
       for (let i = 0; i < 16; i++) {
         const a = base + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8;
-        const g = groundAtLanding(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
-        if (!g || !this.takeoffOk(ctx, g, target)) continue;
-        const d = distXZ(this.pos, g);
-        if (d < bestD) {
-          bestD = d;
-          best = g;
-        }
+        consider(target.x + Math.sin(a) * r, target.z + Math.cos(a) * r);
       }
+      for (const [sx, sz] of [
+        [1, 1],
+        [1, -1],
+        [-1, 1],
+        [-1, -1],
+      ])
+        consider(target.x + (sx * r) / Math.SQRT2, target.z + (sz * r) / Math.SQRT2);
     }
     return best;
   }

@@ -113,32 +113,41 @@ describe('B1 — a gate closing on the portal while it is non-physical', () => {
     expect(bad).toBe(0);
   }, 300_000);
 
-  it('a player sprinting into the portal: at the moment it turns physical the bodies are ≥ 0.55 m apart (or it went back)', () => {
-    let checked = 0;
-    let worst = Infinity;
+  it('a player sprinting at the portal from its VANISH: some reach it by the moment it would turn physical → it goes back (blocked); bodies always ≥ 0.55 m apart', () => {
     const cases = MEASURE ? 24 : 8;
+    let reached = 0;
+    let blocked = 0;
+    let worst = Infinity;
+    const halfFrames = Math.ceil((PHANTOM.hittablePresence * PHANTOM.appearTell) / DT);
     for (let k = 0; k < cases; k++) {
       const w = setupReal([spawn(101 + k, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel(), 0);
       w.run(0.05);
       const ph = w.phantoms[0];
       alertOn(w, ph);
-      for (let i = 0; i < steps(4) && ph.debug().seq !== 'tell'; i++) w.step();
-      if (ph.debug().seq !== 'tell') continue;
-      const portal = ph.debug().appearAt!;
-      // sprint straight at the portal; the moment its presence reaches hittablePresence, measure
+      const dest: { v: { x: number; z: number } | null } = { v: null };
+      w.sim.events.on('teleport', (e) => {
+        if (e.actorId === ph.id && e.phase === 'vanish') dest.v = { x: e.to.x, z: e.to.z };
+      });
+      let tellFrame = -1;
       let prevAlive = ph.alive();
-      for (let i = 0; i < 40; i++) {
-        const yaw = Math.atan2(portal.x - w.player.pos.x, portal.z - w.player.pos.z) + ((k % 3) - 1) * 0.1;
-        w.step(scriptedInput(['forward', 'sprint'], [], [], yaw));
-        if (ph.alive() && !prevAlive) {
-          checked++;
-          worst = Math.min(worst, distXZ(ph.pos, w.player.pos));
-        }
+      const pr = (w.player.bounds().max.x - w.player.bounds().min.x) / 2;
+      for (let i = 0; i < steps(4); i++) {
+        const d = dest.v;
+        const input = d ? scriptedInput(['forward', 'sprint'], [], [], Math.atan2(d.x - w.player.pos.x, d.z - w.player.pos.z)) : emptyInput();
+        w.step(input);
+        if (ph.debug().seq === 'tell' && tellFrame < 0) tellFrame = 0;
+        else if (tellFrame >= 0) tellFrame++;
+        if (tellFrame === halfFrames - 1 && d && Math.hypot(w.player.pos.x - d.x, w.player.pos.z - d.z) < R + pr) reached++;
+        if (ph.alive() && !prevAlive) worst = Math.min(worst, distXZ(ph.pos, w.player.pos));
         prevAlive = ph.alive();
+        if (tellFrame > halfFrames + 5) break;
       }
+      blocked += cancels(w).filter((r) => r === 'blocked').length;
     }
-    console.log(`[phantom] B1 sprint interceptions: ${cases} cases, ${checked} turned physical, worst separation ${worst.toFixed(2)} m`);
-    if (checked) expect(worst).toBeGreaterThanOrEqual(0.55);
+    console.log(`[phantom] interceptions from the vanish: ${cases} cases, ${reached} reached the portal, ${blocked} blocked, worst separation ${worst.toFixed(2)} m`);
+    expect(reached).toBeGreaterThan(0);
+    expect(blocked).toBeGreaterThan(0);
+    expect(worst).toBeGreaterThanOrEqual(0.55);
   });
 });
 
@@ -216,17 +225,32 @@ describe('S2 / S3 — the ground-leap fallback', () => {
     solid(box3(half, 0, -half, half + 0.5, 4, half)),
     solid(box3(-half - 0.5, 4, -half - 0.5, half + 0.5, 4.4, half + 0.5), 'wood'),
   ];
-  it('a sealed 5 × 5 m room, centred player, phantom at (0, 0, 1.8): it walks to a take-off point and attacks within 6 s', () => {
+  it('a sealed 5 × 5 m room, centred player, phantom at (0, 0, 1.8): it attacks within 6 s FROM a take-off ≥ 2.5 m away (not the timed fallback)', () => {
     const ids = MEASURE ? 20 : 6;
-    let attacked = 0;
+    let fromTakeoff = 0;
     for (let k = 0; k < ids; k++) {
       const w = setup([spawn(101 + k, at(0, 0, 1.8), Math.PI)], at(0, 0, 0), flatLevel(room(2.5)), 0);
       w.run(0.05);
-      alertOn(w, w.phantoms[0]);
-      w.run(6);
-      if (w.events('enemyTelegraph', (p) => p.kind === 'leap').length) attacked++;
+      const ph = w.phantoms[0];
+      alertOn(w, ph);
+      let dAt: number | null = null;
+      w.run(6, undefined, () => {
+        if (dAt === null && ph.debug().seq === 'tell' && ph.debug().ground) dAt = distXZ(ph.pos, w.player.pos);
+      });
+      if (dAt !== null && dAt >= PHANTOM_AI.groundLeapMin - 0.05) fromTakeoff++;
     }
-    expect(attacked).toBe(ids);
+    expect(fromTakeoff).toBe(ids);
+  });
+  it('P-B1: a pillar between it and its take-off (5 × 5 m room, real player): the stall clock still runs — a telegraph before 6 s, and a real strike lands on the standing player', () => {
+    const w = setupReal([spawn(101, at(0, 0, 1.8), 0)], at(0, 0, 0), flatLevel([...room(2.5), solid(box3(1.45, 0, 0.8, 1.8, 3, 1.15))]), 0);
+    w.run(0.05);
+    const ph = w.phantoms[0];
+    alertOn(w, ph);
+    w.run(8);
+    const t = w.events('enemyTelegraph', (p) => p.enemyId === ph.id && p.kind === 'leap');
+    expect(t.length).toBeGreaterThan(0);
+    expect(t[0].time).toBeLessThan(6);
+    expect(w.events('playerDamaged', (p) => (p.amount as number) > 0).length).toBeGreaterThan(0);
   });
   it(`a 4 × 4 m room (no valid take-off): it strikes from where it stands after ${PHANTOM_AI.fallbackStallTime} s`, () => {
     const w = setup([spawn(101, at(0, 0, 1.5), Math.PI)], at(0, 0, 0), flatLevel(room(2)), 0);

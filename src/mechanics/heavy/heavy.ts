@@ -53,6 +53,7 @@ export const HEAVY_AI = {
   plungeClear: Math.max(3, DROP.aimRadius + 0.5), // m it keeps from a player standing above it (out of his drop attack's aim)
   lungeSubstep: 0.2, // m: the lunge moves in sub-steps no longer than this (each one checked)
   evadeMargin: 0.4, // m beyond a drop attack's landing ring it steps to
+  evadeRearm: 1.5, // s after an evasion ends before it reacts to another dive
 } as const;
 
 /** The largest drop under its centre it steps down (a step, as the physics snaps down; anything deeper is a gap). */
@@ -99,8 +100,6 @@ export interface HeavyDebug {
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
-/** CharacterView.telegraphCommitted (contract PR #14): spread untyped until the field is on main. */
-const commitCue = (v: boolean): object => ({ telegraphCommitted: v });
 
 export class HeavyActor implements EnemyActor {
   readonly id: number;
@@ -173,7 +172,10 @@ export class HeavyActor implements EnemyActor {
   /** Drop-attack evasion: the point outside the landing ring it steps to, until. */
   private evadeTo: Vec3 | null = null;
   private evadeUntil = -Infinity;
-  private pendingDrop: { to: Vec3; radius: number; duration: number } | null = null;
+  private pendingDrop: { ownerId: number; from: Vec3; to: Vec3; radius: number; duration: number } | null = null;
+  /** One reaction per dive (owner + origin), and none again until rearmAt after an evasion ends. */
+  private lastDive = '';
+  private evadeRearmAt = -Infinity;
   private unlistenDrop: (() => void) | null = null;
 
   // death / anim
@@ -389,7 +391,7 @@ export class HeavyActor implements EnemyActor {
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
     if (!this.dead && !this.unlistenDrop)
       this.unlistenDrop = ctx.events.on('dropStart', (e) => {
-        if (e.ownerId !== this.id) this.pendingDrop = { to: { ...e.to }, radius: e.radius, duration: e.duration };
+        if (e.ownerId !== this.id) this.pendingDrop = { ownerId: e.ownerId, from: { ...e.from }, to: { ...e.to }, radius: e.radius, duration: e.duration };
       });
     this.now = ctx.time;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
@@ -424,7 +426,9 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.evadeTo && ctx.time <= this.evadeUntil) {
-      if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.evadeTo = null;
+      if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
+    } else if (this.evadeTo) {
+      this.endEvade(ctx); // expired: back to normal behaviour next step
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
@@ -850,6 +854,11 @@ export class HeavyActor implements EnemyActor {
       const next = { x: at.x + f.x * s, y: at.y, z: at.z + f.z * s };
       if (!this.lungeOk(ctx, at, next, false)) break;
       const g = ctx.physics.groundHeight(next.x, next.z, at.y + MOVE.stepHeight + 0.05);
+      // a rise it cannot mount (more than a step), or no room for its body at the stepped foot, ends the path
+      if (g.y - at.y > MOVE.stepHeight + 1e-6) break;
+      // (the body above a step's height must be free: a taller rise, a low beam or a wall stops it; a mountable step does not)
+      const foot = Math.max(at.y, g.y) + MOVE.stepHeight + 0.01;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: foot, z: next.z }, radius: R, height: H - MOVE.stepHeight - 0.05 }))) break;
       at = { x: next.x, y: g.y, z: next.z };
       travel += s;
     }
@@ -913,8 +922,22 @@ export class HeavyActor implements EnemyActor {
    * point outside the ring (leash, walls, footing, hazards respected). A committed one (wind-up / strike / recovery /
    * stagger) takes it. Nothing happens merely because the player is airborne.
    */
-  private onDropStart(ctx: SimContext, e: { to: Vec3; radius: number; duration: number }): void {
-    if (this.dead || this.action !== 'none') return;
+  private endEvade(ctx: SimContext): void {
+    this.evadeTo = null;
+    this.evadeRearmAt = ctx.time + HEAVY_AI.evadeRearm;
+  }
+
+  private onDropStart(ctx: SimContext, e: { ownerId: number; from: Vec3; to: Vec3; radius: number; duration: number }): void {
+    if (this.dead || this.action !== 'none' || this.aware !== 'alert') return;
+    if (ctx.time < this.evadeRearmAt || this.evadeTo) return;
+    const key = `${e.ownerId}:${e.from.x.toFixed(2)},${e.from.y.toFixed(2)},${e.from.z.toFixed(2)}`;
+    if (key === this.lastDive) return; // one reaction per dive
+    // only a living hostile it can perceive: the dive's origin in a clear line from its chest, or the player it sees
+    const owner = ctx.actors.find((a) => a.id === e.ownerId);
+    if (!owner || !owner.alive() || owner.faction === this.faction) return;
+    const seesOwner = (owner === ctx.player && this.seen) || ctx.physics.lineOfSight(this.chest(), e.from);
+    if (!seesOwner) return;
+    this.lastDive = key;
     if (distXZ(this.pos, e.to) >= e.radius + R) return;
     const out = e.radius + R + HEAVY_AI.evadeMargin;
     let ax = this.pos.x - e.to.x;
@@ -1113,8 +1136,8 @@ export class HeavyActor implements EnemyActor {
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.action === 'windup' && this.attack ? { telegraph: this.attack.telegraphKind } : {}),
-      // commit cue (contract PR #14, local cast until on main): its wind-ups are never interrupted by light hits
-      ...commitCue(!this.dead && this.action === 'windup'),
+      // commit cue: its wind-ups are never interrupted by light hits
+      telegraphCommitted: !this.dead && this.action === 'windup',
     };
   }
 
