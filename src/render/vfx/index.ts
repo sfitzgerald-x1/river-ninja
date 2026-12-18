@@ -20,9 +20,11 @@ class Stroke {
   color = ink;
 }
 const ghostPose = [
-  [0.3, 1.3, 0, 0, 0.44, 0.44], [0.1, 0.94, 0, 1.02, 0.92, 0.55], [-0.28, 1.19, 0, -0.14, 1.16, 0.14],
-  [0.39, 1.09, -0.18, 0.39, 0.69, 0.16], [-0.18, 0.99, 0.18, 0.36, 0.72, 0.17],
-  [-0.36, 0.39, -0.1, 0.73, 1.13, 0.28], [0.18, 0.54, 0.13, -0.21, 0.77, 0.32], [0.38, 0.28, 0.13, 1.63, 0.62, 0.22],
+  // Tucked head, curved back, folded legs and scarf tails. Overlap their wet cores.
+  [0.29, 0.83, 0, -0.57, 0.62, 0.57], [-0.04, 0.64, 0, -0.4, 1.03, 0.82],
+  [-0.47, 0.97, 0, -0.08, 1.64, 0.12], [-0.16, 0.45, 0.13, 0.7, 1.02, 0.48],
+  [0.11, 0.34, -0.08, -0.1, 0.83, 0.39], [-0.42, 0.27, 0, 0.27, 1.04, 0.24],
+  [-0.6, 0.57, 0.06, 0.16, 1.76, 0.19], [-0.52, 0.87, -0.09, -0.14, 1.53, 0.06],
 ];
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
@@ -30,7 +32,7 @@ class Fleck {
   color = ink; tile = Stamp.Bead;
 }
 
-/** Four bounded instanced draws: ground ink, swept volumes, ballistic solids, soft accents. */
+/** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
 export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
@@ -60,7 +62,7 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.stamps = new Batch(scene, this.flecks.length + 2 * this.strokes.length, 'stamps');
-    this.ribbons = new Batch(scene, 4 * this.strokes.length, 'ribbons');
+    this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, this.strokes.length, 'decals', this.stamps);
     this.drops = new Batch(scene, this.flecks.length, 'drops');
   }
@@ -115,15 +117,17 @@ export class InkVfx implements VfxSystem {
       f.gravity = tile === Stamp.Mist ? 0.2 : 9;
     }
   }
-  // Solid lozenges form a leaning head, torso, scarf, two arms and running legs.
-  // Store the world yaw, not the screen direction, so an orbit reveals the same pose.
+  // The shared VFX contract exposes no rig. Roll a compact cluster of strokes along the path.
   private ghost(s: Stroke) {
     const yaw = Math.atan2(s.dir.z, s.dir.x);
     for (let j = 0; j < ghostPose.length; j++) {
       const [x, y, z, angle, length, width] = ghostPose[j];
-      this.p.set(x, y, z).applyAxisAngle(up, -yaw).add(s.pos);
+      const spin = j === 2 || j >= 6 ? 0 : -s.age * 6;
+      this.p.set(x, y - 0.61, z).applyAxisAngle(front, spin);
+      this.p.y += 0.61;
+      this.p.applyAxisAngle(up, -yaw).add(s.pos);
       const f = this.particle(this.p, Stamp.Ghost, j === 2 ? red : ink, width, 0.29);
-      f.rotation = yaw; f.stretch = length; f.tilt = angle;
+      f.rotation = yaw; f.stretch = length; f.tilt = angle + spin;
     }
   }
   private shake(trauma: number) { this.trauma = unit(Math.max(trauma, this.trauma)); }
@@ -147,9 +151,10 @@ export class InkVfx implements VfxSystem {
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
     this.v.copy(e.dir).normalize();
-    this.scatter(e.pos, this.v, 52 * power, 6 * power, 0.129 * power, color);
-    this.scatter(e.pos, this.v, 11, 3.4, 0.066, ink, Stamp.Shard);
-    this.scatter(e.pos, this.v, 10, 4.3, 0.34, color, Stamp.Brush);
+    this.scatter(e.pos, this.v, 78 * power, 6 * power, 0.103 * power, color);
+    this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
+    this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
+    this.scatter(e.pos, this.v, 9, 2.9, 0.62, color, Stamp.Mist);
     if (color === gold) this.sparks(e.pos, this.v);
     // Only stamp a known supporting surface. Midair hits have no reliable ground Y in GameEvents.
     if (actor?.grounded) {
@@ -174,13 +179,20 @@ export class InkVfx implements VfxSystem {
     this.scatter(pos, up, 10 * power, 0.7 * power, 0.64 * power, water ? mist : ink, Stamp.Mist);
     this.scatter(pos, up, 16 * power, (water ? 3.5 : 1.6) * power, 0.064 * power, color);
     if (water) {
-      this.scatter(pos, up, 18, 3.9, 0.105, paper, Stamp.Brush);
-      for (let i = 0; i < 22; i++) {
-        this.v.copy(right).applyAxisAngle(up, i * 2.4);
-        this.p.copy(this.v).multiplyScalar(0.33 * power).add(pos);
-        const f = this.particle(this.p, Stamp.Brush, i % 3 ? blue : paper, 0.098, this.rand.range(0.24, 0.45));
-        f.vel.copy(this.v).multiplyScalar(2.74 * power); f.vel.y = this.rand.range(1.32, 4.62);
-        f.stretch = 4.7; f.gravity = 15;
+      this.scatter(pos, up, 48, 4.4, 0.073, paper);
+      this.scatter(pos, up, 14, 2.6, 0.57, blue, Stamp.Mist);
+      // Uneven plumes with a trail of increasingly dilute beads at the foot of each one.
+      for (let i = 0; i < 13; i++) {
+        this.v.copy(right).applyAxisAngle(up, i * 2.4 + this.rand.range(-0.47, 0.47));
+        this.p.copy(this.v).multiplyScalar(0.18 * power).add(pos);
+        const speed = this.rand.range(2.5, 5.45) * power, rise = this.rand.range(3.4, 7.9);
+        for (let j = 0; j < 7; j++) {
+          const t = 1 - j / 8;
+          const f = this.particle(this.p, j === 0 ? Stamp.Bead : j % 2 ? Stamp.Brush : Stamp.Mist, j % 3 || j === 0 ? blue : paper,
+            j === 0 ? 0.078 : j % 2 ? this.rand.range(0.063, 0.114) : 0.57 - 0.11 * t, this.rand.range(0.28, 0.51));
+          f.vel.copy(this.v).multiplyScalar(speed * t).applyAxisAngle(up, this.rand.range(-0.14, 0.14));
+          f.vel.y = rise * t; f.stretch = this.rand.range(1.1, 2.9); f.gravity = 15;
+        }
       }
     }
   }
@@ -293,7 +305,10 @@ export class InkVfx implements VfxSystem {
         const crest = (0.49 + s.power * 0.82) * (1 - t * t);
         this.arc(s, r, phase, tau + 0.11, 0.26 + 0.15 * s.power, crest, a, ink, crest * 0.4);
         this.arc(s, r * 1.04, phase + 3.1, tau, 0.095, 0.24, a, ink, 0.08);
-        this.arc(s, r * 0.91, phase - 2.5, tau, 0.048, 0.12, a, paper, crest * 0.57);
+        for (let i = 0; i < 5; i++) {
+          this.arc(s, r * (0.91 + 0.025 * Math.sin(i * 8)), phase + i * 1.29, 0.68 + 0.12 * i,
+            0.025 + i * 0.007, 0.08, a, paper, crest * (0.46 + 0.033 * i));
+        }
         // A second calligraphic pull runs vertically through the centre of the flat shock front.
         this.v.crossVectors(s.dir, s.normal).multiplyScalar(0.89)
           .addScaledVector(s.dir, 0.38).addScaledVector(s.normal, 0.26).normalize();
@@ -402,7 +417,7 @@ export class InkVfx implements VfxSystem {
       if (f.tile === Stamp.Ghost) {
         this.q.setFromAxisAngle(up, -f.rotation).multiply(this.roll.setFromAxisAngle(front, f.tilt));
         this.m.compose(f.pos, this.q, this.scale.set(f.stretch, f.size, f.size));
-        this.drops.add(this.m, f.color, 0.33 * fade, f.tile);
+        this.drops.add(this.m, f.color, 0.45 * fade, f.tile, f.tilt);
         continue;
       }
       f.pos.addScaledVector(f.vel, dt); f.pos.y -= f.gravity * dt * dt * 0.5; f.vel.y -= f.gravity * dt;
@@ -415,7 +430,13 @@ export class InkVfx implements VfxSystem {
       this.v.copy(f.vel).normalize();
       this.q.setFromUnitVectors(right, this.v).multiply(this.roll.setFromAxisAngle(right, f.rotation + f.age * 11));
       this.m.compose(f.pos, this.q, this.scale.set(size * f.stretch, size, size * (f.tile === Stamp.Shard ? 0.46 : 1)));
-      this.drops.add(this.m, f.color, unit(1.79 * fade), f.tile);
+      const alpha = unit(1.79 * fade);
+      this.drops.add(this.m, f.color, f.color === blue || f.color === mist ? 0.72 * alpha : alpha, f.tile, f.rotation);
+      if (f.tile === Stamp.Brush) {
+        this.tangent.subVectors(this.camera.position, f.pos).cross(this.v).normalize();
+        this.m.makeBasis(this.v, this.tangent, front).scale(this.scale.set(size * f.stretch * 2.1, size * 1.64, 1)).setPosition(f.pos);
+        this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
+      }
     }
     this.decals.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
   }

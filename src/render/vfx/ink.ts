@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
+import { inkUniforms, inkWash } from '../ink';
 import { glint, streak } from './brush';
 
 // Stamp values also classify the ballistic particles; only soft washes, highlights and spills need masks.
@@ -102,7 +103,7 @@ function sweepGeometry() {
 type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 // Instance transforms carry the event's world basis; no CPU vertex regeneration during a sweep.
 export class Batch {
-  readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial>;
+  readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
   private texture?: T.Texture;
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
@@ -110,57 +111,91 @@ export class Batch {
     const ribbon = kind === 'ribbons', drop = kind === 'drops';
     if (ribbon) this.texture = pull();
     else if (kind === 'stamps') this.texture = atlas();
-    const geometry = ribbon ? sweepGeometry() : drop ? new T.IcosahedronGeometry(0.5) : new T.PlaneGeometry();
+    const geometry = ribbon ? sweepGeometry() : drop ? new T.SphereGeometry(0.5, 10, 8).rotateZ(-Math.PI / 2) : new T.PlaneGeometry();
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
-    const material = new T.ShaderMaterial({
-      transparent: true, depthWrite: ribbon || drop, side: T.DoubleSide, forceSinglePass: true, toneMapped: false,
-      uniforms: { brush: { value: stamps?.texture ?? this.texture } },
-      vertexShader: `
+    const volume = ribbon || drop;
+    const makePass = (core: boolean) => {
+      const mat = new T.ShaderMaterial({
+        transparent: !core, depthWrite: core, side: drop ? T.FrontSide : T.DoubleSide, forceSinglePass: true, toneMapped: false,
+        uniforms: { brush: { value: stamps?.texture ?? this.texture } },
+        vertexShader: `
         attribute vec4 params;
         varying vec4 dye;
         varying vec2 st;
-        varying vec3 world;
+        varying vec3 world, rest;
         void main() {
           dye = vec4(instanceColor, params.x);
           ${drop ? `
-          st = vec2(0.);
+          st = vec2(position.x+.5, uv.x);
           vec3 p = position;
-          if (params.y == ${Stamp.Shard}.) p.z += p.x * .48 + .23 * abs(p.y);
-          else if (params.y == ${Stamp.Bead}.) p.yz *= 1. + p.x;` : ribbon ? `
+          // A round leading pool, drawn back to a hair by its velocity. Keep the UV seam closed.
+          if (params.y == ${Stamp.Shard}.) {
+            p.yz *= .75 - .86*abs(p.x); p.z += p.x * .48 + .23 * abs(p.y);
+          } else {
+            float bend = sin(params.z) * (.25 - p.x*p.x);
+            p.yz *= (.93 + p.x*1.05) * (1.+.085*sin(18.*p.x+params.z));
+            p.y += bend * .49;
+          }` : ribbon ? `
           st = uv;
           float angle = params.y + params.z * uv.x;
           float r = 1. - (.5 - position.y) * params.w;
-          vec3 p = vec3(r*cos(angle), r*sin(angle), position.z);` : `
+          float load = sin(uv.x*3.14159265);
+          float wave = sin(uv.x*22.+params.w) + .44*sin(uv.x*58.);
+          r += load * params.w * wave * .038;
+          vec3 p = vec3(r*cos(angle), r*sin(angle), position.z + load*wave*.029);` : `
           vec2 tile = vec2(mod(params.y,4.), 1.-floor(params.y/4.));
           st = (tile + mix(vec2(.01),vec2(.99),uv)) * vec2(.25,.5);
           vec3 p = position;`}
+          rest = position + vec3(0.,0.,${drop ? 'params.z' : '0.'});
           world = (modelMatrix * instanceMatrix * vec4(p, 1.)).xyz;
           gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
         }`,
-      fragmentShader: `
+        fragmentShader: `
         uniform sampler2D brush;
+        ${volume ? inkWash : ''}
         varying vec4 dye;
         varying vec2 st;
-        varying vec3 world;
+        varying vec3 world, rest;
         void main() {
           vec3 col = dye.rgb;
-          ${drop || ribbon ? `
-          // Derivatives follow the bent surface, including mirrored swings and nonuniform scales.
+          float a = dye.a;
+          ${volume ? `
           vec3 n = normalize(cross(dFdx(world), dFdy(world)));
-          vec3 v = normalize(cameraPosition - world);
-          vec3 sun = normalize(vec3(-.7,1.,-.46));
-          float wet = pow(max(0.,dot(n,normalize(v+sun))), 22.);
-          float edge = pow(1. - clamp(dot(v,n),0.,1.), 3.);
-          col *= .67 + .58 * max(0.,dot(n,sun));
-          col += vec3(.62,.76,.98) * (.15*wet + .078*edge);` : ''}
-          float a = ${drop ? '1.' : 'texture2D(brush, st).a'} * dye.a;
-          if (a < ${ribbon ? '.11' : '.006'}) discard;
+          float facing = abs(dot(n,normalize(cameraPosition-world)));
+          // Hairs run along the pull, not the view. Turbulence opens gaps in the outer wash.
+          vec4 grain = texture2D(inkMap,vec2(.7*st.x,rest.y*.82+rest.z*.37));
+          float load = grain.r*.44 + grain.g*.56;
+          float light = .62+.26*dot(n,vec3(-.58,.75,-.31));
+          col = loadInk(rest.yxz*vec3(.73,.87,.41), col, col*vec3(.41,.32,.38),light,1.-facing);
+          ${ribbon ? `
+          vec2 coord = st + vec2(0.,(load-.5)*.23);
+          float pressure = texture2D(brush,coord).a;
+          float bleed = texture2D(brush,vec2(st.x,.5+(st.y-.5)*.62)).a;
+          a *= max(pressure*smoothstep(.16,.44,load),.17*bleed);
+          if(dye.g > .72) a *= .7*smoothstep(.42,.67,load);
+          ` : `
+          float belly = 1.-pow(abs(2.*st.x-1.),2.);
+          float wet = .35*belly + .65*facing + (load-.5)*.84;
+          a *= mix(.11,1.,smoothstep(.22,.76,wet));
+          `}
+          // Only the densest pigment writes depth. Translucent hairs, ghosts and bleed never do.
+          ${core ? 'if(a<.93) discard; a=1.;' : 'if(a>=.93) discard;'}
+          ` : 'a *= texture2D(brush, st).a;'}
+          if (a < .012) discard;
           gl_FragColor = vec4(col, a);
           #include <colorspace_fragment>
         }`,
-    });
-    this.mesh = new T.InstancedMesh(geometry, material, capacity);
+      });
+      if (volume) Object.assign(mat.uniforms, inkUniforms(mat, 0.88, 3));
+      return mat;
+    };
+    // Share instance streams between the core and wash, so each stroke is uploaded once.
+    if (volume) {
+      const count = geometry.index!.count;
+      geometry.addGroup(0, count, 0); geometry.addGroup(0, count, 1);
+    }
+    this.mesh = new T.InstancedMesh(geometry, volume ? [makePass(true), makePass(false)] : makePass(false), capacity);
     this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
@@ -182,7 +217,10 @@ export class Batch {
     this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = this.params.needsUpdate = true;
   }
   dispose() {
-    this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.material.dispose();
+    this.mesh.removeFromParent(); this.mesh.dispose();
+    const material = this.mesh.material;
+    if (Array.isArray(material)) for (const m of material) m.dispose();
+    else material.dispose();
     this.mesh.geometry.dispose(); this.texture?.dispose();
   }
 }

@@ -46,7 +46,20 @@ describe('InkVfx', () => {
       if (p.getX(i) === 0.5) points.expandByPoint(new T.Vector3().fromBufferAttribute(p, i));
     }
     expect(points.max.z - points.min.z).toBeGreaterThan(0.5);
-    expect(drops.geometry.type).toBe('IcosahedronGeometry');
+    // First/last rows are coincident: no open seam. Caps converge to single points.
+    const row = (ribbons.geometry as T.PlaneGeometry).parameters.widthSegments + 1;
+    for (let i = 0; i < row; i++) {
+      const end = p.count - row + i;
+      expect(p.getY(i)).toBeCloseTo(p.getY(end), 6);
+      expect(p.getZ(i)).toBeCloseTo(p.getZ(end), 6);
+    }
+    for (let i = 0; i < p.count; i += row) {
+      for (const j of [i, i + row - 1]) expect(Math.hypot(p.getY(j), p.getZ(j))).toBeLessThan(1e-6);
+    }
+    expect(drops.geometry.type).toBe('SphereGeometry');
+    for (const mesh of [drops, ribbons]) {
+      expect(mesh.material).toMatchObject([{ transparent: false, depthWrite: true }, { transparent: true, depthWrite: false }]);
+    }
     bus.emit('chargeRelease', { pos, ownerId: 1, radius: 2, charge: 1 });
     // The initial dirt burst precedes the wave. Follow the last droplet off the crest.
     vfx.update(0.14, [], 0.14);

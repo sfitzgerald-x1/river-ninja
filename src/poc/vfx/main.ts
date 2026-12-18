@@ -7,10 +7,13 @@ import { Loop } from '../../core/loop';
 import { clamp, forwardFromYaw, v3, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
+import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
 import { rehearsal, contactShadows } from './study';
 
 const stage = createStage(), { scene, camera, canvas } = stage;
+const post = new InkPost();
+stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 const characters: CharacterRenderer = new InkCharacterRenderer();
@@ -163,24 +166,25 @@ function action(code: string) {
     case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
   }
 }
+const controls = new AbortController(), listeners = { signal: controls.signal };
 window.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) action(e.code);
-});
-window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); });
-window.addEventListener('blur', cancelAttack);
+}, listeners);
+window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); }, listeners);
+window.addEventListener('blur', cancelAttack, listeners);
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
   action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
 });
-window.addEventListener('mouseup', e => { if (!e.button) release(); });
-document.addEventListener('pointerlockchange', cancelAttack);
+window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
+document.addEventListener('pointerlockchange', cancelAttack, listeners);
 document.addEventListener('mousemove', e => {
   if (document.pointerLockElement === canvas && !view.paused) {
     yaw -= e.movementX * 0.005; pitch = clamp(pitch + e.movementY * 0.004, -0.06, 1.28);
   }
-});
+}, listeners);
 canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 3.65, 6.25); });
 
 function step(dt: number) {
@@ -231,6 +235,24 @@ function step(dt: number) {
   }
 }
 const origin = new T.Vector3();
+// A sightline from the player's torso to the requested orbit. Lift the camera only
+// across the arc occluded by a guard, with a shoulder of clearance on either side.
+function clearOrbit(radius: number) {
+  const x = aim.x + Math.sin(yaw) * radius * Math.cos(pitch) - player.pos.x;
+  const z = aim.z + Math.cos(yaw) * radius * Math.cos(pitch) - player.pos.z;
+  const len = Math.max(0.001, Math.hypot(x, z));
+  let elevation = Math.max(pitch, 0.01);
+  for (let i = 1; i < cast.length; i++) {
+    const foe = cast[i], dx = foe.pos.x - player.pos.x, dz = foe.pos.z - player.pos.z;
+    const along = (x * dx + z * dz) / len;
+    if (along < 0 || along > len + 1.6) continue;
+    const clearance = foe.height * 0.48;
+    const weight = clamp((clearance + 0.95 - Math.abs(x * dz - z * dx) / len) / 0.95, 0, 1);
+    const high = Math.atan2(foe.height + 0.18, Math.max(0.3, along - clearance));
+    elevation = Math.max(elevation, pitch + (high - pitch) * weight);
+  }
+  origin.setFromSphericalCoords(radius, Math.PI / 2 - elevation, yaw);
+}
 function render(alpha: number, dt: number) {
   const delta = view.paused || view.dead ? 0 : dt;
   hud.update(delta, view);
@@ -240,9 +262,9 @@ function render(alpha: number, dt: number) {
   const wide = player.anim === 'chargeSpin' ? 1 : player.charge;
   framing += (wide - framing) * (1 - Math.exp(-delta * 10));
   const radius = distance + framing * 1.24;
-  origin.setFromSphericalCoords(radius, Math.PI / 2 - pitch, yaw);
   aim.copy(player.pos); aim.x += 0.58 * (1 - framing); aim.y = 1.04 + player.pos.y * 0.56 - 0.32 * framing;
   aim.z -= 0.89 * (1 - framing);
+  clearOrbit(radius);
   camera.position.copy(aim).add(origin).add(vfx.shakeOffset()); camera.lookAt(aim);
   focus.copy(aim).addScaledVector(origin, -1.1 / radius);
   characters.sync(cast, delta, time); shadows();
@@ -250,9 +272,23 @@ function render(alpha: number, dt: number) {
   for (const s of shots) if (s.life > 0) visibleShots.push(s);
   characters.syncProjectiles(visibleShots, delta, time);
   vfx.update(delta, cast, time);
-  stage.renderer.render(scene, camera);
+  post.render(stage.renderer, scene, camera, time);
   const c = stage.beginOverlay();
   vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
   hud.draw(c, stage.width, stage.height, time, stage.project);
 }
-new Loop({ step, render }).start();
+const loop = new Loop({ step, render });
+loop.start();
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  loop.stop(); controls.abort(); vfx.dispose(); characters.dispose?.(); post.dispose();
+  scene.traverse(node => {
+    if (node instanceof T.DirectionalLight) node.shadow.dispose();
+    if (node instanceof T.InstancedMesh) node.dispose();
+    if (node instanceof T.Mesh) {
+      node.geometry.dispose();
+      if (Array.isArray(node.material)) node.material.forEach(m => m.dispose());
+      else node.material.dispose();
+    }
+  });
+  stage.renderer.dispose(); canvas.remove(); stage.overlay.remove();
+});
