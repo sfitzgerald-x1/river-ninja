@@ -258,8 +258,18 @@ describe('auto-target for throws (targeting.ts)', () => {
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(51); // the one in the way, not the one on the crosshair behind it
     front.pos = AT(-18.4, 6, p.pos.y); // 1.6 m off the line: clear
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
-    front.pos = AT(-19.6, 11.8, p.pos.y); // shoulder to shoulder with the target: does not hide it
+    front.pos = AT(-19.2, 12, p.pos.y); // shoulder to shoulder with the target (0.8 m beside it): does not hide it
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // DIAGONAL lines: a body is a box, wider across a diagonal than its half-width — the combat property's layout 498:
+    // the far one at (-22.63, 6.54), the near one at (-22.59, 4.46), 0.739 m from the line: a 0.3 m bolt clips its corner
+    back.pos = AT(-22.63, 6.54, p.pos.y);
+    front.pos = AT(-22.59, 4.46, p.pos.y);
+    const toBack = Math.hypot(-2.63, 6.54);
+    const diag = { cameraPos: origin, aimDir: { x: -2.63 / toBack, y: 0, z: 6.54 / toBack } }; // aimed dead at the far one
+    expect(pickThrowTarget(w.ctx(), p, origin, diag)?.id).toBe(51);
+    front.pos = AT(-23.6, 4.46, p.pos.y); // a metre further from the line: clear
+    expect(pickThrowTarget(w.ctx(), p, origin, diag)?.id).toBe(50);
+    back.pos = AT(-20, 12, p.pos.y);
     // ON SCREEN by the real projection: the same layout at three window shapes (camera 3 m behind, looking +Z, 60° FOV)
     const cam = { x: -20, y: origin.y + 0.4, z: -3 };
     const view = (aspect: number) => ({ cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 }, fovY: Math.PI / 3, aspect });
