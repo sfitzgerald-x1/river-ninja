@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
+import { caneCurve } from './bamboo';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, River } from '../../core/contract';
 import { Rng } from '../../core/math';
@@ -99,16 +100,20 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef USE_INSTANCING
+        ${caneCurve}
+      #endif
       void main(){
         vec4 local=vec4(position,1.);
         tint=color.rgb;
         #ifdef USE_INSTANCING
-          local=instanceMatrix*local;
           // Only trunks and canes store a random seed in blue. Moving
           // instance batches (paper charms) need their original pigment.
           #ifdef USE_COLOR_ALPHA
+            if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
           #endif
+          local=instanceMatrix*local;
         #endif
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA

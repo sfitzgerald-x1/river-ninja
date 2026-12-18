@@ -7,6 +7,16 @@ import { portalPosts } from './portal';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
+/** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
+export function stoneLedge(height: number, tag: Solid['tag']) {
+  return {
+    cap: Math.min(height * .45, tag === 'fort-wall' ? .45 : .07),
+    halfTrim: .05,
+    end: { cap: .04, trim: .08 },
+    broad: { cap: .06, trim: .09 },
+  };
+}
+
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
@@ -41,8 +51,8 @@ export class Forms extends Architecture {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
-  private origin = new T.Vector3();
-  private scale = 1;
+  protected origin = new T.Vector3();
+  protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
@@ -133,7 +143,9 @@ export class Forms extends Architecture {
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
     const sides = cane ? 16 : 12, base = this.points.length / 3;
-    const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
+    // The 6 m cane template has a ring at the soil (0.6 m) and seven
+    // more along its arc. The leader translates as a single section.
+    const rings = cane ? [0, .1*h, .14*h, .19*h, .25*h, .31*h, .38*h, .45*h, .51*h, h] : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
@@ -215,7 +227,7 @@ export class Forms extends Architecture {
         }
       }
     } else if (s.material === 'stone') {
-      const cap = Math.min(h * .45, s.tag === 'fort-wall' ? .45 : .07);
+      const { cap, halfTrim, end, broad } = stoneLedge(h, s.tag);
       this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
       if (w < d) this.yaw = Math.PI / 2;
       const width = Math.max(w, d), depth = Math.min(w, d);
@@ -226,8 +238,8 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.box(tile, 0, h - cap / 2, 0, width + .08, cap, depth + .12);
-      this.box(ink, 0, h - cap, 0, width + .16, .10, depth + .18);
+      this.box(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
+      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;

@@ -12,7 +12,8 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { StubPlayer } from '../shared/testing/stubs';
 import { COMBAT, MOVE } from '../shared/tuning';
 import { STRIKE_PROGRESS } from './playerCombat';
-import { AT, dummy, makeArena, stepAt } from './testing';
+import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
+import { DEPTH, DEPTH_OFF } from './depth';
 
 const PLAYERS: [string, (o: PlayerOptions) => PlayerActor][] = [
   ['stub', (o) => new StubPlayer(o)],
@@ -131,7 +132,7 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     expect(w.p.pos.y).toBeGreaterThan(6.3);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.ds[0].alive()).toBe(false);
@@ -174,7 +175,7 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     expect(w.events('lockOn')).toEqual([{ targetId: null }]);
   });
 
-  it('lock strafe: the body keeps facing the target while moving sideways', () => {
+  it('lock-on no longer strafes: locked and idle the body faces where it runs; during a swipe and lockFaceHold after it, the target', () => {
     const w = makeArena(make, AT(-20, 0), 0, [dummy(50, AT(-20, 8))]);
     w.settle();
     const i = w.input([], ['lock']);
@@ -184,10 +185,20 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     const x0 = w.p.pos.x;
     w.step(w.input(['right']), 40); // camera yaw 0: right = −X
     expect(w.p.pos.x).toBeLessThan(x0 - 1.5);
-    expect(Math.abs(angleDiff(w.p.yaw, yawToward(w.p.pos, w.ds[0].pos)))).toBeLessThan(0.25);
-    expect(w.p.view().targetId).toBe(50);
-    expect(w.directives.at(-1)!.faceYaw).toBeCloseTo(yawToward(w.p.pos, w.ds[0].pos), 1);
+    expect(w.directives.at(-1)!.faceYaw).toBeUndefined();
+    expect(Math.abs(angleDiff(w.p.yaw, -Math.PI / 2))).toBeLessThan(0.25); // facing −X: where it runs
+    expect(w.p.view().targetId).toBe(50); // the lock itself is kept
     expect(chestOf(w.ds[0]).z).toBeCloseTo(w.kit.combat.hud().lockOn!.z, 5);
+    // a swipe faces the target (snapYaw on its first frame, faceYaw while it runs and lockFaceHold after)
+    w.step(w.input(['right'], ['attack']));
+    expect(w.directives.at(-1)!.snapYaw).toBeCloseTo(yawToward(w.p.pos, w.ds[0].pos), 1);
+    let n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 60) w.step();
+    const end = w.directives.length;
+    w.step(emptyInput(), stepAt(COMBAT.lockFaceHold) + 3);
+    const after = w.directives.slice(end);
+    expect(after.slice(0, stepAt(COMBAT.lockFaceHold) - 1).every((d) => d.faceYaw !== undefined)).toBe(true);
+    expect(after.at(-1)!.faceYaw).toBeUndefined();
   });
 });
 
@@ -217,7 +228,8 @@ describe('combat on the real parkour player', () => {
     const w = makeArena(real, AT(15, 78.4), 0); // the climbable cliff face is at z 80
     w.settle();
     w.step(w.input([], ['attack']));
-    w.step(w.input(['attack']), 25);
+    let k = 0;
+    while (w.kit.combat.phase() !== 'windup' && k++ < 60) w.step(w.input(['attack'])); // the swipe (a whiff: longer) ends, the hold winds up
     expect(w.kit.combat.phase()).toBe('windup');
     w.clear();
     w.step(w.input(['attack', 'forward', 'jump'], ['jump']));
@@ -311,6 +323,9 @@ describe('combat on the real parkour player', () => {
           i.move = { x: 0, y: w.p.pos.y < 6.8 ? 1 : 0 };
           return i;
         };
+        // the charge starts from an air swipe pressed while RISING (a press while falling from this height would be the
+        // drop attack): a short upward kick, then the press, then the hold
+        if (charging) w.p.vel.y = 5;
         w.step(toward(w.input([], charging ? ['attack'] : [])));
         let n = 0;
         let charged = false;
@@ -364,7 +379,7 @@ describe('combat on the real parkour player', () => {
     expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
   });
 
-  it('from a climb: the prompt shows above an unaware target, E lets go and plunges to the kill', () => {
+  it('from a climb: the prompt shows above an unaware target, attack lets go and plunges to the kill', () => {
     // climbing, the feet are at z ≈ 79.65: the target stands 2.25 m out from the wall (within assassinAboveRadius)
     const w = makeArena(real, AT(15, 78.4), 0, [dummy(50, AT(15, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
@@ -374,7 +389,7 @@ describe('combat on the real parkour player', () => {
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     expect(w.m.mode).toBe('climb');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.m.mode).not.toBe('climb'); // let go
     n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -382,7 +397,7 @@ describe('combat on the real parkour player', () => {
     expect(w.ds[0].alive()).toBe(false);
   });
 
-  it('from a ledge hang under the 6.4 m ledge: E lets go and plunges to the kill', () => {
+  it('from a ledge hang under the 6.4 m ledge: attack lets go and plunges to the kill', () => {
     const w = makeArena(real, AT(0, 78.4), 0, [dummy(50, AT(0, 77.4), { awareness: 'unaware', hp: 30 })]);
     w.settle();
     jumpOnto(w, 80);
@@ -397,7 +412,7 @@ describe('combat on the real parkour player', () => {
     expect(w.m.mode).toBe('ledgeHang');
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     expect(w.m.mode).not.toBe('ledgeHang');
     n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
@@ -406,7 +421,7 @@ describe('combat on the real parkour player', () => {
 });
 
 describe('the POC plunge demo is reachable by parkour', () => {
-  it('get up the crate stack at (10, 28) by jumping onto each crate (dummy already in place), then E plunges onto it', () => {
+  it('get up the crate stack at (10, 28) by jumping onto each crate (dummy already in place), then attack plunges onto it', () => {
     const w = makeArena((o) => createPlayer(o), AT(14, 28.85), -Math.PI / 2, [dummy(62, AT(12.4, 28), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })]);
     w.setCamera(-Math.PI / 2); // facing −X: forward = −X
     w.settle();
@@ -439,7 +454,7 @@ describe('the POC plunge demo is reachable by parkour', () => {
     expect(w.ds[0].alive()).toBe(true);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
@@ -463,7 +478,7 @@ describe('silent assassinations on the real player (directive side; the motor-si
     const w = makeArena((o) => createPlayer(o), AT(0, 79.05, 6.45), Math.PI, [dummy(50, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
     w.settle();
     w.clear();
-    w.step(w.input([], ['interact']));
+    w.step(w.input([], ['attack']));
     let n = 0;
     while (w.kit.combat.phase() !== 'idle' && n++ < 120) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
@@ -476,7 +491,7 @@ describe('silent assassinations on the real player (directive side; the motor-si
     b.settle();
     b.step(b.input(['sneak']), 15);
     b.clear();
-    b.step(b.input(['sneak'], ['interact']));
+    b.step(b.input(['sneak'], ['attack']));
     n = 0;
     while (b.kit.combat.phase() !== 'idle' && n++ < 120) b.step(b.input(['sneak']));
     expect(b.events('assassinate')).toHaveLength(1);
@@ -486,10 +501,18 @@ describe('silent assassinations on the real player (directive side; the motor-si
   });
 });
 
-describe('buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer)', () => {
+for (const [label, cfg, whiffLock] of [
+  ['plain swipes (depth off): the ordinary cancel point', DEPTH_OFF, false],
+  ['depth ON: a whiff moves the cancel point to the end of its dodge / jump lock (extended boundary)', { whiffCost: true, rhythm: true, riposte: true, footPlant: true }, true],
+] as const)
+describe(`buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer) — ${label}`, () => {
+  // pins the cancel / buffer ORDERING on swipes swung at air, chained at their cancel points
+  useDepth(cfg);
   const real = (o: PlayerOptions) => createPlayer(o);
-  const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery;
-  const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
+  const extra = whiffLock ? DEPTH.whiffRecoverExtra : 0;
+  const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery + extra;
+  const cancelAt = (k: number) =>
+    stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active + (whiffLock ? DEPTH.whiffDodgeLock : 0)));
   /** Ground swipe `k` of the combo started this step (tick 0); returns the arena. */
   const atEntry = (k: number) => {
     const w = makeArena(real, AT(-20, 0, -6), 0);
@@ -548,6 +571,8 @@ describe('buffered jump-cancel on the real player (the motor keeps a press for M
 });
 
 describe('a queued attack never eats the jump-cancel (real player)', () => {
+  // the same ordering rules on plain swipes; see the note on the block above
+  useDepth(DEPTH_OFF);
   const real = (o: PlayerOptions) => createPlayer(o);
   const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
   const total = (k: number) => stepAt(COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery);

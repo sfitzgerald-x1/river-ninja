@@ -311,6 +311,12 @@ export interface PlayerActor extends Actor {
   grantAbility?(id: AbilityId): void;
   clearAbilities?(): void;
   restore?(ctx: SimContext): void;
+  /**
+   * Optional (ink caches, plan §11.11): heal a LIVING player by up to `pips`, never above the maximum. Returns the
+   * pips actually healed (0 at full HP or when dead), so the game spends the pickup and emits `pickup` only when
+   * the return value is > 0. No event is emitted by the player.
+   */
+  heal?(pips: number): number;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>
