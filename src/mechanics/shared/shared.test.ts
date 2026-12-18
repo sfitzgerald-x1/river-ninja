@@ -1022,3 +1022,25 @@ describe('castBreakOf: one cast-break rule for casting bosses', () => {
     }
   });
 });
+
+import { anyEngaged } from './engagement';
+describe('anyEngaged (regeneration only out of combat)', () => {
+  it('true while a living hostile reports any awareness but unaware; actors without awareness(), the dead and allies never count', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const ally = new StubPlayer({ spawn: AT(-18, 0) }); // same faction: never counts
+    const guard = new TrainingDummy({ id: 70, pos: AT(-15, 9), awareness: 'unaware' });
+    const prop = new TrainingDummy({ id: 71, pos: AT(-12, 9) });
+    (prop as unknown as { awareness?: unknown }).awareness = undefined; // a prop: publishes no awareness
+    for (const a of [p, ally, guard, prop]) sim.add(a);
+    expect(anyEngaged(ctx(), p)).toBe(false);
+    for (const s of ['suspicious', 'searching', 'alert'] as const) {
+      (guard as unknown as { aware: string }).aware = s;
+      expect(guard.awareness()).toBe(s);
+      expect(anyEngaged(ctx(), p)).toBe(true);
+    }
+    guard.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 9_999, heavy: true, pos: guard.pos, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } } as never, ctx());
+    expect(guard.alive()).toBe(false);
+    expect(anyEngaged(ctx(), p)).toBe(false); // the dead do not count
+  });
+});
