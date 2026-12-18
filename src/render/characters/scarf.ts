@@ -156,11 +156,14 @@ export class Scarf {
     const step = clamp(dt, 0, 0.067),
       iterations = Math.max(1, Math.ceil(step * 90));
     const h = step / iterations;
+    const berserk = v.kind === 'player' && v.berserk;
+    // Stop forcing the cloth immediately, retaining its simulated momentum.
+    if (!berserk) this.rage = 0;
     for (let j = 1; j <= iterations && step > 0; j++) {
       pts[0].lerpVectors(this.start, neck, j / iterations);
       const drag = Math.exp(-h * 14);
       // Integrate rather than multiplying global time by a changing speed.
-      this.rage = damp(this.rage, v.kind === 'player' && v.berserk ? 1 : 0, 15, h);
+      if (berserk) this.rage = damp(this.rage, 1, 15, h);
       this.gustPhase += (wind * 4.8 + this.rage * 10) * h;
       for (let i = 1; i < count; i++) {
         const p = pts[i],

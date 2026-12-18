@@ -162,7 +162,13 @@ export class Motion {
     }
     const red = v.kind === 'ninja';
     const strength = red ? 0.74 : 1;
-    this.rage = damp(this.rage, v.kind === 'player' && v.berserk ? 1 : 0, 19, dt);
+    if (v.kind === 'player' && v.berserk) this.rage = damp(this.rage, 1, 19, dt);
+    else if (this.rage > 0) {
+      this.rage = 0;
+      // restore() may have just captured the hunch for a gait transition.
+      this.spine.previous.identity();
+      this.head.previous.identity();
+    }
     // Differentiate velocity, not facing: locking on or moving the camera
     // while standing still must not tip the character. Filter over ~70 ms.
     if (dt > 0 && known) {

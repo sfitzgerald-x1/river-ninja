@@ -63,7 +63,9 @@ class ActorInk {
     scene.add(this.root, this.scarf.mesh);
   }
   update(v: CharacterView, dt: number, time: number) {
-    const presence = clamp(v.presence ?? 1, 0, 1);
+    // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
+    const heldPhase = this.kind === 'player' && v.phased;
+    const presence = heldPhase ? 1 : clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
     // The run study keeps the underlying idle/throw pose on a directional
@@ -79,7 +81,7 @@ class ActorInk {
     // A held Phase is not a portal: keep the silhouette, cloth and held
     // weapon registered. Only the directional blink peels the rig apart.
     if (this.kind === 'player') {
-      this.ghost = entering || v.anim === 'dead' ? 0 : v.phased ? 1 : Math.max(0, this.ghost - dt / 0.2);
+      this.ghost = entering || v.anim === 'dead' ? 0 : heldPhase ? 1 : Math.max(0, this.ghost - dt / 0.2);
       this.wash.ghost.value = smoothstep(0, 1, this.ghost);
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
