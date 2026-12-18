@@ -3090,28 +3090,44 @@ export class Motor implements MotorView {
     return true;
   }
 
-  /** Mantle onto a ledge along a validated collision-free path; false (nothing changes) when no path fits. */
-  /**
-   * A living body (enemy, dummy…) stands where a vault / mantle would land: centres closer than the two radii (review:
-   * a vault onto a blade brought centres to 0.44 m). Moving occupants are re-checked before the final pose.
-   */
-  /** Pick 2 / v4.8: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player? (exact
-   *  for circles: the centre, the four corners and the footprint point nearest each hostile patch, via burns()) */
+  /** Pick 2 / v4.8 / v4.10: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player?
+   *  (per hostile patch: patchBurns) */
   private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
     // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
     // started in)
     return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
   }
-  /** v4.9: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? (the field's own rule: within its
-   *  radius, inside its height band, not in water — exact for the circle: the footprint point nearest its centre) */
+  /**
+   * v4.9 / v4.10: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? The field's own rule per point
+   * (within the radius, inside the height band, and DRY — water deeper than FIRE.waterDepth puts that point out), and
+   * the patch is unsafe if ANY point of the grown footprint inside it is dry. Sampled: the centre, the four corners,
+   * the four edge midpoints and the point nearest the patch centre; when every one of those inside the patch is
+   * submerged (it might still hide a dry point between them), a 5 cm grid over the grown footprint decides — only a
+   * fully submerged overlap is safe.
+   */
   private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
     if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
     const r = BODY_R + grow;
-    const x = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
-    const z = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
-    if (Math.hypot(x - v.pos.x, z - v.pos.z) > v.radius) return false;
-    const w = ctx.physics.waterAt(x, z);
-    return !(w && w.depth > FIRE.waterDepth);
+    const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
+    const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
+    if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
+    const inside = (x: number, z: number) => Math.hypot(x - v.pos.x, z - v.pos.z) <= v.radius;
+    const dry = (x: number, z: number) => {
+      const w = ctx.physics.waterAt(x, z);
+      return !(w && w.depth > FIRE.waterDepth);
+    };
+    const named: [number, number][] = [[nx, nz], [q.x, q.z]];
+    for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) named.push([q.x + sx * r, q.z + sz * r]);
+    for (const [x, z] of named) if (inside(x, z) && dry(x, z)) return true;
+    // every named point inside the patch is submerged: establish that the whole overlap is (a 5 cm grid)
+    const n = Math.max(2, Math.ceil((2 * r) / 0.05));
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; j <= n; j++) {
+        const x = q.x - r + (2 * r * i) / n;
+        const z = q.z - r + (2 * r * j) / n;
+        if (inside(x, z) && dry(x, z)) return true;
+      }
+    return false;
   }
   /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
   private footLandY(ph: SimContext['physics'], p: Vec3): number {
@@ -3121,6 +3137,11 @@ export class Motor implements MotorView {
     return y + LOCAL.restEps;
   }
 
+  /** Mantle onto a ledge along a validated collision-free path; false (nothing changes) when no path fits. */
+  /**
+   * A living body (enemy, dummy…) stands where a vault / mantle would land: centres closer than the two radii (review:
+   * a vault onto a blade brought centres to 0.44 m). Moving occupants are re-checked before the final pose.
+   */
   private occupied(p: Vec3, h: number): boolean {
     for (const a of this.ctx.actors) {
       if (a.id === this.id || !a.alive()) continue;
