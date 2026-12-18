@@ -16,7 +16,7 @@ import type { Player } from '../../player';
 import { aimedAt } from '../../ronin/bots';
 import { fireField } from '../../shared/fire';
 import { ABILITY, COMBAT, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
-import { MASTER_AI, MASTER_SCALE } from './master';
+import { MASTER_AI, REACH_DELTA } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
@@ -510,9 +510,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       return aimedAt(p, m, []);
     }
     // otherwise: wait just outside his chain range, facing him — and drift away from the walls
-    // (SHOGUN-PRESENCE) the band scales with the swordsman the bot SEES: a bigger body, a longer blade
-    if (d < 3.4 * MASTER_SCALE) return aimedAt(p, m, [escape(2.0)]);
-    if (d > 4.6 * MASTER_SCALE) return aimedAt(p, m, ['forward']);
+    // (SHOGUN-PRESENCE) the band follows the swordsman the bot SEES: a longer blade, kept that much farther away
+    if (d < 3.4 + REACH_DELTA) return aimedAt(p, m, [escape(2.0)]);
+    if (d > 4.6 + REACH_DELTA) return aimedAt(p, m, ['forward']);
     {
       const r = m.arenaRect();
       const clear = Math.min(p.pos.x - r.x0, r.x1 - p.pos.x, p.pos.z - r.z0, r.z1 - p.pos.z);

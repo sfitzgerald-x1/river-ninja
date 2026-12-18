@@ -67,16 +67,21 @@ export const RUSH_HALF = M.rush.halfWidth * MASTER_SCALE;
 export const RUSH_MIN = M.rush.minRange * MASTER_SCALE;
 /** His step height (stairs, kerbs, his clearance checks), scaled with him. */
 const STEP = MOVE.stepHeight * MASTER_SCALE;
+/** TIP INVARIANCE (the Lead's ruling): his reach grows by REACH_DELTA, and every stand-off tied to his reach moves by the
+ *  same amount, ADDITIVELY — he fights from REACH_DELTA farther, so the blade's tip lands where it lands at 1.0× relative
+ *  to the player and the player's answers (a roll back, a sidestep, stepping in) keep their windows. His stride per cut
+ *  and every lunge / close-in speed stay unscaled. */
+export const REACH_DELTA = CHAIN_RANGE - M.chain.range;
 
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
   scale: MASTER_SCALE, // (SHOGUN-PRESENCE) the one size constant — see MASTER_SCALE
   vision: { range: 30, halfAngleDeg: 85, upDeg: 60, downDeg: 60, eyeHeight: MH - 0.15 },
   feel: 3.0, // m: he feels a player this close even out of sight
-  chainRange: 3.0 * MASTER_SCALE, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step) (his reach: scaled)
-  circleRange: [2.4 * MASTER_SCALE, 3.4 * MASTER_SCALE] as readonly number[], // (tied to his reach: scaled)
+  chainRange: 3.0 + REACH_DELTA, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step) (+ the reach delta)
+  circleRange: [2.4 + REACH_DELTA, 3.4 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   circleSpeed: 3.2,
-  cutStep: 0.6 * MASTER_SCALE, // m he steps with each cut (his stride: scaled)
+  cutStep: 0.6, // m he steps with each cut (unscaled: tip invariance)
   cutStepTime: 0.12,
   cutKnockback: 5,
   reaimDeg: 60, // max re-aim between cuts
@@ -98,7 +103,7 @@ export const MASTER_AI = {
   // hesitations last ≤ hesitateMax, at most one per exchange when hesitateOnce
   tempoMax: 1.0 as number,
   tempoRange: 6,
-  commitRange: 3.0 * MASTER_SCALE, // (his reach: scaled)
+  commitRange: 3.0 + REACH_DELTA, // (+ the reach delta)
   hesitateMax: 0.3,
   hesitateOnce: true as boolean,
   yieldPerChain: 0.3, // m he gives to a body pressing into him, per chain / contact (job 3.2 B2)
@@ -128,12 +133,12 @@ export const MASTER_AI = {
   unreachableReset: 20, // s unreachable → the encounter resets
   latchDwell: 0.5, // s the player must stand GROUNDED on reachable ground before the latch ends (job 3.8b)
   roarClear: 0.4, // m kept from the last safe point when the roar's push is shortened
-  windupCloseTo: 1.2 * MASTER_SCALE, // m: during the chain's tell he closes in to this… (tied to his reach: scaled)
+  windupCloseTo: 1.2 + REACH_DELTA, // m: during the chain's tell he closes in to this… (+ the reach delta)
   windupCloseSpeed: M.runSpeed, // …at his full run (a backing player is caught; a roll still beats it)
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
-  sidestepDist: 2.2 * MASTER_SCALE, // (his stride: scaled)
+  sidestepDist: 2.2, // (unscaled)
   boltDodgeCooldown: 4,
   boltSpeed: 17,
   boltRadius: 0.3,
@@ -145,8 +150,8 @@ export const MASTER_AI = {
   fireCoverageCap: 0.3,
   fireChanceClose: 0.35, // phase 2+: share of attack decisions that are a cast when fire is ready
   stunDamageMul: 1.5,
-  antiAir: { telegraph: 0.4, radius: 1.8 * MASTER_SCALE, lift: 2.6 * MASTER_SCALE, damage: 1, recover: 0.6, minAbove: 1.2 * MASTER_SCALE, maxDist: 3.0 * MASTER_SCALE }, // (his reach: scaled)
-  stepRadii: [1.7, 2.0, 2.3] as readonly number[],
+  antiAir: { telegraph: 0.4, radius: 1.8 + REACH_DELTA, lift: 2.6 * MASTER_SCALE, damage: 1, recover: 0.6, minAbove: 1.2 * MASTER_SCALE, maxDist: 3.0 + REACH_DELTA }, // (reach + the delta; lift / height × scale)
+  stepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   stepBands: [-1.0, -2.6] as readonly number[],
   stepVanish: 0.3,
   lostSightTime: 1.5,
@@ -1535,7 +1540,8 @@ export class ShogunMaster implements BossActor {
    */
   private reachable(ctx: SimContext, tp: Vec3): boolean {
     const b = this.blinker();
-    const floor = findPortal(ctx, b, tp, false, { radii: [1.6, 2.0, 2.4], bands: [], passes: [{ radii: [1.6, 2.0, 2.4], below: -1.2, above: 0.4 }] });
+    const rr = [1.6 + REACH_DELTA, 2.0 + REACH_DELTA, 2.4 + REACH_DELTA]; // (+ the reach delta, as his landings)
+    const floor = findPortal(ctx, b, tp, false, { radii: rr, bands: [], passes: [{ radii: rr, below: -1.2, above: 0.4 }] });
     if (floor && Math.abs(floor.y - this.pos.y) <= STEP + 0.6) return true;
     if (this.phase === 3 && findPortal(ctx, b, tp, false, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }) !== null) return true;
     return false;
@@ -1565,7 +1571,7 @@ export class ShogunMaster implements BossActor {
     // the cut STEPS into the player: as far as he is beyond 2 m (0.6–1.6 m) — after the planted pause a backing player is
     // still reached (a roll still beats it: the tell is unchanged)
     const tg = this.lastCtx?.player;
-    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - 2.0, MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep;
+    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - (2.0 + REACH_DELTA), MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep; // (tip invariance: + the reach delta)
     const dmg = this.cutIndex === 2 ? M.chain.lastDamage : M.chain.damage;
     const ahead = this.cutIndex === 0 ? Math.min(this.stepDist, MASTER_AI.cutAhead) : 0;
     this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, M.chain.arcDeg, dmg, this.cutIndex, undefined, ahead);
@@ -1625,7 +1631,8 @@ export class ShogunMaster implements BossActor {
     let to: Vec3 | null = null;
     for (const s of [1, -1]) {
       for (const r of [MASTER_AI.sidestepDist, MASTER_AI.sidestepDist * 0.6]) {
-        const c = { x: p.pos.x + (ax / l) * 1.6 + side.x * s * r, y: this.pos.y, z: p.pos.z + (az / l) * 1.6 + side.z * s * r };
+        // (tip invariance) 1.6 m from the player + the reach delta: his longer blade lands where it lands at 1.0×
+        const c = { x: p.pos.x + (ax / l) * (1.6 + REACH_DELTA) + side.x * s * r, y: this.pos.y, z: p.pos.z + (az / l) * (1.6 + REACH_DELTA) + side.z * s * r };
         if (this.glideOk(ctx, c)) {
           to = c;
           break;

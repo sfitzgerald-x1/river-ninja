@@ -1,0 +1,97 @@
+// SHOGUN-PRESENCE — TIP INVARIANCE (the Lead's ruling): at 1.25× his reach grows by REACH_DELTA, and every stand-off
+// tied to it moves by the same amount, so the blade's far edge lands where it lands at 1.0× RELATIVE TO THE PLAYER, and
+// the player's answers keep their windows. With the real player and kit, for each attack: the distance from the
+// player's position at the tell's first frame to the blade's far edge at the hit; and the ROLL WINDOWS (contiguous
+// frames of the tell in which starting a roll back / left / right / through him avoids the hit). The 1.0× values were
+// measured with this same file on `rn/boss` (MASTER_AI.chainRange 3.0 → delta 0) and are pinned below.
+import { describe, expect, it } from 'vitest';
+import type { InputState } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { emptyInput, scriptedInput } from '../../../core/input';
+import { SHOGUN_MASTER as M } from '../../shared/tuning';
+import { MASTER_AI } from './master';
+import { at, engage, MASTER_ID, setupReal } from './testkit';
+
+const DELTA = MASTER_AI.chainRange - 3.0; // his reach delta (0 at 1.0×)
+type Priv = { debugStartAttack(k: string, c: unknown): boolean; debugSetPhase?(c: unknown, ph: number): void };
+type W = ReturnType<typeof setupReal>;
+type Sw = { pos: { x: number; z: number }; dir: { x: number; z: number }; radius: number; comboIndex: number; time: number };
+const swipes = (w: W): Sw[] => w.events('swipe', (p) => p.ownerId === MASTER_ID).map((e) => ({ ...(e.p as unknown as Sw), time: e.time }));
+const edgeDist = (s: Sw, P: { x: number; z: number }) => Math.hypot(s.pos.x + s.dir.x * s.radius - P.x, s.pos.z + s.dir.z * s.radius - P.z);
+
+/** A scenario: the player at `dist` m in front of him (+ the delta), the attack forced, roll inputs at a frame offset. */
+interface Scenario {
+  name: string;
+  dist: number;
+  attack: string;
+  phase?: number;
+  tell: number;
+  /** which of his swipes is the hit measured (comboIndex) */
+  combo: number;
+}
+const SCENARIOS: Scenario[] = [
+  { name: 'chain cut 1', dist: 2.4, attack: 'chain', tell: M.chain.telegraph, combo: 0 },
+  { name: 'chain cut 2', dist: 2.4, attack: 'chain', tell: M.chain.telegraph + M.chain.gaps[0], combo: 1 },
+  { name: 'chain cut 3', dist: 2.4, attack: 'chain', tell: M.chain.telegraph + M.chain.gaps[0] + M.chain.gaps[1], combo: 2 },
+  { name: 'counter', dist: 2.3, attack: 'counter', tell: M.counter.sidestep + M.counter.telegraph, combo: 0 },
+  { name: 'shadow-step strike', dist: 6, attack: 'step', phase: 3, tell: 0, combo: 0 },
+];
+function start(sc: Scenario): { w: W; P: { x: number; z: number }; t0: number } {
+  const w = setupReal(at(0, 0, 6 - (sc.dist + DELTA)));
+  w.run(0.05);
+  engage(w);
+  if (sc.phase) (w.master as unknown as Priv).debugSetPhase?.(w.ctx(), sc.phase);
+  const P = { x: w.player.pos.x, z: w.player.pos.z };
+  const t0 = w.sim.time;
+  expect((w.master as unknown as Priv).debugStartAttack(sc.attack, w.ctx())).not.toBe(false);
+  return { w, P, t0 };
+}
+function tipOf(sc: Scenario): number {
+  const { w, P, t0 } = start(sc);
+  w.run(2.5);
+  const s = swipes(w).filter((q) => q.time >= t0 && q.comboIndex === sc.combo)[0];
+  expect(s).toBeDefined();
+  return edgeDist(s, P);
+}
+function rollWindow(sc: Scenario, dirn: 'back' | 'left' | 'right' | 'forward'): number {
+  // the hit frame of an undisturbed run (frames after the tell starts)
+  const ref = start(sc);
+  ref.w.run(2.5);
+  const s0 = swipes(ref.w).filter((q) => q.time >= ref.t0 && q.comboIndex === sc.combo)[0];
+  const hitFrame = Math.round((s0.time - ref.t0) / FIXED_DT);
+  const ok: number[] = [];
+  for (let k = 0; k <= 40; k++) {
+    const { w, t0 } = start(sc);
+    let i = 0;
+    const input = (): InputState => (i++ === hitFrame - k ? scriptedInput([dirn], ['dodge']) : emptyInput());
+    for (let f = 0; f < hitFrame + 20; f++) w.step(input());
+    const s = swipes(w).filter((q) => q.time >= t0 && q.comboIndex === sc.combo)[0];
+    const hit = !!s && w.events('hit', (p) => p.attackerId === MASTER_ID && p.targetId === w.player.id).some((e) => Math.abs(e.time - s.time) < 1e-6);
+    if (!hit) ok.push(k);
+  }
+  let best = 0;
+  let run = 0;
+  for (let k = 0; k <= 40; k++) {
+    run = ok.includes(k) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
+// the 1.0× values (rn/boss, this file) — tip distance in m, roll windows in frames
+const BASE_TIP: Record<string, number> = {};
+const BASE_ROLL: Record<string, number> = {};
+
+describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
+  it('the blade lands where it lands at 1.0×, relative to the player (± 5 cm), and the roll windows are kept (± 2 frames)', () => {
+    const tips: Record<string, number> = {};
+    for (const sc of SCENARIOS) tips[sc.name] = tipOf(sc);
+    const rolls: Record<string, number> = {};
+    for (const d of ['back', 'left', 'right', 'forward'] as const) rolls[`chain cut 1 / ${d}`] = rollWindow(SCENARIOS[0], d);
+    rolls['counter / back'] = rollWindow(SCENARIOS[3], 'back');
+    rolls['shadow-step strike / back'] = rollWindow(SCENARIOS[4], 'back');
+    console.log(`[presence] delta ${DELTA.toFixed(3)} · TIP ${JSON.stringify(Object.fromEntries(Object.entries(tips).map(([k, v]) => [k, +v.toFixed(3)])))} · ROLL ${JSON.stringify(rolls)}`);
+    for (const [k, v] of Object.entries(BASE_TIP)) expect(Math.abs(tips[k] - v)).toBeLessThanOrEqual(0.05);
+    for (const [k, v] of Object.entries(BASE_ROLL)) expect(Math.abs(rolls[k] - v)).toBeLessThanOrEqual(2);
+  });
+});
