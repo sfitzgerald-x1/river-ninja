@@ -123,7 +123,9 @@ safe ground with the mercy window; dead only at 0 HP.
 - **Lock-on** (Q / middle mouse, toggle): `pickLockTarget` chooses the living hostile nearest the **screen centre**
   (smallest angle between the camera view direction and camera → chest), within 22 m of the player, within 30° of the
   view direction, visible from the player's chest. The lock drops when the target dies or passes 28 m, or after 2 s
-  without line of sight; when the target dies it jumps to the best target within 10 m, else unlocks. Combat owns the
+  without line of sight; when the target dies it jumps to the best target within 10 m, else unlocks. **Q while locked
+  switches** to the candidate nearest the screen centre other than the current target when it is at least 5° closer to
+  the centre than the current one; otherwise Q unlocks (so Q is both "next target" and "release"). Combat owns the
   state, emits `lockOn`, reports `CombatHud.lockOn` (chest position) and `MotorDirective.targetId`, and sends `faceYaw`
   so the motor strafes. Sprinting or any parkour move keeps the lock but frees the body.
 - **Soft target** (no lock): on every swipe start `pickSoftTarget(wantDir)` — `wantDir` = move input if held, else
@@ -187,6 +189,19 @@ Characters are animated with the Quaternius Universal Animation Library. The con
 
 Gameplay windows (startup, active frames, i-frames, cancel points) are never stretched to fit a clip; if a clip cannot
 keep up, the renderer trims or blends.
+
+**Where the hit sits in `animProgress`** (measured on the rig by the combat coder; the renderer remaps each clip
+piecewise so its blade swing covers this window — startup compressed before it, recovery after it):
+
+| State | Our active window (progress) | Clip's blade swing (clip progress) |
+|---|---|---|
+| swipe 1 (comboIndex 0, Sword_Light_A) | 0.20–0.47 | 0.45–0.80, peak 0.49 |
+| swipe 2 (comboIndex 1, Sword_Light_B) | 0.19–0.44 | 0.45–0.62, peak 0.59 |
+| swipe 3 (comboIndex 2, Sword_Light_C) | 0.24–0.44 | 0.47–0.57, peak 0.54 |
+| air swipe (Sword_Aerial_A) | 0.17–0.47 | 0.50–0.72, peak 0.61 |
+| charge spin (Sword_Heavy_A) | 0–0.45 | 0.23–0.57 with the renderer's 0.35 + 0.65p mapping (reads fine) |
+| throw (OverhandThrow) | release at 0.22 | 0.22 (matches) |
+| assassinate (both variants) | **strike at exactly 0.30** — combat reports the plunge fall as 0 → 0.30 and starts a behind-kill at 0.30, then 0.30 → 1 over the strike pose | 0.30–0.35: the renderer plays the clip linearly |
 
 ## 2. Movement and parkour — `rn/movement` (top priority: game feel)
 

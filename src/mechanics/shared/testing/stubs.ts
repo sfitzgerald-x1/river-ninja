@@ -434,7 +434,7 @@ export class TrainingDummy implements EnemyActor {
       yaw: this.yaw,
       anim,
       animTime: this.alive() ? 0 : this.deadTime,
-      animProgress: 0,
+      animProgress: this.alive() && this.hurt > 0 ? 1 - this.hurt / 0.3 : 0,
       comboIndex: 0,
       charge: 0,
       grounded: this.grounded,
