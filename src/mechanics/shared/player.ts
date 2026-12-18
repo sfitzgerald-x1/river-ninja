@@ -11,6 +11,13 @@
 //   3. motor step with that directive                — the motor owns pos/vel and every locomotion state
 //   4. view() = motor anim, overridden by directive.anim when combat supplies one
 // Combat never writes pos/vel directly; it only asks through the directive. The motor never reads attack input.
+//
+// STALE STATE: the Player keeps the last directive only for view()/receiveHit of the SAME step. When the motor is in
+// 'hurt' or 'dead', or right after respawn, combat.update is not called and the directive is FREE (no anim override,
+// no combat invulnerability, no combat noise). Death clears stealth outputs (hidden false, noise 0); respawn resets
+// every motor flag (dodge i-frames, cooldowns, crouch height, contacts).
+// HAZARDS: 'deepWater' and 'killPlane' cost PLAYER.hazardDamage pips and return the player to the last safe ground
+// (dead only at 0 HP) — they are not an instant kill.
 import type { Actor, AnimState, Facing, SimContext } from '../../core/contract';
 import type { Vec2 } from '../../core/math';
 import type { StealthProfile } from './perception';
@@ -72,7 +79,7 @@ export interface AnimOverride {
  * so an interrupted action can never leave the motor locked. `FREE` = no constraints.
  */
 export interface MotorDirective {
-  /** Horizontal input authority 0..1 (0 = rooted: no input acceleration, normal friction). */
+  /** Horizontal input authority 0..1 (0 = no input acceleration; momentum still decays by normal friction — see ROOTED). */
   moveScale: number;
   /** Gravity multiplier (air swipe / spin hang). */
   gravityScale: number;
@@ -106,6 +113,23 @@ export const FREE: Readonly<MotorDirective> = Object.freeze({
   allowDodge: true,
   allowTurn: true,
   allowParkour: true,
+});
+
+/**
+ * Fully rooted: no input authority AND horizontal velocity forced to 0 every step, no jump / dodge / turn /
+ * parkour; gravity still applies. `moveScale: 0` alone only removes input (momentum keeps sliding under friction),
+ * so actions that must stand still — the ASSASSINATION — return `{ ...ROOTED, invulnerable: true, anim }` on every
+ * step of the action. Assassination vertical rule: 'behind' adds the one-shot `snapTo` + `face` on its first step;
+ * 'above' adds the one-shot `setVelY: 900` on its first step and then falls under normal gravity onto the target.
+ */
+export const ROOTED: Readonly<MotorDirective> = Object.freeze({
+  moveScale: 0,
+  gravityScale: 1,
+  allowJump: false,
+  allowDodge: false,
+  allowTurn: false,
+  allowParkour: false,
+  setVelX: 0,
 });
 
 /** HUD numbers owned by combat. */

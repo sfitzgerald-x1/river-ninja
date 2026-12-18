@@ -11,6 +11,22 @@ import type { Vec2 } from '../../core/math';
 import { clamp, norm } from '../../core/math';
 import { FEEL } from './tuning';
 
+/**
+ * Mechanics-internal hit: the contract HitInfo plus poise damage. Everything built by makeHit() is one.
+ * STAGGER RULES (captain decision, contract.ts HitInfo.heavy):
+ *  - ninjas and the player: `heavy` always staggers (NINJA.staggerTime / PLAYER.hitstunHeavy); light hits cause
+ *    hurt / hitstun only.
+ *  - shoguns: ignore hit-stagger entirely. They stagger ONLY when their poise pool breaks. Each hit removes
+ *    poiseOf(hit) from the pool — independent of HP resistance (never scaled by damageTakenMul).
+ */
+export interface MechanicsHitInfo extends HitInfo {
+  /** Poise removed from targets that have a poise pool (shoguns). Attackers set it from COMBAT (`poise` fields). */
+  poiseDamage?: number;
+}
+
+/** Poise damage carried by a hit; hits that do not say (stubs, hazards) count their raw damage. */
+export const poiseOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).poiseDamage ?? hit.damage;
+
 /** receiveHit() may return this richer result (it is assignable to the contract's HitResult). */
 export interface HitResultEx extends HitResult {
   /** The hit was avoided by dodge i-frames / post-hit invulnerability: no `deflect` spark is emitted. */
@@ -92,14 +108,16 @@ export interface HitSpec {
   /** Knockback strength px/s (direction: away from `from`, default the attacker's position). */
   knockback: number;
   heavy?: boolean;
+  /** Poise damage (see MechanicsHitInfo). Player attacks: COMBAT.swipes[i].poise, spin poiseMin..Max, shurikenPoise. */
+  poiseDamage?: number;
   /** Contact point for VFX; defaults to the target's body centre. */
   pos?: Vec2;
   from?: Vec2;
   lift?: number;
 }
 
-/** Build a contract HitInfo from a spec. */
-export function makeHit(attacker: Actor | { id: number; pos: Vec2 }, target: Actor, spec: HitSpec): HitInfo {
+/** Build a hit (contract HitInfo + poiseDamage) from a spec. */
+export function makeHit(attacker: Actor | { id: number; pos: Vec2 }, target: Actor, spec: HitSpec): MechanicsHitInfo {
   const b = target.bounds();
   return {
     attackerId: attacker.id,
@@ -108,14 +126,16 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec2 }, target: Act
     knockback: knockbackFrom(spec.from ?? attacker.pos, target.pos, spec.knockback, spec.lift),
     pos: spec.pos ?? { x: b.x + b.w / 2, y: b.y + b.h / 2 },
     heavy: spec.heavy ?? false,
+    ...(spec.poiseDamage !== undefined ? { poiseDamage: spec.poiseDamage } : {}),
   };
 }
 
 /**
  * THE way to hit something. Calls target.receiveHit and emits `hit` / `deflect` + hit-stop + shake.
+ * The hit object is passed to receiveHit untouched, so `poiseDamage` reaches the target (read it with poiseOf()).
  * Returns the (possibly extended) result so the attacker can react (pogo, combo, perfect-dodge whiff).
  */
-export function deliverHit(ctx: SimContext, target: Actor, hit: HitInfo): HitResultEx {
+export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.applied) {
     const dir = norm(hit.knockback);

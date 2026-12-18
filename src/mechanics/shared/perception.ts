@@ -118,13 +118,11 @@ export type AssassinationKind = 'behind' | 'above';
 
 /**
  * Pure geometry: is `attacker` positioned to assassinate `target`?
- *  - 'behind': attacker on the side the target is NOT facing, feet within COMBAT.assassinBehindRange
- *    horizontally, bodies overlapping vertically.
- *  - 'above' : attacker's feet COMBAT.assassinAboveMin..Max px above the target's head, within
- *    COMBAT.assassinAboveX horizontally, and airborne-or-falling (vel.y ≥ 0 is not required: a ledge
- *    directly overhead counts, so "drop" assassinations can start from a perch).
- * Enemies implement `canBeAssassinatedBy(attacker)` as:
- *     this.alive() && isUnawareForAssassination(this.awareness()) && assassinationGeometry(attacker, this) !== null
+ *  - 'above' : attacker's feet COMBAT.assassinAboveMin..Max px above the target's head and within
+ *    COMBAT.assassinAboveX horizontally (falling onto it or standing on a perch directly overhead).
+ *  - 'behind': attacker on the side the target is NOT facing, its feet centre within COMBAT.assassinBehindRange
+ *    of the target's near body edge, bodies overlapping vertically.
+ * This ignores stealth state — use assassinationOpening() for the actual rule.
  */
 export function assassinationGeometry(attacker: Actor, target: Actor): AssassinationKind | null {
   const tb = target.bounds();
@@ -138,6 +136,25 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
   return null;
 }
 
+/**
+ * THE assassination rule (contract: "sneak … required for assassinations from the ground"):
+ *  - 'above'  needs only the geometry — dropping onto a target or striking from a perch never requires sneak.
+ *  - 'behind' additionally requires the attacker to be SNEAKING, read from its published stealth state
+ *    (`stealthOf(attacker).sneaking`, i.e. the motor state at the end of the previous step — not raw input).
+ *    Pressing sneak and attack on the same step therefore swipes; the player must already be in the sneak state.
+ *    An airborne attacker is never sneaking, so in the air only 'above' qualifies.
+ * Target awareness is NOT checked here (see canBeAssassinatedBy below).
+ *
+ * Enemies implement the contract method as:
+ *     canBeAssassinatedBy(attacker) { return this.alive() && isUnawareForAssassination(this.awareness())
+ *                                        && assassinationOpening(attacker, this) !== null; }
+ */
+export function assassinationOpening(attacker: Actor, target: Actor): AssassinationKind | null {
+  const kind = assassinationGeometry(attacker, target);
+  if (kind === 'behind' && !stealthOf(attacker).sneaking) return null;
+  return kind;
+}
+
 export const isUnawareForAssassination = (a: Awareness): boolean => a === 'unaware' || a === 'suspicious';
 
 export interface AssassinationTarget {
@@ -146,9 +163,11 @@ export interface AssassinationTarget {
 }
 
 /**
- * The best assassination target for `attacker` right now (nearest), or null. Asks each hostile actor's
- * own canBeAssassinatedBy(), then requires a clear line between the two bodies. Player combat calls this every
- * step: non-null → HUD prompt 'Assassinate', and an attack press performs the assassination instead of a swipe.
+ * The best assassination target for `attacker` right now (nearest), or null. Requires, for each hostile actor:
+ * its own canBeAssassinatedBy(attacker) (awareness), assassinationOpening() (geometry + sneak rule — enforced here
+ * too, so a lax enemy implementation cannot bypass it), and a clear line between the two bodies.
+ * Player combat calls this every step: non-null → HUD prompt 'Assassinate', and an attack press performs the
+ * assassination instead of a swipe.
  */
 export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
   let best: AssassinationTarget | null = null;
@@ -157,7 +176,7 @@ export function findAssassinationTarget(ctx: SimContext, attacker: Actor): Assas
   const ac = { x: ab.x + ab.w / 2, y: ab.y + ab.h / 2 };
   for (const t of ctx.actors) {
     if (t === attacker || t.faction === attacker.faction || !t.alive() || !t.canBeAssassinatedBy?.(attacker)) continue;
-    const kind = assassinationGeometry(attacker, t);
+    const kind = assassinationOpening(attacker, t);
     if (!kind) continue;
     const tb = t.bounds();
     const tc = { x: tb.x + tb.w / 2, y: tb.y + tb.h / 2 };

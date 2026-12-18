@@ -22,14 +22,16 @@ export const MOVE = {
   // --- air ---
   airAccel: 2000,
   airDecel: 700, // no input: momentum is mostly kept
+  // INTEGRATION CONVENTION (every mechanics body): semi-implicit Euler at FIXED_DT — first vel += g·dt, then move by vel·dt.
+  // The jump numbers below are tuned for that discrete integration (kinematics.ts jumpArc() reproduces it; tests assert it).
   gravity: 2300, // rising
   fallGravityMul: 1.5, // falling (snappy descent)
   apexGravityMul: 0.6, // |vy| < apexBand while jump is held (hang time)
   apexBand: 90,
   maxFallSpeed: 1100,
-  jumpSpeed: 830, // apex ≈ 150 px in 0.36 s
+  jumpSpeed: 850, // apex 151 px in 0.37 s at 60 Hz (jump held)
   jumpCutMul: 0.45, // vy *= this when jump is released while rising (min hop ≈ 40 px)
-  doubleJumpSpeed: 740, // apex ≈ 119 px; one air jump per airtime
+  doubleJumpSpeed: 760, // apex 120 px at 60 Hz; one air jump per airtime
   coyoteTime: 0.1,
   jumpBuffer: 0.12,
   // --- walls ---
@@ -91,6 +93,8 @@ export const MOVE = {
 export const PLAYER = {
   maxHp: 5,
   hitstun: 0.25, // s without control after a hit
+  hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
+  hazardDamage: 1, // deepWater / killPlane: lose this many pips and return to the last safe ground (dead only at 0 HP)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)
   hitFlashTime: 0.18,
   regenDelay: 8, // s without damage before regen starts
@@ -101,22 +105,25 @@ export const PLAYER = {
 
 export const COMBAT = {
   // --- shadow swipe: starts on attack PRESS ---
-  /** Per combo step: startup, active, recovery (s); radius (px); damage; knockback (px/s); step = forward speed set at start. */
+  /**
+   * Per combo step: startup, active, recovery (s); radius (px); damage; poise = MechanicsHitInfo.poiseDamage (only shoguns
+   * have poise); knockback (px/s); step = forward speed set at start. The finisher is `heavy` (staggers ninjas).
+   */
   swipes: [
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: -75, arcTo: 60, damage: 10, knockback: 240, step: 180, heavy: false },
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: 60, arcTo: -75, damage: 10, knockback: 240, step: 180, heavy: false },
-    { startup: 0.08, active: 0.08, recovery: 0.22, radius: 74, arcFrom: -110, arcTo: 80, damage: 14, knockback: 420, step: 300, heavy: false },
+    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: -75, arcTo: 60, damage: 10, poise: 8, knockback: 240, step: 180, heavy: false },
+    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 62, arcFrom: 60, arcTo: -75, damage: 10, poise: 8, knockback: 240, step: 180, heavy: false },
+    { startup: 0.08, active: 0.08, recovery: 0.22, radius: 74, arcFrom: -110, arcTo: 80, damage: 14, poise: 16, knockback: 420, step: 300, heavy: true },
   ],
   comboChainFrom: 0.1, // s into a swipe from which a buffered press chains the next step (cancels recovery)
   comboReset: 0.45, // s after a swipe ends before the combo index returns to 0
   attackBuffer: 0.15,
   swipeMoveScale: 0.6, // ground control during a swipe (air control unchanged)
-  airSwipe: { startup: 0.04, active: 0.08, recovery: 0.14, radius: 64, arcFrom: -100, arcTo: 100, damage: 10, knockback: 220, gravityScale: 0.5, pogoVy: 260 },
+  airSwipe: { startup: 0.04, active: 0.08, recovery: 0.14, radius: 64, arcFrom: -100, arcTo: 100, damage: 10, poise: 8, knockback: 220, gravityScale: 0.5, pogoVy: 260 },
   // --- circular charge attack: keep attack held ---
   chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD_S
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveScale: 0.45,
-  spin: { active: 0.22, recovery: 0.25, cancelFrom: 0.1, radiusMin: 96, radiusMax: 120, damageMin: 22, damageMax: 40, knockback: 520, heavyFrom: 0.5, speedMin: 200, speedMax: 400, gravityScale: 0.2 },
+  spin: { active: 0.22, recovery: 0.25, cancelFrom: 0.1, radiusMin: 96, radiusMax: 120, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 520, heavyFrom: 0.5, speedMin: 200, speedMax: 400, gravityScale: 0.2 },
   // --- shuriken ---
   shurikenMax: 5,
   shurikenRegen: 2.5, // s per shuriken while below max
@@ -127,15 +134,16 @@ export const COMBAT = {
   shurikenFlatTime: 0.25,
   shurikenLife: 1.6,
   shurikenDamage: 8,
+  shurikenPoise: 2,
   shurikenSneakMul: 2, // vs an unaware target
   shurikenStuckTime: 4,
   shurikenRadius: 6,
   // --- assassination ---
-  assassinBehindRange: 60, // px horizontal, attacker behind the target, bodies overlap vertically
+  assassinBehindRange: 60, // px between the attacker's feet centre and the target's near body edge; attacker SNEAKING behind the target, bodies overlap vertically
   assassinAboveX: 44, // px horizontal for a drop assassination
   assassinAboveMin: 16, // attacker feet at least this far above the target's head…
   assassinAboveMax: 170, // …and at most this far
-  assassinTime: 0.4, // s, attacker rooted + invulnerable
+  assassinTime: 0.4, // s, attacker rooted (ROOTED directive) + invulnerable
   assassinDamage: 9999,
 } as const;
 
@@ -221,7 +229,7 @@ export const SHOGUN = {
   knockbackTakenMul: 0.15,
   walkSpeed: 70,
   turnTime: 0.5, // s to turn around
-  poise: 100, // light hits never stagger; poise damage: swipe 8, finisher 16, spin 30..55
+  poise: 100, // shoguns stagger ONLY when poise breaks; poise damage arrives as MechanicsHitInfo.poiseDamage (COMBAT: swipe 8, finisher 16, spin 30..55, shuriken 2)
   poiseRegen: 12, // per s after poiseRegenDelay
   poiseRegenDelay: 2,
   staggerTime: 1.8,
@@ -232,21 +240,21 @@ export const SHOGUN = {
   sweep: { telegraph: 0.7, active: 0.16, recover: 0.9, w: 170, h: 70, damage: 2, knockback: 620, range: 150 },
   slam: { telegraph: 0.9, active: 0.12, recover: 1.3, w: 130, h: 200, damage: 3, knockback: 520, range: 120, waveSpeed: 420, waveRange: 260, waveH: 28, waveDamage: 1 },
   thrust: { telegraph: 0.55, dashSpeed: 520, dashTime: 0.45, recover: 0.8, wallStun: 1.2, w: 90, h: 60, damage: 2, knockback: 700, rangeMin: 160, rangeMax: 420 },
-  upSlash: { telegraph: 0.4, active: 0.12, recover: 0.7, radius: 140, damage: 2, knockback: 560 },
+  upSlash: { /* enemyTelegraph kind 'slash' */ telegraph: 0.4, active: 0.12, recover: 0.7, radius: 140, damage: 2, knockback: 560 },
   engageRange: 420,
 } as const;
 
 /**
  * Traversal envelope derived from MOVE (world design must stay inside the `safe*` values; tests in
- * src/mechanics/shared/tuning.test.ts keep them honest).
+ * src/mechanics/shared/shared.test.ts keep them honest against the discrete 60 Hz integration).
  */
 export const REACH = {
-  jumpHeight: 150, // single jump apex
-  doubleJumpHeight: 265, // jump + double jump
+  jumpHeight: 150, // single jump apex (151 measured)
+  doubleJumpHeight: 265, // jump + double jump at the apex (271 measured)
   safeStep: 120, // design step height for a single jump
   safeDoubleStep: 220,
-  runGap: 235, // flat gap cleared by a run jump (360 px/s)
-  sprintGap: 350,
+  runGap: 235, // flat gap cleared by a run jump (360 px/s; 252 measured)
+  sprintGap: 350, // (378 measured)
   safeRunGap: 200,
   safeSprintGap: 300,
   safeDoubleGap: 480, // sprint + double jump
