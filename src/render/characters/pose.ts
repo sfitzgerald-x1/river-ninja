@@ -143,7 +143,7 @@ export class Rig {
   private secondary?: T.AnimationAction;
   private bow?: Bow;
   private heavy?: Heavy;
-  private king?: KingStep;
+  readonly king?: KingStep;
   private contacts = new Contacts();
   groundSampler?: GroundSampler;
   private ground?: GroundFit;

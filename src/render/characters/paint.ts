@@ -232,6 +232,36 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #else
           float k=floor(dye.y+.5);
           vec3 N=normalize(n);
+          // Bronze gets a broad dark reflection band with a small copper
+          // glint, not the linework used for woven fabrics.
+          if(k==11. || k==24.) {
+            float light=dot(N,normalize(vec3(-.52,.68,.51)));
+            float tarnish=texture2D(brush,rest.xy*.42+rest.z*.17).b-.5;
+            float bevel=smoothstep(.78,.995,light+.29*tarnish);
+            float glint=smoothstep(.89,1.,light-.18*tarnish);
+            float edge=k==24.?1.:1.-smoothstep(.04,.21,grazing);
+            vec3 metal=mix(vec3(.107,.057,.056),vec3(.436,.218,.123),smoothstep(-.24,.91,light+.58*tarnish));
+            metal=mix(metal,vec3(.865,.477,.222),.57*bevel+.32*glint);
+            metal=mix(metal,vec3(.99,.681,.371),edge*(.38+.58*bevel));
+            finishInk(metal+.158*tarnish+.104*glint);
+            return;
+          }
+          if(k==20. || k==22. || k==23.) {
+            // Register irregular islands of dry ink to the simulated locks.
+            // No lighting ramp, continuous fibre channel or specular rim.
+            vec2 uv=vec2(st.x*.63,st.y*.79);
+            vec4 clump=texture2D(brush,uv,-.3);
+            vec4 fleck=texture2D(brush,vec2(uv.y*.81,uv.x*2.31+.05*clump.b),-.6);
+            float tips=st.y+.19*(clump.b-.5)+.15*(fleck.b-.5);
+            float split=.73*clump.b+.27*fleck.b+.136*(fleck.a-.5);
+            if(split<.049+.34*smoothstep(.52,1.,st.y)+.18*(1.-smoothstep(0.,.38,grazing))) discard;
+            float sun=.086*N.y+.142*(k==23.?1.:k==22.?-.52:0.);
+            float patches=smoothstep(.36,.54,split+.066*N.y);
+            vec3 tuft=mix(vec3(.181,.068,.045),vec3(.711,.327,.155),clamp(.116+.24*patches+.31*tips+sun+.22*(split-.46),0.,1.));
+            float flick=smoothstep(.56,.89,tips)*smoothstep(.59,.83,fleck.b+.143*clump.a+.15*sun);
+            finishInk(mix(tuft,vec3(.924,.584,.292),.63*flick)+.072*(clump.a-.5));
+            return;
+          }
           // The bristles follow the loft. Cross-grain paper and the broader
           // pool disturb the striations so the stroke breaks rather than shines.
           float tooth=texture2D(brush,st*vec2(.97,.5),-1.75).a-.5;
@@ -257,19 +287,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==5.) col=mix(vec3(.206,.201,.19),paper,v);
           if(k==8.) col=ink*.61;
           if(k==10.) col=mix(vec3(.025,.106,.323),vec3(.162,.515,.933),v)+stain*.15;
-          if(k==11.) col=mix(vec3(.29,.136,.063),vec3(.842,.564,.295),v)+stain*.16;
           if(k==12.) col=mix(vec3(.136,.137,.161),vec3(.525,.535,.55),v);
           if(k==13.) col=mix(vec3(.25,.236,.254),vec3(.827,.784,.68),v)+.16*fibre;
           if(k==15.) col=mix(vec3(.93,.188,.018),vec3(1.,.728,.18),v);
           if(k==16.) col=mix(vec3(.248,.012,.055),vec3(.777,.053,.12),v);
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
-          if(k==20.||k==22.||k==23.) {
-            float streak=smoothstep(.23,.69,mark.r+.42*st.y+.25*fibre);
-            float warmth=.03+.34*v+.16*streak+.24*st.y+(k==23.?.19:k==22.?-.115:0.);
-            col=mix(vec3(.171,.07,.04),vec3(.95,.545,.277),clamp(warmth+.23*fibre,0.,1.));
-            if(st.y>.56 && mark.r+.43*grain<(st.y-.56)*.86) discard;
-          }
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.

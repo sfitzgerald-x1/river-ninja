@@ -126,8 +126,20 @@ export function warlord(b: Brush) {
         [-z, 0, x],
       );
       const edge = r + 0.164;
+      for (const side of sides)
+        b.oval(
+          24,
+          x * edge - z * 0.107 * side,
+          y - 0.131,
+          z * edge * 0.835 + x * 0.107 * side,
+          0.016,
+          0.016,
+          0.016,
+          0.001,
+          6,
+        );
       b.loft(
-        ink,
+        24,
         [
           [x * edge, y - 0.154, z * edge * 0.835, 0.181, 0.024],
           [x * (edge + 0.009), y - 0.176, z * (edge + 0.009) * 0.835, 0.183, 0.02],
@@ -173,10 +185,10 @@ export function warlord(b: Brush) {
   b.oval(8, 0, 0.13, -0.014, 0.47, 0.406, 0.376);
   b.joint = 'hood';
   b.oval(voidInk, 0, -0.05, 0.053, 0.5, 0.448, 0.511);
-  b.oval(bronze, 0, 0.168, 0, 0.645, 0.418, 0.549);
+  b.oval(bronze, 0, 0.181, 0, 0.638, 0.599, 0.536);
   b.plate(bronze, 0, 0.142, 0.063, 0.768, 0.107, 0.689, 0.8);
   b.plate(ink, 0, 0.106, 0.078, 0.78, 0.036, 0.693, 0.98, 0.004);
-  b.oval(bronze, 0, 0.59, 0, 0.118, 0.054, 0.121);
+  b.oval(24, 0, 0.779, 0, 0.111, 0.047, 0.119);
   for (const s of sides) {
     b.loft(
       14,
@@ -254,7 +266,7 @@ export function warlord(b: Brush) {
     b.joint = `arm${side}`;
     b.oval(8, 0, 0.136, 0, 0.157, 0.241, 0.157);
     b.plate(bronze, 0, 0.164, 0, 0.213, 0.208, 0.213, 0.91);
-    for (const y of [0.061, 0.263]) b.plate(8, 0, y, 0, 0.211, 0.023, 0.211, 1, 0.002);
+    for (const y of [0.061, 0.263]) b.plate(24, 0, y, 0, y < 0.1 ? 0.216 : 0.2, 0.019, y < 0.1 ? 0.216 : 0.2, 1, 0.002);
     for (let j = 0; j < 8; j++)
       b.oval(2, 0.208 * sin((PI * j) / 4), 0.175, 0.208 * cos((PI * j) / 4), 0.016, 0.016, 0.016, 0.001, 6);
     b.oval(8, 0, 0.314, 0, 0.137, 0.144, 0.141, 0.004);
@@ -264,8 +276,10 @@ export function warlord(b: Brush) {
     b.oval(8, 0, 0.172, 0, 0.171, 0.269, 0.166);
     b.plate(ink, 0, 0.169, 0, 0.169, 0.046, 0.159, 0.97);
     b.joint = `boot${side}`;
-    b.oval(8, 0, 0.085, 0.049, 0.144, 0.194, 0.071);
-    b.oval(8, 0, 0.099, 0.083, 0.147, 0.197, 0.022, 0.003);
+    // At contact the socket's +Z axis points into the ground. Leave
+    // the ankle and the skinned ball untouched; trim only the outsole.
+    b.oval(8, 0, 0.085, 0.032, 0.144, 0.194, 0.071);
+    b.oval(8, 0, 0.099, 0.066, 0.147, 0.197, 0.022, 0.001);
     b.joint = side === 'R' ? 'sword' : 'offhand';
     butcher(b, true);
   }

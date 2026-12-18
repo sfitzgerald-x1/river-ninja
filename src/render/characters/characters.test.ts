@@ -2882,6 +2882,69 @@ describe('3D character renderer', () => {
     expect(contacts).toBeGreaterThan(4);
     r.dispose();
   });
+  it.each([0, 0.3, -0.3])('lands the King’s rendered boots and cleavers on cross-grade %f', (grade) => {
+    const g = model('shogun', 'banditKing'),
+      r = new Rig(library, 'shogun', 'banditKing', g);
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'banditKing',
+      height: 2.6,
+      yaw: Math.PI / 2,
+      pos: { x: 0, y: 0, z: 0 },
+    };
+    const normal = new T.Vector3(0, 1, -grade).normalize();
+    r.groundSampler = (_, z) => ({ y: z * grade, normal });
+    const { position, swatch } = g.attributes;
+    const vertices: number[] = [];
+    for (let i = 0; i < position.count; i++)
+      if (['bootR', 'bootL', 'sword', 'offhand'].includes(joints[swatch.getX(i)])) vertices.push(i);
+    const point = new T.Vector3(),
+      up = normal.clone().applyAxisAngle(new T.Vector3(0, 1, 0), -v.yaw);
+    // Camp: three 0.7 m step-ins, then the six-metre chop, hurl, and ram into the wall.
+    function play(a: CharacterView['anim'], ticks: number, hint?: CharacterView['telegraph'], step = 0) {
+      v.anim = a;
+      v.telegraph = hint;
+      v.grounded = a !== 'slam';
+      for (let tick = 0; tick < ticks; tick++) {
+        v.animProgress = tick / ticks;
+        v.animTime = tick * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        v.pos.x += step / ticks;
+        if (!v.grounded) continue;
+        let boot = Infinity,
+          edge = Infinity;
+        for (const j of vertices) {
+          const index = swatch.getX(j),
+            m = r.matrices[index];
+          if (m.elements[0] === 0 && m.elements[1] === 0 && m.elements[2] === 0) continue; // released cleaver
+          const h = point.fromBufferAttribute(position, j).applyMatrix4(m).dot(up);
+          if (joints[index] === 'sword' || joints[index] === 'offhand') edge = Math.min(edge, h);
+          else boot = Math.min(boot, h);
+        }
+        expect(edge, `${a} edge ${tick}`).toBeGreaterThan(0);
+        expect(boot, `${a} soles ${tick}`).toBeGreaterThan(0);
+        if (a !== 'rush') expect(boot, `${a} support ${tick}`).toBeLessThan(0.005);
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      v.comboIndex = i;
+      play('windup', i ? 20 : 30, 'slash');
+      play('attack', 6, undefined, 0.7);
+    }
+    play('recover', 54);
+    play('windup', 48, 'slam');
+    play('slam', 36, undefined, 6);
+    play('recover', 60);
+    play('windup', 36, 'throw');
+    play('throw', 15);
+    play('recover', 30);
+    play('windup', 42, 'rush');
+    play('rush', 49, undefined, 13.6);
+    play('stagger', 96);
+    r.dispose();
+    g.dispose();
+  });
   it('holds the Bandit King’s moving contacts around a curved 17 m/s charge', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, anim: 'rush' };

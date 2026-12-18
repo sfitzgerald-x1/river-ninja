@@ -142,7 +142,8 @@ export class Pelt {
         for (let k = 0; k <= facets; k++) {
           const i = l * stride + j * (facets + 1) + k;
           dye.setXYZ(i, joints.indexOf('sash'), l % 4 === 1 ? 23 : this.locks[l].layer >= 2 ? 22 : 20, 0);
-          uv.setXY(i, k / facets, j / sections);
+          // Separate wash origin per clump, fixed in its own material space.
+          uv.setXY(i, k / facets + (l % 17), j / sections);
           if (j < sections && k < facets) {
             const next = i + facets + 1;
             index.push(i, i + 1, next, next, i + 1, next + 1);
@@ -262,7 +263,7 @@ export class Pelt {
     else this.across.set(1, 0, 0);
     for (let j = 0; j <= sections; j++) {
       const n = nodes[j],
-        w = n.width;
+        w = n.width * (1 + 0.127 * sin(2.4 * j + lock.phase));
       this.tangent.subVectors(nodes[Math.min(sections, j + 1)].p, nodes[Math.max(0, j - 1)].p).normalize();
       this.outward.crossVectors(this.tangent, this.across).normalize();
       this.across.crossVectors(this.outward, this.tangent);

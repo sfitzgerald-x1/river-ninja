@@ -30,6 +30,7 @@ export class KingStep {
   private offset = new T.Vector3();
   private q = new T.Quaternion();
   private tilt = new T.Quaternion();
+  readonly normal = new T.Vector3(0, 1, 0);
   private ready = false;
   private index = 0;
   private running = false;
@@ -166,12 +167,16 @@ export class KingStep {
         downhill = Math.min(downhill, b.height - pos.y);
       }
     }
-    // Let the high knee fold so the low ankle stays reachable even at
-    // maximum spread. Apply one common pelvis offset before either IK.
-    if (downhill < 0) {
-      r.scene.position.y += Math.max(-0.21, 0.51 * downhill);
-      r.scene.updateMatrixWorld(true);
+    this.normal.addVectors(this.boots[0].normal, this.boots[1].normal).normalize().applyAxisAngle(up, -yaw);
+    // On a step-in the motor advances 70 cm before the back foot can
+    // release. Carry the pelvis over the two boots, not the motor centre.
+    if (!rush) {
+      this.target.lerpVectors(this.boots[0].world, this.boots[1].world, 0.5).sub(pos).applyAxisAngle(up, -yaw);
+      r.scene.position.x += this.target.x * 0.86 + this.normal.x * 0.31;
+      r.scene.position.z += (this.target.z - 0.125) * 0.86 + this.normal.z * 0.31;
     }
+    if (downhill < 0) r.scene.position.y += Math.max(-0.21, 0.51 * downhill);
+    r.scene.updateMatrixWorld(true);
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         s = i ? -1 : 1;

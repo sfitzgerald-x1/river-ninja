@@ -26,6 +26,23 @@ export class Disciplines {
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
+  // Rotate around the IK wrist until the lower cutting edge clears
+  // the local ground plane. The profile encloses the chipped edge and
+  // both faces, including the small socket-to-grip offset in hold().
+  private clearEdge(tool: T.Object3D, hand: T.Object3D, normal: T.Vector3, scale: number) {
+    const height = this.point.setFromMatrixPosition(hand.matrixWorld).dot(normal);
+    if (height > 1.19 * scale) return;
+    const axisHeight = this.dir.copy(axis).applyQuaternion(this.rotation).dot(normal);
+    const available = (height - 0.012) / scale;
+    // Support discs enclose the belly at 0.63 and the corner at 1.04.
+    const required = Math.max((0.369 - available) / 0.689, (0.291 - available) / 1.097);
+    if (axisHeight >= required) return;
+    this.pole.crossVectors(this.dir, normal).normalize();
+    const angle = Math.asin(Math.min(1, required)) - Math.asin(Math.max(-1, axisHeight));
+    this.rotation.premultiply(this.twist.setFromAxisAngle(this.pole, angle));
+    this.point.addScaledVector(this.dir.copy(axis).applyQuaternion(this.rotation), 0.059 * scale);
+    tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
+  }
   // The wrist leads the tip through a single unbroken arc. The slide
   // crosses at shin height; the sprint travels from high guard to low left.
   private cut(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
@@ -210,6 +227,7 @@ export class Disciplines {
           );
           tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(k * 0.806));
         }
+        if (v.grounded && rig.king) this.clearEdge(tool, hand, rig.king.normal, k * 0.806);
         if (right && (a === 'throw' || (a === 'recover' && this.released && p < 0.71)))
           tool.matrixWorld.makeScale(0, 0, 0);
       }
