@@ -46,7 +46,8 @@ const VARIANTS: [string, Partial<DepthConfig>][] = [
   ['A whiffs cost', { ...DEPTH_OFF, whiffCost: true }],
   ['B rhythm', { ...DEPTH_OFF, rhythm: true }],
   ['C riposte', { ...DEPTH_OFF, riposte: true }],
-  ['ALL ON (A+B+C)', { whiffCost: true, rhythm: true, riposte: true }],
+  ['F foot plant', { ...DEPTH_OFF, footPlant: true }],
+  ['ALL ON (A+B+C+F)', { whiffCost: true, rhythm: true, riposte: true, footPlant: true }],
   ...extra,
 ];
 
@@ -71,12 +72,12 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
   }, 3_600_000);
   it('ALL ON: 3- and 6-squads and a lone ninja', () => {
     if (env.ONLY && !'ALL ON'.startsWith(env.ONLY)) return;
-    for (const size of [3, 6, 1]) console.log(table('ALL ON (A+B+C)', size, { whiffCost: true, rhythm: true, riposte: true }));
+    for (const size of [3, 6, 1]) console.log(table('ALL ON (A+B+C+F)', size, { whiffCost: true, rhythm: true, riposte: true, footPlant: true }));
     expect(true).toBe(true);
   }, 3_600_000);
   it('DROP: from a 4 m pillar above the squad vs from the ground (ALL ON)', () => {
     if (env.ONLY && !'DROP'.startsWith(env.ONLY)) return;
-    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true });
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
     const lines = ['── DROP opener · 4-squad · 15 layouts (ALL ON)', HEADER];
     for (const [name, bot] of [
       ['SKILLED ground', skilledBot(hintFor())],

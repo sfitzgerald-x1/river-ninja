@@ -19,7 +19,7 @@ export const DEPTH = {
   timedWindowEnd: 0.22,
   timedStartupMul: 0.6,
   timedDamageMul: 1.25,
-  mashStartupExtra: 0.05,
+  mashStartupExtra: 0.08, // measured: 0.05 left SPAM winning 13/15 on 2 pips (4-squad); 0.08 → 9/15 on 1 pip, DECENT / SKILLED unchanged
   /** Damage of a mashed swipe (× its table damage); 1 = the design's "normal damage". */
   mashDamageMul: 1,
 
