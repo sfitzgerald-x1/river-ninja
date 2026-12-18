@@ -237,6 +237,19 @@ describe('phantoms and archers', () => {
     }
   });
 
+  it.each(['appear', 'vanish'] as const)('cancels only the specified %s without a false exit burst', phase => {
+    const { bus, vfx, ribbons, drops, ctx } = harness();
+    const translate = vi.fn(); ctx.translate = translate;
+    for (const actorId of [2, 3]) bus.emit('teleport', { actorId, phase, from, to, duration: 0.5 });
+    vfx.update(0.06, [], 0.06); expect(ribbons.count).toBe(4);
+    bus.emit('teleportCancelled', { actorId: 2, pos: from, reason: 'interrupted' });
+    vfx.update(0, [], 0.06); expect(ribbons.count).toBe(2);
+    bus.emit('teleportCancelled', { actorId: 3, pos: from, reason: 'noAppearPoint' });
+    vfx.drawScreen(ctx, 1280, 720, 0.06, vi.fn()); expect(translate).not.toHaveBeenCalled();
+    vfx.update(0.39, [], 0.45); expect(ribbons.count + drops.count).toBe(0);
+    vfx.update(0.07, [], 0.52); expect(drops.count).toBe(0);
+  });
+
   it.each([-1, 1])('points behind the camera without mirroring side %s, then clears on kill', side => {
     const { vfx, bus, ctx } = harness();
     const translate = vi.fn(); ctx.translate = translate;
@@ -346,6 +359,56 @@ describe('phantoms and archers', () => {
     if (end === 'stick') { expect(types).toContain(Stamp.Mist); expect(types).not.toContain(Stamp.Star); }
     if (end === 'despawn' || end === 'embedded') expect(stamps.count + drops.count).toBe(0);
     vfx.update(0.7, [], 2.82, []); expect(stamps.count + drops.count).toBe(0);
+  });
+});
+
+describe('dive and combo timing', () => {
+  it('anchors the ring on the predicted slope and the tail on the moving diver, then lands at the corrected position', () => {
+    const { bus, vfx, ribbons, stamps } = harness(), m = new T.Matrix4();
+    const player = runner('dropAttack', 0, false); player.pos.y = 6;
+    const predicted = v3(1, 0, -6), normal = v3(0, 0.8, 0.6);
+    vfx.setGroundSampler(() => ({ y: 0, normal }));
+    bus.emit('dropStart', { ownerId: 1, from: player.pos, to: predicted, radius: 2.4, duration: 0.4 });
+    predicted.x = 80; player.pos.y = 4; vfx.update(0.1, [player], 0.1);
+    expect(ribbons.count).toBe(3); ribbons.getMatrixAt(0, m);
+    expect(m.elements[12]).toBe(1);
+    expect(new T.Vector3().setFromMatrixColumn(m, 0).length()).toBeCloseTo(2.4);
+    expect(new T.Vector3().setFromMatrixColumn(m, 2).normalize().dot(normal)).toBeCloseTo(1);
+    stamps.getMatrixAt(0, m); const firstY = m.elements[13];
+    player.pos.y = 1; vfx.update(0.5, [player], 0.1); // simulation frozen
+    expect(ribbons.count).toBe(3); stamps.getMatrixAt(0, m); expect(m.elements[13]).toBeLessThan(firstY);
+    bus.emit('dropImpact', { ownerId: 1, pos: v3(2, 0, -6), radius: 2.4, height: 6, hit: true });
+    vfx.update(0.04, [player], 0.14); expect(ribbons.count).toBe(4);
+    ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(2);
+    vfx.update(0.7, [], 0.84); expect(ribbons.count + stamps.count).toBe(0);
+  });
+
+  it('scales the shock front and spray with height, keeping a miss smaller and dry', () => {
+    const { bus, vfx, ribbons, drops } = harness(), m = new T.Matrix4();
+    function land(height: number, hit: boolean) {
+      bus.emit('playerRespawn', { pos });
+      bus.emit('dropImpact', { ownerId: 1, pos: v3(0, 0, -6), radius: 2.4, height, hit });
+      vfx.update(0.1, [], 0.1); ribbons.getMatrixAt(0, m);
+      return { lift: m.elements[9], width: m.elements[0] ** 2 + m.elements[2] ** 2, spray: drops.count, fronts: ribbons.count };
+    }
+    const high = land(10, true), low = land(2.5, true), miss = land(10, false);
+    expect(high.lift).toBeGreaterThan(low.lift); expect(high.spray).toBeGreaterThan(low.spray);
+    expect(miss.width).toBeLessThan(high.width); expect(miss.fronts).toBeLessThan(high.fronts);
+    expect(miss.spray).toBeLessThan(high.spray);
+  });
+
+  it('holds the glint on the owner through hit-stop, expires on sim time and consumes on a timed swipe', () => {
+    const { bus, vfx, stamps, ribbons } = harness(), m = new T.Matrix4();
+    const player = runner('swipe', 0), open = () => bus.emit('swipeWindow', { ownerId: 1, duration: 0.12 });
+    open(); vfx.update(0.03, [player], 0.03); expect(stamps.count).toBe(4);
+    player.pos.x = 2; vfx.update(0.4, [player], 0.03); stamps.getMatrixAt(0, m);
+    expect(stamps.count).toBe(4); expect(m.elements[12]).toBeCloseTo(2.54);
+    vfx.update(0.1, [player], 0.13); expect(stamps.count).toBe(0);
+    open(); bus.emit('swipe', { ownerId: 1, pos, dir: v3(0, 0, -1), planeNormal: up, arc: 3, radius: 2, comboIndex: 1, air: false, timed: true });
+    vfx.update(0.02, [player], 0.15);
+    const tiles = stamps.geometry.getAttribute('params');
+    for (let i = 0; i < stamps.count; i++) expect(tiles.getY(i)).not.toBe(Stamp.Star);
+    const edge = new T.Color(); ribbons.getColorAt(1, edge); expect(edge.r).toBeGreaterThan(edge.b);
   });
 });
 

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
+import { buildRiverValley } from '../../world';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Grove } from './grove';
@@ -7,7 +8,7 @@ import { SHADOW_LAYER, Stem, StemBatches } from './stems';
 
 const tree = (x: number, z: number, bamboo = false) => ({
   id: z, tag: 'trunk', material: bamboo ? 'bamboo' as const : 'wood' as const,
-  box: box3(x - .38, -.6, z - .38, x + .38, 6, z + .38),
+  box: bamboo ? box3(x-.1,-.6,z-.1,x+.1,6,z+.1) : box3(x - .38, -.6, z - .38, x + .38, 6, z + .38),
 });
 
 function release(meshes: T.InstancedMesh[]) {
@@ -15,6 +16,73 @@ function release(meshes: T.InstancedMesh[]) {
   for (const g of new Set(meshes.map(m => m.geometry))) g.dispose();
   for (const material of new Set(meshes.map(m => m.material as T.Material))) material.dispose();
 }
+
+it.each([true, false])('inscribes round bark and individual canes in non-square footprints (bamboo: %s)', bamboo => {
+  const stem = new Stem({ ...tree(0, 0, bamboo), shape: 'cylinder', box: box3(7,2,-6,9,8,-5.5) });
+  const scale = new T.Vector3().setFromMatrixScale(stem.transform);
+  expect(scale.toArray()).toEqual([.5,6,.5]);
+  expect(new T.Vector3().setFromMatrixPosition(stem.transform).toArray()).toEqual([8,2,-5.75]);
+});
+
+it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radius', radius => {
+  const stem = new Stem({ ...tree(0,0,true), shape:'cylinder', box:box3(-radius,0,-radius,radius,6,radius) });
+  expect(stem.legacyBox).toBe(false);
+  const batches = new StemBatches([stem], new T.MeshBasicMaterial(), new T.Vector3(0,1,0));
+  const mesh = batches.meshes.find(m => m.name === 'canes-near')!;
+  const g = mesh.geometry.clone().applyMatrix4(stem.transform), p = g.attributes.position;
+  // Test nearest distance to the actual faceted rim rather than ideal circles.
+  const q = new T.Vector3(), hit = new T.Vector3(), edge = new T.Line3();
+  let worst = 0;
+  for (let i=0; i<720; i++) {
+    const a = i*Math.PI/360;
+    q.set(radius*Math.cos(a),6,radius*Math.sin(a));
+    let gap = Infinity;
+    const indices = g.index!;
+    for (let j=0; j<indices.count; j++) {
+      edge.start.fromBufferAttribute(p,indices.getX(j));
+      edge.end.fromBufferAttribute(p,indices.getX(j%3 === 2 ? j-2 : j+1));
+      if (edge.start.y < 5.999 || edge.end.y < 5.999) continue;
+      gap = Math.min(gap,edge.closestPointToPoint(q,true,hit).distanceTo(q));
+    }
+    worst = Math.max(worst,gap);
+  }
+  expect(worst).toBeLessThan(.01);
+  g.dispose(); release(batches.meshes);
+});
+
+it('matches real valley bamboo including the 1822 contact, with exactly one visible stem per collider',()=>{
+  const solids=buildRiverValley().solids.filter(s=>s.material==='bamboo' && s.tag==='trunk');
+  expect(solids.length).toBeGreaterThan(0);
+  // Replay World 1ed6939 even when a newer valley replaces fat canes.
+  solids.push({ id:1822, material:'bamboo', tag:'trunk', shape:'cylinder',
+    box:box3(33.754,4.389,39.704,35.126,12.939,41.076) });
+  let worst=0;
+  for(const s of solids) {
+    const stem=new Stem(s), {center}=stem.bounds;
+    const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+    batch.update(center);
+    const m=batch.meshes.find(m=>m.name==='canes-near')!;
+    expect(m.count).toBe(1);
+    const transform=new T.Matrix4(); m.getMatrixAt(0,transform);
+    const mesh=new T.Mesh(m.geometry,m.material); mesh.matrixWorld.copy(transform);
+    const size=stem.box.getSize(new T.Vector3());
+    const ray=new T.Raycaster();
+    if (s.id===1822 && s.box.min.x===33.754) {
+      ray.set(new T.Vector3(33.40,5,40.39),new T.Vector3(1,0,0));
+      expect(ray.intersectObject(mesh)[0].distance).toBeCloseTo(.354,4);
+    }
+    for(let i=0;i<64;i++) {
+      const a=i*Math.PI/32, x=Math.cos(a),z=Math.sin(a);
+      const radius=s.shape==='cylinder' ? Math.min(size.x,size.z)/2 : Math.min(size.x/Math.abs(x),size.z/Math.abs(z))/2;
+      ray.ray.origin.set(center.x+2*x,center.y,center.z+2*z);
+      ray.ray.direction.set(-x,0,-z);
+      const hit=ray.intersectObject(mesh)[0];
+      worst=Math.max(worst,Math.abs(hit.distance-2+radius));
+    }
+    release(batch.meshes);
+  }
+  expect(worst).toBeLessThan(.04);
+});
 
 it('compacts a common crown and bark set on stationary turns, zoom and frustum edges', () => {
   const level = makeTestLevel();
@@ -48,7 +116,7 @@ it('compacts a common crown and bark set on stationary turns, zoom and frustum e
   release([...grove.meshes, ...batches.meshes]);
 });
 
-it('retains the same five off-camera cane casters across the 28 m threshold', () => {
+it('retains the same off-camera cane caster across the 28 m threshold', () => {
   const entries = [tree(0, 12), tree(0, 33, true), tree(0, 120)].map(s => new Stem(s));
   for (const stem of entries) stem.visible = false;
   const batches = new StemBatches(entries, new T.MeshBasicMaterial(), new T.Vector3(0, 1, 0));
