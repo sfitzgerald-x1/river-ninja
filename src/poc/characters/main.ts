@@ -1,21 +1,306 @@
-// POC page: Characters & Scarf — placeholder (3D greybox test range) until its worker lands the real proof of concept.
-import { ThirdPersonCamera } from '../../core/camera';
+import * as T from 'three';
 import { pocOverlay } from '../../core/canvas';
-import { GreyboxWorld } from '../../core/greybox';
-import { makeTestLevel } from '../../core/testLevel';
+import { BODY_SIZE, CROUCH_HEIGHT, type AnimState, type CharacterKind, type CharacterView } from '../../core/contract';
+import { clamp, forwardFromYaw, rightFromYaw } from '../../core/math';
 import { createStage } from '../../core/three';
+import { InkCharacterRenderer } from '../../render/characters';
+import { paper, shadows } from './paper';
+import './style.css';
 
-const stage = createStage();
-const level = makeTestLevel();
-new GreyboxWorld().init(level, stage.scene, stage.renderer);
-const cam = new ThirdPersonCamera();
-cam.snap(level.spawns.player, 0);
-pocOverlay('Characters & Scarf', ['Coming soon: this proof of concept is being rebuilt for 3D.']);
-const frame = (t: number) => {
-  cam.yaw = t * 0.00008;
-  cam.follow(level.spawns.player, 1 / 60, null);
-  stage.applyCamera(cam);
-  stage.renderer.render(stage.scene, stage.camera);
-  requestAnimationFrame(frame);
+const stage = createStage(),
+  { scene, camera, canvas, renderer } = stage;
+const cast = new InkCharacterRenderer();
+cast.init(scene);
+const shade = shadows(scene);
+const help = pocOverlay('Motion controls', [
+  'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
+  'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
+]);
+help.querySelector('.hint')!.innerHTML = 'H: toggle guide　·　<a href="../index.html">All builds</a>';
+stage.onResize((w, h, dpr) => {
+  if (scene.background instanceof T.Texture) scene.background.dispose();
+  scene.background = paper(w * dpr, h * dpr);
+});
+const states: AnimState[] = [
+  'idle',
+  'walk',
+  'run',
+  'sprint',
+  'skid',
+  'jump',
+  'doubleJump',
+  'fall',
+  'land',
+  'crouch',
+  'sneak',
+  'slide',
+  'wallRun',
+  'wallRunUp',
+  'wallSlide',
+  'wallJump',
+  'climb',
+  'ledgeHang',
+  'mantle',
+  'vault',
+  'waterSkim',
+  'swim',
+  'dodge',
+  'airDash',
+  'swipe',
+  'airSwipe',
+  'chargeWindup',
+  'chargeSpin',
+  'throw',
+  'assassinate',
+  'windup',
+  'attack',
+  'sweep',
+  'slam',
+  'thrust',
+  'recover',
+  'suspicious',
+  'alerted',
+  'hurt',
+  'stagger',
+  'dead',
+  'assassinated',
+];
+const display = (a: string) => a[0].toUpperCase() + a.slice(1).replace(/[A-Z]/g, (s) => ' ' + s.toLowerCase());
+const select = document.querySelector('select')!,
+  charge = document.querySelector('input')!;
+const runButton = document.querySelector('#run')!,
+  pauseButton = document.querySelector('#play')!;
+for (const a of states) select.add(new Option(display(a), a));
+let running = false,
+  paused = false,
+  focus = -1,
+  flip = 0,
+  orbit = 0,
+  pitch = 0.159,
+  zoom = 1,
+  time = 0,
+  start = 0,
+  jump = -1;
+function change(i: number) {
+  select.selectedIndex = (i + states.length) % states.length;
+  running = false;
+  start = time;
+  runButton.textContent = 'Run　R';
+}
+function run() {
+  running = !running;
+  jump = -1;
+  start = time;
+  orbit = 0;
+  zoom = 1;
+  runButton.textContent = running ? 'Lineup　R' : 'Run　R';
+}
+function pause() {
+  paused = !paused;
+  pauseButton.textContent = paused ? 'Play　Tab' : 'Pause　Tab';
+}
+function adjust(n: number) {
+  charge.valueAsNumber += n;
+  change(states.indexOf('chargeWindup'));
+}
+select.onchange = () => change(select.selectedIndex);
+charge.oninput = () => adjust(0);
+runButton.addEventListener('click', run);
+pauseButton.addEventListener('click', pause);
+document.querySelector('#next')!.addEventListener('click', () => change(select.selectedIndex + 1));
+document.querySelector('#prev')!.addEventListener('click', () => change(select.selectedIndex - 1));
+window.addEventListener('keydown', (e) => {
+  if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
+  switch (e.code) {
+    case 'KeyQ':
+      change(select.selectedIndex - 1);
+      break;
+    case 'KeyE':
+      change(select.selectedIndex + 1);
+      break;
+    case 'KeyF':
+      flip = Math.PI - flip;
+      break;
+    case 'KeyR':
+      run();
+      break;
+    case 'Space':
+      if (running && time - jump >= 0.85) jump = time;
+      break;
+    case 'KeyZ':
+      adjust(-5);
+      break;
+    case 'KeyX':
+      adjust(5);
+      break;
+    case 'Tab':
+      pause();
+      break;
+    case 'Digit1':
+    case 'Digit2':
+    case 'Digit3': {
+      const n = Number(e.code.slice(-1)) - 1;
+      focus = focus === n ? -1 : n;
+      orbit = 0;
+      zoom = 1;
+      if (running) run();
+      break;
+    }
+    default:
+      return;
+  }
+  e.preventDefault();
+});
+canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove = (e) => {
+  if (!canvas.hasPointerCapture(e.pointerId)) return;
+  orbit -= e.movementX * 0.009;
+  pitch = clamp(pitch + e.movementY * 0.006, -0.3, 1.24);
 };
+canvas.onwheel = (e) => {
+  zoom = clamp(zoom * Math.exp(e.deltaY * 0.001), 0.37, 2.3);
+  e.preventDefault();
+};
+
+function view(kind: CharacterKind, i: number): CharacterView {
+  const b = kind === 'shogun',
+    t = time - start;
+  let anim = states[select.selectedIndex];
+  if (
+    b &&
+    ![
+      'walk',
+      'run',
+      'windup',
+      'attack',
+      'slam',
+      'sweep',
+      'thrust',
+      'recover',
+      'hurt',
+      'stagger',
+      'dead',
+      'idle',
+    ].includes(anim)
+  )
+    anim = 'idle';
+  const theta = t * 1.42 * (flip ? -1 : 1),
+    phase = time - jump;
+  if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
+  const yaw = (running ? theta + Math.PI / 2 : [0.84, -0.854, -0.558][i]) + flip;
+  const f = forwardFromYaw(yaw),
+    r = rightFromYaw(yaw);
+  const speed =
+    anim === 'walk'
+      ? 2
+      : anim === 'sneak'
+        ? 1.35
+        : anim === 'run'
+          ? 5
+          : running || ['waterSkim', 'wallRun', 'sprint'].includes(anim)
+            ? 10
+            : 0;
+  const pos = running
+    ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
+    : { x: [-2.712, -0.852, 2.397][i], y: 0, z: 0 };
+  const low = ['crouch', 'slide', 'sneak'].includes(anim);
+  const at = t % (b ? 1.85 : 1.19);
+  const wallNormal = anim === 'wallRun' ? r : { x: -f.x, y: 0, z: -f.z };
+  return {
+    id: i + 1,
+    kind,
+    pos,
+    vel: { x: f.x * speed, y: running && phase < 0.85 ? 7 * (0.85 - 2 * phase) : 0, z: f.z * speed },
+    yaw,
+    anim,
+    animTime: anim === 'dead' ? at : t,
+    animProgress: Math.min(1, at / (b ? 1.56 : 1.02)),
+    comboIndex: Math.floor(t / 1.19) % 3,
+    charge: charge.valueAsNumber / 100,
+    grounded:
+      pos.y === 0 && !['jump', 'doubleJump', 'fall', 'climb', 'wallRun', 'wallRunUp', 'wallJump'].includes(anim),
+    wallNormal,
+    climbDir: { x: 0.35, y: 0.93 },
+    height: low ? CROUCH_HEIGHT : BODY_SIZE[kind].height,
+    hp: 5,
+    maxHp: 5,
+    invulnerable: anim === 'dodge',
+    hitFlash: anim === 'hurt' ? Math.max(0, 1 - at * 6) : 0,
+    awareness: 'unaware',
+    hidden: false,
+    aim: f,
+    targetId: null,
+  };
+}
+const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
+const names = ['River Ninja', 'Red Ninja', 'Shogun'];
+const target = new T.Vector3();
+let previous = 0;
+function frame(now: number) {
+  const dt = paused ? 0 : clamp((now - previous) * 0.001, 0, 0.067);
+  previous = now;
+  time += dt;
+  const views = (running ? kinds.slice(0, 1) : kinds).map(view),
+    selected = views[running ? 0 : focus];
+  views.forEach((v, i) => {
+    shade[i].position.set(v.pos.x, 0, v.pos.z);
+  });
+  shade.forEach((s, i) => (s.visible = !!views[i] && (running || focus < 0 || focus === i)));
+  cast.sync(selected ? [selected] : views, dt, time);
+  const stars = views
+    .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress > 0.3)
+    .map((v) => {
+      const f = forwardFromYaw(v.yaw),
+        d = 0.74 + (v.animProgress - 0.3) * 4;
+      return {
+        id: v.id,
+        kind: 'shuriken' as const,
+        owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
+        pos: { x: v.pos.x + d * f.x, y: 1, z: v.pos.z + d * f.z },
+        vel: f,
+        spin: time * 23,
+        stuck: v.animProgress === 1,
+      };
+    });
+  cast.syncProjectiles(stars, dt, time);
+  const b = selected?.kind === 'shogun';
+  target.set(
+    selected?.pos.x ?? 0,
+    running ? 1.08 + selected.pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
+    selected?.pos.z ?? 0,
+  );
+  camera.fov = 33;
+  camera.updateProjectionMatrix();
+  const distance =
+    (running ? 6.7 : selected ? (b ? 8.54 : 5.68) : 9.32) *
+    zoom *
+    Math.max(1, (selected ? 1.04 : 1.72) / camera.aspect);
+  const angle = orbit + (running ? selected.yaw - flip - 1.017 : 0);
+  camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, angle).add(target);
+  camera.lookAt(target);
+  shade.forEach((s) => (s.rotation.y = angle));
+  renderer.render(scene, camera);
+  const c = stage.beginOverlay();
+  c.textAlign = 'center';
+  views.forEach((v, i) => {
+    if (selected && selected !== v) return;
+    const p = stage.project(v.pos);
+    const x = selected ? stage.width * 0.5 : p.x,
+      y = stage.height * (selected ? 0.825 : 0.797);
+    if (
+      !selected &&
+      (!p.visible || y > stage.height * 0.85 || Math.abs(Math.sin(orbit)) > 0.78 || zoom < 0.9 || p.y > y - 28)
+    )
+      return;
+    c.fillStyle = '#201e21';
+    c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
+    c.fillText(names[i], x, y);
+    c.fillStyle = '#ab2316';
+    c.font = '11px system-ui';
+    c.letterSpacing = '2px';
+    c.fillText(display(v.anim).toUpperCase(), x, y + 24);
+    c.letterSpacing = '0px';
+  });
+  requestAnimationFrame(frame);
+}
 requestAnimationFrame(frame);

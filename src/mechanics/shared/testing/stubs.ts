@@ -292,7 +292,8 @@ export class StubPlayer implements PlayerActor, MotorView {
       yaw: this.yaw,
       anim: o?.anim ?? base,
       animTime: o?.time ?? this.modeTime,
-      animProgress: o?.progress ?? (this.mode === 'dodge' ? this.modeTime / MOVE.dodgeTime : 0),
+      // every timed state reports 0..1 progress so the renderer can scrub its clip (plan §1.6)
+      animProgress: o?.progress ?? (this.mode === 'dodge' ? Math.min(1, this.modeTime / MOVE.dodgeTime) : this.mode === 'hurt' ? Math.min(1, this.modeTime / this.hurtFor) : 0),
       comboIndex: o?.comboIndex ?? 0,
       charge: o?.charge ?? 0,
       grounded: this.grounded,

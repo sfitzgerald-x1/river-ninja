@@ -15,7 +15,7 @@ Everything stays inside the 3D contract (`src/core/contract.ts`): meters and sec
    covers throws).
 3. **Camera-relative.** Movement is `moveDirWorld(input)`; the body turns to face where it moves. Combat and shurikens
    act toward the screen centre. Lock-on (Q) is optional — everything works without it.
-4. **Fast in, fast out.** The sword starts on the press (3 frames). The dodge fires on the Shift press. Dodge cancels
+4. **Fast in, fast out.** The sword starts on the press (4 frames to the first active frame). The dodge fires on the Shift press. Dodge cancels
    swipes. There is no block.
 5. **Fragile.** 5 HP pips. A ninja slash is 1, a shogun hit 2–3. Survival = i-frames and positioning.
 6. **Stealth is a shortcut, not a mode.** Unseen + sneaking behind, or plunging from above = instant kill. Being seen
@@ -157,6 +157,32 @@ safe ground with the mercy window; dead only at 0 HP.
 | `lockOn` | — | by player combat whenever the lock target changes (`null` = unlocked) |
 | `throw` | spawn point | via `throwShuriken` only |
 
+### 1.6 Animation sync (real rig: `public/models/clips.json`)
+
+Characters are animated with the Quaternius Universal Animation Library. The contract is unchanged: the renderer maps
+`CharacterView.anim` + `animTime` + `animProgress` to clips and time-scales them to our state durations. Two rules:
+
+1. **Every timed state reports `animProgress` 0..1** over its full duration (swipe, airSwipe, chargeSpin, throw,
+   assassinate, dodge, airDash, mantle, vault, land, hurt, stagger, windup, attack, sweep, slam, thrust, recover), so the
+   renderer can scrub the clip by progress. Looping states (run, sprint, climb, wall run, slide loop) report 0 and use
+   `animTime`. `chargeWindup` reports `charge`.
+2. **State durations were sized against the clips** so nothing plays faster than about 2× unless gameplay needs it:
+
+| State | Duration (s) | Clip | Clip length | Playback |
+|---|---|---|---|---|
+| swipe 1 / 2 / 3 | 0.30 / 0.32 / 0.50 | Sword_Light_A / B / C | 0.37 / 0.43 / 0.87 | 1.2× / 1.3× / 1.7× |
+| air swipe | 0.30 | Sword_Aerial_A | 0.40 | 1.3× |
+| charge spin (active + recovery) | 0.55 | Sword_Heavy_A | 0.73 | 1.3× |
+| throw (overlay) | 0.45, release at 0.10 | OverhandThrow | 1.33 | 3× |
+| dodge roll | 0.45 (cancellable from 0.32) | Roll | 1.47 | 3.3× — the renderer may trim the get-up |
+| mantle / vault | 0.32 / 0.30 | ClimbLedge / SafetyVault | 0.63 / 0.73 | 2× / 2.4× |
+| hurt / heavy hurt | 0.25 / 0.40 | Hit_Chest / Hit_Knockback | 0.33 / 0.83 | 1.3× / 2.1× |
+| ninja slash (telegraph + lunge + active + recover) | ≈ 1.0 | Sword_Heavy_A or Sword_Light_C | 0.73 / 0.87 | ≈ 0.8× |
+| shogun sweep / slam / thrust / anti-air (whole attack) | 1.76 / 2.32 / 1.8 / 1.22 | Sword_Heavy_D / Sword_GroundPound / Sword_Dash / Sword_UpperCut | 2.33 / 1.17 / 1.57 / 0.70 | windup, active and recover are separate anim states: the renderer splits the clip at the strike |
+
+Gameplay windows (startup, active frames, i-frames, cancel points) are never stretched to fit a clip; if a clip cannot
+keep up, the renderer trims or blends.
+
 ## 2. Movement and parkour — `rn/movement` (top priority: game feel)
 
 Files: `src/mechanics/player/**` (`motor.ts`, `player.ts`, `index.ts` exporting `createPlayer`, tests),
@@ -204,9 +230,9 @@ doubleJump / fall / wallJump; `wallRun` (along; `wallNormal` set), `wallRunUp`, 
 | Wall run | Any vertical solid face ≥ 1.5 m tall (steep terrain is not runnable). Contact at ≥ 6 m/s: velocity within 60° of the wall plane → run **along** it at max(entry speed, 10.5) for up to 1.1 s with gravity × 0.12 (≈ 11 m); otherwise run **up** it at 9.5 m/s decaying over 0.5 s (≈ 3 m), ending in a ledge grab or wall slide. Once per wall until grounded or wall-jumped. |
 | Wall slide / jump | pressing into a wall while falling caps fall speed at 4 m/s. Wall jump: 7.5 m/s along the normal + 11.5 up, tangential speed kept, 0.14 s input lock toward the wall. |
 | Climb | `climbable` faces and `climb` zones. W / S = up 4.2 / down 5.5, A / D = sideways 3.5 as seen facing the wall. Space = climb leap (10 m/s along the held direction, default up; re-grabs; 0.25 s cooldown); S + Space = wall jump away; C = let go. Reaching the top mantles automatically. |
-| Ledge | grab when a solid's top edge is within +0.45 / −0.3 m of the body top and there is room to stand on it. Mantle 0.22 s. Vault: grounded, ≥ 5 m/s, obstacle ≤ 1.25 m with room on top → 0.2 s, speed kept. |
+| Ledge | grab when a solid's top edge is within +0.45 / −0.3 m of the body top and there is room to stand on it. Mantle 0.32 s. Vault: grounded, ≥ 5 m/s, obstacle ≤ 1.25 m with room on top → 0.3 s, speed kept. |
 | Slide | C / Ctrl at ≥ 6 m/s on the ground: speed × 1.15 (cap 15), friction 7, ≤ 0.8 s, body 1.05 m. Space = long jump (speed kept, 11 m/s up). Under a low ceiling it becomes a 3.5 m/s crawl until there is headroom. |
-| Dodge | fires on the Shift press: roll 0.34 s, 13 → 7 m/s (≈ 3.4 m), i-frames 0.03–0.25 s, body 1.05 m, cooldown 0.5 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
+| Dodge | fires on the Shift press: roll 0.45 s, 12 → 5 m/s (≈ 3.8 m), i-frames 0.03–0.30 s, body 1.05 m; from 0.32 s a jump or an attack may cut its tail; cooldown 0.6 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
 | Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, `splash`); horizontal speed ≥ 10.5 at the surface → run on it for up to 1.6 s at any depth; deeper → swim 3.5 m/s (jump × 0.8). `deepWater` zones while submerged are a hazard. |
 | Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 3 m) heal fully and set the respawn. |
 | Stealth out | sneak on the ground: 2.2 m/s, body 1.05 m, noise 0. Noise radii: walk 3, run 7, sprint 10, hard landing 8 m (one step). |
@@ -224,7 +250,7 @@ single jump 2.2 m (feet), double 3.8; ledges up to 3.6 m with a jump + grab, 4.5
   the ground; wall run up + ledge grab tops a 4 m wall; climbing + auto-mantle tops the 12 m cliff (z 80) and reaches
   the plateau; 4-way climbing moves sideways; ledge grab then mantle onto the 6 m ledge; vault over the 1 m wall at
   (4, 20) keeps ≥ 80 % speed; slide passes the 1.1 m tunnel (x 14…24, z 88…92, on the plateau) and cannot stand inside
-  it; dodge travels 3.1–3.7 m with i-frames only inside the window; air dash once per airtime; water skim crosses the
+  it; dodge travels 3.5–4.1 m with i-frames only inside the window and can be jump-cancelled from 0.32 s; air dash once per airtime; water skim crosses the
   10 m stream at sprint speed, walking wades; no tunnelling at 38 m/s; hazards cost a pip and return to safe ground;
   the `receiveHit` flow; the seam tests of `shared.test.ts` re-run against `createPlayer`.
 - A scripted "flow run" test chains sprint → vault → jump → wall run → wall jump → ledge grab → mantle on the test range.
@@ -261,9 +287,9 @@ Files: `src/mechanics/combat/**` (`playerCombat.ts`, `lockOn.ts`, `shuriken.ts`,
 ### State machine (inside `PlayerCombatModule`)
 
 ```
-idle ─interact or attack pressed, assassination target→ assassinate (plunge if 'above' → strike → 0.45 s rooted) → idle
+idle ─interact or attack pressed, assassination target→ assassinate (plunge if 'above' → strike → 0.6 s rooted) → idle
 idle ─attack pressed→ swipe[i] (startup → active → recovery)     airborne → airSwipe (max 2 per airtime)
-swipe[i] ─press buffered ≥ 0.10 s in→ swipe[i+1]  (i = 0,1,2; after 2 the combo ends)
+swipe[i] ─press buffered, from 0.16 s in→ swipe[i+1]  (i = 0,1,2; after 2 the combo ends)
 swipe ─attack still held 0.30 s after the press and the swipe finished→ chargeWindup ─release→ chargeSpin → recover → idle
 any (canThrowIn) ─throw pressed, ammo > 0→ throw (overlay: never slows a run; not during swipe active frames)
 any ─interrupt(hurt | dead | dodge | parkour | respawn)→ idle (charge lost; lock kept except on dead / respawn)
@@ -274,12 +300,12 @@ lock: Q toggles; maintained every step per §1.3
 
 | Move | Frames (s) | Volume | Damage / poise | Motor directive |
 |---|---|---|---|---|
-| Swipe 1 / 2 | 0.05 / 0.07 / 0.13 | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 5 m/s, `stepTowardTarget`); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
-| Swipe 3 (finisher, heavy) | 0.08 / 0.08 / 0.22 | wedge 2.5 m, 110°, ± 1.3 m | 14 / 16, knockback 9 | step ≤ 8 m/s |
-| Air swipe | 0.04 / 0.08 / 0.14 | wedge 2.2 m, 200°, ± 1.3 m | 10 / 8 | `gravityScale` 0.5 while active; on hit pogo `setVelY` 6.5; two per airtime |
-| Charge spin | windup from 0.30 s held, full at 1.0 s; 0.22 active, 0.25 recovery (dodge / jump cancel from 0.10) | sphere 3.0 → 3.8 m in a ± 1.1 m band | 22 → 40 / 30 → 55, knockback 11, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelXZ` facing × 4.5 → 8, `gravityScale` 0.2 |
-| Shuriken | 0.06 startup, 0.22 between throws | 38 m/s, flat 0.35 s then gravity 6, life 1.6 s, radius 0.18 m | 8 / 2 (× 2 damage on an unaware target) | none (`anim: 'throw'` with `aim` only) |
-| Assassination | plunge ≤ 0.7 s, then 0.45 s | `findAssassinationTarget` | 9999, heavy, kind `assassination` | 'behind': first step `snapTo` + `snapYaw` (`assassinationSnap`), then `{ ...ROOTED, invulnerable }`. 'above': each step `setVelXZ` toward the target + `setVelY` −22 + `invulnerable`, no jump / dodge / parkour, until the feet reach the target's head or the ground; then strike and `ROOTED` |
+| Swipe 1 / 2 | 0.06 / 0.08 / 0.16 (0.18 for swipe 2) | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 5 m/s, `stepTowardTarget`); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
+| Swipe 3 (finisher, heavy) | 0.12 / 0.10 / 0.28 | wedge 2.5 m, 110°, ± 1.3 m | 14 / 16, knockback 9 | step ≤ 8 m/s |
+| Air swipe | 0.05 / 0.09 / 0.16 | wedge 2.2 m, 200°, ± 1.3 m | 10 / 8 | `gravityScale` 0.5 while active; on hit pogo `setVelY` 6.5; two per airtime |
+| Charge spin | windup from 0.30 s held, full at 1.0 s; 0.25 active, 0.30 recovery (dodge / jump cancel from 0.12) | sphere 3.0 → 3.8 m in a ± 1.1 m band | 22 → 40 / 30 → 55, knockback 11, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelXZ` facing × 4.5 → 8, `gravityScale` 0.2 |
+| Shuriken | released 0.10 s after the press, 0.30 s between throws, `throw` anim 0.45 s | 38 m/s, flat 0.35 s then gravity 6, life 1.6 s, radius 0.18 m | 8 / 2 (× 2 damage on an unaware target) | none (`anim: 'throw'` with `aim` only) |
+| Assassination | plunge ≤ 0.7 s, then 0.6 s | `findAssassinationTarget` | 9999, heavy, kind `assassination` | 'behind': first step `snapTo` + `snapYaw` (`assassinationSnap`), then `{ ...ROOTED, invulnerable }`. 'above': each step `setVelXZ` toward the target + `setVelY` −22 + `invulnerable`, no jump / dodge / parkour, until the feet reach the target's head or the ground; then strike and `ROOTED` |
 
 - `swipe` events per §1.5; `noise` 7 m in the directive while a swipe or spin is active.
 - Ammo: 5 shurikens, +1 every 2.5 s below max. A shuriken sticks in solids / terrain for 4 s (`projectileImpact`;
