@@ -1122,6 +1122,20 @@ export class BanditKing implements BossActor {
    * 'wall'; unsupported ground (a drop deeper than maxDrop, a hazard) → 'edge'; his footprint leaving the courtyard
    * through an opening → 'line'.
    */
+  /**
+   * The ground under his whole footprint at x / z (searching down from `fromY`): the highest of the terrain at the centre
+   * and the four corners at 0.9 × his radius (where the physics samples terrain clearance) and of any solid top under
+   * his body (probed at the full radius) — the height a body standing there is placed at.
+   */
+  private footSupport(ctx: SimContext, x: number, z: number, fromY: number): number {
+    let y = -Infinity;
+    const r = KING_R * 0.9;
+    for (const [dx, dz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r], [-KING_R, 0], [KING_R, 0], [0, -KING_R], [0, KING_R]] as const) {
+      const g = ctx.physics.groundHeight(x + dx, z + dz, fromY);
+      if (Number.isFinite(g.y) && g.y > y) y = g.y;
+    }
+    return y;
+  }
   private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
     let at = { ...from };
     let dist = 0;
@@ -1129,7 +1143,9 @@ export class BanditKing implements BossActor {
       const s = Math.min(KING_AI.chargeSubstep, len - dist);
       const nx = at.x + f.x * s;
       const nz = at.z + f.z * s;
-      const g = ctx.physics.groundHeight(nx, nz, at.y + MOVE.stepHeight + 0.05);
+      // support over his FULL FOOTPRINT (K8b.4): the terrain where the physics' clearance test samples it and any solid
+      // top under his body — never the centre's lower floor while the footprint stands on a kerb or an upslope
+      const g = { y: this.footSupport(ctx, nx, nz, at.y + MOVE.stepHeight + 0.05) };
       const gy = Math.max(g.y, at.y - maxDrop);
       const foot = Math.max(at.y, g.y) + 0.02;
       // body room above a mountable step
@@ -1172,8 +1188,8 @@ export class BanditKing implements BossActor {
     const start = { ...this.pos };
     const lim = this.travelLimit(ctx, this.pos, f, want, KING_AI.chargeMaxDrop);
     this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
-    const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
-    if (Number.isFinite(g.y) && Math.abs(g.y - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = g.y;
+    const gs = this.footSupport(ctx, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (Number.isFinite(gs) && Math.abs(gs - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = gs;
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
     // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
