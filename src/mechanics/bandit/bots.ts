@@ -13,7 +13,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
-import { BANDIT_KING, MOVE } from '../shared/tuning';
+import { MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
 import { ROAD, roadAmbushers, roadLevel } from './road';
@@ -440,22 +440,5 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     kingSwingHits,
     teeters,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
-  };
-}
-
-/**
- * The tuning K8b is built and measured for, ahead of the shared diff (BANDIT_KING.hp 380, flurry.range 1.9; the charge
- * connects by body contact — KING_AI.chargeContactMargin — so `charge.halfWidth` is no longer read). Tests and bench
- * apply it from here so they cannot drift; delete once the lead's shared commit lands.
- */
-export const INTENDED_KING = { hp: 380, flurryRange: 1.9 } as const;
-export function applyIntendedKing(): () => void {
-  const K = BANDIT_KING as unknown as { hp: number; flurry: { range: number } };
-  const saved = { hp: K.hp, range: K.flurry.range };
-  K.hp = INTENDED_KING.hp;
-  K.flurry.range = INTENDED_KING.flurryRange;
-  return () => {
-    K.hp = saved.hp;
-    K.flurry.range = saved.range;
   };
 }

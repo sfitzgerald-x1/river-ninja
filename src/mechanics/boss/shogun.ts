@@ -15,7 +15,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import { FIXED_DT, GRAVITY } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { armourMul } from '../shared/damage';
+import { armourMul, isThrownHit } from '../shared/damage';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, Rng, sphereOverlapsBox, wrapAngle } from '../../core/math';
 import type { Contacts } from '../../core/physics';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
@@ -256,8 +256,11 @@ export class Shogun implements BossActor {
     // poise-break stagger and the thrust wall stun both open him up (× 1.5): the stun is the reward for baiting him
     const staggerMul = this.state === 'stagger' || this.state === 'stun' ? SHOGUN.staggerDamageMul : 1;
     const r = this.health.damage(raw * armour * staggerMul);
-    this.push.x += hit.knockback.x * SHOGUN.knockbackTakenMul;
-    this.push.z += hit.knockback.z * SHOGUN.knockbackTakenMul;
+    if (!isThrownHit(hit)) {
+      // (job 3.7b) thrown hits (shurikens, the player's Fire) never displace a boss: poise only, zero impulse
+      this.push.x += hit.knockback.x * SHOGUN.knockbackTakenMul;
+      this.push.z += hit.knockback.z * SHOGUN.knockbackTakenMul;
+    }
     this.engage(ctx);
     if (r.killed) {
       this.die(ctx);

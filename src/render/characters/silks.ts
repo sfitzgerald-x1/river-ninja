@@ -7,7 +7,6 @@ import type { Contacts } from './contacts';
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
 const roll = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), 2.106);
-const sides = [-1, 1];
 
 // The underdress, sleeves and open hands replace the heavy warrior skin.
 // Keep the same joint palette and solve against the actual UAL wrists.
@@ -33,7 +32,7 @@ export class Silks {
   private drift = 0;
   private speed = 0;
   private flutter = 0;
-  advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number) {
+  advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number, clothDt: number) {
     const a = v.anim;
     // The charge clock resets both at the apex and on a second cast.
     // Follow the actor's height above takeoff instead (also on high ground).
@@ -91,15 +90,15 @@ export class Silks {
     this.yaw = r.yaw;
     // Bounded spring response to turning; the ends follow the bun last.
     this.speed = clamp(this.speed - 7 * twist, -5, 5);
-    const count = Math.ceil(Math.min(0.15, dt) * 60);
+    const count = Math.ceil(Math.min(0.15, clothDt) * 60);
     for (let i = 0; i < count; i++) {
-      const h = Math.min(dt / count, 1 / 60);
+      const h = Math.min(clothDt / count, 1 / 60);
       this.speed = (this.speed - 48 * this.drift * h) * Math.exp(-8 * h);
       this.drift = clamp(this.drift + this.speed * h, -0.64, 0.64);
       this.flutter += (this.lift - this.flutter) * (1 - Math.exp(-7 * h));
     }
     if (!v.grounded || a === 'dead') return;
-    for (const s of sides) {
+    for (let s = -1; s <= 1; s += 2) {
       const ball = s < 0 ? r.parts.footR : r.parts.footL;
       const phase = (this.steps / 0.76 + (s < 0 ? 0.5 : 0)) % 1;
       const glide = smoothstep(0.5, 1, phase);
@@ -133,7 +132,7 @@ export class Silks {
       .scale(this.delta.setScalar(0.46))
       .setPosition(lean, base + 0.55, 0.022 + 0.16 * stagger);
     p.sash.matrixWorld.makeRotationY(this.drift - 0.065).setPosition(lean, base + 0.59, 0.16 * stagger);
-    for (const s of sides) {
+    for (let s = -1; s <= 1; s += 2) {
       const hand = s < 0 ? p.handR : p.handL,
         arm = s < 0 ? p.armR : p.armL,
         cloth = s < 0 ? p.upperR : p.upperL;
