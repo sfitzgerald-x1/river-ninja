@@ -125,7 +125,7 @@ export const MASTER_AI = {
    *  the nearest unburnt `sectorDeg` sector of the outer ring and cuts toward it). He never reads the player's pose while
    *  lost: his targets are functions of the last known point, his own position and his seeded rng. Any evidence (a hit
    *  on the player, a thrown hit leaving him) ends the invisibility anyway. */
-  hunt: { gap: 2.5, rings: [{ r: 2.0, n: 3 }, { r: 5.0, n: 7 }] as const, ringRotDeg: 30, ringCooldown: 2.5, boltSpacing: 0.06, sectorDeg: 40, chainStep: 3 },
+  hunt: { gap: 1.0, rings: [{ r: 2.0, n: 3 }, { r: 5.0, n: 7 }] as const, ringRotDeg: 30, ringCooldown: 2.5, boltSpacing: 0.06, sectorDeg: 40, chainStep: 3, chainReach: 2.0, chainWalkMax: 4.5 },
   sidestepDist: 2.2,
   boltDodgeCooldown: 4,
   boltSpeed: 17,
@@ -258,6 +258,7 @@ export class ShogunMaster implements BossActor {
   private huntBurnt = new Set<number>();
   private huntWalk: { to: Vec3; heading: number } | null = null;
   private huntFor: Vec3 | null = null; // the last known point the current hunt is about
+  private huntMissed: Vec3[] = []; // ring points his fire may not burn (a kick column): the blind chain's targets
   /** (B-RESUME.2) the player's alive → dead transition, seen on his own update: only a DEATH ends in a blink home */
   private playerWasAlive = true;
   private deathHome = false;
@@ -1783,9 +1784,33 @@ export class ShogunMaster implements BossActor {
     this.huntNext = 0;
     this.huntRingNext = 0;
     this.huntRings = 0;
+    this.huntMissed = [];
     this.huntBurnt.clear();
     this.huntWalk = null;
     this.huntFor = null;
+  }
+  /** A ring point for the hunt at bearing `a`, radius `r` round `lk`: the first of it and its neighbours (±15° / ±30°,
+   *  ±1 m) whose bolt line from his levitated chest is clear, that stands on floor and is not a pillar's kick column;
+   *  null when none is. */
+  private huntPoint(ctx: SimContext, lk: Vec3, a: number, r: number): Vec3 | null {
+    const from = { x: this.pos.x, y: this.pos.y + M.fire.levitate + CHEST, z: this.pos.z };
+    const rect = this.arenaRect();
+    for (const [da, dr] of [[0, 0], [0.26, 0], [-0.26, 0], [0, -1], [0, 1], [0.52, 0], [-0.52, 0], [0.26, -1], [-0.26, -1]] as const) {
+      const ang = a + da;
+      const rr = Math.max(0.5, r + dr);
+      const x = lk.x + Math.sin(ang) * rr;
+      const z = lk.z + Math.cos(ang) * rr;
+      if (x < rect.x0 + 0.5 || x > rect.x1 - 0.5 || z < rect.z0 + 0.5 || z > rect.z1 - 0.5) continue;
+      const g = ctx.physics.groundHeight(x, z, lk.y + 1);
+      if (!Number.isFinite(g.y) || Math.abs(g.y - lk.y) > 0.6) continue;
+      const c = { x, y: g.y, z };
+      const hit = ctx.physics.raycast(from, { x, y: g.y + 0.05, z });
+      if (hit && hit.t < 0.97) continue;
+      // (his patch rules — a kick column, the safe path — apply at ignition as for every patch of his: the safe path
+      // floods from the player's position, which he must not read while he has lost him)
+      return c;
+    }
+    return null;
   }
   /** THE HUNT round `lk` (MASTER_AI.hunt): fire rings and blind chains on a cadence — never the player's pose. */
   private hunt(ctx: SimContext, lk: Vec3): void {
@@ -1829,7 +1854,11 @@ export class ShogunMaster implements BossActor {
       for (const ring of H.rings)
         for (let k = 0; k < ring.n; k++) {
           const a = base + (k * 2 * Math.PI) / ring.n;
-          this.huntAims.push(onRing(a, ring.r));
+          // a point its bolt cannot reach, or whose patch his own rules would refuse (a pillar's kick column, the safe
+          // path), is nudged to the nearest valid neighbour — else dropped
+          const p = this.huntPoint(ctx, lk, a, ring.r);
+          if (p) this.huntAims.push(p);
+          else this.huntMissed.push({ x: lk.x + Math.sin(a) * ring.r, y: lk.y, z: lk.z + Math.cos(a) * ring.r });
           if (ring.r === outer) outerAngles.push(a);
         }
       this.huntRingNext = now + H.ringCooldown;
@@ -1842,7 +1871,18 @@ export class ShogunMaster implements BossActor {
         return;
       }
     }
-    // a BLIND CHAIN toward the nearest unburnt sector (seen from where he stands)
+    // a BLIND CHAIN at the nearest ground his fire could not burn (a pillar's kick column), walking into reach of it
+    if (this.huntMissed.length) {
+      let bi = 0;
+      for (let k = 1; k < this.huntMissed.length; k++) if (distXZ(this.pos, this.huntMissed[k]) < distXZ(this.pos, this.huntMissed[bi])) bi = k;
+      const c = this.huntMissed.splice(bi, 1)[0];
+      const dc = distXZ(this.pos, c);
+      const step = Math.min(H.chainWalkMax, Math.max(0, dc - H.chainReach));
+      const to = dc > 1e-6 ? { x: this.pos.x + ((c.x - this.pos.x) / dc) * step, y: this.pos.y, z: this.pos.z + ((c.z - this.pos.z) / dc) * step } : { ...this.pos };
+      this.huntWalk = { to, heading: yawToward(to, c) };
+      return;
+    }
+    // else a BLIND CHAIN toward the nearest unburnt sector (seen from where he stands)
     const n = Math.round(360 / H.sectorDeg);
     if (this.huntBurnt.size >= n) this.huntBurnt.clear();
     const here = Math.atan2(this.pos.x - lk.x, this.pos.z - lk.z);
@@ -2029,7 +2069,11 @@ export class ShogunMaster implements BossActor {
   pathSurvives(ctx: SimContext, c: Vec3 | null): boolean {
     const p = ctx.player;
     if (!p) return true;
-    return fireLeavesPath(ctx, p.pos, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
+    // (the blind master, the Lead's ruling A) while he has LOST the player the flood starts from the LAST KNOWN point —
+    // his knowledge: he never reads the invisible player's pose, in either direction. Once the player is visible again
+    // every new patch (also a bolt still in flight, checked as it lands) floods from the real pose, as before.
+    const from = this.lost && this.lastKnown ? this.lastKnown : p.pos;
+    return fireLeavesPath(ctx, from, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
   }
   /** The kick approaches stay unburnt: no patch reaching within 0.5 m of a tall, narrow column (a pillar to wall-kick). */
   private nearKickColumn(ctx: SimContext, c: Vec3): boolean {
