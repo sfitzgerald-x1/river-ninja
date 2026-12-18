@@ -19,6 +19,10 @@
 //   - The body never rests overlapping a solid: mantles / vaults follow a pre-validated collision-free path.
 //   - Wall freshness (plan §2 R1): a wall run, a wall jump and the double-jump refill need a FRESH wall.
 //   - The air dash is restored only by standing on the ground or finishing a mantle (R2).
+//   - Keyboard 8-way (M-8DIR): propulsion and every decision use the keys held NOW; only the FACING sees the release
+//     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
+//     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
+//     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
 import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
@@ -44,6 +48,10 @@ export const LOCAL = {
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
   hangDrop: 0.1,
+  /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
+  keyReleaseGrace: 0.07,
+  /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
+  keyTurnRate: 12,
   /** m from the body centre to an overhanging slab's outer edge that can still be grabbed (an eave ≤ ≈ 1 m deep). */
   eaveReach: 0.9,
   /** m/s of horizontal speed toward an eave that counts as intent to grab it with no stick (review S1). */
@@ -419,6 +427,18 @@ export class Motor implements MotorView {
   flowT = 0;
   /** Control-cue bookkeeping: first use of move / look, and how long the player has run without sprinting. */
   private usedMove = false;
+  /** KEYBOARD 8-way (M-8DIR): the last digital key signs, the release-grace timer and the diagonal it holds. */
+  private kbPrev: { x: number; y: number } | null = null;
+  private kbGraceT = 0;
+  private kbGraceDir: { x: number; y: number } = { x: 0, y: 0 };
+  private kbStopHold = false;
+  /** MotorView.moveIntent: the world-space unit direction the motor propels toward this step from the keys / stick held
+   *  NOW (zero when none) — combat's directional lights read it. */
+  moveIntent: { x: number; z: number } = { x: 0, z: 0 };
+  /** The facing the release grace holds this step (world yaw), else null. */
+  private kbFaceYaw: number | null = null;
+  /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
+  private digital = false;
   private usedLook = false;
   private firstLookYaw: number | null = null;
   private plainRunT = 0;
@@ -538,6 +558,8 @@ export class Motor implements MotorView {
         return this.runUp ? clamp(this.modeTime / this.runUpT, 0, 1) : 0; // wallRunUp is timed; along loops
       case 'hurt':
         return clamp(this.modeTime / this.hurtFor, 0, 1);
+      case 'dead': // (the fall: advances over the respawn delay, then holds at 1 — Characters play the ragdoll on it)
+        return clamp(this.modeTime / PLAYER.respawnDelay, 0, 1);
       default:
         return this.anim === 'land' ? clamp(1 - this.landT / MOVE.landTime, 0, 1) : 0;
     }
@@ -549,6 +571,7 @@ export class Motor implements MotorView {
    * resolves ground support immediately, so the first actionable tick on the ground is a ground action.
    */
   reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw): void {
+    this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     this.pos.x = pos.x;
     this.pos.y = pos.y;
     this.pos.z = pos.z;
@@ -712,6 +735,7 @@ export class Motor implements MotorView {
     this.sincePress += dt;
     this.sneakPressT += dt;
     const live = this.mode !== 'dead' && this.mode !== 'hurt';
+    this.keyboard8(input, live, dt);
     if (live && input.pressed.jump) {
       this.jumpPending = true;
       this.sincePress = 0;
@@ -778,6 +802,8 @@ export class Motor implements MotorView {
 
     let wish = live ? moveDirWorld(input) : { x: 0, y: 0, z: 0 };
     const rawWish = { ...wish };
+    const wl = lenXZ(wish);
+    this.moveIntent = wl > 1e-6 ? { x: wish.x / wl, z: wish.z / wl } : { x: 0, z: 0 };
     if (this.lockT > 0) {
       const into = -dotXZ(wish, this.lockN);
       if (into > 0) wish = { x: wish.x + this.lockN.x * into, y: 0, z: wish.z + this.lockN.z * into };
@@ -1954,6 +1980,12 @@ export class Motor implements MotorView {
   }
 
   private mantleStep(k: Ctl): void {
+    if (this.mantlePath.length < 2) {
+      // (M-CRASH: never index an empty route — no move under way: ordinary air physics)
+      this.mantlePath = [];
+      this.setMode('air');
+      return this.airStep(k);
+    }
     const T = this.mantleDur;
     const t = clamp(this.modeTime / T, 0, 1);
     const path = this.mantlePath;
@@ -2062,6 +2094,7 @@ export class Motor implements MotorView {
   private pathAt(s: number): Vec3 {
     const p = this.mantlePath;
     const c = this.mantleCum;
+    if (p.length === 0) return { ...this.pos }; // (M-CRASH: never index an empty route)
     for (let i = 1; i < p.length; i++) {
       if (s <= c[i] + EPS || i === p.length - 1) {
         const seg = c[i] - c[i - 1];
@@ -2574,6 +2607,7 @@ export class Motor implements MotorView {
   private trySpeedMantle(L: Ledge, k: Ctl, vin: Vec3): boolean {
     const entry = lenXZ(vin);
     if (!this.tryMantle(L, k)) return false;
+    if (this.mode !== 'mantle' || this.mantlePath.length < 2) return true; // (M-CRASH: done / aborted on its first step)
     this.mantleDur = LOCAL.speedMantleTime;
     if (this.mantleExit.x === 0 && this.mantleExit.z === 0) return true; // (a perch: arrive standing)
     const fwd = { x: -L.normal.x, y: 0, z: -L.normal.z };
@@ -2832,7 +2866,7 @@ export class Motor implements MotorView {
 
   private tryMantle(L: Ledge, k: Ctl, vault = false, exitSpeed: number = MOVE.mantleExitSpeed): boolean {
     const path = this.planPath(L.dest, L.top + LOCAL.mantleClearance, L.normal, L.destH);
-    if (!path) return false; // (planPath's samples are checked against hazard zones too: pathFree)
+    if (!path || path.length < 2) return false; // (planPath's samples are checked against hazard zones too: pathFree)
     // an occupied landing (where the move ENDS — beyond the wall for a vault): no vault / mantle, just collide / hang
     if (this.occupied(L.dest, L.destH) || this.occupied(path[path.length - 1], L.destH)) return false;
     this.mantlePath = path;
@@ -2941,7 +2975,9 @@ export class Motor implements MotorView {
       if (this.tryMantle(L, k, true, exit)) {
         // SPEED VAULT (plan §9.3): at ≥ run speed the vault takes as long as the entry speed needs to cover it, so the
         // horizontal speed never drops (a thin fence or rail goes by in one quick arc); slower approaches as before
-        if (fast) {
+        // (M-CRASH: tryMantle runs the move's FIRST step at once — it can already have completed or aborted, which
+        //  clears mantlePath; only a vault still under way gets its duration)
+        if (fast && this.mode === 'mantle' && this.mantlePath.length >= 2) {
           const p = this.mantlePath;
           const horiz = Math.hypot(p[p.length - 1].x - p[0].x, p[p.length - 1].z - p[0].z);
           this.mantleDur = clamp(horiz / speed, LOCAL.vaultMinTime, MOVE.vaultTime);
@@ -3483,7 +3519,7 @@ export class Motor implements MotorView {
       const v = moving ? d.maxSpeed * Math.min(1, k.wishMag) * d.moveScale : 0;
       const a = Math.max(COMBAT.chargeStepAccel, MOVE.groundAccel);
       steerXZ(this.vel, dir.x * v, dir.z * v, a * dt);
-      if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined);
+      if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined, false); // (the charge step: no keyboard grace)
       return;
     }
     let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
@@ -3544,10 +3580,79 @@ export class Motor implements MotorView {
     return v;
   }
 
-  private turnBody(k: Ctl, strafing: boolean, turnLock: boolean): void {
+  private turnBody(k: Ctl, strafing: boolean, turnLock: boolean, graceOk = true): void {
     if (!strafing && k.d.allowTurn && !turnLock && this.speedXZ() > 0.5) {
-      this.yaw = dampAngle(this.yaw, yawOf(this.vel), this.sprintHeld ? MOVE.sprintCarveRate : MOVE.turnRate, this.ctx.dt);
+      const target = graceOk && this.kbFaceYaw !== null ? this.kbFaceYaw : yawOf(this.vel);
+      const damped = dampAngle(this.yaw, target, this.sprintHeld ? MOVE.sprintCarveRate : MOVE.turnRate, this.ctx.dt);
+      if (!this.digital) this.yaw = damped;
+      else {
+        // KEYBOARD (M-8DIR): at least a constant-rate turn onto the heading — the exponential tail (a slow swing into
+        // the last few degrees of a 45° step) is what made the 8 directions feel soft; never overshoots
+        const diff = angleDiff(this.yaw, target);
+        const lin = Math.sign(diff) * Math.min(Math.abs(diff), LOCAL.keyTurnRate * this.ctx.dt);
+        const dmp = angleDiff(this.yaw, damped);
+        this.yaw += Math.abs(lin) > Math.abs(dmp) ? lin : dmp;
+      }
     }
+  }
+
+  /**
+   * KEYBOARD 8-WAY (M-8DIR 2, user: "8 directional movements for when two directions are pressed at once"). The input is
+   * NEVER changed: propulsion, steering and every decision use the keys held now. Digital input only (move components
+   * exactly 0 / ±1, or ±√½ after core's normalisation) gets the FACING rules: a linear LOCAL.keyTurnRate turn (turnBody),
+   * and a FACING-ONLY release grace — one key of a held diagonal released: the facing holds the diagonal for
+   * LOCAL.keyReleaseGrace (no swing toward the cardinal); the second released inside it: the body brakes as always and
+   * its facing stays on the diagonal until it stops or a key is held again; the grace expires with a key still held:
+   * the facing turns to the heading. A fresh key press, analog input, death and reset() cancel it.
+   */
+  private keyboard8(input: InputState, live: boolean, dt: number): void {
+    const m = input.move;
+    const on = (v: number) => Math.abs(v) < 1e-9 || Math.abs(Math.abs(v) - 1) < 1e-9 || Math.abs(Math.abs(v) - Math.SQRT1_2) < 1e-6;
+    const digital = live && on(m.x) && on(m.y) && (Math.abs(m.x) < 1e-9 || Math.abs(m.y) < 1e-9 || Math.abs(Math.abs(m.x) - Math.abs(m.y)) < 1e-6);
+    this.digital = digital && (Math.abs(m.x) > 1e-9 || Math.abs(m.y) > 1e-9);
+    if (!digital) return this.clearKeyboard();
+    const cur = { x: Math.sign(Math.round(m.x * 2)), y: Math.sign(Math.round(m.y * 2)) };
+    const prev = this.kbPrev;
+    this.kbPrev = cur;
+    const g = this.kbGraceDir;
+    const none = cur.x === 0 && cur.y === 0;
+    const oneKey = (c: { x: number; y: number }) => (c.x === 0) !== (c.y === 0);
+    const within = (c: { x: number; y: number }, d: { x: number; y: number }) => (c.x === 0 || c.x === d.x) && (c.y === 0 || c.y === d.y);
+    const noNewKey = !!prev && within(cur, prev); // (a FRESH press cancels the grace)
+    // (M-8DIR 3: never in the air — airborne facing stays on its velocity-based path, exactly as on main)
+    if (!this.grounded) {
+      this.kbGraceT = 0;
+      this.kbStopHold = false;
+      this.kbFaceYaw = null;
+      return;
+    }
+    let hold = false;
+    // (both released inside the grace: the facing stays until the body has STOPPED or a key is held again)
+    if (this.kbStopHold) hold = none && this.speedXZ() > 0.05;
+    else if (this.kbGraceT > 0) {
+      this.kbGraceT -= dt;
+      if (none && noNewKey) this.kbStopHold = hold = true;
+      else if (oneKey(cur) && within(cur, g) && noNewKey && this.kbGraceT > 1e-9) hold = true;
+      else this.kbGraceT = 0;
+    } else if (prev && prev.x !== 0 && prev.y !== 0 && oneKey(cur) && within(cur, prev)) {
+      this.kbGraceDir = { ...prev };
+      this.kbGraceT = LOCAL.keyReleaseGrace;
+      // LATCH a WORLD-SPACE heading (M-8DIR 3): the diagonal the body was moving along — a camera turning afterwards
+      // never rotates a body nobody is steering
+      this.kbFaceYaw = this.speedXZ() > 0.5 ? yawOf(this.vel) : this.yaw;
+      hold = true;
+    }
+    if (!hold) {
+      this.kbStopHold = false;
+      this.kbFaceYaw = null;
+    }
+  }
+
+  private clearKeyboard(): void {
+    this.kbPrev = null;
+    this.kbGraceT = 0;
+    this.kbStopHold = false;
+    this.kbFaceYaw = null;
   }
 
   private airControl(k: Ctl): void {

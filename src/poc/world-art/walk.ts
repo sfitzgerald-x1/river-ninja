@@ -1,0 +1,77 @@
+import type { DecorKind, Level, LevelPath } from '../../core/contract';
+import { box3, Rng } from '../../core/math';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+
+/** Same valley, vegetation seeds, stones and sun on both passes. Only the
+ * Level.paths input changes. The last 12 m are a paved forecourt. */
+export function walkStudy(bare: boolean): Level {
+  const level=makeTestLevel(), rng=new Rng(38942);
+  level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
+    .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
+    Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21))+
+    // World 1A: a 12 m rise over one 2 m cell at the valley mouth.
+    12*Math.min(1,Math.max(0,(Math.abs(x)-6-Math.max(0,z+17)*.54)/2)));
+  level.terrain.paint=level.terrain.heights.map(()=>1);
+  level.backdrop.fog=.008;
+  level.solids=[]; level.zones=[]; level.rivers=[]; level.forts=[]; level.decor=[];
+  const terrain=new Heightfield(level.terrain);
+  const point=(x:number,z:number)=>({x,y:terrain.height(x,z),z});
+  const place=(kind:DecorKind,x:number,z:number,scale:number,tag?:string)=>{
+    level.decor.push({id:level.decor.length+1,seed:rng.int(1,100000),pos:point(x,z),kind,scale,tag,yaw:rng.range(0,6.28)});
+  };
+  const center=(z:number)=>z<58 ? 1.55*Math.sin(z*.18)*Math.sin(Math.PI*z/58) : 0;
+  const earth:LevelPath={id:'approach',surface:'earth',main:true,width:3.9,
+    points:Array.from({length:37},(_,i)=>point(center(i*2-12),i*2-12))};
+  // The same five physical pieces World uses for the closed valley mouth.
+  const foot=-.62;
+  for(const x of [-5.4,5.4]) {
+    level.solids.push({id:x<0?6:7,tag:'gatepost',material:'wood',box:box3(x-.6,foot,-19.3,x+.6,foot+10.6,-16.7)});
+  }
+  level.solids.push(
+    {id:8,tag:'gate-door',material:'wood',box:box3(-4.8,foot,-18.6,4.8,foot+6.5,-17.4)},
+    {id:9,tag:'gatehouse',material:'wood',box:box3(-4.8,foot+6.5,-19,4.8,foot+10,-17)},
+    {id:10,tag:'gatehouse-roof',material:'roof',box:box3(-6,foot+10,-19.5,6,foot+10.6,-16.5)},
+  );
+  // Natural bank cover beside a cut face and a climbable tor with its step.
+  for (const [x,z,w,h,tag] of [
+    [-5.9,70,1.84,1.16,'outcrop'],[-8.4,75,3.57,4.08,'rock'],
+    [-6.4,75,1.68,1.78,'rock'],[-9.6,82,5,2.8,'cut-wall'],
+  ] as const) {
+    const y=terrain.height(x,z);
+    level.solids.push({id:level.solids.length+80,tag,material:'rock',climbable:h>4,
+      box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
+  }
+  const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
+  // Short right-angle approach behind the camp. The deck and stone
+  // treads are actual solids; neither surface should receive road paint.
+  const top=2.28;
+  level.solids.push({id:1,tag:'bridge',material:'wood',box:box3(-2,1.48,106.6,2,top,112)});
+  for(let i=0;i<4;i++) level.solids.push({id:2+i,tag:'temple-step',material:'stone',
+    box:box3(-3,1.3,112+i*.5,3,top+.16*(i+1),112.5+i*.5)});
+  if(!bare) level.paths=[earth,court,
+    {id:'elbow',surface:'earth',main:true,width:4,points:[point(-8,106),point(0,106),point(0,106.6)]},
+    {id:'deck',surface:'boards',width:4,points:[{x:0,y:top,z:106.6},{x:0,y:top,z:112}]},
+    {id:'steps',surface:'stairs',width:4,points:[{x:0,y:top+.16,z:112},{x:0,y:top+.64,z:114}]},
+  ];
+  for(let i=0;i<650;i++) {
+    const x=rng.range(-21,21), z=rng.range(-11,97);
+    if(Math.abs(x-center(z))<(z>54 && z<87 ? 11 : 2.65)) continue;
+    place(Math.abs(x)>13 && i%7===0?'pine':'bamboo',x,z,rng.range(.85,1.52));
+  }
+  for(let i=0;i<920;i++) {
+    const z=rng.range(-9,90), x=rng.range(-11,11);
+    place('grass',x,z,rng.range(.34,.82),i%8===0?'fern':undefined);
+  }
+  for(const side of [-1,1]) {
+    for(let z=-8;z<59;z+=rng.range(.46,1.26)) {
+      const size=rng.range(.23,.68);
+      place('rock',center(z)+side*(1.89+.4*size+rng.range(-.11,.1)),z,size,'path-edge');
+    }
+    place('stoneLantern',5.55*side,61,1.25);
+    place('maple',7.1*side,66,1.24);
+  }
+  place('blossom',-2.85,78,2.25);
+  place('campfire',1.65,75,1);
+  return level;
+}
