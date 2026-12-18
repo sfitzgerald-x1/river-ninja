@@ -1297,6 +1297,8 @@ export interface AscentWater {
   reaches: River[];
   /** Every fall: its lip (upper surface), its foot (the pool's surface) and the flow direction (unit, x / z). */
   falls: AscentFall[];
+  /** South of this z (the tight valley's reveal) the river runs in a closed gorge outside the valley: no way on. */
+  closedBelowZ: number | null;
   pond: River;
   depths: number[];
   /** Plunge pools of the falls (centre, drop): the two biggest are proposed as deep-water hazards. */
@@ -1416,6 +1418,32 @@ export function ascentWaterHazards(water: AscentWater, hf: Heightfield, bounds: 
     rect(f.lip.x, f.lip.z, f.dir, -(f.halfWidth + 0.3 + 3), 0.3, f.halfWidth + 0.5, f.lip.y, 'fall-lip');
     // the pool under the face: from the lip line 4 m out past the foot
     rect(f.lip.x, f.lip.z, f.dir, 0, Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 4, f.halfWidth + 1, f.foot.y, 'fall-pool');
+  }
+  // the closed gorge (cut 1A): south of the reveal the river and its gorge floor are deep water — a player who climbs
+  // or swims down into it is returned (it runs outside the valley's wall to behind the gate: no way on). Boxes per
+  // ≤ 4 m of course, ± half-width + 2.5 m, up to 1.2 m over the water (the gorge's sheer walls stand far above)
+  if (water.closedBelowZ !== null) {
+    const zc = water.closedBelowZ;
+    for (const rv of water.reaches)
+      for (let k = 0; k + 1 < rv.points.length; k++) {
+        const a = rv.points[k];
+        const c = rv.points[k + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 4));
+        for (let j = 0; j < n; j++) {
+          const p0 = { x: a.x + ((c.x - a.x) * j) / n, z: a.y + ((c.y - a.y) * j) / n };
+          const p1 = { x: a.x + ((c.x - a.x) * (j + 1)) / n, z: a.y + ((c.y - a.y) * (j + 1)) / n };
+          if (Math.max(p0.z, p1.z) > zc) continue;
+          const hw = Math.max(rv.widths[k], rv.widths[k + 1]) / 2 + 2.5;
+          const top = Math.max(rv.surfaceY[k], rv.surfaceY[k + 1]) + 1.2;
+          const x0 = Math.min(p0.x, p1.x) - hw;
+          const x1 = Math.max(p0.x, p1.x) + hw;
+          const z0 = Math.min(p0.z, p1.z) - hw;
+          const z1 = Math.min(zc, Math.max(p0.z, p1.z) + hw);
+          let lo = Infinity;
+          for (let x = x0; x <= x1 + 1e-6; x += 1) for (let z = z0; z <= z1 + 1e-6; z += 1) lo = Math.min(lo, hf.height(x, z));
+          out.push({ box: box3(x0, lo - 1, z0, x1, top, z1), tag: 'closed-gorge' });
+        }
+      }
   }
   // the plunge pools proposed as deep water
   const all = water.reaches;
@@ -1593,7 +1621,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (Math.hypot(x - s0.x, z - s0.y) <= 2.9) H[i] = Math.min(H[i], sy - 0.5);
     });
   }
-  return { river, reaches, falls, pond: pondRec, depths, plunges };
+  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.revealZ - 2 : null, pond: pondRec, depths, plunges };
 }
 
 // ---------------------------------------------------------------------------------------------- relief solids
@@ -2950,7 +2978,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     out.push(floodFrom('valley', (x, z) => x >= sp.x0 && x <= sp.x1 && z >= sp.z0 && z <= sp.z1, (i) => {
       const x = vx(i);
       const z = vz(i);
-      if (z < tv.gateZ - 1.5 && Math.abs(x - tv.cx(tv.gateZ)) < 40) return true; // behind the gate
+      if (z < tv.gateZ - 1.5) return true; // behind the gate (anywhere across the level: the river's gorge too)
       if (z >= tv.gateZ - 1.5 && z <= tv.revealZ - 10 && !tv.onFloor(x, z) && Math.abs(x - tv.cx(z)) < tv.width(z) / 2 + 30 && g[i] > info.shelf(tv.cx(z), z) + 6) return true; // up on a wall
       return false;
     }, null));
@@ -3056,7 +3084,7 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     return z < road[0][1] ? road[0][0] : road[road.length - 1][0];
   };
   const cxs = new Map<number, number>();
-  const cx = (z: number): number => {
+  const cx0 = (z: number): number => {
     const key = Math.round(z * 2);
     const hit = cxs.get(key);
     if (hit !== undefined) return hit;
@@ -3077,14 +3105,43 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     // on, 42 m from 38 m on)
     return s <= 3 ? 12 : s < 18 ? 12 + (22 * (s - 3)) / 15 : s < 38 ? 34 + (12 * (s - 18)) / 20 : 46;
   };
-  const width = (z: number): number => {
+  const width0 = (z: number): number => {
     let w = base(z);
     // the glade (and the spawn pad) always on the floor with 3 m to spare
     for (const st of [camp, sp]) {
       const P = st?.pad;
-      if (P && z >= P.z0 - 3 && z <= P.z1 + 3) w = Math.max(w, 2 * Math.max(cx(z) - P.x0, P.x1 - cx(z)) + 6);
+      if (P && z >= P.z0 - 3 && z <= P.z1 + 3) w = Math.max(w, 2 * Math.max(cx0(z) - P.x0, P.x1 - cx0(z)) + 6);
     }
     return w;
+  };
+  // the river runs outside the valley's west (or east) wall: the floor keeps ≥ 8 m of rock between it and the channel
+  const rpts = layout.river.points;
+  const hwR = layout.river.width / 2;
+  const riverX = (z: number): number | null => {
+    for (let k = 0; k + 1 < rpts.length; k++) {
+      const [ax, , az] = rpts[k];
+      const [bx, , bz] = rpts[k + 1];
+      if ((az - z) * (bz - z) <= 0 && az !== bz) return ax + ((bx - ax) * (z - az)) / (bz - az);
+    }
+    return null;
+  };
+  const edges = (z: number): [number, number] => {
+    let lo = cx0(z) - width0(z) / 2;
+    let hi = cx0(z) + width0(z) / 2;
+    const rx = riverX(z);
+    if (rx !== null) {
+      if (rx < cx0(z)) lo = Math.max(lo, rx + hwR + 8);
+      else hi = Math.min(hi, rx - hwR - 8);
+    }
+    return [lo, hi];
+  };
+  const cx = (z: number) => {
+    const [lo, hi] = edges(z);
+    return (lo + hi) / 2;
+  };
+  const width = (z: number) => {
+    const [lo, hi] = edges(z);
+    return hi - lo;
   };
   return {
     gateZ,
