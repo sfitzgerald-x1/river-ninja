@@ -158,6 +158,7 @@ export const ASCENT: AscentLayout = {
       points: [
         [0, 6, -124],
         [-20, 6, -118],
+        [-38, 6, -118], // v0.6: ≥ 5 m straight along the stair cut's axis before its foot (the seal stands there)
         [-38, 6, -114],
         [-38, 14, -92],
       ],
