@@ -1044,6 +1044,14 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
   // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
   plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
+  // (where a road thicket reaches the slide band's foot, the slope forest gives way: no slope decor inside a thicket)
+  {
+    const th = b.zones.filter((z) => z.kind === 'thicket');
+    for (let i = b.decor.length - 1; i >= 0; i--) {
+      const d = b.decor[i];
+      if (d.tag?.startsWith('slope') && th.some((z) => d.pos.x >= z.box.min.x && d.pos.x <= z.box.max.x && d.pos.z >= z.box.min.z && d.pos.z <= z.box.max.z)) b.decor.splice(i, 1);
+    }
+  }
   // --- the landform pass places its rocks now: every structure and trunk is in place
   const hookSolids: number[] = [];
   if (hook?.placeRocks && ctx) {
