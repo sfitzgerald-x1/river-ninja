@@ -52,6 +52,22 @@ export const VALLEY_CROSSINGS: { kind: 'bridge' | 'stones' | 'ford'; x: number; 
   { kind: 'ford', x: 62.4, z: -210.0, reach: 6 },
   { kind: 'bridge', x: 24, z: -145, reach: 8 }, // (the A1 toll bridge onto the Bandit King's camp, deck at y 6)
 ];
+/**
+ * DRAFT — THE LEG-3 RAVINE (the lead's close-quarters ravine before the Ronin's shrine, proposed to the structures
+ * coder; delete once ASCENT carries it): the thousand gates end at (22, 70); the ravine runs EAST 14 m in a 3 m
+ * kick slot (z 70.5–73.5), turns NORTH at x 39–43 and climbs 20 m to the shrine stairs' foot (95.5) — 4 m wide at the
+ * bend, NARROWING to 2.6 m for 10 m (z 78–88: wall kicks), 4 m again at its end. Walls ≥ 7 m (wallHeight).
+ */
+export const LEG3_RAVINE = {
+  gates: [[-11, 24, 30], [-6, 26, 45], [5, 29, 58], [22, 32, 70]] as P3[],
+  ravine: [[22, 32, 70], [27, 32.5, 72], [39, 33.4, 72], [41, 33.6, 73], [41, 34.2, 78], [41, 35.2, 88], [41, 36, 95.5]] as P3[],
+  lanes: [
+    { name: 'the ravine kick run', lane: { x0: 27, z0: 70.5, x1: 39, z1: 73.5 }, axis: 'x' as const, wallHeight: 7 },
+    { name: 'the ravine bend', lane: { x0: 39, z0: 70.5, x1: 43, z1: 78 }, axis: 'z' as const, wallHeight: 7 },
+    { name: 'the ravine narrows', lane: { x0: 39.7, z0: 78, x1: 42.3, z1: 88 }, axis: 'z' as const, wallHeight: 7 },
+    { name: "the ravine's end", lane: { x0: 39, z0: 88, x1: 43, z1: 95.5 }, axis: 'z' as const, wallHeight: 7 },
+  ],
+};
 /** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
 export const VALLEY_RIVER_FROM_Z = -150;
 
@@ -77,5 +93,13 @@ export function ascent1ADraft(): AscentLayout {
   const k = rp.findIndex((p) => p[0] === 26 && p[2] === -140);
   L.river.points = [...rp.slice(0, k + 1), ...VALLEY_RIVER];
   for (const g of L.groups) if (g.stop === 'camp') g.at = [52, -259];
+  // leg 3: the ravine (DRAFT, above)
+  const gates = L.paths.find((p) => p.id === 'thousand-gates');
+  const rav = L.paths.find((p) => p.id === 'ravine');
+  if (gates && rav) {
+    gates.points = LEG3_RAVINE.gates.map((v) => [...v] as P3);
+    rav.points = LEG3_RAVINE.ravine.map((v) => [...v] as P3);
+    L.closeQuarters = [...L.closeQuarters.filter((c) => c.name !== 'the slot ravine'), ...LEG3_RAVINE.lanes.map((c) => ({ ...c, stop: 'gates', lane: { ...c.lane } }))];
+  }
   return L;
 }

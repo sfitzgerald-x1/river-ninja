@@ -436,6 +436,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   for (const cq of layout.closeQuarters) {
     const L = cq.lane;
     if (laneOnPad(L)) continue;
+    if (cq.wallHeight >= 7) continue; // (a RAVINE's lanes raise their own rims after the labels: no shelf of their own)
     const top = Math.max(pathYAt(L.x0, L.z0), pathYAt(L.x1, L.z1));
     const up = groups.find((gr) => gr.lo >= top + 4);
     if (!up) continue;
@@ -1216,6 +1217,27 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     });
     cuts.push({ name, lane: L, axis, y0, y1, top, wall });
   };
+  // (a lane's RIMS: the ground beside each lane — 6 m out across it, and round its closed ends — is raised to the lane's
+  // floor + its wallHeight, so a ravine is a ravine whatever the shelf it is cut into; never over another path's walking
+  // line (3 m), never inside another lane)
+  const lanes = layout.closeQuarters.filter((cq) => !laneOnPad(cq.lane));
+  // (every path's walking line — the ravine's own approach included; inside a lane the lane is carved anyway)
+  const otherPaths = layout.paths.map((q) => ({ w: q.width / 2 + 2.5, st: q.points.map(pl) }));
+  const nearOther = (x: number, z: number) => otherPaths.some(({ w, st }) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < w));
+  const inLane = (x: number, z: number, grow = 0) => lanes.some((cq) => x >= cq.lane.x0 - grow && x <= cq.lane.x1 + grow && z >= cq.lane.z0 - grow && z <= cq.lane.z1 + grow);
+  for (const cq of lanes) {
+    if (!(cq.wallHeight >= 7)) continue; // (the older kick screens keep their shelf's own sides)
+    const L = cq.lane;
+    const mx = (L.x0 + L.x1) / 2;
+    const mz = (L.z0 + L.z1) / 2;
+    tc.forEachIn(rectXZ(L.x0 - 6, L.z0 - 6, L.x1 + 6, L.z1 + 6), (i, x, z) => {
+      if (inLane(x, z, 0.01) || nearOther(x, z)) return;
+      const u = cq.axis === 'z' ? clamp(z, L.z0, L.z1) : clamp(x, L.x0, L.x1);
+      const f = cq.axis === 'z' ? pathYAt(mx, u) : pathYAt(u, mz);
+      const rim = f + cq.wallHeight;
+      if (H[i] < rim) H[i] = rim;
+    });
+  }
   for (const cq of layout.closeQuarters) {
     const L = cq.lane;
     if (laneOnPad(L)) continue;
@@ -2102,8 +2124,11 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       }
     }
     // (the captain's rock rule: a kick face is set INTO the cut's side — a piece standing free at a ramp end is dropped;
-    // the heightfield's own sheer side stands there)
+    // the heightfield's own sheer side stands there; and never a piece on another lane's floor: a ravine of several
+    // lanes turns a corner)
+    const otherLanes = info.cuts.filter((o) => o !== cut).map((o) => o.lane);
     for (const pc of planned) {
+      if (otherLanes.some((o) => pc.box.min.x < o.x1 - 0.05 && pc.box.max.x > o.x0 + 0.05 && pc.box.min.z < o.z1 - 0.05 && pc.box.max.z > o.z0 + 0.05)) continue;
       if (buriedShare(hf, pc.box, planned as unknown as Solid[]) < ROCK_FACE_BURIED) continue;
       b.solid(pc.box, 'rock', { tag: 'runnable', group: CUT_WALL_GROUP });
       keep.push({ x0: pc.box.min.x, z0: pc.box.min.z, x1: pc.box.max.x, z1: pc.box.max.z });
