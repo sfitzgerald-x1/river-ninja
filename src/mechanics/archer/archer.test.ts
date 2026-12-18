@@ -1607,6 +1607,21 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
   });
 });
 
+describe('bounds(): memoised', () => {
+  it('the same frozen box while it stands still; a new frozen box once it moves', () => {
+    const w = arena([archerSpawn(1020, at(0, 0, 10), PI)], at(0, 0, -40), { player: 'stub' });
+    const a = w.archers[0];
+    w.step();
+    const b0 = a.bounds();
+    expect(a.bounds()).toBe(b0);
+    expect(Object.isFrozen(b0) && Object.isFrozen(b0.min) && Object.isFrozen(b0.max)).toBe(true);
+    a.pos = at(a.pos.x + 1, a.pos.y, a.pos.z);
+    const b1 = a.bounds();
+    expect(b1).not.toBe(b0);
+    expect(b1.min.x).toBeCloseTo(b0.min.x + 1, 9);
+  });
+});
+
 describe('the LAUNCHER (L, L, H): launched', () => {
   const launchHit = (w: Arena, a: ArcherActor, extra: Record<string, unknown> = {}) =>
     deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 6, knockback: 1, heavy: true }), launch: LAUNCH.vy, ...extra } as never);
