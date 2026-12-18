@@ -39,8 +39,6 @@ export const H = EMPRESS.height;
 
 /** Empress timings / geometry not in the shared table. */
 export const EMPRESS_AI = {
-  keepMin: 8, // m: the band she keeps from the player
-  keepMax: 14,
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
   hopTime: 0.55,
@@ -48,21 +46,14 @@ export const EMPRESS_AI = {
   pillarStay: 6, // s at most on one pillar before she moves on
   flinch: 0.2,
   flinchImmunity: 0.5, // s after a flinch ends during which light hits do not flinch again
-  castPose: 0.35, // 'cast' anim after the release
-  descend: 0.3, // s from the hover height back down
   lineSpacing: 1.3, // m between the discs of a fire line
   ringCentrePatch: 1.8, // m: the burning patch a ring leaves where it closed
   bolt: { gravity: 9, flatTime: 0, life: 2.5, radius: 0.25 },
   pathCell: 1, // m cells of the always-a-path check
   lostHover: 0.8, // m she hovers at the court centre while the player is phased
-  closeDash: 5, // m: the player this close (and she is not in her landing recovery) → she dashes to her band
-  hopMaxRise: 4.5, // m: the highest pillar top she hops onto
-  hopEvery: 10, // s: a pillar hop about this often (and whenever she is cornered)
   guardBlock: 1.4, // m round each guard that the always-a-path grid treats as blocked
   guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
-  fireLead: 0.6, // s before her release she takes the second token / a heavy strike this close to landing holds the release
   fireTail: EMPRESS.fireTail as number, // s after her last fire has landed / lit she keeps the second token (shared: 1.5)
-  releaseHoldMax: 0.8, // s she may keep charging past her charge time while a guard's strike is about to land
   sprintPushMul: 0.15, // a sprint-attack push barely moves her
   cutCooldown: 2.0,
   meleeDashDelay: 0.1,
@@ -76,22 +67,7 @@ export const EMPRESS_AI = {
   lineHitHeight: FIRE.height, // feet this far above the ground clear a lighting line / the ring (a jump)
   respawnJump: 6,
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
-  reachEvery: 0.5, // s between "can she reach him at all" checks (B6)
-  unreachAnswer: 2.5, // s unreachable → she answers at range (fan, any distance in its reach) and burns thrown shurikens
-  unreachReset: 20, // s unreachable → she disengages and resets
-  landHold: 0.5, // s (in total) a body in her way may hold the vertical part of her descent
-  glideClear: 2, // m: a glide's landing column keeps this far from every living body (and the touchdown check, E8)
-  bodyMargin: 0.1, // m: E8 (a) her own step stops this short of contact with a living body
-  touchCheck: 0.5, // m: E8 (b) in the last metres of a descent the column is re-validated (rise + re-plan once)
-  descentDeadline: 2.5, // s: E8 (d) after the descent began she commits to the best column found and comes down there
-  airRecastAt: 4.0, // s: E9 not down this long after the descent began → she glides toward her post and casts from the air
-  airGlideMax: 1.0, // s: that glide's longest leg before the cast
-  airUnder: 3, // m: E10 a player this close to her ground point during an air cast gets the RING centred on him
-  dropDrift: 3, // m: E10 a broken cast over unsafe ground drifts this far at most toward a safe column while she falls
-  dropDriftSpeed: 12, // m/s that drift (a fall from her hover lasts ≈ 0.3 s)
-  commitRadius: 4, // m: the deadline's search round her
   landClear: 0.2, // m kept between her body and another's when she lands
-  stuckDash: 1.0, // s without progress toward her band → she dashes out / hops
   cutCommit: 0.6, // fraction of a cut's tell after which it is committed (stops tracking)
   castCommit: 0.25, // s before the release a cast is committed (telegraphCommitted)
 } as const;
@@ -541,7 +517,7 @@ export class EmpressActor implements BossActor {
     }
     // B6: a player she cannot reach does not kill her for free — after his first shuriken while unreachable she BURNS
     // his thrown shurikens out of the air (deflect: no damage)
-    if (isThrownHit(hit) && this.engaged && this.unreachT >= EMPRESS_AI.unreachAnswer && p && hit.attackerId === p.id) {
+    if (isThrownHit(hit) && this.engaged && this.unreachT >= EMPRESS.unreach.answer && p && hit.attackerId === p.id) {
       if (this.unreachHitTaken) {
         this.stats.deflected++;
         return NO_HIT; // deliverHit emits 'deflect'; the kit's shuriken ends on her
@@ -682,7 +658,7 @@ export class EmpressActor implements BossActor {
     // E10: the AUTHORITATIVE unreachable reset — the reachability refresh due this step is run now (not a cached guess),
     // then exactly trackReach's rule
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
-    return !this.reachable && this.unreachT + ctx.dt >= EMPRESS_AI.unreachReset - 1e-9;
+    return !this.reachable && this.unreachT + ctx.dt >= EMPRESS.unreach.reset - 1e-9;
   }
   private silence(ctx: SimContext): void {
     if (this.dead) return;
@@ -980,7 +956,7 @@ export class EmpressActor implements BossActor {
   private touchOk(ctx: SimContext, p: Vec3): boolean {
     if (!this.insideCourt(p, R + 0.2) || this.wet(ctx, p) || hazardAt(ctx.physics, p) || this.fire!.burns(ctx, p, 'player')) return false;
     if (!ctx.physics.isFree(this.standBox(p))) return false;
-    for (const a of ctx.actors) if (a !== this && a.alive() && distXZ(a.pos, p) < EMPRESS_AI.glideClear) return false;
+    for (const a of ctx.actors) if (a !== this && a.alive() && distXZ(a.pos, p) < EMPRESS.descent.glideClear) return false;
     return true;
   }
 
@@ -1002,7 +978,7 @@ export class EmpressActor implements BossActor {
       if (a === this || !a.alive()) continue;
       const b = a.bounds();
       const gn = EmpressActor.gap(nb, b);
-      if (gn < EMPRESS_AI.bodyMargin && gn < EmpressActor.gap(now, b) - 1e-9) return true;
+      if (gn < EMPRESS.descent.bodyMargin && gn < EmpressActor.gap(now, b) - 1e-9) return true;
     }
     return false;
   }
@@ -1019,7 +995,7 @@ export class EmpressActor implements BossActor {
   }
 
   /**
-   * B5 / E7 / E8: the descent (ease-in over EMPRESS_AI.descend) is SWEPT — her own step never enters or closes on a living
+   * B5 / E7 / E8: the descent (ease-in over EMPRESS.timing.descend) is SWEPT — her own step never enters or closes on a living
    * body (it stops at contact + bodyMargin), never a solid. A body in her way holds the vertical leg ≤ landHold s in total;
    * then — or at once when the column below her is not a valid landing — she GLIDES at her hover height (swept, at her
    * dash speed; 'levitate', an ordinary target) to the column farthest from every living body (≥ glideClear m), and comes
@@ -1031,7 +1007,7 @@ export class EmpressActor implements BossActor {
     this.descAge += ctx.dt;
     // E9 (b): she never has to land — not down airRecastAt s after the descent began, she glides toward her post at hover
     // height and casts again from the air (a full charge and tell); after that cast she tries to come down again
-    if (!this.airGlide && !this.stunOnLanding && this.descAge >= EMPRESS_AI.airRecastAt - 1e-9) {
+    if (!this.airGlide && !this.stunOnLanding && this.descAge >= EMPRESS.air.recastAt - 1e-9) {
       this.airGlide = true;
       this.airGlideT = 0;
       this.col = null;
@@ -1039,7 +1015,7 @@ export class EmpressActor implements BossActor {
     }
     if (this.airGlide) {
       this.airGlideT += ctx.dt;
-      if (this.glideTo && this.airGlideT < EMPRESS_AI.airGlideMax - 1e-9) {
+      if (this.glideTo && this.airGlideT < EMPRESS.air.glideMax - 1e-9) {
         const before = { ...this.pos };
         this.glideStep(ctx, true);
         if (this.glideTo && distXZ(before, this.pos) > 1e-6) return;
@@ -1047,7 +1023,7 @@ export class EmpressActor implements BossActor {
       this.airCast(ctx);
       return;
     }
-    if (!this.committed && this.descAge >= EMPRESS_AI.descentDeadline - 1e-9) this.commitColumn(ctx);
+    if (!this.committed && this.descAge >= EMPRESS.descent.deadline - 1e-9) this.commitColumn(ctx);
     if (this.glideTo) {
       this.glideStep(ctx);
       return;
@@ -1072,7 +1048,7 @@ export class EmpressActor implements BossActor {
       this.descT = 0;
     }
     const col = this.col;
-    const t = clamp((this.descT + ctx.dt) / EMPRESS_AI.descend, 0, 1);
+    const t = clamp((this.descT + ctx.dt) / EMPRESS.timing.descend, 0, 1);
     const next = { x: this.pos.x, y: col.y + (this.descY0 - col.y) * (1 - t * t), z: this.pos.z };
     if (!ctx.physics.isFree(this.standBox(next)) || !this.columnClear(ctx, col, this.pos.y)) {
       // a solid appeared in her column: re-plan
@@ -1086,7 +1062,7 @@ export class EmpressActor implements BossActor {
       this.holdStill();
       if (!this.committed) {
         this.landHoldT += ctx.dt;
-        if (this.landHoldT >= EMPRESS_AI.landHold - 1e-9) {
+        if (this.landHoldT >= EMPRESS.descent.landHold - 1e-9) {
           this.col = null;
           this.startGlide(ctx);
         }
@@ -1094,7 +1070,7 @@ export class EmpressActor implements BossActor {
       return;
     }
     // (b) the touchdown re-validation in the last touchCheck m
-    if (!this.finalChecked && next.y - col.y <= EMPRESS_AI.touchCheck + 1e-9) {
+    if (!this.finalChecked && next.y - col.y <= EMPRESS.descent.touchCheck + 1e-9) {
       this.finalChecked = true;
       if (!this.committed && this.touchRetries < 1 && !this.touchOk(ctx, col)) {
         this.touchRetries++;
@@ -1131,7 +1107,7 @@ export class EmpressActor implements BossActor {
       this.supportY = this.baseY;
       this.grounded = true;
       this.col = null;
-      ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: (this.descY0 - col.y) * 2 / EMPRESS_AI.descend });
+      ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: (this.descY0 - col.y) * 2 / EMPRESS.timing.descend });
       if (this.stunOnLanding) {
         // E10: a broken cast that fell into deep water recovered to hover; the stun starts at this landing
         this.stunOnLanding = false;
@@ -1193,14 +1169,14 @@ export class EmpressActor implements BossActor {
       if (a === this || !a.alive()) continue;
       const b = a.bounds();
       const ar = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
-      if (Math.hypot(a.pos.x - x, a.pos.z - z) < R + ar + 0.1) return null;
+      if (Math.hypot(a.pos.x - x, a.pos.z - z) < R + ar + EMPRESS.descent.bodyMargin) return null;
     }
     return c;
   }
   /** E11 (a)+(b): the destination at the break — here if it qualifies, else the nearest qualifying column ≤ dropDrift m. */
   private pickDropDest(ctx: SimContext): { x: number; z: number } {
     if (this.dropColumnOk(ctx, this.pos.x, this.pos.z, this.pos.y)) return { x: this.pos.x, z: this.pos.z };
-    for (let r = 0.25; r <= EMPRESS_AI.dropDrift + 1e-6; r += 0.25)
+    for (let r = 0.25; r <= EMPRESS.air.dropDrift + 1e-6; r += 0.25)
       for (let k = 0; k < 16; k++) {
         const f = forwardFromYaw((k * Math.PI) / 8);
         const x = this.pos.x + f.x * r;
@@ -1215,7 +1191,7 @@ export class EmpressActor implements BossActor {
     if (this.dropDrift === null) this.dropDrift = this.pickDropDest(ctx);
     const t = this.dropDrift;
     const d = Math.hypot(t.x - this.pos.x, t.z - this.pos.z);
-    const st = Math.min(d, EMPRESS_AI.dropDriftSpeed * ctx.dt);
+    const st = Math.min(d, EMPRESS.air.dropDriftSpeed * ctx.dt);
     let vx = 0;
     let vz = 0;
     if (st > 1e-6) {
@@ -1273,7 +1249,7 @@ export class EmpressActor implements BossActor {
   private airAim(ctx: SimContext): { P: Vec3; under: boolean } | null {
     const p = ctx.player;
     if (!this.airCasting || !p || !p.alive()) return null;
-    const under = distXZ(p.pos, this.pos) <= EMPRESS_AI.airUnder;
+    const under = distXZ(p.pos, this.pos) <= EMPRESS.air.under;
     if (under || this.seen || this.insideCourt(p.pos, 0)) return { P: { ...p.pos }, under };
     return null;
   }
@@ -1285,11 +1261,11 @@ export class EmpressActor implements BossActor {
     this.glideTo = null;
     this.descAge = 0;
     const pl = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const underNow = !!pl && distXZ(pl.pos, this.pos) <= EMPRESS_AI.airUnder;
+    const underNow = !!pl && distXZ(pl.pos, this.pos) <= EMPRESS.air.under;
     const P = underNow ? { ...pl!.pos } : (this.perceived ?? this.lastKnown ?? this.pos);
     const n = this.phase() === 2 ? 2 : 1;
     const patterns: Pattern[] = [];
-    for (let i = 0; i < n; i++) patterns.push(underNow ? 'ring' : this.unreachT >= EMPRESS_AI.unreachAnswer ? 'fan' : this.pickPattern());
+    for (let i = 0; i < n; i++) patterns.push(underNow ? 'ring' : this.unreachT >= EMPRESS.unreach.answer ? 'fan' : this.pickPattern());
     const first = this.silenced || !this.engaged ? null : this.choose(ctx, patterns[0], P);
     const charge = this.phase() === 2 ? 1.6 : EMPRESS.levitate.charge;
     const landAt = ctx.time + charge + FIXED_DT + (first ? this.landDelay(first, P) : 0);
@@ -1334,7 +1310,7 @@ export class EmpressActor implements BossActor {
       }
     };
     consider(this.pos.x, this.pos.z, 0);
-    for (let r = 1; r <= EMPRESS_AI.commitRadius + 1e-6; r += 1)
+    for (let r = 1; r <= EMPRESS.descent.commitRadius + 1e-6; r += 1)
       for (let k = 0; k < 16; k++) {
         const f = forwardFromYaw((k * Math.PI) / 8);
         consider(this.pos.x + f.x * r, this.pos.z + f.z * r, r);
@@ -1488,7 +1464,7 @@ export class EmpressActor implements BossActor {
         if (p.id !== this.latched || distXZ(p.pos, this.post) > EMPRESS.leash) this.latched = null;
         else if (this.act === 'dormant' && ctx.time >= this.latchCheckAt) {
           // restored at her post: the latch ends once he stands on ground she can reach
-          this.latchCheckAt = ctx.time + EMPRESS_AI.reachEvery;
+          this.latchCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
           const c = this.courtRect;
           const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
           if (this.canReach(ctx, p.pos, this.pos, rect)) this.latched = null;
@@ -1514,7 +1490,7 @@ export class EmpressActor implements BossActor {
    * keep) and burns his shurikens out of the air after the first; for unreachReset s → she disengages and resets.
    */
   private refreshReach(ctx: SimContext, p: Actor): void {
-    this.reachCheckAt = ctx.time + EMPRESS_AI.reachEvery;
+    this.reachCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
     const c = this.courtRect;
     const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
     const from = { x: this.pos.x, y: this.levH > 0 ? this.baseY : this.onPillar ? this.post.y : this.pos.y, z: this.pos.z };
@@ -1533,7 +1509,7 @@ export class EmpressActor implements BossActor {
       return;
     }
     this.unreachT += ctx.dt;
-    if (this.unreachT >= EMPRESS_AI.unreachReset) {
+    if (this.unreachT >= EMPRESS.unreach.reset) {
       this.stats.unreachResets++;
       // E7: LATCHED — the same unreachable player cannot re-engage her by sight or a thrown hit until her court is
       // restored and he stands where she can reach, or he leaves the leash, or he hits her with a blade
@@ -1625,7 +1601,7 @@ export class EmpressActor implements BossActor {
     this.wantYaw = yawToward(this.pos, P);
     // R4: he closes within closeDash and her dash is ready → she dashes to her band first (her landing recovery is not
     // 'move': no dash out of it); only when he is on her before the dash is back does she cut
-    if (this.grounded && d < EMPRESS_AI.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
+    if (this.grounded && d < EMPRESS.move.closeDash && this.dashCd <= 0 && this.tryDash(ctx, P, true)) return;
     // close in on her while she stands: the two-cut, then a dash away
     if (this.grounded && d <= EMPRESS.twoCut.range && this.cutCd <= 0 && Math.abs(P.y - this.pos.y) < 1.2) {
       if (this.startCut(ctx)) return;
@@ -1642,9 +1618,9 @@ export class EmpressActor implements BossActor {
       }
     }
     // cast when ready, in the band
-    const answering = this.unreachT >= EMPRESS_AI.unreachAnswer;
+    const answering = this.unreachT >= EMPRESS.unreach.answer;
     const fanReach = EMPRESS.fan.speed * EMPRESS_AI.bolt.life * 0.8;
-    if (this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS_AI.keepMin - 1 && d <= EMPRESS_AI.keepMax + 6)) {
+    if (this.castCd <= 0 && this.grounded && (answering ? d <= fanReach : d >= EMPRESS.move.keepMin - 1 && d <= EMPRESS.move.keepMax + 6)) {
       const n = this.phase() === 2 ? 2 : 1;
       const patterns: Pattern[] = [];
       // an unreachable player is answered with the fan (it has the range; a line / ring needs him in her court)
@@ -1655,13 +1631,13 @@ export class EmpressActor implements BossActor {
     // keep the band (R4): he closes within closeDash → a dash to the best band point (a guard between them if one lives);
     // cornered (no dash) or every hopEvery s → a pillar hop
     this.sinceHop += ctx.dt;
-    if (this.grounded && d < EMPRESS_AI.closeDash && this.dashCd <= 0) {
+    if (this.grounded && d < EMPRESS.move.closeDash && this.dashCd <= 0) {
       if (this.tryDash(ctx, P, true)) return;
       if (!this.onPillar && this.tryHop(ctx, P)) return;
     }
-    if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.sinceHop >= EMPRESS_AI.hopEvery && this.tryHop(ctx, P)) return;
+    if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.sinceHop >= EMPRESS.move.hopEvery && this.tryHop(ctx, P)) return;
     if (this.onPillar) return;
-    if (d < EMPRESS_AI.keepMin || d > EMPRESS_AI.keepMax) {
+    if (d < EMPRESS.move.keepMin || d > EMPRESS.move.keepMax) {
       const goal = this.bandPoint(ctx, P);
       if (goal) this.moveTo(ctx, goal, EMPRESS.runSpeed, 0.5, false);
       // pinned (a wall behind her, the water she will not wade at her side): no progress toward her band for
@@ -1670,7 +1646,7 @@ export class EmpressActor implements BossActor {
         this.stuckFrom = { ...this.pos };
         this.stuckT = 0;
       } else this.stuckT += ctx.dt;
-      if (this.stuckT >= EMPRESS_AI.stuckDash && this.grounded && this.dashCd <= 0) {
+      if (this.stuckT >= EMPRESS.move.stuckDash && this.grounded && this.dashCd <= 0) {
         this.stuckT = 0;
         if (this.tryDash(ctx, P, true) || (!this.onPillar && this.tryHop(ctx, P))) return;
       }
@@ -1680,7 +1656,7 @@ export class EmpressActor implements BossActor {
 
   /** A walkable point in her band from the player (toward where she stands), inside the court. */
   private bandPoint(ctx: SimContext, P: Vec3): Vec3 | null {
-    const mid = (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2;
+    const mid = (EMPRESS.move.keepMin + EMPRESS.move.keepMax) / 2;
     const base = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
     for (const off of [0, 30, -30, 60, -60, 90, -90, 120, -120, 180]) {
       const f = forwardFromYaw(base + deg(off));
@@ -1761,8 +1737,8 @@ export class EmpressActor implements BossActor {
         const t = ((g.pos.x - P.x) * dx + (g.pos.z - P.z) * dz) / l2;
         return t > 0.15 && t < 0.9 && segDistXZ(P, to, g.pos) < EMPRESS_AI.guardBetween;
       });
-      const inBand = d >= EMPRESS_AI.keepMin && d <= EMPRESS_AI.keepMax;
-      const score = -Math.abs(d - (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2) + (inBand ? 2 : 0) + (between ? 3 : 0) - Math.abs(off) * 0.004;
+      const inBand = d >= EMPRESS.move.keepMin && d <= EMPRESS.move.keepMax;
+      const score = -Math.abs(d - (EMPRESS.move.keepMin + EMPRESS.move.keepMax) / 2) + (inBand ? 2 : 0) + (between ? 3 : 0) - Math.abs(off) * 0.004;
       if (score > bestScore) {
         bestScore = score;
         best = to;
@@ -1809,13 +1785,13 @@ export class EmpressActor implements BossActor {
     for (const b of this.pillars(ctx)) {
       const top = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
       // optional: only tops ≤ hopMaxRise above her with room to stand (the arena's 8 m kick-pair pillars never qualify)
-      if (top.y - this.pos.y > EMPRESS_AI.hopMaxRise || b.max.x - b.min.x < 1.0 || b.max.z - b.min.z < 1.0) continue;
+      if (top.y - this.pos.y > EMPRESS.move.hopMaxRise || b.max.x - b.min.x < 1.0 || b.max.z - b.min.z < 1.0) continue;
       const d = distXZ(top, this.pos);
       if (d > EMPRESS_AI.hopRange || d < 1.5) continue;
       const dp = distXZ(top, P);
-      if (dp < 4 || dp > EMPRESS_AI.keepMax + 4) continue; // away from him (a pillar top is out of his sword reach anyway)
+      if (dp < 4 || dp > EMPRESS.move.keepMax + 4) continue; // away from him (a pillar top is out of his sword reach anyway)
       if (!ctx.physics.isFree(bodyBox({ pos: { ...top, y: top.y + 0.05 }, radius: R, height: H - 0.1 }))) continue;
-      const score = -d * 0.3 - Math.abs(dp - (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2) * 0.5;
+      const score = -d * 0.3 - Math.abs(dp - (EMPRESS.move.keepMin + EMPRESS.move.keepMax) / 2) * 0.5;
       if (score > bestScore) {
         bestScore = score;
         best = top;
@@ -2017,7 +1993,7 @@ export class EmpressActor implements BossActor {
   private admitFire(ctx: SimContext, discs: { pos: Vec3; r: number }[], P: Vec3, strict: boolean): boolean {
     if (!discs.length) return false;
     if (this.coverageWith(ctx, discs) > EMPRESS.maxBurnFrac) return false;
-    if (this.unreachT >= EMPRESS_AI.unreachAnswer) return true;
+    if (this.unreachT >= EMPRESS.unreach.answer) return true;
     return this.routeOut(ctx, discs, P, strict);
   }
 
@@ -2169,11 +2145,11 @@ export class EmpressActor implements BossActor {
         const cue = (duration: number) => ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: this.pos.x, y: this.baseY, z: this.pos.z }, kind: 'fire', duration });
         // E7: the cue follows the guard lock — a hold re-announces the latest release, a release after a hold says
         // "next step", a cancel ends it (duration 0)
-        if (blocked && !this.holdCue && late < EMPRESS_AI.releaseHoldMax - 1e-9) {
+        if (blocked && !this.holdCue && late < EMPRESS.timing.releaseHoldMax - 1e-9) {
           this.holdCue = true;
-          cue(EMPRESS_AI.releaseHoldMax - late);
+          cue(EMPRESS.timing.releaseHoldMax - late);
         }
-        if (blocked && late >= EMPRESS_AI.releaseHoldMax - 1e-9) {
+        if (blocked && late >= EMPRESS.timing.releaseHoldMax - 1e-9) {
           cue(0);
           // (b) the hold timed out without the lock: the cast is CANCELLED (no fire without the second token)
           this.stats.releaseCancelled++;
@@ -2201,7 +2177,7 @@ export class EmpressActor implements BossActor {
         }
       }
     } else if (this.act === 'cast') {
-      if (this.actT >= EMPRESS_AI.castPose - 1e-9) {
+      if (this.actT >= EMPRESS.timing.castPose - 1e-9) {
         if (this.castQueue.length) {
           // phase 2: the second pattern back to back (choose again against the new fire)
           const aim = this.airAim(ctx);
@@ -2566,7 +2542,7 @@ export class EmpressActor implements BossActor {
       this.squad.join(this.secondMember);
     }
     if (this.fireActive()) this.fireBusyUntil = ctx.time + EMPRESS_AI.fireTail;
-    const want = this.engaged && !this.dead && (ctx.time < this.fireBusyUntil || this.toRelease() <= EMPRESS_AI.fireLead);
+    const want = this.engaged && !this.dead && (ctx.time < this.fireBusyUntil || this.toRelease() <= EMPRESS.timing.fireLead);
     if (want && !this.secondHeld) {
       this.secondHeld = true; // alive() must be true while it asks (the squad prunes dead members' tokens)
       this.secondHeld = this.squad.requestMelee(this.secondMember.id);
@@ -2703,7 +2679,7 @@ export class EmpressActor implements BossActor {
       case 'charge':
         return clamp(this.actT / Math.max(0.01, this.charge), 0, 1);
       case 'cast':
-        return clamp(this.actT / EMPRESS_AI.castPose, 0, 1);
+        return clamp(this.actT / EMPRESS.timing.castPose, 0, 1);
       case 'dash':
         return clamp(this.actT / EMPRESS.dash.time, 0, 1);
       case 'hop':
