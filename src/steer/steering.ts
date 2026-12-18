@@ -9,11 +9,15 @@
 //   - W runs along the heading; S is a quick 180° pivot (and keeps running the new way while held).
 //   - A/D alone (standing still) turn on the spot (via a faceYaw hint the combat wrapper hands the motor).
 //   - Shift + A/D with no throttle rolls sideways (a side-step dodge), Shift + W rolls forward.
-//   - Wall modes (climb / ledge hang / wall slide / mantle) take the raw stick relative to the wall, so W = up and
-//     A/D = shimmy, exactly as on main. A wall run keeps its run direction; A/D steers you off the wall.
-//   - Lock-on: A/D circle-strafe around the target, W/S close in / back off (camera-relative to the target line).
+//   - Wall modes (climb / ledge hang / wall slide / mantle) take the raw stick exactly as on main (W = up, A/D = shimmy).
+//     A wall run keeps its run direction; A/D steers you off the wall.
+//   - Lock-on: A/D circle-strafe around the target, W/S close in / back off (relative to the target line).
+// OUTPUT CONTRACT: `cameraYaw` (and every camera field) stays TRUTHFUL — the real camera — so combat ("attack where you
+// look", the Mechanics Lead's rule), perception and aiming all see the real view. The steered direction is expressed as
+// a camera-relative `move`, so the motor's moveDirWorld(move, cameraYaw) yields exactly the steered world direction.
+// `rawMove` keeps the player's own camera-relative stick for combat (directional attacks read it in the camera frame).
 import type { InputState } from '../core/contract';
-import { angleDiff, approach, clamp, lerp, wrapAngle, yawOf, type Vec3 } from '../core/math';
+import { angleDiff, approach, clamp, forwardFromYaw, lerp, rightFromYaw, wrapAngle, yawOf, type Vec2, type Vec3 } from '../core/math';
 import type { MotorMode } from '../mechanics/shared/player';
 import { MOVE } from '../mechanics/shared/tuning';
 
@@ -58,6 +62,17 @@ export interface SteerHint {
 
 export type SteerState = 'steer' | 'wall' | 'wallRun' | 'lock';
 
+/** Re-express a move given in a frame (x = right, y = forward of yaw `frame`) in the camera's frame (yaw `cam`). */
+export function moveInCameraFrame(m: Vec2, frame: number, cam: number): Vec2 {
+  if (!m.x && !m.y) return { x: 0, y: 0 };
+  const f = forwardFromYaw(frame);
+  const r = rightFromYaw(frame);
+  const w = { x: f.x * m.y + r.x * m.x, z: f.z * m.y + r.z * m.x };
+  const cf = forwardFromYaw(cam);
+  const cr = rightFromYaw(cam);
+  return { x: w.x * cr.x + w.z * cr.z, y: w.x * cf.x + w.z * cf.z };
+}
+
 export class SteeringController {
   /** The direction the ninja wants to run (yaw, radians). */
   heading: number;
@@ -67,6 +82,8 @@ export class SteeringController {
   hint: SteerHint = {};
   /** Seconds since the last S pivot (Infinity = none yet). */
   sincePivot = Infinity;
+  /** The player's own stick this step (camera-relative, length ≤ 1): what combat reads. */
+  rawMove: Vec2 = { x: 0, y: 0 };
   private wallLean = 0;
   private lastPos: Vec3 | null = null;
   private lastMode: MotorMode | null = null;
@@ -96,6 +113,9 @@ export class SteeringController {
    */
   update(raw: InputState, s: SteerSubject, dt: number): InputState {
     const out: InputState = { ...raw, move: { x: 0, y: 0 } };
+    const cam = raw.cameraYaw;
+    const rl = Math.hypot(raw.move.x, raw.move.y);
+    this.rawMove = rl > 1 ? { x: raw.move.x / rl, y: raw.move.y / rl } : { ...raw.move };
     this.hint = {};
     this.sincePivot += dt;
     const speed = Math.hypot(s.vel.x, s.vel.z);
@@ -121,8 +141,7 @@ export class SteeringController {
       const toT = yawOf({ x: s.lockTarget.x - s.pos.x, y: 0, z: s.lockTarget.z - s.pos.z });
       const m = { x: steerRaw, y: fwd - back };
       const l = Math.hypot(m.x, m.y);
-      out.move = l > 1 ? { x: m.x / l, y: m.y / l } : m;
-      out.cameraYaw = toT;
+      out.move = moveInCameraFrame(l > 1 ? { x: m.x / l, y: m.y / l } : m, toT, cam);
       if (!s.sprinting) this.hint.faceYaw = toT; // face the target while strafing (sprint breaks into a run)
       this.heading = s.yaw;
       return out;
@@ -135,18 +154,14 @@ export class SteeringController {
       if (steerRaw !== 0) this.wallLean = clamp(this.wallLean - this.steerIn * SteeringController.turnRate(speed) * dt, -STEER.wallLeanMax, STEER.wallLeanMax);
       else this.wallLean = approach(this.wallLean, 0, 4 * dt);
       this.heading = wrapAngle(s.yaw + this.wallLean);
-      out.move = { x: 0, y: 1 };
-      out.cameraYaw = this.heading;
+      out.move = moveInCameraFrame({ x: 0, y: 1 }, this.heading, cam);
       return out;
     }
     if (!STEER_MODES.has(s.mode)) {
       this.state = 'wall';
       const n = s.wallNormal;
       const face = n ? yawOf({ x: -n.x, y: 0, z: -n.z }) : s.yaw;
-      const m = { x: steerRaw, y: fwd - back };
-      const l = Math.hypot(m.x, m.y);
-      out.move = l > 1 ? { x: m.x / l, y: m.y / l } : m;
-      out.cameraYaw = face;
+      out.move = { ...this.rawMove }; // exactly main's wall controls (the motor reads the raw stick on walls)
       this.heading = face;
       this.wallLean = 0;
       return out;
@@ -166,14 +181,14 @@ export class SteeringController {
     if (s.mode === 'air' || s.mode === 'airDash') w *= STEER.airMul;
     else if (s.mode === 'slide') w *= STEER.slideMul;
     this.heading = wrapAngle(this.heading - this.steerIn * w * dt); // D (+1) turns right = yaw decreasing
-    out.move = { x: 0, y: throttle };
-    out.cameraYaw = this.heading;
+    let local: Vec2 = { x: 0, y: throttle };
     // Shift + A/D: a side-step roll (relative to the heading); with W, a forward-diagonal roll
     if (raw.pressed.dodge && steerRaw !== 0) {
       const m = { x: steerRaw, y: throttle };
       const l = Math.hypot(m.x, m.y);
-      out.move = { x: m.x / l, y: m.y / l };
+      local = { x: m.x / l, y: m.y / l };
     }
+    out.move = moveInCameraFrame(local, this.heading, cam);
     // standing (or nearly): turn the body on the spot toward the heading
     if (!throttle && speed < 1.5 && Math.abs(angleDiff(s.yaw, this.heading)) > 0.01) this.hint.faceYaw = this.heading;
     return out;

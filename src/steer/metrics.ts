@@ -2,10 +2,12 @@
 // measures the cameras honestly: positional jerk, view angular velocity, how often terrain / walls hide the player,
 // U-turn times, steering arc radii, mouse-look gain and recentre times. The SAME player trajectory (and the same
 // scripted mouse deltas) drives three cameras side by side:
-//   cam    — the hybrid camera (stage 1.5: mouse-look + steering; the session's own camera, which the sim aims from)
-//   chase  — stage 1's mouse-free chase camera (ignores the mouse)
-//   base   — main's ThirdPersonCamera with main's auto-follow (src/game/main.ts followYaw, pointer captured)
-import { ThirdPersonCamera } from '../core/camera';
+//   cam    — the session's own camera, which the sim aims from: by default the MAIN GAME's camera (MainFollowCamera =
+//            core ThirdPersonCamera + main.ts followYaw) — the stage-2 port
+//   hybrid — stage 1.5's mouse-look chase camera (passive, same mouse)
+//   chase  — stage 1's mouse-free chase camera (passive, ignores the mouse)
+// `steering: false` runs the game's ORIGINAL camera-relative movement instead (the before-port baseline); scenarios
+// supply `keysMain` for it (a stick-toward-the-waypoint bot) where the steering bot's keys would mean something else.
 import type { Action, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf, type Vec3 } from '../core/math';
@@ -13,11 +15,12 @@ import type { PhysicsWorld } from '../core/physics';
 import type { MotorMode } from '../mechanics/shared/player';
 import { MOVE } from '../mechanics/shared/tuning';
 import { MAIN_ROUTE } from '../world';
-import { KeyBot, steerKeys } from './bot';
+import { KeyBot, steerKeys, stickKeys } from './bot';
 import { ChaseCamera, CHASE } from './chaseCamera';
-import { SteerSession } from './session';
+import { SteerSession, type CameraMode } from './session';
 
-export type CamName = 'cam' | 'chase' | 'base';
+export type CamName = 'cam' | 'chase' | 'hybrid';
+const yawKey = (w: CamName) => (w === 'cam' ? 'camYaw' : w === 'chase' ? 'chaseYaw' : 'hybridYaw') as 'camYaw' | 'chaseYaw' | 'hybridYaw';
 
 export interface CamSample {
   pos: Vec3;
@@ -35,10 +38,10 @@ export interface Frame {
   keys: Action[];
   cam: CamSample;
   chase: CamSample;
-  base: CamSample;
+  hybrid: CamSample;
   camYaw: number;
   chaseYaw: number;
-  baseYaw: number;
+  hybridYaw: number;
   /** Mouse delta this step (pixels) and the yaw it commands at the default sensitivity (rad). */
   mouse: { x: number; y: number };
   lockTarget: Vec3 | null;
@@ -60,45 +63,45 @@ export interface Scenario {
   keys(c: ScenarioCtx): Action[];
   /** Mouse movement this step (pixels, at 60 Hz), if the scenario looks around. */
   mouse?(c: ScenarioCtx): { x: number; y: number };
+  /** Keys for the ORIGINAL camera-relative movement (steering: false), when they differ from `keys`. */
+  keysMain?(c: ScenarioCtx): Action[];
   /** Optional: when the measured manoeuvre starts (U-turns) and the arc window. */
   uturnAt?: number;
   arcWindow?: [number, number];
 }
 
-/** Main's auto-follow (src/game/main.ts followYaw) with the pointer captured: only after 0.7 s without mouse look. */
-function baselineAutoYaw(cam: ThirdPersonCamera, vel: Vec3, idle: number): { yaw: number; weight: number } | null {
-  const speed = Math.hypot(vel.x, vel.z);
-  if (speed < 2 || idle < 0.7) return null;
-  const heading = yawOf({ x: vel.x, y: 0, z: vel.z });
-  if (Math.abs(angleDiff(cam.yaw, heading)) > 1.3) return null;
-  return { yaw: heading, weight: 1.6 * Math.min(1, speed / 8) };
+export interface RunOptions {
+  camera?: CameraMode;
+  /** false = the game's original camera-relative movement (before the port). */
+  steering?: boolean;
+  /** Called after every step (event taps, probes). */
+  onStep?: (s: SteerSession, t: number) => void;
 }
 
-export function runScenario(sc: Scenario, level: Level): Frame[] {
-  const s = new SteerSession({ level, spawn: sc.spawn, enemies: sc.enemies ?? false, camera: 'hybrid' });
+export function runScenario(sc: Scenario, level: Level, opts: RunOptions = {}): Frame[] {
+  const steering = opts.steering ?? true;
+  const s = new SteerSession({ level, spawn: sc.spawn, enemies: sc.enemies ?? false, camera: opts.camera ?? 'main', steering });
   const bot = new KeyBot();
-  const base = new ThirdPersonCamera();
-  base.sensitivity = CHASE.mouseSensitivity;
-  base.snap(s.player.pos, sc.spawn?.yaw ?? level.spawns.playerYaw);
+  const hybrid = new ChaseCamera('hybrid');
+  hybrid.snap(s.subject(), s.sim.physics);
   const chase = new ChaseCamera('chase');
   chase.snap(s.subject(), s.sim.physics);
   const frames: Frame[] = [];
   const st: Record<string, number | boolean> = {};
   const n = Math.round(sc.duration / FIXED_DT);
-  let baseIdle = Infinity;
   for (let k = 0; k < n; k++) {
     const t = k * FIXED_DT;
     const ctx = { s, t, st };
-    const keys = sc.keys(ctx);
+    const keys = !steering && sc.keysMain ? sc.keysMain(ctx) : sc.keys(ctx);
     const mouse = sc.mouse?.(ctx) ?? { x: 0, y: 0 };
     // as in the game: look deltas reach the camera(s) in the render before this step's camera update
     s.cam.look(mouse.x, mouse.y);
-    base.look(mouse.x, mouse.y);
-    baseIdle = mouse.x || mouse.y ? 0 : baseIdle + FIXED_DT;
+    hybrid.look(mouse.x, mouse.y);
     s.step(bot.sample(keys));
+    opts.onStep?.(s, t);
     s.updateCamera(FIXED_DT);
+    hybrid.update(s.subject(), FIXED_DT, s.sim.physics);
     chase.update(s.subject(), FIXED_DT, s.sim.physics);
-    base.follow(s.player.pos, FIXED_DT, s.sim.physics, { autoYaw: baselineAutoYaw(base, s.player.vel, baseIdle) });
     const m = s.player.motor;
     const lt = s.lockActor();
     frames.push({
@@ -112,10 +115,10 @@ export function runScenario(sc: Scenario, level: Level): Frame[] {
       keys,
       cam: { pos: { ...s.cam.position }, target: { ...s.cam.target }, fov: s.cam.fov },
       chase: { pos: { ...chase.position }, target: { ...chase.target }, fov: chase.fov },
-      base: { pos: { ...base.position }, target: { ...base.target }, fov: base.fov },
+      hybrid: { pos: { ...hybrid.position }, target: { ...hybrid.target }, fov: hybrid.fov },
       camYaw: viewYaw(s.cam.position, s.cam.target),
       chaseYaw: viewYaw(chase.position, chase.target),
-      baseYaw: viewYaw(base.position, base.target),
+      hybridYaw: viewYaw(hybrid.position, hybrid.target),
       mouse,
       lockTarget: lt ? { x: lt.pos.x, y: lt.pos.y + 1.2, z: lt.pos.z } : null,
     });
@@ -216,7 +219,7 @@ export function lookingMask(frames: Frame[], hold = 0.1): boolean[] {
 /** Mouse-look response: camera yaw turned per yaw the mouse commanded (1 = direct), over the mouse-moving frames, and
  *  the frames of lag before the camera first responds. */
 export function lookGain(frames: Frame[], which: CamName): { gain: number; lagFrames: number | null } {
-  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  const key = yawKey(which);
   let cmd = 0, got = 0;
   let first = -1, lag: number | null = null;
   for (let i = 1; i < frames.length; i++) {
@@ -240,7 +243,7 @@ export function lookGain(frames: Frame[], which: CamName): { gain: number; lagFr
 
 /** Seconds until a camera has turned a full 360° (accumulated view-yaw change) from `t0`, or null. */
 export function time360(frames: Frame[], which: CamName, t0 = 0): number | null {
-  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  const key = yawKey(which);
   let acc = 0;
   const i0 = Math.max(1, frames.findIndex((f) => f.t >= t0));
   for (let i = i0; i < frames.length; i++) {
@@ -252,7 +255,7 @@ export function time360(frames: Frame[], which: CamName, t0 = 0): number | null 
 
 /** Seconds after `t0` until a camera is back within `tol` of the player's facing, or null. */
 export function recentreTime(frames: Frame[], which: CamName, t0: number, tol = (15 * Math.PI) / 180): number | null {
-  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  const key = yawKey(which);
   for (const f of frames) if (f.t >= t0 && Math.abs(angleDiff(f[key], f.yaw)) < tol) return r1(f.t - t0, 2);
   return null;
 }
@@ -325,6 +328,27 @@ export function modeShare(frames: Frame[]): Record<string, number> {
 }
 
 // ------------------------------------------------------------------------------------------------ scenarios
+/** The valley bot: follow MAIN_ROUTE (sprint held), jump at risers / when stuck, slide under trunks. `dir` = the movement
+ *  keys toward the next waypoint for the control scheme under test. */
+function valleyKeys({ s, st }: ScenarioCtx, dir: (p: Vec3, wp: { x: number; z: number }) => Action[]): Action[] {
+  let i = (st.wp as number) ?? 1;
+  const p = s.player.pos;
+  while (i < MAIN_ROUTE.length && Math.hypot(MAIN_ROUTE[i].x - p.x, MAIN_ROUTE[i].z - p.z) < 3) i++;
+  st.wp = i;
+  if (i >= MAIN_ROUTE.length) return [];
+  const wp = MAIN_ROUTE[i];
+  const k: Action[] = ['sprint', ...dir(p, wp)];
+  const d = Math.hypot(wp.x - p.x, wp.z - p.z);
+  // stuck against something for 0.4 s (a riser, a rock): jump, like a player would
+  const sp = Math.hypot(s.player.vel.x, s.player.vel.z);
+  st.stuck = sp < 2 && s.player.motor.grounded ? ((st.stuck as number) ?? 0) + 1 / 60 : 0;
+  const wantJump = ((wp.move === 'jumpUp' || wp.move === 'gap') && d < 6 && s.player.motor.grounded) || (wp.move === 'climb' && d < 3) || (st.stuck as number) > 0.4;
+  if (wantJump && !st.jprev) k.push('jump'); // fresh presses (a held key jumps once)
+  st.jprev = wantJump && !st.jprev;
+  if (wp.move === 'slide' && d < 5) k.push('sneak');
+  return k;
+}
+
 const W: Action[] = ['forward'];
 const OPEN = { pos: { x: -30, y: 0, z: -20 }, yaw: 0 };
 
@@ -442,25 +466,9 @@ export const SCENARIOS: Scenario[] = [
     name: 'valley route',
     level: 'valley',
     duration: 40,
-    keys: ({ s, st }) => {
-      // follow MAIN_ROUTE with A/D only (sprint held), jump at risers / vaults, slide under trunks
-      let i = (st.wp as number) ?? 1;
-      const p = s.player.pos;
-      while (i < MAIN_ROUTE.length && Math.hypot(MAIN_ROUTE[i].x - p.x, MAIN_ROUTE[i].z - p.z) < 3) i++;
-      st.wp = i;
-      if (i >= MAIN_ROUTE.length) return [];
-      const wp = MAIN_ROUTE[i];
-      const k: Action[] = ['forward', 'sprint', ...steerKeys(s.steer.heading, p, wp)];
-      const d = Math.hypot(wp.x - p.x, wp.z - p.z);
-      // stuck against something for 0.4 s (a riser, a rock): jump, like a player would
-      const sp = Math.hypot(s.player.vel.x, s.player.vel.z);
-      st.stuck = sp < 2 && s.player.motor.grounded ? ((st.stuck as number) ?? 0) + 1 / 60 : 0;
-      const wantJump = ((wp.move === 'jumpUp' || wp.move === 'gap') && d < 6 && s.player.motor.grounded) || (wp.move === 'climb' && d < 3) || (st.stuck as number) > 0.4;
-      if (wantJump && !st.jprev) k.push('jump'); // fresh presses (a held key jumps once)
-      st.jprev = wantJump && !st.jprev;
-      if (wp.move === 'slide' && d < 5) k.push('sneak');
-      return k;
-    },
+    keys: (c) => valleyKeys(c, (p, wp) => ['forward', ...steerKeys(c.s.steer.heading, p, wp)]),
+    // the original movement: point the stick (8-way, camera-relative) at the waypoint, as a player would
+    keysMain: (c) => valleyKeys(c, (p, wp) => stickKeys(c.s.viewYaw(), p, wp)),
   },
 ];
 
@@ -497,3 +505,55 @@ SCENARIOS.push(
   { ...scen('valley route'), name: 'valley route+look', mouse: ({ t }) => (t % 6 >= 3 && t % 6 < 4.6 ? { x: 40 * Math.sin((2 * Math.PI * ((t % 6) - 3)) / 1.6), y: 6 * Math.sin((2 * Math.PI * ((t % 6) - 3)) / 0.8) } : { x: 0, y: 0 }) },
 );
 
+
+// ------------------------------------------------------------------------------------------------ attack aim
+export type AimVariant = 'stand' | 'run W' | 'run W+D' | 'sprint W';
+/**
+ * Attack aim against the crosshair: the body faces yaw 0, the mouse turns the view by `deltaDeg`, the player presses
+ * attack (light) while doing `variant`; returns the angle (°) between the strike bearing — the `swipe` event's dir, else
+ * the body yaw two steps after the press (combat snaps it on the first frame) — and the camera view yaw at the press.
+ */
+export function aimError(level: Level, deltaDeg: number, variant: AimVariant): { errDeg: number; source: 'swipe' | 'body'; kind: string } {
+  const pressAt = variant === 'sprint W' ? 1.6 : 1.0;
+  const keysFor = (t: number): Action[] => {
+    const k: Action[] = variant === 'stand' ? [] : variant === 'run W' ? ['forward'] : variant === 'run W+D' ? ['forward', 'right'] : ['forward', 'sprint'];
+    if (t >= pressAt && t < pressAt + FIXED_DT * 0.5) k.push('attack');
+    return k;
+  };
+  const px = (deltaDeg * Math.PI) / 180 / CHASE.mouseSensitivity;
+  const sc: Scenario = {
+    name: `aim ${deltaDeg} ${variant}`,
+    level: 'test',
+    spawn: OPEN,
+    duration: pressAt + 0.25,
+    keys: ({ t }) => keysFor(t),
+    // turn the view over 0.2 s, and keep nudging it 1 px a step so main's follow (0.7 s mouse idle) never pulls it back
+    mouse: ({ t }) => (t >= 0.2 && t < 0.4 ? { x: -px / 12, y: 0 } : t >= 0.4 ? { x: (Math.floor(t * 60) % 2 ? 1 : -1) * 1e-3, y: 0 } : { x: 0, y: 0 }),
+  };
+  let camAtPress: number | null = null;
+  let swipeYaw: number | null = null;
+  let kind = 'swipe';
+  let bodyAfter: number | null = null;
+  let pressStep = -1;
+  runScenario(sc, level, {
+    onStep: (s, t) => {
+      if (pressStep < 0 && t >= pressAt) {
+        pressStep = 0;
+        camAtPress = s.viewYaw();
+        s.sim.events.on('swipe', (e) => {
+          if (swipeYaw === null && e.ownerId === s.player.id) swipeYaw = Math.atan2(e.dir.x, e.dir.z);
+        });
+      } else if (pressStep >= 0) {
+        pressStep++;
+        if (pressStep === 2) {
+          bodyAfter = s.player.yaw;
+          kind = s.player.view().anim;
+        }
+      }
+    },
+  });
+  // the swipe event fires at the active frame; the body yaw two steps in is the snapped bearing
+  const yaw = swipeYaw ?? bodyAfter ?? 0;
+  const err = Math.abs(angleDiff(camAtPress ?? 0, yaw)) * (180 / Math.PI);
+  return { errDeg: Math.round(err * 10) / 10, source: swipeYaw !== null ? 'swipe' : 'body', kind };
+}

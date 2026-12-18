@@ -35,3 +35,15 @@ export function steerKeys(heading: number, from: Vec3, to: { x: number; z: numbe
   if (d < -deadband) return ['right'];
   return [];
 }
+
+/** ORIGINAL camera-relative movement: the 8-way WASD combination that points closest to a world point. */
+export function stickKeys(camYaw: number, from: Vec3, to: { x: number; z: number }): Action[] {
+  const want = yawOf({ x: to.x - from.x, y: 0, z: to.z - from.z });
+  const rel = angleDiff(camYaw, want); // + = to the left of the view
+  const a = Math.abs(rel);
+  const k: Action[] = [];
+  if (a < (67.5 * Math.PI) / 180) k.push('forward');
+  if (a > (112.5 * Math.PI) / 180) k.push('back');
+  if (a > (22.5 * Math.PI) / 180 && a < (157.5 * Math.PI) / 180) k.push(rel > 0 ? 'left' : 'right');
+  return k;
+}
