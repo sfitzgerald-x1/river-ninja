@@ -34,7 +34,7 @@ export interface RoofSurface {
   /** Fort upper part (group = a fort id). */
   fortId: number | null;
 }
-export type LinkKind = 'step' | 'grab' | 'climb' | 'leap' | 'drop';
+export type LinkKind = 'step' | 'grab' | 'wallRun' | 'climb' | 'leap' | 'drop';
 export interface RoofLink {
   from: number;
   to: number;
@@ -55,8 +55,19 @@ export interface RoofGraph {
   reachable: Set<number>;
 }
 
+/** Euclidean x/z distance between two boxes (0 when they touch or overlap). */
 const gapXZ = (a: Solid, b: Solid) =>
-  Math.max(0, Math.max(a.box.min.x - b.box.max.x, b.box.min.x - a.box.max.x), Math.max(a.box.min.z - b.box.max.z, b.box.min.z - a.box.max.z));
+  Math.hypot(Math.max(0, a.box.min.x - b.box.max.x, b.box.min.x - a.box.max.x), Math.max(0, a.box.min.z - b.box.max.z, b.box.min.z - a.box.max.z));
+
+/**
+ * A declared roof chain: house groups in order, and which way each consecutive pair is linked DIRECTLY ('both': each
+ * way; 'forward': from groups[i] to groups[i + 1] only — e.g. a drop-leap down from a storehouse; 'back': the reverse).
+ */
+export interface RoofRow {
+  name: string;
+  groups: number[];
+  links: ('both' | 'forward' | 'back')[];
+}
 
 export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGraph {
   const houseGroups = new Set(level.solids.filter((s) => s.tag === 'house' && s.group !== undefined).map((s) => s.group!));
@@ -96,13 +107,17 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
   }
   // house roofs: overhang per side (slab edge beyond the wall face). Only a FLUSH edge (≤ 5 cm) can be grabbed from
   // below — under an overhang the climber's head meets the slab's underside (measured with the real player).
+  // Any roof slab: its overhang over whatever carries it (a house body, a tower's pieces, a wall top).
   const overhang = new Map<number, Record<'-x' | '+x' | '-z' | '+z', number>>();
   for (const sf of surfaces.values()) {
-    if (!sf.houseRoof) continue;
-    const h = level.solids.find((o) => o.tag === 'house' && o.group === sf.solid.group);
-    if (!h) continue;
+    if (sf.solid.tag !== 'roof') continue;
     const r = sf.solid.box;
-    overhang.set(sf.id, { '-x': h.box.min.x - r.min.x, '+x': r.max.x - h.box.max.x, '-z': h.box.min.z - r.min.z, '+z': r.max.z - h.box.max.z });
+    const sup = sf.houseRoof
+      ? level.solids.filter((o) => o.tag === 'house' && o.group === sf.solid.group)
+      : phys.querySolids(box3(r.min.x, r.min.y - 0.05, r.min.z, r.max.x, r.min.y - 0.01, r.max.z)).filter((o) => o.id !== sf.id && Math.abs(o.box.max.y - r.min.y) < 0.02);
+    if (!sup.length) continue;
+    const u = { x0: Math.min(...sup.map((o) => o.box.min.x)), x1: Math.max(...sup.map((o) => o.box.max.x)), z0: Math.min(...sup.map((o) => o.box.min.z)), z1: Math.max(...sup.map((o) => o.box.max.z)) };
+    overhang.set(sf.id, { '-x': u.x0 - r.min.x, '+x': r.max.x - u.x1, '-z': u.z0 - r.min.z, '+z': r.max.z - u.z1 });
   }
   // vine strips: a surface can be climbed where a 'vine' solid grows on its face
   const vines = level.solids.filter((o) => o.tag === 'vine' && o.climbable);
@@ -136,6 +151,8 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
         if (Math.abs(dy) <= 0.4) kind = 'step';
         else if (dy > 0 && dy <= NINJA_LINKS.grab && grabbable(b, (a.solid.box.min.x + a.solid.box.max.x) / 2, (a.solid.box.min.z + a.solid.box.max.z) / 2)) kind = 'grab';
         else if (dy > 0 && climbableFrom(b, (a.solid.box.min.x + a.solid.box.max.x) / 2, (a.solid.box.min.z + a.solid.box.max.z) / 2)) kind = 'climb';
+        // a PLAIN face up to wallRunUp: run up it and grab the edge (not under an overhang)
+        else if (dy > 0 && dy <= NINJA_LINKS.wallRunUp && !b.solid.climbable && grabbable(b, (a.solid.box.min.x + a.solid.box.max.x) / 2, (a.solid.box.min.z + a.solid.box.max.z) / 2)) kind = 'wallRun';
         else if (dy < 0 && -dy <= NINJA_LINKS.drop) kind = 'drop';
       }
       if (!kind && d > 0.05) if (dy <= NINJA_LINKS.leapRise && -dy <= NINJA_LINKS.drop) kind = 'leap';
@@ -152,7 +169,8 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
       const y = g.y;
       const edge = s.top - y;
       if (edge <= 0) return;
-      const kind: GroundAccess['kind'] | null = edge <= NINJA_LINKS.grab && grabbable(s, x, z) ? 'grab' : climbableFrom(s, x, z) ? 'climb' : null;
+      const kind: GroundAccess['kind'] | null =
+        edge <= NINJA_LINKS.grab && grabbable(s, x, z) ? 'grab' : climbableFrom(s, x, z) ? 'climb' : edge <= NINJA_LINKS.wallRunUp && !s.solid.climbable && grabbable(s, x, z) ? 'wallRun' : null;
       if (!kind || (best && edge >= best.edge)) return;
       if (phys.querySolids(box3(x - BODY_R, y + 0.41, z - BODY_R, x + BODY_R, y + BODY_H, z + BODY_R)).length) return;
       const w = phys.waterAt(x, z);
@@ -194,9 +212,26 @@ export function roofGraph(level: Level, phys = new PhysicsWorld(level)): RoofGra
  *  - each fort's upper parts (wall tops, wall-walks, tower tops, gallery and gatehouse roofs, beams) form ONE connected
  *    circuit, every part of it reachable from the ground, entered from the ground in ≥ 2 places.
  */
-export function roofProblems(level: Level, phys = new PhysicsWorld(level), graph = roofGraph(level, phys)): string[] {
+export function roofProblems(level: Level, phys = new PhysicsWorld(level), graph = roofGraph(level, phys), rows: readonly RoofRow[] = []): string[] {
   const out: string[] = [];
   const { surfaces, links, ground, reachable } = graph;
+  // declared rows: every member present (a house + its roof), each consecutive pair linked directly in the declared
+  // direction(s) — Euclidean gaps, directed links (a one-way drop does not link back)
+  for (const row of rows) {
+    const roofOf = (g: number) => [...surfaces.values()].find((sf) => sf.houseRoof && sf.solid.group === g);
+    const members = row.groups.map((g) => ({ g, roof: roofOf(g) }));
+    for (const m of members) if (!m.roof) out.push(`roof row '${row.name}': house group ${m.g} is missing (no house + roof)`);
+    for (let i = 0; i + 1 < members.length; i++) {
+      const a = members[i].roof;
+      const c = members[i + 1].roof;
+      if (!a || !c) continue;
+      const dir = row.links[i] ?? 'both';
+      const has = (f: RoofSurface, t: RoofSurface) => links.some((l) => l.from === f.id && l.to === t.id);
+      const gap = gapXZ(a.solid, c.solid).toFixed(2);
+      if (dir !== 'back' && !has(a, c)) out.push(`roof row '${row.name}': no direct link from group ${members[i].g} to ${members[i + 1].g} (gap ${gap} m, rise ${(c.top - a.top).toFixed(2)} m)`);
+      if (dir !== 'forward' && !has(c, a)) out.push(`roof row '${row.name}': no direct link from group ${members[i + 1].g} back to ${members[i].g} (gap ${gap} m, rise ${(a.top - c.top).toFixed(2)} m)`);
+    }
+  }
   const houses = level.solids.filter((s) => s.tag === 'house');
   for (const s of surfaces.values()) {
     if (!s.houseRoof) continue;

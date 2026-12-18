@@ -17,9 +17,10 @@ import { jitterGrid, nearSolid, tree } from './forest';
 import { fort, fortPadRect, type FortOpts, type FortResult } from './fort';
 import { trunkHalfWidth } from './metrics';
 import { fbm, ridged } from './noise';
-import { bridge, crate, house, lowWall } from './structures';
+import { bridge, crate, house, lowWall, VINE_WIDTH, vinedBlock } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
 import { deepWaterBoxes } from './water';
+import type { RoofRow } from './roofs';
 import { SITES, type LandformCtx, type LandformHook, type Site } from './sites';
 
 // ---------------------------------------------------------------------------------------------- layout tables
@@ -332,6 +333,12 @@ const KEEP: FortOpts = {
   gate: { side: '-x', width: 5, height: 4.5 },
   wallWalks: ['+z', '-z'],
   gallery: '+x',
+  // designed vine routes: the south-east tower's east (−x) face, guarded from the gatehouse roof; the north-west
+  // tower's west (+x) face, a blind-side route at the back of the keep
+  towerVines: [
+    { corner: ['x0', 'z0'], side: '-x' },
+    { corner: ['x1', 'z1'], side: '+x' },
+  ],
   boss: { id: 901, groupId: 51, yaw: -Math.PI / 2 },
 };
 /** Stretches where deep water is a hazard (costs a pip): the gorge, the plunge pool and both river mouths. Elsewhere deep water is swum. */
@@ -348,6 +355,11 @@ const HERON: FortOpts = {
   towerRoof: 'walkable',
   wallWalks: ['+x', '-x'],
   gallery: '+z',
+  // designed vine routes: the south faces of both gate-side towers, guarded by the gate archer
+  towerVines: [
+    { corner: ['x0', 'z0'], side: '-z' },
+    { corner: ['x1', 'z0'], side: '-z' },
+  ],
   boss: { id: 900, groupId: 50, yaw: Math.PI },
 };
 
@@ -467,7 +479,7 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   const hook = opts.landforms;
   const { tc, river, ctx } = composeTerrain(seed, hook);
   paintTerrain(tc, river);
-  const b = new LevelBuilder('Kurokawa River Valley', tc.toData());
+  const b = new LevelBuilder(VALLEY_NAME, tc.toData());
   b.river(river);
   const rng = new Rng(seed * 7919 + 17);
 
@@ -563,6 +575,17 @@ function deepPools(b: LevelBuilder, river: River, bounds: Box3): void {
 }
 
 // ---------------------------------------------------------------------------------------------- region 1
+/** Name of the valley level (the validator applies the valley's declared layouts — roof rows — to it). */
+export const VALLEY_NAME = 'Kurokawa River Valley';
+/**
+ * The village roof chains, south to north (house groups, see `village`): leaps both ways between single-storey roofs,
+ * breezeway → storehouse by a ledge grab and back by a drop, storehouse → next roof by a drop-leap only.
+ */
+export const ROOF_ROWS: RoofRow[] = [
+  { name: 'west row', groups: [1000, 1002, 1004, 1006, 1008], links: ['both', 'both', 'forward', 'both'] },
+  { name: 'east row', groups: [1001, 1003, 1005, 1007, 1009], links: ['both', 'both', 'forward', 'both'] },
+];
+
 function village(b: LevelBuilder): void {
   const y = VILLAGE.y;
   // Two rows of houses facing a 24 m street (x −66 … −42), verandas over the street (shadow). Rooftop playground:
@@ -693,25 +716,28 @@ function westCliffs(b: LevelBuilder): void {
     }
     const face = 64.5 + rng.range(-1.5, 1.5);
     const climb = !flank(z, z1);
-    b.grounded(rectXZ(face, z, back, z1), top, 'rock', { tag: 'cliff', climbable: climb });
     faces.push({ z0: z, z1, face, climb });
     z = z1;
   }
+  // vines on the two longest non-climbable shaft flanks: a FLUSH 3 m vine column in the middle of the rock face (the
+  // segment is partitioned so the vine is the face there — nothing projects, the climb ends at the band's top)
+  const vined = new Set([...faces.filter((f) => !f.climb)].sort((a, c) => c.z1 - c.z0 - (a.z1 - a.z0) || a.z0 - c.z0).slice(0, 2));
+  for (const f of faces) {
+    const r = rectXZ(f.face, f.z0, back, f.z1);
+    const zc = (f.z0 + f.z1) / 2;
+    if (vined.has(f)) vinedBlock(b, r, top, 'rock', { tag: 'cliff', climbable: false }, [{ side: '-x', a0: zc - VINE_WIDTH / 2, a1: zc + VINE_WIDTH / 2 }]);
+    else b.grounded(r, top, 'rock', { tag: 'cliff', climbable: f.climb });
+  }
   // shafts: closed at the back (3 m inner width between the flanking, non-climbable segments)
   for (const s of SHAFTS) b.grounded(rectXZ(68, s.z0, back, s.z1), top, 'rock', { tag: 'cliff' });
-  // vines on the non-climbable shaft flanks: a 3 m strip of vine solids 0.15 m proud of the rock (no ladders)
-  for (const f of faces.filter((f) => !f.climb).slice(0, 2)) {
-    const zc = (f.z0 + f.z1) / 2;
-    const half = Math.min(1.5, (f.z1 - f.z0) / 2); // stays on its own rock face
-    const v = rectXZ(f.face - 0.15, zc - half, f.face, zc + half);
-    b.solid(box3(v.x0, b.terrainRange(v).min - 0.3, v.z0, v.x1, top, v.z1), 'vine', { tag: 'vine', climbable: true });
-  }
   // gallery slot: two tall non-climbable rock walls (wall-run along them over the pit), pit exit, climbable end wall
   b.grounded(rectXZ(64, SLOT.z0 - 2.4, SLOT.x1 + 0.4, SLOT.z0), top, 'rock', { tag: 'cliff' });
   b.grounded(rectXZ(64, SLOT.z1, SLOT.x1 + 0.4, SLOT.z1 + 2.4), top, 'rock', { tag: 'cliff' });
-  b.grounded(rectXZ(SLOT.pit[1] - 0.4, SLOT.z0, SLOT.pit[1] + 1.4, SLOT.z1), SLOT.floor, 'rock', { tag: 'ledge', climbable: true });
+  // the pit exit: a sheer 3.6 m rock step (a ledge grab from a jump) with ONE flush vine strand on its pit face as the
+  // climb — it ends in a mantle onto the step's top
+  const pitMid = (SLOT.z0 + SLOT.z1) / 2;
+  vinedBlock(b, rectXZ(SLOT.pit[1] - 0.4, SLOT.z0, SLOT.pit[1] + 1.4, SLOT.z1), SLOT.floor, 'rock', { tag: 'ledge', climbable: false }, [{ side: '-x', a0: pitMid - VINE_WIDTH / 2, a1: pitMid + VINE_WIDTH / 2 }]);
   b.grounded(rectXZ(SLOT.x1 - 2, SLOT.z0, SLOT.x1 + 0.4, SLOT.z1), top, 'rock', { tag: 'cliff', climbable: true });
-  b.solid(box3(SLOT.pit[0] + 1, SLOT.pitY - 0.3, SLOT.z0, SLOT.pit[0] + 4, SLOT.floor, SLOT.z0 + 0.15), 'vine', { tag: 'vine', climbable: true }); // vine out of the pit
   // perch ledge on the band above the group-3 patrol
   const pf = faces.find((f) => f.climb && f.z0 <= 52 && f.z1 >= 58) ?? faces.find((f) => f.climb && f.z0 > 45)!;
   const pz = (Math.max(pf.z0, 48) + Math.min(pf.z1, 62)) / 2;
@@ -751,6 +777,17 @@ export function ambushBeam(b: LevelBuilder, fortId: number, post: { x: number; z
   return axis === 'x' ? { x: stand, y: topY + 0.02, z: across } : { x: across, y: topY + 0.02, z: stand };
 }
 
+/**
+ * The fort vines an archer guards (each climb is seen and shot along ≥ 90 % of its length — checked with the real
+ * climbing body and arrow paths in src/poc/world/vines.test.ts): fort, archer, the vine's centre (x, z). Every other
+ * fort vine is a BLIND-SIDE route (unguarded by design for now; v3a decides the final set).
+ */
+export const GUARDED_VINES: { fortId: number; archerId: number; at: { x: number; z: number } }[] = [
+  { fortId: 1, archerId: 110, at: { x: 98, z: 85.08 } }, // south-east tower, south face
+  { fortId: 1, archerId: 110, at: { x: 146, z: 85.08 } }, // south-west tower, south face
+  { fortId: 2, archerId: 122, at: { x: 43.08, z: 223.5 } }, // south-east tower, east face (seen from the gatehouse roof)
+];
+
 /** Where the player stands to plunge on each fort's shogun (filled by buildRiverValley; read by the level-health tests). */
 export const AMBUSH_PERCHES: Record<number, { x: number; y: number; z: number }> = {};
 
@@ -759,7 +796,9 @@ function heronGateSurroundings(b: LevelBuilder, gate: { x: number; z: number }):
   AMBUSH_PERCHES[HERON.id] = ambushBeam(b, HERON.id, HERON.centre, HERON.centre.z + HERON.size.z / 2 - 1.5 - GALLERY_DEPTH, 'z', 1, HERON.groundY + GALLERY_ROOF_TOP);
   // two gate guards (the wall top 8 m above is a perch) and a pair walking the approach
   b.squad(4, [
-    { x: gate.x - 4.5, z: gate.z - 1.4, yaw: Math.PI }, // 1.4 m out from the wall: the wall top above is his plunge perch
+    // the squad's archer: 1.4 m out from the wall beside the gate (the wall top above is his plunge perch); from here
+    // both south-face tower vines are in sight and in bow range along their whole climb (GUARDED_VINES)
+    { x: gate.x - 4.2, z: gate.z - 1.4, yaw: Math.PI },
     { x: gate.x + 4.5, z: gate.z - 2, yaw: Math.PI },
     { x: 102, z: 76, yaw: Math.PI / 2, patrol: [[102, 76], [142, 76]] },
     { x: 142, z: 80, yaw: -Math.PI / 2, patrol: [[142, 80], [102, 80]] },
@@ -862,7 +901,7 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   b.squad(7, [
     { x: c.x0 + 4, z: c.z1 - 1, yaw: Math.PI / 2, patrol: [[c.x0 + 4, c.z1 - 1], [c.x1 - 12, c.z1 - 1]] },
     // the squad's archer: on the gatehouse roof, covering the ramp and the south-west tower's vine
-    { x: c.x0 - 0.8, z: KEEP.centre.z - 3, yaw: -Math.PI / 2 },
+    { x: c.x0 - 2.7, z: KEEP.centre.z - 2.5, yaw: -Math.PI / 2 },
     { x: c.x1 - 3.5, z: c.z1 - 1, yaw: Math.PI }, // at the wall-walk's end, under the north-east tower's walkway (perch)
   ]);
   // group 8: the courtyard watch along the walls (the wall-walks 7.9 m above are perches) and a post inside the gate
@@ -944,7 +983,8 @@ function assignClasses(b: LevelBuilder): void {
   const phantoms = new Set<number>(Object.values(PHANTOM_IDS));
   for (const e of ninjas) if (phantoms.has(e.id)) e.class = 'phantom';
   for (const g of groups.values()) {
-    const ranked = g.filter((e) => !phantoms.has(e.id)).sort((a, c) => c.pos.y - a.pos.y || Number(!!a.patrol) - Number(!!c.patrol) || a.id - c.id);
+    // highest first — heights within 0.1 m count as equal (terrain jitter between seeds), then stationary posts first
+    const ranked = g.filter((e) => !phantoms.has(e.id)).sort((a, c) => (Math.abs(c.pos.y - a.pos.y) > 0.1 ? c.pos.y - a.pos.y : 0) || Number(!!a.patrol) - Number(!!c.patrol) || a.id - c.id);
     for (const a of ranked.slice(0, g.length >= 5 ? 2 : 1)) a.class = 'archer';
   }
 }

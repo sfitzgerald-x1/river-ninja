@@ -4,7 +4,7 @@
 import type { Fort } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
 import type { LevelBuilder } from './builder';
-import type { Side } from './structures';
+import { VINE_WIDTH, vinedBlock, type Side } from './structures';
 import { rectXZ, type RectXZ } from './terrain';
 
 export interface FortOpts {
@@ -35,6 +35,11 @@ export interface FortOpts {
   gallery?: Side;
   /** Shogun spawn: actor id, group id, facing yaw. */
   boss: { id: number; groupId: number; yaw: number };
+  /**
+   * Designed vine routes: ONE flush vine strand (VINE_WIDTH) up the middle of a tower's outer face — the only way up
+   * that sheer plaster face. Towers without one are not climbable at all.
+   */
+  towerVines?: { corner: ['x0' | 'x1', 'z0' | 'z1']; side: Side }[];
   /** Extra entrance boxes (e.g. a roof hatch) beyond the gate and wall tops. */
   extraEntrances?: Box3[];
 }
@@ -56,9 +61,6 @@ export interface FortResult {
   gateOutside: { x: number; z: number };
   wallTop: number;
 }
-
-/** Vine strips stand this far proud of the face they grow on. */
-const VINE_T = 0.15;
 
 export function fort(b: LevelBuilder, o: FortOpts): FortResult {
   const t = o.wallThickness ?? 1.5;
@@ -118,16 +120,17 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       [x1, z1],
     ]) {
       const tr = rectXZ(cx - h, cz - h, cx + h, cz + h);
-      // plaster towers are NOT climbable; a vine strip up the middle of each outer face is the way up
-      b.grounded(tr, H + towers.extra, 'plaster', { tag: 'tower', climbable: false, group: grp });
+      // plaster towers are sheer (NOT climbable); a declared route gets ONE flush vine strand up the middle of an outer
+      // face (the tower is partitioned so the strand IS the face there: nothing projects, the climb ends at the top)
       const top = H + towers.extra;
-      const sx = cx > (x0 + x1) / 2 ? 1 : -1;
-      const sz = cz > (z0 + z1) / 2 ? 1 : -1;
-      const fx = sx > 0 ? tr.x1 : tr.x0;
-      const fz = sz > 0 ? tr.z1 : tr.z0;
-      const vx = rectXZ(Math.min(fx, fx + sx * VINE_T), cz - 1, Math.max(fx, fx + sx * VINE_T), cz + 1);
-      const vz = rectXZ(cx - 1, Math.min(fz, fz + sz * VINE_T), cx + 1, Math.max(fz, fz + sz * VINE_T));
-      for (const v of [vx, vz]) b.solid(box3(v.x0, b.terrainRange(v).min - 0.3, v.z0, v.x1, top, v.z1), 'vine', { tag: 'vine', climbable: true, group: grp });
+      const key = [cx === x0 ? 'x0' : 'x1', cz === z0 ? 'z0' : 'z1'].join();
+      const vines = (o.towerVines ?? [])
+        .filter((v) => v.corner.join() === key)
+        .map((v) => {
+          const mid = v.side === '-x' || v.side === '+x' ? cz : cx;
+          return { side: v.side, a0: mid - VINE_WIDTH / 2, a1: mid + VINE_WIDTH / 2 };
+        });
+      vinedBlock(b, tr, top, 'plaster', { tag: 'tower', climbable: false, group: grp }, vines);
       if (o.towerRoof !== 'eaves') b.solid(box3(tr.x0 + 1, top, tr.z0 + 1, tr.x1 - 1, top + 0.4, tr.z1 - 1), 'roof', { tag: 'roof', group: grp });
       else b.solid(box3(tr.x0 - 0.6, top, tr.z0 - 0.6, tr.x1 + 0.6, top + 0.6, tr.z1 + 0.6), 'roof', { tag: 'roof', group: grp });
     }

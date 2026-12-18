@@ -1,6 +1,7 @@
 // Small parametric structures: houses with roofs, low walls, crates, axis-aligned bridges, cliff bands, wall-jump shafts.
+import type { Solid, SolidMaterial } from '../core/contract';
 import { box3 } from '../core/math';
-import type { LevelBuilder } from './builder';
+import type { LevelBuilder, SolidOpts } from './builder';
 import { rectXZ, type RectXZ } from './terrain';
 
 /** A side of an axis-aligned structure: the +X, −X, +Z or −Z face. (North = +Z; with +Y up, +X is WEST.) */
@@ -59,6 +60,66 @@ export function house(b: LevelBuilder, o: HouseOpts): number {
     b.zone('shadow', box3(zr.x0, floor - 0.3, zr.z0, zr.x1, top, zr.z1), 'breezeway');
   }
   return top + roofT;
+}
+
+/** Depth of a vine column (the climbable layer of a face). */
+export const VINE_DEPTH = 0.15;
+/** Width of a vine strand along its face: ONE thin strand (World Art draws it wandering down the column). */
+export const VINE_WIDTH = 0.4;
+
+/** A vine growing on one face of a block: the face side and the stretch it covers along that face. */
+export interface VineSpec {
+  side: Side;
+  /** Along the face: z for ±x faces, x for ±z faces. */
+  a0: number;
+  a1: number;
+}
+
+/**
+ * A grounded block whose faces carry FLUSH vines: the block is partitioned so each vine column IS the face there — a
+ * `VINE_DEPTH` layer along every vined face is split into plain | vine | plain, the core fills the rest. Nothing
+ * projects (a body moving along the face slides over one plane), every piece reaches the block's top (a climb ends in a
+ * mantle onto it, never below a continuing wall). At most one vine per side. Returns the vine solids.
+ */
+export function vinedBlock(
+  b: LevelBuilder,
+  rect: RectXZ,
+  top: number,
+  material: SolidMaterial,
+  opts: SolidOpts,
+  vines: VineSpec[],
+  sink = 0.6,
+): Solid[] {
+  const d = VINE_DEPTH;
+  const has = (s: Side) => vines.find((v) => v.side === s);
+  const core = rectXZ(rect.x0 + (has('-x') ? d : 0), rect.z0 + (has('-z') ? d : 0), rect.x1 - (has('+x') ? d : 0), rect.z1 - (has('+z') ? d : 0));
+  const out: Solid[] = [];
+  const plain: RectXZ[] = [core];
+  const vineOpts: SolidOpts = { tag: 'vine', climbable: true, group: opts.group };
+  for (const v of vines) {
+    const alongZ = v.side === '-x' || v.side === '+x';
+    // ±x layers span the full z extent (corners included); ±z layers fill between them
+    const layer: RectXZ =
+      v.side === '-x'
+        ? rectXZ(rect.x0, rect.z0, rect.x0 + d, rect.z1)
+        : v.side === '+x'
+          ? rectXZ(rect.x1 - d, rect.z0, rect.x1, rect.z1)
+          : v.side === '-z'
+            ? rectXZ(core.x0, rect.z0, core.x1, rect.z0 + d)
+            : rectXZ(core.x0, rect.z1 - d, core.x1, rect.z1);
+    const lo = alongZ ? layer.z0 : layer.x0;
+    const hi = alongZ ? layer.z1 : layer.x1;
+    const a0 = Math.max(lo, Math.min(v.a0, v.a1));
+    const a1 = Math.min(hi, Math.max(v.a0, v.a1));
+    const piece = (p0: number, p1: number) => (alongZ ? rectXZ(layer.x0, p0, layer.x1, p1) : rectXZ(p0, layer.z0, p1, layer.z1));
+    if (a0 - lo > 1e-6) plain.push(piece(lo, a0));
+    out.push(b.grounded(piece(a0, a1), top, 'vine', vineOpts, sink));
+    if (hi - a1 > 1e-6) plain.push(piece(a1, hi));
+  }
+  // the vine strands are emitted FIRST: today's motor takes the first wall it touches, so a body overlapping the strand
+  // and a plain piece beside it climbs (reported to movement: prefer a climbable contact among coplanar ones)
+  for (const r of plain) b.grounded(r, top, material, opts, sink);
+  return out;
 }
 
 /** A low stone wall to vault (≤ 1.25 m above the ground). */

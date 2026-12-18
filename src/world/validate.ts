@@ -4,9 +4,9 @@ import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
-import { bambooGroves, buildRiverValley, HOOK_SOLIDS, isThicketGrove, polyDist, THICKET_AREA, THICKET_CLUMPS, valleySites } from './riverValley';
+import { bambooGroves, buildRiverValley, ROOF_ROWS, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, THICKET_AREA, THICKET_CLUMPS, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteTouching, type LandformHook } from './sites';
-import { roofProblems } from './roofs';
+import { roofProblems, type RoofRow } from './roofs';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
@@ -26,6 +26,8 @@ const insideBox = (outer: Box3, inner: Box3, eps = 1e-3) =>
 export interface ValidateOptions {
   /** Skip the solid-gap check (large hand-made test levels). */
   skipGaps?: boolean;
+  /** Declared roof chains to check (default: the valley's `ROOF_ROWS` for the valley level, none otherwise). */
+  roofRows?: readonly RoofRow[];
   /**
    * Run the body-scale water check (tests, POC): standing bodies on a 1 m grid over every river and a 0.125 m grid where
    * the surface is steep. Off by default so a game-start validation stays fast.
@@ -113,7 +115,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
   out.push(...treeProblems(level, phys));
-  out.push(...roofProblems(level, phys));
+  out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
@@ -122,6 +124,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (s.climbable && s.group !== undefined && fortIds.has(s.group) && !(s.material === 'stone' || s.material === 'rock' || s.material === 'vine'))
       out.push(`solid ${s.id} (${s.tag}, ${s.material}): a fort's climbable faces are stone or vine (no man-made climb path)`);
   for (const s of level.solids) if (s.material === 'vine' && (!s.climbable || s.tag !== 'vine')) out.push(`solid ${s.id}: vine strips are climbable with tag 'vine'`);
+  out.push(...vineProblems(level, phys));
 
   // ------------------------------------------------------------------ actors on the ground
   const rivers = level.rivers.filter((r) => r.points.length >= 2 && r.widths.length === r.points.length && r.surfaceY.length === r.points.length).map((r) => new RiverIndex(r));
@@ -655,6 +658,92 @@ export function landformsRespectSites(seed: number, hook: LandformHook): string[
     if (!ids.has(sd.id)) continue;
     const s = siteTouching(sites, sd.box);
     if (s) out.push(`landforms: solid ${sd.id}${sd.tag ? ` (${sd.tag})` : ''} placed inside site '${s.name}' (${s.kind})`);
+  }
+  return out;
+}
+
+/**
+ * Vines are ONE FLUSH STRAND of a sheer host face (a host partitioned around them), never strips standing proud of it:
+ *  - 0.3–0.5 m wide; the host face is not climbable, nor is anything on its face within 1 m either side; one per face;
+ *  - thin (≤ 0.2 m) with one face against a host solid and the other face free;
+ *  - flush: where the host continues past either end of the vine, its face continues in the vine's front plane
+ *    (nothing a body moving along the face can catch on, no side face to attach to);
+ *  - the vine's top reaches its host's top (± 0.05 m): no vine ends below a continuing wall, and none leaves a free
+ *    shelf to stand on mid-wall.
+ */
+export function vineProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const at = (x: number, y: number, z: number, not: number) => phys.querySolids(box3(x - 0.005, y - 0.005, z - 0.005, x + 0.005, y + 0.005, z + 0.005)).filter((o) => o.id !== not);
+  for (const v of level.solids) {
+    if (v.material !== 'vine') continue;
+    const b = v.box;
+    const dx = b.max.x - b.min.x;
+    const dz = b.max.z - b.min.z;
+    const thinX = dx <= dz;
+    const depth = Math.min(dx, dz);
+    if (depth > 0.2 + 1e-6) {
+      out.push(`vine ${v.id}: ${depth.toFixed(2)} m deep — a vine is a ≤ 0.2 m column of its host's face`);
+      continue;
+    }
+    const midA = thinX ? (b.min.z + b.max.z) / 2 : (b.min.x + b.max.x) / 2;
+    const y = Math.max(b.min.y + 0.5, b.max.y - 0.5);
+    // which side is the host?
+    const p = (n: number, a: number, yy: number) => (thinX ? at(n, yy, a, v.id) : at(a, yy, n, v.id));
+    const lo = thinX ? b.min.x : b.min.z;
+    const hi = thinX ? b.max.x : b.max.z;
+    const behindLo = p(lo - 0.05, midA, y).filter((o) => o.material !== 'vine');
+    const behindHi = p(hi + 0.05, midA, y).filter((o) => o.material !== 'vine');
+    if (behindLo.length && behindHi.length) {
+      out.push(`vine ${v.id}: enclosed on both faces (no free face to climb)`);
+      continue;
+    }
+    if (!behindLo.length && !behindHi.length) {
+      out.push(`vine ${v.id}: grows on nothing (no host face behind it)`);
+      continue;
+    }
+    const sgn = behindLo.length ? -1 : 1; // direction from the vine into its host
+    const front = sgn < 0 ? hi : lo; // the free face's plane
+    const back = sgn < 0 ? lo : hi;
+    const host = sgn < 0 ? behindLo[0] : behindHi[0];
+    // flush along: beyond each end, wherever the host continues, the face continues in the front plane
+    const a0 = thinX ? b.min.z : b.min.x;
+    const a1 = thinX ? b.max.z : b.max.x;
+    for (const [end, dir] of [
+      [a0, -1],
+      [a1, 1],
+    ] as const) {
+      const ae = end + dir * 0.05;
+      const hostOn = p(back + sgn * 0.05, ae, y).length > 0;
+      const faceOn = p(front + sgn * 0.01, ae, y).length > 0;
+      if (hostOn && !faceOn) out.push(`vine ${v.id}: stands proud of its host's face beyond its ${dir < 0 ? 'start' : 'end'} (a body moving along the face catches on it)`);
+    }
+    // ONE thin strand (0.3–0.5 m wide) on a SHEER face: no climbable solid on its face within 1 m either side, over
+    // its whole height (a vine is the only way up a face meant to hinder climbing — never on or beside a climbable one)
+    const width = a1 - a0;
+    if (width < 0.3 - 1e-6 || width > 0.5 + 1e-6) out.push(`vine ${v.id}: ${width.toFixed(2)} m wide — a vine is one strand 0.3–0.5 m wide`);
+    if (host.climbable) out.push(`vine ${v.id}: grows on a climbable face (solid ${host.id}) — vines only on sheer faces`);
+    const beside = new Set<number>();
+    for (const [end, dir] of [
+      [a0, -1],
+      [a1, 1],
+    ] as const)
+      for (let d = 0.05; d <= 1.0 + 1e-6; d += 0.25)
+        for (let yy = b.min.y + 0.6; yy <= b.max.y - 0.05; yy += Math.max(0.5, (b.max.y - b.min.y) / 8))
+          for (const o of p(front + sgn * 0.01, end + dir * d, yy)) if (o.climbable && o.material !== 'vine') beside.add(o.id);
+    for (const id of beside) out.push(`vine ${v.id}: a climbable face (solid ${id}) within 1 m of the strand — the host face must be sheer beside it`);
+    for (const w of level.solids) {
+      if (w.id <= v.id || w.material !== 'vine') continue;
+      const wb = w.box;
+      const wThinX = wb.max.x - wb.min.x <= wb.max.z - wb.min.z;
+      if (wThinX !== thinX) continue;
+      const wFront = sgn < 0 ? (thinX ? wb.max.x : wb.max.z) : thinX ? wb.min.x : wb.min.z;
+      const wMid = thinX ? (wb.min.z + wb.max.z) / 2 : (wb.min.x + wb.max.x) / 2;
+      if (Math.abs(wFront - front) < 0.02 && Math.abs(wMid - midA) < 10 && Math.min(wb.max.y, b.max.y) > Math.max(wb.min.y, b.min.y))
+        out.push(`vines ${v.id} and ${w.id}: two vines on one face (${Math.abs(wMid - midA).toFixed(1)} m apart) — one strand per face`);
+    }
+    // the top reaches the host's top
+    if (host.box.max.y > b.max.y + 0.05) out.push(`vine ${v.id}: ends ${(host.box.max.y - b.max.y).toFixed(2)} m below the top of its host (solid ${host.id}) — a climb must end at the top edge`);
+    else if (host.box.max.y < b.max.y - 0.05) out.push(`vine ${v.id}: rises ${(b.max.y - host.box.max.y).toFixed(2)} m above its host (solid ${host.id})`);
   }
   return out;
 }
