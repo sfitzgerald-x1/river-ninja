@@ -153,23 +153,34 @@ function isOblivious(a: Actor): boolean {
 /**
  * AUTO-TARGET for a throw or a Fire bolt with no lock-on (user: "shuriken and fireball should auto lock on the enemy in
  * your line of sight with some margin of error, if no good candidate is found, it should then auto lock on the nearest
- * valid enemy instead"). Two tiers; a tier-1 candidate always beats a tier-2 one:
+ * valid enemy instead"). ONE pick serves both weapons, so the HUD mark is who E and R hit. Two tiers; a tier-1
+ * candidate always beats a tier-2 one:
  *   1. AIM: the valid hostile closest to the camera's aim ray (3D angle camera → chest), within
  *      throwAimConeDeg + atan(throwAimMargin / distance from the camera), capped at throwAimMaxDeg — a fixed cone plus
- *      a margin in metres, so a near enemy does not need a pixel-perfect aim. Best = smallest angle.
- *   2. NEAREST: else the nearest valid hostile within throwAutoConeDeg of the camera HEADING (horizontal: what is on
- *      screen; nobody behind the camera, so the HUD mark is always visible). Best = smallest distance from `origin`.
+ *      a margin in metres, so a near enemy does not need a pixel-perfect aim. Best = smallest angle, strictly; the
+ *      distance only breaks exact ties.
+ *   2. NEAREST: else the nearest valid hostile ON SCREEN — in front of the camera within throwAutoScreenDegX /
+ *      throwAutoScreenDegY of its aim (measured in the camera's own frame, so a steep pitch or a shoulder offset does
+ *      not admit someone the HUD cannot mark) and within throwAutoConeDeg of the camera heading as seen from the
+ *      player. Best = smallest distance from `origin`.
  * Valid: alive, hostile, within `range` of `origin` (the chest) and visible from `origin`. An enemy that has NOT
  * noticed the player (awareness 'unaware' / 'suspicious') is valid only in tier 1 and only within throwAutoUnawareDeg
  * of the aim ray: aim decides in stealth, a throw aimed past a patrol still flies where it is aimed.
- * `prev` (last step's pick) is kept while it stays valid IN THE SAME TIER as the best candidate unless that candidate
- * scores below throwAutoSwitch × its score, so the pick does not flicker; a new tier-1 candidate replaces a tier-2
- * `prev` at once. Combat calls it every step while a throw is possible and reports CombatHud.throwTarget; a lock-on
- * target always overrides it. Allocation-free apart from Actor.bounds().
+ * STICKY: `prev` (last step's pick) is kept while it is valid in the SAME tier as the best candidate unless that
+ * candidate is clearly better — tier 2: nearer than throwAutoSwitch × prev's distance; tier 1: the same ratio taken
+ * after adding throwAimStickyDeg to both angles (a deadband: two enemies a degree apart do not trade places every
+ * frame). A new tier-1 candidate replaces a tier-2 `prev` at once. Combat calls it every step while a throw is
+ * possible and reports CombatHud.throwTarget; a lock-on target always overrides it. Allocation-free apart from
+ * Actor.bounds().
  */
 const _chest: Vec3 = { x: 0, y: 0, z: 0 };
 let _tier = 0; // of the last throwScore() call: 1 aim, 2 nearest, 0 not valid
-function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, hx: number, hz: number, range: number, a: Actor, beatTier: number, beatScore: number): number {
+let _dist = 0; // …and its distance from the chest
+// the camera frame of the current pickThrowTarget call: unit aim, right, up; flat heading
+let _ax = 0, _ay = 0, _az = 1, _rx = 1, _rz = 0, _ux = 0, _uy = 1, _uz = 0, _hx = 0, _hz = 1; // prettier-ignore
+const RANGE_EPS = 1e-6;
+const TIE = 1e-9;
+function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, range: number, a: Actor, beatTier: number, beatScore: number, beatDist: number): number {
   _tier = 0;
   if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
   const b = a.bounds();
@@ -180,58 +191,79 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, hx
   const dy = cy - origin.y;
   const dz = cz - origin.z;
   const dist = Math.hypot(dx, dy, dz);
-  if (dist > range) return Infinity;
-  // 3D angle off the aim ray, from the camera
+  if (dist > range + RANGE_EPS) return Infinity;
+  // the chest in the camera's frame: depth along the aim, right, up
   const ex = cx - view.cameraPos.x;
   const ey = cy - view.cameraPos.y;
   const ez = cz - view.cameraPos.z;
   const el = Math.hypot(ex, ey, ez);
-  const aim = el < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (ex * view.aimDir.x + ey * view.aimDir.y + ez * view.aimDir.z) / el)));
+  const depth = ex * _ax + ey * _ay + ez * _az;
+  const aim = el < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, depth / el)));
   const oblivious = isOblivious(a);
   const tol = Math.min((COMBAT.throwAimMaxDeg * Math.PI) / 180, (COMBAT.throwAimConeDeg * Math.PI) / 180 + Math.atan2(COMBAT.throwAimMargin, Math.max(el, 1e-6)));
   let tier = 0;
   let score = Infinity;
   if (aim <= (oblivious ? Math.min(tol, (COMBAT.throwAutoUnawareDeg * Math.PI) / 180) : tol)) {
     tier = 1;
-    score = aim + dist * 1e-4; // the angle decides; distance only breaks ties
-  } else if (!oblivious) {
-    const flat = Math.hypot(dx, dz);
-    const head = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * hx + dz * hz) / flat)));
-    if (head <= (COMBAT.throwAutoConeDeg * Math.PI) / 180) {
-      tier = 2;
-      score = dist;
+    score = aim;
+  } else if (!oblivious && depth > 0.1) {
+    const sx = Math.abs(ex * _rx + ez * _rz);
+    const sy = Math.abs(ex * _ux + ey * _uy + ez * _uz);
+    if (sx <= depth * Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180) && sy <= depth * Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180)) {
+      const flat = Math.hypot(dx, dz);
+      const head = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * _hx + dz * _hz) / flat)));
+      if (head <= (COMBAT.throwAutoConeDeg * Math.PI) / 180) {
+        tier = 2;
+        score = dist;
+      }
     }
   }
   if (tier === 0) return Infinity;
   // the sight line is the expensive part: only for a candidate that could win
-  if (beatTier !== 0 && (tier > beatTier || (tier === beatTier && score >= beatScore))) return Infinity;
+  if (beatTier !== 0 && (tier > beatTier || (tier === beatTier && !(score < beatScore - TIE || (Math.abs(score - beatScore) <= TIE && dist < beatDist))))) return Infinity;
   _chest.x = cx;
   _chest.y = cy;
   _chest.z = cz;
   if (!ctx.physics.lineOfSight(origin, _chest)) return Infinity;
   _tier = tier;
+  _dist = dist;
   return score;
 }
 
 export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null, range: number = COMBAT.throwAutoRange): Actor | null {
-  const hl = Math.hypot(view.aimDir.x, view.aimDir.z);
-  const hx = hl > 1e-6 ? view.aimDir.x / hl : 0;
-  const hz = hl > 1e-6 ? view.aimDir.z / hl : 1;
+  // camera frame from the aim direction (normalised here: callers pass a unit vector, this keeps a scaled one harmless)
+  const al = Math.hypot(view.aimDir.x, view.aimDir.y, view.aimDir.z);
+  _ax = al > 1e-6 ? view.aimDir.x / al : 0;
+  _ay = al > 1e-6 ? view.aimDir.y / al : 0;
+  _az = al > 1e-6 ? view.aimDir.z / al : 1;
+  const hl = Math.hypot(_ax, _az);
+  _hx = hl > 1e-6 ? _ax / hl : 0;
+  _hz = hl > 1e-6 ? _az / hl : 1;
+  // right = heading rotated 90° (horizontal); up = right × aim
+  _rx = _hz;
+  _rz = -_hx;
+  _ux = -_rz * _ay;
+  _uy = _rz * _ax - _rx * _az;
+  _uz = _rx * _ay;
   let best: Actor | null = null;
   let bestTier = 0;
   let bestScore = Infinity;
+  let bestDist = Infinity;
   for (const a of ctx.actors) {
-    const s = throwScore(ctx, player, origin, view, hx, hz, range, a, bestTier, bestScore);
+    const s = throwScore(ctx, player, origin, view, range, a, bestTier, bestScore, bestDist);
     if (_tier !== 0) {
       best = a;
       bestTier = _tier;
       bestScore = s;
+      bestDist = _dist;
     }
   }
   if (prev && best && prev !== best) {
-    const ps = throwScore(ctx, player, origin, view, hx, hz, range, prev, 0, Infinity);
-    // sticky inside a tier (the + 0.02 keeps two near-zero aim angles from trading places every frame)
-    if (_tier === bestTier && bestScore + 0.02 >= (ps + 0.02) * COMBAT.throwAutoSwitch) return prev;
+    const ps = throwScore(ctx, player, origin, view, range, prev, 0, Infinity, Infinity);
+    if (_tier === bestTier) {
+      const dead = bestTier === 1 ? (COMBAT.throwAimStickyDeg * Math.PI) / 180 : 0;
+      if (bestScore + dead >= (ps + dead) * COMBAT.throwAutoSwitch) return prev;
+    }
   }
   return best;
 }
