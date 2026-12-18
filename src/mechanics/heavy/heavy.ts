@@ -13,6 +13,7 @@
 //   body, wall, unsupported drop, hazard or the leash; no velocity survives it.
 //   poise ≤ 0 → 'stagger' (open, damage × staggerDamageMul) → poise refilled.  Leash: never further than guardLeash
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
+import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
@@ -153,6 +154,9 @@ export class HeavyActor implements EnemyActor {
   private unlistenBoss: (() => void)[] = [];
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
   private escortRestUntil = -Infinity;
   private holdGoal: Vec3 | null = null;
   private holdGoalAt = -Infinity;
@@ -253,6 +257,7 @@ export class HeavyActor implements EnemyActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return !this.dead;
   }
   hp(): number {
@@ -345,6 +350,8 @@ export class HeavyActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (this.dead) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
@@ -362,6 +369,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
@@ -466,10 +474,21 @@ export class HeavyActor implements EnemyActor {
    * and intervals released, its listeners and hit filter dropped. After this nothing of the instance affects the sim.
    * On a dead heavy: a no-op (it holds nothing).
    */
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'heavy')) return false;
+    }
+    return true;
+  }
+
   retire(ctx: SimContext): void {
     void ctx;
     if (this.retired) return;
     this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (!this.dead) {
       this.abortAttack();
       this.releaseMelee();
@@ -493,6 +512,7 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -595,6 +615,7 @@ export class HeavyActor implements EnemyActor {
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
+    if (ctx.player && !ctx.player.alive()) this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);

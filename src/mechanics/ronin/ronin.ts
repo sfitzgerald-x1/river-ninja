@@ -21,6 +21,7 @@
 // His step-strikes and feints take the squad's teleport lock (shared with his phantoms, with priority); every strike
 // reserves its landing through the squad's slash spacing. A PHASED player is lost, not gone: he stays engaged, finishes
 // a committed strike, makes ONE step-strike at the last known position, then holds the arena centre, turning.
+import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { BOSS_NAMES } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -135,6 +136,9 @@ export class HollowRonin implements BossActor {
   private unlisten: (() => void)[] = [];
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
 
   private placed = false;
   private grounded = false;
@@ -221,6 +225,7 @@ export class HollowRonin implements BossActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return this.state !== 'dead';
   }
   hp(): number {
@@ -285,6 +290,7 @@ export class HollowRonin implements BossActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
     if (!this.alive() || this.state === 'limbo') return; // no body yet: nothing engages him
     if (!ctx.player || !ctx.player.alive()) return; // (B-RESUME.2) a queued alarm during the death beat engages nothing
     if (reason === 'hit' || reason === 'boss' || reason === 'group' || reason === 'sight') {
@@ -502,6 +508,7 @@ export class HollowRonin implements BossActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (!this.alive()) return NO_HIT;
     // NO BODY, NO HIT: from the first fade frame of any vanish (evade, step-strike, feint, limbo) until the validated
     // hand-off, nothing lands — projectiles already in flight and burning-ground ticks included. (An accepted evade is
@@ -601,9 +608,20 @@ export class HollowRonin implements BossActor {
    * is emitted so the gate controller OPENS. After this nothing of the instance affects the sim. On a dead (beaten)
    * Ronin: a no-op.
    */
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'Hollow Ronin')) return false;
+    }
+    return true;
+  }
+
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.alive()) {
       const wasEngaged = this.engaged;
       this.cancelAttack(ctx, 'hit');
@@ -621,6 +639,7 @@ export class HollowRonin implements BossActor {
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
     if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;

@@ -124,6 +124,11 @@ export interface InputState {
   /** Camera position and unit view direction (for aiming shurikens along the screen centre). */
   cameraPos: Vec3;
   aimDir: Vec3;
+  /** The camera's vertical field of view (radians) and the stage's aspect ratio (width / height), as the HUD projector
+   *  uses them this step. Mechanics use them to tell which actors are on screen (auto-targeting: the mark must be on an
+   *  enemy the HUD can show). Optional: absent in scripted inputs and tests, where a 60° / 16:9 view is assumed. */
+  fovY?: number;
+  aspect?: number;
 }
 
 /** World-space horizontal move direction (length 0..1) from camera-relative input. */
@@ -1060,6 +1065,10 @@ export interface WorldRenderer {
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
+   *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
+   *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
+  restoreBell?(fortId: number, rung: boolean): void;
   dispose(): void;
 }
 
