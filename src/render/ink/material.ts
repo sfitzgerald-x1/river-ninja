@@ -1,0 +1,131 @@
+import * as T from 'three';
+import { Rng, clamp } from '../../core/math';
+import { pigment } from './brush';
+
+/** R = wet pools, G = combed hairs, B = pressure ramp across a frayed brush,
+ * A = paper tooth. Generate once; use the same language for terrain and actors. */
+function pressureMap() {
+  const bytes = new Uint8Array(512 * 512 * 4), n = pigment(701), rng = new Rng(9501);
+  const byte = (x: number) => Math.round(255 * clamp(x, 0, 1));
+  for (let y = 0; y < 512; y++) {
+    const load = .23 * n(16, y) + .22 * rng.range(-1, 1);
+    for (let x = 0; x < 512; x++) {
+      const i = (512 * y + x) * 4, grain = rng.range(-1, 1);
+      const hairs = n(x >> 3, y * 3 + Math.round(3 * Math.sin(x * Math.PI / 128))) + grain * .21;
+      bytes[i] = byte(.5 + n(x, y) * .48);
+      bytes[i + 1] = byte(.5 + hairs * .46);
+      bytes[i + 2] = byte(.5 + (x / 512 - .5) * 2.2 + load + .16 * n(x, y));
+      bytes[i + 3] = byte(.5 + grain * .44);
+    }
+  }
+  const tex = new T.DataTexture(bytes, 512, 512);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.magFilter = T.LinearFilter; tex.minFilter = T.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true; tex.needsUpdate = true;
+  return tex;
+}
+
+let pressure: T.DataTexture | undefined, users = 0;
+export function inkUniforms(owner: T.Material, strength = 1, bands = 3) {
+  pressure ??= pressureMap();
+  users++;
+  const release = () => {
+    owner.removeEventListener('dispose', release);
+    if (--users === 0) { pressure?.dispose(); pressure = undefined; }
+  };
+  owner.addEventListener('dispose', release);
+  return {
+    inkMap: { value: pressure }, inkStrength: { value: strength },
+    inkBands: { value: Math.max(2, Math.round(bands)) },
+  };
+}
+
+/** Project in rest space, not screen space. The first pass settles into hollows;
+ * the second catches the paper with a dry tip, most visibly along the terminator. */
+export const inkWash = `
+  uniform sampler2D inkMap;
+  uniform float inkStrength, inkBands;
+  vec3 loadInk(vec3 p, vec3 base, vec3 shade, float lit, float rim) {
+    vec2 uv=vec2(p.y+.36*p.x-.19*p.z, p.x*.89+p.z*.67-.17*p.y);
+    vec4 flow=texture2D(inkMap,uv*.29);
+    uv+=vec2(flow.r-.5,flow.b-.5)*.085;
+    vec4 marks=texture2D(inkMap,uv);
+    vec4 other=texture2D(inkMap,vec2(uv.x*.59+uv.y*.35, p.z-.48*p.x+.11*p.y));
+    float wet=(other.r+marks.r-1.)*.53;
+    float dry=(marks.g-.5)*.81+(other.g-.5)*.45;
+    float tooth=marks.a-.5;
+    float pressure=clamp(lit+inkStrength*(wet*.38+dry*.44+tooth*.12),.0,1.);
+    float stroke=texture2D(inkMap,vec2(.07+.86*pressure,uv.y+.06*wet)).b;
+    float band=stroke*(inkBands-1.);
+    float ramp=(floor(band)+smoothstep(.24,.76,fract(band)))/(inkBands-1.);
+    float tone=mix(pressure,mix(stroke,ramp,.56),.72);
+    vec3 color=mix(shade,base,tone);
+    float edge=rim*rim*clamp(.87-dry*1.54+.37*wet,.16,1.);
+    color*=max(.12,1.+inkStrength*(wet*.54+dry*.51+tooth*.19-edge*.81));
+    float bristles=smoothstep(.27,.55,dry+tooth*.18+wet*.33);
+    float flecks=smoothstep(.49,.66,tooth+.43*dry+.28*wet);
+    vec3 paper=vec3(.98,.90,.79);
+    return mix(color,paper,inkStrength*(bristles*.09+flecks*.15)*(.26+.74*tone));
+  }`;
+
+export interface InkOptions {
+  color: T.ColorRepresentation;
+  shadowColor?: T.ColorRepresentation;
+  bands?: number;
+  strength?: number;
+  scale?: number;
+  side?: T.Side;
+  vertexColors?: boolean;
+  flatShading?: boolean;
+  /** Internal fan-brush atlas: the blank gutter carries wood, the rest is foliage. */
+  foliage?: boolean;
+}
+
+/** Three handles skinning, instancing, lights, shadow maps, fog and output conversion.
+ * Keep the bristles registered to the original model even as a bone bends or rotates. */
+export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1, scale = 1.35,
+  vertexColors = false, flatShading = false, side = T.FrontSide, foliage = false }: InkOptions) {
+  const material = new T.MeshLambertMaterial({ color, vertexColors, side, flatShading });
+  if (foliage) material.defines = { ...material.defines, INK_GROVE: 1 };
+  const uniforms = inkUniforms(material, strength, bands);
+  const shade = new T.Color(shadowColor ?? 0).clone();
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms, {
+      inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
+    });
+    shader.vertexShader = `varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+      inkPos = position;
+      #include <begin_vertex>`);
+    shader.fragmentShader = `${inkWash}
+      varying vec3 inkPos;
+      uniform vec3 inkShade;
+      uniform float inkScale;
+      uniform bool inkCustom;
+      ${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
+      float facing = abs(dot(normalize(vViewPosition),normal));
+      vec3 key = outgoingLight/max(diffuseColor.rgb,vec3(.003));
+      float intensity = dot(key,vec3(.29,.59,.12));
+      #if NUM_DIR_LIGHTS == 0 && NUM_POINT_LIGHTS == 0 && NUM_HEMI_LIGHTS == 0
+        intensity = .68+.55*dot(normal,normalize(vec3(-.42,.82,.4)));
+      #endif
+      vec3 deep = inkCustom ? inkShade : diffuseColor.rgb*vec3(.29,.34,.43);
+      vec3 tint = loadInk(inkPos*inkScale,diffuseColor.rgb,deep,(intensity-.23)*1.16,1.-facing);
+      outgoingLight=mix(outgoingLight,tint,.87)+totalEmissiveRadiance*.87;
+      #if defined(INK_GROVE) && defined(USE_MAP)
+        if(vMapUv.x > .15) {
+          // Opposing faces share one wet bloom, not a faceted normal response.
+          float bloom = texture2D(inkMap,inkPos.xz*.32+inkPos.y*.19).r;
+          vec3 wet = diffuseColor.rgb*(.26+.84*bloom);
+          outgoingLight=mix(wet,outgoingLight,.25);
+          outgoingLight+=vec3(.031,.036,.041)*pow(1.-diffuseColor.a,2.);
+        } else {
+          vec2 flowUV=vec2(inkPos.y*.12,(inkPos.x+.57*inkPos.z)*.61);
+          vec4 hair=texture2D(inkMap,flowUV);
+          outgoingLight*=.38+smoothstep(.33,.68,hair.g)*1.25;
+          outgoingLight+=vec3(.071,.077,.086)*smoothstep(.67,.88,hair.g)*hair.r;
+        }
+      #endif
+      #include <opaque_fragment>`);
+  };
+  return material;
+}

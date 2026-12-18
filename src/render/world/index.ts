@@ -1,0 +1,118 @@
+import * as T from 'three';
+import type { Level, WorldRenderer } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { contact } from './contact';
+import { Forms } from './forms';
+import { Grove, treeKey } from './grove';
+import { ground, inkField, riverMesh, washMaterial } from './pigment';
+import { mountains, skydome, mist } from './sky';
+
+export class InkWorldRenderer implements WorldRenderer {
+  private root = new T.Group();
+  private sky?: T.Mesh;
+  private grove?: Grove;
+  private sun?: T.DirectionalLight;
+  private sunOffset = new T.Vector3();
+  private animated: T.ShaderMaterial[] = [];
+  private restore?: () => void;
+
+  init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer) {
+    this.dispose();
+    const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
+    const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
+    this.restore = () => {
+      scene.fog = prevFog; scene.background = prevBackground;
+      shadows.enabled = enabled; shadows.type = type;
+    };
+    scene.background = new T.Color(b.paper);
+    scene.fog = new T.FogExp2('#f3f1eb', b.fog * 1.02);
+    shadows.enabled = true; shadows.type = T.PCFShadowMap;
+    const sun = this.sun = new T.DirectionalLight('#fff6ea', 2.1);
+    this.sunOffset.copy(b.sunDir).normalize().multiplyScalar(100);
+    sun.position.copy(this.sunOffset);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 204 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
+    const field = inkField(b.seed);
+    this.sky = skydome(b);
+    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
+    const wash = washMaterial(field, b, true);
+    Object.assign(wash.uniforms, contact(level));
+    const terrain = ground(level.terrain, wash);
+    terrain.receiveShadow = true;
+    this.root.add(terrain);
+    // Bucket references first, then expand just one cell's vertices at a time.
+    const batches = new Map<string, Array<(forms: Forms) => void>>();
+    function batch(p: Vec3, draw: (forms: Forms) => void) {
+      const key = `${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}`;
+      if (!batches.has(key)) batches.set(key, []);
+      batches.get(key)!.push(draw);
+    }
+    // A co-located tree is the art for its trunk collider, not a second pole.
+    const trees = new Set(level.decor.filter(d => ['pine', 'blossom', 'bamboo'].includes(d.kind))
+      .map(d => treeKey(d.pos.x, d.pos.z)));
+    const trunks = new Set<string>();
+    for (const s of level.solids) {
+      const { min, max } = s.box;
+      if (s.tag === 'trunk') {
+        const key = treeKey((min.x + max.x) / 2, (min.z + max.z) / 2);
+        if (trees.has(key)) { trunks.add(key); continue; }
+      }
+      batch(min, f => f.solid(s));
+    }
+    for (const d of level.decor) {
+      if (!['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
+    }
+    for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
+    const formMaterial = batches.size ? washMaterial(field, b) : null, forms = new Forms();
+    for (const draws of batches.values()) {
+      for (const draw of draws) draw(forms);
+      const mesh = forms.mesh(formMaterial!);
+      mesh.receiveShadow = mesh.castShadow = true;
+      this.root.add(mesh);
+    }
+    this.grove = new Grove(level, trunks);
+    for (const mesh of this.grove.meshes) this.root.add(mesh);
+    for (const m of [...level.rivers.map(r => riverMesh(r, field, b)), mist(level, field)]) {
+      m.receiveShadow = true;
+      this.root.add(m); this.animated.push(m.material);
+    }
+    scene.add(this.root);
+  }
+
+  update(camera: T.PerspectiveCamera, time: number, _dt: number) {
+    this.sky?.position.copy(camera.position);
+    this.grove?.update(camera.position);
+    if (this.sun) {
+      // Snap the shadow volume in light space so static edges do not swim while running.
+      const shadow = this.sun.shadow.camera, target = this.sun.target.position;
+      const texel = 68 / this.sun.shadow.mapSize.x;
+      target.copy(camera.position).applyMatrix4(shadow.matrixWorldInverse);
+      target.x = Math.round(target.x / texel) * texel;
+      target.y = Math.round(target.y / texel) * texel;
+      target.applyMatrix4(shadow.matrixWorld);
+      this.sun.position.copy(target).add(this.sunOffset);
+    }
+    for (const m of this.animated) m.uniforms.time.value = time;
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
+    for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
+      resources.add(mesh.geometry); resources.add(mesh.material);
+      if (mesh instanceof T.InstancedMesh) mesh.dispose();
+      const shader = mesh.material as T.ShaderMaterial;
+      if (shader.uniforms) for (const [name, u] of Object.entries(shader.uniforms)) {
+        // Ink materials reference-count the shared pressure texture separately.
+        if (name !== 'inkMap' && u.value instanceof T.Texture) resources.add(u.value);
+      }
+    }
+    for (const item of resources) item.dispose();
+    this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined;
+    this.root.clear(); this.animated = []; this.sky = undefined;
+    this.restore?.(); this.restore = undefined;
+  }
+}
