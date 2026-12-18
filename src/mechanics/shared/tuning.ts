@@ -932,8 +932,8 @@ export const STROKES = {
  * (KNOCKDOWN.immunity) — no infinite lock. Climbers and airborne bodies are knocked off / hit normally instead.
  */
 export const LAUNCH = {
-  vy: 9.5, // m/s up: apex ≈ 1.4 m, ≈ 0.6 s of air
-  juggleVy: 5, // the first air hit lifts by this …
+  vy: 11.5, // m/s up: apex ≈ 2.1 m, ≈ 0.72 s of air (at 9.5 only one follow-up hit landed before the body came down)
+  juggleVy: 6, // the first air hit lifts by this …
   juggleFalloff: 0.6, // … each later one by × this
   juggleMax: 3, // air hits that still lift; later hits only damage
   landGetUp: 0.4, // s of 'getUp' on landing (then KNOCKDOWN.immunity runs)
