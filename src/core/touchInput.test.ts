@@ -129,4 +129,48 @@ describe('Input virtual (touch) controls', () => {
       inp.sample();
     }
   });
+
+  it('right mouse presses and releases only `heavy` (it is no longer a throw alias; review #54)', () => {
+    listeners.clear();
+    const canvasListeners = new Map<string, ((e: unknown) => void)[]>();
+    const canvas = {
+      addEventListener: (t: string, fn: (e: unknown) => void) => canvasListeners.set(t, [...(canvasListeners.get(t) ?? []), fn]),
+      removeEventListener: () => undefined,
+      focus: () => undefined,
+    } as unknown as HTMLElement;
+    const inp = new Input(canvas);
+    (inp as unknown as { pointerLock: boolean }).pointerLock = false;
+    const mouse = (type: string, button: number) => {
+      const e = { button, preventDefault: () => undefined };
+      for (const fn of canvasListeners.get(type) ?? []) fn(e);
+      for (const fn of listeners.get(type) ?? []) fn(e);
+    };
+    const only = (m: Record<string, boolean>) => Object.entries(m).filter(([, v]) => v).map(([k]) => k);
+    mouse('mousedown', 2);
+    expect(only(inp.sample().pressed)).toEqual(['heavy']);
+    expect(only(inp.sample().pressed)).toEqual([]); // held: no second press
+    mouse('mouseup', 2);
+    expect(only(inp.sample().released)).toEqual(['heavy']);
+  });
+
+  it('gamepad RB = heavy, B = dodge, Y = throw (review #54)', () => {
+    listeners.clear();
+    const buttons = Array.from({ length: 17 }, () => ({ pressed: false, value: 0 }));
+    const pad = { connected: true, buttons, axes: [0, 0, 0, 0] };
+    const nav = globalThis as unknown as { navigator?: unknown };
+    const prev = nav.navigator;
+    Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: () => [pad] }, configurable: true, writable: true });
+    try {
+      const inp = new Input();
+      const only = (m: Record<string, boolean>) => Object.entries(m).filter(([, v]) => v).map(([k]) => k);
+      for (const [idx, action] of [[5, 'heavy'], [1, 'dodge'], [3, 'throw']] as const) {
+        buttons[idx].pressed = true;
+        expect(only(inp.sample().pressed)).toEqual([action]);
+        buttons[idx].pressed = false;
+        expect(only(inp.sample().released)).toEqual([action]);
+      }
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: prev, configurable: true, writable: true });
+    }
+  });
 });
