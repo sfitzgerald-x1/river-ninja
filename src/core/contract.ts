@@ -752,7 +752,10 @@ export interface AbilityView {
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
   time: number;
+  /** Score kills: each enemy (spawn id) counts once; a kill at kill-streak tier 1/2/3 weighs 1.5/2/3 (may be fractional). */
   kills: number;
+  /** Deaths during the run (each resumes at the last shrine reached; user: "track deaths over the run"). */
+  deaths?: number;
   /** Bosses defeated (4 = completed). */
   bosses: number;
   completed: boolean;
@@ -765,6 +768,8 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** Deaths so far this run. */
+  deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
   bosses: number;
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
