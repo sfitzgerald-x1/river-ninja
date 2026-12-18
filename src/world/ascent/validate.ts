@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
 import { GROVES } from './build';
-import { ASCENT, legAt, stop } from './layout';
+import { ASCENT, legAt, PATH_BASE, stop } from './layout';
 import { inCorridor } from './relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
@@ -373,6 +373,53 @@ export function riverProblems(level: Level): string[] {
   return out;
 }
 
+/** The paths already rounded and meandered (cut 1A-2: leg 1); the rest follow cut by cut. */
+export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor'];
+/** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
+ *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
+ *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */
+export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PATHS.includes(p.id)), base = PATH_BASE): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    const P = p.points;
+    const minR = p.width >= 3.6 ? 8 : 5;
+    for (let k = 1; k < P.length; k++) {
+      const seg = Math.hypot(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+      if (k + 1 < P.length) {
+        const h1 = Math.atan2(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+        const h2 = Math.atan2(P[k + 1][0] - P[k][0], P[k + 1][2] - P[k][2]);
+        let d = Math.abs(h2 - h1);
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        const seg2 = Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][2] - P[k][2]);
+        const R = d < 1e-9 ? Infinity : (seg + seg2) / 2 / d;
+        if ((d * 180) / Math.PI > 15 + 1e-6 || R < minR - 1e-6) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): turns ${((d * 180) / Math.PI).toFixed(1)}° (radius ${R.toFixed(1)} m; ≤ 15°, ≥ ${minR} m)`);
+        if (d > (1 * Math.PI) / 180 && seg > 2.05) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): ${seg.toFixed(1)} m between points on a curve (≤ 2)`);
+      }
+      if (seg > 6.05) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): ${seg.toFixed(1)} m between points (≤ 6)`);
+    }
+    const b = base[p.id];
+    if (b && b.length >= 2) {
+      const dev: number[] = [];
+      for (const [x, , z] of P) {
+        let best = Infinity;
+        for (let k = 1; k < b.length; k++) {
+          const dx = b[k][0] - b[k - 1][0];
+          const dz = b[k][2] - b[k - 1][2];
+          const t = Math.max(0, Math.min(1, ((x - b[k - 1][0]) * dx + (z - b[k - 1][2]) * dz) / (dx * dx + dz * dz || 1)));
+          best = Math.min(best, Math.hypot(b[k - 1][0] + dx * t - x, b[k - 1][2] + dz * t - z));
+        }
+        dev.push(best);
+      }
+      const mean = dev.reduce((a, v) => a + v, 0) / dev.length;
+      const sd = Math.sqrt(dev.reduce((a, v) => a + (v - mean) ** 2, 0) / dev.length + mean * mean);
+      const max = Math.max(...dev);
+      if (sd < 0.25) out.push(`path '${p.id}': wanders ${sd.toFixed(2)} m (rms) from its spline — it should meander (≥ 0.25)`);
+      if (max > 1.6) out.push(`path '${p.id}': wanders up to ${max.toFixed(2)} m from its spline (≤ 1.6)`);
+    }
+  }
+  return out.slice(0, 12);
+}
+
 /** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
  *  climbable — reaching above 2.2 m (no step to stand on). */
 export function legProblems(level: Level): { problems: string[]; table: Record<string, Record<string, number>> } {
@@ -578,11 +625,11 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 
 /** Every ascent rule (empty = valid). */
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
-  const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, ...opts });
+  const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...legProblems(level).problems, ...pathShapeProblems(), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

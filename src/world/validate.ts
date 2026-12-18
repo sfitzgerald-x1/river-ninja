@@ -3,7 +3,7 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, plainTrunk, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
@@ -47,6 +47,8 @@ export interface ValidateOptions {
   enclosure?: boolean;
   /** Check the valley forts' gate rules (one ground opening, plugged exactly; default true). The ascent's arenas have an entry and an exit. */
   gateRules?: boolean;
+  /** Tree trunks: 'valley' (default: sized and climbable by the valley's rules) or 'plain' (the ascent's: `plainTrunk`, never climbable). */
+  trunks?: 'valley' | 'plain';
 }
 
 type WaterAt = (x: number, z: number) => { surfaceY: number } | null;
@@ -123,7 +125,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
-  out.push(...treeProblems(level, phys));
+  out.push(...treeProblems(level, phys, opts));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
   out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
   out.push(...rockDecorProblems(level, phys));
@@ -587,7 +589,7 @@ function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level)
  * to exactly one tree; trunks keep TREE.minGap from every other solid and TREE.laneClear from patrol legs, spawns,
  * checkpoints and the player start. (Grounding is the GROUNDED_TAGS rule; the main-route clearance is checkMainRoute.)
  */
-function treeProblems(level: Level, phys: PhysicsWorld): string[] {
+function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = {}): string[] {
   const out: string[] = [];
   const trunks = level.solids.filter((s) => s.tag === 'trunk');
   const cell = new Map<string, Solid[]>();
@@ -617,13 +619,15 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     const s = near[0];
     owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
     // a GREAT tree (decor tag 'great-tree'): its own thick trunk to its fork
-    const great = d.tag === 'great-tree' ? greatTrunk(scale) : null;
+    const plain = opts.trunks === 'plain' ? plainTrunk(scale, d.tag === 'great-tree') : null;
+    const great = plain ?? (d.tag === 'great-tree' ? greatTrunk(scale) : null);
     const hw = great ? great.half : trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
     if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
     if (s.material !== 'wood') report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is wood`);
-    if (!!s.climbable !== (great ? true : trunkClimbable(d.kind, scale))) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
+    const mustClimb = plain ? false : great ? true : trunkClimbable(d.kind, scale);
+    if (!!s.climbable !== mustClimb) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${mustClimb}`);
     const rise = great ? great.rise : trunkRise(d.kind, scale);
     const top = phys.terrain.height(d.pos.x, d.pos.z) + rise;
     if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${rise.toFixed(3)} = ${top.toFixed(3)}`);

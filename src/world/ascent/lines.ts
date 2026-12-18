@@ -135,17 +135,6 @@ function shed(b: LevelBuilder, r: RectXZ, eave: number, group: number): { body: 
 
 // ------------------------------------------------------------------------------------------------ S0: spawn → A1
 // ------------------------------------------------------------------------------------------------ S0: spawn → A1
-function openerSakura(c: Ctx, trunk: Solid, branch: Solid): void {
-  const { b } = c;
-  const tx = (trunk.box.min.x + trunk.box.max.x) / 2;
-  const tz = (trunk.box.min.z + trunk.box.max.z) / 2;
-  const start = feetAt(b, tx, tz - 5.5);
-  const base = feetAt(b, tx, trunk.box.min.z - 0.45, trunk.box.min.y + 3);
-  const top = P(tx, trunk.box.max.y + 0.02, tz);
-  const end = P((branch.box.min.x + branch.box.max.x) / 2, branch.box.max.y + 0.02, branch.box.max.z - 2.2);
-  line(c, { kind: 'opener', name: 'the sakura branch', payoff: 'a plunge from the branch onto a sitter by the fire', group: 1, start, steps: [st('runUp', base), st('vine', top, { solidId: trunk.id }), st('runUp', end, { solidId: branch.id })] });
-}
-
 function openerTollBooth(c: Ctx): void {
   const { b } = c;
   // the toll booth beside the bridge road (eave 3.4 m) and the crate stack its keeper climbs to the roof by
@@ -194,7 +183,7 @@ function entryA1(c: Ctx): void {
 }
 
 /** Every line of the ascent (after the arenas and structures; before the foliage). */
-export function buildLines(b: LevelBuilder, sakura: { trunk: Solid; branch: Solid } | null): void {
+export function buildLines(b: LevelBuilder): void {
   LAST = [];
   PICKUPS = [];
   const c: Ctx = { b, nextId: 1, pickupId: 1 };
@@ -202,11 +191,9 @@ export function buildLines(b: LevelBuilder, sakura: { trunk: Solid; branch: Soli
   // (cut 1A: no lessons inside the bamboo — the road's only opening is the glade; the first platforming is the
   // stepping stones at the river)
   // stage 1.2 (after the boundary ruling, plan §11.2a): openers, flanks, shortcuts, caches, entries
-  void openerSakura;
   void openerTollBooth;
   void cacheOutcrop;
   void entryA1;
-  void sakura;
 }
 
 /** Attach the lines built last to the level (routes, pickups, LINES info). */

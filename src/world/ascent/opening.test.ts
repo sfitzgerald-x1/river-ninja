@@ -65,7 +65,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       const over = n.y - r.y;
       if (over > worst.y) worst = { y: over, x: n.x, z: n.z };
       // (the great sakura's trunk top and branch are the glade's perch, 4.6 m)
-      if (over > 3 && !(n.solid && (n.solid.tag === 'branch' || n.solid.tag === 'trunk'))) high++;
+      if (over > 3 && !(n.solid && n.solid.tag === 'trunk')) high++;
     }
     // the floor: every reached ground cell; the bamboo's thicket zones cover it outside the road (its half width + 2.5 m)
     // and the glade

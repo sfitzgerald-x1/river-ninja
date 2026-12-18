@@ -141,12 +141,16 @@ export function spline(ctrl: [number, number, number][]): [number, number, numbe
   out.push(ctrl[ctrl.length - 1]);
   return out;
 }
+/** The control splines the meandered paths wander about (the validator measures the wander against them). */
+export const PATH_BASE: Record<string, [number, number, number][]> = {};
+
 /** A NATURAL MEANDER on a sampled centreline (the user: "I want it to meander a bit so it looks natural"): a lateral
  *  wander of ≈ ±1 m (three sines of incommensurate wavelengths 9.7 / 15.3 / 23.1 m, phases from the path's id: the same
  *  on every seed, so the terrain benches one centreline), faded to zero over 6 m before every fixed feature (the ends,
  *  `fixed` arc intervals: a bridge deck, a crossing), damped where it would bend tighter than `minR`, then resampled
  *  ≤ 2 m. */
 export function meander(id: string, pts: [number, number, number][], minR: number, fixed: [number, number][] = []): [number, number, number][] {
+  PATH_BASE[id] = pts;
   if (pts.length < 3) return pts;
   let h = 2166136261;
   for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
@@ -219,6 +223,17 @@ function grovePath(): [number, number, number][] {
   return meander('grove', sp, 8, fixed);
 }
 const GROVE_END = grovePath()[grovePath().length - 1];
+const TOLL_BASE = spline([GROVE_END, [39.6, 5, -156.5], [36.6, 5.6, -150.4], [32.4, 6, -146.4], [26, 6, -145], [16, 6, -145]]);
+/** Arc length along a sampled path where it first reaches x ≤ `x`. */
+function arcAtX(pts: [number, number, number][], x: number): number {
+  let s = 0;
+  for (let k = 1; k < pts.length; k++) {
+    s += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+    if (pts[k][0] <= x) return s;
+  }
+  return s;
+}
+
 
 /** THE SEASONS BY LEG (the user: "in the first level, sakuras should be all we see, as it is springish weather — when we
  *  ascend its a sakura forest giving way to a summer forrest. Then, on the 3rd leg, maple with orange and red as the
@@ -302,9 +317,10 @@ export const ASCENT: AscentLayout = {
       id: 'toll-road',
       name: 'the toll road and its bridge',
       width: 3.6,
-      points: spline([GROVE_END, [39.6, 5, -156.5], [36.6, 5.6, -150.4], [32.4, 6, -146.4], [26, 6, -145], [16, 6, -145]]),
+      // (the wander fades out on the bridge deck: x 16 … 34)
+      points: meander('toll-road', TOLL_BASE, 8, [[arcAtX(TOLL_BASE, 34), Infinity]]),
     },
-    { id: 'A1-floor', name: 'through the toll camp', width: 3, points: [[16, 6, -145], [0, 6, -140], [0, 6, -124]] },
+    { id: 'A1-floor', name: 'through the toll camp', width: 3, points: meander('A1-floor', spline([[16, 6, -145], [8, 6, -144], [2.5, 6, -140], [0.3, 6, -134], [0, 6, -124]]), 5) },
     {
       id: 'gate-stairs',
       name: 'the torii-gated stairs',

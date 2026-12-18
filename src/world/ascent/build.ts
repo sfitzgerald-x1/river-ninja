@@ -7,13 +7,13 @@ import type { Backdrop, EnemySpawn, Level, LevelPath, PathSurface } from '../../
 import { box3, clamp, Rng } from '../../core/math';
 import { LevelBuilder } from '../builder';
 import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
-import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
+import { DECOR_ROCK_MAX_H, DECOR_SIZE, plainTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, CROSSINGS, legAt, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type Leg, type PlannedClass } from './layout';
+import { ASCENT, CROSSINGS, legAt, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
@@ -205,19 +205,13 @@ function pondCrossing(b: LevelBuilder): void {
   b.decorAt('stoneLantern', x + 2.2, z0 - 1, {});
 }
 
-/** A great tree: blossom decor (tag 'great-tree'), a thick round climbable trunk to its fork; optional branch along +z. */
-/** A great tree: its climbable trunk, the crown decor and (branch > 0) one standable branch along z (dir +1 north / −1
- *  south) at the trunk's top. */
-function greatTree(b: LevelBuilder, x: number, z: number, scale: number, branch: number, dir: 1 | -1 = 1): void {
+/** A great tree (the glade's sakura, the island's): the crown decor (tag 'great-tree') over a plain round trunk to its
+ *  fork (≤ 3.5 m) — not climbable, no bough, nothing to stand on: a landmark, not a perch. */
+function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
   const y = b.th(x, z);
-  const t = greatTrunk(scale);
-  // a plain trunk to the fork (≈ 3.5 m), not climbable: the great trees are landmarks, not perches
-  b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + Math.min(t.rise, 3.5)), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
+  const t = plainTrunk(scale, true);
+  b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + t.rise), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
   b.decorAt('blossom', x, z, { scale, yaw: 0.6, y, tag: 'great-tree' });
-  if (branch > 0) {
-    const [z0, z1] = dir > 0 ? [z + t.half, z + t.half + branch] : [z - t.half - branch, z - t.half];
-    b.solid(box3(x - 0.5, r3(y + t.rise - 0.5), r3(z0), x + 0.5, r3(y + t.rise), r3(z1)), 'wood', { tag: 'branch' });
-  }
 }
 
 // ------------------------------------------------------------------------------------------------ wall ends
@@ -549,13 +543,8 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
   const B = ASCENT.bounds;
   // trees off the paths, from the terrain coder's biome (cedar drawn as pine; a little blossom in the maple and bamboo
   // zones); bamboo is decor only — one cane per point (the grid keeps them ≥ 1.4 m apart)
-  // the leg each point belongs to (the nearest path's), cached per 8 m cell: its season picks the tree
-  const legCache = new Map<string, Leg | null>();
-  const legOf = (x: number, z: number) => {
-    const k = `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
-    if (!legCache.has(k)) legCache.set(k, legAt(Math.floor(x / 8) * 8 + 4, Math.floor(z / 8) * 8 + 4));
-    return legCache.get(k)!;
-  };
+  // the leg each point belongs to (the nearest path's — the validator's own rule)
+  const legOf = (x: number, z: number) => legAt(x, z);
   // leg 2's climb: sakura giving way to the green summer forest from the toll camp (z −124) to the lantern court (z 0)
   const summerShare = (z: number) => Math.min(1, Math.max(0, (z + 124) / 124));
   // trees off the paths by SEASON (the user): leg 1 bamboo and sakura only; leg 2 sakura giving way to summer green
@@ -587,8 +576,13 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (nearSolid(b, x, z, 1.6)) return;
     const scale = kind === 'pine' ? rng.range(0.85, 1.5) : kind === 'maple' ? rng.range(0.8, 1.3) : rng.range(0.75, 1.15);
     const yaw = rng.range(0, Math.PI * 2);
-    // a plain trunk to the fork (World Art's: 2.65 × scale tall, radius ≈ 0.28 × scale), never climbable
-    tree(b, kind, x, z, scale, yaw, { climbable: false, rise: r3(2.65 * scale), halfWidth: r3(0.28 * scale), tag });
+    // a plain trunk to the fork (World Art's: 2.65 × scale tall, radius 0.28 × scale), never climbable — sized on the
+    // stored scale, as the validator checks it
+    const pt = plainTrunk(Math.round(scale * 1000) / 1000);
+    // within 18 m of an arena pad a trunk's top stays ≤ 4.5 m over the floor (plan §11.2a: no player-only perch)
+    const arena = ASCENT.stops.find((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 && x < st.pad.x1 + 18 && z > st.pad.z0 - 18 && z < st.pad.z1 + 18);
+    if (arena && b.th(x, z) + pt.rise > arena.y + 4.4) return;
+    tree(b, kind, x, z, scale, yaw, { climbable: false, rise: pt.rise, halfWidth: pt.half, tag });
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
@@ -853,9 +847,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   riverCrossings(b);
   toriiAlong(b);
   // (no branch: nothing sticks out of the trunk — the climbable trunk's top is the perch)
-  greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 0);
+  greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale);
   campRing(b);
-  greatTree(b, GREAT_TREES.island.x, GREAT_TREES.island.z, GREAT_TREES.island.scale, 0);
+  greatTree(b, GREAT_TREES.island.x, GREAT_TREES.island.z, GREAT_TREES.island.scale);
   // the fire stands on the TERRAIN (not on the branch solid above it)
   b.decorAt('campfire', CAMP_FIRE.x, CAMP_FIRE.z, { scale: 1, y: r3(b.th(CAMP_FIRE.x, CAMP_FIRE.z)) });
   // grass to the south-west sitter's back (the stealth approach from the grove), clear of the spawn's line to the fire
@@ -867,10 +861,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   platform(b, 50.8, 213, 1.1, 3.2, 1104);
   wallEndPosts(b);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
-  const sk = GREAT_TREES.sakura;
-  const trunk = b.solids.find((sd) => sd.tag === 'trunk' && sd.climbable && Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - sk.x, (sd.box.min.z + sd.box.max.z) / 2 - sk.z) < 0.1);
-  const branch = b.solids.find((sd) => sd.tag === 'branch' && Math.abs((sd.box.min.x + sd.box.max.x) / 2 - sk.x) < 0.1);
-  buildLines(b, trunk && branch ? { trunk, branch } : null);
+  buildLines(b);
   // --- enemies, the start, checkpoints
   b.nextNinjaId(100);
   placeEnemies(b);
