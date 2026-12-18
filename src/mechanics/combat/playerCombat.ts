@@ -161,6 +161,11 @@ export class PlayerCombat implements PlayerCombatModule {
   // combo
   private lastIndex: number | null = null;
   private sinceSwipe = Infinity;
+  /**
+   * Seconds since the last jump press made during a swipe — our own copy of the motor's jump buffer (MOVE.jumpBuffer),
+   * used only while the motor does not publish `MotorView.jumpBuffered`.
+   */
+  private jumpPressT = Infinity;
   private airSwipes = 0;
   // shurikens
   private ammo: number = COMBAT.shurikenMax;
@@ -228,6 +233,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwCd = Math.max(0, this.throwCd - dt);
     this.buffer = Math.max(0, this.buffer - dt);
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
+    this.jumpPressT += dt;
+    if (input.pressed.jump && this.action?.kind === 'swipe') this.jumpPressT = 0;
     if (motor.grounded) this.airSwipes = 0;
     // ---- attack hold clock: holdT = time from the press step to THIS step, the release step included
     this.releasedNow = false;
@@ -273,6 +280,18 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.directive(motor, pogo);
   }
 
+  /**
+   * A jump the motor will perform as soon as the directive allows it: pressed this step, or still in the motor's
+   * jump buffer. The motor's own `jumpBuffered` (previous-step view) wins when it publishes one; until then we mirror
+   * its buffer with the same constant.
+   */
+  private jumpWanted(ctx: SimContext, motor: MotorView): boolean {
+    if (ctx.input.pressed.jump) return true;
+    const published = (motor as MotorView & { jumpBuffered?: boolean }).jumpBuffered;
+    if (published !== undefined) return published;
+    return this.jumpPressT <= MOVE.jumpBuffer + EPS;
+  }
+
   // ------------------------------------------------------------------------------------------ transitions
   /** Advance / finish the running action. */
   private advance(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
@@ -286,8 +305,9 @@ export class PlayerCombat implements PlayerCombatModule {
             this.sinceSwipe = 0;
           }
           this.action = null;
-        } else if (!a.air && motor.grounded && ctx.input.pressed.jump && a.t >= jumpCancelFrom(a.spec) - EPS) {
-          // jump-cancel (like the dodge): from the chain point the jump ends a ground swipe — the combo index survives
+        } else if (!a.air && motor.grounded && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
+          // jump-cancel (like the dodge): from the chain point a jump — pressed now or still buffered by the motor —
+          // ends a ground swipe on the step the motor jumps; the combo index survives
           this.lastIndex = a.index;
           this.sinceSwipe = 0;
           this.action = null;

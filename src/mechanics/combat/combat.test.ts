@@ -1430,22 +1430,49 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
   });
 });
 
-describe('jump-cancel of a ground swipe', () => {
-  it('a jump pressed before the chain point does nothing; from it the swipe ends and the player jumps (combo kept)', () => {
+const swipeTotalOf = (sp: { startup: number; active: number; recovery: number }) => sp.startup + sp.active + sp.recovery;
+
+describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only on the press step)', () => {
+  const s0 = COMBAT.swipes[0];
+  const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+  /** Swipe 0 from rest; a jump press on tick `pressAt` after the attack press (tick 0), then `rest` empty steps. */
+  const run = (pressAt: number, rest: number) => {
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
-    const s0 = COMBAT.swipes[0];
-    const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
     w.step(w.input([], ['attack']));
-    w.step(w.input([], [], ['attack']), 2);
-    w.step(w.input(['jump'], ['jump'])); // tick 3: inside the swipe, before the cancel point
-    expect(w.kit.combat.phase()).toBe('swipe');
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), pressAt - 2);
+    w.step(w.input(['jump'], ['jump']));
+    const atPress = { phase: w.kit.combat.phase(), jumps: w.events('jump').length };
+    w.step(emptyInput(), rest);
+    return { w, atPress };
+  };
+
+  it('never jumps during the active frames (any press tick before the cancel point)', () => {
+    for (let k = stepAt(s0.startup); k < from; k++) {
+      const { w, atPress } = run(k, from - k - 1); // up to the step before the cancel point
+      expect(atPress).toEqual({ phase: 'swipe', jumps: 0 });
+      expect(w.events('jump')).toHaveLength(0);
+      expect(w.directives.slice(0, from).every((d) => d.allowJump === false)).toBe(true);
+    }
+  });
+
+  it('a press made more than MOVE.jumpBuffer before the cancel point is dropped: the swipe completes, no jump', () => {
+    const early = from - stepAt(MOVE.jumpBuffer) - 1;
+    expect(early).toBeGreaterThan(0);
+    const { w } = run(early, from + 2 - early);
+    expect(w.kit.combat.phase()).toBe('swipe'); // not cancelled at the cancel point: still running past it
+    let n = 0;
+    while (w.kit.combat.phase() === 'swipe' && n++ < 60) w.step();
+    const ran = w.directives.filter((d) => d.anim?.anim === 'swipe');
+    expect(stepAt(swipeTotalOf(s0)) - ran.length).toBeLessThanOrEqual(1); // it ran its full length
     expect(w.events('jump')).toHaveLength(0);
-    w.step(emptyInput(), from - 4);
-    w.step(w.input(['jump'], ['jump'])); // tick `from`
-    expect(w.kit.combat.phase()).toBe('idle');
-    expect(w.events('jump')).toHaveLength(1);
+  });
+
+  it('a press on the cancel point ends the swipe and jumps on that step (combo kept)', () => {
+    const { w, atPress } = run(from, 0);
+    expect(atPress).toEqual({ phase: 'idle', jumps: 1 });
     expect(w.m.grounded).toBe(false);
     expect(w.kit.combat.comboIndex()).toBe(1); // the next press continues the combo
   });

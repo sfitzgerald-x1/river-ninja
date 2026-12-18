@@ -7,7 +7,7 @@ import { emptyInput } from '../../core/input';
 import { angleDiff, box3 } from '../../core/math';
 import { createPlayer } from '../player';
 import { makeHit } from '../shared/damage';
-import type { PlayerActor, PlayerOptions } from '../shared/player';
+import type { MotorDirective, PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf, yawToward } from '../shared/targeting';
 import { StubPlayer } from '../shared/testing/stubs';
 import { COMBAT, MOVE } from '../shared/tuning';
@@ -24,6 +24,26 @@ type Arena = ReturnType<typeof makeArena>;
  * Get onto a climbable face the way the player must (user rule: a climb starts only from the AIR): walk toward the face
  * (+Z) without touching it until ≈ 1 m before it, jump, hold toward it until the climb attaches.
  */
+/**
+ * Step until the motor reports 'climb'; asserts the transition is `air → climb` (never through a wall run or a wall
+ * slide — the motor's air-only climb rule). Returns the directive combat sent on the attach step.
+ */
+function untilClimb(w: Arena, mk: () => ReturnType<Arena['input']>, max = 90): MotorDirective {
+  let prev = w.m.mode;
+  let n = 0;
+  while (w.m.mode !== 'climb' && n++ < max) {
+    prev = w.m.mode;
+    w.step(mk());
+  }
+  expect(w.m.mode).toBe('climb');
+  expect(prev).toBe('air');
+  return w.directives.at(-1)!;
+}
+const lean = (i: ReturnType<Arena['input']>, y = 0.6) => {
+  i.move = { x: 0, y };
+  return i;
+};
+
 function jumpOnto(w: Arena, faceZ: number): void {
   const walk = (i: ReturnType<Arena['input']>) => {
     i.move = { x: 0, y: 0.3 }; // a slow approach: no run-up, so no wall run — a plain jump-attach
@@ -32,14 +52,7 @@ function jumpOnto(w: Arena, faceZ: number): void {
   let n = 0;
   while (faceZ - (w.p.pos.z + 0.35) > 0.8 && n++ < 240) w.step(walk(w.input()));
   w.step(w.input(['forward', 'jump'], ['jump']));
-  n = 0;
-  let airborne = false;
-  while (w.m.mode !== 'climb' && n++ < 90) {
-    airborne = !w.m.grounded;
-    w.step(w.input(['forward', 'jump']));
-  }
-  expect(w.m.mode).toBe('climb');
-  expect(airborne).toBe(true); // attached from the air
+  untilClimb(w, () => w.input(['forward', 'jump'])); // attached from the air, straight from 'air'
 }
 
 describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
@@ -210,12 +223,15 @@ describe('combat on the real parkour player', () => {
     w.step(w.input(['attack', 'forward', 'jump'], ['jump']));
     let rising = 0;
     let attachedVy: number | null = null;
+    let prevMode = w.m.mode;
     for (let n = 0; n < 90 && attachedVy === null; n++) {
       const vy = w.p.vel.y;
+      prevMode = w.m.mode;
       w.step(w.input(['attack', 'forward', 'jump']));
       if (w.m.mode === 'climb') attachedVy = vy;
       else if (w.p.vel.y > 0) rising++;
     }
+    expect(prevMode).toBe('air'); // air → climb, never through a wall run / slide
     expect(rising).toBeGreaterThan(5); // it really jumped
     expect(attachedVy).not.toBeNull();
     expect(attachedVy!).toBeLessThan(0); // attached on the descending part only (wind-up allows parkour only then)
@@ -230,13 +246,14 @@ describe('combat on the real parkour player', () => {
     const w = makeArena(real, AT(15, 78.4), 0, [dummy(50, AT(14, 77.0))]);
     w.settle();
     w.clear();
-    w.step(w.input(['forward', 'jump'], ['jump']));
-    w.step(w.input(['forward', 'jump']), 3);
-    w.step(w.input(['forward', 'jump'], ['attack']));
+    // a 0.6 stick: no wall-run speed, so the jump attaches straight from the air while the air swipe still runs
+    w.step(lean(w.input(['forward', 'jump'], ['jump'])));
+    w.step(lean(w.input(['forward', 'jump'])), 3);
+    w.step(lean(w.input(['forward', 'jump'], ['attack'])));
     expect(w.events('swipe')[0]).toMatchObject({ air: true });
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 90) w.step(w.input(['forward', 'jump']));
-    expect(w.m.mode).toBe('climb');
+    const attach = untilClimb(w, () => lean(w.input(['forward', 'jump'])));
+    expect(attach.anim?.anim).toBe('airSwipe'); // the air swipe was still running when the climb attached
+    w.step(w.input(['forward']));
     const hitsAtAttach = w.events('hit').length;
     expect(w.kit.combat.phase()).toBe('idle');
     w.step(w.input(['forward']), 30);
@@ -256,8 +273,9 @@ describe('combat on the real parkour player', () => {
   });
 
   it('a jump onto the cliff mid-swipe: the jump cancels the swipe (from the chain point), the climb attaches, nothing comes back', () => {
-    // far enough from the face (z 80) that the swipe's lunge cannot reach it before the cancel point
-    const w = makeArena(real, AT(15, 77.4), 0);
+    // far enough from the face (z 80) that the lunge cannot reach it; the off-centre dummy takes a real hit and brakes
+    // the lunge (no wall-run speed) without blocking the jumping lane
+    const w = makeArena(real, AT(15, 77.4), 0, [dummy(50, AT(13.8, 79.1))]);
     w.settle();
     w.clear();
     w.step(w.input(['forward'], ['attack']));
@@ -268,12 +286,11 @@ describe('combat on the real parkour player', () => {
     w.step(w.input(['forward'], [], ['attack']));
     w.step(w.input(['forward']), from - 2);
     expect(w.kit.combat.phase()).toBe('swipe'); // still mid-swipe at the cancel point
-    w.step(w.input(['forward', 'jump'], ['jump']));
+    w.step(lean(w.input(['forward', 'jump'], ['jump'])));
     expect(w.kit.combat.phase()).toBe('idle');
     expect(w.events('jump')).toHaveLength(1);
-    let n = 0;
-    while (w.m.mode !== 'climb' && n++ < 90) w.step(w.input(['forward', 'jump']));
-    expect(w.m.mode).toBe('climb');
+    expect(w.events('hit').length).toBeGreaterThan(0); // the swipe really hit before the cancel
+    untilClimb(w, () => lean(w.input(['forward', 'jump'])));
     w.step(w.input(['forward']), 60);
     expect(w.kit.combat.phase()).toBe('idle');
     expect(w.events('chargeStart')).toHaveLength(0);
@@ -445,4 +462,65 @@ describe('silent assassinations on the real player (directive side; the motor-si
     expect(bs.length).toBe(stepAt(COMBAT.assassinTime));
     expect(bs.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
   });
+});
+
+describe('buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer)', () => {
+  const real = (o: PlayerOptions) => createPlayer(o);
+  const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery;
+  const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
+  /** Ground swipe `k` of the combo started this step (tick 0); returns the arena. */
+  const atEntry = (k: number) => {
+    const w = makeArena(real, AT(-20, 0, -6), 0);
+    w.settle();
+    for (let i = 0; i < k; i++) {
+      w.tap('attack');
+      let n = 0;
+      while (w.kit.combat.phase() !== 'idle' && n++ < 60) w.step();
+    }
+    w.clear();
+    w.step(w.input([], ['attack']));
+    expect(w.events('swipe')[0]).toMatchObject({ comboIndex: k, air: false });
+    w.step(w.input([], [], ['attack']));
+    return w;
+  };
+
+  for (const k of [0, 1, 2]) {
+    for (const before of [2, 0]) {
+      it(`combo entry ${k}: jump pressed ${before} tick(s) before the cancel point → on the jump step combat is idle (index advanced) and the next attack is an air swipe`, () => {
+        const w = atEntry(k);
+        const from = cancelAt(k);
+        w.step(emptyInput(), from - before - 2);
+        w.step(w.input(['jump'], ['jump'])); // tick from − before
+        if (before > 0) {
+          expect(w.kit.combat.phase()).toBe('swipe');
+          expect(w.events('jump')).toHaveLength(0);
+          w.step(w.input(['jump']), before); // held; the motor fires its buffered press when allowJump turns true
+        }
+        expect(w.events('jump')).toHaveLength(1); // the motor jumped on the cancel-point step…
+        expect(w.kit.combat.phase()).toBe('idle'); // …and combat cancelled the swipe on the same step
+        expect(w.kit.combat.comboIndex()).toBe((k + 1) % 3);
+        w.step(w.input(['jump'], ['attack']));
+        expect(w.events('swipe').at(-1)).toMatchObject({ air: true });
+        expect(w.kit.combat.phase()).toBe('swipe');
+      });
+    }
+
+    it(`combo entry ${k}: a jump pressed more than MOVE.jumpBuffer before the cancel point never fires; the swipe completes`, () => {
+      const w = atEntry(k);
+      const from = cancelAt(k);
+      const early = from - stepAt(MOVE.jumpBuffer) - 1;
+      expect(early).toBeGreaterThan(0);
+      w.step(emptyInput(), early - 2);
+      w.step(w.input(['jump'], ['jump']));
+      w.step(emptyInput(), from + 2 - early);
+      expect(w.kit.combat.phase()).toBe('swipe'); // not cancelled at the cancel point: still running past it
+      let n = 0;
+      while (w.kit.combat.phase() === 'swipe' && n++ < 60) w.step();
+      const ran = w.directives.filter((d) => d.anim?.anim === 'swipe');
+      expect(ran.at(-1)!.anim!.progress).toBeGreaterThan(0.9); // it ran (almost) to its end
+      expect(stepAt(total(k)) - ran.length).toBeLessThanOrEqual(1);
+      expect(w.events('jump')).toHaveLength(0);
+      expect(w.m.grounded).toBe(true);
+    });
+  }
 });
