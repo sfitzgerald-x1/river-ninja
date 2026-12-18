@@ -8,7 +8,7 @@
 // grid cell) that run wall to wall across the valley. Each band is pinned to where the path crosses its mid height (or
 // to the lower end of a close-quarters lane there: the lane becomes a cut) and to where the river crosses it (a fall).
 // Only the path corridors cut through the bands: off the path the terrain between two arena shelves cannot be climbed.
-import type { Level, River, Solid, TerrainData } from '../core/contract';
+import type { LegId, Level, River, Solid, TerrainData } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
@@ -104,6 +104,17 @@ export interface ReliefInfo {
 const pl = (v: [number, number, number]) => ({ x: v[0], y: v[1], z: v[2] });
 
 /** Distance from (x, z) to segment a–b and the parameter of the nearest point. */
+/**
+ * The air gap between two grid cells EDGE TO EDGE (the Opus reviewer: not centre to centre, which overstates a diagonal
+ * gap by up to ≈ 1.4 m — the size of the 5 % margin): the centres' distance less each square cell's half-extent along
+ * the line between them, cs · (|û_x| + |û_z|) / 2 apiece. Axis-aligned that is one cell; on a diagonal √2 cells.
+ */
+export function edgeGap(dr: number, dc: number, cs: number): number {
+  const h = Math.hypot(dr, dc);
+  if (h === 0) return 0;
+  return Math.max(0, cs * (h - (Math.abs(dr) + Math.abs(dc)) / h));
+}
+
 function segNear(ax: number, az: number, bx: number, bz: number, x: number, z: number): { d: number; t: number } {
   const dx = bx - ax;
   const dz = bz - az;
@@ -128,6 +139,116 @@ export const CONTAINMENT_RIVER_PATCH: { x: number; z: number; y: number }[] = [
 ];
 
 /** The layout's river with every fall as a near-vertical step (points[at], then 1.5 m downstream at surfaceY − drop). */
+// ─── JOURNEY LEGS (lead 2d5426b3, step 1) ────────────────────────────────────────────────────────────────────────
+/** A journey leg's band of the map in z: leg n ends at the north edge of the n-th arena's pad (leg 1: the spawn to the
+ *  Bandit King; leg 4: past the third arena to the level's north edge). */
+export interface AscentLeg {
+  leg: LegId;
+  z0: number;
+  z1: number;
+}
+/** How far (m) a per-leg pass reads and writes past its leg's band: every rule a pass enforces reaches ≤ 30 m. */
+export const LEG_MARGIN = 32;
+
+/** The legs of `layout`, south to north (they partition its bounds in z). */
+export function ascentLegs(layout: AscentLayout): AscentLeg[] {
+  const ends = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q).slice(0, 3);
+  const cuts = [layout.bounds.z0, ...ends, layout.bounds.z1];
+  return cuts.slice(0, -1).map((z0, k) => ({ leg: k + 1, z0, z1: cuts[k + 1] }));
+}
+
+/** The leg a point at `z` belongs to. */
+export function legOfZ(legs: readonly AscentLeg[], z: number): LegId {
+  for (const L of legs) if (z <= L.z1) return L.leg;
+  return legs[legs.length - 1].leg;
+}
+
+/** A leg's rectangle: the full width, its band in z grown by `margin` (clamped to the bounds). */
+export function legRect(layout: AscentLayout, leg: LegId, margin = LEG_MARGIN): Rect {
+  const L = ascentLegs(layout).find((q) => q.leg === leg)!;
+  const B = layout.bounds;
+  return { x0: B.x0, z0: Math.max(B.z0, L.z0 - margin), x1: B.x1, z1: Math.min(B.z1, L.z1 + margin) };
+}
+
+/** A leg's WRITE band: exactly the ground `legOfZ` gives the leg (its band in z, half-open at its south edge), the full
+ *  width — per-leg passes write only here (set as the composer's clip) and read anything; the bands partition the map,
+ *  so every vertex is written by one leg's pass. */
+export function legBand(layout: AscentLayout, leg: LegId): Rect {
+  const legs = ascentLegs(layout);
+  const L = legs.find((q) => q.leg === leg)!;
+  const B = layout.bounds;
+  return { x0: -1e9, z0: L.leg === legs[0].leg ? -1e9 : L.z0 + 1e-6, x1: 1e9, z1: L.leg === legs[legs.length - 1].leg ? 1e9 : L.z1 + (B ? 0 : 0) };
+}
+
+/** A pass's seed for one leg: deterministic in (seed, leg, pass) and independent of every other leg. */
+export function legSeed(seed: number, leg: LegId, pass: number): number {
+  let h = (seed * 73856093) ^ (leg * 19349663) ^ (pass * 83492791);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return ((h ^ (h >>> 16)) >>> 0) % 2147483647;
+}
+
+/** A leg's origin: how far north (dz) and up (dy) the leg — and so every leg after it — moves. */
+export interface LegOrigin {
+  dz: number;
+  dy: number;
+}
+
+/**
+ * THE LEG ORIGINS AS A PARAMETER OF THE RELIEF: the layout with leg n (and every leg north of it, cumulatively) moved
+ * by `origins[n]` — every stop (centre, y, pad, annexes), path point, river point and surface, the pond and its island,
+ * close-quarters lane, group and bell, classified by the leg it lies in on the ORIGINAL layout; the bounds grow north
+ * by the total. The relief derives everything from the layout, so legs 3–4 lengthen later the same way without
+ * touching leg 2. All zero (or empty): the layout unchanged (a deep copy).
+ */
+export function shiftLegs(layout: AscentLayout, origins: Partial<Record<LegId, LegOrigin>>): AscentLayout {
+  const legs = ascentLegs(layout);
+  const cum = new Map<LegId, LegOrigin>();
+  let dz = 0;
+  let dy = 0;
+  for (const L of legs) {
+    const o = origins[L.leg];
+    dz += o?.dz ?? 0;
+    dy += o?.dy ?? 0;
+    cum.set(L.leg, { dz, dy });
+  }
+  const at = (z: number) => cum.get(legOfZ(legs, z))!;
+  const rect = (r: Rect, o: LegOrigin): Rect => ({ x0: r.x0, z0: r.z0 + o.dz, x1: r.x1, z1: r.z1 + o.dz });
+  const out: AscentLayout = structuredClone(layout);
+  out.bounds = { ...layout.bounds, z1: layout.bounds.z1 + dz };
+  out.stops = layout.stops.map((q) => {
+    const o = at(q.pad ? (q.pad.z0 + q.pad.z1) / 2 : q.centre[1]);
+    return { ...q, centre: [q.centre[0], q.centre[1] + o.dz], y: q.y + o.dy, ...(q.pad ? { pad: rect(q.pad, o) } : {}), ...(q.annex ? { annex: q.annex.map((r) => rect(r, o)) } : {}) };
+  });
+  out.paths = layout.paths.map((p) => ({ ...p, points: p.points.map(([x, y, z]) => {
+    const o = at(z);
+    return [x, y + o.dy, z + o.dz] as [number, number, number];
+  }) }));
+  out.river = { ...layout.river, points: layout.river.points.map(([x, y, z]) => {
+    const o = at(z);
+    return [x, y + o.dy, z + o.dz] as [number, number, number];
+  }) };
+  const po = at(layout.pond.centre[1]);
+  out.pond = { ...layout.pond, centre: [layout.pond.centre[0], layout.pond.centre[1] + po.dz], surfaceY: layout.pond.surfaceY + po.dy, island: { ...layout.pond.island, centre: [layout.pond.island.centre[0], layout.pond.island.centre[1] + po.dz], topY: layout.pond.island.topY + po.dy } };
+  out.closeQuarters = layout.closeQuarters.map((c) => ({ ...c, lane: rect(c.lane, at((c.lane.z0 + c.lane.z1) / 2)) }));
+  out.groups = layout.groups.map((g) => ({ ...g, at: [g.at[0], g.at[1] + at(g.at[1]).dz] }));
+  out.bells = layout.bells.map((bl) => ({ ...bl, at: [bl.at[0], bl.at[1] + at(bl.at[1]).dz] }));
+  return out;
+}
+
+/** Stamp `leg` on everything the build emitted (decor, zones, rivers, falls, solids) by where it stands. */
+export function stampLegs(level: Level, legs: readonly AscentLeg[], falls: readonly Fall[] = []): void {
+  for (const d of level.decor) d.leg = legOfZ(legs, d.pos.z);
+  // (a zone spanning more than one leg — the world's kill plane — belongs to none)
+  for (const zn of level.zones) {
+    const l0 = legOfZ(legs, zn.box.min.z);
+    if (l0 === legOfZ(legs, zn.box.max.z)) zn.leg = l0;
+  }
+  for (const rv of level.rivers) rv.leg = legOfZ(legs, rv.points[0].y);
+  for (const so of level.solids) so.leg = legOfZ(legs, (so.box.min.z + so.box.max.z) / 2);
+  for (const f of falls) (f as Fall & { leg?: LegId }).leg = legOfZ(legs, f.lip.z);
+}
+
 export function layoutRiver(layout: AscentLayout): { points: { x: number; y: number; z: number }[]; fallAfter: Set<number> } {
   const src = layout.river.points.map(pl).map((p) => {
     const fix = CONTAINMENT_RIVER_PATCH.find((q) => Math.abs(q.x - p.x) < 0.05 && Math.abs(q.z - p.z) < 0.05);
@@ -514,6 +635,34 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const gr = groups[g0];
       shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[g0][i], gr.lo, gr.hi);
     }
+  // AN ARENA'S SHELF REACHES ONLY 4 m PAST ITS OWN FLOOR (the A2 "mesa": A2's shelf ran on north of its court and
+  // annex up the whole west valley floor as a flat bare plain, the thousand gates' cut wall standing in it as a
+  // free-standing block): beyond its floor in the climb's direction (north of its pads and annexes + 4 m), more than
+  // 4 m from every seed of its group (its paths and pads) and 30 m from its river, an arena's shelf (above the lowest
+  // arena's) gives way to the next shelf up — its escarpment then runs across the valley as one wall
+  {
+    const rp = layoutRiver(layout).points;
+    const arenasL = layout.stops.filter((s) => s.boss && s.pad);
+    for (const A of arenasL.slice(1, -1)) {
+      const P = A.pad!;
+      const ga = label[vidx((P.x0 + P.x1) / 2, (P.z0 + P.z1) / 2)];
+      if (ga + 1 >= G) continue;
+      const floorZ1 = Math.max(P.z1, ...(A.annex ?? []).map((q) => q.z1)) + 4;
+      const up = groups[ga + 1];
+      for (let r = 0; r < tc.rows; r++) {
+        const z = tc.vz(r);
+        if (z <= floorZ1) continue;
+        for (let c = 0; c < cols0; c++) {
+          const i = r * cols0 + c;
+          if (label[i] !== ga || dist[ga][i] <= 4) continue;
+          const x = tc.vx(c);
+          if (rp.some((q) => Math.hypot(q.x - x, q.z - z) < 30)) continue;
+          label[i] = ga + 1;
+          shelfY[i] = up.lo;
+        }
+      }
+    }
+  }
   // the valley SIDES take the group of the floor edge at the same z (a step meets the wall and runs straight up it —
   // where the ribs cut every ledge; a lower group's wall must never stand beside a higher group's floor)
   for (let r = 0; r < tc.rows; r++) {
@@ -1515,7 +1664,7 @@ export function rimRoll(tc: TerrainComposer, info: ReliefInfo): number {
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const dl = info.containD[i];
-      if (dl > 6 || info.pathD[i] <= PATH_SHOULDER + 1 || info.graded?.[i]) continue;
+      if (dl > 6 || info.pathD[i] <= PATH_SHOULDER + 1 || info.graded?.[i] || !tc.inClip(i)) continue;
       // the upper side: ≥ 6 m over the lowest lower-labelled ground within 6 m
       let low = Infinity;
       for (let dr = -NR; dr <= NR; dr++)
@@ -1949,6 +2098,251 @@ export const MOUTH = { ease: 12, widen: 1.8 } as const;
  * every 2 m), eases its surface to it (never rising downstream) and widens to MOUTH.widen ×. Reaches clear of the pond
  * are returned as they are.
  */
+/**
+ * FLAT AT EVERY BEND (the water-run rule): core's `waterAt` reads the NEAREST segment, so where two sloping segments meet
+ * at a bend the inside of the bend flips between them — a sawtooth a runner trips on. At every interior vertex that turns
+ * by more than 3°, the water is held at the vertex's level for half its width + 1 m on both sides (two points inserted,
+ * the slope taken further along; the surface only rises, never above the upstream level). Modifies `rv` in place.
+ */
+/**
+ * THE SURFACE A RUNNER MEETS (the water-run rule), per flowing record:
+ *  - no segment steeper than 9° (a "riffle" steeper than that — the A1 wading reach's 2.6 m in 5 m — spreads upstream over
+ *    the segments before it, never below the downstream level);
+ *  - on a curve the slope stays under 0.02 m / (half-width × turn): core's `waterAt` takes the nearest segment, so on the
+ *    inside of a bend it flips between two — sloping segments make a step; the excess goes to the nearest sloping,
+ *    straighter segments (flat runs stay flat);
+ *  - at a mouth on the pond the widening is at the pond's level (the ribbon beside its end overlaps the pond's).
+ * The end levels stay; the surface never rises downstream. Modifies `rv` in place.
+ */
+export function gradeWater(rv: River, pond: AscentLayout['pond']): void {
+  if (rv.flow === 0 || rv.points.length < 2) return;
+  const n = rv.points.length;
+  const P = rv.points;
+  const Y = rv.surfaceY;
+  const len = (j: number) => Math.hypot(P[j + 1].x - P[j].x, P[j + 1].y - P[j].y);
+  const turnAt = (k: number) => {
+    if (k <= 0 || k >= n - 1) return 0;
+    const ax = P[k].x - P[k - 1].x;
+    const az = P[k].y - P[k - 1].y;
+    const bx = P[k + 1].x - P[k].x;
+    const bz = P[k + 1].y - P[k].y;
+    const la = Math.hypot(ax, az);
+    const lb = Math.hypot(bx, bz);
+    return la > 1e-6 && lb > 1e-6 ? Math.acos(clamp((ax * bx + az * bz) / (la * lb), -1, 1)) : 0;
+  };
+  // the mouth's widening at the pond's level
+  const end = P[n - 1];
+  const onShore = Math.abs(Math.sqrt(((end.x - pond.centre[0]) / pond.rx) ** 2 + ((end.y - pond.centre[1]) / pond.rz) ** 2) - 1) < 0.05;
+  if (onShore && Math.abs(Y[n - 1] - pond.surfaceY) < 0.02)
+    for (let k = n - 2; k >= 0 && rv.widths[k] > rv.widths[0] + 0.01; k--) Y[k] = pond.surfaceY;
+  const T9 = Math.tan((9 * Math.PI) / 180);
+  // a riffle steeper than 9°: spread over just enough of the run upstream, anchored at both ends (the level below it and
+  // the level where the spread starts stay — a wading reach keeps its level)
+  for (let j = 0; j < n - 1; j++) {
+    if (Y[j] - Y[j + 1] <= len(j) * T9 + 1e-6) continue;
+    const bot = Y[j + 1];
+    let k0 = j;
+    let acc = len(j);
+    while (k0 > 0 && acc * T9 < Y[k0] - bot) {
+      k0--;
+      acc += len(k0);
+    }
+    const top = Y[k0];
+    let run = 0;
+    for (let k = k0; k < j; k++) {
+      run += len(k);
+      Y[k + 1] = Math.min(Y[k + 1], top - (top - bot) * (run / acc));
+    }
+  }
+  // on a curve: the slope under 0.02 m / (half-width × turn); the excess goes to the nearest sloping, straighter segments
+  // within 12 segments (the levels between move with it; the reach's ends stay)
+  const cap = (j: number) => {
+    const hw = Math.max(rv.widths[j], rv.widths[j + 1]) / 2;
+    const th = Math.max(turnAt(j), turnAt(j + 1));
+    const curve = th > (3 * Math.PI) / 180 ? 0.02 / Math.max(1e-3, hw * Math.sin(th)) : Infinity;
+    return len(j) * Math.min(T9, curve);
+  };
+  const d = Array.from({ length: n - 1 }, (_, j) => Math.max(0, Y[j] - Y[j + 1]));
+  const sloping = d.map((v) => v > 1e-6);
+  for (let j = 0; j < n - 1; j++) {
+    let excess = d[j] - cap(j);
+    if (excess <= 1e-6) continue;
+    d[j] -= excess;
+    // (inside its own sloping run only: a flat run between — a wading reach, the water beside a pad — keeps its level)
+    let loOpen = true;
+    let hiOpen = true;
+    for (let r = 1; r <= 12 && excess > 1e-6; r++)
+      for (const q of [j - r, j + r]) {
+        if (q < 0 || q >= n - 1 || excess <= 1e-6) continue;
+        if (!sloping[q]) {
+          if (q < j) loOpen = false;
+          else hiOpen = false;
+        }
+        if ((q < j && !loOpen) || (q > j && !hiOpen)) continue;
+        const room = cap(q) - d[q];
+        if (room <= 1e-6) continue;
+        const t = Math.min(room, excess);
+        d[q] += t;
+        excess -= t;
+      }
+    d[j] += excess; // (no room near: what is left stays)
+  }
+  for (let j = 0; j < n - 1; j++) Y[j + 1] = Y[j] - d[j];
+}
+
+/**
+ * THE BED FOLLOWS A LOWERED SURFACE: wherever `after`'s surface lies below `before`'s, the channel's ground (within the
+ * half-width) comes down by the same amount — the water keeps its depth, no bed stands out of it.
+ */
+export function keepDepth(tc: TerrainComposer, before: River, after: River): void {
+  const H = tc.heights;
+  const bi = new RiverIndex(before, 2);
+  const ai = new RiverIndex(after, 2);
+  const hw = Math.max(...after.widths) / 2;
+  const xs = after.points.map((q) => q.x);
+  const zs = after.points.map((q) => q.y);
+  tc.forEachIn(rectXZ(Math.min(...xs) - hw, Math.min(...zs) - hw, Math.max(...xs) + hw, Math.max(...zs) + hw), (i, x, z) => {
+    const a = ai.sample(x, z);
+    const b = bi.sample(x, z);
+    if (!a || !b || a.dist > a.halfWidth) return;
+    const dy = b.surfaceY - a.surfaceY;
+    if (dy > 0.005 && H[i] < b.surfaceY) H[i] -= dy;
+  });
+}
+
+export function flatBends(rv: River): void {
+  if (rv.flow === 0 || rv.points.length < 3) return;
+  const P = rv.points.map((q) => ({ ...q }));
+  const W = [...rv.widths];
+  const Y = [...rv.surfaceY];
+  const outP: { x: number; y: number }[] = [P[0]];
+  const outW: number[] = [W[0]];
+  const outY: number[] = [Y[0]];
+  for (let k = 1; k + 1 < P.length; k++) {
+    const a = P[k - 1];
+    const v = P[k];
+    const c = P[k + 1];
+    const la = Math.hypot(v.x - a.x, v.y - a.y);
+    const lc = Math.hypot(c.x - v.x, c.y - v.y);
+    const turn = la > 1e-6 && lc > 1e-6 ? Math.acos(clamp(((v.x - a.x) * (c.x - v.x) + (v.y - a.y) * (c.y - v.y)) / (la * lc), -1, 1)) : 0;
+    const pad = W[k] / 2 + 1;
+    const T9 = Math.tan((9 * Math.PI) / 180);
+    // (a pad only where the shortened segment stays ≤ 9°: never squeeze a long riffle's drop into a step)
+    const preOk = la > pad * 2 + 1 && (outY[outY.length - 1] - Y[k]) <= T9 * (la - pad);
+    const postOk = lc > pad * 2 + 1 && (Y[k] - Y[k + 1]) <= T9 * (lc - pad);
+    if (turn > (3 * Math.PI) / 180 && (preOk || postOk)) {
+      if (preOk) {
+        const ta = 1 - pad / la;
+        outP.push({ x: a.x + (v.x - a.x) * ta, y: a.y + (v.y - a.y) * ta });
+        outW.push(W[k - 1] + (W[k] - W[k - 1]) * ta);
+        outY.push(Math.min(outY[outY.length - 1], Y[k]));
+      }
+      outP.push(v);
+      outW.push(W[k]);
+      outY.push(Math.min(outY[outY.length - 1], Y[k]));
+      if (postOk) {
+        const tc = pad / lc;
+        outP.push({ x: v.x + (c.x - v.x) * tc, y: v.y + (c.y - v.y) * tc });
+        outW.push(W[k] + (W[k + 1] - W[k]) * tc);
+        outY.push(Math.min(outY[outY.length - 1], Y[k]));
+      }
+    } else {
+      outP.push(v);
+      outW.push(W[k]);
+      outY.push(Math.min(outY[outY.length - 1], Y[k]));
+    }
+  }
+  outP.push(P[P.length - 1]);
+  outW.push(W[W.length - 1]);
+  outY.push(Math.min(outY[outY.length - 1], Y[Y.length - 1]));
+  rv.points = outP;
+  rv.widths = outW;
+  rv.surfaceY = outY;
+}
+
+/**
+ * NOTHING HIDDEN UNDER THE SURFACE (the water-run rule): across every record (every 1 m along it, from its centre out to
+ * each bank at 0.5 m steps), where the bed rises to within 0.3 m of the surface and then falls away again further out —
+ * a bar, a lip under the water — the bar's vertices come down to the depth beyond it (at most 0.4 m under the surface).
+ * Never within 3 m of a fall's lip or foot. Returns the vertices lowered.
+ */
+export function noBars(tc: TerrainComposer, recs: readonly River[], falls: readonly Fall[]): number {
+  const H = tc.heights;
+  const cs = tc.cellSize;
+  const vi = (x: number, z: number) => clamp(Math.round((z - tc.originZ) / cs), 0, tc.rows - 1) * tc.cols + clamp(Math.round((x - tc.originX) / cs), 0, tc.cols - 1);
+  const nearFall = (x: number, z: number) => falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < 3 || Math.hypot(f.foot.x - x, f.foot.z - z) < 3);
+  let lowered = 0;
+  for (const rv of recs) {
+    const ix = new RiverIndex(rv, 4);
+    for (let k = 0; k + 1 < rv.points.length; k++) {
+      const A = rv.points[k];
+      const B = rv.points[k + 1];
+      const L = Math.hypot(B.x - A.x, B.y - A.y);
+      if (L < 1e-6) continue;
+      const ux = (B.x - A.x) / L;
+      const uz = (B.y - A.y) / L;
+      for (let t = 0; t < L; t += 1) {
+        const cx = A.x + ux * t;
+        const cz = A.y + uz * t;
+        if (nearFall(cx, cz)) continue;
+        const hw = (rv.widths[k] + (rv.widths[k + 1] - rv.widths[k]) * (t / L)) / 2;
+        for (const side of [-1, 1]) {
+          const samples: { i: number; d: number; sy: number }[] = [];
+          for (let u = 0; u <= hw; u += 0.5) {
+            const x = cx - uz * u * side;
+            const z = cz + ux * u * side;
+            const h = ix.sample(x, z);
+            if (!h || h.dist > h.halfWidth) break;
+            const i = vi(x, z);
+            samples.push({ i, d: h.surfaceY - H[i], sy: h.surfaceY });
+          }
+          for (let a = 0; a < samples.length; a++) {
+            if (samples[a].d <= 0 || samples[a].d >= 0.3) continue;
+            const deeper = samples.slice(a + 1).find((q) => q.d > samples[a].d + 0.05);
+            if (!deeper) continue;
+            const want = samples[a].sy - Math.min(0.4, deeper.d);
+            if (H[samples[a].i] > want) {
+              H[samples[a].i] = want;
+              lowered++;
+            }
+          }
+        }
+      }
+    }
+  }
+  return lowered;
+}
+
+/**
+ * THE POND'S SHORE A RUNNER CAN LEAVE AND ENTER (the water-run rule: a step ≤ 0.34 m, a ramp ≤ 25° or a clear drop ≥ 1 m
+ * — never an ambiguous lip): the dry ground within 3 m of the pond's waterline (the ellipse) stands no higher than a
+ * 25° ramp from the surface — never on a path, a pad or within 14 m of a hard line. Returns the vertices lowered.
+ */
+export function pondShoreRamp(tc: TerrainComposer, info: ReliefInfo, pondRec: River, pond: AscentLayout['pond']): number {
+  const H = tc.heights;
+  const sy = pond.surfaceY;
+  const ramp = Math.tan((24 * Math.PI) / 180);
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const ix = new RiverIndex(pondRec, 4);
+  let lowered = 0;
+  const R = Math.max(pond.rx, pond.rz) + 6;
+  tc.forEachIn(rectXZ(pond.centre[0] - R, pond.centre[1] - R, pond.centre[0] + R, pond.centre[1] + R), (i, x, z) => {
+    const qq = Math.sqrt(((x - pond.centre[0]) / pond.rx) ** 2 + ((z - pond.centre[1]) / pond.rz) ** 2);
+    if (qq <= 1) return;
+    const d = (qq - 1) * Math.min(pond.rx, pond.rz);
+    if (d > 3 || info.pathD[i] <= PATH_SHOULDER + 0.5 || info.containD[i] <= 14) return;
+    if (pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) return;
+    const h = ix.sample(x, z);
+    if (h && h.dist <= h.halfWidth) return;
+    const cap = sy + 0.03 + ramp * d;
+    if (H[i] > cap) {
+      H[i] = cap;
+      lowered++;
+    }
+  });
+  return lowered;
+}
+
 export function mouthReaches(reaches: River[], pond: AscentLayout['pond']): River[] {
   const q = (x: number, z: number) => ((x - pond.centre[0]) / pond.rx) ** 2 + ((z - pond.centre[1]) / pond.rz) ** 2;
   const out: River[] = [];
@@ -2040,6 +2434,47 @@ export function mouthReaches(reaches: River[], pond: AscentLayout['pond']): Rive
     }
   }
   return out;
+}
+
+/**
+ * THE MOUTHS' BANKS ROUND (item 3 of the seam fix): within 12 m of every river mouth on the pond — a reach's end on its
+ * shoreline at its level — the dry ground (never the water, a path's floor, or within 14 m of a hard line) is rounded:
+ * twice, every vertex takes the mean of itself and its neighbours within a 2.5 m step. Returns the vertices moved.
+ */
+export function mouthRound(tc: TerrainComposer, info: ReliefInfo, reaches: readonly River[], pond: AscentLayout['pond']): number {
+  const H = tc.heights;
+  const C = tc.cols;
+  const q = (x: number, z: number) => ((x - pond.centre[0]) / pond.rx) ** 2 + ((z - pond.centre[1]) / pond.rz) ** 2;
+  const idx = reaches.map((r) => new RiverIndex(r, 12));
+  const mouths = reaches
+    .map((r) => r.points[r.points.length - 1])
+    .filter((p, k) => Math.abs(Math.sqrt(q(p.x, p.y)) - 1) < 0.05 && Math.abs(reaches[k].surfaceY[reaches[k].surfaceY.length - 1] - pond.surfaceY) < 0.02);
+  let moved = 0;
+  for (const m of mouths)
+    for (let pass = 0; pass < 2; pass++) {
+      const H0 = Float64Array.from(H);
+      tc.forEachIn(rectXZ(m.x - 12, m.y - 12, m.x + 12, m.y + 12), (i, x, z) => {
+        if (Math.hypot(x - m.x, z - m.y) > 12 || info.pathD[i] <= PATH_SHOULDER + 0.5 || info.containD[i] <= 14) return;
+        if (q(x, z) <= 1.02 || idx.some((ri) => {
+          const h = ri.sample(x, z);
+          return !!h && h.dist <= h.halfWidth + 0.5;
+        })) return;
+        const c = i % C;
+        let sum = H0[i];
+        let n = 1;
+        for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) {
+          if (j < 0 || j >= H0.length || Math.abs(H0[j] - H0[i]) > 2.5) continue;
+          sum += H0[j];
+          n++;
+        }
+        const v = sum / n;
+        if (Math.abs(v - H0[i]) > 0.01) {
+          H[i] = v;
+          moved++;
+        }
+      });
+    }
+  return moved;
 }
 
 export function ascentWaterHazards(water: AscentWater, hf: Heightfield, bounds: Box3): { box: Box3; tag: string }[] {
@@ -2304,6 +2739,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // drew a river sheet above the pond); its last 12 m ease down to that level and WIDEN to 1.8× so the shoreline
   // curves into the mouth; a reach leaving the pond starts at the shoreline the same way round
   const reaches = mouthReaches(split.reaches, layout.pond);
+  // the mouths' banks round into the water (no faceted wedge standing in the shallows)
+  mouthRound(tc, info, reaches, layout.pond);
   // THE POND'S OUTFLOW the same way round: a fall whose lip stands on the pond's edge (its spill) is fed by a short
   // outflow reach from the shoreline (0.5 m inside it) to the lip, at the pond's level — so every fall joins two reaches
   {
@@ -2367,6 +2804,17 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (Math.hypot(x - s0.x, z - s0.y) <= 2.9) H[i] = Math.min(H[i], sy - 0.5);
     });
   }
+  // WATER IS SMOOTH TO RUN ON (the user, 18:09): flat at every bend — core's sampler takes the nearest segment, so two
+  // sloping segments meeting at a bend give a sawtooth on its inside
+  for (const rv of reaches) {
+    const before = rv.surfaceY.slice();
+    const pts0 = rv.points.map((q) => ({ ...q }));
+    gradeWater(rv, layout.pond);
+    keepDepth(tc, { ...rv, points: pts0, surfaceY: before }, rv);
+    const b2 = { ...rv, points: rv.points.map((q) => ({ ...q })), surfaceY: rv.surfaceY.slice(), widths: rv.widths.slice() };
+    flatBends(rv);
+    keepDepth(tc, b2, rv);
+  }
   // BANKS MEET THE WATER'S EDGES: every record (with its round end caps) covers water no deeper than WATER_MAX_DEPTH;
   // ground under it that falls further away (a gorge or a fall face beyond a lip, the pond's ring past the spill) comes
   // up to 0.25 m over the surface — a dry edge, never water hanging over a drop (World Art's spill frame)
@@ -2386,6 +2834,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   benchRoads(tc, info, [...reaches, pondRec]);
   // the spawn frame's gorge lip (the user's opening shot): no ruler-straight edge, no slab face
   spawnGorgeLip(tc, info, [...reaches, pondRec]);
+  // (and nothing hidden under it, and banks a runner can leave and enter: no bar, the pond's shore a ramp)
+  noBars(tc, [...reaches, pondRec], falls);
+  pondShoreRamp(tc, info, pondRec, layout.pond);
   paintSlopes(tc);
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
@@ -2649,9 +3100,15 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     // the heightfield's own sheer side stands there; and never a piece on another lane's floor: a ravine of several
     // lanes turns a corner)
     const otherLanes = info.cuts.filter((o) => o !== cut).map((o) => o.lane);
+    const cutWet = [...water.reaches, water.pond].map((w) => new RiverIndex(w, 6));
     for (const pc of planned) {
       if (otherLanes.some((o) => pc.box.min.x < o.x1 - 0.05 && pc.box.max.x > o.x0 + 0.05 && pc.box.min.z < o.z1 - 0.05 && pc.box.max.z > o.z0 + 0.05)) continue;
       if (buriedShare(hf, pc.box, planned as unknown as Solid[]) < ROCK_FACE_BURIED) continue;
+      // (never standing in water a runner uses — the heightfield's own side stands at a river's edge)
+      if ([[pc.box.min.x, pc.box.min.z], [pc.box.max.x, pc.box.min.z], [pc.box.min.x, pc.box.max.z], [pc.box.max.x, pc.box.max.z]].some(([qx, qz]) => cutWet.some((w) => {
+        const h = w.sample(qx, qz);
+        return !!h && h.dist <= h.halfWidth + 0.5;
+      }))) continue;
       b.solid(pc.box, 'rock', { tag: 'runnable', group: CUT_WALL_GROUP });
       keep.push({ x0: pc.box.min.x, z0: pc.box.min.z, x1: pc.box.max.x, z1: pc.box.max.z });
     }
@@ -2771,6 +3228,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   }
   // (no rocks at the falls' lips: a lip is a shelf step, and a rock there is a stair up it — stage 2 rock work)
   // the pond's rock shore: a rock every ≈ 9 m round the water's edge (off the paths and sites)
+  const wetAll = [...water.reaches, water.pond].map((w) => new RiverIndex(w, 6));
   const n = Math.round((2 * Math.PI * Math.sqrt((pond.rx ** 2 + pond.rz ** 2) / 2)) / 9);
   for (let k = 0; k < n; k++) {
     const a = (k / n) * Math.PI * 2 + rng.range(-0.1, 0.1);
@@ -2780,6 +3238,17 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const s = rng.range(1.2, 2.4);
     const box = box3(x - s / 2, 0, z - s / 2, x + s / 2, 0, z + s / 2);
     if (siteTouching(sites, box) || b.query(box3(box.min.x - 1, -1e4, box.min.z - 1, box.max.x + 1, 1e4, box.max.z + 1)).length) continue;
+    // (never in water a runner uses, nor within 1 m of it — a mouth's water runs out past the pond's edge: the movement
+    // coder's diagnosis, a water-runner mantled onto such a rock at the inflow mouth)
+    if (
+      [[box.min.x - 1, box.min.z - 1], [box.max.x + 1, box.min.z - 1], [box.min.x - 1, box.max.z + 1], [box.max.x + 1, box.max.z + 1], [x, z]].some(([qx, qz]) =>
+        wetAll.some((w) => {
+          const h = w.sample(qx, qz);
+          return !!h && h.dist <= h.halfWidth + 1;
+        }),
+      )
+    )
+      continue;
     const r = b.terrainRange(rectXZ(box.min.x, box.min.z, box.max.x, box.max.z));
     b.solid(box3(box.min.x, r.min - 0.5, box.min.z, box.max.x, r.max + rng.range(0.5, 1.1), box.max.z), 'rock', { tag: 'outcrop' });
     keep.push({ x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z });
@@ -2815,6 +3284,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       }
     return true;
   };
+  const openerWet = [...water.reaches, water.pond].map((w) => new RiverIndex(w, 6));
   const openerFloorOK = (x0: number, z0: number, x1: number, z1: number) => {
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
       if (info.tight?.inStretch(x, z)) return false; // the tight valley: no rock solid on its floor
@@ -2885,6 +3355,11 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
             if (!clear(face) || !clear(box3(ledge.min.x, ledge.min.y, ledge.min.z, ledge.max.x, ledge.max.y, ledge.max.z))) continue;
             // (the captain's rock rule: a parkour face is set INTO a slope — a face and ledge standing free are blocks)
             if (buriedShare(b.hf, face) < ROCK_FACE_BURIED || buriedShare(b.hf, ledge) < ROCK_FACE_BURIED) continue;
+            // (never standing in water a runner uses: a water-runner mantles onto a face's foot)
+            if ([face, ledge].some((q) => [[q.min.x, q.min.z], [q.max.x, q.min.z], [q.min.x, q.max.z], [q.max.x, q.max.z]].some(([qx, qz]) => openerWet.some((w) => {
+              const h = w.sample(qx, qz);
+              return !!h && h.dist <= h.halfWidth + 0.5;
+            })))) continue;
             b.solid(face, 'rock', { tag: 'runnable' });
             b.solid(ledge, 'rock', { tag: 'grab' });
             keep.push({ x0: face.min.x, z0: face.min.z, x1: face.max.x, z1: face.max.z }, { x0: ledge.min.x, z0: ledge.min.z, x1: ledge.max.x, z1: ledge.max.z });
@@ -3025,7 +3500,7 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
 
 /** The landform pass for the ascent: the library re-referenced to the shelves, the seal bands and walls protected. */
 export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): LandformHook {
-  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, noFlatBreakers: true, ...opts });
+  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, noFlatBreakers: true, noRapids: true, ...opts });
 }
 
 // ---------------------------------------------------------------------------------------------- biome
@@ -3207,8 +3682,22 @@ export interface AscentPreview {
  * checkpoints at the stops): for the terrain POC and tests until the structures coder's `buildAscent` exists.
  */
 /** `unsplitRiver` (POC only): emit the whole course as ONE record, as cut 0 did — the BEFORE frame of the fold. */
-export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean; seals?: boolean; unsplitRiver?: boolean } = {}): AscentPreview {
+export function buildAscentPreview(
+  layout: AscentLayout,
+  seed = 1,
+  opts: {
+    landforms?: boolean;
+    trees?: boolean;
+    seals?: boolean;
+    unsplitRiver?: boolean;
+    /** The leg origins (`shiftLegs`): legs moved north / up, every leg after them following. */
+    origins?: Partial<Record<LegId, LegOrigin>>;
+    /** Plant only these legs (the per-leg planting passes; the rest of the build is whole). */
+    legs?: LegId[];
+  } = {},
+): AscentPreview {
   const t0 = performance.now();
+  if (opts.origins) layout = shiftLegs(layout, opts.origins);
   const B = layout.bounds;
   const cs = 2;
   const ox = Math.floor(B.x0 / cs) * cs;
@@ -3274,26 +3763,39 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const arenasY = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
   const plazaY = layout.stops.find((q) => q.kind === 'gate')?.y;
   const snow = arenasY.length >= 3 && plazaY !== undefined ? { line: arenasY[2] + 1, full: plazaY - 1 } : undefined;
-  const biome = ascentBiome(b.terrain, info);
-  let slopeForest: Record<string, number> = {};
-  if (opts.trees !== false) {
-    plantPreviewForest(b, biome, info, new Rng(seed * 7919 + 17));
-    slopeForest = plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
-  }
-  // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
-  const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
-  b.playerStart(sp.centre[0], sp.centre[1], 0);
-  for (const s of layout.stops) if (s.pad) b.checkpoint((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2);
+  // THE ROCKS BEFORE THE PLANTING (per-leg planting: the landforms never depend on which legs are planted — the trees
+  // keep their 0.85 m from the rocks instead)
   const n0 = b.solids.length;
   if (hook?.placeRocks) hook.placeRocks(b, ctx);
   const hookSolids = b.solids.slice(n0).map((s) => s.id);
   // natural rock is not a box (the captain's rule): every rock box but the parkour faces becomes round
   const rounded = roundRocks(b);
+  const biome = ascentBiome(b.terrain, info);
+  let slopeForest: Record<string, number> = {};
+  // PER-LEG PLANTING: each leg's planting is its own pass, seeded by (seed, leg, pass) — a leg rebuilt alone plants
+  // exactly what the whole build plants there
+  const legs = ascentLegs(layout);
+  const plantLegs = legs.filter((L) => !opts.legs || opts.legs.includes(L.leg));
+  const inLeg = (leg: LegId) => (x: number, z: number) => legOfZ(legs, z) === leg;
+  if (opts.trees !== false) {
+    for (const L of plantLegs) plantPreviewForest(b, biome, info, new Rng(legSeed(seed, L.leg, 1)), inLeg(L.leg));
+    for (const L of plantLegs)
+      for (const [k, v] of Object.entries(plantSlopeForest(b, info, new Rng(legSeed(seed, L.leg, 2)), inLeg(L.leg)))) slopeForest[k] = (slopeForest[k] ?? 0) + v;
+  }
+  // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
+  const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
+  b.playerStart(sp.centre[0], sp.centre[1], 0);
+  for (const s of layout.stops) if (s.pad) b.checkpoint((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2);
   // after every solid (the landform rocks included): the undergrowth to the coverage rule, then the thickets
   if (opts.trees !== false) {
     // the coverage rule: undergrowth in every walkable cell that is not designated open
     const gi = info.grid;
-    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
+    const nearPath = (x: number, z: number) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH;
+    const openAt = designatedOpen(info, water.river);
+    for (const L of plantLegs) {
+      const here = inLeg(L.leg);
+      plantUndergrowth(b, biome, openAt, new Rng(legSeed(seed, L.leg, 3)), info.keepOut, (x, z) => here(x, z) && nearPath(x, z), (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
+    }
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
     const cells = new Map<number, { x: number; z: number }>();
@@ -3335,17 +3837,19 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
+  stampLegs(level, legs, withFalls(level).falls);
   const t4 = performance.now();
   return { level, info, water, sites, biome, hookSolids, rounded, slopeForest, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
 }
 
 /** A forest planted from the biome (stand-in for the structures coder's forest pass): cedar is drawn as pine. */
-function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Biome, info: ReliefInfo, rng: Rng): void {
+function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Biome, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean): void {
   const B = info.layout.bounds;
   const bamboo = new Map<number, [number, number][]>();
   const wetIdx = b.rivers.map((rv) => new RiverIndex(rv, 12));
   for (let z = B.z0 + 4; z < B.z1 - 4; z += 6)
     for (let x = B.x0 + 4; x < B.x1 - 4; x += 6) {
+      if (only && !only(x + 3, z + 3)) continue; // (a per-leg pass: its leg's cells only)
       const px = x + rng.range(0, 6);
       const pz = z + rng.range(0, 6);
       if (pz > B.z1 - 2 || px > B.x1 - 2) continue;
@@ -4060,7 +4564,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   // every landing T beyond the line (standable terrain, or a solid's top) within that radius: is the gap inside the
   // motor's air reach for S's run-up (straight level walkable ground behind S, away from T, ≤ 14 m) and the rise?
   // (one cell further than the reach: the gap is measured as the distance less a cell)
-  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
+  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
   const AR = Math.ceil(AIR_RAD / cs);
   const airDisk: [number, number, number][] = [];
   for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_RAD) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
@@ -4078,7 +4582,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     }
     return d;
   };
-  const airPair = (reached: Uint8Array, beyond: (i: number) => boolean): AirPair | null => {
+  const airPair = (reached: Uint8Array, beyond: (i: number) => boolean, arenaId = ''): AirPair | null => {
     const far = new Uint8Array(n);
     let any = false;
     for (let i = 0; i < n; i++)
@@ -4086,7 +4590,33 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         far[i] = 1;
         any = true;
       }
-    if (!any) return null;
+    // (and the solids beyond the line the air rule protects — the Empress pavilion's top from A2's low side — edge to
+    // edge: the launch cell's far edge to the solid's nearest point)
+    const solidsHere = lineSolids(layout).filter((so) => so.arena === arenaId);
+    let bestS: AirPair | null = null;
+    for (const so of solidsHere)
+      for (let i = 0; i < n; i++) {
+        if (!reached[i] || !stand[i] || hazard[i] || !Number.isNaN(water[i])) continue;
+        const x = vx(i);
+        const z = vz(i);
+        const R0 = so.rect;
+        const ddx = Math.max(R0.x0 - x, 0, x - R0.x1);
+        const ddz = Math.max(R0.z0 - z, 0, z - R0.z1);
+        const dd = Math.hypot(ddx, ddz);
+        if (dd > AIR_REACH_MAX_MIRROR + 4 || dd === 0) continue;
+        const gap = Math.max(0, dd - (cs / 2) * ((ddx + ddz) / dd));
+        const rise = so.top - g[i];
+        if (rise > 4 + 1e-9) continue;
+        const reach = airReachAny(rise, 'solid') * AIR_SAFETY;
+        if (reach <= 0) continue;
+        const hSlack = reach - gap;
+        if (!bestS || hSlack > bestS.hSlack) {
+          const tx = clamp(x, R0.x0, R0.x1);
+          const tz = clamp(z, R0.z0, R0.z1);
+          bestS = { leak: hSlack > 0, S: [x, +g[i].toFixed(2), z], T: [tx, +so.top.toFixed(2), tz], runUp: 14, onto: 'solid', gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +(4 - rise).toFixed(2) };
+        }
+      }
+    if (!any) return bestS;
     // (distance to the far side, to skip launch cells out of every reach)
     const dFar = new Float32Array(n).fill(1e6);
     for (let i = 0; i < n; i++) if (far[i]) dFar[i] = 0;
@@ -4118,7 +4648,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const ru = runUpAt(i, (dc * cs) / d, (dr * cs) / d);
         const reach = airReachAny(rise, onto) * AIR_SAFETY;
         if (reach <= 0) continue;
-        const gap = Math.max(0, d - cs);
+        const gap = edgeGap(dr, dc, cs);
         const hSlack = reach - gap;
         if (best && hSlack <= best.hSlack) continue;
         // (the flight must clear what lies between: nothing higher than 3.5 m over the higher end — the late double
@@ -4134,7 +4664,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         if (!best || hSlack > best.hSlack) best = { leak: hSlack > 0, S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], runUp: ru, onto, gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +((onto === 'terrain' ? 3.5 : 4) - rise).toFixed(2) };
       }
     }
-    return best;
+    return bestS && (!best || bestS.hSlack > best.hSlack) ? bestS : best;
   };
   // THE LIP RULE: every reached standable S on the low side within 30 m of a solid top T beyond the line (or of any
   // seal's top): T.y − S.y > lipReachMirror(gap) + LINE_TOP_MARGIN_MIRROR
@@ -4161,7 +4691,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
           const j = rr * C + cc;
           if (!isTop[j]) continue;
-          const gap = Math.max(0, Math.hypot(dr, dc) * cs - cs);
+          const gap = edgeGap(dr, dc, cs);
           const need = lipReachMirror(gap);
           if (need === -Infinity) continue;
           const slack = g[j] - g[i] - (need + LINE_TOP_MARGIN_MIRROR);
@@ -4281,7 +4811,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const rise = hj - g[i];
         if (rise > 4) continue;
         const reach = airReachAny(rise, kind[j] === 0 || wj ? 'terrain' : 'solid') * AIR_SAFETY;
-        if (Math.max(0, d - cs) > reach) continue;
+        if (edgeGap(dr, dc, cs) > reach) continue;
         const ftop = Math.max(g[i], hj) + 3.5;
         let fclear = true;
         for (let u = 1; u < d && fclear; u++) {
@@ -4328,7 +4858,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     }
     }
-    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
+    return { arena: id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen, air: airPair(seen, beyond, id), lip: lipPair(seen, beyond, sealOf.get(id) ?? null) };
     };
   for (const A of arenas.slice(0, -1)) {
     const p = A.pad!;
@@ -4917,7 +5447,7 @@ export function plantUndergrowth(
   b: LevelBuilder,
   biome: (x: number, z: number) => Biome,
   open: (x: number, z: number) => OpenReason | null,
-  rng: Rng,
+  rng0: Rng,
   keepOut: readonly Rect[] = [],
   /** Only here (e.g. within 30 m of a path: the ground a player walks and sees; the high country stays as it is). */
   near?: (x: number, z: number) => boolean,
@@ -4964,6 +5494,10 @@ export function plantUndergrowth(
   const thicketBlocked = new Map<number, boolean>();
   const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
   const od = openDistance(t, open, near);
+  // (A RANDOM STREAM PER CELL, from the pass's seed and the cell: a cell's planting never depends on what the cells
+  // before it drew — a tree of the next leg covering one cell at a leg's seam no longer shifts the whole leg's planting)
+  const base = Math.floor(rng0.next() * 2147483646) + 1;
+  let rng = rng0;
   const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock' | 'maple', x: number, z: number, tag?: string, scale = 1) => {
     b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
     const n = kind + (tag ? `:${tag}` : '');
@@ -4980,6 +5514,7 @@ export function plantUndergrowth(
   for (let r = 0; r < R; r++)
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
+      rng = new Rng((base ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0 || 1);
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
       // A FOREST WALK'S FRINGE (the lead: the verges the only clear strips): from the lantern verge outward the
@@ -5351,7 +5886,7 @@ export function benchRoads(tc: TerrainComposer, info: ReliefInfo, water: readonl
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const d = info.pathD[i];
-      if (!(d < BENCH.margin + BENCH.reach)) continue;
+      if (!(d < BENCH.margin + BENCH.reach) || !tc.inClip(i)) continue;
       const x = tc.originX + c * cs;
       const z = tc.originZ + r * cs;
       // (not at the hard lines — a stair's cut walls and rims stay as the containment rule set them — nor in a declared
@@ -5425,7 +5960,7 @@ export function paintSlopes(tc: TerrainComposer): { grass: number; earth: number
  * is decor only: the floor's cane rules (density caps, clumps, thicket zones) are for walkable ground; on the slopes the
  * rule is "no solid, no zone". Returns the counts per kind.
  */
-export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): Record<string, number> {
+export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean): Record<string, number> {
   const L = info.layout;
   const t = b.terrain;
   const feats = reliefFeatures(info);
@@ -5442,6 +5977,7 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
   const cs = 2;
   for (let z = t.originZ + 1; z < t.originZ + (t.rows - 1) * t.cellSize - 1; z += cs)
     for (let x = t.originX + 1; x < t.originX + (t.cols - 1) * t.cellSize - 1; x += cs) {
+      if (only && !only(x, z)) continue; // (a per-leg pass: its leg's cells only)
       const sl = b.hf.slopeDeg(x, z);
       if (sl < 46 || sl > 70) continue; // the toe's crease and the slide band (walkable ground keeps the floor's forest and its rules)
       const gi = Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize);
@@ -5511,7 +6047,7 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
       const B = info.layout.bounds;
       const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 22 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
-      if (info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
+      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
       else if (idx.some((w) => {
         const h = w.sample(x, z);
         return !!h && h.dist <= h.halfWidth + 3;
@@ -5573,17 +6109,18 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       return !!h && h.dist <= h.halfWidth + 3;
     });
   };
-  for (let pass = 0; pass < 4; pass++)
+  for (let pass = 0; pass < 4; pass++) {
     for (let r = 1; r < R - 1; r++)
       for (let c = 1; c < C - 1; c++) {
         const i = r * C + c;
         const ew = Math.min(H[i - 1], H[i + 1]);
         const ns = Math.min(H[i - C], H[i + C]);
         const up = Math.max(ew, ns);
-        if (up - H[i] < 3 || pathOrPad(i)) continue;
+        if (up - H[i] < 3 || !tc.inClip(i) || pathOrPad(i)) continue;
         H[i] = up;
         moved++;
       }
+  }
   return moved;
 }
 
@@ -5639,7 +6176,7 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const cd = info.containD[i];
-      if (cd > 20) continue;
+      if (cd > 20 || !tc.inClip(i)) continue;
       const x = tc.originX + c * cs;
       const z = tc.originZ + r * cs;
       if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12)) continue;
@@ -5772,6 +6309,19 @@ export function escarpmentFaces(terrain: TerrainData, layout: AscentLayout, info
   return out;
 }
 
+/** The Empress pavilion's body height over A2's floor (the world coder's `crimson-pavilion`, `arenas.ts`). */
+export const EMPRESS_PAVILION_H = 12.6;
+/**
+ * THE SOLIDS BEYOND A LINE that the air rule protects as landings (the Opus re-review of c6d6574: from past seal 1 the
+ * closure missed the Empress pavilion's roof by 0.26 m from a terrace edge, and from the roof went on past seal 2):
+ * A2's pavilion over its annex, its top at the court's y + EMPRESS_PAVILION_H. Each with the arena whose low side it
+ * must be out of reach from.
+ */
+export function lineSolids(layout: AscentLayout): { arena: string; rect: Rect; top: number }[] {
+  const a2 = layout.stops.find((q) => q.id === 'A2');
+  return a2?.annex?.length ? [{ arena: 'A2', rect: a2.annex[0], top: a2.y + EMPRESS_PAVILION_H }] : [];
+}
+
 /** The horizontal margin (m) every hard-line pair keeps beyond the motor's air reach × AIR_SAFETY (the lead's ruling). */
 export const AIR_MARGIN = 2;
 /** The least rise (m) from a launch to a landing `gap` m away (edge to edge) that no long jump makes, with AIR_MARGIN
@@ -5828,14 +6378,20 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
   };
   // (the gap is measured as the distance less a cell: the disk reaches one cell further, so every pair within the air
   // reach by that measure is seen)
-  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
+  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs * Math.SQRT2;
   const AR = Math.ceil(RAD / cs);
   const disk: [number, number, number][] = [];
   for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
   let lowered = 0;
   const cut = new Uint8Array(N);
   const declared = reliefFeatures(info).list.filter((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment')).map((f) => f.rect);
+  const arenaStops = L.stops.filter((q) => q.boss && q.pad);
+  const solidsBy = lineSolids(L).map((so) => {
+    const st = arenaStops.find((q) => q.id === so.arena)!;
+    return { ...so, ga: info.shelfIndex((st.pad!.x0 + st.pad!.x1) / 2, (st.pad!.z0 + st.pad!.z1) / 2) };
+  });
   for (const ga of groups) {
+    const solidsHere = solidsBy.filter((so) => so.ga === ga);
     // the far side's standable dry ground at its shelf's height, within RAD of the line
     const far = new Uint8Array(N);
     let any = false;
@@ -5847,7 +6403,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       far[i] = 1;
       any = true;
     }
-    if (!any) continue;
+    if (!any && !solidsHere.length) continue;
     // (the launch cells: the low side's ground a walker reaches from its paths and pads — never a crest above a slide
     // band, which nobody stands on — the reach flood then judges the rest, jumps included)
     const walk = new Uint8Array(N);
@@ -5890,13 +6446,23 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
       const z = tc.vz(r);
       if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1) || wet(x, z)) continue;
       let cap = Infinity;
-      for (const [dr, dc, d] of disk) {
+      for (const [dr, dc] of disk) {
         const rr = r + dr;
         const cc = c + dc;
         if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
         const j = rr * C + cc;
         if (!far[j]) continue;
-        cap = Math.min(cap, H[j] - safeRise(Math.max(0, d - cs)));
+        cap = Math.min(cap, H[j] - safeRise(edgeGap(dr, dc, cs)));
+      }
+      // (the solids beyond the line: edge to edge — the launch cell's far edge to the solid's nearest point)
+      for (const so of solidsHere) {
+        const R0 = so.rect;
+        const ddx = Math.max(R0.x0 - x, 0, x - R0.x1);
+        const ddz = Math.max(R0.z0 - z, 0, z - R0.z1);
+        const dd = Math.hypot(ddx, ddz);
+        if (dd > RAD) continue;
+        const gap = Math.max(0, dd - (dd > 0 ? (cs / 2) * ((Math.abs(ddx) + Math.abs(ddz)) / dd) : 0));
+        cap = Math.min(cap, so.top - safeRise(gap, 'solid'));
       }
       if (cap < H[i]) {
         H[i] = cap;
