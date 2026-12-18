@@ -904,3 +904,16 @@ are for the bots — a "decent" bot (0.25 s reactions, 20 % missed tells) and a 
 | `buildAscent`: layout table, arenas, paths, gates, foliage, spawns, route map | world structures coder |
 | The ascent's relief, river, cascade, pond and island; landforms off the paths | world terrain coder |
 | Shared: boss / ability tuning tables, the fire-field registry, `AbilityId` seams, arena gating | mechanics lead |
+
+### 11.6 Charging: a slow step while holding the pose
+
+User: "once charged for an attack you should just step slower while holding the pose".
+- From the first frame of the charge wind-up until release — at any charge level, fully charged included — the body
+  moves ONLY by the stick, at `COMBAT.chargeMoveSpeed` 1.4 m/s (40 % of walk speed) in any direction, reaching and
+  leaving that speed at `chargeStepAccel` (a step, not a drift). No sprint, slide, parkour or pull toward a target;
+  a run or dodge carried into the charge is braked (`chargeBrake`) to the step speed within ≈ 0.15 s.
+- The charge never releases by itself and never freezes the player: hold as long as you like, stepping.
+- Facing follows the lock target when locked, otherwise the camera yaw (the spin is aimed where you look).
+- Jump and dodge still cancel the charge (dodge-based combat); neither keeps charge.
+- Renderers: `anim: 'chargeWindup'` with `charge` 0..1 (1 = held, full) and the real body velocity — the legs can
+  plant each slow step. No new contract field.
