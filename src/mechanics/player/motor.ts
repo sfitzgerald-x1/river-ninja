@@ -26,7 +26,7 @@
 import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
-import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
+import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -359,7 +359,7 @@ export class Motor implements MotorView {
   /** v5.1: seconds until the next Phase step is allowed (PHASE_V51.stepLockout after an APPLIED step; 0 = ready). */
   phaseLockT = 0;
   /** v5.1: why the last phaseStep was blocked ('lockout' / 'airSteps' / 'geometry'); undefined when not blocked. */
-  phaseBlock: 'lockout' | 'airSteps' | 'geometry' | undefined = undefined;
+  phaseBlock: 'lockout' | 'airSteps' | 'state' | 'geometry' | undefined = undefined;
   private jumpCutArmed = false;
   lastJump: JumpKind | null = null;
   // --- sprint ---
@@ -819,8 +819,14 @@ export class Motor implements MotorView {
     // v5.1 (user: free steps, "two phases in the air for each jump"): the motor rate-limits the step itself —
     // PHASE_V51.stepLockout between two applied steps, at most airSteps per airborne period; a step refused here
     // costs nothing ('blocked') and moves nothing
-    const airStep = !this.grounded;
-    const gate = d.phaseStep ? (this.phaseLockT > 1e-9 ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
+    // v5.2 (review B3): an AIR step is anything but standing on dry ground the refill rule accepts — `grounded` alone is
+    // not enough (a skim is grounded; a 5 cm tread touched for one tick is grounded, then gone)
+    const airStep = !(this.grounded && this.stood && !this.skimming);
+    // v5.2 (review B1): a step is taken only from GROUND states, FREE AIR (airborne, not attached) and calm SWIMMING —
+    // never while a move lifts him or holds him on geometry (mantle / vault, ledge hang, climb, wall run / cling,
+    // hurt): a step out of a mantle kept its partial lift and enabled a double jump from it (an 8.2 m gate topped)
+    const freeState = this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge' || this.mode === 'air' || this.mode === 'airDash' || this.mode === 'swim';
+    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
     let phase = d.phaseStep && !gate ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
@@ -3314,6 +3320,25 @@ export class Motor implements MotorView {
   }
 
   /** The box overlaps a kill volume or a deep-water hazard zone (review B4: no grab / transfer / mantle into one). */
+  /**
+   * v5.2 (review B2): the box an end pose is judged by against hazard zones — the SAME volume the hazard itself uses
+   * (hazardBox): the body, or, when the end is under the water surface (a swimmer's or a submerged end), the whole water
+   * column under the footprint down to the bed — an authored boundary-water zone sits well under the surface.
+   */
+  private endHazardBox(ph: SimContext['physics'], h: number, p: Vec3): Box3 {
+    const b = this.bounds(h, p);
+    const w = ph.waterAt(p.x, p.z);
+    if (w && w.depth >= MOVE.shallowDepth && p.y < w.surfaceY - 0.02) b.min.y = Math.min(b.min.y, ph.groundHeight(p.x, p.z, p.y + 0.01).y);
+    return b;
+  }
+  /** v5.2 (B2): the end is clear of hazards as judged by endHazardBox — and of BOUNDARY WATER by PHASE_FIRE_CLEARANCE
+   *  sideways too, so the commit tick's own movement (≤ run speed) cannot carry him in (as for hostile fire, v4.9). */
+  private endInHazard(ph: SimContext['physics'], h: number, p: Vec3): boolean {
+    const b = this.endHazardBox(ph, h, p);
+    if (this.inHazard(b)) return true;
+    const c = PHASE_FIRE_CLEARANCE;
+    return ph.inZone(box3(b.min.x - c, b.min.y, b.min.z - c, b.max.x + c, b.max.y, b.max.z + c), 'deepWater');
+  }
   private inHazard(b: Box3): boolean {
     const ph = this.ctx.physics;
     return ph.inZone(b, 'killVolume') || ph.inZone(b, 'deepWater');
@@ -3821,11 +3846,11 @@ export class Motor implements MotorView {
       // under it is fine (he would be returned, unhurt)
       const airborneEnd = p.y - land.y > 0.06;
       if (airborneEnd) {
-        if (this.inHazard(this.bounds(h, p))) return false;
+        if (this.endInHazard(ph, h, p)) return false;
         return !(burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z }));
       }
       if (!this.standable(land)) return false;
-      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.endInHazard(ph, h, p)) return false;
       // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
       if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
       const w = ph.waterAt(land.x, land.z);
