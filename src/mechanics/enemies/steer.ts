@@ -73,12 +73,37 @@ export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: numbe
 }
 
 /**
+ * Bottom of an unwalkable (steeper than MAX_WALK_SLOPE_DEG) downhill TERRAIN slope that starts at x/z, followed along
+ * `dir` until it flattens or a solid takes over (≤ 12 m): the height the body would end up at. A walkable or rising
+ * spot returns its own height. Used so a near-vertical terrain drop is measured in full (S16), not step by step.
+ */
+export function steepDescentBottom(phys: PhysicsWorld, x: number, z: number, dir: Vec3, fromY: number): number {
+  let g = groundTop(phys, x, z, fromY);
+  if (g.solid || phys.terrain.normal(x, z).y >= WALK_NORMAL_Y) return g.y;
+  let y = g.y;
+  for (let s = 0.25; s <= 12; s += 0.25) {
+    const nx = x + dir.x * s;
+    const nz = z + dir.z * s;
+    g = groundTop(phys, nx, nz, y + MOVE.stepHeight);
+    if (g.solid || g.y > y + 1e-3) break;
+    y = g.y;
+    if (phys.terrain.normal(nx, nz).y >= WALK_NORMAL_Y) break;
+  }
+  return y;
+}
+
+/**
  * Is it safe for a ninja to stand with its feet over x/z when it now stands at `from`? False over a hazard zone or past a
  * drop deeper than STEER.maxDrop. Used for lunges and as the final check on every voluntary move.
  */
 export function safeFooting(phys: PhysicsWorld, from: Vec3, x: number, z: number): boolean {
   const top = groundTop(phys, x, z, from.y + MOVE.stepHeight + 0.05).y;
   if (from.y - top > STEER.maxDrop) return false;
+  const l = Math.hypot(x - from.x, z - from.z);
+  if (l > 1e-4 && from.y - top > MOVE.stepHeight * 0.25) {
+    const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
+    if (from.y - bottom > STEER.maxDrop) return false;
+  }
   return !hazardAt(phys, { x, y: top, z });
 }
 
@@ -154,6 +179,8 @@ export class Steering {
       const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
       const rise = g.y - pos.y;
       if (rise < -STEER.maxDrop) return { ok: false, jump };
+      // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
+      if (rise < -MOVE.stepHeight * 0.25 && !g.solid && pos.y - steepDescentBottom(phys, x, z, dir, pos.y + JUMP_CLEARANCE) > STEER.maxDrop) return { ok: false, jump };
       if (hazardAt(phys, { x, y: g.y, z }, STEER.hazardMargin)) return { ok: false, jump };
       const step = rise > MOVE.stepHeight;
       if (step && !g.solid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return { ok: false, jump }; // steep terrain = wall
