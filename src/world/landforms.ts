@@ -22,7 +22,7 @@ import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 import { MIN_SOLID_GAP, TREE } from './metrics';
 import { fbm, hash2, valueNoise } from './noise';
-import { siteTouching, type LandformCtx, type LandformHook, type Site } from './sites';
+import { siteDistance, siteTouching, type LandformCtx, type LandformHook, type Site } from './sites';
 import { rectXZ, terrainRangeExact, type CarveSample, type TerrainComposer } from './terrain';
 import { RiverIndex } from './water';
 
@@ -1003,7 +1003,7 @@ function placeRocks(b: LevelBuilder, ctx: LandformCtx): void {
     if (!slab) return;
     // a tor on the crest, at one end of the slab
     const tw = rng.range(-0.35, 0.35) * o.b;
-    const [t0x, t0z, t1x, t1z] = rect(uc - 4.2, uc - 1.2, tw - 1.5, tw + 1.5);
+    const [t0x, t0z, t1x, t1z] = rect(uc - 3.9, uc - 0.9, tw - 1.5, tw + 1.5); // overlaps the slab by 0.3 m (no hair gap)
     P.tryRock(t0x, t0z, t1x, t1z, rng.range(1.5, 2.2), 'rock', false, true);
     // boulders at the scarp foot and on the back slope
     for (let j = 0; j < 4; j++) {
@@ -1410,6 +1410,7 @@ function clearTrees(b: LevelBuilder, boxes: Box3[], gap: number): void {
 const CLEARED: number[] = [];
 
 function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: LandformFeature[], lines: FlowLine[]): void {
+  const crossings_ = P.sites.filter((s) => s.kind === 'crossing');
   const idx = new RiverIndex(river);
   const hf = P.hf;
   const p = river.points;
@@ -1422,6 +1423,10 @@ function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: 
   for (const k of order) {
     if (crossings >= 3) break;
     if (!calm(k) || !calm(k - 1) || !calm(k + 1)) continue;
+    // never a second, easier crossing near a bridge, a ford or a designed stepping-stone line (≥ 40 m from every crossing site)
+    const mx = p[k].x + (p[k + 1].x - p[k].x) * 0.5;
+    const mz = p[k].y + (p[k + 1].y - p[k].y) * 0.5;
+    if (crossings_.some((cs) => siteDistance(cs, mx, mz) < 40)) continue;
     const a = p[k];
     const c = p[k + 1];
     const z = a.y + (c.y - a.y) * 0.5;
