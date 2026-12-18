@@ -17,6 +17,13 @@ export class Library {
       // Keep the pelvis performance (weight transfer, tuck and hip sway), but
       // the simulation owns travel. Drop scale keys so armour can bulk the rig.
       clip.tracks = clip.tracks.filter((track) => !track.name.endsWith('.scale') && track.name !== 'root.position');
+      // Swim is authored at the surface, but the motor floats the root
+      // 0.45 m below it. Lift the shoulder line just above that plane.
+      // Pelvis-local +Z is up; adjusting the track blends through entry/exit.
+      if (clip.name === 'Swim_Fwd_Loop') {
+        const pelvis = clip.tracks.find((track) => track.name === 'pelvis.position')!;
+        for (let i = 2; i < pelvis.values.length; i += 3) pelvis.values[i] += 0.57; // 0.514 m at ninja scale
+      }
       this.clips.set(clip.name, clip);
     }
     const sources: T.SkinnedMesh[] = [];
@@ -78,8 +85,12 @@ export class Library {
 
 export async function loadLibrary() {
   const loader = new GLTFLoader();
+  // In a relative production build, both game.html and pages/*.html share
+  // the same dist/assets/ chunk. Resolve from that chunk, not the document.
+  const base = import.meta.env.BASE_URL;
+  const models = base === './' ? new URL(/* @vite-ignore */ '../models/', import.meta.url).href : `${base}models/`;
   const [body, moves] = await Promise.all(
-    ['body', 'moves'].map((name) => loader.loadAsync(`${import.meta.env.BASE_URL}models/ual-${name}.glb`)),
+    ['body', 'moves'].map((name) => loader.loadAsync(`${models}ual-${name}.glb`)),
   );
   return new Library(body, moves);
 }
