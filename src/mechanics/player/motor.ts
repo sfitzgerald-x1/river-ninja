@@ -669,7 +669,9 @@ export class Motor implements MotorView {
     this.mode = 'air';
     this.modeTime = 0;
     if (physics) {
-      placeOnGround(physics, this.pos, BODY_R);
+      // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height)
+      const q = this.placeBounded(this.pos, physics);
+      this.pos.y = q ? q.y : this.centreGround(this.pos, physics); // (refused: onto the ground under the centre)
       this.placed = true;
       this.resolveSupport(physics);
       if (this.isSafeSpotIn(physics, this.pos)) this.lastSafe = { ...this.pos };
@@ -944,7 +946,8 @@ export class Motor implements MotorView {
     if (dt !== undefined) this.lastDt = dt; // the UPCOMING step's dt: jumpBuffered projects through it (S2)
     if (this.placed) return;
     this.placed = true;
-    placeOnGround(ph, this.pos, BODY_R);
+    const q = this.placeBounded(this.pos, ph); // (M-RETURN 2: never lifted up a wall)
+    this.pos.y = q ? q.y : this.centreGround(this.pos, ph);
     this.resolveSupport(ph);
   }
 
@@ -3282,7 +3285,8 @@ export class Motor implements MotorView {
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = this.placeBounded(c, ph);
-    return p ? this.safePose(ph, p) : null;
+    // (M-RETURN 2: when the bound refuses the lift, the pose is judged where it actually STANDS — on the centre's ground)
+    return this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
   }
 
   /**
@@ -3293,7 +3297,14 @@ export class Motor implements MotorView {
   placeBounded(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = { ...c };
     placeOnGround(ph, p, BODY_R);
-    return p.y - c.y > MOVE.stepHeight + 1e-9 ? null : p;
+    // (the lift is measured from the ground under the CENTRE — an authored pose below the ground still rises onto it)
+    return p.y - this.centreGround(c, ph) > MOVE.stepHeight + 1e-9 ? null : p;
+  }
+
+  /** The feet height on the ground under the centre of `c` (reach 1.5 m up, as placeOnGround), never below `c`. */
+  centreGround(c: Vec3, ph: SimContext['physics']): number {
+    const g = ph.groundHeight(c.x, c.z, c.y + 1.5).y;
+    return Math.max(c.y, g + 0.01);
   }
 
   isSafeSpot(pos: Vec3): boolean {

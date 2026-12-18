@@ -77,3 +77,41 @@ describe('M-RETURN: a hazard return never lifts the player up a wall', () => {
     expect(Math.hypot(back!.x + 20, back!.z)).toBeLessThan(3.5);
   });
 });
+
+describe('M-RETURN 2: the last-resort reset never lifts the player', () => {
+  it('a 10 m-walled pool, no bank, no usable checkpoint; the designer spawn beside a second cliff (only the outer placement corners touch a 10 m shelf with a kill volume): ends at the spawn at y ≈ 0.01, ≤ 1 return, 0 further frames in a hazard', () => {
+    const cell = 0.035;
+    const xc = -15 + 144 * cell; // the cliff's last high node (x −9.96): the spawn's full-radius corner sits on it
+    const spawn = { x: xc + 0.35, y: 0.01, z: -7 };
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-15, -15, cell, 858, 858, (x, z) => {
+        if (Math.abs(x) <= POOL + 0.2 && Math.abs(z) <= POOL + 0.2) return 0; // the pool, walled all round
+        if (x > xc + 1e-6 && x <= -5 && z >= -10 && z <= -4) return 0; // the spawn's floor beside the second cliff
+        return 10;
+      });
+      l.zones = [pool(), { id: 992, kind: 'killVolume', box: box3(-15, 9.9, -10, xc + 0.1, 12, -4) } as Zone];
+      l.spawns.player = { ...spawn };
+      l.checkpoints = [];
+      l.bounds = { min: { x: -15, y: -10, z: -15 }, max: { x: 15, y: 40, z: 15 } };
+    };
+    const r = rig({ x: 0, y: 0.01, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    let returns = 0;
+    let after = 0;
+    let maxY = -Infinity;
+    let prev = { ...r.p.pos };
+    for (let i = 0; i < 100; i++) {
+      r.step({});
+      if (Math.hypot(r.p.pos.x - prev.x, r.p.pos.y - prev.y, r.p.pos.z - prev.z) > 1) returns++;
+      const b = r.p.bounds();
+      if (returns > 0 && (r.sim.physics.inZone(b, 'killVolume') || r.sim.physics.inZone(b, 'deepWater'))) after++;
+      if (returns > 0) maxY = Math.max(maxY, r.p.pos.y);
+      prev = { ...r.p.pos };
+    }
+    expect(returns).toBeLessThanOrEqual(1);
+    expect(after).toBe(0);
+    expect(r.p.pos.y).toBeLessThan(0.1);
+    expect(maxY, 'never lifted onto the shelf').toBeLessThan(0.5);
+    expect(Math.hypot(r.p.pos.x - spawn.x, r.p.pos.z - spawn.z)).toBeLessThan(0.5);
+  });
+});
