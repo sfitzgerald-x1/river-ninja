@@ -600,3 +600,88 @@ fixed; the lead sends the captain `READY`.
 - Parkour is automatic on contact — no "parkour key".
 - Lock-on is optional; soft targeting and aim assist make the mouse a loose pointer, not a precision tool.
 - Double jump: yes. Shogun assassination: a one-time 30 % ambush. Health: slow regen out of combat + checkpoint heal.
+
+## 9. Design pass 3 — lean into parkour, a believable valley, enemy classes
+
+User feedback after playing the valley: the terrain is "a bit plain" and "some of the structures dont really make a
+lot of sense"; "the parkour feeling is a bit limited … we should lean into it"; "why would a fort have ladders? We
+could have vines or some other more natural climbing path that is guarded by ranged enemies you need to clear"; "the
+bamboo forests should hide you when you enter them"; enemies need "variance and class differences" — one class that
+teleports "after seeing you and leap[s] out at you from somewhere invisible (using an ink swipe as the area it spawns
+from)", and some "ranged weapons to discourage just running up and slashing". Contract (main): `NinjaClass`,
+`EnemySpawn.class`, `CharacterView.ninjaClass` / `presence`, `GameEvents.teleport`, projectile kind 'arrow',
+material 'vine', zone 'thicket'.
+
+### 9.1 Shared rules (`src/mechanics/shared`)
+
+- **Thicket** (`perception.concealment`, `movementNoise`): a body inside a 'thicket' zone is hidden whether it sneaks
+  or not; 'grass' hides only a sneaking one. Hidden = seen only within `STEALTH.hiddenRevealRange` (2.5 m). Attacking,
+  throwing or taking a hit inside a thicket reveals for `thicketRevealTime` (1.5 s). Sprinting through a thicket
+  rustles (`noiseThicketSprint` 13 m, louder than an open sprint); running 7 m; walking and sneaking as in the open.
+  Enemies that saw the player enter keep the last perceived position and search the grove on foot.
+- **Classes**: `byClass({ blade, archer, phantom })` builds the ninja factory (a missing class falls back to blade);
+  `classVariance(spawnId)` gives every ninja ± 8 % speed and ± 15 % attack cooldown, stable per spawn.
+- **Arrows**: `ShurikenSpec.kind: 'arrow'` through the combat kit's projectile factory — same rules as a shuriken
+  (dodge i-frames, cut by a sword swipe, sticks in solids), own speed / gravity / radius (`ARCHER.arrow*`).
+- **Out of view** (`perception.inPlayerView`): what the player's camera (`PlayerActor.camera()`) looks at; phantoms
+  appear where it is false.
+
+### 9.2 Enemy classes (`ARCHER`, `PHANTOM` in tuning.ts)
+
+| | blade | archer | phantom |
+|---|---|---|---|
+| HP | 40 | 24 | 24 |
+| Light hits | flinch + 0.5 s immunity | always flinch | always flinch |
+| Role | melee tokens, ring, pincer, pursuit | ranged pressure from high ground | ambush from out of view |
+
+- **Archer.** Holds a band 12–26 m from the perceived player (never draws beyond 30 m); the draw is a 0.9 s 'shoot'
+  telegraph visible the whole time; the aim freezes 0.25 s before release and leads half the perceived velocity, so
+  standing still is hit and a sidestep, a sprint-carve or a dodge in the last quarter second is not. Arrow: 34 m/s,
+  light arc, 1 pip, dodgeable, cut by a swipe. 2.2–3.2 s between shots; arrows of one squad arrive ≥ 0.8 s apart.
+  Player within 7 m → it breaks off and repositions at 6.5 m/s (slower than a run: you can catch it) — unless it is on
+  a perch ≥ 2 m above the player, which it holds until the player is on its surface. Cornered: a 0.6 s telegraphed
+  dagger jab, 1 pip, 1.0 s recovery. Archers never throw shurikens and never take melee tokens. An archer that cannot
+  see the player does not shoot (perception rules as for blades); it can be assassinated like any ninja.
+- **Phantom.** 0.6 s after going alert: vanish (0.35 s, `teleport` 'vanish', presence → 0) → 0.5 s gone → the ink-swipe
+  portal opens at the appear point (`teleport` 'appear', 0.5 s tell, presence → 1, hittable from presence 0.5) → leap
+  out of it (0.3 s) into a 2 m, 120° strike, 1 pip → 1.1 s recovery on the ground (the punish window) → 5 s cooldown,
+  during which it keeps to the squad's ring and does not melee. The appear point is 4.5–7.5 m from the player's
+  perceived position, on standable ground or a solid top with the body volume free, outside hazards, with a clear line
+  to the player's chest, and out of view: outside ± 60° of the camera yaw, or occluded from the camera, or ≥ 2 m above
+  the player. No valid point after 3 tries → it fights as a blade until one exists. One phantom per squad teleports at
+  a time; its strike reserves the squad's slash spacing (0.25 s). Unaware phantoms are assassinated like any ninja.
+- **Mixed squads** keep the existing fairness: melee tokens for blades (and a phantom's strike), shot spacing for
+  archers, every hit preceded by a telegraph of its real duration.
+
+### 9.3 Movement — parkour flow (movement v3)
+
+Chained moves keep speed; nothing new needs a key (left hand + mouse rule).
+
+| Move | Rule |
+|---|---|
+| Flow window | after any parkour move (vault, mantle, wall run, wall jump, ledge leap, slide, long jump) the overspeed bleed pauses for 0.8 s and resets with each further move: a chain keeps its top speed |
+| Speed vault | obstacles ≤ 1.25 m at ≥ run speed: no slowdown at all; thin fences / rails (≤ 0.4 m thick) are cleared in one arc |
+| Speed mantle | reaching a ledge with ≥ run speed toward it: 0.25 s pull-over (0.5 s standing), leaving at run speed |
+| Wall-run chain | a wall jump onto another wall (opposite, or the next one along) starts a fresh run at full run time and keeps speed; alternating walls chain indefinitely (same wall twice needs ground, as today) |
+| Wall run up after a jump | airborne, head-on (≤ 30°) into a PLAIN wall while rising or within 0.15 s of the apex: run straight up ≤ 2.5 m more, then ledge grab if an edge is in reach (edges up to ≈ 6 m). Climbable faces climb instead (unchanged); never on trees |
+| Ledge shimmy | hanging: A / D move along the edge at 2.5 m/s and around outside corners; Space + A / D leaps sideways along the wall |
+| Long jump | a sprint jump taken within 0.12 s of a roof / ledge edge: + 12 % horizontal speed and a flatter arc (≈ 7.5 m gap at sprint speed) |
+| Vines | `material: 'vine'` solids are ordinary climbable faces (jump on, 4-way climb); climb speed on vines × 1.15 |
+
+### 9.4 World — a believable, parkour-first valley (world v3)
+
+- **Nothing abstract.** Every surface the player runs, jumps or climbs on is a recognisable thing: houses, sheds,
+  garden walls, fences, drying racks, torii, watchtowers, bridges and their rails, ruins, rock faces, cliff ledges,
+  boulders, fallen logs, trees. The free-standing wall-run walls in the rapids and the floating gorge ledges are
+  replaced by such things or removed.
+- **Routes.** Each region has a HIGH route (roofs, wall tops, ledges, branches, beams) and a LOW route (paths, grass,
+  thickets, river bank); the high route is the fast one. Lines are built from the movement table: wall run → wall jump
+  → ledge → speed mantle → long jump. The validator walks each declared line with the real player.
+- **Forts are climbed into.** No ladders, lattices or trellises: vines on old walls and rock, rough stone, roots on
+  cliffs. Every vine route is covered by 1–2 archers on wall-walks, towers or perches with a sight line to it and a
+  stealth way to reach or bypass each archer.
+- **Terrain variety.** Rock outcrops and boulders, stepped terraces, ravines and gullies, overhangs, natural arches,
+  fallen-log bridges, varied slope bands, rapids with rocks. No flat empty meadow larger than ≈ 25 × 25 m.
+- **Thickets.** Every bamboo grove ≥ 6 × 6 m is a 'thicket' zone sized to what is drawn.
+- **Spawns.** Squads of 3+ carry 1 archer (2 in squads of 5+) on their high ground; a few phantoms in groves, on
+  village roofs and near the forts.
