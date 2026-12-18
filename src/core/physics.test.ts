@@ -139,6 +139,67 @@ describe('PhysicsWorld 3D', () => {
     if (tl.terrainHeight(34, 20) > from.y) expect(tl.raycast(from, { x: 34, y: from.y, z: 19.72 + 34 / 60 })).not.toBeNull();
   });
 
+  it('resolves against the nearest blocking solid first (a dynamic solid in front of a farther static never embeds the body)', () => {
+    const l = { ...flat(), solids: [{ id: 50, box: box3(-3, -1, 15, 3, 1, 15.2), material: 'stone' as const }] };
+    const w = new PhysicsWorld(l);
+    w.setDynamicSolids([{ id: 51, box: box3(-1, 0.6, 14.97, 1, 3, 17), material: 'wood' }]);
+    const b = body(0, 0.001, 14.61, 0, 0, 3);
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    // the dynamic solid's near face is at 14.97: the body (radius 0.35) must stop at or before 14.62
+    expect(b.pos.z).toBeLessThanOrEqual(14.97 - 0.35 + 1e-6);
+  });
+
+  it('a round stem whose box starts nearer but whose bark is farther does not pre-empt a nearer wall', () => {
+    const l = { ...flat(), solids: [
+      { id: 1, box: box3(-3, -1, 15, 3, 1, 15.2), material: 'stone' as const },
+      { id: 6, box: box3(-1.3, 1.1, 14.8, 0.7, 3, 16.8), material: 'wood' as const, shape: 'cylinder' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const b = body(0.67, 0.001, 14.54, 0, 0, 8.5);
+    b.radius = 0.35;
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    expect(b.pos.z).toBeGreaterThan(14.6); // it advanced to the wall
+    expect(b.pos.z).toBeLessThanOrEqual(15 - 0.35 + 1e-6); // and stopped at the wall's face
+  });
+
+  it('a low lip in front of a higher (still steppable) step does not stall the body', () => {
+    const l = { ...flat(), solids: [
+      { id: 70, box: box3(-1, 0, 14.97, 1, 0.15, 15), material: 'stone' as const },
+      { id: 71, box: box3(-1, 0, 15, 1, 0.3, 16), material: 'stone' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const b = body(0, 0.001, 14.61, 0, 0, 3);
+    let grounded = true;
+    for (let i = 0; i < 12; i++) {
+      b.vel.z = 3;
+      b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+      grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+    }
+    expect(b.pos.y).toBeGreaterThan(0.29);
+    expect(b.pos.z).toBeGreaterThan(14.9);
+  });
+
+  it('a step-up onto a low box still runs the steep-terrain checks', () => {
+    const l = { ...flat(), solids: [{ id: 80, box: box3(-1, 0, 14.98, 1, 0.1, 15.5), material: 'stone' as const }],
+      terrain: terrainFromFn(-20, -20, 0.5, 81, 81, (_x, z) => Math.max(0, z - 15) * 3) };
+    const w = new PhysicsWorld(l);
+    const b = body(0, 0.001, 14.61, 0, 0, 6);
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    expect(b.pos.z).toBeLessThan(14.65); // blocked by the steep (71.6°) terrain rising at the lead edge
+  });
+
+  it('a ray aimed exactly along the seam between two coplanar boxes still hits the wall', () => {
+    const l = { ...flat(), solids: [
+      { id: 60, box: box3(-2, 0, 10, 0, 3, 11), material: 'stone' as const },
+      { id: 61, box: box3(0, 0, 10, 2, 3, 11), material: 'stone' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const h = w.raycast({ x: 0, y: 1.5, z: 5 }, { x: 0, y: 1.5, z: 10.1 });
+    expect(h).not.toBeNull();
+    expect(h!.point.z).toBeCloseTo(10, 5);
+    expect(w.lineOfSight({ x: 0, y: 1.5, z: 5 }, { x: 0, y: 1.5, z: 10.1 })).toBe(false);
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });
