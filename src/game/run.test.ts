@@ -183,22 +183,16 @@ describe('RunTracker (four-boss run, share to X)', () => {
 });
 
 describe('levelLink: the shared game link opens the level that was played', () => {
-  const base = 'https://example.test/river-ninja/game.html';
-  it('the valley (default) shares the bare link', () => {
+  const base = 'https://example.com/river-ninja/';
+  it('a seed-1 run shares the bare link; another seed carries only ?seed', () => {
     expect(levelLink(base, new URLSearchParams(''))).toBe(base);
+    expect(levelLink(base, new URLSearchParams('seed=3&yaw=1&test=1&at=A2-entry'))).toBe(`${base}?seed=3`);
+    expect(levelLink(`${base}?ref=x`, new URLSearchParams('seed=2'))).toBe(`${base}?ref=x&seed=2`);
+    expect(levelLink(`${base}#play`, new URLSearchParams('seed=2'))).toBe(`${base}?seed=2#play`);
   });
-  it('an ascent run shares ?level=ascent (+ a non-default seed), never practice params', () => {
-    expect(levelLink(base, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
-    expect(levelLink(base, new URLSearchParams('level=ascent&seed=3&yaw=1&test=1'))).toBe(`${base}?level=ascent&seed=3`);
-    expect(levelLink(`${base}?ref=x`, new URLSearchParams('level=ascent'))).toBe(`${base}?ref=x&level=ascent`);
-  });
-  it('a VITE_GAME_URL override with a fragment or its own level/seed: params set before the fragment, never duplicated', () => {
-    expect(levelLink(`${base}#play`, new URLSearchParams('level=ascent&seed=2'))).toBe(`${base}?level=ascent&seed=2#play`);
-    expect(levelLink(`${base}?level=valley&seed=9`, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
-  });
-  it('a valley run strips a stale level/seed from the base, keeping unrelated params and the fragment', () => {
+  it('a stale level/seed in the base is removed, keeping unrelated params and the fragment', () => {
     expect(levelLink(`${base}?level=ascent&seed=9#play`, new URLSearchParams(''))).toBe(`${base}#play`);
-    expect(levelLink(`${base}?ref=x&level=ascent`, new URLSearchParams('level=valley'))).toBe(`${base}?ref=x`);
+    expect(levelLink(`${base}?ref=x&level=valley`, new URLSearchParams(''))).toBe(`${base}?ref=x`);
   });
 });
 
