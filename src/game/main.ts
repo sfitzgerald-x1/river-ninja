@@ -22,7 +22,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePoint, shrinesOf } from './resume';
-import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -306,13 +306,8 @@ function writeSave(): void {
 }
 // unload flushes always land when anything changed (no time throttle: a reload right after an event save must keep the
 // newer clock, kills and pickups)
-window.addEventListener('pagehide', () => {
-  writeSave(); // the final flush, then let the next tab become the writer
-  store.release();
-});
-window.addEventListener('pageshow', (e) => {
-  if (e.persisted) void store.acquire(); // back from the bfcache: ask for the lock again
-});
+// pagehide: the final flush, then the lock goes (the next page becomes the writer); a bfcache restore reloads (never resumed)
+bindPageLifecycle(window, store, () => writeSave(), () => location.reload());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') writeSave();
 });

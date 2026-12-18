@@ -6,6 +6,7 @@ import {
   RunStore,
   applySaveToLevel,
   fortGroups,
+  bindPageLifecycle,
   isPractice,
   levelKey,
   parseSave,
@@ -51,12 +52,6 @@ const brokenStorage: SaveStorage = {
     throw new Error('QuotaExceededError');
   },
   removeItem: () => {
-    throw new Error('SecurityError');
-  },
-  get length(): number {
-    throw new Error('SecurityError');
-  },
-  key: () => {
     throw new Error('SecurityError');
   },
 };
@@ -250,29 +245,6 @@ describe('run save', () => {
     expect(resumeOf(mem)).toBeNull();
   });
 
-  it('migrates old per-session keys: the furthest live run becomes the single key, the rest are deleted', async () => {
-    const mem = new MemStorage();
-    const base = saveKey(KEY);
-    // round-4 records: a dead run (below a newer clear), a live behind run, the live furthest run
-    mem.map.set(`${base}.old`, JSON.stringify({ ...sample({ time: 900, bosses: 3 }), floor: 0 }));
-    mem.map.set(`${base}.clear`, JSON.stringify({ cleared: true, rev: 1, session: 'clear', at: 5 }));
-    mem.map.set(`${base}.behind`, JSON.stringify({ ...fresh0({ time: 20 }), floor: 5 }));
-    mem.map.set(`${base}.ahead`, JSON.stringify({ ...sample({ time: 60, bosses: 1, beaten: [{ fortId: 1, boss: 'banditKing' }], rung: [], shrines: [4], shrine: 4 }), floor: 5 }));
-    for (let i = 0; i < 300; i++) mem.map.set(`${base}.reload${i}`, JSON.stringify({ cleared: true, rev: 1, session: `r${i}`, at: 1 }));
-    mem.map.set(`river-ninja.run.ascent.33.x`, 'other seed: untouched');
-    const { saved, role } = await page(mem, new FakeLocks());
-    expect(role).toBe('writer');
-    expect(saved).toMatchObject({ time: 60, bosses: 1 }); // not the dead 900 s run
-    expect([...mem.map.keys()].filter((k) => k.startsWith(base + '.') || k === base)).toEqual([base]); // bounded: one key
-    expect(mem.map.has('river-ninja.run.ascent.33.x')).toBe(true);
-    expect(resumeOf(mem)).toMatchObject({ time: 60, bosses: 1 });
-    // an old tombstone in the single key is just "no run"
-    const mem2 = new MemStorage();
-    mem2.map.set(base, JSON.stringify({ cleared: true, rev: 3, session: 's', at: 9 }));
-    expect((await page(mem2, new FakeLocks())).saved).toBeNull();
-    expect(mem2.map.size).toBe(0);
-  });
-
   it('no navigator.locks: a best-effort single writer (load, save, clear)', async () => {
     const mem = new MemStorage();
     const { store, role } = await page(mem, null);
@@ -321,17 +293,6 @@ describe('run save', () => {
     expect(store.write({ ...newer, time: 735.5 })).toBe(true);
   });
 
-  it('a bfcache restore re-acquires the lock and keeps writing its own run', async () => {
-    const mem = new MemStorage();
-    const locks = new FakeLocks();
-    const a = await page(mem, locks);
-    a.store.write(fresh0());
-    a.store.release(); // pagehide
-    await flush();
-    expect(await a.store.acquire()).toBe('writer'); // pageshow (persisted)
-    expect(a.store.write(fresh0({ time: 12 }))).toBe(true);
-  });
-
   it('private mode / quota failures never crash: the run just goes unsaved', async () => {
     const s = new RunStore(brokenStorage, KEY, false, new FakeLocks());
     expect(s.load()).toBeNull();
@@ -361,6 +322,86 @@ describe('run save', () => {
     expect(resumeOf(mem)).toBeNull();
     expect(store.write({ ...sample(), time: 999 })).toBe(false); // the pagehide after the victory
     expect(resumeOf(mem)).toBeNull();
+  });
+
+  it('a bfcache-restored document reloads: no write, no lock use from the old document', async () => {
+    const mem = new MemStorage();
+    const locks = new FakeLocks();
+    let requests = 0;
+    const counting: LockManagerLike = { request: (n, o, cb) => (requests++, locks.request(n, o, cb)) };
+    const store = new RunStore(mem, KEY, false, counting);
+    store.load();
+    expect(await store.acquire()).toBe('writer');
+    const handlers: Record<string, (e: { persisted?: boolean }) => void> = {};
+    let reloads = 0;
+    let flushes = 0;
+    bindPageLifecycle({ addEventListener: (t, fn) => void (handlers[t] = fn) }, store, () => (flushes++, store.write(fresh0({ time: 20 }))), () => reloads++);
+    handlers.pagehide({ persisted: true }); // into the bfcache: the final flush, then the lock goes
+    expect(flushes).toBe(1);
+    expect(resumeOf(mem)?.time).toBe(20);
+    await flush();
+    expect(locks.held.size).toBe(0);
+    expect(store.role).toBe('gone');
+    // another tab takes over and saves further
+    const next = await page(mem, locks);
+    expect(next.role).toBe('writer');
+    next.store.write(fresh0({ time: 450 }));
+    // the old document comes back from the bfcache: it reloads before anything else
+    mem.writes = 0;
+    handlers.pageshow({ persisted: true });
+    expect(reloads).toBe(1);
+    expect(store.write(fresh0({ time: 13 }))).toBe(false); // (even if it tried)
+    expect(store.clear(false)).toBe(false);
+    expect(store.finish()).toBe(false);
+    expect(await store.acquire()).toBe('gone');
+    expect(requests).toBe(1); // never asked for the lock again
+    expect(mem.writes).toBe(0);
+    expect(resumeOf(mem)?.time).toBe(450);
+    handlers.pageshow({ persisted: false }); // a normal first show: nothing
+    expect(reloads).toBe(1);
+  });
+
+  it('a lock granted after pagehide is handed straight back and never takes ownership', async () => {
+    const mem = new MemStorage();
+    let grant: ((lock: unknown) => Promise<void> | void) | null = null;
+    let returned: unknown = 'unset';
+    const slow: LockManagerLike = {
+      request: (_n, _o, cb) => {
+        grant = cb;
+        return new Promise(() => {});
+      },
+    };
+    const store = new RunStore(mem, KEY, false, slow);
+    store.load();
+    store.clear(false); // even a pending ?newrun
+    const role = store.acquire();
+    store.release(); // pagehide before the grant
+    returned = grant!({ name: 'late' }); // the late grant
+    expect(returned).toBeUndefined(); // released at once (no held promise)
+    expect(await role).toBe('gone');
+    expect(store.active).toBe(false);
+    mem.map.set(saveKey(KEY), serializeSave(sample({ time: 300 })));
+    expect(store.write(fresh0())).toBe(false);
+    expect(resumeOf(mem)?.time).toBe(300); // the pending ?newrun never wiped it
+  });
+
+  it('there is no migration: keys other than this level + seed are never read, written or deleted', async () => {
+    const mem = new MemStorage();
+    const base = saveKey(KEY);
+    const others: [string, string][] = [
+      [`${base}.tab-A`, JSON.stringify({ ...sample({ time: 900 }), floor: 0 })], // a round-4 per-session leftover
+      [`${base}.clear`, JSON.stringify({ cleared: true, rev: 1, session: 'x', at: 5 })],
+      ['river-ninja.run.ascent.1.234e+21', serializeSave({ ...sample(), seed: 1 })], // another seed, odd-looking key
+      ['river-ninja.run.ascent.33', serializeSave({ ...sample(), seed: 33 })],
+    ];
+    for (const [k, v] of others) mem.map.set(k, v);
+    const { store, saved } = await page(mem, new FakeLocks());
+    expect(saved).toBeNull(); // the leftovers are not this level + seed's save
+    store.write(fresh0());
+    store.clear(false);
+    store.write(fresh0({ time: 2 }));
+    store.finish();
+    for (const [k, v] of others) expect(mem.map.get(k)).toBe(v);
   });
 
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {
