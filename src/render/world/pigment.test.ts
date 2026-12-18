@@ -44,6 +44,22 @@ describe('ink terrain', () => {
     expect(new Set(edges.values())).toEqual(new Set([2]));
   });
 
+  it('gives a non-grid aligned plateau one surface, including shared edges and stitched cells', () => {
+    const data = terrainFromFn(0, 0, 2, 9, 9, (x, z) => x < 2 && z < 2 ? 3 : 4);
+    const source = data.heights.slice();
+    const mesh = ground(data, new T.MeshBasicMaterial(), [2.15, 6.43].map((z, id) => ({
+      id, material: 'rock', box: { min: { x: 3.76, y: -5, z }, max: { x: 9.66, y: 4, z: id ? 9.9 : 6.43 } },
+    })));
+    expect(data.heights).toEqual(source);
+    const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+    for (const z of [2.15, 3.99, 6.42, 6.43, 6.46, 9.9]) for (let x = 3.76; x < 9.67; x += .1) {
+      ray.ray.origin.set(x, 6, z);
+      expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(3.976, 5);
+    }
+    ray.ray.origin.set(13, 6, 13);
+    expect(ray.intersectObject(mesh)[0].point.y).toBe(4);
+  });
+
   it('partitions a large field without dropping triangles or duplicating attributes', () => {
     const source = new T.Mesh(new T.PlaneGeometry(512, 512, 256, 256).rotateX(-Math.PI / 2), new T.MeshBasicMaterial());
     const tiles = terrainTiles(source);

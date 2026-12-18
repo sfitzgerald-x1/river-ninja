@@ -131,13 +131,13 @@ pocOverlay('Movement & Parkour', [
   'W A S D: move (camera-relative)',
   'Sword: left click or F (hold to charge the spin) · shuriken: right click or R · assassinate: E · lock-on: Q',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
-  'Shift tap: dodge roll / air dash (i-frames) · hold Shift or X: sprint (latches while you keep moving)',
-  'C or Ctrl: sneak (hold, slow) · slide (press while running) · let go of a wall / ledge',
+  'Shift: dodge roll / air dash at once (i-frames) · keep holding and you sprint out of the roll · X: sprint without a roll (only while held)',
+  'Hold Left Ctrl or tap C to toggle sneak · press while running to slide · release a wall / ledge',
   'Jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall) · running into a climbable face just stops you · run into plain walls to wall-run (along or up; along climbable ones only at an angle; never on trees)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Scripted demos: add ?demo=sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -187,6 +187,16 @@ const hold = (i: InputState, ...as: Action[]) => {
 let demoJumped = false;
 let demoRan = false;
 const DEMOS: Record<string, Demo> = {
+  sprint: {
+    // a slalom on the meadow: X held, the stick swinging ± 45° every 0.3 s (carved turns keep the speed)
+    start: { pos: { x: -20, y: 0, z: -8 }, yaw: 0 },
+    drive(i) {
+      i.down.sprint = true;
+      const side = Math.floor(sim.time / 0.3) % 2 === 0 ? 1 : -1;
+      i.move = { x: side * Math.SQRT1_2, y: Math.SQRT1_2 };
+      i.cameraYaw = 0;
+    },
+  },
   swim: {
     start: { pos: { x: -6, y: -1.4, z: 50 }, yaw: 0 },
     drive(i) {
@@ -383,7 +393,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, pv: CharacterView) {
   const lines = [
     `mode ${m.mode}  anim ${pv.anim}  t ${pv.animTime.toFixed(2)}  progress ${pv.animProgress.toFixed(2)}`,
     `speed ${m.speedXZ().toFixed(1)} m/s  vy ${m.vel.y.toFixed(1)}  ${m.grounded ? 'grounded' : 'airborne'}  height ${m.height.toFixed(2)}`,
-    `sprint ${m.sprinting ? 'ON' : 'off'}  latch ${m.sprintLatched ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
+    `sprint ${m.sprinting ? 'ON' : 'off'}  held ${m.sprintHeld ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
     `coyote ${(m.coyoteLeft() * 1000).toFixed(0)} ms  buffer ${(m.bufferLeft() * 1000).toFixed(0)} ms  dodge cd ${(m.dodgeCd * 1000).toFixed(0)} ms`,
     `i-frames ${m.dodgeInvulnerable ? 'YES' : 'no'}  wall n ${n ? fmt(n) : '—'}  climbDir ${pv.climbDir ? `${pv.climbDir.x.toFixed(1)},${pv.climbDir.y.toFixed(1)}` : '—'}`,
     `HP ${player.hp()}/${player.maxHp()}  pos ${fmt(m.pos)}  next T: ${FEATURES[(featureIdx + 1) % FEATURES.length].name}`,

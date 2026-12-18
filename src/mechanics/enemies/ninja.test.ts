@@ -7,6 +7,7 @@ import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { findAssassinationTarget } from '../shared/perception';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { NINJA_AI, squadFor, squadsOf } from './index';
+import { ringRadius } from './tactics';
 import { at, flatLevel, hold, setup, solid, spawn, timeToAlert } from './testkit';
 
 const ATTACK_ACTIONS = new Set(['windup', 'strike', 'recover']);
@@ -296,7 +297,8 @@ describe('melee', () => {
     for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
     w.run(0.1);
     expect(n.debug().action).toBe('windup');
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 4 }));
+    // a shuriken: the base hurt reaction (a sword hit would trigger the TACTICS back-step, tested in tactics.test.ts)
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: NINJA.hp - 1, knockback: 4 }));
     expect(n.debug().action).toBe('hurt');
     expect(squadFor(w.sim.physics, 1).melee.has(n.id)).toBe(false);
     const t0 = w.sim.time;
@@ -359,7 +361,7 @@ describe('squad', () => {
     for (const n of w.ninjas) sq.ringSlot(n.id, 1); // everyone joins the ring
     const slots = w.ninjas.map((n) => sq.ringSlot(n.id, 2)!); // one assignment pass for the whole ring
     const bearings = slots.map((s) => yawOf({ x: s.x - center.x, y: 0, z: s.z - center.z })).sort((a, b) => a - b);
-    for (const s of slots) expect(distXZ(s, center)).toBeCloseTo(NINJA.ringRadius, 5);
+    for (const s of slots) expect(distXZ(s, center)).toBeCloseTo(ringRadius(), 5);
     const gaps = bearings.map((b, i) => (i === 0 ? bearings[0] + 2 * PI - bearings[bearings.length - 1] : b - bearings[i - 1]));
     for (const g of gaps) expect(g).toBeGreaterThan((2 * PI) / 7 - 1e-6);
   });

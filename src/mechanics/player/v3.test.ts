@@ -11,7 +11,7 @@ import { createNinja } from '../enemies';
 import type { EnemyActor } from '../shared/enemy';
 import { FREE, type MotorDirective, type MotorMode, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
-import { jumpOnto, rig, type InputSpec, type Rig } from './testkit';
+import { jumpOnto, rig, type InputSpec, type Rig, onTop, reach } from './testkit';
 
 const DT = FIXED_DT;
 const NORTH = 0; // camera yaw: forward = +Z
@@ -160,7 +160,7 @@ describe('(II) climbing starts only from the air', () => {
   });
   it("the lead's tree (0.7 m, 5.5 m): jump on, climb, auto-mantle onto the 0.7 m perch and stand; drop off", () => {
     const r = rig({ x: -22, y: 0, z: 3.5 }, { yaw: NORTH, level: trees });
-    const n = r.until(() => r.p.motor.mode === 'ground' && r.p.pos.y > 5.4, jumpOnto(), 600);
+    const n = reach(r, () => onTop(r, 5.5, (s) => s.id === TREE.id), jumpOnto(), 600, 'standing on the 0.7 m perch');
     expect(n).toBeGreaterThan(0);
     expect(r.p.pos.y).toBeCloseTo(5.5, 1);
     r.run(30); // stand there
