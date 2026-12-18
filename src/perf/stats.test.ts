@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Rail, lookAround } from './route';
+import { Rail, lookAround, railSections, resolveSection, sectionAt } from './route';
 import { percentile, summarize } from './stats';
 
 describe('frame stats', () => {
@@ -49,5 +49,34 @@ describe('route rail', () => {
       expect(Math.abs(l.yaw)).toBeLessThanOrEqual(0.95 + 1e-9);
       expect(l.pitch).toBeLessThan(0);
     }
+  });
+});
+
+describe('route sections (the ascent route labels each path at its END)', () => {
+  // path A noted at both ends (0 and 10), path B ends at 25, path C at 40, then an unnoted tail to 45
+  const rail = new Rail([
+    { x: 0, z: 0, note: 'A' },
+    { x: 0, z: 10, note: 'A' },
+    { x: 0, z: 25, note: 'B' },
+    { x: 0, z: 40, note: 'the shrine alley' },
+    { x: 0, z: 45 },
+  ]);
+  const secs = railSections(rail);
+  it('a section runs from the previous note to its own and is named by the note that ends it', () => {
+    expect(secs).toEqual([
+      { name: 'A', from: 0, to: 10 },
+      { name: 'B', from: 10, to: 25 },
+      { name: 'the shrine alley', from: 25, to: 40 },
+      { name: '(route end)', from: 40, to: 45 },
+    ]);
+    expect(sectionAt(secs, 0).name).toBe('A');
+    expect(sectionAt(secs, 10).name).toBe('A');
+    expect(sectionAt(secs, 10.1).name).toBe('B');
+    expect(sectionAt(secs, 44).name).toBe('(route end)');
+  });
+  it('until resolves to the ENTRY of the section (not its exit), ahead of the start, or says why not', () => {
+    expect(resolveSection(secs, 'shrine ALLEY')).toEqual({ section: { name: 'the shrine alley', from: 25, to: 40 } });
+    expect(resolveSection(secs, 'nowhere')).toHaveProperty('error');
+    expect(resolveSection(secs, 'B', 12)).toHaveProperty('error'); // B's entry (10 m) is behind a start at 12 m
   });
 });

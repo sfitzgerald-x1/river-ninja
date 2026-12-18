@@ -125,6 +125,10 @@ for (let run = 1; run <= runs; run++) {
     console.error(res.error);
     process.exit(1);
   }
+  if (res.report?.until && !res.report.until.reached) {
+    console.error(`bench: the run never entered "${res.report.until.section}"`);
+    process.exitCode = 1;
+  }
   const r = res.report;
   writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
@@ -145,9 +149,13 @@ for (let run = 1; run <= runs; run++) {
   for (const [k, v] of Object.entries(sy)) console.log(`${k.padEnd(10)} ${fmt(v.mean, 2).padStart(6)} ${fmt(v.p95, 2).padStart(6)} ${fmt(v.p99, 2).padStart(6)} ${fmt(v.max, 1).padStart(6)}`);
   console.log(`renderer: draws mean ${fmt(r.renderer.callsMean, 0)} max ${r.renderer.callsMax}  tris mean ${fmt(r.renderer.trisMeanK, 0)}k max ${fmt(r.renderer.trisMaxK, 0)}k  programs ${r.renderer.programs}  textures ${r.renderer.textures}`);
   console.log(`heap: ${fmt(r.heap.startMB)} → ${fmt(r.heap.endMB)} MB, alloc ≈ ${fmt(r.heap.allocMBps, 2)} MB/s, GC drops ${r.heap.gcDrops}`);
-  const compiles = r.events.filter((e) => e.kind === 'program');
-  console.log(`first-sight program compiles during the run: ${compiles.length}`);
-  for (const e of compiles.slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
+  // three's program cache growth (each new program is a compile — a first sight or a new variant): frames that grew it
+  // and programs added. The render-call attribution events of the same growth are listed, not counted.
+  const growth = r.events.filter((e) => e.kind === 'program' && (e.added ?? 0) > 0);
+  const added = growth.reduce((n, e) => n + e.added, 0);
+  console.log(`program-cache growth during the run: +${added} programs in ${growth.length} frame(s)`);
+  for (const e of r.events.filter((e) => e.kind === 'program').slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
+  if (r.until) console.log(`until "${r.until.query}": ${r.until.reached ? `REACHED the entry of ${r.until.section} (${fmt(r.until.entryAt, 0)} m) at frame #${r.until.frame}` : `NOT REACHED (${r.until.section}, entry ${fmt(r.until.entryAt, 0)} m)`}`);
   console.log(`hitches (${r.hitches.length} > 33 ms):`);
   for (const h of r.hitches.slice(0, 40))
     console.log(`  #${h.frame} ${fmt(h.ms)} ms @ ${h.where}  cpu ${fmt(h.cpu)} steps ${h.steps}  ${h.top.map(([c, v]) => `${c} ${fmt(v)}`).join(', ')}${h.events.length ? '  | ' + h.events.join(' ; ') : ''}`);

@@ -11,7 +11,7 @@ import { instrument, type Driver } from '../../perf/instrument';
 import { PerfOverlay } from '../../perf/overlay';
 import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
-import { Rail, lookAround, type RailPoint } from '../../perf/route';
+import { Rail, lookAround, railSections, resolveSection, sectionAt, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
@@ -25,7 +25,7 @@ const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
-const until = (q.get('until') ?? '').toLowerCase();
+const until = q.get('until') ?? '';
 const hold = Number(q.get('hold') ?? 0);
 const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
@@ -161,13 +161,11 @@ void (async () => {
   probe.note('spawn (interactive)');
   if (!scripted) return;
 
+  // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
+  const sections = railSections(rail);
   cap.invulnerable = true;
   const player = cap.player!;
-  const startFrame = probe.frame;
-  let rekeys = new Map<unknown, number>();
-  const allocStart = probe.allocMB;
-  const whereByFrame: { frame: number; where: string }[] = [];
   // start at the route point nearest the spawn (a debug start puts the player mid-route)
   let s = 0;
   {
@@ -181,13 +179,33 @@ void (async () => {
       }
     }
   }
-  perf.level.routeNotes = rail.pts.filter((p) => p.note).map((p) => p.note!);
+  const start = s;
+  perf.level.routeNotes = sections.map((x) => `${x.name} @ ${x.from.toFixed(0)} m`);
   perf.level.routeStart = s;
+  // &until=: stop on ENTERING the named section (its start), ahead of the run's start; an unknown or passed section is
+  // an error up front, never a silent run to the route's tail
+  let target: { query: string; section: string; entryAt: number; reached: boolean; frame: number } | null = null;
+  if (until && hold <= 0) {
+    const r = resolveSection(sections, until, start);
+    if ('error' in r) throw new Error(`perf: &until= ${r.error}`);
+    target = { query: until, section: r.section.name, entryAt: r.section.from, reached: false, frame: -1 };
+  }
+  // the page's own deadline (the CLI has a watchdog; the page alone must not stay pending, e.g. at speed 0)
+  const deadlineS = Number(q.get('deadline') ?? 0) || (hold > 0 ? hold + 60 : Math.min(1800, ((target ? target.entryAt : rail.length) - start) / Math.max(0.5, speed) + tail + 60));
   const startPos = { x: player.pos.x, y: player.pos.y, z: player.pos.z };
+  const whereByFrame: { frame: number; where: string }[] = [];
+  let rekeys = new Map<unknown, number>();
   let y = player.pos.y;
-  let lastSeg = -1;
+  let section = sectionAt(sections, s);
   let held = 0;
   let simT = 0;
+  await frames(1); // the setup above lands in a frame before the measured window
+
+  // --- the measured window
+  const startFrame = probe.frame;
+  const allocStart = probe.allocMB;
+  probe.where = hold > 0 ? 'arena hold' : section.name;
+  whereByFrame.push({ frame: startFrame, where: probe.where });
   driver.beforeStep = (sm, dt) => {
     if (run.finished) return;
     simT += dt;
@@ -201,17 +219,20 @@ void (async () => {
     }
     s = Math.min(rail.length, s + speed * dt);
     if (s >= rail.length) held += dt;
-    const p = rail.sample(s);
-    if (p.seg !== lastSeg) {
-      lastSeg = p.seg;
-      const note = rail.pts[p.seg].note;
-      if (note) {
-        probe.where = note;
-        probe.note(`enter ${note}`);
-        whereByFrame.push({ frame: probe.frame, where: note });
-        if (until && note.toLowerCase().includes(until)) run.finished = true;
-      }
+    const sec = sectionAt(sections, s);
+    if (sec !== section) {
+      section = sec;
+      probe.where = sec.name;
+      probe.note(`enter ${sec.name} (${sec.from.toFixed(0)} m)`);
+      whereByFrame.push({ frame: probe.frame, where: sec.name });
     }
+    if (target && s > target.entryAt) {
+      target.reached = true;
+      target.frame = probe.frame;
+      run.finished = true;
+      return;
+    }
+    const p = rail.sample(s);
     y = sm.physics.groundHeight(p.x, p.z, y + 2.5).y;
     const moving = s < rail.length;
     player.pos.x = p.x;
@@ -226,22 +247,23 @@ void (async () => {
     if (s >= rail.length && held >= tail) run.finished = true; // tail=0: stop on arrival, not at the start
   };
   driver.beforeFollow = (cam) => {
-    const p = rail.sample(s);
     if (hold > 0) {
       // full turns round the spawn at the arena: every side of the fight comes into view
       cam.yaw = (player as { yaw: number }).yaw + simT * 0.6;
       cam.pitch = lookAround(simT, look).pitch;
       return { autoYaw: null };
     }
+    const p = rail.sample(s);
     const l = lookAround(simT, look);
     cam.yaw = p.yaw + l.yaw;
     cam.pitch = l.pitch;
     return { autoYaw: null };
   };
   // program re-keys are counted only for the scripted run's window: installed here, removed in `finally` whether the
-  // run arrives or a driver hook fails (which rejects the run; the outer catch then publishes the error)
+  // run arrives, a driver hook fails (which rejects the run; the outer catch then publishes the error) or the deadline
+  // passes
   try {
-    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb));
+    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb), deadlineS * 1000);
   } catch (e) {
     // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
     throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
@@ -254,6 +276,7 @@ void (async () => {
   };
   const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
+  if (target) report.until = { ...target };
   // program re-keys during the run, per frame, named by the objects that use each material
   const users = new Map<unknown, string[]>();
   cap.scene?.traverse((o) => {

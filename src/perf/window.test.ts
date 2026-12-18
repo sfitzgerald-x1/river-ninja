@@ -151,6 +151,16 @@ describe('measurement window through the driver hooks', () => {
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
   });
 
+  it('a window that can never finish rejects at its deadline, counter restored', async () => {
+    const run = guardRun(cap, () => undefined);
+    cap.driver = {};
+    let t = 0;
+    const window = measureWindow(run, cap.countRekeys(), tick, 1000, () => (t += 100));
+    await expect(window).rejects.toThrow(/deadline/);
+    expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
+    expect(run.active).toBe(false);
+  });
+
   it('arrival resolves with the counts and restores the counter', async () => {
     const run = guardRun(cap, () => undefined);
     cap.driver = {};
