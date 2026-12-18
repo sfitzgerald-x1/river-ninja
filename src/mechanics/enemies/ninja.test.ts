@@ -231,8 +231,13 @@ describe('melee', () => {
 
   it('exposes the wind-up through view(): alerted → windup progress → attack → recover', () => {
     const w = duel();
-    const seen: { anim: string; p: number }[] = [];
-    w.run(1.6, emptyInput(), () => seen.push({ anim: w.ninjas[0].view().anim, p: w.ninjas[0].view().animProgress }));
+    const seen: { anim: string; p: number; telegraph: string | undefined }[] = [];
+    w.run(1.6, emptyInput(), () => {
+      const v = w.ninjas[0].view();
+      seen.push({ anim: v.anim, p: v.animProgress, telegraph: v.telegraph });
+    });
+    // CharacterView.telegraph: 'slash' exactly while winding up the slash, undefined otherwise
+    for (const f of seen) expect(f.telegraph).toBe(f.anim === 'windup' ? 'slash' : undefined);
     const anims = seen.map((s) => s.anim);
     expect(anims).toContain('alerted');
     const iw = anims.indexOf('windup');
@@ -401,11 +406,13 @@ describe('throwing', () => {
     const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
-    const seen: { anim: string; p: number; aim: boolean; t: number }[] = [];
+    const seen: { anim: string; p: number; aim: boolean; t: number; telegraph: string | undefined; action: string }[] = [];
     w.run(5, emptyInput(), () => {
       const v = w.ninjas[0].view();
-      seen.push({ anim: v.anim, p: v.animProgress, aim: v.aim !== null, t: w.sim.time });
+      seen.push({ anim: v.anim, p: v.animProgress, aim: v.aim !== null, t: w.sim.time, telegraph: v.telegraph, action: w.ninjas[0].debug().action });
     });
+    for (const f of seen) expect(f.telegraph).toBe(f.action === 'throwWindup' ? 'throw' : f.action === 'windup' ? 'slash' : undefined);
+    expect(seen.some((f) => f.telegraph === 'throw')).toBe(true);
     const tel = w.events('enemyTelegraph', (p) => p.kind === 'throw')[0];
     const wind = seen.filter((s) => s.anim === 'windup' && s.t >= tel.time && s.t <= tel.time + NINJA.throwTelegraph + 1e-6);
     expect(wind[0].p).toBeLessThan(0.1);

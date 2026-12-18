@@ -1,14 +1,21 @@
-// POC page: Enemy Ninjas & Stealth (3D). Playable third-person greybox build on makeTestLevel():
-// the level's ninja groups + an extra 4-ninja squad near the spawn, a StubPlayer with a POC-local test attack /
-// assassination (testCombat.ts), and a debug overlay (vision cones, noise ring, awareness, ring slots, tokens).
-// URL options (for screenshots): ?spot=0..4 start at a teleport spot · ?alert=<groupId> alert a group at load ·
-// ?view=high raise the camera · ?ghost=1 start in ghost mode · ?sneak=1 hold sneak.
+// POC page: Enemy Ninjas & Stealth (3D) on the REAL game stack: the real player (createPlayer) with the real combat kit
+// (createCombatKit: swipes, spin, lock-on, shurikens, sneak / plunge assassinations), ink characters (InkCharacterRenderer),
+// ink VFX (InkVfx) and the ink HUD (InkHud) over the greybox test range; the level's ninja groups + a 4-ninja squad near the
+// spawn + a pair at the cliff foot (climbing pursuers). F1 debug layer (cones, noise ring, labels, slots, tokens).
+// URL options (screenshots): ?spot=0..7 start at a teleport spot · ?alert=<groupId> alert a group at load ·
+// ?view=high raise the camera · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox characters.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
 import type { CharacterView, EnemySpawn, GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
+import { createCombatKit } from '../../mechanics/combat';
+import { createPlayer } from '../../mechanics/player';
+import { buildHudView } from '../../mechanics/shared/enemy';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkVfx } from '../../render/vfx';
+import { InkHud } from '../../ui';
 import { emptyInput, Input } from '../../core/input';
 import { Loop } from '../../core/loop';
 import type { Vec3 } from '../../core/math';
@@ -18,8 +25,6 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createNinja, isNinja, NinjaActor, squadsOf } from '../../mechanics/enemies';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
-import { StubPlayer, stubShuriken } from '../../mechanics/shared/testing/stubs';
-import { createTestCombat } from './testCombat';
 import { parseSpot, renderableViews } from './views';
 
 const params = new URLSearchParams(location.search);
@@ -32,6 +37,11 @@ const extra: EnemySpawn[] = [
   { id: 962, kind: 'ninja', pos: { x: -18, y: 0, z: 17 }, yaw: Math.PI / 2, groupId: 10, patrol: [{ x: -18, y: 0, z: 17 }, { x: -10, y: 0, z: 17 }] },
   { id: 963, kind: 'ninja', pos: { x: -13, y: 0, z: 19 }, yaw: -Math.PI / 2, groupId: 10 },
 ];
+// a pair at the foot of the 12 m cliff (group 11): climb up after a player on the plateau
+extra.push(
+  { id: 970, kind: 'ninja', pos: { x: 10, y: 0, z: 73 }, yaw: 0, groupId: 11 },
+  { id: 971, kind: 'ninja', pos: { x: 15, y: 0, z: 72 }, yaw: 0, groupId: 11 },
+);
 level.spawns.enemies.push(...extra);
 
 const SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
@@ -40,14 +50,17 @@ const SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
   { name: 'Meadow patrol pair', pos: { x: 17, y: 0, z: 21 }, yaw: -0.45 },
   { name: 'Plateau grass field (hide: C)', pos: { x: -24, y: 12, z: 87 }, yaw: Math.PI / 2 },
   { name: 'Gate guards', pos: { x: 0, y: 0, z: 127 }, yaw: 0 },
+  { name: 'Plateau edge above the cliff pair (they climb: ?alert=11)', pos: { x: 12, y: 12, z: 85 }, yaw: Math.PI },
+  { name: 'Fort wall top (perch)', pos: { x: 12, y: 8, z: 150.75 }, yaw: Math.PI },
+  { name: 'Right behind a gate guard (sneak: C, then E)', pos: { x: -2, y: 0, z: 146.3 }, yaw: Math.PI },
 ];
 
 const sim = new Sim(level);
-const combat = createTestCombat();
+const kit = createCombatKit(); // one per Sim: player combat + the shuriken factory share the live-shuriken registry
 const startSpot = SPOTS[parseSpot(params.get('spot'), SPOTS.length)];
-const player = new StubPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat });
+const player = createPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat: kit.combat });
 sim.add(player); // player first: enemies see this step's player state
-spawnEnemies(level, { ninja: createNinja }, { shuriken: stubShuriken }, (a) => sim.add(a));
+spawnEnemies(level, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 const ninjas = sim.actors.filter(isNinja);
 
 const cam = new ThirdPersonCamera();
@@ -60,8 +73,20 @@ input.camera = cam;
 cam.snap(player.pos, startSpot.yaw);
 
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
-const chars = new GreyboxCharacters();
-chars.init(stage.scene);
+const greyChars = new GreyboxCharacters();
+greyChars.init(stage.scene);
+const inkChars = new InkCharacterRenderer();
+inkChars.init(stage.scene);
+let inkMode = params.get('chars') !== 'grey';
+const vfx = new InkVfx();
+vfx.attach(sim.events);
+vfx.init(stage.scene, stage.camera);
+vfx.setGroundSampler((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
+const hud = new InkHud();
+hud.attach(sim.events);
 
 // ------------------------------------------------------------------ state toggles
 let ghost = params.get('ghost') === '1';
@@ -72,14 +97,14 @@ const applyGhost = () => (sim.player = ghost ? null : player);
 applyGhost();
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
-  if (e.code === 'KeyG') {
+  if (e.code === 'KeyB') inkMode = !inkMode;
+  else if (e.code === 'KeyG') {
     ghost = !ghost;
     applyGhost();
   } else if (e.code === 'KeyT') {
     spot = (spot + 1) % SPOTS.length;
     const s = SPOTS[spot];
     player.respawn(s.pos, sim.context(emptyInput(), FIXED_DT));
-    player.yaw = s.yaw;
     cam.snap(player.pos, s.yaw);
   }
 });
@@ -260,36 +285,30 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
       ctx.stroke();
     }
   }
-  // HUD (top-left)
-  const hud = player.hud();
+  // debug status (bottom-left; the ink HUD draws HP, shurikens, the prompt and the lock reticle)
+  if (!debug) return;
+  const st = player.stealth();
   ctx.textAlign = 'left';
-  ctx.font = '15px serif';
+  ctx.font = '14px serif';
+  const y0 = stage.height - 76;
   ctx.fillStyle = 'rgba(242,238,228,0.85)';
-  ctx.fillRect(10, 10, 400, 92);
+  ctx.fillRect(10, y0, 430, 66);
   ctx.fillStyle = '#151515';
-  ctx.fillText(`HP ${'●'.repeat(hud.hp)}${'○'.repeat(Math.max(0, hud.maxHp - hud.hp))}${hud.dead ? '  (dead — respawning)' : ''}`, 20, 32);
-  ctx.fillText(`${hud.hidden ? 'HIDDEN in grass' : player.stealth().sneaking ? 'Sneaking' : 'Visible'} · noise ${player.stealth().noiseRadius} m`, 20, 52);
-  ctx.fillText(`${ghost ? 'GHOST (enemies ignore you)' : ''}${ghost ? ' · ' : ''}Spot: ${SPOTS[spot].name}`, 20, 72);
+  ctx.fillText(`${st.hidden ? 'HIDDEN in grass' : st.sneaking ? 'Sneaking' : 'Visible'} · noise ${st.noiseRadius} m · ${inkMode ? 'ink' : 'greybox'} characters (B)`, 20, y0 + 20);
+  ctx.fillText(`${ghost ? 'GHOST (enemies ignore you) · ' : ''}Spot: ${SPOTS[spot].name}`, 20, y0 + 40);
   const alive = ninjas.filter((n) => n.alive());
-  ctx.fillText(`Ninjas ${alive.length}/${ninjas.length} · alert ${alive.filter((n) => n.awareness() === 'alert').length} · debug ${debug ? 'on' : 'off'} (F1)`, 20, 92);
-  if (hud.prompt) {
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 22px serif';
-    ctx.fillStyle = 'rgba(242,238,228,0.9)';
-    ctx.fillRect(stage.width / 2 - 140, stage.height * 0.68 - 24, 280, 36);
-    ctx.fillStyle = '#c21d1d';
-    ctx.fillText(`E — ${hud.prompt}`, stage.width / 2, stage.height * 0.68);
-  }
+  ctx.fillText(`Ninjas ${alive.length}/${ninjas.length} · alert ${alive.filter((n) => n.awareness() === 'alert').length} · climbing ${alive.filter((n) => n.view().anim === 'climb').length} · debug on (F1)`, 20, y0 + 60);
 }
 
 pocOverlay('Enemy Ninjas & Stealth', [
-  'Click the view to capture the mouse (look around); Esc releases it.',
-  'W A S D move · Space jump · Shift dodge (tap) / sprint (hold)',
+  'Real player + real combat on the greybox range. Click the view to capture the mouse (look around); Esc releases it.',
+  'W A S D move · Space jump (wall-run, climb, vault: run at walls) · Shift dodge (tap) / sprint (hold) · X sprint',
   'C or Ctrl sneak — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
-  'Left click or F: sword (10 dmg, 3 hits kill) · E: assassinate when prompted (sneak up behind, or drop from above)',
-  'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards',
+  'Left click or F: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · R or right click: shuriken',
+  'E: assassinate when prompted (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
+  'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → right behind a guard · B ink / greybox characters',
   'F1 debug: vision cones tinted by the detection meter, your noise ring, awareness / role labels, ring slots, token lines (red = melee, orange = thrower), last-known (red X) and noise (yellow X) markers',
-  'Ninjas: patrol → ? suspicious (meter ≥ 35 % or noise) → ! alert (shouts to the group after 0.5 s: kill the spotter first) → searching → back to post',
+  'Ninjas: patrol → ? suspicious (meter ≥ 35 %, noise, or a squad-mate’s body) → ! alert (shouts after 0.5 s: kill the spotter first) → searching → back to post · they climb climbable faces after you, one at a time',
 ]);
 
 // ------------------------------------------------------------------ loop
@@ -328,12 +347,29 @@ const loop = new Loop({
     stage.applyCamera(cam);
     // shake only the rendered THREE camera: the rig (and so Input.sample's camera fields) never sees it
     const s = trauma * trauma * 0.35;
-    if (s > 0) stage.camera.position.add(new THREE.Vector3((Math.random() * 2 - 1) * s, (Math.random() * 2 - 1) * s, (Math.random() * 2 - 1) * s));
-    chars.sync(views);
-    chars.syncProjectiles(sim.projectiles.map((p) => p.view()));
+    const vs = vfx.shakeOffset();
+    if (s > 0 || vs.x || vs.y || vs.z) stage.camera.position.add(new THREE.Vector3((Math.random() * 2 - 1) * s + vs.x, (Math.random() * 2 - 1) * s + vs.y, (Math.random() * 2 - 1) * s + vs.z));
+    const t = sim.time;
+    const ps = sim.projectiles.map((p) => p.view());
+    if (inkMode) {
+      greyChars.sync([]);
+      greyChars.syncProjectiles([]);
+      inkChars.sync(views, frameDt, t);
+      inkChars.syncProjectiles(ps, frameDt, t);
+    } else {
+      inkChars.sync([], frameDt, t);
+      inkChars.syncProjectiles([], frameDt, t);
+      greyChars.sync(views);
+      greyChars.syncProjectiles(ps);
+    }
+    vfx.update(frameDt, views, t);
+    hud.update(frameDt, buildHudView(sim.actors, sim.player ?? player, false));
     updateDebugMeshes();
     stage.renderer.render(stage.scene, stage.camera);
-    drawOverlay(stage.beginOverlay(), views);
+    const ctx = stage.beginOverlay();
+    vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
+    hud.draw(ctx, stage.width, stage.height, t, stage.project);
+    drawOverlay(ctx, views);
   },
 });
 loop.start();

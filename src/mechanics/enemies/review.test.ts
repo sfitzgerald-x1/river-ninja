@@ -9,7 +9,7 @@ import { throwShuriken } from '../shared/enemy';
 import { stubShuriken } from '../shared/testing/stubs';
 import { chestOf } from '../shared/targeting';
 import { NINJA } from '../shared/tuning';
-import { JUMP_CLEARANCE, NINJA_AI, squadFor } from './index';
+import { createNinja, JUMP_CLEARANCE, NINJA_AI, NinjaActor, squadFor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
 
 const PI = Math.PI;
@@ -705,32 +705,75 @@ describe('S14 — shared positions carry their observation time and source rank'
 });
 
 describe('S15 — the lunge re-checks body clearance every step', () => {
-  it('a player walking INTO the lunge (mercy window active) never gets closer than the bodies allow', () => {
+  /**
+   * The player walks INTO the lunge from the wind-up / strike boundary with a mercy window set BEFORE the strike (no
+   * knockback pushes him away). Wraps the ninja's update to measure what ITS OWN step does to the separation.
+   */
+  const approach = (moving: ReturnType<typeof scriptedInput>) => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, 1.89), flatLevel());
     w.run(0.05);
     const n = w.ninjas[0];
     n.notice(w.ctx(), w.player.pos, 'group');
-    let onset = false;
+    let ownStepMin = Infinity;
+    const update = n.update.bind(n);
+    n.update = (ctx) => {
+      const d0 = distXZ(n.pos, w.player.pos);
+      update(ctx);
+      const d1 = distXZ(n.pos, w.player.pos);
+      if (d1 < d0 - 1e-9) ownStepMin = Math.min(ownStepMin, d1);
+    };
+    let started = false;
     let min = Infinity;
+    const z0 = w.player.pos.z;
+    let zMin = z0;
     w.run(
       1.5,
       () => {
-        if (!onset && n.debug().action === 'strike') {
-          onset = true;
-          w.player.health.invuln = 5;
+        const d = n.debug();
+        if (!started && d.action === 'windup' && n.view().animProgress >= 0.85) {
+          started = true;
+          w.player.health.invuln = 5; // mercy BEFORE the strike lands
         }
-        return onset ? scriptedInput(['sneak', 'back']) : emptyInput();
+        return started ? moving : emptyInput();
       },
       () => {
         min = Math.min(min, distXZ(n.pos, w.player.pos));
+        zMin = Math.min(zMin, w.player.pos.z);
       },
     );
-    expect(onset).toBe(true);
-    expect(min).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3);
+    return { w, n, started, min, ownStepMin, inward: z0 - zMin };
+  };
+
+  it('sneaking into the lunge: no damage, real inward motion, never closer than the bodies allow', () => {
+    const r = approach(scriptedInput(['sneak', 'back']));
+    expect(r.started).toBe(true);
+    expect(r.w.events('swipe', (p) => p.ownerId === 900).length).toBeGreaterThanOrEqual(1);
+    expect(r.w.events('playerDamaged')).toEqual([]);
+    expect(r.inward).toBeGreaterThan(0.1);
+    expect(r.min).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3);
+  });
+
+  it('running into the lunge: the ninja’s own step never brings the bodies closer than 0.68 m', () => {
+    const r = approach(scriptedInput(['back']));
+    expect(r.started).toBe(true);
+    expect(r.w.events('playerDamaged')).toEqual([]);
+    expect(r.inward).toBeGreaterThan(0.1);
+    expect(r.ownStepMin).toBeGreaterThanOrEqual(2 * 0.35 - 0.02 - 1e-3);
   });
 });
 
 describe('nit — the respawn listener is removed when the ninja dies', () => {
+  it('a ninja killed before its first update never subscribes', () => {
+    const level = flatLevel();
+    const w = setup([], at(-50, 0, -50), level);
+    const n = createNinja(spawn(900, at(0, 0, 0), 0), level, { shuriken: stubShuriken }) as NinjaActor;
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 0 }));
+    w.sim.add(n);
+    w.run(0.2);
+    expect(n.alive()).toBe(false);
+    expect(n.listeningForRespawns()).toBe(false);
+  });
+
   it('unsubscribes on death', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(-50, 0, -50), flatLevel());
     w.run(0.05);
