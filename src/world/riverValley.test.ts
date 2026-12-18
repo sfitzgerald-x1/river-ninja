@@ -412,20 +412,23 @@ describe('buildRiverValley', () => {
       const seen = squad.filter((e) => e !== a && sees(a.pos, { ...e.pos, y: e.pos.y + 1 })).length;
       expect(seen, `archer ${a.id} sees its squad`).toBeGreaterThanOrEqual(Math.ceil((squad.length - 1) / 2));
     }
-    // every fort's vine strips are covered: some archer sees a point just in front of one of them
+    // every fort: at least two vine routes up its outer wall, each covered by an archer (within 40 m, sight line to a
+    // point 1 m in front of the vine at 3 / 5 / 7 m up)
     for (const f of level.forts) {
       const fv = vines.filter((v) => v.group === f.id);
-      const pts = fv.flatMap((v) => {
+      const covered = fv.filter((v) => {
         const t = towers.find((tt) => Math.max(tt.box.min.x - v.box.max.x, v.box.min.x - tt.box.max.x, tt.box.min.z - v.box.max.z, v.box.min.z - tt.box.max.z) <= 0.01)!;
         const cx = (v.box.min.x + v.box.max.x) / 2;
         const cz = (v.box.min.z + v.box.max.z) / 2;
-        const out = { x: cx + Math.sign(cx - (t.box.min.x + t.box.max.x) / 2) * (v.box.max.x - v.box.min.x < 0.5 ? 0.5 : 0), z: cz + Math.sign(cz - (t.box.min.z + t.box.max.z) / 2) * (v.box.max.z - v.box.min.z < 0.5 ? 0.5 : 0) };
-        return [3, 5, 7].map((h) => ({ x: out.x, y: f.courtyard.min.y + 0.5 + h, z: out.z })); // 3 / 5 / 7 m up the vine
+        const thinX = v.box.max.x - v.box.min.x < 0.5;
+        const px = cx + (thinX ? Math.sign(cx - (t.box.min.x + t.box.max.x) / 2) : 0);
+        const pz = cz + (thinX ? 0 : Math.sign(cz - (t.box.min.z + t.box.max.z) / 2));
+        const pts = [3, 5, 7].map((h) => ({ x: px, y: f.courtyard.min.y + 0.5 + h, z: pz }));
+        return ninjas.some((e) => e.class === 'archer' && pts.some((p) => Math.hypot(p.x - e.pos.x, p.z - e.pos.z) <= 40 && sees(e.pos, p)));
       });
-      // a guard: an archer within 40 m of the strip it sees
-      const guards = ninjas.filter((e) => e.class === 'archer' && pts.some((p) => Math.hypot(p.x - e.pos.x, p.z - e.pos.z) <= 40 && sees(e.pos, p)));
-      expect(guards.length, `fort ${f.id} vine strips covered by an archer`).toBeGreaterThanOrEqual(1);
-      console.log(`fort ${f.id}: vine strips covered by archer(s) ${guards.map((e) => e.id).join(', ')}`);
+      console.log(`fort ${f.id}: ${fv.length} vine routes, ${covered.length} covered by archers (${covered.map((v) => v.id).join(', ')})`);
+      expect(fv.length).toBeGreaterThanOrEqual(2);
+      expect(covered.length, `fort ${f.id}: vine routes covered by an archer`).toBeGreaterThanOrEqual(2);
     }
   });
 
