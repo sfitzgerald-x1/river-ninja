@@ -90,6 +90,55 @@ describe('look and sword share the right thumb', () => {
   });
 });
 
+describe('boss abilities and restart', () => {
+  it('keeps Ink Fire held across movement and other ability taps until its own release', () => {
+    const { g, attack } = setup();
+    g.start(1, 70, 320, 'stick');
+    g.start(2, 270, 330, 'ability2');
+    g.drag(1, 70, 230, 10);
+    g.drag(2, 130, 250, 15);
+    for (const action of ['ability1', 'ability3'] as const) {
+      g.start(3, 270, 300, action);
+      expect(g.down[action]).toBe(true);
+      g.end(3, 270, 300, false);
+      expect(g.down[action]).toBe(false);
+    }
+    expect(g.down).toMatchObject({ sprint: true, ability2: true });
+    g.end(2, 130, 250, false);
+    expect(g.down).toMatchObject({ sprint: true, ability2: false });
+    expect(attack).not.toContain(true);
+  });
+
+  it('releases an ability that becomes locked without swallowing the next press', () => {
+    const { g } = setup();
+    g.start(0, 260, 450, 'ability2');
+    g.cancelButton('ability2');
+    expect(g.down.ability2).toBe(false);
+    g.start(1, 260, 450, 'ability2');
+    expect(g.down.ability2).toBe(true);
+    g.reset();
+    expect(g.down.ability2).toBe(false);
+  });
+
+  it('restarts only on a fresh tap, never on a stale lift, drag, cancel or charge', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(0, 240, 240, 'look');
+    g.reset();
+    g.end(0, 240, 240, false);
+    g.start(1, 100, 280, 'restart');
+    vi.advanceTimersByTime(500);
+    g.end(1, 100, 280, true);
+    g.start(2, 300, 240, 'restart');
+    g.end(2, 260, 240, false);
+    expect(input.addLook).not.toHaveBeenCalled();
+    expect(attack).not.toContain(true);
+    g.start(3, 90, 280, 'restart');
+    g.end(3, 90, 280, false);
+    expect(attack.slice(-2)).toEqual([true, false]);
+  });
+});
+
 describe('independent touch identifiers', () => {
   it('cancels missing owners without a slash and preserves a live finger on another target', () => {
     vi.useFakeTimers();
