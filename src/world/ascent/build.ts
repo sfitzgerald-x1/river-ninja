@@ -63,6 +63,8 @@ export function sightTargets(): { x: number; y: number; z: number }[] {
     { x: t.x + 3, y: g + 0.62 * h, z: t.z },
     { x: CAMP_FIRE.x, y: g + 6, z: CAMP_FIRE.z },
     { x: CAMP_FIRE.x, y: g + 9, z: CAMP_FIRE.z },
+    // the first scout's chest and head (he stands on the road ≈ 24 m ahead)
+    ...[1.2, 1.7].map((dy) => ({ x: ROAD_AT(32).x, y: roadY(32) + dy, z: ROAD_AT(32).z })),
   ];
 }
 
@@ -461,13 +463,26 @@ function onAnyPath(x: number, z: number, m: number): boolean {
   return false;
 }
 
+/** The road's height `s` metres from the gate. */
+function roadY(s: number): number {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  let run = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const L = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+    if (run + L >= s) return pts[k - 1][1] + ((pts[k][1] - pts[k - 1][1]) * (s - run)) / (L || 1);
+    run += L;
+  }
+  return pts[pts.length - 1][1];
+}
+
 /** Every group's posts, in the layout's group order. */
 const POSTS: Record<number, Post[]> = {
   // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 88, past the plank bridge):
   // two bandits in ONE cane patch 6 m off the road's +X side (≥ 3 m past its rock line), facing it, springing when the
   // player passes the road point opposite them
   14: [
-    { x: ROAD_AT(24).x, z: ROAD_AT(24).z, yaw: ROAD_AT(24).yaw },
+    // (the spawn stands ≈ 8 m along the road from the gate: the scout ≈ 24 m ahead of it)
+    { x: ROAD_AT(32).x, z: ROAD_AT(32).z, yaw: ROAD_AT(32).yaw },
     ...[86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   ],
   // a patrol pair walking the road toward the player (s 140 → 112 and back), 1 m either side of the centre line
@@ -619,7 +634,11 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (kind === 'bamboo') {
       // (the opening valley's floor is the bamboo valley grove's: no second set of canes there)
       if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE.bamboo || inCorridor(x, z, 10) || (x > 22 && x < 100 && z > SPAWN_GATE.z0 - 3 && z < SPAWN_GROVE.zEnd + 2)) return;
-      b.decorAt('bamboo', r3(x), r3(z), { scale: r3(rng.range(0.9, 1.3)), yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag: 'cane' });
+      // (under the opening's sight lines too: no cane taller than the line over it)
+      const sc = rng.range(0.9, 1.3);
+      const yaw = rng.range(0, Math.PI * 2);
+      if (sc * DECOR_SIZE.bamboo.h > sightCap(b, x, z)) return;
+      b.decorAt('bamboo', r3(x), r3(z), { scale: r3(sc), yaw, y: b.th(x, z), tag: 'cane' });
       return;
     }
     if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE[kind]) return;
@@ -709,8 +728,9 @@ function sightCap(b: LevelBuilder, x: number, z: number): number {
     const L2 = dx * dx + dz * dz;
     const k = Math.max(0, Math.min(1, ((x - C.x) * dx + (z - C.z) * dz) / L2));
     const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
-    if (lat > 1.45 + 0.3 + 0.2) continue;
-    cap = Math.min(cap, C.y + (t.y - C.y) * k - b.th(x, z) - 0.4);
+    // (a cane is drawn as a 4.1 m-wide clump × its scale ≤ 1.4: its silhouette + the 0.3 m test margin + 0.2)
+    if (lat > (DECOR_SIZE.bamboo.w / 2) * 1.4 + 0.3 + 0.2) continue;
+    cap = Math.min(cap, C.y + (t.y - C.y) * k - b.th(x, z) - 0.8); // (0.8 m under the line: a clump's canes stand ± 0.2 m off its centre)
   }
   return cap;
 }

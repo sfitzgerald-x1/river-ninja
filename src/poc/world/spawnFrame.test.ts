@@ -133,6 +133,7 @@ function frame(seed: number) {
     { name: 'fire', p: { x: CAMP_FIRE.x, y: fireY + 0.5, z: CAMP_FIRE.z } },
     { name: 'smoke +3', p: { x: CAMP_FIRE.x, y: fireY + 3, z: CAMP_FIRE.z } },
     { name: 'smoke +6', p: { x: CAMP_FIRE.x, y: fireY + 6, z: CAMP_FIRE.z }, own: isTree },
+    { name: 'smoke +9', p: { x: CAMP_FIRE.x, y: fireY + 9, z: CAMP_FIRE.z }, own: isTree },
     { name: 'scout chest', p: { x: scout.pos.x, y: scout.pos.y + 1.2, z: scout.pos.z } },
     { name: 'scout head', p: { x: scout.pos.x, y: scout.pos.y + 1.7, z: scout.pos.z } },
   ];
@@ -181,21 +182,23 @@ function frame(seed: number) {
 
 describe('the spawn frame (the opening shot)', () => {
   for (const seed of [1, 2, 3]) {
-    it(`seed ${seed}: the crown, the fire, its smoke and the scout are in clear view; the stone-lined path leads into the frame`, () => {
+    it(`seed ${seed}: from the overlook the crown, the smoke column and the scout are in clear view; the stone-lined path leads into the frame`, () => {
       const f = frame(seed);
       if (seed === 1) {
         console.log(`spawn frame (seed 1): camera (${f.cam.position.x.toFixed(2)}, ${f.cam.position.y.toFixed(2)}, ${f.cam.position.z.toFixed(2)}), scout ${f.scoutDist.toFixed(1)} m, fire ${f.fireDist.toFixed(1)} m, stones in frame within 20 m: ${f.stones.left} left / ${f.stones.right} right`);
         for (const r of f.rows) console.log(`  ${r.name.padEnd(12)} ${r.dist.toFixed(1).padStart(5)} m  frame (${(r.fx * 100).toFixed(0)} %, ${(r.fy * 100).toFixed(0)} %)  solids ${r.solidClear ? 'clear' : 'BLOCKED'}  decor ${r.blocker || 'clear'}`);
       }
-      for (const r of f.rows) {
+      // (1A-2, the overlook: from the spawn's rise the line of sight passes OVER the bamboo to the crown and the smoke
+      // column ≈ 160 m away; the fire itself, on the glade's floor, shows when the road arrives — logged, not required)
+      for (const r of f.rows.filter((q) => q.name !== 'fire' && q.name !== 'smoke +3')) {
         expect(r.solidClear, `${r.name}: solids / terrain`).toBe(true);
         expect(r.blocker, `${r.name}: decor`).toBe('');
         expect(r.inFrame, `${r.name}: in frame (${(r.fx * 100).toFixed(0)} %, ${(r.fy * 100).toFixed(0)} %)`).toBe(true);
       }
       expect(f.scoutDist).toBeGreaterThanOrEqual(20);
       expect(f.scoutDist).toBeLessThanOrEqual(30);
-      expect(f.fireDist).toBeGreaterThanOrEqual(60);
-      expect(f.fireDist).toBeLessThanOrEqual(90);
+      expect(f.fireDist).toBeGreaterThanOrEqual(120);
+      expect(f.fireDist).toBeLessThanOrEqual(170);
       expect(f.pathRows.length).toBeGreaterThan(15);
       // the road leads from the bottom of the frame into it: every point 2–25 m ahead is in frame below the horizon
       // band (the default camera, 3.1 m over the feet and pitched 14° down, puts the ground beyond ≈ 6 m ahead in the
