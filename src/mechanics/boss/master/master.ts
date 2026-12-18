@@ -28,6 +28,7 @@
 //              PHASE: a phased player is LOST, not gone — one rush at the last known position, then he holds the hall's
 //              centre, turning; the shadow strike that ends it lands × 1.5 but never staggers him.
 import { claimLiveId } from '../shared/liveIds';
+import { BODY_SIZE } from '../../../core/contract';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext } from '../../../core/contract';
 import { BOSS_NAMES } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
@@ -72,6 +73,9 @@ const STEP = MOVE.stepHeight * MASTER_SCALE;
  *  to the player and the player's answers (a roll back, a sidestep, stepping in) keep their windows. His stride per cut
  *  and every lunge / close-in speed stay unscaled. */
 export const REACH_DELTA = CHAIN_RANGE - M.chain.range;
+/** (tip invariance) the nearest his blade's approach brings him to the player: the 1.0× body contact (his 1.0× radius +
+ *  the player's + 5 cm) + the reach delta. */
+const REACH_STOP = M.radius + BODY_SIZE.player.radius + 0.05 + REACH_DELTA;
 
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
@@ -2159,6 +2163,25 @@ export class ShogunMaster implements BossActor {
         }
         // a short weight shift into a stop from a run
         if (stopping && before > 3 && Math.hypot(wx, wz) < 0.1) this.weightShiftUntil = ctx.time + MASTER_AI.weightShift;
+      }
+      // (tip invariance) during his blade's approach — the chain's wind-up close-in and its cut steps, the counter — he
+      // never closes nearer the player than the 1.0× body contact + the reach delta: at 1.0× those approaches end in body
+      // contact, so the bigger swordsman stops REACH_DELTA farther and his tip lands where the 1.0× tip lands
+      if (REACH_DELTA > 0 && (this.state === 'chainWindup' || this.state === 'chain' || this.state === 'counterWindup')) {
+        const tg = this.target(ctx);
+        if (tg) {
+          const dx = tg.pos.x - this.pos.x;
+          const dz = tg.pos.z - this.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const toward = (this.vel.x * dx + this.vel.z * dz) / d;
+          if (toward > 0 && d - toward * dt <= REACH_STOP) {
+            const keep = Math.max(0, (d - REACH_STOP) / dt);
+            const cut = toward - keep;
+            this.vel.x -= (dx / d) * cut;
+            this.vel.z -= (dz / d) * cut;
+            if (this.stepping > 0 && keep <= 1e-6) this.stepping = 0;
+          }
+        }
       }
       if (free && this.steer.jump && this.grounded) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids

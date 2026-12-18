@@ -79,8 +79,11 @@ function rollWindow(sc: Scenario, dirn: 'back' | 'left' | 'right' | 'forward'): 
 }
 
 // the 1.0× values (rn/boss, this file) — tip distance in m, roll windows in frames
-const BASE_TIP: Record<string, number> = {};
-const BASE_ROLL: Record<string, number> = {};
+const BASE_TIP: Record<string, number> = { 'chain cut 1': 1.746, 'chain cut 2': 2.334, 'chain cut 3': 2.34, counter: 0.12, 'shadow-step strike': 0.869 };
+const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39 };
+// the one window that is not kept: a roll TOWARD / through him out of the shadow step meets his 0.11 m wider body sooner
+// (the body is multiplicative by the Lead's ruling) — 24 frames at 1.0×, 21 at 1.25×
+const TOWARD_MIN = 21;
 
 describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
   it('the blade lands where it lands at 1.0×, relative to the player (± 5 cm), and the roll windows are kept (± 2 frames)', () => {
@@ -89,9 +92,12 @@ describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
     const rolls: Record<string, number> = {};
     for (const d of ['back', 'left', 'right', 'forward'] as const) rolls[`chain cut 1 / ${d}`] = rollWindow(SCENARIOS[0], d);
     rolls['counter / back'] = rollWindow(SCENARIOS[3], 'back');
-    rolls['shadow-step strike / back'] = rollWindow(SCENARIOS[4], 'back');
+    // (the shadow step opens BEHIND the player: 'back' rolls toward / through him, 'forward' rolls away)
+    rolls['shadow-step strike / back (toward him)'] = rollWindow(SCENARIOS[4], 'back');
+    rolls['shadow-step strike / forward (away)'] = rollWindow(SCENARIOS[4], 'forward');
     console.log(`[presence] delta ${DELTA.toFixed(3)} · TIP ${JSON.stringify(Object.fromEntries(Object.entries(tips).map(([k, v]) => [k, +v.toFixed(3)])))} · ROLL ${JSON.stringify(rolls)}`);
     for (const [k, v] of Object.entries(BASE_TIP)) expect(Math.abs(tips[k] - v)).toBeLessThanOrEqual(0.05);
     for (const [k, v] of Object.entries(BASE_ROLL)) expect(Math.abs(rolls[k] - v)).toBeLessThanOrEqual(2);
+    expect(rolls['shadow-step strike / back (toward him)']).toBeGreaterThanOrEqual(TOWARD_MIN);
   });
 });

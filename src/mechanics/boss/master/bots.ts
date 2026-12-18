@@ -27,6 +27,9 @@ export interface Abilities {
   phase: boolean;
 }
 export interface MasterFight {
+  /** (SHOGUN-PRESENCE) his ATTACK STARTS this fight by kind (chain / counter / rush / cast / step / antiAir) and their times */
+  attackMix: Record<string, number>;
+  attackTimes: number[];
   won: boolean;
   died: boolean;
   t: number;
@@ -289,6 +292,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let berserkDamage = 0;
   let berserkWindows = 0;
   let prevState = '';
+  const attackMix: Record<string, number> = {};
+  const attackTimes: number[] = [];
+  const ATTACK_STARTS: Record<string, string> = { chainWindup: 'chain', counterStep: 'counter', rushWindup: 'rush', levitate: 'cast', stepVanish: 'step', antiAirWindup: 'antiAir' };
   const boltLast = new Map<number, string>();
 
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
@@ -551,6 +557,10 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       otherEnds[why] = (otherEnds[why] ?? 0) + 1;
     }
     if (st === 'levitate' && prevState !== 'levitate') castPhase = m.debug().phase;
+    if (st !== prevState && ATTACK_STARTS[st]) {
+      attackMix[ATTACK_STARTS[st]] = (attackMix[ATTACK_STARTS[st]] ?? 0) + 1;
+      attackTimes.push(w.sim.time);
+    }
     prevState = st;
     if (opts.trace) {
       const live = new Set<number>();
@@ -575,6 +585,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   return {
+    attackMix,
+    attackTimes,
     won: !m.alive(),
     died: !p.alive(),
     t,
