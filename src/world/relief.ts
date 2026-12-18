@@ -8,7 +8,7 @@
 // grid cell) that run wall to wall across the valley. Each band is pinned to where the path crosses its mid height (or
 // to the lower end of a close-quarters lane there: the lane becomes a cut) and to where the river crosses it (a fall).
 // Only the path corridors cut through the bands: off the path the terrain between two arena shelves cannot be climbed.
-import type { Level, River, Solid, TerrainData } from '../core/contract';
+import type { LegId, Level, River, Solid, TerrainData } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
@@ -139,6 +139,116 @@ export const CONTAINMENT_RIVER_PATCH: { x: number; z: number; y: number }[] = [
 ];
 
 /** The layout's river with every fall as a near-vertical step (points[at], then 1.5 m downstream at surfaceY − drop). */
+// ─── JOURNEY LEGS (lead 2d5426b3, step 1) ────────────────────────────────────────────────────────────────────────
+/** A journey leg's band of the map in z: leg n ends at the north edge of the n-th arena's pad (leg 1: the spawn to the
+ *  Bandit King; leg 4: past the third arena to the level's north edge). */
+export interface AscentLeg {
+  leg: LegId;
+  z0: number;
+  z1: number;
+}
+/** How far (m) a per-leg pass reads and writes past its leg's band: every rule a pass enforces reaches ≤ 30 m. */
+export const LEG_MARGIN = 32;
+
+/** The legs of `layout`, south to north (they partition its bounds in z). */
+export function ascentLegs(layout: AscentLayout): AscentLeg[] {
+  const ends = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q).slice(0, 3);
+  const cuts = [layout.bounds.z0, ...ends, layout.bounds.z1];
+  return cuts.slice(0, -1).map((z0, k) => ({ leg: k + 1, z0, z1: cuts[k + 1] }));
+}
+
+/** The leg a point at `z` belongs to. */
+export function legOfZ(legs: readonly AscentLeg[], z: number): LegId {
+  for (const L of legs) if (z <= L.z1) return L.leg;
+  return legs[legs.length - 1].leg;
+}
+
+/** A leg's rectangle: the full width, its band in z grown by `margin` (clamped to the bounds). */
+export function legRect(layout: AscentLayout, leg: LegId, margin = LEG_MARGIN): Rect {
+  const L = ascentLegs(layout).find((q) => q.leg === leg)!;
+  const B = layout.bounds;
+  return { x0: B.x0, z0: Math.max(B.z0, L.z0 - margin), x1: B.x1, z1: Math.min(B.z1, L.z1 + margin) };
+}
+
+/** A leg's WRITE band: exactly the ground `legOfZ` gives the leg (its band in z, half-open at its south edge), the full
+ *  width — per-leg passes write only here (set as the composer's clip) and read anything; the bands partition the map,
+ *  so every vertex is written by one leg's pass. */
+export function legBand(layout: AscentLayout, leg: LegId): Rect {
+  const legs = ascentLegs(layout);
+  const L = legs.find((q) => q.leg === leg)!;
+  const B = layout.bounds;
+  return { x0: -1e9, z0: L.leg === legs[0].leg ? -1e9 : L.z0 + 1e-6, x1: 1e9, z1: L.leg === legs[legs.length - 1].leg ? 1e9 : L.z1 + (B ? 0 : 0) };
+}
+
+/** A pass's seed for one leg: deterministic in (seed, leg, pass) and independent of every other leg. */
+export function legSeed(seed: number, leg: LegId, pass: number): number {
+  let h = (seed * 73856093) ^ (leg * 19349663) ^ (pass * 83492791);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return ((h ^ (h >>> 16)) >>> 0) % 2147483647;
+}
+
+/** A leg's origin: how far north (dz) and up (dy) the leg — and so every leg after it — moves. */
+export interface LegOrigin {
+  dz: number;
+  dy: number;
+}
+
+/**
+ * THE LEG ORIGINS AS A PARAMETER OF THE RELIEF: the layout with leg n (and every leg north of it, cumulatively) moved
+ * by `origins[n]` — every stop (centre, y, pad, annexes), path point, river point and surface, the pond and its island,
+ * close-quarters lane, group and bell, classified by the leg it lies in on the ORIGINAL layout; the bounds grow north
+ * by the total. The relief derives everything from the layout, so legs 3–4 lengthen later the same way without
+ * touching leg 2. All zero (or empty): the layout unchanged (a deep copy).
+ */
+export function shiftLegs(layout: AscentLayout, origins: Partial<Record<LegId, LegOrigin>>): AscentLayout {
+  const legs = ascentLegs(layout);
+  const cum = new Map<LegId, LegOrigin>();
+  let dz = 0;
+  let dy = 0;
+  for (const L of legs) {
+    const o = origins[L.leg];
+    dz += o?.dz ?? 0;
+    dy += o?.dy ?? 0;
+    cum.set(L.leg, { dz, dy });
+  }
+  const at = (z: number) => cum.get(legOfZ(legs, z))!;
+  const rect = (r: Rect, o: LegOrigin): Rect => ({ x0: r.x0, z0: r.z0 + o.dz, x1: r.x1, z1: r.z1 + o.dz });
+  const out: AscentLayout = structuredClone(layout);
+  out.bounds = { ...layout.bounds, z1: layout.bounds.z1 + dz };
+  out.stops = layout.stops.map((q) => {
+    const o = at(q.pad ? (q.pad.z0 + q.pad.z1) / 2 : q.centre[1]);
+    return { ...q, centre: [q.centre[0], q.centre[1] + o.dz], y: q.y + o.dy, ...(q.pad ? { pad: rect(q.pad, o) } : {}), ...(q.annex ? { annex: q.annex.map((r) => rect(r, o)) } : {}) };
+  });
+  out.paths = layout.paths.map((p) => ({ ...p, points: p.points.map(([x, y, z]) => {
+    const o = at(z);
+    return [x, y + o.dy, z + o.dz] as [number, number, number];
+  }) }));
+  out.river = { ...layout.river, points: layout.river.points.map(([x, y, z]) => {
+    const o = at(z);
+    return [x, y + o.dy, z + o.dz] as [number, number, number];
+  }) };
+  const po = at(layout.pond.centre[1]);
+  out.pond = { ...layout.pond, centre: [layout.pond.centre[0], layout.pond.centre[1] + po.dz], surfaceY: layout.pond.surfaceY + po.dy, island: { ...layout.pond.island, centre: [layout.pond.island.centre[0], layout.pond.island.centre[1] + po.dz], topY: layout.pond.island.topY + po.dy } };
+  out.closeQuarters = layout.closeQuarters.map((c) => ({ ...c, lane: rect(c.lane, at((c.lane.z0 + c.lane.z1) / 2)) }));
+  out.groups = layout.groups.map((g) => ({ ...g, at: [g.at[0], g.at[1] + at(g.at[1]).dz] }));
+  out.bells = layout.bells.map((bl) => ({ ...bl, at: [bl.at[0], bl.at[1] + at(bl.at[1]).dz] }));
+  return out;
+}
+
+/** Stamp `leg` on everything the build emitted (decor, zones, rivers, falls, solids) by where it stands. */
+export function stampLegs(level: Level, legs: readonly AscentLeg[], falls: readonly Fall[] = []): void {
+  for (const d of level.decor) d.leg = legOfZ(legs, d.pos.z);
+  // (a zone spanning more than one leg — the world's kill plane — belongs to none)
+  for (const zn of level.zones) {
+    const l0 = legOfZ(legs, zn.box.min.z);
+    if (l0 === legOfZ(legs, zn.box.max.z)) zn.leg = l0;
+  }
+  for (const rv of level.rivers) rv.leg = legOfZ(legs, rv.points[0].y);
+  for (const so of level.solids) so.leg = legOfZ(legs, (so.box.min.z + so.box.max.z) / 2);
+  for (const f of falls) (f as Fall & { leg?: LegId }).leg = legOfZ(legs, f.lip.z);
+}
+
 export function layoutRiver(layout: AscentLayout): { points: { x: number; y: number; z: number }[]; fallAfter: Set<number> } {
   const src = layout.river.points.map(pl).map((p) => {
     const fix = CONTAINMENT_RIVER_PATCH.find((q) => Math.abs(q.x - p.x) < 0.05 && Math.abs(q.z - p.z) < 0.05);
@@ -1554,7 +1664,7 @@ export function rimRoll(tc: TerrainComposer, info: ReliefInfo): number {
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const dl = info.containD[i];
-      if (dl > 6 || info.pathD[i] <= PATH_SHOULDER + 1 || info.graded?.[i]) continue;
+      if (dl > 6 || info.pathD[i] <= PATH_SHOULDER + 1 || info.graded?.[i] || !tc.inClip(i)) continue;
       // the upper side: ≥ 6 m over the lowest lower-labelled ground within 6 m
       let low = Infinity;
       for (let dr = -NR; dr <= NR; dr++)
@@ -3289,8 +3399,22 @@ export interface AscentPreview {
  * checkpoints at the stops): for the terrain POC and tests until the structures coder's `buildAscent` exists.
  */
 /** `unsplitRiver` (POC only): emit the whole course as ONE record, as cut 0 did — the BEFORE frame of the fold. */
-export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landforms?: boolean; trees?: boolean; seals?: boolean; unsplitRiver?: boolean } = {}): AscentPreview {
+export function buildAscentPreview(
+  layout: AscentLayout,
+  seed = 1,
+  opts: {
+    landforms?: boolean;
+    trees?: boolean;
+    seals?: boolean;
+    unsplitRiver?: boolean;
+    /** The leg origins (`shiftLegs`): legs moved north / up, every leg after them following. */
+    origins?: Partial<Record<LegId, LegOrigin>>;
+    /** Plant only these legs (the per-leg planting passes; the rest of the build is whole). */
+    legs?: LegId[];
+  } = {},
+): AscentPreview {
   const t0 = performance.now();
+  if (opts.origins) layout = shiftLegs(layout, opts.origins);
   const B = layout.bounds;
   const cs = 2;
   const ox = Math.floor(B.x0 / cs) * cs;
@@ -3356,26 +3480,39 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const arenasY = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
   const plazaY = layout.stops.find((q) => q.kind === 'gate')?.y;
   const snow = arenasY.length >= 3 && plazaY !== undefined ? { line: arenasY[2] + 1, full: plazaY - 1 } : undefined;
-  const biome = ascentBiome(b.terrain, info);
-  let slopeForest: Record<string, number> = {};
-  if (opts.trees !== false) {
-    plantPreviewForest(b, biome, info, new Rng(seed * 7919 + 17));
-    slopeForest = plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
-  }
-  // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
-  const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
-  b.playerStart(sp.centre[0], sp.centre[1], 0);
-  for (const s of layout.stops) if (s.pad) b.checkpoint((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2);
+  // THE ROCKS BEFORE THE PLANTING (per-leg planting: the landforms never depend on which legs are planted — the trees
+  // keep their 0.85 m from the rocks instead)
   const n0 = b.solids.length;
   if (hook?.placeRocks) hook.placeRocks(b, ctx);
   const hookSolids = b.solids.slice(n0).map((s) => s.id);
   // natural rock is not a box (the captain's rule): every rock box but the parkour faces becomes round
   const rounded = roundRocks(b);
+  const biome = ascentBiome(b.terrain, info);
+  let slopeForest: Record<string, number> = {};
+  // PER-LEG PLANTING: each leg's planting is its own pass, seeded by (seed, leg, pass) — a leg rebuilt alone plants
+  // exactly what the whole build plants there
+  const legs = ascentLegs(layout);
+  const plantLegs = legs.filter((L) => !opts.legs || opts.legs.includes(L.leg));
+  const inLeg = (leg: LegId) => (x: number, z: number) => legOfZ(legs, z) === leg;
+  if (opts.trees !== false) {
+    for (const L of plantLegs) plantPreviewForest(b, biome, info, new Rng(legSeed(seed, L.leg, 1)), inLeg(L.leg));
+    for (const L of plantLegs)
+      for (const [k, v] of Object.entries(plantSlopeForest(b, info, new Rng(legSeed(seed, L.leg, 2)), inLeg(L.leg)))) slopeForest[k] = (slopeForest[k] ?? 0) + v;
+  }
+  // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
+  const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
+  b.playerStart(sp.centre[0], sp.centre[1], 0);
+  for (const s of layout.stops) if (s.pad) b.checkpoint((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2);
   // after every solid (the landform rocks included): the undergrowth to the coverage rule, then the thickets
   if (opts.trees !== false) {
     // the coverage rule: undergrowth in every walkable cell that is not designated open
     const gi = info.grid;
-    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
+    const nearPath = (x: number, z: number) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH;
+    const openAt = designatedOpen(info, water.river);
+    for (const L of plantLegs) {
+      const here = inLeg(L.leg);
+      plantUndergrowth(b, biome, openAt, new Rng(legSeed(seed, L.leg, 3)), info.keepOut, (x, z) => here(x, z) && nearPath(x, z), (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
+    }
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
     const cells = new Map<number, { x: number; z: number }>();
@@ -3417,17 +3554,19 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
+  stampLegs(level, legs, withFalls(level).falls);
   const t4 = performance.now();
   return { level, info, water, sites, biome, hookSolids, rounded, slopeForest, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
 }
 
 /** A forest planted from the biome (stand-in for the structures coder's forest pass): cedar is drawn as pine. */
-function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Biome, info: ReliefInfo, rng: Rng): void {
+function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Biome, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean): void {
   const B = info.layout.bounds;
   const bamboo = new Map<number, [number, number][]>();
   const wetIdx = b.rivers.map((rv) => new RiverIndex(rv, 12));
   for (let z = B.z0 + 4; z < B.z1 - 4; z += 6)
     for (let x = B.x0 + 4; x < B.x1 - 4; x += 6) {
+      if (only && !only(x + 3, z + 3)) continue; // (a per-leg pass: its leg's cells only)
       const px = x + rng.range(0, 6);
       const pz = z + rng.range(0, 6);
       if (pz > B.z1 - 2 || px > B.x1 - 2) continue;
@@ -3440,6 +3579,9 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       // (trees stand on walkable ground or as decor on the slopes: no trunk collider on the slide band)
       if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 35 : 45)) continue; // (walkable ground: the slopes are the slope forest's; canes where their thicket can stand)
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
+      // (no trunk on a forest walk's lantern verge: the verge + the widest trunk's radius, measured at the tree itself —
+      // the biome reads the path distance on the 2 m grid)
+      if (kind !== 'bamboo' && onWalkVerge(info, px, pz, GRADE.verge + 0.5 + 0.45)) continue;
       // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
       if (kind === 'bamboo') {
         // (not by the water: a cane's thicket patch may not stand over it)
@@ -5022,7 +5164,7 @@ export function plantUndergrowth(
   b: LevelBuilder,
   biome: (x: number, z: number) => Biome,
   open: (x: number, z: number) => OpenReason | null,
-  rng: Rng,
+  rng0: Rng,
   keepOut: readonly Rect[] = [],
   /** Only here (e.g. within 30 m of a path: the ground a player walks and sees; the high country stays as it is). */
   near?: (x: number, z: number) => boolean,
@@ -5069,6 +5211,10 @@ export function plantUndergrowth(
   const thicketBlocked = new Map<number, boolean>();
   const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
   const od = openDistance(t, open, near);
+  // (A RANDOM STREAM PER CELL, from the pass's seed and the cell: a cell's planting never depends on what the cells
+  // before it drew — a tree of the next leg covering one cell at a leg's seam no longer shifts the whole leg's planting)
+  const base = Math.floor(rng0.next() * 2147483646) + 1;
+  let rng = rng0;
   const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock' | 'maple', x: number, z: number, tag?: string, scale = 1) => {
     b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
     const n = kind + (tag ? `:${tag}` : '');
@@ -5085,6 +5231,7 @@ export function plantUndergrowth(
   for (let r = 0; r < R; r++)
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
+      rng = new Rng((base ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0 || 1);
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
       // A FOREST WALK'S FRINGE (the lead: the verges the only clear strips): from the lantern verge outward the
@@ -5456,7 +5603,7 @@ export function benchRoads(tc: TerrainComposer, info: ReliefInfo, water: readonl
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const d = info.pathD[i];
-      if (!(d < BENCH.margin + BENCH.reach)) continue;
+      if (!(d < BENCH.margin + BENCH.reach) || !tc.inClip(i)) continue;
       const x = tc.originX + c * cs;
       const z = tc.originZ + r * cs;
       // (not at the hard lines — a stair's cut walls and rims stay as the containment rule set them — nor in a declared
@@ -5530,7 +5677,7 @@ export function paintSlopes(tc: TerrainComposer): { grass: number; earth: number
  * is decor only: the floor's cane rules (density caps, clumps, thicket zones) are for walkable ground; on the slopes the
  * rule is "no solid, no zone". Returns the counts per kind.
  */
-export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): Record<string, number> {
+export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean): Record<string, number> {
   const L = info.layout;
   const t = b.terrain;
   const feats = reliefFeatures(info);
@@ -5547,6 +5694,7 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): R
   const cs = 2;
   for (let z = t.originZ + 1; z < t.originZ + (t.rows - 1) * t.cellSize - 1; z += cs)
     for (let x = t.originX + 1; x < t.originX + (t.cols - 1) * t.cellSize - 1; x += cs) {
+      if (only && !only(x, z)) continue; // (a per-leg pass: its leg's cells only)
       const sl = b.hf.slopeDeg(x, z);
       if (sl < 46 || sl > 70) continue; // the toe's crease and the slide band (walkable ground keeps the floor's forest and its rules)
       const gi = Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize);
@@ -5616,7 +5764,7 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
       const B = info.layout.bounds;
       const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 22 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
-      if (info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
+      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
       else if (idx.some((w) => {
         const h = w.sample(x, z);
         return !!h && h.dist <= h.halfWidth + 3;
@@ -5678,17 +5826,18 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       return !!h && h.dist <= h.halfWidth + 3;
     });
   };
-  for (let pass = 0; pass < 4; pass++)
+  for (let pass = 0; pass < 4; pass++) {
     for (let r = 1; r < R - 1; r++)
       for (let c = 1; c < C - 1; c++) {
         const i = r * C + c;
         const ew = Math.min(H[i - 1], H[i + 1]);
         const ns = Math.min(H[i - C], H[i + C]);
         const up = Math.max(ew, ns);
-        if (up - H[i] < 3 || pathOrPad(i)) continue;
+        if (up - H[i] < 3 || !tc.inClip(i) || pathOrPad(i)) continue;
         H[i] = up;
         moved++;
       }
+  }
   return moved;
 }
 
@@ -5744,7 +5893,7 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
     for (let c = 0; c < C; c++) {
       const i = r * C + c;
       const cd = info.containD[i];
-      if (cd > 20) continue;
+      if (cd > 20 || !tc.inClip(i)) continue;
       const x = tc.originX + c * cs;
       const z = tc.originZ + r * cs;
       if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12)) continue;

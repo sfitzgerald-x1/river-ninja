@@ -2120,7 +2120,14 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
     pieces += n;
   }
   const lone = clusterRocks(b);
-  return { cylinders, split, pieces, ...lone, joined: closeRockGaps(b) };
+  // (until no gap is left: closing one pair can open another next to it)
+  let joined = 0;
+  for (let k = 0; k < 6; k++) {
+    const n = closeRockGaps(b);
+    joined += n;
+    if (!n) break;
+  }
+  return { cylinders, split, pieces, ...lone, joined };
 }
 
 /**
