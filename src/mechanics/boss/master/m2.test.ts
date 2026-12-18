@@ -1,0 +1,300 @@
+// Master M2: the motion pass (accelerations, a planted pause, capped turns, a leading look, footwork with feints) and the
+// Sol review of 1592658 (bolts cancelled on defeat / reset, an edge-checked fire path, one current-time damage gate, a
+// full encounter reset, bodyless EVADED, a safe roar push, Berserk gating the counter and the rush → chain, the hall's
+// beams 2 m wide, the unreachable rule in every phase).
+import { describe, expect, it } from 'vitest';
+import type { HitInfo, Level } from '../../../core/contract';
+import { FIXED_DT } from '../../../core/contract';
+import { box3, distXZ } from '../../../core/math';
+import { emptyInput, scriptedInput } from '../../../core/input';
+import { deliverHit, makeHit } from '../../shared/damage';
+import { SHOGUN_MASTER as M } from '../../shared/tuning';
+import { fireLeavesPath } from './firepath';
+import { MASTER_AI, type ShogunMaster } from './master';
+import { motionStats } from './motion';
+import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
+
+const steps = (s: number) => Math.round(s / FIXED_DT);
+const until = (w: World, pred: () => boolean, max = 6) => {
+  for (let i = 0; i < steps(max) && !pred(); i++) w.step();
+  return pred();
+};
+const hit = (w: World, spec: { kind?: string; damage: number; poise?: number; heavy?: boolean }) =>
+  deliverHit(w.ctx(), w.master, makeHit(w.player, w.master, { kind: (spec.kind ?? 'swipe') as HitInfo['kind'], damage: spec.damage, poiseDamage: spec.poise ?? spec.damage, heavy: spec.heavy ?? false, knockback: 0 }));
+function engaged(playerAt = at(0, 0, -2), level?: Level) {
+  const w = setup(playerAt, masterSpawn(), level ?? templeHall());
+  w.run(0.05);
+  engage(w);
+  return w;
+}
+const bolts = (w: World) => w.sim.projectiles.filter((p) => p.alive() && p.view().kind === 'fireBolt' && p.view().owner === 'enemy');
+
+describe('M2 motion', () => {
+  it('accelerates on a curve (no instant start): ≥ 0.15 s from rest to 90 % of run speed; stops on a curve too', () => {
+    const w = engaged(at(0, 0, -9));
+    const m = w.master;
+    let t90 = -1;
+    let maxJump = 0;
+    let last = 0;
+    let lastIdle = false;
+    const t0 = w.sim.time;
+    w.run(1.5, undefined, () => {
+      const sp = Math.hypot(m.vel.x, m.vel.z);
+      const idle = m.debug().state === 'idle';
+      if (idle && lastIdle) maxJump = Math.max(maxJump, sp - last); // consecutive free frames only
+      last = sp;
+      lastIdle = idle;
+      if (t90 < 0 && sp >= 0.9 * M.runSpeed) t90 = w.sim.time - t0;
+    });
+    console.log(`[m2] to 90 % run speed in ${t90.toFixed(2)} s; largest one-frame speed jump while free ${maxJump.toFixed(2)} m/s`);
+    expect(t90).toBeGreaterThanOrEqual(0.15);
+    expect(maxJump).toBeLessThan(M.runSpeed * 0.3);
+  });
+  it(`a PLANTED pause (feet still) of ${MASTER_AI.plant[0]}–${MASTER_AI.plant[1]} s before the chain's tell ends; the tell itself is unchanged`, () => {
+    const w = engaged(at(0, 0, 3.0));
+    const m = w.master;
+    expect(m.debugStartAttack('chain', w.ctx())).toBe(true);
+    let stillBeforeCut = 0;
+    let tellFrames = 0;
+    while (m.debug().state === 'chainWindup') {
+      w.step();
+      if (m.debug().state !== 'chainWindup') break;
+      tellFrames++;
+      stillBeforeCut = Math.hypot(m.vel.x, m.vel.z) === 0 ? stillBeforeCut + 1 : 0;
+    }
+    expect(stillBeforeCut * FIXED_DT).toBeGreaterThanOrEqual(MASTER_AI.plant[0] - 2 * FIXED_DT);
+    expect(Math.abs((tellFrames + 1) * FIXED_DT - M.chain.telegraph)).toBeLessThanOrEqual(FIXED_DT + 1e-9);
+  });
+  it(`turns are capped (≤ ${MASTER_AI.turnRate} rad/s free, ≤ ${MASTER_AI.windupTurnRate} rad/s in a tell); his look leads his feet`, () => {
+    const w = engaged(at(0, 0, 4.5));
+    const m = w.master;
+    let worstFree = 0;
+    let worstTell = 0;
+    let leads = 0;
+    let last = m.yaw;
+    w.run(10, undefined, () => {
+      let d = m.yaw - last;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const rate = Math.abs(d) / FIXED_DT;
+      const st = m.debug().state;
+      if (st === 'idle') worstFree = Math.max(worstFree, rate);
+      if (st.endsWith('Windup')) worstTell = Math.max(worstTell, rate);
+      if (m.view().lookYaw !== undefined) leads++;
+      last = m.yaw;
+    });
+    expect(worstFree).toBeLessThanOrEqual(MASTER_AI.turnRate + 1e-6);
+    expect(worstTell).toBeLessThanOrEqual(MASTER_AI.windupTurnRate + 1e-6);
+    expect(leads).toBeGreaterThan(0);
+  });
+  it('feints: a half-step with NO telegraph (no enemyTelegraph, no telegraph / telegraphCommitted fields), ≤ 1 per 4 s', () => {
+    const w = setupReal(at(0, 0, -3));
+    w.run(0.05);
+    engage(w);
+    const m = w.master;
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
+    const feints: number[] = [];
+    let inFeint = false;
+    let leaked = 0;
+    w.run(40, undefined, () => {
+      const v = m.view() as { feint?: boolean; telegraph?: string; telegraphCommitted?: boolean };
+      if (v.feint) {
+        if (!inFeint) feints.push(w.sim.time);
+        if (v.telegraph !== undefined || v.telegraphCommitted !== undefined) leaked++;
+        if (w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID).some((e) => Math.abs(e.time - w.sim.time) < FIXED_DT / 2)) leaked++;
+      }
+      inFeint = !!v.feint;
+    });
+    console.log(`[m2] feints in 40 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
+    expect(leaked).toBe(0);
+    for (let i = 1; i < feints.length; i++) expect(feints[i] - feints[i - 1]).toBeGreaterThanOrEqual(MASTER_AI.feintEvery - 1e-6);
+  });
+  it('the shadow step stays avoidable: the real player rolls its cut over ≥ 8 contiguous frames (pressed from its tell)', () => {
+    const ok: number[] = [];
+    for (let k = 0; k <= 26; k++) {
+      const w = setupReal(at(0, 0, -2));
+      w.run(0.05);
+      engage(w);
+      const m = w.master;
+      m.debugSetPhase(w.ctx(), 3);
+      until(w, () => m.debug().state === 'idle', 4);
+      if (!m.debugStartAttack('step', w.ctx())) continue;
+      let cutAt = -1;
+      let i = 0;
+      w.run(2, () => {
+        const f = i++;
+        if (cutAt < 0 && w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'leap').length) cutAt = f + steps(M.step.tell);
+        return cutAt >= 0 && f === cutAt - k ? scriptedInput(['left'], ['dodge']) : emptyInput();
+      });
+      if (w.events('hit', (p) => p.attackerId === MASTER_ID && (p.damage as number) > 0).length === 0) ok.push(k);
+    }
+    let best = 0;
+    for (const k of ok) {
+      if (ok.includes(k - 1)) continue;
+      let n = 0;
+      while (ok.includes(k + n)) n++;
+      best = Math.max(best, n);
+    }
+    console.log(`[m2] shadow step: roll window ${best} contiguous frames (offsets ${ok.join(',')})`);
+    expect(best).toBeGreaterThanOrEqual(8);
+  });
+
+  it('NOT ROBOTIC (60 s vs the decent bot, seed 0): floors on yaw-rate / speed variety, few frames at exactly 0 / max speed, direction changes, and a less predictable path than before', () => {
+    const r = motionStats(0, 60);
+    console.log(`[m2] motion: ${JSON.stringify(r)}`);
+    // before M2 (same seed): yawRateStd 2.02, speedStd 3.16, fracZero 0.31, fracMax 0.35, dirChanges 18, pred median 1.27 / p90 3.31
+    // after M2 (seeds 0 / 1 / 2): fracZero ≈ 0.01, fracMax ≈ 0, dirChanges 83–106, pred median ≈ 2.0 m
+    expect(r.fracZero + r.fracMax).toBeLessThan(0.1);
+    expect(r.dirChanges).toBeGreaterThanOrEqual(30);
+    expect(r.speedStd).toBeGreaterThan(1.0);
+    expect(r.predErrMedian).toBeGreaterThan(1.6);
+  }, 300_000);
+});
+
+describe('Sol review of 1592658', () => {
+  it('B1: a bolt in flight when he is defeated — or when the fight resets — is CUT (the real kit): no hit, no fire after it', () => {
+    for (const ending of ['defeat', 'reset'] as const) {
+      const w = setupReal(at(0, 0, -6));
+      w.run(0.05);
+      engage(w);
+      const m = w.master;
+      m.debugSetPhase(w.ctx(), 2);
+      until(w, () => m.debug().state === 'idle', 3);
+      expect(m.debugStartAttack('fire', w.ctx())).toBe(true);
+      until(w, () => bolts(w).length > 0, 2);
+      expect(bolts(w).length).toBeGreaterThan(0);
+      let tEnd: number;
+      if (ending === 'defeat') {
+        m.health.hp = 1;
+        m.poise = 1e9;
+        hit(w, { kind: 'shuriken', damage: 5 }); // (levitating: a shuriken kills)
+        expect(w.events('bossDefeated').length).toBe(1);
+        tEnd = w.sim.time;
+      } else {
+        deliverHit(w.ctx(), w.player, makeHit(w.master, w.player, { kind: 'hazard', damage: 99, knockback: 0 }));
+        until(w, () => w.events('bossDisengaged').length > 0, 1);
+        expect(w.events('bossDisengaged').length).toBe(1);
+        tEnd = w.sim.time;
+      }
+      expect(bolts(w).length, ending).toBe(0);
+      w.run(2);
+      const late = w.events('hit', (p) => p.attackerId === MASTER_ID).filter((e) => e.time > tEnd);
+      const fires = w.events('fireZone' as never).filter((e) => e.time > tEnd);
+      expect(late.length, ending).toBe(0);
+      expect(fires.length, ending).toBe(0);
+    }
+  });
+
+  it('B2: a patch in a 1.8 m doorway of a thin wall is refused (the edge-checked flood); the kick lanes between pillars stay unburnt', () => {
+    const level = templeHall();
+    level.forts = [];
+    level.solids = [solid(box3(-5, 0, -8, 5, 3, -7.8)), solid(box3(-5, 0, 7.8, 5, 3, 8)), solid(box3(-5.2, 0, -8, -5, 3, 8)), solid(box3(5, 0, -8, 5.2, 3, 8)), solid(box3(-5, 0, -0.1, 1.6, 3, 0.1)), solid(box3(3.4, 0, -0.1, 5, 3, 0.1))];
+    const w = setup(at(0, 0, -5), masterSpawn(at(0, 0, 5)), level);
+    w.run(0.05);
+    const rect = { x0: -5, z0: -8, x1: 5, z1: 8 };
+    expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect })).toBe(true); // through the doorway
+    expect(fireLeavesPath(w.ctx(), w.player.pos, w.master.pos, { rect, candidate: { pos: at(2.5, 0, 0), radius: M.fire.patchRadius } })).toBe(false);
+    // the hall: a patch centred in a pillar pair's lane is refused (no new patch there)
+    const w2 = engaged(at(-12, 0, -6));
+    const m2 = w2.master as unknown as { ignite(ctx: unknown, at: unknown): void; firePatches: number[] };
+    m2.ignite(w2.ctx(), at(-12, 0, 0));
+    expect(m2.firePatches.length).toBe(0);
+  });
+
+  it('S1: one current-time gate — two of his strike deliveries in one step: the second is withheld BEFORE the player\'s mercy', () => {
+    const w = engaged(at(0, 0, 3.6));
+    const m = w.master as unknown as { deal(ctx: unknown, a: unknown, dmg: number, kind: string, k: number): void };
+    const seen: number[] = [];
+    const real = w.player.receiveHit.bind(w.player);
+    (w.player as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => {
+      seen.push(w.sim.time);
+      return real(h, c as never);
+    };
+    w.run(1.0);
+    const n0 = seen.length;
+    m.deal(w.ctx(), w.player, 1, 'enemySlash', 0);
+    m.deal(w.ctx(), w.player, 1, 'enemySlash', 0);
+    expect(seen.length - n0).toBe(1);
+    w.run(MASTER_AI.minHitSpacing);
+    m.deal(w.ctx(), w.player, 1, 'enemySlash', 0);
+    expect(seen.length - n0).toBe(2);
+  });
+
+  it('S2: killed during his post-step recovery, the player respawns: no exposure, no cooldowns, no counter history survive', () => {
+    const w = engaged(at(0, 0, -2));
+    const m = w.master;
+    m.debugSetPhase(w.ctx(), 3);
+    until(w, () => m.debug().state === 'idle', 4);
+    m.debugStartAttack('step', w.ctx());
+    until(w, () => m.debug().state === 'recover' && m.exposed(), 2);
+    (w.player as unknown as { health: { hp: number } }).health.hp = 0;
+    w.step();
+    expect(m.exposed()).toBe(false);
+    expect(m.debug().cooldowns.step).toBe(0);
+    expect(m.debug().counterHits).toBe(0);
+  });
+
+  it('S3: a bodyless Shogun lets a shuriken pass (EVADED, no deflect)', () => {
+    const w = engaged(at(0, 0, -2));
+    const m = w.master;
+    m.debugSetPhase(w.ctx(), 3);
+    until(w, () => m.debug().state === 'idle', 4);
+    m.debugStartAttack('step', w.ctx());
+    const n0 = w.log.length;
+    const r = hit(w, { kind: 'shuriken', damage: 6 }) as { applied: boolean; evaded?: boolean };
+    expect(r.applied).toBe(false);
+    expect(r.evaded).toBe(true);
+    expect(w.log.slice(n0).some((e) => e.type === 'deflect')).toBe(false);
+  });
+
+  it('S4: the roar\'s push stops short of a kill volume behind the player (no pip lost)', () => {
+    const level = templeHall();
+    level.zones.push(zone('killVolume', box3(-3, -1, 1.5, 3, 1, 3)));
+    const w = setupReal(at(0, 0, 3.5).z ? at(0, 0, 4.2 - 3) : at(0, 0, 1), masterSpawn(at(0, 0, 0)), level);
+    w.run(0.05);
+    Object.assign(w.player.pos, { x: 0, y: 0, z: 0.0 + 1.2 });
+    engage(w);
+    const hp = w.player.hp();
+    w.master.debugSetPhase(w.ctx(), 2);
+    w.run(2);
+    expect(w.player.pos.z).toBeLessThan(1.5);
+    expect(w.player.hp()).toBe(hp);
+  });
+
+  it('S5: BERSERK gates the counter (two light hits start no counterStep)', () => {
+    const w = engaged(at(0, 0, 4.6));
+    const m = w.master;
+    const v = w.player.view.bind(w.player);
+    (w.player as unknown as { view: () => object }).view = () => ({ ...v(), berserk: true });
+    w.run(0.2);
+    hit(w, { damage: 4, poise: 1 });
+    w.run(0.2);
+    hit(w, { damage: 4, poise: 1 });
+    expect(m.debug().state).not.toBe('counterStep');
+  });
+
+  it('S6: the hall\'s beams are 2 m wide', () => {
+    const beams = templeHall().solids.filter((s) => s.tag === 'beam');
+    expect(beams.length).toBe(2);
+    for (const b of beams) expect(b.box.max.z - b.box.min.z).toBeCloseTo(2, 6);
+  });
+
+  it('RULING: unreachable in PHASE 1 too — a player on a narrow pillar top: projectiles cut after 1.5 s; reset after 20 s', () => {
+    const level = templeHall();
+    level.solids.push(solid(box3(7.4, 0, -8.6, 8.6, 4.6, -7.4), 'stone', 'perch'));
+    const w = setup(at(8, 4.6, -8), masterSpawn(), level);
+    w.run(0.05);
+    engage(w);
+    w.run(MASTER_AI.unreachableAfter + 0.5);
+    let dealt = 0;
+    for (let k = 0; k < 6; k++) {
+      dealt += hit(w, { kind: 'shuriken', damage: 6 }).damage;
+      w.run(0.5);
+    }
+    expect(dealt).toBe(0);
+    w.run(MASTER_AI.unreachableReset);
+    expect(w.events('bossDisengaged').length).toBeGreaterThanOrEqual(1);
+    void (null as unknown as ShogunMaster);
+    void distXZ;
+  });
+});

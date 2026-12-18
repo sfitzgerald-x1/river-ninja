@@ -50,6 +50,10 @@ const FREEZE = params.get('freeze') as MasterAttack | null;
 const START_PHASE = Number(params.get('phase') ?? '1') as 1 | 2 | 3;
 let frozen = false;
 let freezeArmed = !!FREEZE;
+/** The "video": ?motion=1&t=<s> fast-forwards a seeded scene (an untouchable player standing at the hall's centre, no
+ *  input) to t and freezes it under a fixed high camera — 12 headless shots 0.5 s apart make the motion strip. */
+const MOTION = params.get('motion') === '1';
+const MOTION_T = Number(params.get('t') ?? '0');
 
 let level: Level;
 let sim: Sim;
@@ -94,14 +98,14 @@ function reset(): void {
   sim = new Sim(level);
   gates = new GateController(sim);
   const kit = createCombatKit();
-  const start = FREEZE ? (FREEZE === 'rush' ? { x: 0, y: 0.02, z: -1 } : { x: 0, y: 0.02, z: 3.4 }) : { x: 0, y: 0.02, z: -17 };
+  const start = MOTION ? { x: 0, y: 0.02, z: -2 } : FREEZE ? (FREEZE === 'rush' ? { x: 0, y: 0.02, z: -1 } : { x: 0, y: 0.02, z: 3.4 }) : { x: 0, y: 0.02, z: -17 };
   player = createPlayer({ spawn: start, yaw: 0, combat: kit.combat });
   sim.add(player);
   spawnEnemies(level, { shogun: createShogunMaster }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   master = sim.actors.find(isShogunMaster) as ShogunMaster;
   // stand-ins wrap the player
   const realHit = player.receiveHit.bind(player);
-  (player as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => (sim.time < berserkUntil ? { applied: false, damage: 0, killed: false } : realHit(h, c as never));
+  (player as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => (MOTION || sim.time < berserkUntil ? { applied: false, damage: 0, killed: false } : realHit(h, c as never));
   const realView = player.view.bind(player);
   (player as unknown as { view: () => unknown }).view = () => ({ ...realView(), ...(sim.time < berserkUntil ? { berserk: true } : {}) });
   berserkUntil = -Infinity;
@@ -163,6 +167,18 @@ function reset(): void {
 
 reset();
 world.init(level!, stage.scene, stage.renderer);
+if (MOTION) {
+  // deterministic fast-forward to t (no input), then frozen
+  while (sim!.time < MOTION_T - 1e-9) {
+    for (const a of sim!.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    // the player strolls a slow seeded figure (untouchable), so the strip shows him following, circling and cutting
+    const tt = sim!.time;
+    sim!.step({ ...emptyInput(), move: { x: Math.sin(tt * 0.7) * 0.6, y: Math.cos(tt * 0.45) * 0.5 }, cameraYaw: 0 }, FIXED_DT);
+    gates!.step();
+  }
+  frozen = true;
+  say(`motion strip: t = ${MOTION_T.toFixed(1)} s`);
+}
 
 function useBerserk(): void {
   if (!granted || sim.time < berserkReady) return;
@@ -400,7 +416,10 @@ const loop = new Loop({
     const t = sim.time;
     cam.shake = vfx.shakeOffset();
     const pv = views.find((v) => v.id === player.id);
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    if (MOTION) {
+      cam.position = { x: 0, y: 8.0, z: -11.5 }; // one fixed high camera under the ceiling slab (8.6 m), south wall
+      cam.target = { x: 0, y: 0, z: 2.5 };
+    } else if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     const projectiles = sim.projectiles.map((p) => p.view());
     if (greybox) {

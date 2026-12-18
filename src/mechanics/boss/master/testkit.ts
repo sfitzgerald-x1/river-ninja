@@ -33,7 +33,7 @@ export const PILLARS: Vec3[] = [-12, -6, 6, 12].flatMap((x) => [at(x, 0, -2.5), 
 /**
  * The temple hall: a 36 × 24 m interior (x −18…18, z −12…12) with 8.6 m walls and a ceiling slab at 8.6 m; a 10 m-wide,
  * 5 m-high door in the south wall (z −12) whose `Fort.gate` closes while he is engaged; two rows of 1.2 m pillars
- * (floor to ceiling); standable beams 4.5–5.0 m along both rows; four braziers. The player approaches from the south.
+ * (floor to ceiling); standable beams (2 m wide) 4.5–5.0 m along both rows; four braziers. The player approaches from the south.
  */
 export function templeHall(): Level {
   const T = 0.8;
@@ -48,7 +48,8 @@ export function templeHall(): Level {
     solid(box3(x0 - T, HALL.ceiling, z0 - T, x1 + T, HALL.ceiling + 0.4, z1 + T), 'wood', 'ceiling'),
   ];
   for (const p of PILLARS) solids.push(solid(box3(p.x - 0.6, 0, p.z - 0.6, p.x + 0.6, HALL.ceiling, p.z + 0.6), 'wood', 'pillar'));
-  for (const z of [-2.5, 2.5]) solids.push(solid(box3(-12.6, 4.5, z - 0.6, 12.6, 5.0, z + 0.6), 'wood', 'beam'));
+  // beams 2 m wide (the boss must be able to portal onto anything the player can stand on)
+  for (const z of [-2.5, 2.5]) solids.push(solid(box3(-12.6, 4.5, z - 1.0, 12.6, 5.0, z + 1.0), 'wood', 'beam'));
   for (const [x, z] of [
     [-15, -9],
     [15, -9],

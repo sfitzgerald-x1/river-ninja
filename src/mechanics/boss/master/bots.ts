@@ -38,7 +38,7 @@ export interface MasterFight {
   trace?: string[];
 }
 
-export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: Abilities; maxTime?: number; trace?: boolean } = {}): MasterFight {
+export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: Abilities; maxTime?: number; trace?: boolean; onStep?: (m: import('./master').ShogunMaster, p: import('../../player').Player, t: number) => void } = {}): MasterFight {
   const rng = new Rng(0x5a51 + seed * 7919);
   const abil: Abilities = opts.abilities ?? (kind === 'skilled' || kind === 'decent' ? { berserk: true, fire: true, phase: true } : kind === 'berserkRusher' ? { berserk: true, fire: false, phase: false } : { berserk: false, fire: false, phase: false });
   const w = setupReal(at(rng.range(-3, 3), 0, rng.range(-8, -5)));
@@ -239,6 +239,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: A
   let phaseReached = 1;
   for (let k = 0; k < Math.round(maxT / DT) && m.alive() && p.alive(); k++) {
     w.step(policy());
+    opts.onStep?.(m, p, w.sim.time);
     if (opts.trace && (m.debug().state === 'chain' || m.debug().state === 'chainWindup')) trace.push(`${w.sim.time.toFixed(2)}   · ${m.debug().state}/${m.debug().chainCut} d ${distXZ(p.pos, m.pos).toFixed(2)} you ${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} ${p.motor.mode} him ${m.pos.x.toFixed(1)},${m.pos.z.toFixed(1)}`);
     tickAbilities();
     phaseReached = Math.max(phaseReached, m.debug().phase);

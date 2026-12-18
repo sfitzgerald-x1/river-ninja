@@ -422,11 +422,13 @@ describe('the player\'s abilities (stand-ins)', () => {
     until(w, () => m.debug().state === 'idle', 2);
     const from = { ...m.pos };
     throwAt();
+    w.step(); // (bolt notices are handled on his next update, with the current clock)
     expect(m.debug().state).toBe('dodge');
     w.run(0.3);
     expect(distXZ(from, m.pos)).toBeGreaterThan(2);
     until(w, () => m.debug().state === 'idle', 2);
     throwAt();
+    w.step();
     expect(m.debug().state).not.toBe('dodge');
   });
   it('PHASE: lost, not gone — one rush at the last known position, then he holds the centre; the shadow strike lands but never staggers', () => {
