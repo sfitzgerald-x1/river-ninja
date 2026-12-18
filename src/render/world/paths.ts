@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { LevelPath, TerrainData } from '../../core/contract';
+import type { LevelPath, Solid, TerrainData } from '../../core/contract';
 
 /** The same metre-space stroke drives both the ground pigment and the
  * clearance of foliage. Rounded joins; flat ends tuck under the first
@@ -27,8 +27,8 @@ class Stroke {
     const a=this.path.points[this.i-1];
     const along=(x-a.x)*this.dx+(z-a.z)*this.dz;
     const across=Math.abs((x-a.x)*this.dz-(z-a.z)*this.dx);
-    // Clip every rounded join by distance along the polyline. Otherwise a
-    // short last segment lets the penultimate cap spill onto the bridge.
+    // Keep the end feather independent of collinear sampling density.
+    // Built openings are clipped from the union after all bends are drawn.
     const beyond=Math.max(0,-along,along-this.length);
     const alongPath=this.start+along;
     return Math.min(this.radius-Math.sqrt(beyond*beyond+across*across),
@@ -64,15 +64,18 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData) {
+  texture(data: TerrainData, solids: readonly Solid[] = []) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
-    let bytes:Uint8Array<ArrayBuffer> | undefined;
-    for(const s of this.strokes) {
+    if (!this.strokes.some(s=>s.path.surface==='earth' || s.path.surface==='stone')) return;
+    const bytes=new Uint8Array(2*width*height);
+    // Cut both channels after the entire painted union, not along the axis
+    // of each approach segment. A short turn can put several older segments
+    // inside the opening. Never extend the cut beyond the built width.
+    for(const cut of [false,true]) for(const s of this.strokes) {
       const {surface,main}=s.path;
-      if (surface!=='earth' && surface!=='stone') continue;
-      bytes ??= new Uint8Array(2*width*height);
+      if (cut !== (surface==='stairs' || surface==='boards')) continue;
       const x0=Math.max(0,Math.floor((s.minX-data.originX-.35)*sx));
       const x1=Math.min(width,Math.ceil((s.maxX-data.originX+.35)*sx));
       const z0=Math.max(0,Math.floor((s.minZ-data.originZ-.35)*sz));
@@ -80,7 +83,17 @@ export class WalkingPaths {
       const channel=surface==='earth'?0:1;
       const feather=Math.min(.34,s.radius*.24);
       for(let j=z0;j<z1;j++) for(let i=x0;i<x1;i++) {
-        const inset=s.inset(data.originX+(i+.5)/sx,data.originZ+(j+.5)/sz);
+        const x=data.originX+(i+.5)/sx, z=data.originZ+(j+.5)/sz;
+        if (cut) {
+          const a=s.path.points[s.i-1];
+          const along=(x-a.x)*s.dx+(z-a.z)*s.dz;
+          if (along>=0 && along<=s.length && Math.abs((x-a.x)*s.dz-(z-a.z)*s.dx)<=s.radius) {
+            const k=2*(i+j*width);
+            bytes[k]=bytes[k+1]=0;
+          }
+          continue;
+        }
+        const inset=s.inset(x,z);
         if(inset<=-feather) continue;
         const edge=T.MathUtils.smoothstep(inset,-feather,feather);
         const wear=T.MathUtils.smoothstep(inset/s.radius,.35,.93);
@@ -88,7 +101,17 @@ export class WalkingPaths {
         bytes[k]=Math.max(bytes[k],Math.round(edge*((main?186:133)+wear*69)));
       }
     }
-    if(!bytes) return;
+    // World’s steps can be wider than the walked band, and authored deck
+    // points can be on the first/last plank rather than at their edges.
+    for(const {tag,box:{min,max}} of solids) {
+      if (tag!=='bridge' && tag!=='temple-step') continue;
+      const left=Math.max(0,Math.ceil((min.x-data.originX)*sx-.5));
+      const right=Math.min(width,Math.ceil((max.x-data.originX)*sx-.5));
+      const first=Math.max(0,Math.ceil((min.z-data.originZ)*sz-.5));
+      const end=Math.min(height,Math.ceil((max.z-data.originZ)*sz-.5));
+      if (right<=left) continue;
+      for(let j=first;j<end;j++) bytes.fill(0,2*(j*width+left),2*(j*width+right));
+    }
     const map=new T.DataTexture(bytes,width,height,T.RGFormat);
     map.magFilter=T.LinearFilter; map.minFilter=T.LinearMipmapLinearFilter;
     map.generateMipmaps=true; map.needsUpdate=true;

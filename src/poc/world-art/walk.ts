@@ -1,5 +1,5 @@
 import type { DecorKind, Level, LevelPath } from '../../core/contract';
-import { Rng } from '../../core/math';
+import { box3, Rng } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 
@@ -22,7 +22,17 @@ export function walkStudy(bare: boolean): Level {
   const earth:LevelPath={id:'approach',surface:'earth',main:true,width:3.9,
     points:Array.from({length:37},(_,i)=>point(center(i*2-12),i*2-12))};
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
-  if(!bare) level.paths=[earth,court];
+  // Short right-angle approach behind the camp. The deck and stone
+  // treads are actual solids; neither surface should receive road paint.
+  const top=2.28;
+  level.solids.push({id:1,tag:'bridge',material:'wood',box:box3(-2,1.48,106.6,2,top,112)});
+  for(let i=0;i<4;i++) level.solids.push({id:2+i,tag:'temple-step',material:'stone',
+    box:box3(-3,1.3,112+i*.5,3,top+.16*(i+1),112.5+i*.5)});
+  if(!bare) level.paths=[earth,court,
+    {id:'elbow',surface:'earth',main:true,width:4,points:[point(-8,106),point(0,106),point(0,106.6)]},
+    {id:'deck',surface:'boards',width:4,points:[{x:0,y:top,z:106.6},{x:0,y:top,z:112}]},
+    {id:'steps',surface:'stairs',width:4,points:[{x:0,y:top+.16,z:112},{x:0,y:top+.64,z:114}]},
+  ];
   for(let i=0;i<650;i++) {
     const x=rng.range(-21,21), z=rng.range(-11,97);
     if(Math.abs(x-center(z))<(z>54 && z<87 ? 11 : 2.65)) continue;

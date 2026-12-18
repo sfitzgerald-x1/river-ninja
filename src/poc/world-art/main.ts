@@ -196,7 +196,7 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -349,6 +349,7 @@ window.addEventListener('keydown', e => {
     if (e.code==='Digit1') return walkView(58,-.19);
     if (e.code==='Digit2') return walkView(15,.055);
     if (e.code==='Digit3') return walkView(-15,.055);
+    if (e.code==='Digit4') return frame(-5.8,7.4,101.2,.54,-.63,63);
     if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
   }
   if (sprint && e.code === 'KeyB') { bend = !bend; return; }

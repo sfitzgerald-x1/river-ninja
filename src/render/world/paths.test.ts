@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {expect,it} from 'vitest';
-import type {LevelPath} from '../../core/contract';
+import type {LevelPath, Solid} from '../../core/contract';
 import {makeTestLevel} from '../../core/testLevel';
 import {box3} from '../../core/math';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
@@ -51,6 +51,37 @@ it('meets built ends without painting over decks, ignores degenerate input and g
   expect(data.subarray(2*width*27*6).some(v=>v!==0)).toBe(false);
   expect(data.some((v,i)=>v>side.image.data![i]+45)).toBe(true);
   main.dispose();side.dispose();
+});
+
+it('clips the whole bent approach at the deck and the reversed exit at the wider stair',()=>{
+  const approach:LevelPath={...earth,points:[p(-8,0),p(0,0),p(0,.6)]};
+  const deck:LevelPath={...earth,id:'deck',surface:'boards',points:[p(0,.6),p(0,6)]};
+  const stair:LevelPath={...earth,id:'step',surface:'stairs',points:[p(0,6),p(0,7)]};
+  const exit:LevelPath={...stone,width:4,points:[p(0,7),p(0,7.6),p(8,7.6)]};
+  const solids:Solid[]=[
+    {id:1,tag:'bridge',material:'wood',box:box3(-2,-.2,.6,2,.2,6)},
+    {id:2,tag:'temple-step',material:'stone',box:box3(-3,-.2,6,3,.38,7)},
+  ];
+  for(const parts of [[approach,deck,stair,exit],[exit,stair,deck,approach]]) {
+    const paths=new WalkingPaths(parts);
+    for(const built of [[],solids]) {
+      const map=paths.texture(terrain,built)!;
+      const {width,data}=map.image;
+      const read=(x:number,z:number,k=0)=>data![2*(Math.floor((x+18)*6)+Math.floor((z+10)*6)*width)+k];
+      expect(read(0,1.5)).toBe(0); // Was 186 from the penultimate, perpendicular stroke.
+      expect(read(0,.46)).toBeGreaterThan(140);
+      expect(read(0,7.11,1)).toBeGreaterThan(140);
+      expect(read(-3,1.5)).toBeGreaterThan(100); // Do not cut the approach beside the opening.
+      expect(read(3.5,6.5,1)).toBeGreaterThan(100);
+      for(const {box:{min,max}} of built) {
+        for(let j=Math.ceil((min.z+10)*6-.5);j<(max.z+10)*6-.5;j++) {
+          const start=2*(j*width+(min.x+18)*6),end=2*(j*width+(max.x+18)*6);
+          expect(data!.subarray(start,end).some(v=>v!==0)).toBe(false);
+        }
+      }
+      map.dispose();
+    }
+  }
 });
 
 it('clears even overhanging grass, fern, bush, reeds and cover but keeps the verge',()=>{

@@ -71,7 +71,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level, field));
-    const paths = new WalkingPaths(level.paths), pathMap = paths.texture(level.terrain);
+    const paths = new WalkingPaths(level.paths), pathMap = paths.texture(level.terrain, level.solids);
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
