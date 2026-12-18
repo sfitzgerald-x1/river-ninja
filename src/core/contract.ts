@@ -67,11 +67,11 @@ export const CROUCH_HEIGHT = 1.05;
  *  move:     W A S D (gamepad left stick) — CAMERA-RELATIVE
  *  look:     mouse (click the canvas to capture the pointer; Esc releases) / gamepad right stick
  *  jump:     Space            (gamepad A)
- *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
+ *  dodge:    Shift tap        (gamepad B)       — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
  *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
- *  heavy:    right mouse      (gamepad RB) — the second sword verb: a committed heavy stroke (breaks poise, pierces
+ *  heavy:    right mouse      (gamepad RB) — RESERVED for the heavy stroke (inert until combat consumes 'heavy'): the second sword verb: a committed heavy stroke (breaks poise, pierces
  *            guard). Mixes with light swipes (light→heavy, light-light-heavy launcher); WASD held at a light swipe picks
  *            a directional stroke (forward thrust / back slash / wide arc). User combat direction 2026-12-18.
  *  throw:    E (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range (a lock-on target wins).
