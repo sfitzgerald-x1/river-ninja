@@ -1345,11 +1345,8 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   const cs = tc.cellSize;
   const pathD = info.pathD;
   const layout = info.layout;
-  // (the TEMPLE COURT's step — the gate plaza's shelf up to the last arena's — is held like a hard line: the court is
-  // entered only up the upper stair, through the structures coder's gate hall; nothing else may let the player in)
-  const cg = courtGroup(layout, info);
-  const arenaGroups = cg === null ? info.arenaGroups : [...info.arenaGroups, cg];
-  const containD = cg === null ? info.containD : courtContainD(tc, info, cg);
+  const arenaGroups = info.arenaGroups;
+  const containD = info.containD;
   const padsAndAnnexes = layout.stops.flatMap((s) => [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]);
   const label = new Int8Array(N);
   for (let r = 0; r < tc.rows; r++) for (let c = 0; c < cols; c++) label[r * cols + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
@@ -1428,8 +1425,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     }
   // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
   // arena's ground (upper group by label): every other upper-group cell within a chain's reach stands ≥ 8.2 m over it
-  const cgb = courtGateBox(layout, info);
-  for (const sb of [...sealBoxes(layout, info), ...(cgb ? [cgb] : [])]) {
+  for (const sb of sealBoxes(layout, info)) {
     const s0 = sb.at;
     const ga = label[Math.round((s0.z - s0.dz * 6 - tc.originZ) / cs) * cols + Math.round((s0.x - s0.dx * 6 - tc.originX) / cs)];
     const front: [number, number][] = []; // [vertex, floor height]
@@ -1838,6 +1834,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // THE AIR RULE (the motor's measured long jumps): the low side's standable ground within the air reach of a line
   // comes down until no long jump lands beyond it (with 2 m to spare)
   airCaps(tc, info, [river]);
+  // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
+  templeGround(tc, info);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
   // each pool's reach starts where its round start cap (radius its half-width) overlaps no other water at another
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
@@ -2708,6 +2706,9 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   b.river(water.pond);
   // (`Level.falls` is the captain's — branch captain/level-falls; until it is on main the preview sets it via a shim)
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  // the hilltop's edge: a kill volume under the drop behind the court (falling off returns him)
+  const te = templeEdge(info);
+  if (te) b.zone('killVolume', te.kill, 'hilltop edge');
   // the A1 river side's stones and step (stand-ins: the structures coder places the real ones at these points)
   const rsd = riverSide(layout);
   if (rsd) {
@@ -2722,8 +2723,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
-  const courtGate = courtGateBox(layout, info);
-  for (const sb of opts.seals === false ? [] : [...sealBoxes(layout, info), ...(courtGate ? [courtGate] : [])]) {
+  for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }
@@ -2786,7 +2786,12 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     }
   }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
-  const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed });
+  // SNOW by altitude (as the level sets it: the first flurries at the Hollow Ronin's shrine, full before the temple
+  // gate's plaza): line = the third arena's floor + 1 m, full = the plaza − 1 m
+  const arenasY = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
+  const plazaY = layout.stops.find((q) => q.kind === 'gate')?.y;
+  const snow = arenasY.length >= 3 && plazaY !== undefined ? { line: arenasY[2] + 1, full: plazaY - 1 } : undefined;
+  const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
   const t4 = performance.now();
   return { level, info, water, sites, biome, hookSolids, rounded, slopeForest, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
@@ -3291,55 +3296,6 @@ export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: stri
   return out;
 }
 
-/** The temple gate plaza's shelf group (the forecourt) when it lies below the last arena's (the court): its step is
- *  held like a hard line. Null when the layout has no such plaza. */
-export function courtGroup(layout: AscentLayout, info: ReliefInfo): number | null {
-  const gate = layout.stops.find((s) => s.kind === 'gate' && s.pad);
-  const last = layout.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
-  if (!gate || !last) return null;
-  const c = (p: Rect) => info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
-  const g = c(gate.pad!);
-  return g < c(last.pad!) ? g : null;
-}
-
-/** Distance (m) to the court step's cells (the gate plaza's group | the groups above it), merged with the hard lines'. */
-function courtContainD(tc: TerrainComposer, info: ReliefInfo, cg: number): Float32Array {
-  const cols = tc.cols;
-  const N = tc.heights.length;
-  const cs = tc.cellSize;
-  const label = new Int16Array(N);
-  for (let r = 0; r < tc.rows; r++) for (let c = 0; c < cols; c++) label[r * cols + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
-  const d = new Float32Array(N).fill(1e6);
-  for (let i = 0; i < N; i++) {
-    const c = i % cols;
-    for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) if (j >= 0 && j < N && Math.min(label[i], label[j]) <= cg && Math.max(label[i], label[j]) > cg) d[i] = 0;
-  }
-  const D2 = cs * Math.SQRT2;
-  for (let pass = 0; pass < 2; pass++)
-    for (let k = 0; k < N; k++) {
-      const i = pass === 0 ? k : N - 1 - k;
-      const c = i % cols;
-      const sgn = pass === 0 ? -1 : 1;
-      const j1 = i + sgn;
-      if ((sgn < 0 ? c > 0 : c < cols - 1) && d[j1] + cs < d[i]) d[i] = d[j1] + cs;
-      const j2 = i + sgn * cols;
-      if (j2 >= 0 && j2 < N) {
-        if (d[j2] + cs < d[i]) d[i] = d[j2] + cs;
-        if ((sgn < 0 ? c > 0 : c < cols - 1) && j2 + sgn >= 0 && j2 + sgn < N && d[j2 + sgn] + D2 < d[i]) d[i] = d[j2 + sgn] + D2;
-        if ((sgn < 0 ? c < cols - 1 : c > 0) && j2 - sgn >= 0 && j2 - sgn < N && d[j2 - sgn] + D2 < d[i]) d[i] = d[j2 - sgn] + D2;
-      }
-    }
-  for (let i = 0; i < N; i++) d[i] = Math.min(d[i], info.containD[i]);
-  return d;
-}
-
-/** THE COURT GATE: where the upper stair climbs out of the gate plaza onto the court's shelf — the structures coder's
- *  GATE HALL must stand across it (its passage is the only way in); the preview closes it with a stand-in. */
-export function courtGateBox(layout: AscentLayout, info: ReliefInfo): { arena: string; at: StepCrossing; box: Box3 } | null {
-  const cg = courtGroup(layout, info);
-  return cg === null ? null : sealAt(layout, info, stepCrossings(layout, info), 'court gate', cg);
-}
-
 function sealAt(layout: AscentLayout, info: ReliefInfo, xs: StepCrossing[], id: string, g: number): { arena: string; at: StepCrossing; box: Box3 } | null {
   {
     const c0 = xs.find((q) => q.from === g && q.to === g + 1);
@@ -3630,10 +3586,6 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   // (its own seal only: a seal behind the player — an earlier line's, seen from above — closes nothing here)
   const sealOf = new Map<string, Box3>();
   for (const sb of sealBoxes(layout, info)) sealOf.set(sb.arena, sb.box);
-  {
-    const cgb0 = courtGateBox(layout, info);
-    if (cgb0) sealOf.set('court', cgb0.box);
-  }
   const lipPair = (reached: Uint8Array, beyond: (i: number) => boolean, seal: Box3 | null): ContainmentResult['lip'] => {
     let best: ContainmentResult['lip'] = null;
     const tops: number[] = [];
@@ -3800,14 +3752,6 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     // (pool cells only: under the foot's surface, never the face or the lip above it)
     const start = (x: number, z: number, i: number) => (x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1) || feet.some((f) => Math.hypot(x - f.x, z - f.z) <= 4 && g[i] <= f.y);
     out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && g[i] >= info.shelf(vx(i), vz(i)) - 2, ga));
-  }
-  // THE TEMPLE COURT: from the gate plaza (the forecourt), with the gate hall's stand-in across the upper stair, the
-  // court's shelf is not reached
-  const cg = courtGroup(layout, info);
-  const gateStop = layout.stops.find((s0) => s0.kind === 'gate' && s0.pad);
-  if (cg !== null && gateStop) {
-    const p = gateStop.pad!;
-    out.push(floodFrom('court', (x, z) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1, (i) => info.shelfIndex(vx(i), vz(i)) > cg && g[i] >= info.shelf(vx(i), vz(i)) - 2, cg));
   }
   // THE TIGHT VALLEY (1A): from the spawn, nothing behind the gate and nothing up on the walls is reached
   const tv = info.tight;
@@ -4745,12 +4689,11 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
       list.push({ kind: 'gorge', name: 'the cascade gorge', rect: { x0: Math.min(a.x, b2.x) - hw, z0: Math.min(a.z, b2.z) - hw, x1: Math.max(a.x, b2.x) + hw, z1: Math.max(a.z, b2.z) + hw } });
     }
   }
-  // THE TEMPLE ROCK (the crown the Shogun's temple stands on): the last arena's pad + 40 m
-  // (with the temple gate's plaza below it: the crown's terraces and the step up to the court are the temple's rock)
-  const a4 = L.stops.filter((q) => q.boss && q.pad).sort((p, q) => q.pad!.z1 - p.pad!.z1)[0]?.pad;
-  if (a4) list.push({ kind: 'cliff', name: 'the temple rock', rect: { x0: a4.x0 - 40, z0: a4.z0 - 40, x1: a4.x1 + 40, z1: a4.z1 + 40 } });
-  const plaza = L.stops.filter((q) => q.pad && !q.boss && q.pad.z0 > (a4 ? a4.z0 - 80 : Infinity)).map((q) => q.pad!);
-  for (const g of plaza) list.push({ kind: 'cliff', name: 'the temple rock', rect: { x0: g.x0 - 12, z0: g.z0 - 12, x1: g.x1 + 12, z1: g.z1 + 12 } });
+  // THE HILLTOP'S EDGE (the open sky behind the Shogun's court: the ground falls away past its last terrace — a drop,
+  // a kill volume under it); the temple's own ground — the open stair, its retaining terraces, the hillsides beside
+  // it — is no cliff (the step up to the court is natural hillside, carved like any other)
+  const te = templeEdge(info);
+  if (te) list.push({ kind: 'cliff', name: "the hilltop's edge", rect: te.drop });
   const inRect = (x: number, z: number) => list.some((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z) };
 }
@@ -5219,7 +5162,7 @@ export function safeRise(gap: number, onto: 'solid' | 'terrain' = 'terrain'): nu
 }
 
 /**
- * THE AIR CAPS: on the LOW side of every hard line (the arenas' and the temple court's), every standable cell within
+ * THE AIR CAPS: on the LOW side of every hard line (the arenas'), every standable cell within
  * AIR_REACH_MAX + 2 m of a standable cell beyond the line is lowered (never raised) until, for every such pair, the
  * rise S → T is at least `safeRise(gap)` — no long jump from it lands beyond (with AIR_MARGIN). Pads, path floors and
  * water are left alone. Returns the vertices lowered.
@@ -5237,9 +5180,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
     return !!h && h.dist <= h.halfWidth + 1;
   });
   const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
-  const cg = courtGroup(L, info);
-  const groups = cg === null ? info.arenaGroups : [...info.arenaGroups, cg];
-  const courtD = cg === null ? null : courtContainD(tc, info, cg);
+  const groups = info.arenaGroups;
   const label = new Int16Array(N);
   for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) label[r * C + c] = info.shelfIndex(tc.vx(c), tc.vz(r));
   // (standable by either test — the steepest neighbour step, or the central-difference slope the heightfield reports —
@@ -5265,7 +5206,7 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
     const far = new Uint8Array(N);
     let any = false;
     for (let i = 0; i < N; i++) {
-      if (label[i] <= ga || (ga === cg && courtD ? courtD[i] : info.containD[i]) > RAD + 4) continue;
+      if (label[i] <= ga || info.containD[i] > RAD + 4) continue;
       const x = tc.vx(i % C);
       const z = tc.vz(Math.floor(i / C));
       if (!standable(i) || H[i] < info.shelf(x, z) - 2 || wet(x, z)) continue;
@@ -5337,4 +5278,109 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
     }
   }
   return lowered;
+}
+
+// ---------------------------------------------------------------------------------------------- the temple ground
+/** The open stair up to the Shogun's court: the climbing stairs from the temple gate's plaza (the forecourt) to the last
+ *  arena's pad — the widest is the central flight, the others its flanks — in the central flight's frame (along = up
+ *  the stair, lat = across it). Null when the layout has no such stair. */
+export function templeStair(info: ReliefInfo): {
+  ax: number; az: number; ux: number; uz: number; foot: number; top: number; y0: number; y1: number;
+  central: [number, number]; flanks: [number, number][];
+  benches: { lat0: number; lat1: number; a0: number; a1: number; y: number }[];
+} | null {
+  const L = info.layout;
+  const gate = L.stops.find((s) => s.kind === 'gate' && s.pad);
+  const a4 = L.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
+  if (!gate || !a4) return null;
+  const gp = gate.pad!;
+  const ap = a4.pad!;
+  const on = (p: Rect, v: [number, number, number], m = 3) => v[0] >= p.x0 - m && v[0] <= p.x1 + m && v[2] >= p.z0 - m && v[2] <= p.z1 + m;
+  const flights = L.paths.filter((q) => q.stairs && q.points.length >= 2 && on(gp, q.points[0], 4) && on(ap, q.points[q.points.length - 1], 1));
+  if (!flights.length) return null;
+  const c = [...flights].sort((p, q) => q.width - p.width)[0];
+  const a = c.points[0];
+  const b = c.points[c.points.length - 1];
+  const len = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  const ux = (b[0] - a[0]) / len;
+  const uz = (b[2] - a[2]) / len;
+  const latOf = (x: number, z: number) => (x - a[0]) * uz - (z - a[2]) * ux;
+  const central: [number, number] = [-c.width / 2, c.width / 2];
+  const flanks: [number, number][] = flights.filter((q) => q !== c).map((q) => {
+    const m = latOf(q.points[0][0], q.points[0][2]);
+    return [m - q.width / 2, m + q.width / 2];
+  });
+  const N = 4;
+  const benches: { lat0: number; lat1: number; a0: number; a1: number; y: number }[] = [];
+  for (const f of flanks) {
+    const [l0, l1] = f[0] > 0 ? [central[1], f[0]] : [f[1], central[0]];
+    if (l1 - l0 < 1) continue;
+    for (let k = 0; k < N; k++) benches.push({ lat0: l0, lat1: l1, a0: (len * k) / N, a1: (len * (k + 1)) / N, y: a[1] + ((b[1] - a[1]) * (k + 1)) / N });
+  }
+  return { ax: a[0], az: a[2], ux, uz, foot: 0, top: len, y0: a[1], y1: b[1], central, flanks, benches };
+}
+
+/** The hilltop's edge behind the court: the drop's rect (declared) and the kill volume under it. */
+export function templeEdge(info: ReliefInfo): { drop: Rect; kill: Box3; lip: number } | null {
+  const L = info.layout;
+  const a4 = L.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
+  const st = templeStair(info);
+  if (!a4 || !st || Math.abs(st.uz) < 0.7) return null; // (the stair climbs north: the court's far side is its north)
+  const p = a4.pad!;
+  const B = L.bounds;
+  const back = st.uz > 0 ? p.z1 : p.z0;
+  const room = st.uz > 0 ? B.z1 - back : back - B.z0;
+  if (room < 12) return null;
+  const lip = back + Math.sign(st.uz) * Math.min(18, room - 8); // the last terrace's lip
+  const drop: Rect = st.uz > 0 ? { x0: p.x0 - 40, z0: lip - 1, x1: p.x1 + 40, z1: B.z1 } : { x0: p.x0 - 40, z0: B.z0, x1: p.x1 + 40, z1: lip + 1 };
+  const kill = box3(drop.x0, a4.y - 60, st.uz > 0 ? lip + 3 : B.z0, drop.x1, a4.y - 8, st.uz > 0 ? B.z1 + 2 : lip - 3);
+  return { drop, kill, lip };
+}
+
+/**
+ * THE TEMPLE GROUND (the user's reference: Kiyomizu-dera's Niōmon — an open stone staircase): the retaining terraces
+ * between the open stair's central flight and its flanks are stepped benches (exact heights: the structures coder's
+ * retaining walls stand at their risers); behind the court the ground falls away in terraces (1.2 m every 5 m) to the
+ * hilltop's LIP, then drops to the level's edge (open sky; a kill volume under it) — the sides lean back at ≤ 60° from
+ * 30 m out. Only ever lowers, but for the benches.
+ */
+export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
+  const st = templeStair(info);
+  if (!st) return;
+  const H = tc.heights;
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  tc.forEachIn(rectXZ(st.ax - 40, Math.min(st.az, st.az + st.uz * st.top) - 40, st.ax + 40, Math.max(st.az, st.az + st.uz * st.top) + 40), (i, x, z) => {
+    const along = (x - st.ax) * st.ux + (z - st.az) * st.uz;
+    const lat = (x - st.ax) * st.uz - (z - st.az) * st.ux;
+    for (const bn of st.benches) if (along >= bn.a0 && along <= bn.a1 && lat >= bn.lat0 && lat <= bn.lat1) H[i] = bn.y;
+    // BESIDE the stair (outside its outermost flight, out to 26 m — fading into the ground beyond by 34 m): natural
+    // HILLSIDE climbing with the stair from the forecourt's edge to the terrace — no plateau reaching down to the foot,
+    // no cut face (a scramble up beside the stair is an allowed optional line)
+    const outer = Math.max(st.central[1], ...st.flanks.map((f) => Math.max(Math.abs(f[0]), Math.abs(f[1]))));
+    const al = Math.abs(lat);
+    if (al > outer + 0.5 && al < 34 && along > -4 && along < st.top + 1 && !pads.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1)) {
+      const t = clamp((along - 3) / (st.top - 3), 0, 1);
+      const hill = st.y0 + (st.y1 - st.y0) * t * t * (3 - 2 * t) + 0.6 * valueNoise(x / 5, z / 5, 4241);
+      const w = 1 - smoothstep(26, 34, al);
+      H[i] += (hill - H[i]) * w;
+    }
+  });
+  const te = templeEdge(info);
+  const a4 = info.layout.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
+  if (!te || !a4) return;
+  const p = a4.pad!;
+  const back = st.uz > 0 ? p.z1 : p.z0;
+  const sg = Math.sign(st.uz);
+  const cx = (p.x0 + p.x1) / 2;
+  const half = (p.x1 - p.x0) / 2;
+  const lipD = Math.abs(te.lip - back);
+  tc.forEachIn(rectXZ(p.x0 - 80, sg > 0 ? back : te.drop.z0, p.x1 + 80, sg > 0 ? te.drop.z1 : back), (i, x, z) => {
+    const d = (z - back) * sg;
+    if (d < 1) return;
+    let cap: number;
+    if (d <= lipD) cap = a4.y - 1.2 * Math.min(4, Math.floor((d - 1) / 5) + 1);
+    else cap = a4.y - 1.2 * 4 - (d - lipD) * Math.tan((72 * Math.PI) / 180);
+    cap += Math.max(0, Math.abs(x - cx) - half - 8) * Math.tan((60 * Math.PI) / 180);
+    if (H[i] > cap) H[i] = cap;
+  });
 }
