@@ -89,29 +89,57 @@ describe('foot planting', () => {
     }
     return false;
   })();
-  it.skipIf(!kitPublishesPlantAt)('the real combat kit: from plantAt to the end of each swipe the feet move < 0.02 m (flat and 20°, sprint entry)', () => {
+  /** Every planted span (from animProgress ≥ plantAt to the end of that attack anim / combo step) and its foot travel. */
+  const ATTACKS = new Set(['swipe', 'airSwipe', 'sprintAttack']);
+  const spans = (r: ReturnType<typeof rig>, steps: number, press: (i: number) => boolean) => {
+    const out: { key: string; move: number }[] = [];
+    let cur: { key: string; at: { x: number; y: number; z: number }; move: number } | null = null;
+    let sawPlant = false;
+    for (let i = 0; i < steps; i++) {
+      const p = press(i);
+      r.step(p ? { down: ['attack'], pressed: ['attack'] } : { released: ['attack'] });
+      const v = r.p.view();
+      const pa = (v as { plantAt?: number }).plantAt;
+      if (pa !== undefined) sawPlant = true;
+      const key = `${v.anim}#${v.comboIndex}`;
+      if (pa !== undefined && ATTACKS.has(v.anim) && v.animProgress >= pa) {
+        if (!cur || cur.key !== key) {
+          if (cur) out.push({ key: cur.key, move: cur.move });
+          cur = { key, at: { ...r.p.pos }, move: 0 };
+        }
+        cur.move = Math.max(cur.move, Math.hypot(r.p.pos.x - cur.at.x, r.p.pos.y - cur.at.y, r.p.pos.z - cur.at.z));
+      } else if (cur) {
+        out.push({ key: cur.key, move: cur.move });
+        cur = null;
+      }
+    }
+    if (cur) out.push({ key: cur.key, move: cur.move });
+    return { out, sawPlant };
+  };
+  it.skipIf(!kitPublishesPlantAt)('the real combat kit, SPRINT entry: the sprint attack (or a swipe) is planted from plantAt to its end — the feet move < 0.02 m (flat and 20°)', () => {
     for (const deg of [0, 20]) {
       const kit = createCombatKit();
       const r = rig({ x: 0, y: 0.2, z: -10 }, { combat: kit.combat, level: slopeLevel(deg) });
       r.run(40, { down: ['forward', 'sprint'] });
       r.step({ down: ['forward', 'sprint', 'attack'], pressed: ['attack'] });
-      r.step({ down: ['forward', 'sprint'], released: ['attack'] });
-      let planted: { x: number; y: number; z: number } | null = null;
-      let maxMove = 0;
-      let sawPlant = false;
-      for (let i = 0; i < 60; i++) {
-        const v = r.p.view();
-        const pa = (v as { plantAt?: number }).plantAt;
-        if (pa !== undefined) sawPlant = true;
-        if (pa !== undefined && v.animProgress >= pa && (v.anim === 'swipe' || v.anim === 'airSwipe')) {
-          planted ??= { ...r.p.pos };
-          maxMove = Math.max(maxMove, Math.hypot(r.p.pos.x - planted.x, r.p.pos.y - planted.y, r.p.pos.z - planted.z));
-        } else if (planted) break;
-        r.step({});
-      }
+      const { out, sawPlant } = spans(r, 80, () => false);
+      console.info(`sprint entry, ${deg}°: planted spans ${out.map((s) => `${s.key} ${s.move.toFixed(4)} m`).join(' · ')}`);
       expect(sawPlant, `${deg}°`).toBe(true);
-      expect(planted, `${deg}°`).not.toBeNull();
-      expect(maxMove, `${deg}°`).toBeLessThan(0.02);
+      expect(out.length, `${deg}°`).toBeGreaterThan(0);
+      for (const s of out) expect(s.move, `${deg}° ${s.key}`).toBeLessThan(0.02);
+    }
+  });
+  it.skipIf(!kitPublishesPlantAt)('the real combat kit, WALK entry: each plain swipe of a three-press combo is planted (feet move < 0.02 m, flat and 20°)', () => {
+    for (const deg of [0, 20]) {
+      const kit = createCombatKit();
+      const r = rig({ x: 0, y: 0.2, z: -10 }, { combat: kit.combat, level: slopeLevel(deg) });
+      r.run(40, { down: ['forward', 'sprint'] });
+      r.run(21, { move: { x: 0, y: 0.4 } }); // (sprint released: walk 0.35 s)
+      const { out, sawPlant } = spans(r, 120, (i) => i === 0 || i === 14 || i === 28);
+      console.info(`walk entry, ${deg}°: planted spans ${out.map((s) => `${s.key} ${s.move.toFixed(4)} m`).join(' · ')}`);
+      expect(sawPlant, `${deg}°`).toBe(true);
+      expect(out.filter((s) => s.key.startsWith('swipe')).length, `${deg}°: swipes`).toBeGreaterThanOrEqual(2);
+      for (const s of out) expect(s.move, `${deg}° ${s.key}`).toBeLessThan(0.02);
     }
   });
 });
