@@ -25,6 +25,28 @@ export class Disciplines {
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
+  // The wrist leads the tip through a single unbroken arc. The slide
+  // crosses at shin height; the sprint travels from high guard to low left.
+  private cut(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
+    const { handR, handL, sword } = rig.parts;
+    const low = v.anim === 'slideAttack';
+    const p = v.animProgress;
+    const through = low ? smoothstep(0.045, 0.31, p) : smoothstep(0.066, 0.293, p);
+    const settle = smoothstep(0.42, 0.96, p);
+    const angle = (through - 0.5) * (low ? 3.62 : 2.96) - 2.35 * settle;
+    const x = Math.sin(angle),
+      z = Math.cos(angle);
+    const height = low ? 0.28 + 0.56 * settle : 1.24 - 0.61 * through + 0.24 * settle;
+    this.point.set(-0.105 + 0.44 * x, height, (low ? 0.04 : 0.28) + 0.47 * z - 0.38 * settle);
+    contacts.solve(handR, this.point, false, this.pole.set(-1, low ? 0.2 : -0.5, -0.57));
+    const pitch = low ? -0.085 : 0.38 - 0.64 * through;
+    this.hold(handR, sword, k, x, pitch, z, -1.38 + 0.61 * settle);
+    // Let the other arm counterbalance the trunk, then return to the clip.
+    this.point.set(0.48, low ? 0.18 : 1.07, -0.38 - 0.25 * through);
+    this.point.lerp(this.dir.setFromMatrixPosition(handL.matrixWorld), settle);
+    contacts.solve(handL, this.point, false, this.pole.set(1, -0.36, -0.24));
+  }
+
   pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;
     const a = v.anim,
@@ -32,6 +54,26 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       fan = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
+    if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
+    if (a === 'berserk') {
+      const gather = smoothstep(0, 0.23, p),
+        burst = smoothstep(0.23, 0.49, p);
+      const release = smoothstep(0.59, 1, p);
+      for (const side of sides) {
+        const hand = side < 0 ? handR : handL;
+        this.point.set(
+          side * (0.18 - 0.32 * gather + 0.89 * burst),
+          0.75 + 0.6 * gather - 0.1 * burst,
+          0.37 - 0.58 * burst,
+        );
+        this.point.lerp(this.dir.setFromMatrixPosition(hand.matrixWorld), release);
+        contacts.solve(hand, this.point, false, this.pole.set(side, -0.68, -0.48));
+      }
+      // Solving the arms refreshed both child prop matrices.
+      sword.matrixWorld.makeScale(0, 0, 0);
+      offhand.matrixWorld.makeScale(0, 0, 0);
+      return;
+    }
     if (!rig.drawn && a !== 'levitate' && a !== 'cast') {
       offhand.matrixWorld.makeScale(0, 0, 0);
       return;

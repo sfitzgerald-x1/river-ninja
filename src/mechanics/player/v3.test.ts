@@ -241,8 +241,9 @@ describe('a: a short swim-jump tap returns to swimming', () => {
 });
 
 describe('b: a fully obstructed vault falls back to the validated search', () => {
-  for (const frame of [10, 15])
-    it(`a solid over the whole route, the shoreline and lastSafe at vault frame ${frame}: never embedded`, () => {
+  // (a full-speed approach is a SPEED vault — 9 frames here — so the obstruction comes at its thirds)
+  for (const frame of [3, 6])
+    it(`a solid over the whole route, the shoreline and lastSafe at speed-vault frame ${frame}: never embedded`, () => {
       const r = rig({ x: 4, y: 0, z: 13 });
       r.until(() => r.p.motor.mode === 'mantle', { down: ['forward'] }, 200);
       r.run(frame - 1, { down: ['forward'] });
@@ -308,12 +309,25 @@ describe('e: climb, climb zone and ledge hang restore the air dash too', () => {
     expect(r.p.body.airDashAvailable).toBe(true);
     expect(r.p.body.airJumpAvailable).toBe(true);
   });
-  it('a ledge hang restores both', () => {
-    const r = rig({ x: 0.4, y: 0, z: 19 });
+  // (v3.1 review B2.5: no refill from any PLAIN-wall contact — a hang on a plain ledge restores nothing, its finished
+  // mantle onto standable ground does; a hang on a CLIMBABLE face keeps the water ruling and restores both)
+  // (a jump at a climbable low wall climbs and tops out — the climb restores both, see above)
+  const hangOn = (climbable: boolean) => {
+    const r = rig({ x: 0.4, y: 0, z: 19 }, { level: (l) => {
+      // (the low wall north of the spawn, whichever solid it is)
+      for (const o of l.solids) if (o.box.min.z <= 21 && o.box.max.z >= 19.5 && o.box.min.x <= 2.5 && o.box.max.x >= -1.5 && o.box.max.y < 3) o.climbable = climbable;
+    } });
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], move: { x: 0, y: 0.4 } });
     r.p.body.airDashAvailable = false; // as if dashed this airtime
     r.until(() => r.p.motor.mode === 'ledgeHang', { down: ['forward', 'jump'], move: { x: 0, y: 0.4 } }, 200);
+    return r;
+  };
+  it('a ledge hang on a plain ledge restores nothing — the finished mantle does', () => {
+    const r = hangOn(false);
     expect(r.p.motor.mode).toBe('ledgeHang');
+    expect(r.p.body.airDashAvailable).toBe(false);
+    r.until(() => r.p.motor.mode === 'ground', { move: { x: 0, y: 1 } }, 120);
+    r.run(2, {}); // (review B3: the mantle's completion grounds; standing on the top restores, one step later)
     expect(r.p.body.airDashAvailable).toBe(true);
   });
   it('a climb zone restores both', () => {

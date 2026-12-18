@@ -39,8 +39,10 @@
 .rn-touch button.held, .rn-touch button[aria-pressed="true"],
 .rn-touch .sprint { color: var(--seal); }
 .rn-touch [data-action="jump"] { width: 53%; height: 35.33%; right: 0; bottom: 31%; }
-.rn-touch [data-action="dodge"] { left: 0; bottom: 15%; }
-.rn-touch [data-action="throw"] { left: -3%; bottom: 60%; width: 49%; height: 32.67%; }
+.rn-touch [data-action="dodge"] { left: 0; bottom: 32%; }
+/* Both attacks sit on the edge of the open right-side strike area. */
+.rn-touch [data-action="throw"] { left: -3%; bottom: 65%; width: 49%; height: 32.67%; }
+.rn-touch [data-action="heavy"] { right: 0; bottom: 68%; width: 51%; height: 34%; }
 .rn-touch .ammo {
   position: absolute;
   right: 0;
@@ -86,6 +88,8 @@
   background: var(--seal);
   clip-path: polygon(0 0, 100% 0, 44% 100%);
 }
+.rn-touch .touch-hint.heavy { bottom: 109%; }
+.rn-touch .touch-hint.heavy::after { right: calc(.612 * var(--unit) - 7px); }
 .rn-touch .touch-hint.strike { bottom: 110%; }
 .rn-touch .touch-hint.strike::before { background: rgb(153 34 20 / 92%); }
 .rn-touch .touch-hint.strike::after {
@@ -97,7 +101,7 @@
   clip-path: none;
 }
 .rn-touch [data-action="sneak"] { right: 6%; bottom: 0; }
-.rn-touch [data-action="lock"] { right: 6%; bottom: 69%; }
+.rn-touch [data-action="lock"] { left: 0; bottom: 0; }
 /* Fixed slots keep learned positions stable as the next bell is rung. */
 .rn-touch .ability {
   right: calc(100% + .2 * var(--unit));

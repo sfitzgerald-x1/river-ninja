@@ -11,7 +11,6 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { AMBUSH, HEAVY, KNOCKDOWN } from '../shared/tuning';
 import { alertOn as alertPhantom, flatLevel as phantomLevel, setup as setupPhantom, spawn as phantomSpawn, zone } from '../phantom/testkit';
 import { squadFor } from '../enemies';
-import { animOf } from './ambush';
 import type { HeavyActor } from './heavy';
 import { alertOn, at, flatLevel, setup, solid, spawn, type World } from './testkit';
 
@@ -124,7 +123,7 @@ describe('phantom (light): the LEG SWEEP knocks it down; the sprint slash pushes
     w.run(0.2);
     hitAt(w as never, ph, { kind: 'legSweep', damage: 1, knock: 2 });
     w.step();
-    expect(ph.view().anim).toBe(animOf('knockdown'));
+    expect(ph.view().anim).toBe('knockdown');
     expect(ph.debug().holdsStrike || ph.debug().holdsMelee).toBe(false);
     const seen: string[] = [];
     let n = 0;
@@ -134,9 +133,9 @@ describe('phantom (light): the LEG SWEEP knocks it down; the sprint slash pushes
       n++;
       const a = ph.view().anim;
       if (seen.at(-1) !== a) seen.push(a);
-      if (a !== animOf('knockdown') && a !== animOf('getUp')) break;
+      if (a !== 'knockdown' && a !== 'getUp') break;
     }
-    expect(seen.slice(0, 2)).toEqual([animOf('knockdown'), animOf('getUp')]);
+    expect(seen.slice(0, 2)).toEqual(['knockdown', 'getUp']);
     expect(Math.abs(n * DT - (KNOCKDOWN.down + KNOCKDOWN.getUp))).toBeLessThanOrEqual(2 * DT);
     hitAt(w as never, ph, { kind: 'legSweep', damage: 1, knock: 0 });
     w.step();
