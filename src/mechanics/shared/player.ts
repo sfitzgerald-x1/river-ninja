@@ -1,66 +1,74 @@
-// The player seam: how the Player actor composes MOTOR (movement) + COMBAT (weapons) + HEALTH.
+// The player seam (3D): how the Player actor composes MOTOR (movement) + COMBAT (weapons, lock-on) + HEALTH.
 // Owned by the mechanics lead. Movement implements `PlayerActor` + `MotorView`; combat implements
 // `PlayerCombatModule`; neither imports the other — the POC page / game wires them:
 //
-//     const player = createPlayer({ spawn, combat: createPlayerCombat() });   // player/ + combat/
+//     const kit = createCombatKit();                                   // src/mechanics/combat
+//     const player = createPlayer({ spawn, yaw, combat: kit.combat }); // src/mechanics/player
 //
 // PER-STEP ORDER inside PlayerActor.update(ctx) (reference implementation: testing/stubs.ts StubPlayer):
-//   1. health/regen/respawn timers
-//   2. directive = combat.update(ctx, self, motor)   — combat reads input + last step's motor state, runs its
-//      attack state machine, delivers hits, spawns shurikens, emits events, and RETURNS a MotorDirective
-//   3. motor step with that directive                — the motor owns pos/vel and every locomotion state
-//   4. view() = motor anim, overridden by directive.anim when combat supplies one
-// Combat never writes pos/vel directly; it only asks through the directive. The motor never reads attack input.
+//   1. health / regen / respawn timers
+//   2. directive = combat.update(ctx, self, motor)   — combat reads ctx.input + last step's motor state, runs its attack
+//      and lock-on state machines, delivers hits, spawns shurikens, emits events, and RETURNS a MotorDirective
+//   3. motor step with that directive                — the motor owns pos / vel / yaw and every locomotion state
+//   4. view() = motor anim, overridden by directive.anim when combat supplies one; targetId = directive.targetId
+// Combat never writes pos / vel / yaw directly; it only asks through the directive. The motor never reads attack input.
 //
-// STALE STATE: the Player keeps the last directive only for view()/receiveHit of the SAME step. When the motor is in
-// 'hurt' or 'dead', or right after respawn, combat.update is not called and the directive is FREE (no anim override,
-// no combat invulnerability, no combat noise). Death clears stealth outputs (hidden false, noise 0); respawn resets
-// every motor flag (dodge i-frames, cooldowns, crouch height, contacts).
-// HAZARDS: 'deepWater' and 'killPlane' cost PLAYER.hazardDamage pips and return the player to the last safe ground
+// STALE STATE: the Player keeps the last directive only for view()/receiveHit of the SAME step. While the motor is
+// 'hurt' or 'dead', right after a respawn, and from the step a dodge starts, the directive in force is FREE (no combat
+// anim, invulnerability or noise). Death clears stealth outputs (hidden false, noise 0); respawn resets every motor
+// flag (i-frames, cooldowns, crouch height, contacts, sprint latch).
+// HAZARDS: 'deepWater' and 'killVolume' cost PLAYER.hazardDamage pips and return the player to the last safe ground
 // (dead only at 0 HP) — they are not an instant kill.
-import type { Actor, AnimState, Facing, SimContext } from '../../core/contract';
-import type { Vec2 } from '../../core/math';
+// CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
+// ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS (still held ≥ MOVE.sprintHold → sprint), sprint = X,
+// sneak / slide = C or Ctrl, attack = LMB / F, throw = RMB / R, interact (assassinate) = E, lock = Q / MMB.
+import type { Actor, AnimState, ProjectileLike, SimContext } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import type { ShurikenFactory } from './enemy';
 import type { StealthProfile } from './perception';
 
 /** Coarse locomotion mode of the motor — what combat needs to know. The motor may have finer internal states. */
 export type MotorMode =
-  | 'ground' // idle / walk / run / sprint / skid / land / crouch / sneak
+  | 'ground' // idle / walk / run / sprint / skid / land / crouch / sneak / waterSkim
   | 'air' // jump / double jump / fall / wall jump
   | 'slide'
   | 'dodge' // ground roll (i-frames)
   | 'airDash' // (i-frames)
   | 'wallSlide'
-  | 'wallRun'
+  | 'wallRun' // along or straight up a wall
   | 'climb'
   | 'ledgeHang'
   | 'mantle' // includes vault
-  | 'swim' // wading / swimming in water (water-skip counts as 'ground')
+  | 'swim'
   | 'hurt' // hitstun
   | 'dead';
 
 /** Read-only motor state for combat, AI helpers and tests. Values are those at the end of the previous step. */
 export interface MotorView {
-  readonly pos: Vec2; // feet center
-  readonly vel: Vec2;
-  readonly facing: Facing;
+  readonly pos: Vec3; // feet
+  readonly vel: Vec3;
+  /** Body facing yaw. */
+  readonly yaw: number;
   readonly mode: MotorMode;
   /** Seconds in the current mode. */
   readonly modeTime: number;
   readonly grounded: boolean;
-  readonly wallSide: -1 | 0 | 1;
+  /** Normal of the wall being run on / climbed / slid on / hung from, else null. */
+  readonly wallNormal: Vec3 | null;
   /** Current body height (CROUCH_HEIGHT while crouched / sliding / rolling). */
   readonly height: number;
   readonly sneaking: boolean;
+  readonly sprinting: boolean;
   /** Dodge / air-dash i-frames are active. */
   readonly dodgeInvulnerable: boolean;
-  /** Torso centre: origin of melee arcs and thrown shurikens. */
-  center(): Vec2;
+  /** Chest point: origin of melee wedges, thrown shurikens and line-of-sight checks. */
+  center(): Vec3;
 }
 
-/** Modes in which a new attack / throw may START. (Slide, wall-slide and climb allow throws only — see canThrowIn.) */
+/** Modes in which a new attack may START. */
 export const canAttackIn = (m: MotorMode): boolean => m === 'ground' || m === 'air' || m === 'swim';
-export const canThrowIn = (m: MotorMode): boolean =>
-  m === 'ground' || m === 'air' || m === 'swim' || m === 'slide' || m === 'wallSlide' || m === 'climb' || m === 'ledgeHang';
+/** Modes in which a shuriken may be thrown (also while sliding, wall-running, climbing or hanging). */
+export const canThrowIn = (m: MotorMode): boolean => m !== 'dodge' && m !== 'airDash' && m !== 'mantle' && m !== 'hurt' && m !== 'dead';
 
 /** Animation override supplied by combat while an action plays. */
 export interface AnimOverride {
@@ -71,7 +79,7 @@ export interface AnimOverride {
   progress: number;
   comboIndex?: number;
   charge?: number;
-  aim?: Vec2 | null;
+  aim?: Vec3 | null;
 }
 
 /**
@@ -86,23 +94,32 @@ export interface MotorDirective {
   /** May the motor start these this step? A dodge that starts always cancels the current combat action. */
   allowJump: boolean;
   allowDodge: boolean;
-  /** May input flip facing? */
+  /** May movement input turn the body? */
   allowTurn: boolean;
-  /** May the motor enter wall-run / climb / ledge-grab / slide? */
+  /** May the motor enter wall-run / climb / ledge-grab / vault / slide? */
   allowParkour: boolean;
-  /** Caps |vx| from input (sprint is not allowed while charging), px/s. */
+  /** Caps horizontal speed from input (no sprint while charging), m/s. */
   maxSpeed?: number;
-  /** One-shot: set facing before moving. */
-  face?: Facing;
-  /** One-shot: replace horizontal / vertical velocity before moving (swipe step, spin drive, pogo). */
-  setVelX?: number;
+  /**
+   * LOCK-ON STRAFE: while set, the motor turns the body toward this yaw (MOVE.faceTurnRate) instead of the movement
+   * direction and moves in any direction at MOVE.strafeSpeed. Sprinting, sliding and every parkour mode ignore it
+   * (the body follows the motion again), so locking on never slows traversal.
+   */
+  faceYaw?: number;
+  /** One-shot: set the body yaw immediately (swipe start toward the soft/locked target, assassination). */
+  snapYaw?: number;
+  /** One-shot: replace horizontal velocity before moving (swipe step, spin drive, plunge steering; ROOTED sends 0,0). */
+  setVelXZ?: { x: number; z: number };
+  /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
   /** One-shot: teleport feet here if the body fits (assassination snap). Motor ignores it when blocked. */
-  snapTo?: Vec2;
+  snapTo?: Vec3;
   /** Combat-granted invulnerability this step (assassination). */
   invulnerable?: boolean;
   /** Extra noise radius this step (sword swing), merged into StealthProfile.noiseRadius by the Player. */
   noise?: number;
+  /** Lock-on target (or null) → CharacterView.targetId. */
+  targetId?: number | null;
   anim?: AnimOverride;
 }
 
@@ -118,9 +135,8 @@ export const FREE: Readonly<MotorDirective> = Object.freeze({
 /**
  * Fully rooted: no input authority AND horizontal velocity forced to 0 every step, no jump / dodge / turn /
  * parkour; gravity still applies. `moveScale: 0` alone only removes input (momentum keeps sliding under friction),
- * so actions that must stand still — the ASSASSINATION — return `{ ...ROOTED, invulnerable: true, anim }` on every
- * step of the action. Assassination vertical rule: 'behind' adds the one-shot `snapTo` + `face` on its first step;
- * 'above' adds the one-shot `setVelY: 900` on its first step and then falls under normal gravity onto the target.
+ * so actions that must stand still — the ASSASSINATION strike — return `{ ...ROOTED, invulnerable: true, anim }` on
+ * every step of the action.
  */
 export const ROOTED: Readonly<MotorDirective> = Object.freeze({
   moveScale: 0,
@@ -129,7 +145,7 @@ export const ROOTED: Readonly<MotorDirective> = Object.freeze({
   allowDodge: false,
   allowTurn: false,
   allowParkour: false,
-  setVelX: 0,
+  setVelXZ: Object.freeze({ x: 0, z: 0 }),
 });
 
 /** HUD numbers owned by combat. */
@@ -139,27 +155,41 @@ export interface CombatHud {
   charge: number;
   /** e.g. 'Assassinate' while a target is available, else null. */
   prompt: string | null;
+  /** Chest position of the lock-on target (HUD reticle), else null. */
+  lockOn: Vec3 | null;
 }
 
 export type InterruptReason = 'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour';
 
-/** Implemented by src/mechanics/combat (createPlayerCombat). Plugged into the Player actor. */
+/** Implemented by src/mechanics/combat. Plugged into the Player actor. */
 export interface PlayerCombatModule {
   /** Step 2 of the per-step order. Uses ctx.input (the player's input). */
   update(ctx: SimContext, self: PlayerActor, motor: MotorView): MotorDirective;
   /**
    * The Player calls this when something outside combat ends the current action: a hit ('hurt'), death,
    * respawn, a dodge starting, or the motor entering a mode where canAttackIn() is false ('parkour').
+   * The lock-on survives 'hurt' / 'dodge' / 'parkour' and is dropped on 'dead' / 'respawn'.
    */
   interrupt(reason: InterruptReason): void;
   hud(): CombatHud;
+}
+
+/**
+ * One per Sim. `createCombatKit()` in src/mechanics/combat returns it: the player's combat module and the shuriken
+ * factory share a registry of live projectiles (the access path for cutting enemy shurikens out of the air).
+ */
+export interface CombatKit {
+  combat: PlayerCombatModule;
+  shuriken: ShurikenFactory;
+  /** Live projectiles created by `shuriken` (pruned by the kit as they die). */
+  projectiles(): readonly ProjectileLike[];
 }
 
 /** Null object for pages without combat (movement POC, world POC). */
 export const noCombat = (): PlayerCombatModule => ({
   update: () => FREE,
   interrupt: () => {},
-  hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null }),
+  hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
 });
 
 /** Everything except the boss bar of HudView. */
@@ -177,7 +207,7 @@ export interface PlayerActor extends Actor {
   stealth(): StealthProfile;
   hud(): PlayerHud;
   /** Teleport, restore HP, clear states; emits `playerRespawn`. */
-  respawn(pos: Vec2, ctx: SimContext): void;
+  respawn(pos: Vec3, ctx: SimContext): void;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>
@@ -185,7 +215,9 @@ export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>
 
 /** Constructor options every Player implementation accepts (`createPlayer(opts)` in src/mechanics/player). */
 export interface PlayerOptions {
-  spawn: Vec2;
+  spawn: Vec3;
+  /** Initial body yaw (Level.spawns.playerYaw). */
+  yaw?: number;
   /** Defaults to noCombat(). */
   combat?: PlayerCombatModule;
   /** Defaults to PLAYER_ID. */

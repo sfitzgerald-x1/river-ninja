@@ -1,4 +1,4 @@
-import type { GameEvents, Hud, HudView } from '../core/contract';
+import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
@@ -107,30 +107,39 @@ function interlude(c: Ctx, width: number, height: number, dead: boolean) {
   c.fillText(dead ? 'Defeated' : 'Paused', 0, 9);
   c.save(); c.translate(-172, 25); streak(c, 349, 6, dead ? P.scarfRed : P.ink, 56); c.restore();
   c.font = '18px Georgia, serif';
-  c.fillText(dead ? 'Press to respawn' : 'Press Esc to resume', 0, 64);
+  c.fillText(dead ? 'Press to respawn' : 'Press Tab to resume', 0, 64);
   c.restore();
 }
 
 export class InkHud implements Hud {
   private view: HudView | null = null;
   private flash = 0;
+  private focus = 0;
+  private prompt: string | null = null;
+  private label = '';
   private off: (() => void)[] = [];
 
   attach(bus: EventBus<GameEvents>) {
     for (const unsubscribe of this.off) unsubscribe();
-    this.view = null; this.flash = 0;
+    this.view = null; this.flash = this.focus = 0;
     this.off = [
       bus.on('playerDamaged', () => { this.flash = 1; }),
-      bus.on('playerRespawn', () => { this.flash = 0; }),
+      bus.on('lockOn', e => { this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('playerRespawn', () => { this.flash = this.focus = 0; }),
     ];
   }
 
   update(dt: number, hud: HudView) {
     this.view = hud;
     this.flash = Math.max(0, this.flash - dt * 4);
+    this.focus = Math.max(0, this.focus - dt * 4);
+    if (hud.prompt !== this.prompt) {
+      this.prompt = hud.prompt;
+      this.label = hud.prompt && !/^\[?E\b/i.test(hud.prompt) ? `E — ${hud.prompt}` : hud.prompt ?? '';
+    }
   }
 
-  draw(c: Ctx, width: number, height: number, time: number) {
+  draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
     if (v.dead || v.paused) { interlude(c, width, height, v.dead); return; }
@@ -152,6 +161,20 @@ export class InkHud implements Hud {
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
     c.restore();
+    if (v.lockOn) {
+      const p = project(v.lockOn);
+      if (p.visible) {
+        c.save(); c.translate(p.x, p.y); c.rotate(-Math.PI * 0.25 + this.focus * 1.4);
+        const r = 23 + this.focus ** 2 * 16 + Math.sin(time * 4) * 0.9;
+        for (let i = 0; i < 3; i++) {
+          c.rotate(2 * Math.PI / 3);
+          crescent(c, r + 1, 0, 1.67, 6, P.ink, 46 + i);
+          crescent(c, r, 0, 1.58, 3.3, P.eyeWhite, 46 + i);
+        }
+        c.fillStyle = P.ink; c.fillRect(-4, -4, 8, 8);
+        c.fillStyle = P.eyeWhite; c.fillRect(-2.5, -2.5, 5, 5); c.restore();
+      }
+    }
     if (v.boss) bossBar(c, width, height, v.boss);
     if (v.prompt) {
       const span = Math.min(width * 0.49, 172);
@@ -159,7 +182,7 @@ export class InkHud implements Hud {
       c.save(); c.translate(-span * 0.75, 6); streak(c, span * 1.6, 31, P.ink, 490);
       c.translate(span * 1.5, -2); c.scale(-1, 1); streak(c, span * 1.6, 29, P.ink, 724); c.restore();
       c.textAlign = 'center'; c.font = smallFace; c.fillStyle = P.paper;
-      c.fillText(v.prompt, 0, 5, span * 0.79);
+      c.fillText(this.label, 0, 5, span * 0.79);
     }
     c.restore();
   }

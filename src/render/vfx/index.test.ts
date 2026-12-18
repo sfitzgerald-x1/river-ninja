@@ -1,75 +1,76 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as T from 'three';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
+import { v3 } from '../../core/math';
 import { InkVfx } from './index';
 
-const pos = { x: 43, y: 77 };
+const pos = v3(3, 2, 1);
+const up = v3(0, 1, 0);
 function harness() {
-  const bus = new EventBus<GameEvents>();
-  const vfx = new InkVfx();
-  vfx.attach(bus);
-  const translate = vi.fn();
-  const ctx = new Proxy({ translate, globalAlpha: 1 }, {
+  // Build real Three batches in Node. Only the initial texture-painting surface needs a shim.
+  const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) }, {
     get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
   }) as unknown as CanvasRenderingContext2D;
-  return { vfx, bus, ctx, translate };
+  vi.stubGlobal('Path2D', class {});
+  vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+  const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene();
+  vfx.attach(bus); vfx.init(scene, new T.PerspectiveCamera());
+  const ribbons = scene.getObjectByName('Ink ribbons') as T.InstancedMesh;
+  const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
+  return { bus, scene, vfx, ribbons, stamps, ctx };
 }
+afterEach(() => vi.unstubAllGlobals());
 
 describe('InkVfx', () => {
-  it('uses bounded trauma, clears it on respawn, and leaves the previous bus', () => {
-    const { bus, vfx } = harness();
-    bus.emit('shake', { trauma: 10 }); vfx.update(1 / 60, []);
-    const offset = vfx.shakeOffset();
-    expect(Math.abs(offset.x)).toBeGreaterThan(0);
-    expect(Math.abs(offset.x)).toBeLessThanOrEqual(10);
-    bus.emit('playerRespawn', { pos });
-    expect(vfx.shakeOffset().x).toBe(0);
-    vfx.attach(new EventBus());
-    bus.emit('shake', { trauma: 1 }); vfx.update(1 / 60, []);
-    expect(vfx.shakeOffset().y).toBeCloseTo(0);
-  });
-
-  it('follows a moving owner and drops a cancelled charge without waiting for release', () => {
-    const { bus, vfx, translate, ctx } = harness();
-    const actor = { id: 1, pos, height: 46, hp: 2, anim: 'chargeWindup', facing: 1, charge: 0.5 } as CharacterView;
-    bus.emit('chargeStart', { ownerId: 1, pos: { x: 0, y: 0 } });
-    vfx.update(0.25, [actor]); vfx.drawOver(ctx, 0.25);
-    expect(translate).toHaveBeenCalledWith(43, 54);
-    translate.mockClear(); actor.anim = 'hurt';
-    vfx.update(0.017, [actor]); vfx.drawOver(ctx, 0.267);
-    expect(translate).not.toHaveBeenCalled();
-  });
-
-  it('terminates only the impacted projectile streak, then expires all transient marks', () => {
-    const { bus, vfx, translate, ctx } = harness();
-    for (let i = 0; i < 2; i++) {
-      bus.emit('throw', { ownerId: 5, projectileId: i, pos: { x: 123 + i, y: 10 }, vel: { x: 700, y: 0 } });
+  it('aligns ribbons to the attack plane and reverses consecutive sweeps', () => {
+    const { bus, vfx, ribbons } = harness();
+    for (let comboIndex = 0; comboIndex < 2; comboIndex++) {
+      bus.emit('swipe', { ownerId: 1, pos, dir: up, planeNormal: v3(0, 0, 1), radius: 2, arc: 3, comboIndex, air: true });
     }
-    bus.emit('projectileImpact', { projectileId: 1, pos, normal: { x: -1, y: 0 }, onEntity: false });
-    vfx.update(0.07, []); vfx.drawUnder(ctx, 0.07);
-    expect(translate).toHaveBeenCalledWith(123, 10);
-    expect(translate).not.toHaveBeenCalledWith(124, 10);
-    translate.mockClear(); vfx.update(1, []); vfx.drawUnder(ctx, 1); vfx.drawOver(ctx, 1);
-    expect(translate).not.toHaveBeenCalled();
+    vfx.update(0.11, [], 0.11);
+    const matrix = new T.Matrix4(); ribbons.getMatrixAt(0, matrix);
+    expect(new T.Vector3().setFromMatrixPosition(matrix)).toMatchObject(pos);
+    expect(new T.Vector3().setFromMatrixColumn(matrix, 2).normalize().z).toBe(1);
+    const args = ribbons.geometry.getAttribute('params');
+    expect(args.getZ(0)).toBe(3); expect(args.getZ(ribbons.count / 2)).toBe(-3);
+    vfx.update(1, [], 1.11); expect(ribbons.count).toBe(0);
   });
 
-  it('drops actor-bound effects when a lethal hit removes the target before the next view', () => {
-    const { bus, vfx, translate, ctx } = harness();
-    bus.emit('awareness', { enemyId: 9, pos, level: 'alert' });
-    bus.emit('enemyTelegraph', { enemyId: 9, pos, kind: 'slash', duration: 0.8 });
-    bus.emit('chargeStart', { ownerId: 9, pos });
-    bus.emit('hit', { attackerId: 1, targetId: 9, pos: { x: 60, y: 30 }, damage: 2,
-      kind: 'swipe', dir: { x: 1, y: 0 }, killed: true, heavy: false });
-    vfx.update(1 / 60, []); vfx.drawOver(ctx, 1 / 60);
-    expect(translate.mock.calls).toEqual([[60, 30]]); // Only the impact burst remains.
+  it('removes an eliminated actor’s mark, tell and charge even when its next view is missing', () => {
+    const { bus, vfx, ribbons, stamps, ctx } = harness();
+    bus.emit('awareness', { enemyId: 2, pos, level: 'alert' });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1.3 });
+    bus.emit('chargeStart', { ownerId: 2, pos });
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: 3, kind: 'swipe', dir: up, killed: true, heavy: true });
+    vfx.update(0.01, [], 0.01);
+    const project = vi.fn(); vfx.drawScreen(ctx, 640, 480, 0.01, project);
+    expect(project).not.toHaveBeenCalled(); expect(ribbons.count).toBe(0);
+    vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(0);
   });
 
-  it('replaces suspicion with alert without stacking and clears on unaware', () => {
-    const { bus, vfx, translate, ctx } = harness();
-    for (const level of ['suspicious', 'alert'] as const) bus.emit('awareness', { enemyId: 9, pos, level });
-    vfx.update(0.11, []); vfx.drawOver(ctx, 0.11);
-    expect(translate).toHaveBeenCalledTimes(1);
-    bus.emit('awareness', { enemyId: 9, pos, level: 'unaware' });
-    vfx.drawOver(ctx, 0.11); expect(translate).toHaveBeenCalledTimes(1);
+  it('follows a moving charge, cancels an interrupted one, and resets without leaking resources', () => {
+    const { bus, vfx, scene, ribbons, stamps } = harness();
+    const owner = { id: 1, pos, hp: 5, anim: 'chargeWindup', charge: 0.61 } as CharacterView;
+    bus.emit('chargeStart', { ownerId: 1, pos: v3() });
+    vfx.update(0.21, [owner], 0.21);
+    const m = new T.Matrix4(); ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x);
+    owner.anim = 'hurt'; vfx.update(0.02, [owner], 0.23); expect(ribbons.count).toBe(0);
+    bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
+    expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
+    expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(2);
+    vfx.dispose(); expect(scene.children).toHaveLength(0);
+  });
+
+  it('caps burst workloads and removes only the impacted trail', () => {
+    const { bus, vfx, scene, stamps } = harness();
+    for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(2);
+    expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
+    bus.emit('playerRespawn', { pos });
+    for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
+    bus.emit('projectileImpact', { projectileId: 2, pos, normal: up, onEntity: true });
+    vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(1);
   });
 });

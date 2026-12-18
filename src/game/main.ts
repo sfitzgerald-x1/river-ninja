@@ -1,36 +1,114 @@
-// Integrated game entry. Owned by the captain; components are wired in here as they land.
-// Until then it shows the greybox test level with a free camera (arrow keys / WASD).
-import { Camera } from '../core/camera';
-import { createCanvas, pocOverlay, screenSpace } from '../core/canvas';
-import { drawGreyboxLevel } from '../core/debugDraw';
+// Integrated game entry (3D). Owned by the captain. Wires every merged component together:
+//   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
+// Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
+import { ThirdPersonCamera } from '../core/camera';
+import { pocOverlay } from '../core/canvas';
+import type { CharacterView, GameEvents, HudView } from '../core/contract';
+import { FIXED_DT } from '../core/contract';
 import { Input } from '../core/input';
 import { Loop } from '../core/loop';
-import { makeTestLevel } from '../core/testLevel';
+import { Sim } from '../core/sim';
+import { createStage } from '../core/three';
+import { components } from './registry';
 
-const c = createCanvas();
-const level = makeTestLevel();
-const cam = new Camera();
-cam.bounds = level.bounds;
-c.onResize((w, h) => cam.resize(w, h));
-cam.snapTo(level.spawns.player);
-const input = new Input(window, c.canvas);
-input.screenToWorld = (p) => cam.screenToWorld(p);
-pocOverlay('River Ninja — integrated build', ['Scaffold only: free camera over the greybox test range.', 'Move camera: A/D/W/S or arrows.', 'Components appear here as they are integrated.']);
+const stage = createStage();
+const level = components.buildLevel();
+const sim = new Sim(level);
+const cam = new ThirdPersonCamera();
+const input = new Input(stage.canvas);
+input.camera = cam;
+
+// --- mechanics ---------------------------------------------------------------------------------
+const player = components.createPlayer(sim, level);
+components.spawnEnemies(sim, level);
+cam.snap(player.pos, level.spawns.playerYaw);
+
+// --- renderers ---------------------------------------------------------------------------------
+const world = components.createWorldRenderer();
+world.init(level, stage.scene, stage.renderer);
+const chars = components.createCharacterRenderer();
+chars.init(stage.scene);
+const vfx = components.createVfx();
+vfx?.attach(sim.events);
+vfx?.init(stage.scene, stage.camera);
+vfx?.setGroundSampler?.((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
+const hud = components.createHud();
+hud?.attach(sim.events);
+const post = components.createPost();
+stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
+
+let slowT = 0;
+let slowScale = 1;
+sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
+  slowScale = e.scale;
+  slowT = e.duration;
+});
+
+let paused = false;
+const prevPos = new Map<number, { x: number; y: number; z: number }>();
+
+pocOverlay('River Ninja — integrated build', [
+  ...components.status(),
+  'Click the view to capture the mouse (look around); Esc releases it.',
+  'Move: W A S D · Jump: Space · Dodge: Shift (tap) / sprint (hold) · Sneak: C or Ctrl',
+  'Sword: left click or F (hold to charge spin) · Shuriken: right click or R · Assassinate / interact: E',
+  'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
+]);
 
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
-    cam.pos.x += i.axis.x * 900 * dt;
-    cam.pos.y += i.axis.y * 900 * dt;
-    cam.clampToBounds();
+    if (i.pressed.pause) paused = !paused;
+    if (paused) return;
+    let scale = 1;
+    if (slowT > 0) {
+      slowT -= dt;
+      scale = slowScale;
+    }
+    for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    sim.step(i, FIXED_DT * scale);
   },
-  render() {
-    const { ctx, dpr } = c;
-    screenSpace(ctx, dpr);
-    ctx.fillStyle = level.backdrop.paper;
-    ctx.fillRect(0, 0, c.width, c.height);
-    cam.apply(ctx, dpr);
-    drawGreyboxLevel(ctx, level, cam.view());
+  render(alpha, frameDt) {
+    const t = sim.time;
+    const look = input.takeLook(frameDt);
+    cam.look(look.x, look.y);
+    cam.zoom(input.takeWheel());
+    const views: CharacterView[] = sim.actors.map((a) => {
+      const v = a.view();
+      const p = prevPos.get(a.id);
+      if (p && !paused) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      return v;
+    });
+    const pv = views.find((v) => v.id === player.id);
+    if (vfx) cam.shake = vfx.shakeOffset();
+    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    stage.applyCamera(cam);
+
+    const dt = paused ? 0 : frameDt;
+    chars.sync(views, dt, t);
+    chars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
+    vfx?.update(dt, views, t);
+    world.update(stage.camera, t, dt);
+    const hv: HudView = components.hudView(sim, paused);
+    hud?.update(frameDt, hv);
+
+    if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
+    else stage.renderer.render(stage.scene, stage.camera);
+
+    const ctx = stage.beginOverlay();
+    vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
+    hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    if (paused && !hud) {
+      ctx.fillStyle = 'rgba(242,238,228,0.6)';
+      ctx.fillRect(0, 0, stage.width, stage.height);
+      ctx.fillStyle = '#151515';
+      ctx.font = '48px serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Paused', stage.width / 2, stage.height / 2);
+    }
   },
 });
 loop.start();
