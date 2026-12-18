@@ -33,16 +33,23 @@ export class Scarf {
     const g = new T.BufferGeometry();
     const indices: number[] = [],
       uv: number[] = [];
+    // Extra weft samples on the broad mantle keep UVs continuous through
+    // the flare. A single diagonal across the whole width kinks the stripe.
+    const columns = cape ? 7 : 2;
     for (let i = 0; i < ribbonCount; i++) {
-      const j = i * 2,
-        f = i / (ribbonCount - 1);
-      uv.push(f, -1, f, 1);
-      if (i) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
+      for (let c = 0; c < columns; c++) {
+        const j = i * columns + c;
+        uv.push(i / (ribbonCount - 1), (2 * c) / (columns - 1) - 1);
+        if (i && c) indices.push(j - columns - 1, j - columns, j - 1, j - 1, j - columns, j);
+      }
     }
     g.setIndex(indices);
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     for (const k of ['position', 'along'])
-      g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
+      g.setAttribute(
+        k,
+        new T.BufferAttribute(new Float32Array(ribbonCount * columns * 3), 3).setUsage(T.DynamicDrawUsage),
+      );
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
       uniforms: { ...u, unfurl: { value: 1 }, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
@@ -62,11 +69,10 @@ export class Scarf {
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
           float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
           #ifdef MANTLE
-            float spread=smoothstep(0.,.32,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
-            // Use a consistent vertical through camera-aligned folds. Flipping
-            // the normal by its sign alone swaps the two hems in a turn.
-            normal=normalize(mix(vec3(0.,1.,0.),normal*sign(normal.y),.38*smoothstep(.02,.65,abs(normal.y))));
-            mvPosition.xyz+=normal*(uv.y*(.14+.39*spread)-.23*spread)*presence;
+            float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
+            // Vertical sections keep the two hems ordered even in tight
+            // bends; a rotating ribbon normal folds the gold seam over itself.
+            mvPosition.y+=(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
           #else
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
@@ -89,14 +95,16 @@ export class Scarf {
           #ifdef MANTLE
             // A broad gilt stripe passes through the folds; split dry tips
             // at different lengths, peeling back toward the clasp on blink.
-            float w=st.y+.079*sin(st.x*12.+st.y*2.);
-            float trim=abs(w+.284)+.043*(grain-.37);
+            float w=st.y+.12*sin(st.x*9.+st.y*2.);
+            float trim=abs(w+.284)+.015*(grain-.37);
+            float aa=max(.003,.74*fwidth(trim));
             float end=.834+.095*sin(w*8.)+.096*sin(w*15.)+.041*sin(w*40.)+.14*(wet-.47);
             if(st.x>.62 && grain+.36*wet+.56*st.x>1.16) discard;
             if(st.x>end*presence+.05*(.5-grain)||abs(w)+grain*.12>1.02) discard;
-            float shade=.52+.34*sin(9.*w+3.*st.x)+.58*(wet-.61)+.48*(grain-.4);
+            float shade=.51+.41*sin(9.*w+3.*st.x)+.79*(wet-.61)+.74*(grain-.4);
             vec3 silk=vec3(.029,.019,.026)+vec3(.126,.123,.135)*shade;
-            if(trim<.145 || abs(trim-.174)<.009) silk=mix(vec3(.81,.447,.07),vec3(1.,.828,.269),shade+.15)+charge*vec3(.24,.21,.25);
+            vec3 gilt=mix(vec3(.81,.447,.07),vec3(1.,.828,.269),shade+.15)+charge*vec3(.24,.21,.25);
+            silk=mix(gilt,silk,smoothstep(.145-aa,.145+aa,trim));
             finishInk(silk);
           #else
           float edge=abs(st.y)+.31*grain+.123*sin(15.*st.x+3.*v)-.06+.22*st.x*wet;
@@ -292,6 +300,7 @@ export class Scarf {
     }
     this.mesh.position.copy(neck);
     const { position, along } = this.mesh.geometry.attributes;
+    const columns = position.count / ribbonCount;
     // Quadratic spline through the simulated chain; preserve both endpoints.
     for (let i = 0; i < ribbonCount; i++) {
       const k = i >> 1;
@@ -308,7 +317,14 @@ export class Scarf {
         t.subVectors(c, a);
       }
       p.sub(pts[0]);
-      for (let j = 2 * i; j <= 2 * i + 1; j++) {
+      if (this.cape) {
+        // Span the back of both shoulders before joining the wind chain.
+        const u = i / (ribbonCount - 1);
+        const pinned = 1 - smoothstep(0, 0.34, u);
+        p.addScaledVector(this.right, pinned * (0.392 - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
+        p.y -= 0.037 * pinned;
+      }
+      for (let j = columns * i; j < columns * (i + 1); j++) {
         position.setXYZ(j, p.x, p.y, p.z);
         along.setXYZ(j, t.x, t.y, t.z);
       }

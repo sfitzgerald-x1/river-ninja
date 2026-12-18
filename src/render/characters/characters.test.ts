@@ -21,7 +21,7 @@ import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
-import { model, joints, type Joint } from './model';
+import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
@@ -421,6 +421,8 @@ describe('3D character renderer', () => {
     const blade = new T.Box3(),
       head = new T.Box3(),
       p = new T.Vector3();
+    // Combat guard follows the opening salute on the first stride.
+    rig.pose({ ...v, anim: 'walk' }, FIXED_DT);
     for (let i = 0; i < 180; i++) {
       rig.pose(v, 1 / 60);
       blade.expandByPoint(p.set(0, 0.22, 1.96).applyMatrix4(rig.parts.sword.matrixWorld));
@@ -3073,7 +3075,8 @@ describe('3D character renderer', () => {
     const r = new Rig(library, 'shogun', boss),
       g = model('shogun', boss);
     const box = new T.Box3();
-    let torso = 0;
+    let torso = 0,
+      sode = 0;
     const v: CharacterView = { ...hero(), kind: 'shogun', boss, height };
     for (let i = 0; i < 12; i++) {
       v.animTime = i * 0.134;
@@ -3083,12 +3086,21 @@ describe('3D character renderer', () => {
         box.expandByPoint(p);
         // The torn reed brim is costume overhang, not the skull.
         if (boss === 'hollowRonin' && (dye === 35 || dye === 36)) return;
+        // Bound the hanging shoulder wings separately from the solid cuirass.
+        if (boss === 'shogun' && j === 'chest' && (dye === shellInk || dye === shellGold)) {
+          sode = Math.max(sode, Math.hypot(p.x, p.z));
+          return;
+        }
         if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
       });
     }
     expect(box.max.y).toBeLessThan(height + 0.025);
     expect(box.max.y).toBeGreaterThan(height * (boss === 'hollowRonin' ? 0.79 : 0.92));
     expect(torso).toBeLessThan(radius + 0.055);
+    if (boss === 'shogun') {
+      expect(sode).toBeGreaterThan(0.58);
+      expect(sode).toBeLessThan(0.65);
+    }
     g.dispose();
     r.dispose();
   });

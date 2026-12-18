@@ -115,7 +115,8 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
   else if (role !== 'player') v.boss = role;
   v.height = studyHeight[n];
   v.pos.x = 0;
-  v.yaw = flip + (turn ? (t * Math.PI) / 3 : 0.35);
+  // Orbit the camera instead of asking the planted guard to pivot in place.
+  v.yaw = flip + (role === 'shogun' ? 0 : turn ? (t * Math.PI) / 3 : 0.35);
   v.aim = { x: Math.sin(v.yaw), y: 0, z: Math.cos(v.yaw) };
   v.comboIndex = 0;
   if (turn) return;

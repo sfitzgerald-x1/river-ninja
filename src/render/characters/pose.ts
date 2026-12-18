@@ -311,7 +311,7 @@ export class Rig {
     socket('neck', 'neck_01', b ? 0.42 : 0.635, 0.036);
     socket('hips', 'pelvis', b ? 0.425 : 1, b ? 0.001 : 0.019).rotation.x = -0.2;
     socket('chest', 'spine_01', b ? 0.445 : 1, 0, 0.004);
-    if (b) this.parts.chest.scale.set(legacy ? 0.479 : 0.397, 0.507, legacy ? 0.435 : 0.385);
+    if (b) this.parts.chest.scale.set(legacy ? 0.358 : 0.397, 0.507, legacy ? 0.419 : 0.385);
     socket('sash', 'pelvis').rotation.x = -0.26;
     socket('sword', 'hand_r', b ? 0.52 : 0.716, 0.094, 0.01);
     socket('offhand', 'hand_l', 0.716, 0.094, 0.01);
@@ -335,7 +335,7 @@ export class Rig {
     if (b) {
       this.parts.hood.scale.setScalar(0.338);
       this.parts.neck.scale.setScalar(legacy ? 0.42 : 0.313);
-      this.parts.hips.scale.setScalar(0.342);
+      this.parts.hips.scale.set(legacy ? 0.275 : 0.342, 0.342, 0.342);
       // Reserve space for the plate or limb beyond each pivot. The horns
       // have the longest lever, so keep the kabuto close to the centre.
       const radius = legacy ? BODY_SIZE.shogun.radius : 0.45;
@@ -352,7 +352,7 @@ export class Rig {
         if (joint === 'hood' || joint === 'chest') reserve(this.parts[joint], 0.36);
         else if (joint === 'neck' || joint === 'hips') reserve(this.parts[joint], 0.28);
         else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.168);
-        else if (joint.startsWith('arm')) reserve(this.parts[joint], legacy ? 0.193 : 0.134);
+        else if (joint.startsWith('arm')) reserve(this.parts[joint], legacy ? 0.209 : 0.134);
         else reserve(this.parts[joint], 0.115);
       }
     }
@@ -1106,7 +1106,11 @@ export class Rig {
         .setPosition(this.point.setFromMatrixPosition(this.parts.chest.matrixWorld));
     }
     if (this.king) this.parts.sash.matrixWorld.identity();
-    if (this.guard?.active) this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(this.guard.cloth));
+    if (this.guard?.active) {
+      const salute = this.guard.salute;
+      this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      if (salute) this.parts.chest.matrixWorld.multiply(this.toLocal.makeRotationY(0.21 * salute));
+    }
     if (this.variant === 'shogun')
       this.guard?.fireHands(this.parts.handR, this.parts.handL, this.parts.sword, this.contacts);
     if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
@@ -1117,6 +1121,14 @@ export class Rig {
         this.guard.active || this.variant === 'shogun' || (a === 'windup' && v.telegraph === 'slam'),
       );
       this.fitReach();
+      // The intro is a planted sword, not a low cut. Keep the actual point
+      // fixed while the shoulders breathe and the wrists settle on its cap.
+      if (this.guard.guarding && this.guard.salute) {
+        const blade = this.parts.sword.matrixWorld;
+        this.point.setFromMatrixPosition(blade);
+        this.diff.set(0, 1.059 * 1.85 * 0.552, 0.346).multiplyScalar(this.scale);
+        blade.setPosition(this.point.lerp(this.diff, this.guard.salute));
+      }
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);

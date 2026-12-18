@@ -19,6 +19,68 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
+it.each(['approach', 'chain', 'rush', 'step'] as const)(
+  'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
+  (mode) => {
+    const w = setup(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { sword, handL, handR, footL, footR } = rig.parts;
+    const tip = new Vector3(),
+      left = new Vector3(),
+      right = new Vector3();
+    const prevTip = new Vector3(),
+      prevL = new Vector3(),
+      prevR = new Vector3();
+    const grip = new Vector3();
+    let held = 0,
+      ran = false;
+    for (let tick = -150; tick < 24; tick++) {
+      if (tick === 0) {
+        w.player.pos.z = mode === 'chain' ? 4 : -3;
+        if (mode !== 'approach') expect(w.master.debugStartAttack(mode, w.ctx())).toBe(true);
+      }
+      // Include the ungrounded first view and the single fall tick.
+      if (tick !== -150) w.step();
+      const view = w.master.view();
+      rig.pose(view, FIXED_DT);
+      tip.set(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld);
+      left.setFromMatrixPosition(handL.matrixWorld);
+      right.setFromMatrixPosition(handR.matrixWorld);
+      if (tick < 0 && view.grounded) {
+        held++;
+        grip.setFromMatrixPosition(sword.matrixWorld);
+        expect(Math.hypot(tip.x, tip.y, tip.z - grip.z, grip.x)).toBeLessThan(0.002);
+        expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.7);
+        for (const hand of [left, right]) {
+          expect(Math.hypot(hand.x, hand.z - grip.z)).toBeLessThan(0.082);
+          expect(hand.y - grip.y).toBeGreaterThan(0);
+          expect(hand.y - grip.y).toBeLessThan(0.156);
+        }
+        expect(left.y - right.y).toBeGreaterThan(0.045);
+      }
+      if (tick >= 0) {
+        ran ||= view.anim === 'run';
+        if (mode === 'chain') {
+          // Close over a metre during the tell without folding over a
+          // pinned rear boot or suspending both boots above the floor.
+          expect(rig.scene.position.y).toBeGreaterThan(-0.24);
+          expect(Math.min(footL.matrixWorld.elements[13], footR.matrixWorld.elements[13])).toBeLessThan(0.025);
+        }
+        expect(left.distanceTo(prevL)).toBeLessThan(0.07);
+        expect(right.distanceTo(prevR)).toBeLessThan(0.07);
+        expect(tip.distanceTo(prevTip)).toBeLessThan(0.32);
+      }
+      prevTip.copy(tip);
+      prevL.copy(left);
+      prevR.copy(right);
+    }
+    expect(held).toBeGreaterThan(140);
+    if (mode === 'approach') expect(ran).toBe(true);
+    expect(tip.y).toBeGreaterThan(0.37);
+    rig.dispose();
+  },
+);
+
 it.each(['chain', 'counter', 'antiAir', 'rush', 'step'] as const)(
   'keeps the master sword on the swipe tick during %s',
   (kind) => {

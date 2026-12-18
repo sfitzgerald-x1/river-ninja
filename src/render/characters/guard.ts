@@ -56,6 +56,7 @@ export class Guard {
   private support = 0;
   private recovery = 0;
   private braced = false;
+  private closing = false;
   private stepIn = 0;
   private settle = 0;
   private saluting = true;
@@ -85,6 +86,7 @@ export class Guard {
   private lastSword = new T.Matrix4();
   private lastWrist = new T.Vector3();
   private lastLeft = new T.Vector3();
+  private offGrip = new T.Vector3();
   private fireLeft = new T.Vector3();
   private fireRight = new T.Vector3();
   private fireBlade = new T.Matrix4();
@@ -102,6 +104,7 @@ export class Guard {
   private lean = 0;
   private load = 0;
   active = false;
+  guarding = false;
   breath = 0;
   turn = 0;
   lateral = 0;
@@ -110,9 +113,22 @@ export class Guard {
 
   update(v: CharacterView, dt: number, scale: number) {
     // A sprint in the motion viewer is a full run, not a fighting stance.
-    const active =
-      v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && Math.hypot(v.vel.x, v.vel.z) < 5));
-    if (v.anim !== 'idle' || !active) this.saluting = false;
+    const speedXZ = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
+    const stance = v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && speedXZ < 5));
+    // The master can close over a metre during the chain tell. A static
+    // brace here would pull the pelvis underground over a locked rear leg.
+    if (v.anim === 'windup')
+      this.closing =
+        v.boss === 'shogun' && v.telegraph === 'slash' && (speedXZ > 0.4 || (this.closing && this.prior === 'windup'));
+    else if (v.anim !== 'attack' && v.anim !== 'recover') this.closing = false;
+    const active = stance || (this.closing && v.grounded);
+    // A dormant spawn reports idle → fall → idle before first contact.
+    // Don't spend the one-shot salute on that placement tick.
+    const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
+    if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
+    // The master's actual approach accelerates through 5 m/s mid-draw.
+    // Hand the legs to the running clip without dropping the sword guard.
+    const guarding = stance || (v.boss === 'shogun' && v.grounded && v.anim === 'run');
     if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
     const entering = v.anim !== this.prior;
@@ -129,7 +145,8 @@ export class Guard {
     else this.fireTime = Math.min(1, this.fireTime + dt / 0.22);
     this.switching =
       this.valid &&
-      ((active && !this.active) ||
+      !this.saluting &&
+      ((guarding && !this.guarding) ||
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
@@ -147,7 +164,7 @@ export class Guard {
     const returning = active && !this.active && carry;
     // A single idle tick between attacks may never reach the renderer.
     // Begin from the last displayed boots on *any* grounded wind-up entry.
-    const leaving = this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
+    const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
     if (leaving || returning) {
       // With both boots gathered, plant the slam's left heel first. The
       // right knee rises in the clip and cannot support the second step.
@@ -168,6 +185,7 @@ export class Guard {
       this.braced = windup && (v.telegraph === 'slam' || v.telegraph === 'sweep' || v.telegraph === 'slash');
       this.stepIn = 0;
     } else if (
+      active ||
       !carry ||
       !v.grounded ||
       (v.anim !== 'windup' && v.anim !== 'slam' && v.anim !== 'sweep' && v.anim !== 'attack' && v.anim !== 'recover')
@@ -178,7 +196,7 @@ export class Guard {
     if (leaving) {
       this.exitStart = v.animProgress;
       this.exit = 0;
-    } else if (this.exiting && v.anim === 'windup' && v.grounded && carry) {
+    } else if (!active && this.exiting && v.anim === 'windup' && v.grounded && carry) {
       // Progress can already be nonzero at the first displayed windup.
       const clip = (v.animProgress - this.exitStart) / Math.max(0.001, 1 - this.exitStart);
       this.exit = Math.min(1, Math.max(this.exit + dt / 0.46, clip));
@@ -186,9 +204,10 @@ export class Guard {
     // The attack finishes in a wide, sideways lunge. Get a foot under the
     // hips while the motor is still stationary, not after it starts walking.
     const gathered = this.recovery >= 0.92;
-    this.recovery = v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
+    this.recovery = !active && v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
     this.prior = v.anim;
     this.active = active;
+    this.guarding = guarding;
     if (!active) return;
     if (reset) {
       this.vx = this.vz = this.driftX = this.driftZ = this.rate = this.step = this.turn = this.weight = this.cloth = 0;
@@ -239,8 +258,8 @@ export class Guard {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         side = i ? -1 : 1;
-      const lateral = side * (0.151 + 0.129 * this.salute - 0.035 * Math.abs(this.lateral));
-      const depth = 0.116 + side * (0.101 - 0.068 * Math.min(1, speed / 1.55));
+      const lateral = side * (0.151 + 0.237 * this.salute - 0.035 * Math.abs(this.lateral));
+      const depth = 0.116 + side * (0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute);
       b.goal.set(
         v.pos.x + scale * (cos * lateral + sin * depth),
         v.pos.y,
@@ -249,7 +268,7 @@ export class Guard {
       if (reset) {
         b.returning = returning;
         if (!returning) b.toe.copy(b.goal);
-        b.angle = yaw + side * 0.12;
+        b.angle = yaw + side * (0.12 + 0.38 * this.salute);
         b.phase = 1;
       }
       if (b.phase === 1) {
@@ -311,7 +330,11 @@ export class Guard {
         const seconds = boot.returning ? Math.min(0.135 * scale, duration) : duration;
         // Budget whole samples at takeoff so we don't try to cover almost
         // the entire stride in the middle sample of a three-frame step.
-        boot.duration = Math.ceil(Math.max(0.13, seconds) / dt - 1e-8) * dt;
+        // The chain's short, fast closing steps must land before the
+        // supporting knee straightens, including at reduced display rates.
+        boot.duration = this.closing
+          ? Math.max(1, Math.round(0.067 / dt)) * dt
+          : Math.ceil(Math.max(0.13, seconds) / dt - 1e-8) * dt;
         boot.coarse = boot.duration <= 6 * dt;
         this.step = 0;
       }
@@ -364,8 +387,17 @@ export class Guard {
           .add(this.ankle.setFromMatrixPosition(right.matrixWorld)),
       );
     }
+    // On a direct cut from the salute the blade hand is carried by carry().
+    // Let the other hand slide off the pommel instead of jumping to the hip.
+    if (this.switching && this.salute > 0) this.offGrip.copy(this.lastLeft);
+    if (!this.guarding && this.transfer < 1 && this.salute > 0) {
+      this.temp.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
+      contacts.reachJoint(left, this.temp);
+    }
     this.lastLeft.setFromMatrixPosition(left.matrixWorld);
-    this.lastWrist.setFromMatrixPosition(right.matrixWorld);
+    // While drawn, rememberSword owns the previous displayed grip. Don't
+    // overwrite it with the incoming clip before carry has consumed it.
+    if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
   }
   sheathe() {
     this.valid = false;

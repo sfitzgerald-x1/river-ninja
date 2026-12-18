@@ -360,7 +360,7 @@ export class Disciplines {
       );
     } else if (
       v.boss === 'shogun' &&
-      !rig.guard?.active &&
+      !rig.guard?.guarding &&
       (a === 'rush' ||
         a === 'windup' ||
         a === 'attack' ||
@@ -487,14 +487,14 @@ export class Disciplines {
         this.pole.set(1, -0.23, -0.24),
       );
       this.hold(handR, sword, 0.55 * k, -0.12 + 0.12 * lift, 0.25 + 0.73 * lift, 0.95 - 1.18 * lift);
-    } else if (rig.guard?.active) {
+    } else if (rig.guard?.guarding) {
       const { turn, breath, lateral, forward, cloth, weight, salute } = rig.guard;
       const lift = Math.sin(Math.PI * salute);
-      const h = 1.158 + 0.029 * breath;
+      const h = 1.133 + 0.004 * breath;
       contacts.solve(
         handL,
         this.point
-          .set(0.265 - 0.225 * salute, 0.928 + salute * (h - 0.854) + 0.115 * lift, 0.114 + 0.239 * salute)
+          .set(0.265 - 0.222 * salute, 0.928 + salute * (h - 0.862) + 0.115 * lift, 0.114 + 0.258 * salute)
           .multiplyScalar(k),
         false,
         this.pole.set(1, -0.32, -0.34),
@@ -504,7 +504,7 @@ export class Disciplines {
         this.point
           .set(
             -0.22 + 0.045 * turn - 0.024 * weight + 0.197 * salute,
-            1.033 + 0.018 * breath - 0.031 * forward + (0.125 + 0.011 * breath) * salute + 0.14 * lift,
+            1.033 + 0.018 * breath - 0.031 * forward + (0.1 - 0.014 * breath) * salute + 0.14 * lift,
             0.248 + 0.021 * forward + 0.025 * weight + 0.114 * salute,
           )
           .multiplyScalar(k),
