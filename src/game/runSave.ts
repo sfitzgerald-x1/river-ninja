@@ -158,8 +158,9 @@ export type ReaderReason = 'other-tab' | 'unsupported';
  * - release() (pagehide) ends this document's store for good (`gone`): no more writes, and a lock grant that arrives
  *   after it is handed straight back and ignored. A document restored from the bfcache is never resumed: the game
  *   reloads it, and the fresh page reads the key and asks for the lock like any new page.
- * - FAIL CLOSED: no navigator.locks, or any lock failure (a synchronous throw, a rejection): the page still loads the save
- *   (resume works) but is read-only (`reader`, reason 'unsupported'); every route to read-only calls `onReader`.
+ * - FAIL CLOSED: no navigator.locks, or any lock failure (a synchronous throw, a rejection — also AFTER a grant, e.g. a
+ *   revoked lock): the page still loads the save (resume works) but is read-only (`reader`, reason 'unsupported'); a
+ *   writer is demoted at once; every route to read-only calls `onReader` once.
  * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; ordering is
  *   the record's monotonic `rev`, never the wall clock; storage / lock failures never throw. Keys other than this
  *   level + seed's are never touched.
@@ -233,9 +234,11 @@ export class RunStore {
     return s;
   }
 
-  /** The one route to read-only (from `pending` only): records why and calls onReader once. */
+  /** The one route to read-only (from `pending`, or a `writer` whose lock was revoked): records why, stops writing at
+   *  once and calls onReader once. */
   private toReader(reason: ReaderReason): void {
-    if (this.role !== 'pending') return;
+    if (this.role !== 'pending' && this.role !== 'writer') return;
+    this.releaseLock = null; // (a revoked lock is already gone)
     this.role = 'reader';
     this.readerReason = reason;
     try {
@@ -255,7 +258,9 @@ export class RunStore {
     }
     return new Promise<StoreRole>((resolve) => {
       const failed = () => {
-        this.toReader('unsupported'); // any lock failure: read-only, with the notice
+        // any lock failure — before a grant, or a granted lock revoked / aborted later (the request rejects): read-only now,
+        // with the notice; a writer is demoted the same way and never writes again
+        this.toReader('unsupported');
         resolve(this.role);
       };
       let req: Promise<unknown>;

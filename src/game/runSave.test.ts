@@ -304,6 +304,55 @@ describe('run save', () => {
     expect(reason).toBe('other-tab');
   });
 
+  it('grant-then-reject: a writer whose lock is revoked is demoted at once and never writes again (regression)', async () => {
+    // a lock manager whose grants can be revoked (the request promise rejects with AbortError, as `steal` does)
+    const holders = new Map<string, () => void>();
+    const revocable: LockManagerLike = {
+      request: (name, _o, cb) => {
+        if (holders.has(name)) return Promise.resolve(cb(null));
+        return new Promise((resolve, reject) => {
+          holders.set(name, () => {
+            holders.delete(name);
+            const e = new Error('revoked');
+            e.name = 'AbortError';
+            reject(e);
+          });
+          Promise.resolve(cb({ name })).then(() => {
+            holders.delete(name);
+            resolve(undefined);
+          });
+        });
+      },
+    };
+    const mem = new MemStorage();
+    const a = new RunStore(mem, KEY, false, revocable);
+    const notices: string[] = [];
+    a.onReader = (r) => void notices.push(r);
+    a.load();
+    expect(await a.acquire()).toBe('writer');
+    expect(a.write(fresh0({ time: 100 }))).toBe(true);
+    holders.get(a.name)!(); // revoke A's lock
+    await flush();
+    expect(a.role).toBe('reader');
+    expect(a.active).toBe(false);
+    expect(notices).toEqual(['unsupported']); // notified once
+    // B gets the lock, plays on and wins
+    const b = new RunStore(mem, KEY, false, revocable);
+    expect(b.load()?.time).toBe(100);
+    expect(await b.acquire()).toBe('writer');
+    expect(b.write(fresh0({ time: 140 }))).toBe(true);
+    expect(b.finish()).toBe(true);
+    expect(resumeOf(mem)).toBeNull();
+    // A keeps playing: nothing it does recreates the save
+    mem.writes = 0;
+    expect(a.write(fresh0({ time: 102 }))).toBe(false);
+    expect(a.clear(false)).toBe(false);
+    expect(a.finish()).toBe(false);
+    expect(mem.writes).toBe(0);
+    expect(resumeOf(mem)).toBeNull();
+    expect(notices).toEqual(['unsupported']);
+  });
+
   it('practice starts never read or write the save', async () => {
     expect(isPractice(new URLSearchParams('at=arena2'))).toBe(true);
     expect(isPractice(new URLSearchParams('at=nonsense'))).toBe(true);

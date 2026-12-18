@@ -21,7 +21,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, type ResumablePlayer, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -383,11 +383,10 @@ function resumeAfterDeath(si: SimContext['input']): void {
   respawnUnbeatenGroups(si);
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);
-  const p = player as unknown as { respawn(pos: Vec3, ctx: SimContext): void; restore?(ctx: SimContext): void };
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
-  // starts the ink-swipe spawn facing spawnYaw); restore() then refills HP, shurikens and ability charges
-  p.respawn(pose.pos, ctx);
-  p.restore?.(ctx);
+  // starts the ink-swipe spawn facing spawnYaw); restore() refills HP, shurikens and ability charges; the hazard-return
+  // anchors (shore, last safe ground, checkpoint) move to the resume pose
+  resumePlayer(player as unknown as ResumablePlayer<SimContext>, pose.pos, ctx);
   cam.snap(player.pos, pt.yaw);
   if (pt.name) toast(pt.name);
   saveDue = true;

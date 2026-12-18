@@ -267,3 +267,33 @@ export function groupActorIds(actors: readonly { id: number; faction: string; gr
   }
   return out;
 }
+
+/** What a resume needs of the player (Player satisfies it structurally): the respawn + restore seams, and the
+ *  hazard-return anchors the player / motor keep. */
+export interface ResumablePlayer<C> {
+  readonly pos: Vec3;
+  respawn(pos: Vec3, ctx: C): void;
+  restore?(ctx: C): void;
+  /** Player.respawnPoint: fed to Motor.checkpoint on every hazard-return search. */
+  respawnPoint?: Vec3;
+  /** Player.body (Motor): the return search tries `shore`, then `lastSafe`, then `checkpoint`, then the level spawn. */
+  body?: { checkpoint: Vec3 | null; shore: Vec3; lastSafe: Vec3 };
+}
+
+/**
+ * Put the player back at a resume pose: `respawn` (emits playerRespawn with the pose), `restore` (full HP + refill),
+ * then move EVERY hazard-return anchor to the placed pose. `respawn` alone resets `lastSafe` only: the shore (the first
+ * return base) would still be where he fell, and the checkpoint anchor the last PLAIN checkpoint touched, so a hazard
+ * right after resuming could send him back down the road.
+ */
+export function resumePlayer<C>(p: ResumablePlayer<C>, pos: Vec3, ctx: C): void {
+  p.respawn(pos, ctx);
+  p.restore?.(ctx);
+  const at = { ...p.pos };
+  if (p.respawnPoint) p.respawnPoint = { ...at };
+  if (p.body) {
+    p.body.checkpoint = { ...at };
+    p.body.shore = { ...at };
+    p.body.lastSafe = { ...at };
+  }
+}

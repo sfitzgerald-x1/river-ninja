@@ -10,7 +10,7 @@ import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { createCombatKit } from '../mechanics/combat';
 import { createPlayer } from '../mechanics/player';
-import { BossFights, ShrineTracker, resolveResumePose, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
 import { RunStore, applySaveToLevel, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
 
@@ -95,8 +95,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
       if (!g.run.takeResume()) continue;
       const pt = resumePoint(level, g.shrines.last, runSpawn(level));
       const pose = resolveResumePose(g.sim.physics, pt, null);
-      g.player.respawn(pose.pos, ctx);
-      g.player.restore(ctx);
+      resumePlayer(g.player, pose.pos, ctx);
       resumed = true;
       expect(pt).toMatchObject({ shrineId: SHRINE.id, yaw: SHRINE.yaw, name: SHRINE.name });
     }
@@ -149,5 +148,37 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     for (let i = 0; i < 60; i++) step(g2);
     expect(g2.run.view().time).toBeCloseTo(r.time + 1, 5); // continues from the saved time
     expect(g2.run.view().deaths).toBe(0); // a reload is not a death
+  });
+
+  it('after a resume at the shrine, a hazard return lands near the shrine, not back at the last plain checkpoint', { timeout: 30_000 }, () => {
+    // a plain checkpoint far back down the road (the player's anchor before the death), and a pit beside the shrine
+    const level = shrineLevel();
+    level.spawns.player = { x: 0, y: 0, z: -40 };
+    level.checkpoints = [{ id: 1, pos: { x: 0, y: 0, z: -40 } }, { ...SHRINE }];
+    level.zones = [{ id: 9, kind: 'killVolume', box: box3(-12, -5, -3, -4, 0.5, 3) }] as Level['zones'];
+    const g = boot(level);
+    for (let i = 0; i < 20; i++) step(g); // touches the plain checkpoint: respawnPoint far back
+    expect(dist(g.player.respawnPoint, { x: 0, z: -40 })).toBeLessThan(1);
+    g.shrines.restore(SHRINE.id, [SHRINE.id]); // the shrine was reached earlier (as after a reload)
+    die(g);
+    let ctx: SimContext | null = null;
+    for (let i = 0; i < 400 && !ctx; i++) {
+      const c = step(g);
+      if (g.run.takeResume()) ctx = c;
+    }
+    const pt = resumePoint(level, g.shrines.last, runSpawn(level));
+    resumePlayer(g.player, resolveResumePose(g.sim.physics, pt, null).pos, ctx!);
+    // every hazard-return anchor now sits at the resume pose
+    expect(dist(g.player.respawnPoint, SHRINE.pos)).toBeLessThan(0.5);
+    expect(dist(g.player.body.checkpoint!, SHRINE.pos)).toBeLessThan(0.5);
+    expect(dist(g.player.body.shore, SHRINE.pos)).toBeLessThan(0.5);
+    for (let i = 0; i < 70; i++) step(g); // the spawn-in
+    // walk sideways (camera-relative right = −X at yaw 0) into the pit
+    const before = g.player.hazardReturns;
+    for (let i = 0; i < 300 && g.player.hazardReturns === before; i++) step(g, ['right']);
+    expect(g.player.hazardReturns).toBe(before + 1);
+    expect(g.player.alive()).toBe(true);
+    expect(dist(g.player.pos, SHRINE.pos)).toBeLessThan(5); // back beside the shrine …
+    expect(dist(g.player.pos, { x: 0, z: -40 })).toBeGreaterThan(30); // … not down the road
   });
 });
