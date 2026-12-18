@@ -136,6 +136,7 @@ export class HeavyActor implements EnemyActor {
   private legBest = Infinity; // (job 3.8) closest approach to the current waypoint, and since when
   private legSince = 0;
   private penalised: { p: Vec3; until: number }[] = []; // (job 3.8) waypoints whose leg stalled (a body in the way)
+  private legStart: Vec3 | null = null; // (job 3.9a) where the current leg began (a validated clear point to back up to)
   private restorePending = false; // (job 3.7a) a synchronous restore ran: the next bossDisengaged is the same reset
   private homeAfterReset = false; // (job 3.6) walking back to its post after a restore: the same fire-aware route home
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
@@ -824,6 +825,7 @@ export class HeavyActor implements EnemyActor {
     }
     // drop reached waypoints; a route whose next leg is no longer open is re-planned
     while (this.homeRoute && this.homeRoute.length > 1 && distXZ(this.pos, this.homeRoute[0]) <= 0.3) {
+      this.legStart = { ...this.homeRoute[0] };
       this.homeRoute.shift();
       this.legBest = Infinity;
       this.legSince = ctx.time;
@@ -842,7 +844,13 @@ export class HeavyActor implements EnemyActor {
         this.homePlanAt = -Infinity;
       }
     }
+    const pen = this.penalised.length;
     this.penalised = this.penalised.filter((q) => q.until > ctx.time);
+    if (this.penalised.length < pen) {
+      // (job 3.9a) a penalty EXPIRES into a real re-plan from scratch, with no memory of the stall
+      this.homeRoute = null;
+      this.homePlanAt = -Infinity;
+    }
     // (job 3.8) a START in fire (e.g. pushed in) is never a reason for no route: its first leg is the shortest way out
     if (this.burnsPlayerSide(ctx, this.pos)) {
       const out = this.clearOfFire(ctx);
@@ -852,6 +860,14 @@ export class HeavyActor implements EnemyActor {
     }
     if (!this.homeRoute && ctx.time >= this.homePlanAt) {
       this.homeRoute = this.planHome(ctx, this.pos, 0);
+      // (job 3.9a) no route from a stalled pose: back up to the start of the blocked leg (a validated clear point) and
+      // plan from there
+      const back = this.legStart;
+      if (!this.homeRoute && back && distXZ(this.pos, back) > 0.3 && this.legOpen(ctx, this.pos, back)) {
+        const rest = this.planHome(ctx, back, 0);
+        if (rest) this.homeRoute = [{ ...back }, ...rest];
+      }
+      if (this.homeRoute) this.legStart = { ...this.pos };
       this.homePlanAt = ctx.time + 0.5;
       this.legBest = Infinity;
       this.legSince = ctx.time;
@@ -888,14 +904,17 @@ export class HeavyActor implements EnemyActor {
     return Math.hypot(x - this.post.x, z - this.post.z) <= HEAVY.guardLeash;
   }
   /** A leg of the route is open: every 0.2 m sample is in its court, supported, body-free and not burning. */
-  private legOpen(ctx: SimContext, a: Vec3, b: Vec3): boolean {
+  private legOpen(ctx: SimContext, a: Vec3, b: Vec3, fromFire = false): boolean {
     const d = distXZ(a, b);
     const n = Math.max(1, Math.ceil(d / 0.2));
     let from = a;
+    let left = !fromFire; // (job 3.9a) an escape may cross the fire it starts in until it first leaves it
     for (let k = 1; k <= n; k++) {
       const t = k / n;
       const q = { x: a.x + (b.x - a.x) * t, y: from.y, z: a.z + (b.z - a.z) * t };
-      if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || this.burnsPlayerSide(ctx, q)) return false;
+      const burning = this.burnsPlayerSide(ctx, q);
+      if (!burning) left = true;
+      if (!this.inCourt(ctx, q.x, q.z) || !this.supported(ctx, from, q.x, q.z) || (burning && left)) return false;
       const g = ctx.physics.groundHeight(q.x, q.z, from.y + MOVE.stepHeight + 0.05);
       const y = Number.isFinite(g.y) ? g.y : from.y;
       // body clearance ABOVE step height (a sloped bank or a kerb under the body's edge is walkable ground, not a wall)
@@ -929,8 +948,20 @@ export class HeavyActor implements EnemyActor {
     if (depth >= 3) return null;
     let best: Vec3[] | null = null;
     let bestLen = Infinity;
+    // (job 3.9a) tangents on more than one axis: the line home from here, the patch → post axis and the here → patch axis
+    // (from a pose skewed against the patch's edge the first alone can put both sides outside a narrow court or into
+    // the fire)
+    const axes: { x: number; z: number }[] = [u];
+    for (const [vx, vz] of [
+      [post.x - first.c.x, post.z - first.c.z],
+      [first.c.x - from.x, first.c.z - from.z],
+    ]) {
+      const l = Math.hypot(vx, vz);
+      if (l > 1e-6 && axes.every((q) => Math.abs(q.x * (vx / l) + q.z * (vz / l)) < 0.999)) axes.push({ x: vx / l, z: vz / l });
+    }
+    for (const ax of axes)
     for (const s of [1, -1]) {
-      const n = { x: -u.z * s, z: u.x * s };
+      const n = { x: -ax.z * s, z: ax.x * s };
       // widen for patches overlapping this one (stacked fire is passed as one blob)
       let d = first.r;
       let along0 = -first.r;
@@ -938,13 +969,13 @@ export class HeavyActor implements EnemyActor {
       for (const q of patches) {
         if (Math.hypot(q.c.x - first.c.x, q.c.z - first.c.z) > first.r + q.r + 2 * R + 0.6) continue;
         const off = (q.c.x - first.c.x) * n.x + (q.c.z - first.c.z) * n.z;
-        const al = (q.c.x - first.c.x) * u.x + (q.c.z - first.c.z) * u.z;
+        const al = (q.c.x - first.c.x) * ax.x + (q.c.z - first.c.z) * ax.z;
         d = Math.max(d, off + q.r);
         along0 = Math.min(along0, al - q.r);
         along1 = Math.max(along1, al + q.r);
       }
       d += R + 0.3;
-      const mk = (al: number): Vec3 => ({ x: first!.c.x + n.x * d + u.x * al, y: from.y, z: first!.c.z + n.z * d + u.z * al });
+      const mk = (al: number): Vec3 => ({ x: first!.c.x + n.x * d + ax.x * al, y: from.y, z: first!.c.z + n.z * d + ax.z * al });
       const A = mk(along0 * 0.8);
       const B = mk(along1 * 0.8);
       if (!this.legOpen(ctx, from, A) || !this.legOpen(ctx, A, B)) continue;
@@ -984,6 +1015,8 @@ export class HeavyActor implements EnemyActor {
     this.homeAfterReset = distXZ(this.pos, this.post) > 0.4; // (job 3.6) the fire-aware walk home
     this.homeRoute = null;
     this.homePlanAt = -Infinity;
+    this.legStart = null;
+    this.penalised = [];
     this.hitFilter = null; // (job 3.6) a full reset clears a boss's filter
     this.escortBoss = null;
     this.flourish = 0; // (job 3.2 B3)
@@ -1080,7 +1113,9 @@ export class HeavyActor implements EnemyActor {
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * Math.PI * 2;
         const q = { x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r };
-        if (this.holdPointOk(ctx, q, false)) return q;
+        // (job 3.9a) the exit AND its route stay inside the court; the route may cross the fire it starts in only until
+        // it has left it — the nearest valid exit wins
+        if (this.holdPointOk(ctx, q, false) && (this.groupBossId === null || (this.inCourt(ctx, q.x, q.z) && this.legOpen(ctx, this.pos, q, true)))) return q;
       }
     }
     return null;

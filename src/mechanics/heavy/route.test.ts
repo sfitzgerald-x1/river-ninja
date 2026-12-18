@@ -303,3 +303,59 @@ describe('job 3.8: separation never pushes a boss guard into fire or out of its 
     expect(res.home).toBeGreaterThan(0);
   });
 });
+
+describe('job 3.9a: a lane that opens is taken; the escape from fire stays in the court', () => {
+  it('a 5.3 m court, a 1.2 m patch, stationary squad-mates in BOTH bypass lanes: safe while blocked; after the right one leaves → home within 8 s', () => {
+    const level = flatLevel();
+    // the court: x −6.65 … −1.35 (5.3 m), z −6 … 14
+    level.forts.push({ id: 77, name: 'narrow court', bounds: box3(-6.65, 0, -6, -1.35, 8, 14), courtyard: box3(-6.65, 0, -6, -1.35, 8, 14), entrances: [], bossSpawnId: 900 });
+    const w = setup([spawn(301, at(-4, 0, 6), Math.PI), spawn(302, at(-5.9, 0, 4), Math.PI), spawn(303, at(-2.1, 0, 4), Math.PI)], at(50, 0, -50), level, 0);
+    const boss = new StubBoss(900, at(-4, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies.find((x) => x.id === 301) as unknown as G;
+    const left = w.heavies.find((x) => x.id === 302) as unknown as G;
+    const right = w.heavies.find((x) => x.id === 303) as unknown as G & { post: Vec3 };
+    left.standDown(w.ctx());
+    right.standDown(w.ctx());
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    ignite(w, at(-4, 0, 4), 1.2);
+    h.standDown(w.ctx(), { restore: true });
+    const fire = fireField(w.sim.physics);
+    let inFire = 0;
+    for (let i = 0; i < 360; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+    }
+    expect(inFire).toBe(0);
+    // the right squad-mate leaves its lane for good
+    right.post = at(-2.1, 0, -5);
+    Object.assign(right.pos, { x: -2.1, y: 0.001, z: -5 });
+    const res = walkHome(w, h, at(-4, 0, 6), -6.65, 8);
+    console.log(`[route] lane opened: home ${res.home.toFixed(2)} s, in fire ${res.inFire}`);
+    expect(res.inFire).toBe(0);
+    expect(res.home).toBeGreaterThan(0);
+  });
+  it('a radius-0.45 patch ignited under a returning guard at (−4, 0, 13.45) in a court ending at z 14: it leaves inward at once and never steps outside', () => {
+    const post = at(-4, 0, 9);
+    const { w, h } = restored(court(), at(-4, 0, 13.45), post);
+    h.standDown(w.ctx(), { restore: true });
+    ignite(w, at(-4, 0, 13.45), 0.45);
+    const fire = fireField(w.sim.physics);
+    let inFire = 0;
+    let outside = 0;
+    let firstOut = -1;
+    for (let i = 0; i < 360; i++) {
+      w.step();
+      const burning = fire.burns(w.ctx(), h.pos, 'player');
+      if (burning) inFire++;
+      else if (firstOut < 0) firstOut = i;
+      if (h.pos.z + R > 14 + 1e-6) outside++;
+    }
+    console.log(`[route] escape inward: out of the fire after ${firstOut} frames, ${inFire} frames in fire, ${outside} outside`);
+    expect(outside).toBe(0);
+    expect(firstOut).toBeGreaterThanOrEqual(0);
+    expect(firstOut).toBeLessThan(60);
+  });
+});
