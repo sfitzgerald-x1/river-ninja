@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, duplicateFound, KING_OF_SQUAD, purgeStale, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -40,7 +40,18 @@ const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
 /** Ambush groups (by squad) that have sprung: once per group. */
-const sprungGroups = new WeakSet<object>();
+/** A sprung ambush, per squad: the GENERATION that sprang (the member objects), so a late clean-up of an old instance
+ *  never clears a fresh group's mark (K-RESUME.1). */
+const sprungGroups = new WeakMap<object, Set<object>>();
+/** A re-armed ambush (the player died): its trigger springs only after the player has been OUTSIDE it once — a resume
+ *  pose inside the trigger is not an entry (K-RESUME.1). */
+const needExitGroups = new WeakSet<object>();
+/** Clear the group's ambush mark — only if `who` belongs to the generation that sprang it. */
+function clearSprung(sq: object, who: object): boolean {
+  if (!sprungGroups.get(sq)?.has(who)) return false;
+  sprungGroups.delete(sq);
+  return true;
+}
 
 export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
@@ -300,7 +311,7 @@ export class BanditActor implements EnemyActor {
     return (this.action === 'standUp' && this.actionT < BANDIT.sitStandUp / 2) || (this.action === 'getUp' && this.actionT < KNOCKDOWN.getUp / 2);
   }
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired;
   }
   hp(): number {
     return this.health.hp;
@@ -406,6 +417,7 @@ export class BanditActor implements EnemyActor {
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (!this.admit(ctx) || this.dead) return;
+    if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
@@ -454,8 +466,11 @@ export class BanditActor implements EnemyActor {
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
     // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
     if (isThrownHit(hit) && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
+    // K-RESUME.1: the player lies dead — a late hit (a shuriken already in flight) deals its damage and nothing else:
+    // no spring, no alert, no reaction
+    const playerDead = !ctx.player || !ctx.player.alive();
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
-    if (this.lurking && hit.kind !== 'assassination') {
+    if (this.lurking && hit.kind !== 'assassination' && !playerDead) {
       this.found = false;
       this.springGroup(ctx, this);
       // its group already sprang (it was found and stayed passive): it springs on its own — no second `ambush` event,
@@ -466,11 +481,12 @@ export class BanditActor implements EnemyActor {
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
-    if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (fromPlayer && r.damage > 0 && !playerDead) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, silent ? null : hit);
       return { applied: true, damage: r.damage, killed: true };
     }
+    if (playerDead) return { applied: true, damage: r.damage, killed: false };
     const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     this.seated = false;
@@ -652,6 +668,10 @@ export class BanditActor implements EnemyActor {
     }
     const p = ctx.player;
     if (!p || !p.alive() || !this.ambush) return;
+    // the trigger's occupancy is sampled FIRST, whatever else this lurker does this tick (K-RESUME.2): after a re-arm,
+    // every tick the player spends outside the trigger counts as the exit an entry needs
+    const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
+    if (!inside && this.squad) needExitGroups.delete(this.squad);
     this.updateFound(p.pos);
     if (this.found) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
@@ -659,7 +679,9 @@ export class BanditActor implements EnemyActor {
       this.spring(ctx, ctx.time);
       return;
     }
-    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand) this.springGroup(ctx);
+    // re-armed after the player's death: an entry counts only once he has been outside the trigger
+    if (this.squad && needExitGroups.has(this.squad)) return;
+    if (inside) this.springGroup(ctx);
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushFoundKeep). */
   updateFound(pp: Vec3): void {
@@ -687,9 +709,9 @@ export class BanditActor implements EnemyActor {
   springGroup(ctx: SimContext, struck: BanditActor | null = null): void {
     if (!this.admit(ctx) || !this.squad) return;
     if (sprungGroups.has(this.squad)) return;
-    sprungGroups.add(this.squad);
     // only ADMITTED members spring (a same-id duplicate added this step is inert: it never rises, never emits)
     const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead && a.admit(ctx));
+    sprungGroups.set(this.squad, new Set<object>([this, ...members]));
     const c = { x: 0, y: 0, z: 0 };
     for (const m of members) {
       c.x += m.ambushHome.x / members.length;
@@ -799,8 +821,79 @@ export class BanditActor implements EnemyActor {
    * purged (its roster entry, reservation, tokens, wind-up) and replaced silently. Nothing assigns its squad but this.
    */
   private admitted = false;
+  /** K-RESUME: retired (the game removes it right after): nothing of this instance runs again. */
+  private retired = false;
+  /** K-RESUME: an ambusher whose sprung group was abandoned by the player's death walks back to its hide and lies in
+   *  wait again on arrival. */
+  private rearm = false;
+  /** K-RESUME: the player was alive on its last update (a death is seen as the transition). */
+  private playerWasAlive = false;
+  /**
+   * K-RESUME — contract `Actor.retire`: the game is about to REMOVE it (its boss's unbeaten group re-spawned on a run
+   * resume). It leaves nothing behind: its swing is dropped, its squad claims (roster entry, token, wind-up, reservation,
+   * the contact stamp it made) and its id are released — only what THIS object holds — and its group's ambush mark is
+   * cleared so a fresh group under the same ids lies in wait again. No bus handler, nothing wrapped on another object.
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.abortSwing(true);
+    const own = this.mine();
+    if (own) {
+      own.cancelSlash(this.id);
+      own.release(this.id);
+      own.members.delete(this.id);
+      windupsOf(own).delete(this.id);
+      clearContact(own, this);
+    }
+    if (this.squad) clearSprung(this.squad, this);
+    releaseId(ctx, this);
+    this.retired = true;
+    this.left = true;
+    this.squad = null;
+  }
+  /**
+   * K-RESUME — STAND-DOWN without replacement (the player died; also for bandits outside forts, which the resume does
+   * not re-spawn): aggro dropped, every claim released, back to its post unaware; it KEEPS its damage. An ambusher of a
+   * sprung group walks back to its hide and lies in wait again (the group's mark cleared: the next approach is a normal
+   * ambush). A King's henchman is also stood down by its King (who resets the camp).
+   */
+  private playerDown(ctx: SimContext): void {
+    this.abortSwing(true);
+    this.shoutIn = null;
+    this.lastKnown = null;
+    this.lastKnownTime = -Infinity;
+    this.lastKnownRank = -1;
+    this.stim = null;
+    const own = this.mine();
+    if (own) {
+      own.cancelSlash(this.id);
+      own.release(this.id);
+      windupsOf(own).delete(this.id);
+      own.center = null;
+    }
+    if (this.fleeTo) return; // a fleeing bandit (its King fell) keeps running for the exit
+    // an ambusher of a sprung group — one that rose, or a SURVIVOR still lying in wait (found, never risen) — clears its
+    // own generation's spring mark and re-arms it with the exit requirement (K-RESUME.2)
+    if (this.ambush && own && clearSprung(own, this)) needExitGroups.add(own);
+    if (this.ambush) this.found = false;
+    if (this.ambush && !this.lurking) {
+      this.riseFrames = 0;
+      this.rearm = true;
+      this.seated = false;
+      this.post = { ...this.ambushHome };
+    }
+    this.becomeUnaware(ctx);
+    this.ignoreBodies(ctx);
+  }
+  /** Rejected by the admitted owner of its id: inert in every build (dev throws, production logs once). */
+  rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
+    if (this.left || this.retired || this.admitted) return;
+    this.dead = true;
+    this.left = true;
+    duplicateFound('bandit', this.id, this.groupId);
+  }
   private admit(ctx: SimContext): boolean {
-    if (this.left) return false;
+    if (this.left || this.retired) return false;
     if (this.admitted && this.squad) return true;
     if (!this.admitted && !admitId(ctx, this)) {
       this.dead = true;
@@ -850,6 +943,9 @@ export class BanditActor implements EnemyActor {
       this.updateAnim(dt);
       return;
     }
+    const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
+    this.playerWasAlive = playerAlive;
     this.flourish = Math.max(0, this.flourish - dt);
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
@@ -1145,6 +1241,13 @@ export class BanditActor implements EnemyActor {
       if (this.moveTo(ctx, this.post, BANDIT.walkSpeed, 0.3) === 'moving') return;
     }
     this.wantYaw = this.postYaw;
+    // back in its hide after an abandoned ambush: it lies in wait again
+    if (this.rearm) {
+      this.rearm = false;
+      this.lurking = true;
+      this.found = false;
+      return;
+    }
     // back at a camp post: sit down again
     if (this.rests && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2 && Math.hypot(this.vel.x, this.vel.z) < 0.3) this.seated = true;
   }
@@ -1508,8 +1611,8 @@ export class BanditActor implements EnemyActor {
       if (!this.hitOnce.first(t.id)) continue;
       // the squad's contact gate (K2 S2): withheld when a squad-mate's strike reached the player within 0.25 s
       if (t === ctx.player && this.squad) {
-        if (!contactAllowed(this.squad, this.id, ctx.time)) continue;
-        noteContact(this.squad, this.id, ctx.time);
+        if (!contactAllowed(this.squad, this.id, ctx.time, ctx)) continue;
+        noteContact(this.squad, this.id, ctx.time, this);
       }
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: SWING.damage, knockback: NINJA.slashKnockback }));
     }

@@ -174,14 +174,39 @@ export function purgeStale(sq: Squad, actors: readonly Actor[]): void {
  * a later one while that owner is LIVE AND IN THE SIM is a duplicate (inert in every build). Death frees the id (a
  * corpse does not block its replacement); an owner no longer in the sim is replaced (the newcomer purges its claims).
  */
-const ID_OWNERS = new WeakMap<object, Map<number, { alive(): boolean }>>();
-export function admitId(ctx: SimContext, self: { readonly id: number; alive(): boolean }): boolean {
+export type Admittable = {
+  readonly id: number;
+  alive(): boolean;
+  gone?(): boolean;
+  rejectDuplicate?(ctx: SimContext, ownerId?: number): void;
+  /** Keeps its id reserved while it is in the sim even when not alive (a fallen King: K-RESUME.1). Default: alive(). */
+  holdsId?(): boolean;
+};
+const ID_OWNERS = new WeakMap<object, Map<number, Admittable>>();
+/** Eligible to own an id / a group: living, not retired, not rejected, not leaving (inert and retired actors report
+ *  `alive()` false; a corpse is not eligible: death frees the id). */
+export const eligibleOwner = (a: Admittable): boolean => a.alive() && !(a.gone?.() ?? false);
+/**
+ * K-RESUME tie-break: when no live registered owner remains, the owner is the EARLIEST eligible actor with that id in
+ * the CURRENT `ctx.actors` — whichever is touched first (an earlier one not yet admitted still wins). The admitted owner
+ * rejects every LATER live actor with its id at once, so an untouched duplicate can never take over later.
+ */
+export function admitId(ctx: SimContext, self: Admittable): boolean {
   let reg = ID_OWNERS.get(ctx.physics);
   if (!reg) ID_OWNERS.set(ctx.physics, (reg = new Map()));
   const prev = reg.get(self.id);
-  if (prev && prev !== self && prev.alive() && ctx.actors.includes(prev as unknown as Actor)) return false;
+  if (prev === self) return true;
+  if (prev && (prev.holdsId ? prev.holdsId() : prev.alive()) && ctx.actors.includes(prev as unknown as Actor)) return false;
+  const first = ctx.actors.find((a) => a.id === self.id && eligibleOwner(a as unknown as Admittable));
+  if (first && (first as unknown) !== self) return false;
   reg.set(self.id, self);
+  for (const a of ctx.actors) if ((a as unknown) !== self && a.id === self.id && eligibleOwner(a as unknown as Admittable)) (a as unknown as Admittable).rejectDuplicate?.(ctx, self.id);
   return true;
+}
+/** Retire: the id is free again (only if `self` holds it). */
+export function releaseId(ctx: SimContext, self: Admittable): void {
+  const reg = ID_OWNERS.get(ctx.physics);
+  if (reg?.get(self.id) === self) reg.delete(self.id);
 }
 /** A King's predecessor under the same id left echoes: they go (the newcomer has reserved none yet). */
 export function purgeEchoesOf(sq: Squad, ownerId: number): void {
@@ -202,20 +227,36 @@ export function duplicateFound(what: string, id: number, groupId: number): void 
 }
 
 export const CONTACT_SPACING = 0.25;
-const lastContact = new WeakMap<Squad, { t: number; by: number }>();
+const lastContact = new WeakMap<Squad, { t: number; by: number; owner?: object }>();
 /** Bench counters (tests read and reset them). */
 export const CONTACT_STATS = { strikes: 0, withheld: 0 };
-export function contactAllowed(sq: Squad, by: number, time: number): boolean {
+/**
+ * May `by`'s strike reach the player now? (K-RESUME: the stamp carries its OWNER OBJECT — with `ctx`, a stamp whose
+ * owner is no longer in the sim, or is retired / leaving (`gone()`), has expired: an orphaned stamp never withholds
+ * anything, whoever asks. A member that merely DIED keeps its stamp for the spacing window: its body is still in the
+ * sim, and a live fight stays byte-identical. Callers without an owner or ctx keep the id-only rule.)
+ */
+export function contactAllowed(sq: Squad, by: number, time: number, ctx?: { readonly actors: readonly Actor[] }): boolean {
   CONTACT_STATS.strikes++;
   const c = lastContact.get(sq);
+  const o = c?.owner as Partial<Actor> | undefined;
+  if (c && ctx && o && (!ctx.actors.includes(o as Actor) || (typeof o.gone === 'function' && o.gone()))) {
+    lastContact.delete(sq);
+    return true;
+  }
   if (c && c.by !== by && time - c.t < CONTACT_SPACING - 1e-9) {
     CONTACT_STATS.withheld++;
     return false;
   }
   return true;
 }
-export function noteContact(sq: Squad, by: number, time: number): void {
-  lastContact.set(sq, { t: time, by });
+/** Stamp a strike's contact (`owner`: the striking actor object, so the stamp dies with it). */
+export function noteContact(sq: Squad, by: number, time: number, owner?: object): void {
+  lastContact.set(sq, { t: time, by, owner });
+}
+/** Clear the squad's stamp only if THAT object made it (a boss's retire / reset; a living mate's spacing is untouched). */
+export function clearContact(sq: Squad, owner: object): void {
+  if (lastContact.get(sq)?.owner === owner) lastContact.delete(sq);
 }
 
 // ------------------------------------------------------------------ the henchman's vault (one arc for the hop and its check)
@@ -260,8 +301,8 @@ export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number, ow
       get(t, k) {
         if (k === 'receiveHit')
           return (hit: HitInfo, c: SimContext) => {
-            if (!contactAllowed(sq, ownerId, c.time)) return { applied: false, evaded: true, killed: false, damage: 0 };
-            noteContact(sq, ownerId, c.time);
+            if (!contactAllowed(sq, ownerId, c.time, c)) return { applied: false, evaded: true, killed: false, damage: 0 };
+            noteContact(sq, ownerId, c.time, owner);
             return t.receiveHit(hit, c);
           };
         const v = Reflect.get(t, k, t);
