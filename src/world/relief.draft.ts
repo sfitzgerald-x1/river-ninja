@@ -39,12 +39,71 @@ export const VALLEY_RIVER: P3[] = [
   [62.4, 3.5, -210.0], // (iii) the ford
   [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
-  [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
-  [58.23, 1.75, -363.56], // (i) the plank bridge
-  [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+  [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5],
+  [58.23, 1.75, -363.56], // (i) the plank bridge — the river crosses the road square (west → east), not along it
+  [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
   [69.5, 0.6, -434], // the water arch
   [69.5, 0.4, -447], [69.5, 0.3, -460],
 ];
+/** The valley's declared river crossings (x, z): where the road may meet the water (the three of 1A + the toll bridge). */
+export const VALLEY_CROSSINGS: { kind: 'bridge' | 'stones' | 'ford'; x: number; z: number; reach: number }[] = [
+  { kind: 'bridge', x: 58.23, z: -363.56, reach: 7 }, // (the deck spans z −369.6 … −357.6)
+  { kind: 'stones', x: 53.35, z: -277.8, reach: 6 },
+  { kind: 'ford', x: 62.4, z: -210.0, reach: 6 },
+  { kind: 'bridge', x: 24, z: -145, reach: 8 }, // (the A1 toll bridge onto the Bandit King's camp, deck at y 6)
+];
+/**
+ * DRAFT — THE LEG-3 RAVINE (the lead's close-quarters ravine before the Ronin's shrine, proposed to the structures
+ * coder; delete once ASCENT carries it): the thousand gates end at (22, 70); the ravine runs EAST 14 m in a 3 m
+ * kick slot (z 70.5–73.5), turns NORTH at x 39–43 and climbs 20 m to the shrine stairs' foot (95.5) — 4 m wide at the
+ * bend, NARROWING to 2.6 m for 10 m (z 78–88: wall kicks), 4 m again at its end. Walls ≥ 7 m (wallHeight).
+ */
+export const LEG3_RAVINE = {
+  gates: [[-11, 24, 30], [-6, 26, 45], [5, 29, 58], [22, 32, 70]] as P3[],
+  ravine: [[22, 32, 70], [27, 32.5, 72], [39, 33.4, 72], [41, 33.6, 73], [41, 34.2, 78], [41, 35.2, 88], [41, 36, 95.5]] as P3[],
+  lanes: [
+    { name: 'the ravine kick run', lane: { x0: 27, z0: 70.5, x1: 39, z1: 73.5 }, axis: 'x' as const, wallHeight: 7 },
+    { name: 'the ravine bend', lane: { x0: 39, z0: 70.5, x1: 43, z1: 78 }, axis: 'z' as const, wallHeight: 7 },
+    { name: 'the ravine narrows', lane: { x0: 39.7, z0: 78, x1: 42.3, z1: 88 }, axis: 'z' as const, wallHeight: 7 },
+    { name: "the ravine's end", lane: { x0: 39, z0: 88, x1: 43, z1: 95.5 }, axis: 'z' as const, wallHeight: 7 },
+  ],
+};
+/**
+ * DRAFT — THE TEMPLE GROUND (leg 4; for the structures coder, cut 2): the reference is Kiyomizu-dera's Niōmon — a GRAND
+ * OPEN STONE STAIRCASE. The great stair arrives on the east side of a FORECOURT 44 × 26 m (y 62); from its north edge
+ * (z 205) an open stair climbs 10 m in 16 m (32°) to the gate-hall terrace (z 221, y 72): a CENTRAL flight 10 m wide
+ * (x −5…5), two FLANKING flights 4 m wide (x ±9…±13), and between them stepped RETAINING TERRACES (x ±5…±9: four
+ * benches 4 m deep, 2.5 m apart). The terrace holds the GATE HALL 22 × 10 m (z 227…237) with a 6 m apron in front;
+ * behind it the COURT 44 × 40 m (z 237…277) with the main hall (30 × 14) at its far side. The court is the last boss's:
+ * NOT a hard line — scrambling up beside the stair is an allowed optional line; its edges are soft (terraces falling
+ * away; behind it the hilltop's lip and open sky, a kill volume below the drop).
+ */
+export const LEG4_TEMPLE = {
+  forecourt: { centre: [0, 190] as [number, number], y: 62, pad: { x0: -22, z0: 177, x1: 22, z1: 203 } },
+  court: { centre: [0, 249] as [number, number], y: 72, pad: { x0: -22, z0: 221, x1: 22, z1: 277 } },
+  gateHall: { x0: -11, z0: 227, x1: 11, z1: 237 },
+  mainHall: { x0: -15, z0: 263, x1: 15, z1: 277 },
+  stair: {
+    foot: 205,
+    top: 221,
+    rise: 10,
+    central: { x0: -5, x1: 5 },
+    flanks: [{ x0: -13, x1: -9 }, { x0: 9, x1: 13 }],
+    /** The retaining terraces between the flights (both sides, x ±5…±9): bench tops, south → north. */
+    benches: [
+      { z0: 205, z1: 209, y: 64.5 },
+      { z0: 209, z1: 213, y: 67 },
+      { z0: 213, z1: 217, y: 69.5 },
+      { z0: 217, z1: 221, y: 72 },
+    ],
+  },
+  greatStair: [[46, 46, 149], [40, 47, 160], [40, 47, 166], [22, 62, 190]] as P3[],
+  templeGate: [[22, 62, 190], [6, 62, 194], [0, 62, 199], [0, 62, 205]] as P3[],
+  upperStair: [[0, 62, 205], [0, 72, 221]] as P3[],
+  flankWest: [[-11, 62, 205], [-11, 72, 221]] as P3[],
+  flankEast: [[11, 62, 205], [11, 72, 221]] as P3[],
+  a4Floor: [[0, 72, 221], [0, 72, 240], [0, 72, 262]] as P3[],
+};
 /** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
 export const VALLEY_RIVER_FROM_Z = -150;
 
@@ -70,5 +129,39 @@ export function ascent1ADraft(): AscentLayout {
   const k = rp.findIndex((p) => p[0] === 26 && p[2] === -140);
   L.river.points = [...rp.slice(0, k + 1), ...VALLEY_RIVER];
   for (const g of L.groups) if (g.stop === 'camp') g.at = [52, -259];
+  // leg 4: the temple ground (DRAFT, above)
+  const gateStop = L.stops.find((s) => s.kind === 'gate');
+  const a4 = L.stops.find((s) => s.id === 'A4');
+  if (gateStop && a4) {
+    gateStop.centre = [...LEG4_TEMPLE.forecourt.centre];
+    gateStop.y = LEG4_TEMPLE.forecourt.y;
+    gateStop.pad = { ...LEG4_TEMPLE.forecourt.pad };
+    a4.centre = [...LEG4_TEMPLE.court.centre];
+    a4.y = LEG4_TEMPLE.court.y;
+    a4.pad = { ...LEG4_TEMPLE.court.pad };
+    a4.annex = [];
+    const set = (id: string, pts: P3[]) => {
+      const q = L.paths.find((p) => p.id === id);
+      if (q) q.points = pts.map((v) => [...v] as P3);
+    };
+    set('great-stair', LEG4_TEMPLE.greatStair);
+    set('temple-gate', LEG4_TEMPLE.templeGate);
+    set('upper-stair', LEG4_TEMPLE.upperStair);
+    set('A4-floor', LEG4_TEMPLE.a4Floor);
+    const up = L.paths.find((p) => p.id === 'upper-stair');
+    if (up) up.width = 10;
+    // the two flanking flights (open stairs, 4 m)
+    L.paths.push({ id: 'temple-stair-west', name: 'the west flight', width: 4, stairs: true, points: LEG4_TEMPLE.flankWest.map((v) => [...v] as P3) } as AscentLayout['paths'][number]);
+    L.paths.push({ id: 'temple-stair-east', name: 'the east flight', width: 4, stairs: true, points: LEG4_TEMPLE.flankEast.map((v) => [...v] as P3) } as AscentLayout['paths'][number]);
+    for (const cq of L.closeQuarters) if (cq.stop === 'A4') cq.lane = { x0: -12, z0: 248, x1: -9, z1: 262 };
+  }
+  // leg 3: the ravine (DRAFT, above)
+  const gates = L.paths.find((p) => p.id === 'thousand-gates');
+  const rav = L.paths.find((p) => p.id === 'ravine');
+  if (gates && rav) {
+    gates.points = LEG3_RAVINE.gates.map((v) => [...v] as P3);
+    rav.points = LEG3_RAVINE.ravine.map((v) => [...v] as P3);
+    L.closeQuarters = [...L.closeQuarters.filter((c) => c.name !== 'the slot ravine'), ...LEG3_RAVINE.lanes.map((c) => ({ ...c, stop: 'gates', lane: { ...c.lane } }))];
+  }
   return L;
 }

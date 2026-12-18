@@ -233,12 +233,15 @@ function grovePath(): [number, number, number][] {
   for (let k = 1; k < sp.length; k++) arc.push(arc[k - 1] + Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][2] - sp[k - 1][2]));
   const sAt = (z: number) => arc[sp.findIndex((p) => p[2] >= z)];
   const fixed: [number, number][] = [
-    // the straight first leg (the spawn frame looks down it) through the plank bridge
-    [0, sAt(-357)],
+    // the spawn frame's straight stretch — the road at the feet to just past the first scout (24 m), whom the spawn
+    // camera must see clear of the canes — and the plank bridge's straight deck with its approach; the first leg between
+    // wanders like the rest (cut 1A-2b: "all paths should have a bit of this meandering")
+    [0, 30],
+    [sAt(-374), sAt(-357)],
     [sAt(-280.8), sAt(-274.8)],
     [sAt(-213), sAt(-207)],
   ];
-  return meander('grove', sp, 8, fixed);
+  return meander('grove', sp, 8.5, fixed, true);
 }
 const GROVE_END = grovePath()[grovePath().length - 1];
 // the toll road continues the grove road's tangent and swings west onto the toll bridge's axis (z −145) by its end at
