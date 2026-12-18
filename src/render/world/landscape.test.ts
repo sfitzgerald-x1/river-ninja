@@ -4,6 +4,7 @@ import { box3 } from '../../core/math';
 import { solidOverlaps } from '../../core/physics';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
+import { buildRiverValley } from '../../world';
 import { surveyDensity, surveyFog } from './sky';
 import { vineRoutes, vines } from './vines';
 
@@ -66,6 +67,24 @@ it('caps spalls at ankle height throughout physics-clear player footprints besid
   g.dispose();
 });
 
+it('keeps loose stones below 14 cm on valley hillsides, including the reported 2618 footprint', () => {
+  const level=buildRiverValley(), field=new Heightfield(level.terrain), f=new Forms();
+  const rocks=level.decor.filter(d=>d.kind==='rock');
+  // Also replay the old position when level revisions move or renumber that decor.
+  rocks.push({kind:'rock', id:2618, seed:20731942, yaw:.246, scale:2.424, pos:{x:166.319,y:55.308,z:-246.359}});
+  for(const d of rocks) f.decor(d,field);
+  const g=f.geometry(), p=g.attributes.position, index=g.index!;
+  let highest=0;
+  const a=new T.Vector3(), b=new T.Vector3(), c=new T.Vector3(), center=new T.Vector3();
+  for(let i=0;i<index.count;i+=3) {
+    a.fromBufferAttribute(p,index.getX(i)); b.fromBufferAttribute(p,index.getX(i+1)); c.fromBufferAttribute(p,index.getX(i+2));
+    for(const v of [a,b,c,center.copy(a).add(b).add(c).divideScalar(3)]) highest=Math.max(highest,v.y-field.height(v.x,v.z));
+  }
+  expect(highest).toBeGreaterThan(.01);
+  expect(highest).toBeLessThan(.14);
+  g.dispose();
+});
+
 it('embeds each piece of scree in sloped terrain', () => {
   const terrain = new Heightfield(terrainFromFn(-8,-8,1,20,20,(x,z) => x*.34-z*.12));
   const f = new Forms();
@@ -80,7 +99,7 @@ it('embeds each piece of scree in sloped terrain', () => {
   g.dispose();
 });
 
-it('routes thin vine solids as curtains, not timber, anchors or duplicate zones', () => {
+it('routes thin vine solids as single winding lines, not timber, anchors or duplicate zones', () => {
   const solid = { id:31, material:'vine' as const, climbable:true, box:box3(0,0,0,3,7,.16) };
   const wall = { id:32, material:'stone' as const, box:box3(-1,-1,-2,4,8,0) };
   const zone = { id:33, kind:'climb' as const, tag:'vine', box:box3(-.1,0,-.1,3.1,7,.8) };
@@ -96,9 +115,19 @@ it('routes thin vine solids as curtains, not timber, anchors or duplicate zones'
   const p = g.attributes.position, c = g.attributes.color;
   let leaves = 0;
   for (let i = 0; i < p.count; i++) if (c.getY(i) > c.getX(i) && p.getZ(i) > 0) leaves++;
-  expect(leaves).toBeGreaterThan(500);
+  expect(leaves).toBeGreaterThan(150);
+  expect(leaves).toBeLessThan(500);
+  // At each height one narrow line of bark, not parallel hanging strands.
+  const rows = Array.from({length:28},()=>[] as number[]);
+  for(let i=0;i<p.count;i++) if(c.getX(i)>c.getY(i)) {
+    rows[Math.max(0,Math.min(27,Math.floor(p.getY(i)*4)))].push(p.getX(i));
+  }
+  for(const row of rows) {
+    expect(row.length).toBeGreaterThan(0);
+    expect(Math.max(...row)-Math.min(...row)).toBeLessThan(.48);
+  }
   const far = vines(only.hanging,only.walls,false);
-  expect(far.index!.count).toBeLessThan(g.index!.count*.5);
+  expect(far.index!.count).toBeLessThan(g.index!.count*.86);
   // Each distant point must be an actual near point, including both ends
   // of every strand and the tips of the leaves attached to it.
   const xyz = (a: T.BufferAttribute | T.InterleavedBufferAttribute, i: number) => `${a.getX(i)},${a.getY(i)},${a.getZ(i)}`;

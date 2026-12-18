@@ -30,7 +30,7 @@ export function skydome(b: Backdrop) {
       accent: { value: new T.Color(b.accent) }, paper: { value: new T.Color(b.paper) },
     },
     vertexShader: `varying vec3 ray;
-      void main(){ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      void main(){ray=position; gl_Position=(projectionMatrix*modelViewMatrix*vec4(position,1.)).xyww;}`,
     fragmentShader: `
       varying vec3 ray;
       uniform vec3 sun,accent,paper;

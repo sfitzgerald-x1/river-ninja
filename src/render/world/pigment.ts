@@ -79,7 +79,7 @@ const shadowFragment = `
   #include <common>
   #include <packing>
   #include <shadowmap_pars_fragment>
-  uniform bool receiveShadow;
+  #include <lights_pars_begin>
   #include <shadowmask_pars_fragment>
   vec3 shadowTint() {
     float range=distance(cameraPosition,p);
@@ -224,7 +224,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec3 seams=texture2D(field,bed).rgb;
             float split=smoothstep(.38,.68,seams.b+.19*seams.g);
             float moss=smoothstep(.45,.72,seams.r+.57*pool+.17*N.y);
-            paperInk*=.66+.51*seams.g-.53*split;
+            paperInk=vec3(.21,.26,.285)*(.66+.51*seams.g-.53*split);
             paperInk+=vec3(.31,.29,.24)*smoothstep(.61,.78,seams.g);
             paperInk=mix(paperInk,vec3(.115,.173,.104)*(.61+seams.g),moss*.57);
             paperInk*=.38+smoothstep(-.34,.51,N.y+.62*dot(N,sun));
@@ -239,6 +239,30 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             paperInk*=.19+.81*fissure;
             float verdigris=smoothstep(.49,.81,seams.g+.32*pool+.17*grain);
             paperInk=mix(paperInk,vec3(.13,.19,.084)*(.5+grain),verdigris*.83);
+            // Bedding runs diagonally across the crown and down the outer
+            // plates, with a soft elliptical shoulder cut by darker shelves.
+            vec2 local=abs(tint.gb*2.-1.);
+            vec2 slate=vec2(.62*p.x-.45*p.z,.37*p.x+.59*p.z+.44*p.y);
+            vec3 fault=texture2D(field,slate*vec2(.12,.41)).rgb;
+            float band=fract(slate.y+.48*fault.r+.23*grain);
+            float shelf=smoothstep(.36,.52,band)*(1.-smoothstep(.52,.86,band));
+            float shoulder=smoothstep(.55,1.22,length(local)+.25*(fault.g-.5)-.16*shelf);
+            // Split the bedding along a second, steeper fault. Angled lips
+            // cross the corners independently of the collider's four edges.
+            vec2 cut=vec2(slate.x*1.36+.41*slate.y,slate.y*2.91)-.32*p.y;
+            cut+=.14*abs(fract(cut.yx*.81)-.5)+.2*fault.gr+.06*grain;
+            float ledge=fract(cut.y+.54*abs(fract(cut.x)-.5));
+            float vein=abs(ledge-.52);
+            float splitEdge=smoothstep(.003,.02+fwidth(cut.y),vein);
+            float chip=step(.52,ledge)*(1.-smoothstep(.52,.75,ledge));
+            vec3 mineral=mix(vec3(.066,.084,.104),vec3(.27,.285,.25),fault.g);
+            mineral*=.52+.32*seams.r+.48*shelf+.32*ledge;
+            mineral*=1.-.78*shoulder;
+            mineral+=vec3(.11,.105,.079)*smoothstep(.84,.97,band)*fault.g;
+            paperInk=mix(paperInk,mineral,smoothstep(.15,.73,N.y)*.83);
+            paperInk*=.56+.34*shelf+.29*fault.g;
+            paperInk+=vec3(.31,.295,.23)*chip*(.39+.7*shoulder)*seams.g;
+            paperInk*=.27+.73*splitEdge;
             float crack=abs(fract(p.y*1.6+across*.46+grain*.41+seams.g*.081)-.5);
             paperInk*=.44+.56*smoothstep(.004,.028+fwidth(crack),crack);
           } else if(finish>5.5) {
@@ -282,6 +306,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         col*=1.+(f.g-.5)*(.14+.92*slope);
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
+        #if NUM_POINT_LIGHTS > 0
+          vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
+          float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));
+          gl_FragColor.rgb+=pointLights[0].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+        #endif
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,

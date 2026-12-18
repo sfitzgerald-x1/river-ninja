@@ -3,12 +3,12 @@ import type { Solid, Zone } from '../../core/contract';
 import { boxesOverlap, Rng } from '../../core/math';
 import { Strokes } from './trees';
 
-type Curtain = Solid | Zone;
+type Vine = Solid | Zone;
 
 /** Physical routes own their silhouette. A wider interaction zone can describe
- * the same route, but must not draw a second curtain or anchor the first. */
+ * the same route, but must not draw a second strand or anchor the first. */
 export function vineRoutes(solids: Solid[], zones: Zone[]) {
-  const walls: Solid[] = [], hanging: Curtain[] = [];
+  const walls: Solid[] = [], hanging: Vine[] = [];
   for (const s of solids) {
     if (s.material === 'vine') hanging.push(s);
     else walls.push(s);
@@ -21,7 +21,7 @@ export function vineRoutes(solids: Solid[], zones: Zone[]) {
 
 /** The long dimension sweeps along the wall. Find which side is attached
  * rather than assuming the vine always hangs off the west face. */
-export function vines(routes: Curtain[], walls: Solid[], near = true) {
+export function vines(routes: Vine[], walls: Solid[], near = true) {
   const g = new Strokes(near, new Rng(177));
   for (const zone of routes) {
     const { min, max } = zone.box, r = new Rng(zone.id);
@@ -43,29 +43,37 @@ export function vines(routes: Curtain[], walls: Solid[], near = true) {
       v[across] = (sign < 0 ? max : min)[across] + sign*lift*depth;
       return v;
     };
-    const strands = Math.max(3, Math.ceil(span*3.6));
-    for (let j=0; j<strands; j++) {
-      const start = (j+.5)/strands, end = h*(j%3 === 1 ? 1 : r.range(.46,.99));
-      const phase = r.range(0,6.28), thick = r.range(.027,.057);
-      let last = point(start,0,0);
-      const steps = Math.max(1, Math.ceil(end/.295));
-      for (let i=0; i<=steps; i++) {
-        const t = i/steps, y = end*t;
-        const u = start + Math.sin(y*1.73+phase)*.041 + Math.sin(y*.76)*.018;
-        const next = point(u,y,.23+.11*Math.sin(phase-y*1.31));
-        const radius = thick*(1-.67*t);
-        g.stem(last,next,radius,radius*.94,'#563f27',4);
-        if (y < h-.62 && r.chance(.76)) for (const side of [-1,1]) {
-          const tip = point(u+side*r.range(.025,.115),y+r.range(.08,.33),r.range(.32,.52));
-          g.stem(next,tip,.016,.007,'#526438',3);
-          for (let k=0; k<2; k++) {
-            const a = phase + k*2.51 + y, l = r.range(.12,.28);
-            const leaf = tip.clone().add(new T.Vector3(l*Math.cos(a),-l*r.range(.54,1.6),l*Math.sin(a)));
-            g.ivy(tip,leaf,a,l*r.range(.33,.61),r.pick(['#647e3c','#a8b861','#42643e','#8d9c43','#709966']));
-          }
+    const phase=r.range(0,6.28), steps=Math.max(2,Math.ceil(h/.16));
+    const radius=Math.min(.071,span*.16), amplitude=Math.min(.32,.31*span);
+    const lift=Math.min(depth*.66,.12)/depth;
+    const line=(y:number)=>point(.5+amplitude/span*(.66*Math.sin(1.34*y+phase)+
+      .23*Math.cos(y*3.1)+.1*Math.sin(4.8*y-phase)),y,lift*(.95+.13*Math.sin(y*1.9)));
+    let last=line(0), nextLeaf=.56, side=r.chance(.5)?1:-1;
+    const sprout=(base:T.Vector3,dir:number,root=false)=>{
+      const l=r.range(.2,.33), tip=base.clone();
+      tip[along]+=dir*.13; tip[across]+=sign*.056; tip.y-=.07;
+      g.stem(base,tip,.021,.009,'#516133',3);
+      const leaf=tip.clone();
+      leaf[along]+=dir*l*.71; leaf[across]+=sign*l*.64; leaf.y-=l*r.range(.65,1.19);
+      const a=Math.atan2(leaf.z-tip.z,leaf.x-tip.x);
+      g.ivy(tip,leaf,a,l*.59,r.pick(['#6e923d','#b1ba59','#63925a','#95a635']));
+      if(!root && r.chance(.16)) {
+        let prev=tip;
+        for(let j=1;j<=10;j++) {
+          const q=tip.clone(); q[along]+=dir*(.08+(.078-.005*j)*Math.sin(j*.58-1.57));
+          q[across]+=sign*.006*j; q.y+=.015*j+.064*Math.sin(j*.58);
+          g.stem(prev,q,.013-.0009*j,.012-.0009*j,'#546129',3); prev=q;
         }
-        last = next;
       }
+    };
+    for(let i=1;i<=steps;i++) {
+      const y=h*i/steps, next=line(y), thick=radius*(1-.39*i/steps);
+      g.stem(last,next,thick,thick*.98,'#77542c',6);
+      if(i<=2 && h>.9) {sprout(last,1,true); sprout(next,-1,true);}
+      else if(y>=nextLeaf && h-y>.56) {
+        sprout(next,side); side=-side; nextLeaf=y+r.range(.54,1.09);
+      }
+      last=next;
     }
   }
   return g.finish();

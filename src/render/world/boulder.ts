@@ -25,42 +25,41 @@ export function boulder(w: number, h: number, d: number, seed: number, playable:
   } else {
     // Each fracture plate has a projecting lip, a dark undercut and a
     // slanting shoulder. Breaks turn the corners and climb to the skyline.
-    // This continuous core stays within 32 mm per axis of the wall,
+    // This continuous core stays within 37 mm per axis of the wall,
     // including at the corners, and has only one contact surface on top.
-    const rim: { x:number; z:number; lip:number; drop:number; shade:number; reach:number; lean:number }[] = [];
+    const rim: { x:number; z:number; lip:number; drop:number; shade:number; lean:number }[] = [];
     for (let side=0; side<4; side++) {
       const plates=Math.max(2,Math.ceil((side%2 ? d : w)/r.range(.58,1.04)));
       const lean=r.range(.21,.54)*r.pick([-1,1]);
       for(let j=0;j<plates;j++) {
-        const center=r.range(.28,.74), drop=r.range(.07,.43), shade=r.range(.28,1), reach=r.range(.50,.83);
+        const center=r.range(.28,.74), drop=r.range(.07,.43), shade=r.range(.28,1);
         for (const t of [0,.10,center,.93]) {
           const u=(2*(j+t)/plates-1)*(side<2 ? 1 : -1), v=side<2 ? -1 : 1;
           const x=side%2 ? -v : u, z=side%2 ? u : v;
           const split=t===0;
-          const corner=j===0 && split;
           rim.push({ x,z, lip:split ? .001 : r.range(.013,.032), drop:drop*r.range(.65,1.22),
-            lean:lean*Math.min(1,1.6/plates), shade:split ? .018 : shade*r.range(.68,1), reach:corner ? .47 : reach });
+            lean:lean*Math.min(1,1.6/plates), shade:split ? .018 : shade*r.range(.68,1) });
         }
       }
     }
-    const n=rim.length, cx=w*r.range(-.12,.12), cz=d*r.range(-.12,.12);
-    for (let row=0;row<7;row++) for (let j=0;j<n;j++) {
-      const {x,z,lip,drop,shade,reach,lean}=rim[j];
-      const level=[0, .22+.095*x, 1-drop-.075, 1-drop, 1-drop*.12, 1, 1][row];
-      const offset=[.001,r.range(.001,.022),.001,lip,lip,.0003+lip*.43,0][row];
+    const n=rim.length, contour:T.Vector2[]=[];
+    for (let row=0;row<6;row++) for (let j=0;j<n;j++) {
+      const {x,z,lip,drop,shade,lean}=rim[j];
+      const level=[0, .22+.095*x, 1-drop-.075, 1-drop, 1-drop*.12, 1][row];
+      const offset=[.001,r.range(.001,.022),.001,lip,lip,lip>.012?lip*1.14:.0003][row];
       // Skew the parting lines along the wall, pinning each corner.
-      const slant = lean * [1,.78,.55,.26,.12,0,0][row];
+      const slant = lean * [1,.78,.55,.26,.12,0][row];
       const px=(x+slant*(1-Math.abs(x)))*(w*.5+offset);
       const pz=(z+slant*(1-Math.abs(z)))*(d*.5+offset);
-      // A ring of interlocking light and dark plates, feathering out before
-      // the centre. Project radially from a shared, off-centre interior point.
-      if (row===6) add(cx+(px-cx)*reach,h,cz+(pz-cz)*reach,.22+.76*shade);
-      else add(px,h*level,pz,shade*[.55,.99,.16,.9,.51,.18][row]);
+      // Cap pigment is continuous with the slanted faces. Triangulate the
+      // irregular outline directly; never converge on a pale centre vertex.
+      if(row===5) contour.push(new T.Vector2(px,pz));
+      add(px,h*level,pz,shade*[.55,.99,.16,.9,.51,.49][row]);
       const i=row*n+j,k=row*n+(j+1)%n;
-      if (row) join(i,k,n); else faces.push(i,k,7*n+1);
-      if (row===6) faces.push(i,7*n,k);
+      if (row) join(i,k,n); else faces.push(i,k,6*n);
     }
-    add(cx,h,cz,.85); add(0,0,0);
+    for(const [a,b,c] of T.ShapeUtils.triangulateShape(contour,[])) faces.push(5*n+a,5*n+c,5*n+b);
+    add(0,0,0);
 
     // Lapping, tapered flakes interrupt the vertical breaks and cast small
     // undercut shadows. Their backs tuck inside the shell; no flake crosses
@@ -92,6 +91,10 @@ export function boulder(w: number, h: number, d: number, seed: number, playable:
   }
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(points,3));
-  if (playable) g.setAttribute('patina', new T.Float32BufferAttribute(patina,1));
+  if (playable) {
+    const wash=[];
+    for(let i=0;i<patina.length;i++) wash.push(patina[i],.5+points[3*i]/w,.5+points[3*i+2]/d);
+    g.setAttribute('patina', new T.Float32BufferAttribute(wash,3));
+  }
   return g.setIndex(faces);
 }

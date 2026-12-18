@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder } from './boulder';
+import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
@@ -28,6 +29,7 @@ function indexed(g: T.BufferGeometry) {
   compact.setIndex(indices);
   return compact;
 }
+const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 
@@ -49,12 +51,15 @@ export class Forms {
     const v = new T.Vector3();
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
     const finish = finishes.get(color) ?? 0;
-    // Shale uses the red byte for the chipped rim; no extra GPU attribute.
+    // Shale packs pressure and the two local shoulder coordinates in RGB.
     const patina = g.attributes.patina;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
-      this.colors.push(patina ? Math.round(patina.getX(i)*255) : red, green, blue, finish);
+      if (patina) this.colors.push(Math.round(patina.getX(i)*255),
+        Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
+        Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
+      else this.colors.push(red,green,blue,finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
@@ -126,7 +131,7 @@ export class Forms {
   // Pack a radial lighting vector into RG and a cane-specific node phase
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
-    const sides = cane ? 8 : 12, base = this.points.length / 3;
+    const sides = cane ? 16 : 12, base = this.points.length / 3;
     const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
@@ -158,7 +163,7 @@ export class Forms {
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
-        const radius = Math.min(w, d, .25) / 2;
+        const radius = Math.min(w, d) / 2;
         this.stem(0, 0, radius, radius, h, true, r.int(0, 255));
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
@@ -316,15 +321,84 @@ export class Forms {
     }
   }
 
-  decor(d: Decor) {
+  /** Twisting ribs wrap the physical bole rather than substituting a bent
+   * collider. Extend the flare past it only in the top 10 cm of soil. */
+  cherry(d: Decor, radius: number, ground: Heightfield) {
+    const r=new Rng(d.seed), g=new Strokes(true,r);
+    const {x,y,z}=d.pos;
+    this.origin.copy(d.pos); this.scale=1; this.yaw=0;
+    for(let i=0;i<10;i++) {
+      const a=d.yaw+i*2.4, h=r.range(2.8,5.3)*d.scale*.53;
+      let previous=new T.Vector3();
+      for(let j=0;j<=17;j++) {
+        const t=j/17, angle=a+.71*t+.21*Math.sin(t*6+a);
+        const width=radius*(.136+.048*Math.sin(t*8+a))*(1-.55*t);
+        const reach=radius-width+.025*Math.sin(a+12*t);
+        const p=new T.Vector3(reach*Math.cos(angle),h*t,reach*Math.sin(angle));
+        if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
+        previous=p;
+      }
+      const root=r.range(1.6,3.4)*radius;
+      for(let j=0;j<=12;j++) {
+        const t=j/12, angle=a+.12*Math.sin(t*4.5), distance=radius*.66+root*t;
+        const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
+        const dy=ground.height(x+dx,z+dz)-y;
+        const p=new T.Vector3(dx,dy-.05-.05*t,dz);
+        if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
+        previous=p;
+      }
+    }
+    const gnarls=g.finish();
+    this.add(gnarls,'#392e2d',0,0,0,1,1,1);
+    gnarls.dispose();
+  }
+
+  decor(d: Decor, ground?: Heightfield) {
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
-        this.add(boulder(1.48, r.range(.67,1.08), 1.18, d.seed, false), shale, 0, -.29, 0, 1, 1, 1);
-        // Loose decor may sit on an incline. Keep its secondary fracture
-        // embedded in the same rock, not hovering beside the downhill face.
-        this.add(stone, shale, .26, .05, .26, .91, .84, .78, r.range(-.53,.53));
+        // Non-solid stones never create a knee-high obstacle. Fit a low
+        // flake to the slope; reject a footprint that crosses a sharp fold.
+        if (!ground) return;
+        this.scale=Math.min(.4,d.scale*.29);
+        const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
+        const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
+        // On each grid cell the difference from a tangent plane is bilinear:
+        // its maximum is at a corner. Bound whole triangles, not just vertices.
+        const {originX,originZ,cellSize}=ground.data;
+        const extent=this.scale*1.65; // encloses the rotated flake including shear
+        const cuts=(center:number,origin:number)=>{
+          const a=center-extent, b=center+extent, result=[a,b];
+          for(let i=Math.floor((a-origin)/cellSize)+1;origin+i*cellSize<b;i++) result.push(origin+i*cellSize);
+          return result;
+        };
+        const xs=cuts(x,originX), zs=cuts(z,originZ);
+        let sink=0;
+        for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
+        if(sink>.14) return;
+        const start=this.points.length;
+        this.add(boulder(1.48,r.range(.67,1.08),1.18,d.seed,false),shale,0,-.29,0,1,1,1);
+        for(let i=start;i<this.points.length;i+=3) {
+          const surface=plane(this.points[i],this.points[i+2])-sink;
+          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+        }
+        break;
+      }
+      case 'campfire': {
+        const r=new Rng(d.seed);
+        this.add(stone,ink,0,-.04,0,1.51,.21,1.46);
+        for(let i=0;i<13;i++) {
+          const angle=i*2*Math.PI/13, radius=r.range(.62,.69);
+          this.add(stone,r.pick(['#544b49','#88817a','#665655']),radius*Math.cos(angle),.047,radius*Math.sin(angle),
+            r.range(.27,.45),r.range(.19,.36),r.range(.28,.41),r.range(-.56,.56));
+        }
+        for(let i=0;i<7;i++) {
+          this.yaw=d.yaw+i*2.4;
+          this.add(log, i%2 ? timber : ink,
+            .26,.24,0,.092,.78,.096,-1.95);
+          this.add(stone,lamp,.26,.15,.11,.23,.11,.16);
+        }
         break;
       }
       case 'torii':
