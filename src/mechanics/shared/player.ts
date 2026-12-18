@@ -157,18 +157,24 @@ export interface MotorDirective {
   setVelXZ?: { x: number; z: number };
   /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
-  /**
-   * Hold the feet at this WORLD height this step (Ink Fire's levitation while charging): no gravity, vertical speed
-   * eased toward it (≤ 4 m/s), horizontal movement per `moveScale` / `maxSpeed`; mode stays 'air'. Absent = normal.
-   * The motor never lifts into a ceiling. Dropped the step it is absent (the body falls).
-   */
-  hoverY?: number;
-  /** One-shot: teleport feet here if the body fits (assassination snap). Motor ignores it when blocked. */
+  /** One-shot: teleport feet here if the body fits (assassination snap, the WARP ability). Motor ignores it when blocked. */
   snapTo?: Vec3;
   /** One-shot: start a dodge this step exactly as if the dodge key had just been pressed (combat's late-lock dodge buffer). Subject to `allowDodge`. */
   dodgeNow?: boolean;
-  /** Combat-granted invulnerability this step (assassination). */
+  /** Combat-granted invulnerability this step (assassination, warp i-frames, BERSERK: also no hitstun / knockback — the Player skips its hurt reaction entirely while set). */
   invulnerable?: boolean;
+  /**
+   * BERSERK is active this step: the Player refuses every hit (no damage, hitstun, knockback or stagger: receiveHit
+   * returns not-applied, so the attacker's hit "deflects"), ignores burn ticks, pays no pip for a hazard return, and
+   * publishes CharacterView.berserk. Implies `invulnerable`.
+   */
+  berserk?: boolean;
+  /**
+   * PHASE (still) is active this step: the Player publishes StealthProfile { hidden, untargetable, phased: true,
+   * noiseRadius 0 } (so it also passes through bodies), CharacterView.presence 0.25 and CharacterView.phased. Damage
+   * can still land (area attacks, fire): combat ends the phase on the Player's interrupt('hurt').
+   */
+  phased?: boolean;
   /** Extra noise radius this step (sword swing), merged into StealthProfile.noiseRadius by the Player. */
   noise?: number;
   /**
