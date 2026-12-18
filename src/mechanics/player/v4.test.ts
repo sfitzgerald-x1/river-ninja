@@ -9,7 +9,7 @@ import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { FREE, type MotorMode, type MotorView, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
-import { jumpOnto, rig, type InputSpec, type Rig } from './testkit';
+import { jumpOnto, rig, type InputSpec, type Rig, onTop, reach } from './testkit';
 
 const DT = FIXED_DT;
 const trunkAt = (id: number, x: number, z: number, w: number, h: number, climbable = true): Solid => ({
@@ -115,14 +115,14 @@ describe('B1: the crate stack under the new rule (crates are climbable)', () => 
     let lastJump = -100;
     const attachFrom: MotorMode[] = [];
     let prev: MotorMode = 'ground';
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 4.9, (i) => {
+    const n = reach(r, () => onTop(r, 5, (s) => s.tag === 'crate'), (i) => {
       const m = r.p.motor.mode;
       if ((m === 'climb' || m === 'ledgeHang') && prev !== m && prev !== 'climb' && prev !== 'ledgeHang') attachFrom.push(prev);
       prev = m;
       // stopped against the next crate face: jump onto it (holding toward it)
       if (r.p.motor.grounded && i - lastJump > 30 && r.p.body.speedXZ() < 0.5 && i > 5) lastJump = i;
       return jumpOnto({ down: ['forward'], yaw: WEST })(i - lastJump < 30 ? i - lastJump : 99);
-    }, 900);
+    }, 900, 'standing on the 2 m crate on top of the stack');
     expect(n).toBeGreaterThan(0);
     expect(r.p.pos.y).toBeCloseTo(5, 1);
     expect(attachFrom.length).toBeGreaterThanOrEqual(2);
@@ -132,10 +132,10 @@ describe('B1: the crate stack under the new rule (crates are climbable)', () => 
     const WALL: Solid = { id: 985, box: box3(-24, 0, 10, -10, 4, 12), material: 'stone' }; // 4 m, not climbable
     const r = rig({ x: -17, y: 0, z: 0 }, { yaw: 0, level: (l) => l.solids.push(WALL) });
     const seen: MotorMode[] = [];
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 3.9, () => {
+    const n = reach(r, () => onTop(r, 4, (s) => s.id === WALL.id), () => {
       if (seen.at(-1) !== r.p.motor.mode) seen.push(r.p.motor.mode);
       return { down: ['forward', 'sprint'] };
-    }, 300);
+    }, 300, 'standing on the non-climbable 4 m wall');
     expect(n).toBeGreaterThan(0);
     expect(seen).toContain('wallRun');
     expect(seen).toContain('mantle');
@@ -343,20 +343,23 @@ describe('S3: reset clears the airtime flags (jumpAir, runAir, fallT)', () => {
 // ================================================================================================= M3
 describe('M3: a partial stick behaves like a full one for attach / stay-attached / auto-mantle', () => {
   const WEST = -Math.PI / 2;
-  const CASES: [string, Vec3, number, number, ((l: Level) => void)?][] = [
-    ['3 m crate', { x: 13.5, y: 0, z: 28 }, WEST, 3],
-    ['the 12 m cliff’s 6.4 m ledge', { x: 0, y: 0, z: 78 }, 0, 6.4],
-    ['a 0.7 m trunk top (5.5 m)', { x: -15, y: 0, z: 4.6 }, 0, 5.5, (l) => l.solids.push(trunkAt(997, -15, 6, 0.7, 5.5))],
+  const CASES: [string, Vec3, number, number, (s: Solid) => boolean, ((l: Level) => void)?][] = [
+    // (a strong stick's jump may grab the TOP crate's ledge directly: standing on either crate of the stack counts)
+    ['crate stack', { x: 13.5, y: 0, z: 28 }, WEST, 3, (s) => s.tag === 'crate'],
+    ['the 12 m cliff’s 6.4 m ledge', { x: 0, y: 0, z: 78 }, 0, 6.4, (s) => s.tag === 'ledge'],
+    ['a 0.7 m trunk top (5.5 m)', { x: -15, y: 0, z: 4.6 }, 0, 5.5, (s) => s.id === 997, (l) => l.solids.push(trunkAt(997, -15, 6, 0.7, 5.5))],
   ];
-  for (const [name, spawn, yaw, top, level] of CASES)
+  for (const [name, spawn, yaw, top, solid, level] of CASES)
     for (const stick of [0.3, 0.6, 0.7, 1.0])
       it(`${name}, stick ${stick} toward the face from the jump on: climb → mantle → standing on top, no wallSlide`, () => {
         const r = rig(spawn, { yaw, level });
         const seen: MotorMode[] = [];
-        const n = r.until(() => r.p.motor.grounded && Math.abs(r.p.pos.y - top) < 0.15, (i) => {
+        // ONE jump (jumpOnto presses Space on step 0 only), then the stick held toward the face; success = standing
+        // ON the intended solid (footprint + top + grounded + supported by it); inputs stop there
+        const n = reach(r, () => onTop(r, top, solid) || (name === 'crate stack' && onTop(r, 5, solid)), (i) => {
           if (seen.at(-1) !== r.p.motor.mode) seen.push(r.p.motor.mode);
           return jumpOnto({ move: { x: 0, y: stick }, yaw })(i);
-        }, 900);
+        }, 900, `standing on the ${name}`);
         expect(n, `modes ${seen.join('>')}`).toBeGreaterThan(0);
         expect(seen).not.toContain('wallSlide');
         // (it may attach and mantle, grab the ledge, or — from the crate's hillside spawn — land straight on top; the
