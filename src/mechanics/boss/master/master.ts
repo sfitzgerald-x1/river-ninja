@@ -40,7 +40,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
-import { armourMul } from '../../shared/damage';
+import { armourMul, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -585,7 +585,7 @@ export class ShogunMaster implements BossActor {
     if (this.bodyless()) return EVADED;
     if (this.untouchable()) return { applied: false, damage: 0, killed: false }; // the roar / the sidestep: deflect
     // an UNREACHABLE player cannot farm him: projectiles are cut out of the air (shared delivery emits the deflect)
-    if (this.unreachable && hit.kind === 'shuriken') return { applied: false, damage: 0, killed: false };
+    if (this.unreachable && isThrownHit(hit)) return { applied: false, damage: 0, killed: false }; // shurikens AND the player's thrown Fire
     const levitating = this.state === 'levitate' || this.state === 'cast';
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
