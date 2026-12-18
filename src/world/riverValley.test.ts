@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, Level } from '../core/contract';
 import { makeTestLevel } from '../core/testLevel';
 import { box3 } from '../core/math';
@@ -17,6 +17,9 @@ import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
 import { RiverIndex } from './water';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 
@@ -49,33 +52,36 @@ describe('buildRiverValley', () => {
     expect(buildRiverValley(2).decor).not.toEqual(level.decor);
   }, 60000);
 
-  it('budgets: structural limits always; timings printed (best-of-N ceilings build ≤ 200 / validate ≤ 60 / fine ≤ 400 ms only with RN_BENCH=1)', () => {
+  it('budgets: structural limits always; timings printed (best-of-N ceilings build ≤ 200 / validate ≤ 60 / fine ≤ 400 ms only with RN_BENCH=1)', { timeout: 60_000 }, () => {
     // The wall-clock ceilings are opt-in (RN_BENCH=1, see bench.ts); the strict MEDIAN budgets (build ≤ 200, validate ≤ 20,
     // fine ≤ 300 ms) are the benchmark src/world/budget.measure.test.ts:
     //   RN_BENCH=1 npx vitest run src/world/budget.measure.test.ts --no-file-parallelism
-    buildRiverValley(5);
+    // always: ONE build + ONE default validate + ONE fine pass (timings printed); with RN_BENCH=1 best-of-N
+    const N = BENCH ? 7 : 1;
+    if (BENCH) buildRiverValley(5);
     const ts: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < N; i++) {
       const t0 = performance.now();
       buildRiverValley(1 + i);
       ts.push(performance.now() - t0);
     }
     ts.sort((a, b) => a - b);
     const tv: number[] = [];
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < N; i++) {
       const t0 = performance.now();
       validateLevel(level);
       tv.push(performance.now() - t0);
     }
     tv.sort((a, b) => a - b);
     const tf: number[] = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < (BENCH ? 3 : 1); i++) {
       const t0 = performance.now();
       validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
       tf.push(performance.now() - t0);
     }
     tf.sort((a, b) => a - b);
-    console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[6].toFixed(0)}); validateLevel: default median ${tv[3].toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${tf[1].toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
+    const med = (xs: number[]) => xs[Math.floor(xs.length / 2)];
+    console.log(`buildRiverValley: median ${med(ts).toFixed(0)} ms (best ${ts[0].toFixed(0)}, max ${ts[ts.length - 1].toFixed(0)}, ${N} run(s)); validateLevel: default median ${med(tv).toFixed(1)} ms (best ${tv[0].toFixed(1)}), fine median ${med(tf).toFixed(0)} ms (best ${tf[0].toFixed(0)})`);
     if (BENCH) {
       expect(ts[0]).toBeLessThanOrEqual(200);
       expect(tv[0]).toBeLessThanOrEqual(60);

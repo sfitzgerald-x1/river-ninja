@@ -3,7 +3,7 @@
 //    within bow range; every other fort vine is listed as a blind-side route;
 //  - a vine is a flush strand of a sheer face: running / sprinting along the face past it, wall-running along a plain
 //    face over it and jumping along it never snag; a run-and-jump at the strand attaches and W climbs to a mantle.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -14,6 +14,9 @@ import { inp, type InputSpec } from '../../mechanics/player/testkit';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { BLIND_VINES, buildRiverValley, GUARDED_VINES } from '../../world';
 import { vineCover, vineNormal } from './vineCover';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 const phys = new PhysicsWorld(level);

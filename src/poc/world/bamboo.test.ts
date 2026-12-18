@@ -1,7 +1,7 @@
 // Bamboo groves with REAL actors (v2.3): the player walks, runs and sprints through every grove along ≥ 6 lines with
 // simple steering; an unsteered sprint deflects round the canes; ninjas chase a player through each grove. Costs are
 // printed (wall clock is not asserted — RN_BENCH).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -14,6 +14,9 @@ import { inp } from '../../mechanics/player/testkit';
 import { MOVE } from '../../mechanics/shared/tuning';
 import { buildRiverValley, GROVES } from '../../world';
 import type { BambooGrove } from '../../world/forest';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 const groves = GROVES.get(level)!;

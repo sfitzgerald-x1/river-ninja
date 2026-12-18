@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
@@ -13,6 +13,9 @@ import { rectXZ, TerrainComposer } from './terrain';
 import { validateLevel, vineProblems } from './validate';
 import { buildRiverValley } from './riverValley';
 import { PhysicsWorld } from '../core/physics';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 /** A small valid level: flat ground, a stream with a deep pool, a fort with a shogun, a squad, a house. */
 function mini(): Level {
