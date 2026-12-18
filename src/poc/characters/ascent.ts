@@ -1,0 +1,102 @@
+import type { AnimState, CharacterView } from '../../core/contract';
+import { smoothstep } from '../../core/math';
+
+// Single-actor studies, no game state or auto-aim. These are the same views
+// the motor sends in game, with a little extra time for the eye to follow.
+type Beat = [AnimState, number, CharacterView['telegraph']?, number?];
+const rush: Beat[] = [
+  ['windup', 0.72, 'rush'],
+  ['rush', 0.53],
+  ['recover', 0.47],
+];
+const fire: Beat[] = [
+  ['levitate', 1.25, 'fire'],
+  ['cast', 0.42],
+  ['fall', 0.44],
+  ['recover', 0.58],
+];
+const blink: Beat[] = [
+  ['shadowStep', 0.45],
+  ['portal', 0.62, 'leap'],
+  ['attack', 0.45],
+  ['recover', 0.58],
+];
+const cut: Beat[] = [
+  ['windup', 0.55, 'slash'],
+  ['attack', 0.45],
+  ['recover', 0.64],
+];
+const flurry: Beat[] = [
+  ['windup', 0.57, 'slash'],
+  ['attack', 0.39],
+  ['attack', 0.39, undefined, 1],
+  ['attack', 0.51, undefined, 2],
+  ['recover', 0.65],
+];
+const roles = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun', 'bandit', 'player'] as const;
+const sequences: Beat[][] = [
+  [
+    ...rush,
+    ...flurry,
+    ['windup', 0.64, 'slam'],
+    ['jump', 0.39],
+    ['fall', 0.28],
+    ['slam', 0.51],
+    ['recover', 0.56],
+    ['throw', 0.82],
+  ],
+  [...fire, ...cut],
+  [...blink, ...rush],
+  [...rush, ...fire, ...blink, ...flurry],
+  [...cut, ['hurt', 0.38]],
+  [['rush', 0.6], ['recover', 0.41], ...fire, ['shadowStep', 0.48], ['swipe', 0.4], ['recover', 0.45]],
+];
+export const titles = [
+  'The Bandit King',
+  'The Dragon Empress',
+  'The Hollow Ronin',
+  'The Shogun',
+  'Bandit',
+  'River Ninja',
+];
+export const studyHeight = [2.6, 1.8, 1.85, 2, 1.75, 1.7];
+export function ascent(v: CharacterView, n: number, t: number, turn: boolean, flip: number) {
+  const role = roles[n];
+  if (role === 'bandit') v.ninjaClass = role;
+  else if (role !== 'player') v.boss = role;
+  v.height = studyHeight[n];
+  v.pos.x = 0;
+  v.yaw = flip + (turn ? (t * Math.PI) / 3 : 0.35);
+  v.aim = { x: Math.sin(v.yaw), y: 0, z: Math.cos(v.yaw) };
+  v.comboIndex = 0;
+  if (turn) return;
+  const seq = sequences[n];
+  const cycle = seq.reduce((d, b) => d + b[1], 0.97);
+  t = (t % cycle) - 0.97;
+  if (t < 0) return;
+  for (const [a, d, hint, index] of seq) {
+    if (t >= d) {
+      t -= d;
+      continue;
+    }
+    const p = t / d;
+    v.anim = a;
+    v.animTime = t;
+    v.animProgress = p;
+    v.telegraph = hint;
+    v.comboIndex = index ?? 0;
+    if (a === 'rush') v.vel = { x: 9 * v.aim.x, y: 0, z: 9 * v.aim.z };
+    const height = role === 'dragonEmpress' ? 2.5 : role === 'player' ? 1.2 : role === 'banditKing' ? 1.62 : 2;
+    if (a === 'levitate' || a === 'cast' || a === 'fall' || a === 'jump') {
+      v.grounded = false;
+      v.pos.y =
+        height *
+        (a === 'jump' ? 1 - (1 - p) ** 2 : a === 'fall' ? 1 - p * p : a === 'levitate' ? smoothstep(0, 0.72, p) : 1);
+      v.charge = a === 'levitate' ? p : 1;
+    }
+    if (a === 'shadowStep') v.presence = role === 'player' ? Math.abs(1 - 2 * p) : 1 - smoothstep(0.08, 0.88, p);
+    if (a === 'portal') v.presence = smoothstep(0.02, 0.68, p);
+    v.exposed = role === 'hollowRonin' && (a === 'attack' || a === 'recover');
+    break;
+  }
+}
