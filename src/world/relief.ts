@@ -1204,7 +1204,43 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
         }
       if (need > H[i]) raise.push([i, need]);
     }
-  for (const [i, v] of raise) H[i] = Math.max(H[i], v);
+  // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
+  // arena's ground (upper group by label): every other upper-group cell within a chain's reach stands ≥ 8.2 m over it
+  for (const sb of sealBoxes(layout, info)) {
+    const s0 = sb.at;
+    const ga = label[Math.round((s0.z - s0.dz * 6 - tc.originZ) / cs) * cols + Math.round((s0.x - s0.dx * 6 - tc.originX) / cs)];
+    const front: [number, number][] = []; // [vertex, floor height]
+    for (let u = 0.5; u <= 10; u += 1) {
+      const fx = s0.x - s0.dx * u;
+      const fz = s0.z - s0.dz * u;
+      const fi = Math.round((fz - tc.originZ) / cs) * cols + Math.round((fx - tc.originX) / cs);
+      if (fi < 0 || fi >= N || label[fi] <= ga) break;
+      front.push([fi, H[fi]]);
+    }
+    if (!front.length) continue;
+    const NR2 = Math.ceil(CONTAIN.reachH / cs);
+    for (const [fi, fh] of front) {
+      const fc = fi % cols;
+      const fr = (fi - fc) / cols;
+      for (let dr = -NR2; dr <= NR2; dr++)
+        for (let dc = -NR2; dc <= NR2; dc++) {
+          const rr = fr + dr;
+          const cc = fc + dc;
+          if (rr < 0 || rr >= tc.rows || cc < 0 || cc >= cols || Math.hypot(dr, dc) * cs > CONTAIN.reachH) continue;
+          const k = rr * cols + cc;
+          if (label[k] <= ga || pathD[k] <= PATH_SHOULDER + 0.2 || isPad(tc.vx(cc), tc.vz(rr))) continue;
+          raise.push([k, fh + CONTAIN.rule + 0.2]);
+        }
+    }
+  }
+  // TWO cells wide: the line cell and its upper-side 4-neighbours of the same group (a one-vertex rim is a knife edge —
+  // the ground between vertices interpolates down its flanks and an arc passes over them)
+  for (const [i, v] of raise) {
+    H[i] = Math.max(H[i], v);
+    const c = i % cols;
+    for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols])
+      if (j >= 0 && j < N && label[j] === label[i] && containD[j] > 0 && pathD[j] > PATH_SHOULDER + 0.2) H[j] = Math.max(H[j], v);
+  }
 }
 
 }
@@ -1414,6 +1450,9 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const py = info.pathY[vi(c.x, c.z)];
     const top = Math.max(r.max + 3, py + rng.range(3.5, 5));
     if (top - py > 5.2 || top - r.min > 6) continue;
+    // (rule P: within 18 m of an arena's pad nothing reachable stands > 4.5 m over its floor — a perch the boss cannot
+    // reach lets the player farm it)
+    if (info.layout.stops.some((st) => st.boss && st.pad && Math.hypot(Math.max(st.pad.x0 - c.x, 0, c.x - st.pad.x1), Math.max(st.pad.z0 - c.z, 0, c.z - st.pad.z1)) < 18 + w && top > st.y + 4.5)) continue;
     const box = box3(x0, r.min - 0.6, z0, x1, top, z1);
     if (!free(box, 1.5)) continue;
     // the step boulder on the side away from the path (1.5–1.9 m: a jump, then a grab onto the tor)
@@ -1689,8 +1728,8 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
 export function layoutSites(layout: AscentLayout): Site[] {
   const out: Site[] = [];
   for (const s of layout.stops) {
-    // an arena's pad keeps 8 m clear of landforms (no perch a boss cannot reach within pad + 6 m)
-    if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: s.boss ? 8 : 2 });
+    // an arena's pad keeps 18 m clear of landforms (rule P: nothing reachable > 4.5 m over its floor within 18 m)
+    if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: s.boss ? 18 : 2 });
     (s.annex ?? []).forEach((a, k) => out.push({ kind: 'pad', name: `${s.id} annex ${k + 1}`, rect: a, margin: 2 }));
   }
   for (const p of layout.paths) out.push({ kind: 'route', name: p.id, line: p.points.map((q) => [q[0], q[2]] as [number, number]), margin: p.width / 2 + 3 });
@@ -1737,7 +1776,7 @@ export type BiomeKind = 'bamboo' | 'cedar' | 'pine' | 'maple' | 'meadow' | 'rock
 export interface Biome {
   kind: BiomeKind;
   density: number;
-  /** Plant nothing climbable here (no tree ≥ the climb height): within a chain's reach (CONTAIN.reachH + 2 m) of a
+  /** Plant nothing climbable here (no tree ≥ the climb height): within a perch's reach (CONTAIN.dropH + 2 = 22 m) of a
    *  containment line, within 8 m of an arena pad, and on sheer rock beside a path (kind 'rock' there = shrubs, ferns,
    *  hanging grass on a cut's faces and lips). */
   noClimbable: boolean;
@@ -1771,7 +1810,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const slope = hf.slopeDeg(x, z);
     // sheer rock: bare far from the paths; beside a path (a cut's faces and lips) shrubs, ferns and hanging grass —
     // dense, never climbable (noClimbable: true)
-    if (slope > 52) return info.pathD[i] < 8 ? { kind: 'rock', density: 0.6, noClimbable: true } : { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < CONTAIN.reachH + 2 };
+    if (slope > 52) return info.pathD[i] < 8 ? { kind: 'rock', density: 0.6, noClimbable: true } : { kind: 'rock', density: 0.15, noClimbable: info.containD[i] < CONTAIN.dropH + 2 };
     const y = hf.height(x, z);
     const moist = rv ? 1 - smoothstep(rv.halfWidth + 2, rv.halfWidth + 24, rv.dist) : 0;
     const shelfY = info.shelf(x, z);
@@ -1821,7 +1860,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     let dens = density * (0.85 + 0.3 * valueNoise(x / 9, z / 9, 99));
     if (info.pathD[i] < 8 && kind !== 'meadow') dens = Math.max(dens, 0.7);
     const nearArena = layout.stops.some((q) => q.boss && q.pad && x > q.pad.x0 - 8 && x < q.pad.x1 + 8 && z > q.pad.z0 - 8 && z < q.pad.z1 + 8);
-    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.reachH + 2 || nearArena };
+    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.dropH + 2 || nearArena };
   };
 }
 
@@ -1865,8 +1904,12 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const b = new LevelBuilder('The Ascent (terrain preview)', tc.toData());
   b.river(water.river);
   b.river(water.pond);
-  for (const p of water.plunges.filter((q) => q.hazard))
-    for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14)) b.zone('deepWater', box, 'plunge-pool');
+  // (the pool only: never the water ABOVE the lip — a swimmer up there, or in the pond by its spill, is not in the pool)
+  const riHz = new RiverIndex(water.river);
+  for (const p of water.plunges.filter((q) => q.hazard)) {
+    const footY = riHz.surfaceAt(p.x, p.z) ?? -Infinity;
+    for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14 && (riHz.surfaceAt(x, z) ?? Infinity) <= footY + 0.5)) b.zone('deepWater', box, 'plunge-pool');
+  }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
   for (const sb of opts.seals === false ? [] : sealBoxes(layout, info)) {
@@ -2342,7 +2385,18 @@ export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: stri
     const nx = -c.dz;
     const nz = c.dx;
     const pts = [-1, 1].flatMap((s1) => [-1, 1].map((s2) => [c.x + nx * half * s1 + c.dx * 0.3 * s2, c.z + nz * half * s1 + c.dz * 0.3 * s2]));
-    const box = box3(Math.min(...pts.map((q) => q[0])), c.y, Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), c.y + 8, Math.max(...pts.map((q) => q[1])));
+    // its TOP is no landing: flush with the cut's rim (the shelf beside the cut) and ≥ 8.8 m over the arena's shelf
+    // within a chain's reach (its floor + 0.6 m of cover + 8.2) — whichever is higher, and never under 8 m
+    let rim = -Infinity;
+    for (const sd of [-1, 1]) for (const off of [half + 1.5, half + 3]) rim = Math.max(rim, info.shelf(c.x + nx * off * sd, c.z + nz * off * sd));
+    let low = -Infinity;
+    for (let dx = -CONTAIN.reachH; dx <= CONTAIN.reachH; dx += 2)
+      for (let dz = -CONTAIN.reachH; dz <= CONTAIN.reachH; dz += 2) {
+        if (Math.hypot(dx, dz) > CONTAIN.reachH) continue;
+        if (info.shelfIndex(c.x + dx, c.z + dz) <= g) low = Math.max(low, info.shelf(c.x + dx, c.z + dz));
+      }
+    const top = Math.max(c.y + CONTAIN.rule + 0.2, rim, low + 0.6 + CONTAIN.rule + 0.2);
+    const box = box3(Math.min(...pts.map((q) => q[0])), c.y, Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), top, Math.max(...pts.map((q) => q[1])));
     out.push({ arena: a.id, at: c, box });
   }
   return out;
@@ -2357,7 +2411,10 @@ export type { AscentPath };
 // ---------------------------------------------------------------------------------------------- containment (v3)
 /** The real motor's reach budget (captain's rule): from the last STANDABLE surface no jump / double jump / air dash /
  *  run-up / kick chain tops more than CAP m; horizontally a sprint + double jump + air dash carries ≤ REACH_H m. */
-export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12 } as const;
+export const CONTAIN = { cap: 7.5, reachH: 14, rule: 8, near: 12, levelH: 18, levelRise: 2, dropH: 20 } as const;
+// (mirrors MOTOR_REACH on main, src/mechanics/shared/motorReach.ts: a top is reachable from a stood surface when it is
+// ≤ cap higher within reachH m, or ≤ levelRise higher within levelH m (sprint + double jump + air dash: 18.0–18.6 m at
+// 0…+2 m), or lower within dropH m (19.9 m at −2 m))
 
 export interface ContainmentResult {
   arena: string;
@@ -2413,6 +2470,8 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const b = s.box;
     if (b.max.y - b.min.y < 0.3) continue;
     if (s.tag === 'trunk' && !s.climbable) continue; // a trunk you cannot climb is an obstacle, not a launch point
+    // a thin stem (a torii post, a lantern pole: both sides < 1.2 m) is no run-up face and no landing the motor grabs
+    if (!s.climbable && b.max.x - b.min.x < 1.2 && b.max.z - b.min.z < 1.2) continue;
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
@@ -2445,9 +2504,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   }
   const arenas = layout.stops.filter((s) => s.boss);
   const out: ContainmentResult[] = [];
-  const RC = Math.ceil(CONTAIN.reachH / cs);
-  const disk: [number, number][] = [];
-  for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= CONTAIN.reachH) disk.push([dr, dc]);
+  const RC = Math.ceil(CONTAIN.dropH / cs);
+  const disk: [number, number, number][] = [];
+  for (let dr = -RC; dr <= RC; dr++) for (let dc = -RC; dc <= RC; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= CONTAIN.dropH) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
   const NC = Math.ceil(CONTAIN.near / cs);
   const near: [number, number][] = [];
   for (let dr = -NC; dr <= NC; dr++) for (let dc = -NC; dc <= NC; dc++) if (Math.hypot(dr, dc) * cs <= CONTAIN.near) near.push([dr, dc]);
@@ -2512,7 +2571,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         continue;
       }
       const top = g[i] + CONTAIN.cap;
-      for (const [dr, dc] of disk) {
+      for (const [dr, dc, dist] of disk) {
         const rr = r + dr;
         const cc = c + dc;
         if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
@@ -2520,7 +2579,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         if (seen[j] || hazard[j]) continue;
         const near1 = Math.abs(dr) <= 1 && Math.abs(dc) <= 1;
         const hj = Number.isNaN(water[j]) ? g[j] : water[j];
-        if (!(hj <= top || (near1 && climb[j]))) continue;
+        // the reach by distance: ≤ cap higher within reachH, ≤ levelRise higher within levelH, lower within dropH
+        const lim = dist <= CONTAIN.reachH ? top : dist <= CONTAIN.levelH ? g[i] + CONTAIN.levelRise : g[i];
+        if (!(hj <= lim || (near1 && climb[j]))) continue;
         if (!stand[j] && Number.isNaN(water[j]) && hj > g[i]) continue; // a steep face above you is no landing
         // nothing higher than the chain's top on the way
         // (3 samples per cell along the line, each the highest of the 4 vertices round it: no corner-cutting past a
@@ -2530,14 +2591,15 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         for (let m = 1; m < steps && clear; m++) {
           const fr = r + (dr * m) / steps;
           const fc = c + (dc * m) / steps;
-          const r0 = Math.floor(fr);
-          const c0 = Math.floor(fc);
-          for (const [rr2, cc2] of [[r0, c0], [r0 + 1, c0], [r0, c0 + 1], [r0 + 1, c0 + 1]]) {
-            if (rr2 < 0 || rr2 >= R || cc2 < 0 || cc2 >= C) continue;
-            const k = rr2 * C + cc2;
-            if (k === j || k === i) continue;
-            if (g[k] > top) clear = false;
-          }
+          // the ground there as the body meets it: bilinear between the four vertices (a one-vertex rim is a knife edge
+          // whose flanks an arc passes over — the max of the four would hide that)
+          const r0 = Math.max(0, Math.min(R - 2, Math.floor(fr)));
+          const c0 = Math.max(0, Math.min(C - 2, Math.floor(fc)));
+          const tr = fr - r0;
+          const tc2 = fc - c0;
+          const k00 = r0 * C + c0;
+          const hb = (g[k00] * (1 - tc2) + g[k00 + 1] * tc2) * (1 - tr) + (g[k00 + C] * (1 - tc2) + g[k00 + C + 1] * tc2) * tr;
+          if (hb > top) clear = false;
         }
         if (!clear) continue;
         seen[j] = 1;
