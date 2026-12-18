@@ -64,7 +64,15 @@ describe('ascent kit',()=>{
     const small=forms.geometry();small.computeBoundingBox();
     expect(small.boundingBox!.max.y).toBeLessThan(1);small.dispose();
     const solid={id:13,tag:'toro',material:'stone' as const,shape:'cylinder' as const,
-      box:{min:{x:-.43,y:-.7,z:-.43},max:{x:.43,y:2.6,z:.43}}};
+      box:{min:{x:-.67,y:-.7,z:-.67},max:{x:.67,y:2.6,z:.67}}};
+    const malformed={...solid,shape:'box' as const};
+    forms.decor(decor,slope,[malformed]);
+    const fallback=forms.geometry();fallback.computeBoundingBox();
+    expect(fallback.boundingBox!.max.y).toBeLessThan(1);fallback.dispose();
+    forms.solid(malformed,slope);
+    const plain=forms.geometry();
+    expect(plain.attributes.color.array.some((c,i)=>i%4===3 && c===5)).toBe(false);
+    plain.dispose();
     forms.solid(solid,slope);
     forms.decor(decor,slope,[solid]);
     const g=forms.geometry();g.computeBoundingBox();
@@ -91,10 +99,21 @@ describe('ascent kit',()=>{
       const forms=new Forms();forms.solid(s,field);forms.decor(d,field,lights);
       const g=forms.geometry();g.computeBoundingBox();
       expect(g.boundingBox!.max.y).toBeCloseTo(max.y,4);
+      const p=g.attributes.position, radius=(max.x-min.x)/2;
+      let eave=0;
+      for(let i=0;i<p.count;i++) {
+        const r=Math.hypot(p.getX(i)-x,p.getZ(i)-z);
+        if(p.getY(i)>max.y-.7) eave=Math.max(eave,r);
+        expect(r).toBeLessThanOrEqual(radius+.0001);
+      }
+      expect(eave).toBeCloseTo(radius,4);
       for(let j=0;j<12;j++) {
         const dx=Math.cos(j*Math.PI/6),dz=Math.sin(j*Math.PI/6);
         expect(g.boundingBox!.min.y).toBeLessThan(field.height(x+.49*dx,z+.49*dz));
-        expect(physics.raycast({x:x+.6*dx,y,z:z+.6*dz},{x,y,z})?.solid?.id).toBe(s.id);
+        expect(physics.raycast({x:x+dx,y,z:z+dz},{x,y,z})?.solid?.id).toBe(s.id);
+        const lip=max.y-.59, offset=eave-.01;
+        expect(physics.raycast({x:x+dx-dz*offset,y:lip,z:z+dz+dx*offset},
+          {x:x-dx-dz*offset,y:lip,z:z-dz+dx*offset})?.solid?.id).toBe(s.id);
       }
       g.dispose();
     }

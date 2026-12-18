@@ -393,7 +393,7 @@ export abstract class Architecture {
     this.add(silk,stone,0,2.378,0,.248,.254,.248);
     this.add(point,light,0,2.51,0,.143,.18,.143);
     for(let i=0;i<19;i++) {
-      const a=r.range(-.84,1.44)+seed,d=r.range(.29,.57);
+      const a=r.range(-.84,1.44)+seed,d=r.range(.29,.55);
       this.add(bead,moss,Math.sin(a)*d,2.015+.3*(.52-d)+.049*Math.cos(3*a)**6,Math.cos(a)*d,.23,.116,.18);
     }
   }

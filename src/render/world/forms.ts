@@ -198,8 +198,8 @@ export class Forms extends Architecture {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
-    if(s.tag==='toro') {
-      this.scale=Math.min(w,d)/.86;
+    if(s.tag==='toro' && s.shape==='cylinder') {
+      this.scale=Math.min(w,d)/1.34; // diameter of the swept eave
       this.origin.y=b.y-2.6*this.scale;
       this.lanternFoot(s.id,ground);
       return;
@@ -658,7 +658,7 @@ export class Forms extends Architecture {
     if(d.kind==='stoneLantern' && d.tag==='toro') {
       // The cylinder owns the full-height lantern. Legacy decor can only
       // suggest a low wayside light, never an uncollidable pillar.
-      if(posts.some(({tag,box:{min,max}})=>tag==='toro' && Math.abs((min.x+max.x)/2-d.pos.x)<.002 &&
+      if(posts.some(({tag,shape,box:{min,max}})=>tag==='toro' && shape==='cylinder' && Math.abs((min.x+max.x)/2-d.pos.x)<.002 &&
         Math.abs((min.z+max.z)/2-d.pos.z)<.002)) return;
       this.scale=Math.min(.36,d.scale);
       if(this.scale>0) this.lanternFoot(d.seed,ground);

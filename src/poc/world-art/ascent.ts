@@ -52,9 +52,9 @@ export function ascent():Level {
     backdrop:{paper:'#f7f3ea',ink:'#181821',wash:'#5a798e',accent:'#e35826',sunDir:dirFromYawPitch(.57,.422),fog:.0094,seed:917},
     solids:[],decor:[],zones:[],forts:[],checkpoints:[],spawns:{player:{x:0,y:0,z:-22},playerYaw:0,enemies:[]},
     rivers:[{points:[{x:-8,y:60},{x:8,y:60}],widths:[43,43],surfaceY:[-.54,-.54],flow:0}]};
-  let id=10;
+  let id=10, lampId=10000; // preserve the authored rock and bell seeds
   function solid(tag:string,x:number,z:number,w:number,h:number,d:number,material:Solid['material']='stone',y=field.height(x,z)) {
-    const s:Solid={id:id++,tag,material,box:{min:{x:x-w/2,y,z:z-d/2},max:{x:x+w/2,y:y+h,z:z+d/2}}};
+    const s:Solid={id:tag==='toro'?lampId++:id++,tag,material,box:{min:{x:x-w/2,y,z:z-d/2},max:{x:x+w/2,y:y+h,z:z+d/2}}};
     level.solids.push(s); return s;
   }
   function put(kind:DecorKind,x:number,z:number,scale=1,tag?:string,yaw=0,seed=r.int(1,96012)) {
@@ -96,9 +96,10 @@ export function ascent():Level {
     }
     for(const z of [197,209,217]) put('mist',side*6,z,1.18,'ronin');
     for(const z of [245,253,261,269,275,294.6,313,326]) {
-      const x=side*(z<275?3.45:5.86);
+      // Keep the approach to the outer gateposts clear of the eave collider.
+      const x=side*(z<275?3.75:5.86);
       put('stoneLantern',x,z,z<275?1:1.16,z<275?'toro':undefined);
-      if(z<275) solid('toro',x,z,.86,3.1,.86,'stone',field.height(x,z)-.5).shape='cylinder';
+      if(z<275) solid('toro',x,z,1.34,3.1,1.34,'stone',field.height(x,z)-.5).shape='cylinder';
     }
     for(const z of [302,316,330]) solid('temple-wall',side*22,z,.79,2.7,14);
     solid('temple-wall',side*14,296,16.2,3.46,.88);
