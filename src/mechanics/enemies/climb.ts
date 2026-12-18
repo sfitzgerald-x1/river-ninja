@@ -31,7 +31,7 @@ export const CLIMB = {
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 /** Apex (m above take-off) of the ninja's hop at the fixed 60 Hz step (semi-implicit Euler, as integrated). */
-const JUMP_APEX = (() => {
+export const JUMP_APEX = (() => {
   let vy: number = NINJA.jumpSpeed;
   let y = 0;
   for (let i = 0; i < 240 && vy > 0; i++) {
@@ -43,6 +43,8 @@ const JUMP_APEX = (() => {
 
 export interface ClimbPlan {
   solidId: number;
+  /** 'climb': up a climbable face (hop onto it, climb, mantle); 'ledge': hop, hang from the top edge, mantle (v3). */
+  kind?: 'climb' | 'ledge';
   /** Feet position at the foot of the face (ground level). */
   stand: Vec3;
   /** Yaw facing the wall. */
