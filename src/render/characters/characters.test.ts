@@ -2410,6 +2410,34 @@ describe('3D character renderer', () => {
     scarf.dispose();
     brush.dispose();
   });
+  it.each([30, 60, 144])('opens the sprint stroke to the chase camera and away from either wall at %i Hz', (hz) => {
+    const brush = brushTexture();
+    const v = hero();
+    const neck = new T.Vector3(0, 1.42, 0);
+    v.vel.z = 12.5;
+    for (const side of [0, -1, 1]) {
+      const scarf = new Scarf(washes(brush), true, false);
+      const rig = new Rig(library, 'player');
+      v.anim = side ? 'wallRun' : 'sprint';
+      v.grounded = !side;
+      v.wallNormal = side ? { x: side, y: 0, z: 0 } : null;
+      for (let i = 0; i < 2 * hz; i++) {
+        v.animTime = i / hz;
+        v.pos.z += v.vel.z / hz;
+        rig.pose(v, 1 / hz);
+        neck.set(0, 0, -0.24).applyMatrix4(rig.parts.neck.matrixWorld).add(v.pos);
+        scarf.update(v, neck, 0, 1 / hz, v.animTime);
+        if (i < hz) continue;
+        // Measure the solid stroke before the dry, fragment-discarded tip.
+        const stroke = scarf.points[22];
+        expect((stroke.x - neck.x) * (side || -1)).toBeGreaterThan(side ? 0.5 : 0.65);
+        expect(neck.z - scarf.points.at(-1)!.z).toBeGreaterThan(side ? 2.2 : 2.45);
+      }
+      rig.dispose();
+      scarf.dispose();
+    }
+    brush.dispose();
+  });
   it('constrains the entire scarf ribbon while sprinting along either wall', () => {
     const brush = brushTexture(),
       scarf = new Scarf(washes(brush), true, false),

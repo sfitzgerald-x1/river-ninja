@@ -188,6 +188,9 @@ export class Scarf {
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
+    // In the chase view straight slipstream points into the lens. Carry the
+    // player's crosswind through the stride, away from the contact wall.
+    const sweep = v.kind === 'player' ? (n && right.dot(n) < -0.5 ? -1 : 1) : 0;
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
       dz = -(fw.z * 0.65 + v.vel.z * 0.083),
       d = Math.sqrt(dx * dx + dz * dz) || 1;
@@ -273,9 +276,10 @@ export class Scarf {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
           const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 1.15 * this.rage);
-          const trailing = len * f * 0.972;
-          this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * f * (0.24 + 0.14 * flap) - this.goal.x);
-          this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * f * (0.24 + 0.14 * flap) - this.goal.z);
+          const trailing = len * f * (sweep ? 0.91 : 0.972);
+          const side = f * (sweep ? sweep * (1.19 + 0.14 * flap) : 0.24 + 0.14 * flap);
+          this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * side - this.goal.x);
+          this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
         }
         if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
