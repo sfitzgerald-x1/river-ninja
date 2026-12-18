@@ -26,7 +26,7 @@ import { buildHudView, throwShuriken, type EnemyActor } from '../../mechanics/sh
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
-import { ARCHER, DROP, NINJA } from '../../mechanics/shared/tuning';
+import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -557,7 +557,8 @@ function drawRhythm(ctx: CanvasRenderingContext2D): void {
   ctx.textAlign = 'left';
   ctx.fillStyle = P.ink;
   const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
-  ctx.fillText(`timing window (orange) · now (red)   ${lab}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
+  const charging = W.kit.combat.phase() === 'windup' ? '   hold attack: charge — you can step slowly while holding it' : '';
+  ctx.fillText(`timing window (orange) · now (red)   ${lab}${charging}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
   if (r.last) {
     const s = stage.project({ x: W.player.pos.x, y: W.player.pos.y + 2.3, z: W.player.pos.z });
     if (s.visible) {
@@ -573,13 +574,12 @@ function drawDrop(ctx: CanvasRenderingContext2D): void {
   const p = W.player;
   let ring: { to: Vec3; radius: number; label: string } | null = null;
   if (dropRing && W.sim.time <= dropRing.until) ring = { to: dropRing.to, radius: dropRing.radius, label: 'DIVE' };
-  else if (!p.motor.grounded && p.vel.y <= APEX_VY) {
+  else if (!p.motor.grounded && p.vel.y <= APEX_VY && (W.kit.combat.hud().affordances ?? []).includes('dropAttack')) {
+    // the dive is available (combat's own rule: height advantage over the landing surface, or a wall kick)
     const g = airUnder(W.sim.context(emptyInput(), FIXED_DT), p, p.pos);
-    if (g.height >= DROP.minHeight) {
-      const { to } = diveTarget(W.sim.context(emptyInput(), FIXED_DT), p, p.pos, g.below, W.kit.combat.lock.target);
-      const n = dropNumbers(g.height);
-      ring = { to, radius: n.waveRadius, label: `drop ${g.height.toFixed(1)} m → ×${n.factor.toFixed(2)} (direct ${n.directDamage.toFixed(0)})` };
-    }
+    const { to, surfaceY } = diveTarget(W.sim.context(emptyInput(), FIXED_DT), p, p.pos, g.below, W.kit.combat.lock.target);
+    const n = dropNumbers(p.pos.y - surfaceY);
+    ring = { to, radius: n.waveRadius, label: `drop ${(p.pos.y - surfaceY).toFixed(1)} m → ×${n.factor.toFixed(2)} (direct ${n.directDamage.toFixed(0)})` };
   }
   if (!ring) return;
   ctx.strokeStyle = P.scarfRed;
@@ -697,13 +697,13 @@ pocOverlay('Combat & Weapons', [
   'Click the view to capture the mouse (look around); Esc releases it',
   'Swing in rhythm: press as the blade finishes for a timed strike · a perfect dodge opens a riposte · swinging at air leaves you open',
   'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift or X: sprint · hold Ctrl or toggle C: sneak',
-  'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
+  'Left click or F: shadow swipe (tap ×3 = combo); hold attack: charge — you can step slowly while holding it; release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · Z: sentry on / off',
-  'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
+  'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open. It needs a real height advantage (a roof, ledge, wall or a wall kick — never a jump from the same ground) · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
   'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',

@@ -1495,7 +1495,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Rhythm / riposte state for the POC debug bar: the combat clock, the open window, the last swipe, riposte time left. */
   rhythmDebug(): { clock: number; window: { opens: number; closes: number } | null; last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number } | null; riposteLeft: number } {
     return {
-      clock: this.clock,
+      clock: this.rclock, // the rhythm clock (real seconds): the window is on it
       window: this.window ? { opens: this.window.opens, closes: this.window.closes } : null,
       last: this.last,
       riposteLeft: this.riposteOpen() ? Math.max(0, DEPTH.riposteWindow - (this.clock - this.perfectAt)) : 0,

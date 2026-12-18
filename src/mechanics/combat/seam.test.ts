@@ -13,7 +13,7 @@ import { StubPlayer } from '../shared/testing/stubs';
 import { COMBAT, MOVE } from '../shared/tuning';
 import { STRIKE_PROGRESS } from './playerCombat';
 import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
-import { DEPTH_OFF } from './depth';
+import { DEPTH, DEPTH_OFF } from './depth';
 
 const PLAYERS: [string, (o: PlayerOptions) => PlayerActor][] = [
   ['stub', (o) => new StubPlayer(o)],
@@ -491,13 +491,18 @@ describe('silent assassinations on the real player (directive side; the motor-si
   });
 });
 
-describe('buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer)', () => {
-  // pins the cancel / buffer ORDERING on plain swipes chained at their cancel points (swinging at air): the depth rules
-  // (a whiff's lock, mash start-up) would move every tick here; they are pinned on the real player in depth.test.ts
-  useDepth(DEPTH_OFF);
+for (const [label, cfg, whiffLock] of [
+  ['plain swipes (depth off): the ordinary cancel point', DEPTH_OFF, false],
+  ['depth ON: a whiff moves the cancel point to the end of its dodge / jump lock (extended boundary)', { whiffCost: true, rhythm: true, riposte: true, footPlant: true }, true],
+] as const)
+describe(`buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer) — ${label}`, () => {
+  // pins the cancel / buffer ORDERING on swipes swung at air, chained at their cancel points
+  useDepth(cfg);
   const real = (o: PlayerOptions) => createPlayer(o);
-  const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery;
-  const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
+  const extra = whiffLock ? DEPTH.whiffRecoverExtra : 0;
+  const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery + extra;
+  const cancelAt = (k: number) =>
+    stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active + (whiffLock ? DEPTH.whiffDodgeLock : 0)));
   /** Ground swipe `k` of the combo started this step (tick 0); returns the arena. */
   const atEntry = (k: number) => {
     const w = makeArena(real, AT(-20, 0, -6), 0);

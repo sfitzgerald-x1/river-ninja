@@ -1480,11 +1480,15 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
 
 const swipeTotalOf = (sp: { startup: number; active: number; recovery: number }) => sp.startup + sp.active + sp.recovery;
 
-describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only on the press step)', () => {
-  // these swing at air and pin the cancel point of a plain swipe; a whiff's lock moves it (pinned in depth.test.ts)
-  useDepth({ whiffCost: false });
+for (const [label, whiffLock] of [
+  ['plain swipe: the ordinary cancel point', false],
+  ['depth ON: a whiff moves the cancel point to the end of its lock (extended boundary)', true],
+] as const)
+describe(`jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only on the press step) — ${label}`, () => {
+  // these swing at air (a whiff)
+  useDepth({ whiffCost: whiffLock });
   const s0 = COMBAT.swipes[0];
-  const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+  const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active + (whiffLock ? DEPTH.whiffDodgeLock : 0)));
   /** Swipe 0 from rest; a jump press on tick `pressAt` after the attack press (tick 0), then `rest` empty steps. */
   const run = (pressAt: number, rest: number) => {
     const w = arena(AT(-20, 0), 0);
@@ -1516,7 +1520,7 @@ describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only o
     let n = 0;
     while (w.kit.combat.phase() === 'swipe' && n++ < 60) w.step();
     const ran = w.directives.filter((d) => d.anim?.anim === 'swipe');
-    expect(stepAt(swipeTotalOf(s0)) - ran.length).toBeLessThanOrEqual(1); // it ran its full length
+    expect(stepAt(swipeTotalOf(s0) + (whiffLock ? DEPTH.whiffRecoverExtra : 0)) - ran.length).toBeLessThanOrEqual(1); // it ran its full length
     expect(w.events('jump')).toHaveLength(0);
   });
 
