@@ -841,6 +841,34 @@ describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealt
     expect(n.debug().lastKnown?.x).toBeCloseTo(2.3, 1); // the lunge aimed across the gap
     expect(minY).toBeGreaterThan(3 - TACTICS.pushMaxDrop);
   });
+  it('B-a (inward lip): a blade grounded on a 3 m deck LIP (x 0.26 / 0.29 / 0.31, the deck ends at 0) keeps its full lunge inward and hits', () => {
+    for (const x of [0.26, 0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), -PI / 2)], at(-2.02, 3, 0), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+      w.run(0.05);
+      const n = w.ninjas[0];
+      expect(n['grounded'], `x ${x}`).toBe(true); // held up by the engine's full-footprint rule
+      n.notice(w.ctx(), w.player.pos, 'group');
+      let moved = false;
+      let planned = -1;
+      let minY = Infinity;
+      const hits0 = w.events('hit').length;
+      for (let i = 0; i < 120; i++) {
+        w.step(emptyInput());
+        const a = n.debug().action;
+        if (a === 'windup' && !moved) {
+          moved = true;
+          w.player.pos = { x: -2.55, y: 3.001, z: 0 }; // he steps back during the tell (still in view)
+        }
+        if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+        if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+      }
+      const hits = w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length;
+      if (LOG) console.log(`[v4.3 lip] x ${x}: planned lunge ${planned.toFixed(3)} m, hits ${hits}, lowest feet ${minY.toFixed(3)}`);
+      expect(planned, `x ${x}`).toBeGreaterThan(0.8);
+      expect(hits, `x ${x}`).toBeGreaterThan(0);
+      expect(minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
   it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));
     w.run(0.05);
