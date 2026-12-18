@@ -765,7 +765,7 @@ export const ABILITY = {
 export const REWARD = {
   // FINISHER: the attack button on a FINISHABLE enemy in front (isFinishable: fodder — blade, bandit, archer — while
   // staggered, knocked down or launched; a HEAVY after a guard break at or below heavyHpFrac; never a boss, never
-  // anything that does not count as a kill). It kills outright. Assassination is unchanged and does not heal.
+  // anything that does not count as a kill). It kills outright. (An assassination heals by its own row: `stealth`.)
   finisher: {
     range: 2.2, // m, the soft-target cone in front
     duration: 0.6, // s: the execution (anim 'finisher')
@@ -795,9 +795,26 @@ export const REWARD = {
   // cast, a poise break, a wall stun / teeter from a baited charge, a forced evade's exposed window) takes one: `heal`
   // pips. Hits in ordinary recoveries never do.
   boss: { thresholds: [2 / 3, 1 / 3], heal: 1 },
-  // REGENERATION (PLAYER.regen*) runs only while NO enemy is engaged with the player: none suspicious, searching, alert
-  // or fighting, and no boss fight active (a boss that has LOST an invisible player is still engaged).
+  // STEALTH KILLS HEAL (user, 19:45: "healing over time should be very slow, as to encourage killing stealthily for
+  // health"). An ASSASSINATION THAT KILLS (from behind, a plunge from above, or out of the Phase invisibility) heals
+  // whole pips and counts as a kill for the streak and the spill (an ordinary kill's spill, not a finisher's):
+  //  - victim UNAWARE at the strike (awareness 'unaware'): `heal` by streak tier — one tier ahead of a finisher's row;
+  //  - victim aware in any way (suspicious, searching, alert — only possible out of the invisibility): the FINISHER's
+  //    row (streak.finisherHeal): a kill out of the shadows in a fight is worth a finisher, not more.
+  // Never from a hit that does not kill (an ambush opener on a major heals nothing); majors stay immune to
+  // assassination (isMajorEnemy). Once per spawn id per run (a re-spawned group never heals twice). No overheal.
+  // A sneak-damage shuriken kill is an ordinary kill: no heal.
+  stealth: { heal: [1, 2, 2, 2] },
+  // REGENERATION runs only while NO enemy is engaged with the player: none suspicious, searching, alert or fighting,
+  // and no boss fight active (a boss that has LOST an invisible player is still engaged) — and it is VERY SLOW:
+  // `regen.delay` s unhurt AND unengaged, then one pip per `regen.interval` s (was PLAYER.regenDelay 8 / regenInterval 4,
+  // which the motor stops reading when the reward lands). From 1 pip to full: 15 + 4 × 60 = 255 s — health comes from
+  // killing well, not from waiting.
   regenOnlyUnengaged: true,
+  regen: { delay: 15, interval: 60 },
+  // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
+  // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
+  checkpointHeals: false,
 } as const;
 
 /** Burning ground (shared/fire.ts). Fire never exists on water and never burns a body standing in water. */
