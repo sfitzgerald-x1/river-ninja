@@ -8,6 +8,7 @@
 //     around him; equal weights share the correction (each actor applies only ITS share);
 //   - a dodging player (motor.dodgeInvulnerable) passes through everyone and nobody is pushed by him: rolling through
 //     an enemy is the core defensive move;
+//   - an actor with `noBodyContact` (vanished: a teleporting boss or phantom) is ignored both ways;
 //   - dead actors, and actors the caller excludes, are ignored.
 // The push is a position correction expressed as a velocity for this step only — never add it to the actor's own vel.
 // Overlaps are resolved in one step (up to 14 m/s) and the inward part of the actor's own velocity is removed, so a
@@ -23,7 +24,18 @@ export const bodyWeightOf = (a: Actor): number => (a as { bodyWeight?: number })
 /** True while `a` ignores body contact both ways: a player in dodge i-frames, or one not there yet (the spawn-in ink
  *  swipe: `stealth().untargetable`). Use it when clipping your own planned travel (lunges, dashes) against other
  *  bodies, so the rule matches applySeparation. */
-export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && (a.motor.dodgeInvulnerable || !!a.stealth().untargetable);
+export const passesThroughBodies = (a: Actor): boolean =>
+  (a as BodyContact).noBodyContact === true || (isPlayerActor(a) && (a.motor.dodgeInvulnerable || !!a.stealth().untargetable));
+
+/**
+ * Optional on any actor: `noBodyContact` true while the actor has no body in the world — a boss or phantom that has
+ * vanished (teleport, feint, limbo) and has not yet turned physical at a validated point. Separation then ignores it
+ * BOTH ways (it pushes nobody and is pushed by nobody). This is about collision only: whether it can be hit, seen or
+ * locked is the actor's own business (`presence`, receiveHit).
+ */
+export interface BodyContact {
+  readonly noBodyContact?: boolean;
+}
 const passesThrough = passesThroughBodies;
 
 export interface SeparationOptions {
