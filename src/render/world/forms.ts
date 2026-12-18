@@ -123,8 +123,8 @@ export class Forms {
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
-      // cut is at most 45 mm on each axis.
-      const bevel = Math.min(rx * .65, rz * .65, [.009, .037, .045][j]);
+      // cut is at most 40 mm on each axis.
+      const bevel = Math.min(rx * .65, rz * .65, [.009, .037, .0399][j]);
       for (let i = 0; i < sides; i++) {
         const a = i * 2 * Math.PI / sides, nx = Math.cos(a), nz = Math.sin(a);
         let dx = nx * rx, dz = nz * rz;
@@ -336,12 +336,14 @@ export class Forms {
     for (let y = .18; y < h; y += .35) this.box('#96816a', 0, y, 0, w, .07, .07);
   }
 
-  mesh(material: T.Material) {
+  mesh(material: T.Material) { return new T.Mesh(this.geometry(), material); }
+
+  geometry() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
     g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
     this.points = []; this.colors = []; this.indices = [];
-    return new T.Mesh(g, material);
+    return g;
   }
 }

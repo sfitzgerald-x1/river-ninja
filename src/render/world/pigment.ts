@@ -62,7 +62,7 @@ const shadowVertex = `
   #include <common>
   #include <shadowmap_pars_vertex>`;
 const cast = `
-  vec4 worldPosition = modelMatrix*vec4(position,1.);
+  vec4 worldPosition = vec4(p,1.);
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
 const shadowFragment = `
@@ -89,13 +89,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       varying float finish;
       void main(){
-        p=(modelMatrix*vec4(position,1.)).xyz; n=normal; tint=color.rgb;
+        vec4 local=vec4(position,1.);
+        tint=color.rgb;
+        #ifdef USE_INSTANCING
+          local=instanceMatrix*local;
+          tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+        #endif
+        p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
         #else
           finish=0.;
         #endif
-        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        vec4 mvPosition=modelViewMatrix*local;
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
         ${cast}
@@ -110,6 +116,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       ${inkWash}
       #ifdef TERRAIN
         uniform sampler2D contactMap;
+        uniform bool rawContact;
         uniform vec4 bounds;
       #endif
       void main(){
@@ -128,6 +135,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float grain=f.r-.5;
         #ifdef TERRAIN
           vec4 ground=texture2D(contactMap,(p.xz-bounds.xy+grain*.72)/bounds.zw);
+          // First frame only if the worker is still packing the mip-ready atlas.
+          if(rawContact){
+            ground.gb=smoothstep(vec2(.04,.12),vec2(.65,.75),ground.rr-ground.gb);
+            ground.r=.27+.73*ground.r*ground.r;
+            ground.a=texture2D(field,p.xz*.033+p.y*.014).r;
+          }
           float pool=ground.a-.5;
         #else
           float pool=texture2D(field,p.xz*.033+p.y*.014).r-.5;
