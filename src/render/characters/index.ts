@@ -56,6 +56,7 @@ class ActorInk {
     // and starts/stops matter even when the current velocity is zero.
     const planted = this.kind === 'shogun' || this.variant === 'heavy';
     if (
+      dt > 0 &&
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
@@ -77,7 +78,8 @@ class ActorInk {
     this.lastYaw = v.yaw;
     // A long frame after a skip may still exceed the cloth substep budget.
     // Keep the excess for the next sample instead of silently losing time.
-    const step = Math.min(0.067, this.pending);
+    // A pause still refreshes appearance but cannot spend a hitch remainder.
+    const step = dt > 0 ? Math.min(0.067, this.pending) : 0;
     this.pending -= step;
     this.update(v, step, time);
   }
@@ -296,7 +298,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (!this.library) return;
     const seen = this.actorIDs;
     seen.clear();
-    this.lodFrame++;
+    if (dt > 0) this.lodFrame++;
     let player: CharacterView | undefined;
     for (const v of views)
       if (v.kind === 'player') {

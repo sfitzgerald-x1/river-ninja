@@ -173,6 +173,35 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('freezes a hitch remainder on pause but refreshes ink, then spends it on resume', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    const spy = vi.spyOn(Scarf.prototype, 'update');
+    try {
+      renderer.sync([me], 0.1, 0.1);
+      const scarf = spy.mock.instances[0] as unknown as Scarf;
+      const positions = scarf.mesh.geometry.attributes.position.array;
+      const before = positions.slice();
+      me.hitFlash = 0.75;
+      renderer.sync([me], 0, 0.1);
+      renderer.sync([me], 0, 0.1);
+      expect(positions).toEqual(before);
+      const coat = (scene.getObjectByName('player')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
+        .material;
+      expect(coat.uniforms.flash.value).toBe(0.75);
+      renderer.sync([me], FIXED_DT, 0.1 + FIXED_DT);
+      const deltas = spy.mock.calls.map((call) => call[3]);
+      expect(deltas.slice(0, 3)).toEqual([0.067, 0, 0]);
+      expect(deltas[3]).toBeCloseTo(0.033 + FIXED_DT, 9);
+      expect(positions).not.toEqual(before);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
   it('retains scarf time across two skipped frames and a 50 ms hitch', async () => {
     const renderer = new InkCharacterRenderer();
     renderer.init(new T.Scene());
