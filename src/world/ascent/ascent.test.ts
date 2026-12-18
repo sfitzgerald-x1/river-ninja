@@ -5,12 +5,12 @@ import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
 import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
-import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
+import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
+import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = ascentOf(1);
@@ -25,8 +25,8 @@ describe('the ascent (buildAscent)', () => {
     expect(JSON.stringify(l2.decor)).not.toBe(JSON.stringify(level.decor)); // the dressing varies
   });
 
-  it('validates clean on seeds 1–3 (all ascent rules) with the route walkable bottom to top', T, () => {
-    for (const seed of [1, 2, 3]) {
+  it('validates clean on seeds 1–3, 7 and 42 (all ascent rules) with the route walkable bottom to top', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
       const l = ascentOf(seed);
       expect(validateAscent(l), `seed ${seed}`).toEqual([]);
       expect(checkAscentRoute(l), `seed ${seed} route`).toEqual([]);
@@ -188,10 +188,87 @@ describe('the ascent (buildAscent)', () => {
     expect(validateAscent(level)).toEqual(before);
   });
 
-  it('THE HARD LINE (reach closure, MOTOR_REACH): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
+  it('THE HARD LINE (reach closure, MOTOR_REACH.air): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
     const { problems, table } = ascentClosure(level);
-    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, hard-line margin ${r.hardMargin.toFixed(1)} m, ${r.reached} surfaces`).join('; ')}`);
+    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, ${r.reached} surfaces; the line's top ${r.line ? `${r.line.solid} ${r.line.top.toFixed(2)} over ${r.line.surface} by ${r.line.rise.toFixed(2)} at ${r.line.dist.toFixed(1)} m (slack ${r.line.slack.toFixed(2)})` : 'no landing'}; the far side ${r.slack ? `${r.slack.from} → ${r.slack.to}: ${r.slack.h.toFixed(2)} m across, ${r.slack.rise.toFixed(2)} m of rise` : '—'}`).join(' | ')}`);
     expect(problems).toEqual([]);
+  });
+
+  it('arenaEdges (renderer-only): every pair is a cardinal grid edge across an arena-exit escarpment, lip strictly above foot (seeds 1–3, 7, 42)', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const l = ascentOf(seed);
+      const t = l.terrain;
+      const e = t.arenaEdges ?? [];
+      const info = RELIEF_OF.get(l)!;
+      expect(e.length % 2).toBe(0);
+      expect(e.length, `seed ${seed}: some faces tagged`).toBeGreaterThan(0);
+      const by = new Map<number, number>();
+      for (let k = 0; k < e.length; k += 2) {
+        const [i, j] = [e[k], e[k + 1]];
+        const [ci, ri, cj, rj] = [i % t.cols, Math.floor(i / t.cols), j % t.cols, Math.floor(j / t.cols)];
+        expect(Math.abs(ci - cj) + Math.abs(ri - rj), `seed ${seed}: pair ${i}, ${j} is a cardinal edge`).toBe(1);
+        expect(t.heights[i] > t.heights[j], `seed ${seed}: lip ${i} above foot ${j}`).toBe(true);
+        const at = (v: number) => [t.originX + (v % t.cols) * t.cellSize, t.originZ + Math.floor(v / t.cols) * t.cellSize] as const;
+        const si = info.shelfIndex(...at(i));
+        const sj = info.shelfIndex(...at(j));
+        const g = info.arenaGroups.find((gg) => si > gg && sj <= gg);
+        expect(g, `seed ${seed}: pair ${i}, ${j} crosses an arena's step`).not.toBeUndefined();
+        by.set(g!, (by.get(g!) ?? 0) + 1);
+      }
+      console.log(`arenaEdges (seed ${seed}): ${e.length / 2} pairs — ${[...by].map(([g, n], k) => `A${k + 1} (shelf group ${g}) ${n}`).join(', ')}`);
+    }
+  });
+
+  it('each seal is a tall gate: when it opens (bossDefeated) only the leaves (Fort.seal) go — posts and lintel stay, the opening ≥ 2 m wide with ≥ 2.2 m of headroom, and the route walks through it (the real player: ascentDrive)', T, () => {
+    for (const f of level.forts) {
+      const seal = f.seal?.[0];
+      if (!seal) continue;
+      const wide = seal.max.x - seal.min.x >= seal.max.z - seal.min.z;
+      const touch = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.max(seal.min.x - b.max.x, 0, b.min.x - seal.max.x) <= 0.01 && Math.max(seal.min.z - b.max.z, 0, b.min.z - seal.max.z) <= 0.01;
+      const posts = level.solids.filter((s) => s.tag === 'seal-post' && touch(s.box));
+      const lintel = level.solids.filter((s) => s.tag === 'seal-lintel' && touch(s.box));
+      expect(posts.length, `fort ${f.id}: two posts`).toBe(2);
+      expect(lintel.length, `fort ${f.id}: one lintel`).toBe(1);
+      // nothing but the leaves in the opening: no other solid overlaps the leaves' box
+      const inOpening = level.solids.filter((s) => s.box.min.x < seal.max.x - 0.01 && s.box.max.x > seal.min.x + 0.01 && s.box.min.z < seal.max.z - 0.01 && s.box.max.z > seal.min.z + 0.01 && s.box.min.y < seal.max.y - 0.01 && s.box.max.y > seal.min.y + 0.3 && s.tag !== 'temple-step');
+      expect(inOpening.map((s) => `${s.tag} ${s.id}`), `fort ${f.id}: the opening is clear once the leaves go`).toEqual([]);
+      const width = wide ? seal.max.x - seal.min.x : seal.max.z - seal.min.z;
+      const head = lintel[0].box.min.y - seal.min.y;
+      expect(width).toBeGreaterThanOrEqual(2);
+      expect(head).toBeGreaterThanOrEqual(2.2);
+      // a walk leg of the run crosses the seal's plane within the opening
+      const mid = wide ? (seal.min.z + seal.max.z) / 2 : (seal.min.x + seal.max.x) / 2;
+      const crossed = ASCENT_ROUTE.some((p, i) => {
+        if (i === 0 || p.move !== 'walk') return false;
+        const q = ASCENT_ROUTE[i - 1];
+        const [a, c] = wide ? [q.z - mid, p.z - mid] : [q.x - mid, p.x - mid];
+        if (a * c > 0) return false;
+        const t = a / (a - c || 1);
+        const u = wide ? q.x + (p.x - q.x) * t : q.z + (p.z - q.z) * t;
+        return wide ? u > seal.min.x && u < seal.max.x : u > seal.min.z && u < seal.max.z;
+      });
+      console.log(`gate of fort ${f.id}: opening ${width.toFixed(2)} m × ${head.toFixed(2)} m under the lintel (top ${lintel[0].box.max.y.toFixed(2)}); a walk leg crosses it: ${crossed}`);
+      expect(crossed, `fort ${f.id}: the route walks through`).toBe(true);
+    }
+  });
+
+  it('THE HARD LINE\'s solids (the measured lip reach): A3\'s gate cut back to the old seal (top 54.88, no lintel) is caught — the standing wall pair 4.2 m over the floor lands on it', T, () => {
+    const l: Level = structuredClone(level);
+    const A = arenasOf(l).find((a) => a.stop === 'A3')!;
+    const f = l.forts.find((ff) => ff.id === A.fortId)!;
+    const seal = f.seal![0];
+    const span = (s: { box: { min: { x: number; z: number }; max: { x: number; z: number } } }) => s.box.min.x >= seal.min.x - 1.01 && s.box.max.x <= seal.max.x + 1.01 && s.box.min.z >= seal.min.z - 0.01 && s.box.max.z <= seal.max.z + 0.01;
+    const parts = l.solids.filter((s) => (s.tag === 'seal-lintel' || s.tag === 'seal-post') && span(s));
+    l.solids = l.solids.filter((s) => !parts.includes(s));
+    // (the old seal: one door over the whole span, posts included, top 54.88)
+    seal.min.x = Math.min(seal.min.x, ...parts.map((s) => s.box.min.x));
+    seal.max.x = Math.max(seal.max.x, ...parts.map((s) => s.box.max.x));
+    seal.max.y = 54.88;
+    const { problems } = ascentClosure(l);
+    console.log(`mutation (the old A3 seal): ${problems.filter((p) => p.startsWith('arena A3')).join(' | ')}`);
+    // the closure crosses from the wall pair's top onto the door, and the line rule flags the door's top
+    expect(problems.some((p) => /arena A3: the reach closure crosses the HARD line .*\(\d+\.\d, 50\.2, [\d.]+\) temple-wall \d+ → \([\d.]+, 54\.9, [\d.]+\) door/.test(p))).toBe(true);
+    expect(problems.some((p) => /arena A3: the hard line's door .*within the motor's lip reach/.test(p))).toBe(true);
   });
 
   it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', T, () => {
@@ -349,4 +426,27 @@ describe('the ascent: return poses (the motor falls back on the checkpoint, then
     expect(opening(1.3).join('\n')).toMatch(/player start .*a hazard zone within 0\.5 m/);
     expect(opening(1.9)).toEqual([]);
   }, 120_000);
+});
+
+describe('the ascent: 1A-2b review fixes', () => {
+  it('no road under the river (the stretch past the plank bridge) and the rule catches a road point sunk under it; 15 debug starts', () => {
+    const phys = new PhysicsWorld(level);
+    expect(pathWaterProblems(level, phys)).toEqual([]);
+    expect(level.sections!.length).toBe(15);
+    const m = structuredClone(level);
+    const br = m.solids.find((s) => s.tag === 'bridge' && s.group === 1320)!;
+    // the plank bridge removed: the road over the river is under water there
+    m.solids = m.solids.filter((s) => s !== br && !(s.group === 1320 && s.tag === 'beam'));
+    const mp = new PhysicsWorld(m);
+    expect(pathWaterProblems(m, mp).join('\n')).toMatch(/path 'grove' at .* under the river's surface/);
+  });
+
+  it('one group per encounter: the scout is alone in his group; the first ambush, the road patrol and the ford ambush each their own', () => {
+    const g = (id: number) => level.spawns.enemies.filter((e) => e.groupId === id);
+    expect(g(14).length).toBe(1);
+    expect(g(15).every((e) => e.ambush)).toBe(true);
+    expect(g(16).every((e) => !e.ambush && (e.patrol?.length ?? 0) > 2)).toBe(true);
+    expect(g(17).every((e) => e.ambush)).toBe(true);
+    expect(new Set(g(15).map((e) => `${e.ambush!.at.x},${e.ambush!.at.z}`)).size).toBe(1);
+  });
 });

@@ -8,14 +8,14 @@ import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { LevelBuilder } from '../builder';
-import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
-import { DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
+import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
+import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
@@ -47,13 +47,20 @@ export const STONE_SIZE = 1.3;
 export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -300, rx: 52, rz: 152, zEnd: -165 } as const; // (the ellipse overruns both ends: its thin fringe lies outside the floor)
 /** The sakura glade: round, 24 m across — the only clearing on the road through the bamboo. */
 export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
+/** The reveal's river-bank clearing (cut 1A-2b): the last 20 m of the bamboo road before the reveal open onto the river —
+ *  no canes within `bank` m of the river's bank there; grass, reeds and a few rocks instead. */
+export const REVEAL_CLEARING = { z0: SPAWN_GROVE.zEnd - 20, bank: 6 } as const;
 /** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
  *  the sakura's trunk. */
 /** The spawn camera (core's rig at the spawn pose: 6.3 m behind the player, 3.1 m over the feet) and the sight lines the
  *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
  *  them is drawn shorter (a height band, never a cleared strip). */
 export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
+let SIGHT_TARGETS: { x: number; y: number; z: number }[] | null = null;
 export function sightTargets(): { x: number; y: number; z: number }[] {
+  return (SIGHT_TARGETS ??= sightTargetsOf());
+}
+function sightTargetsOf(): { x: number; y: number; z: number }[] {
   const t = GREAT_TREES.sakura;
   const g = stopY('camp');
   const h = DECOR_SIZE.blossom.h * t.scale;
@@ -77,6 +84,12 @@ const SEAL_SPOTS: { x: number; z: number }[] = [];
 export const RELIEF_OF = new WeakMap<Level, ReliefInfo>();
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** The hard line's tall gates (cut 1A-2b): the lintel top ≥ `over` over every standable surface on the arena's side within
+ *  `radius` (AIR_REACH_MAX + 2 m), the arena's decks counted at floor + `deck` (ruling P), its walkable ground to floor +
+ *  `ground`. Parts: posts `post` m at the span's ends and a lintel beam `lintel` m tall, both over the leaves' whole
+ *  footprint (no top of the leaves left uncovered). */
+export const SEAL_RULE = { over: 7.5, radius: 30, deck: 4.5, ground: 6, post: 1, lintel: 1 } as const;
+const SEAL_GROUP = 1400;
 const yawTo = (dx: number, dz: number) => r3(Math.atan2(dx, dz));
 const path = (id: string): AscentPath => ASCENT.paths.find((p) => p.id === id)!;
 /** (dx, dz) from (x, z) to the nearest point of segment a–b (x/z of layout points). */
@@ -320,7 +333,7 @@ function riverCrossings(b: LevelBuilder): void {
     // two piers in the water under the deck's middle
     for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
   }
-  // (ii) the stepping stones: on the road's own line across the channel, 1.2 m across and touching (a walk, no jump)
+  // (ii) the stepping stones: on the road's own line across the channel, 0.9–1.6 m across, nearly touching (a walk, no jump)
   {
     const c = CROSSINGS.stones;
     const r = riverAt(b, c.x, c.z);
@@ -341,11 +354,17 @@ function riverCrossings(b: LevelBuilder): void {
     let zb = c.z + across;
     while (za > c.z - across - 6 && b.th(xAtZ(za), za) < top - 0.3) za -= 0.2;
     while (zb < c.z + across + 6 && b.th(xAtZ(zb), zb) < top - 0.3) zb += 0.2;
-    const n = Math.max(1, Math.ceil((zb - za) / 1.2));
-    for (let i = 0; i < n; i++) {
-      const z = za + (zb - za) * ((i + 0.5) / n);
-      const x = r3(xAtZ(z));
-      b.grounded(rectXZ(x - 0.6, r3(z - 0.6), x + 0.6, r3(z + 0.6)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+    // natural stones (cut 1A-2b): radii 0.45–0.8 m, tops ± 0.1 m (≤ 0.2 m steps: a walk, no jump), each just touching the
+    // next, a little off the line; the same on every seed (the run)
+    const sr = new Rng(7331);
+    let zc = za;
+    while (zc < zb - 0.3) {
+      const rr = r3(sr.range(0.45, 0.8));
+      const z = Math.min(zc + rr, zb - rr * 0.5);
+      const x = r3(xAtZ(z) + sr.range(-0.15, 0.15));
+      const y = r3(top + sr.range(-0.1, 0.1));
+      b.grounded(rectXZ(r3(x - rr), r3(z - rr), r3(x + rr), r3(z + rr)), y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+      zc = z + rr - sr.range(0.03, 0.08); // (neighbours overlap a few cm: no gap a foot — or the river bed — shows in)
     }
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
@@ -370,39 +389,123 @@ const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
 function levelPaths(): LevelPath[] {
   return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
 }
-/** Small stones lining both edges of every earth path outside the arenas: every 1–2 m, irregular (spacing, offset
- *  ± 0.25 m from the edge line, size, yaw; one in eight skipped), never on any path, in water or against a solid. */
+/** THE ROAD'S EDGING (the user: "a clear and established path … lined with rocks to denote it"): stones on both edges
+ *  of every earth road outside the arenas, every 1–2 m with irregular gaps (one in ten skipped; offset ± 0.25 m from the
+ *  edge line, so never fence-straight), mixed sizes 0.15–0.45 m tall with a 0.5 m marker stone now and then, set
+ *  40 % into the ground, a few doubled. Decor 'rock' tag 'path-edge' (≤ 0.5 m: no collider), scale = height / 1.1. */
 function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
   const segs: [number, number, number, number, number][] = [];
   for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.4]);
   const wet = (x: number, z: number) => segs.some(([ax, az, bx, bz, m]) => Math.hypot(...nearestOn([ax, 0, az], [bx, 0, bz], x, z)) < m);
   const onPath = (x: number, z: number) => ASCENT.paths.some((p) => p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, x, z)) < p.width / 2 + 0.15));
   const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
+  const H = DECOR_SIZE.rock.h;
   let n = 0;
+  const put = (x: number, z: number, h: number) => {
+    if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.4)) return;
+    b.decorAt('rock', r3(x), r3(z), { scale: r3(h / H), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(x, z) - 0.4 * h) });
+    n++;
+  };
   for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
     const pts = p.points;
+    for (const side of [-1, 1]) {
+      let carry = rng.range(0, 1.5);
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, , az] = pts[k - 1];
+        const [bx, , bz] = pts[k];
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 1e-6) continue;
+        const nx = (bz - az) / len;
+        const nz = -(bx - ax) / len;
+        let t = carry;
+        for (; t < len; t += rng.range(1, 2)) {
+          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
+          const roll = rng.next();
+          const h = roll < 0.08 ? 0.48 : rng.range(0.15, 0.45);
+          if (rng.next() < 0.1) continue;
+          const x = ax + ((bx - ax) * t) / len + side * nx * off;
+          const z = az + ((bz - az) * t) / len + side * nz * off;
+          put(x, z, h);
+          // now and then a smaller stone tucked beside it
+          if (rng.next() < 0.15) put(x + side * nx * 0.35 + rng.range(-0.2, 0.2), z + side * nz * 0.35 + rng.range(-0.2, 0.2), Math.min(h, rng.range(0.12, 0.25)));
+        }
+        carry = t - len;
+      }
+    }
+  }
+  return n;
+}
+
+/** THE VERGE (the forest starts AT the road): ferns, grass and low shrubs from 0.3 m off the road's edge, and thin young
+ *  canes (3–6.5 m; decor 'bamboo' tag 'young') from 0.8 m — kept ≥ 0.9 m from any other cane, out of the opening's
+ *  sight lines (each cane's drawn silhouette + 0.5 m), off water, solids, the glade and the arenas. */
+function vergePlanting(b: LevelBuilder, rng: Rng): { plants: number; canes: number } {
+  const out = { plants: 0, canes: 0 };
+  const canes: { x: number; z: number }[] = b.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z }));
+  const grid = new Map<string, { x: number; z: number }[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 2)},${Math.floor(z / 2)}`;
+  for (const c of canes) grid.set(key(c.x, c.z), [...(grid.get(key(c.x, c.z)) ?? []), c]);
+  const near = (x: number, z: number, r: number) => {
+    let n = 0;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const c of grid.get(`${Math.floor(x / 2) + i},${Math.floor(z / 2) + j}`) ?? []) if (Math.hypot(c.x - x, c.z - z) < r) n++;
+    return n;
+  };
+  const C = SPAWN_CAMERA;
+  const blocksSight = (x: number, z: number, h: number, scale: number) =>
+    sightTargets().some((t) => {
+      const dx = t.x - C.x;
+      const dz = t.z - C.z;
+      const L2 = dx * dx + dz * dz;
+      const k = ((x - C.x) * dx + (z - C.z) * dz) / L2;
+      if (k <= 0 || k >= 1) return false;
+      const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
+      return lat < (DECOR_SIZE.bamboo.w / 2) * scale + 1.2 && b.th(x, z) + h > C.y + (t.y - C.y) * k - 0.5; // (1.2 m: the game camera sits ± 0.5 m off the spawn axis)
+    });
+  const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
+  const bad = (x: number, z: number, clear: number) => wetAt(b, x, z, 0.3) || nearSolid(b, x, z, clear) || inArena(x, z) || Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + 1 || onAnyPath(x, z, 0.25);
+  for (const id of ['grove', 'toll-road']) {
+    const p = path(id);
+    const pts = p.points;
+    const edge = p.width / 2;
     for (const side of [-1, 1]) {
       for (let k = 1; k < pts.length; k++) {
         const [ax, , az] = pts[k - 1];
         const [bx, , bz] = pts[k];
         const len = Math.hypot(bx - ax, bz - az);
+        if (len < 1e-6) continue;
         const nx = (bz - az) / len;
         const nz = -(bx - ax) / len;
-        for (let t = rng.range(0, 1.5); t < len; t += rng.range(1, 2)) {
-          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
-          const scale = r3(rng.range(0.2, 0.45));
-          const yaw = r3(rng.range(0, Math.PI * 2));
-          if (rng.next() < 0.12) continue;
-          const x = ax + ((bx - ax) * t) / len + side * nx * off;
-          const z = az + ((bz - az) * t) / len + side * nz * off;
-          if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.5)) continue;
-          b.decorAt('rock', r3(x), r3(z), { scale, yaw, tag: 'path-edge', y: r3(b.th(x, z)) });
-          n++;
+        for (let t = rng.range(0, 0.9); t < len; t += rng.range(0.7, 1.3)) {
+          const at = (off: number): [number, number] => [ax + ((bx - ax) * t) / len + side * nx * off, az + ((bz - az) * t) / len + side * nz * off];
+          // a low plant on the verge
+          {
+            const [x, z] = at(edge + rng.range(0.3, 1.4));
+            if (!bad(x, z, 0.3)) {
+              const r = rng.next();
+              b.decorAt('grass', r3(x), r3(z), { scale: r3(rng.range(0.45, 0.85)), yaw: r3(rng.range(0, Math.PI * 2)), ...(r < 0.45 ? { tag: 'fern' } : r < 0.75 ? { tag: 'shrub' } : {}) });
+              out.plants++;
+            }
+          }
+          // a young cane behind it, every other step or so
+          if (rng.next() < 0.55) {
+            const [x, z] = at(edge + rng.range(0.8, 1.8));
+            const h = rng.range(3, 6.5);
+            const scale = r3(h / DECOR_SIZE.bamboo.h);
+            if (bad(x, z, 0.5) || inRevealClearing(b, x, z) || near(x, z, BAMBOO.spacing[0] + 0.05) > 0 || blocksSight(x, z, h, scale)) continue;
+            // the density cap holds with it: ≤ 0.7 canes per m² in every 4 × 4 m window round it
+            const local: { x: number; z: number }[] = [{ x, z }];
+            for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) for (const c of grid.get(`${Math.floor(x / 2) + i},${Math.floor(z / 2) + j}`) ?? []) if (Math.abs(c.x - x) < 4.5 && Math.abs(c.z - z) < 4.5) local.push(c);
+            if (densestWindow(local, BAMBOO.window).n > Math.floor(BAMBOO.maxDensity * BAMBOO.window * BAMBOO.window)) continue;
+            b.decorAt('bamboo', r3(x), r3(z), { scale, yaw: r3(rng.range(0, Math.PI * 2)), y: r3(b.th(x, z)), tag: 'young' });
+            const c = { x, z };
+            grid.set(key(x, z), [...(grid.get(key(x, z)) ?? []), c]);
+            out.canes++;
+          }
         }
       }
     }
   }
-  return n;
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ enemies
@@ -458,19 +561,40 @@ function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
 }
 
 /** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
+let ROAD_GRID: { cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
+/** (exact within ROAD_GRID_M; farther: some value ≥ it — every caller tests well inside: the verge's 2.4 m, the
+ *  canes' height cap's 12 m) */
+const ROAD_GRID_M = 16;
 function roadDistXZ(x: number, z: number): number {
-  let best = Infinity;
-  for (const id of ['grove', 'toll-road']) {
-    const pts = ASCENT.paths.find((p) => p.id === id)!.points;
-    for (let k = 1; k < pts.length; k++) {
-      const [ax, , az] = pts[k - 1];
-      const [bx, , bz] = pts[k];
-      if (Math.min(Math.abs(ax - x), Math.abs(bx - x)) > best + 3 || Math.min(Math.abs(az - z), Math.abs(bz - z)) > best + 3) continue;
-      const dx = bx - ax;
-      const dz = bz - az;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-      best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+  if (!ROAD_GRID) {
+    const cells = new Map<number, number[]>();
+    const segs: [number, number, number, number][] = [];
+    for (const id of ['grove', 'toll-road']) {
+      const pts = ASCENT.paths.find((p) => p.id === id)!.points;
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, , az] = pts[k - 1];
+        const [bx, , bz] = pts[k];
+        const sid = segs.push([ax, az, bx, bz]) - 1;
+        for (let i = Math.floor((Math.min(ax, bx) - ROAD_GRID_M) / 4); i <= Math.floor((Math.max(ax, bx) + ROAD_GRID_M) / 4); i++)
+          for (let j = Math.floor((Math.min(az, bz) - ROAD_GRID_M) / 4); j <= Math.floor((Math.max(az, bz) + ROAD_GRID_M) / 4); j++) {
+            const kk = i * 100003 + j;
+            const l = cells.get(kk);
+            if (l) l.push(sid);
+            else cells.set(kk, [sid]);
+          }
+      }
     }
+    ROAD_GRID = { cells, segs };
+  }
+  const l = ROAD_GRID.cells.get(Math.floor(x / 4) * 100003 + Math.floor(z / 4));
+  if (!l) return ROAD_GRID_M;
+  let best = ROAD_GRID_M;
+  for (const sid of l) {
+    const [ax, az, bx, bz] = ROAD_GRID.segs[sid];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
   }
   return best;
 }
@@ -506,11 +630,12 @@ const POSTS: Record<number, Post[]> = {
   // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 88, past the plank bridge):
   // two bandits in ONE cane patch 6 m off the road's +X side (≥ 3 m past its rock line), facing it, springing when the
   // player passes the road point opposite them
+  // (one group per encounter: alerting or killing the scout wakes no ambush)
   14: [
     // (the spawn stands ≈ 8 m along the road from the gate: the scout ≈ 24 m ahead of it)
     { x: ROAD_AT(32).x, z: ROAD_AT(32).z, yaw: ROAD_AT(32).yaw },
-    ...[86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   ],
+  15: [86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   // a patrol pair walking the road toward the player (s 140 → 112 and back), 1 m either side of the centre line
   16: [-0.6, 0.6].map((off) => ({ x: ROAD_AT(140, off).x, z: ROAD_AT(140, off).z, yaw: ROAD_AT(140).yaw + Math.PI, patrol: [140, 136, 132, 128, 124, 120, 116, 112, 116, 120, 124, 128, 132, 136].map((s) => [ROAD_AT(s, off).x, ROAD_AT(s, off).z] as [number, number]) })),
   // the second ambush: three bandits in one cane patch 6 m off the road's −X side just before the ford, springing when the
@@ -608,6 +733,28 @@ function placeEnemies(b: LevelBuilder): void {
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
     });
   }
+}
+
+/** THE AMBUSHERS' SCREENS: a crescent of tall shrubs (decor 'grass' tag 'shrub', ≈ 2.6 m) between each ambusher and
+ *  the road — bamboo stems are see-through below their crowns, so the bush hides him from the road (at the player's
+ *  eye and from the game camera above and behind him) until he springs. */
+function ambushScreens(b: LevelBuilder): number {
+  const road = [...path('grove').points, ...path('toll-road').points];
+  let n = 0;
+  for (const e of b.enemies) {
+    if (!e.ambush) continue;
+    let best = road[0];
+    for (const q of road) if (Math.hypot(q[0] - e.pos.x, q[2] - e.pos.z) < Math.hypot(best[0] - e.pos.x, best[2] - e.pos.z)) best = q;
+    const toward = Math.atan2(best[0] - e.pos.x, best[2] - e.pos.z);
+    for (const da of [-70, -35, 0, 35, 70]) {
+      const a = toward + (da * Math.PI) / 180;
+      const x = e.pos.x + Math.sin(a) * 1.5;
+      const z = e.pos.z + Math.cos(a) * 1.5;
+      b.decorAt('grass', r3(x), r3(z), { scale: 2.8, yaw: r3(a), tag: 'shrub', y: r3(b.th(x, z)) });
+      n++;
+    }
+  }
+  return n;
 }
 
 /** Checkpoints along the run (each within 2.5 m of a path line). */
@@ -772,6 +919,99 @@ function wetAt(b: LevelBuilder, x: number, z: number, margin = 0.4): boolean {
   return false;
 }
 
+/** The flowing river's centre x where it crosses z (the reach spanning z nearest to x0), or null. */
+function riverCentreX(b: LevelBuilder, z: number, x0: number): number | null {
+  let best: number | null = null;
+  for (const rv of b.rivers) {
+    if (!(rv.flow > 0)) continue;
+    for (let k = 1; k < rv.points.length; k++) {
+      const a = rv.points[k - 1];
+      const c = rv.points[k];
+      if ((a.y - z) * (c.y - z) > 0 || a.y === c.y) continue;
+      const x = a.x + ((c.x - a.x) * (z - a.y)) / (c.y - a.y);
+      if (best === null || Math.abs(x - x0) < Math.abs(best - x0)) best = x;
+    }
+  }
+  return best;
+}
+
+/** The far (west) bank before the reveal: the open valley that widens into A1 (no bamboo — the fort stays in view). */
+function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
+  if (z < REVEAL_CLEARING.z0 - 10) return false;
+  const rx = riverCentreX(b, z, x);
+  return rx !== null && x < rx;
+}
+
+/** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+function dropCrowdedTrees(b: LevelBuilder): void {
+  const rocks = b.solids.filter((s) => s.tag === 'rock' || s.material === 'rock');
+  if (!rocks.length) return;
+  const gap = (a: Box3, c: Box3) => Math.hypot(Math.max(a.min.x - c.max.x, 0, c.min.x - a.max.x), Math.max(a.min.z - c.max.z, 0, c.min.z - a.max.z));
+  const drop = new Set<number>();
+  for (const t of b.solids) {
+    if (t.tag !== 'trunk') continue;
+    if (rocks.some((r) => r !== t && gap(t.box, r.box) < 1.2)) drop.add(t.id);
+  }
+  if (!drop.size) return;
+  const at = new Set<string>();
+  for (const t of b.solids) if (drop.has(t.id)) at.add(`${Math.round(((t.box.min.x + t.box.max.x) / 2) * 100)},${Math.round(((t.box.min.z + t.box.max.z) / 2) * 100)}`);
+  for (let i = b.solids.length - 1; i >= 0; i--) if (drop.has(b.solids[i].id)) b.solids.splice(i, 1);
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if ((d.kind === 'pine' || d.kind === 'blossom' || d.kind === 'maple') && at.has(`${Math.round(d.pos.x * 100)},${Math.round(d.pos.z * 100)}`)) b.decor.splice(i, 1);
+  }
+}
+
+/**
+ * `TerrainData.arenaEdges` (renderer-only): the grid edges across an arena-exit escarpment — for every vertex on a
+ * containment line (the relief's `containD` 0) each cardinal neighbour across an arena shelf's step (the lip on a shelf
+ * above an arena group, the foot on it or below), LIP FIRST, and only where the lip stands strictly above the foot.
+ */
+export function arenaEdgesOf(t: { originX: number; originZ: number; cellSize: number; cols: number; rows: number; heights: number[] }, info: ReliefInfo): number[] {
+  const out: number[] = [];
+  const N = t.cols * t.rows;
+  if (info.containD.length !== N) return out;
+  const vx = (i: number) => t.originX + (i % t.cols) * t.cellSize;
+  const vz = (i: number) => t.originZ + Math.floor(i / t.cols) * t.cellSize;
+  for (let i = 0; i < N; i++) {
+    if (info.containD[i] !== 0) continue;
+    const c = i % t.cols;
+    const si = info.shelfIndex(vx(i), vz(i));
+    for (const j of [c > 0 ? i - 1 : -1, c < t.cols - 1 ? i + 1 : -1, i - t.cols, i + t.cols]) {
+      if (j < 0 || j >= N) continue;
+      const sj = info.shelfIndex(vx(j), vz(j));
+      if (!info.arenaGroups.some((g) => si > g && sj <= g)) continue;
+      if (!(t.heights[i] > t.heights[j])) continue;
+      out.push(i, j);
+    }
+  }
+  return out;
+}
+
+/** In the reveal's river-bank clearing: the last 20 m of the road, within REVEAL_CLEARING.bank m (+ r) of the bank. */
+function inRevealClearing(b: LevelBuilder, x: number, z: number, r = 0): boolean {
+  if (z < REVEAL_CLEARING.z0 - r) return false;
+  const rv = riverAt(b, x, z);
+  return rv.d < rv.half + REVEAL_CLEARING.bank + r;
+}
+
+/** The reveal's river bank: grass and reeds along the water, a few rocks (decor; the rock rule: ≤ 0.5 m, no collider). */
+function revealBank(b: LevelBuilder, rng: Rng): void {
+  const near = (x: number, z: number) => roadDistXZ(x, z) < 2.4 || nearSolid(b, x, z, 0.4) || wetAt(b, x, z, 0.2) || b.hf.slopeDeg(x, z) > 32;
+  let rocks = 0;
+  jitterGrid(rectXZ(20, REVEAL_CLEARING.z0, 60, SPAWN_GROVE.zEnd + 2), 1.6, rng, (x, z) => {
+    if (!inRevealClearing(b, x, z) || near(x, z)) return;
+    const rv = riverAt(b, x, z);
+    const fromBank = rv.d - rv.half;
+    if (fromBank < 1.6 && rng.next() < 0.7) b.decorAt('grass', x, z, { tag: 'reed', scale: rng.range(0.9, 1.4), yaw: rng.range(0, Math.PI * 2) });
+    else if (rng.next() < 0.45) b.decorAt('grass', x, z, { scale: rng.range(0.6, 1.0), yaw: rng.range(0, Math.PI * 2) });
+    else if (rocks < 6 && rng.next() < 0.08) {
+      rocks++;
+      b.decorAt('rock', x, z, { tag: 'bank', scale: rng.range(0.25, 0.45), yaw: rng.range(0, Math.PI * 2) });
+    }
+  });
+}
+
 /** The road grove's thicket zones: per 4 m band of the valley, one zone each side of the road from the canes' outer
  *  edge to the road's rock line (half width + 0.3 m), split round the glade and any solid; the road and the glade
  *  stay open. Returns the zones' footprints (the foliage keeps off them). */
@@ -819,9 +1059,18 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
         let tr = b.terrainRange(r);
         // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
         // patch follows the ground (≤ 3 m of relief under it)
+        // (… or from the inner side where the low ground is there: a bank dropping to the river)
         while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
-          r = outer < 0 ? rectXZ(r.x0 + 1, r.z0, r.x1, r.z1) : rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
-          tr = b.terrainRange(r);
+          const a = rectXZ(r.x0 + 1, r.z0, r.x1, r.z1);
+          const c = rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
+          const ta = b.terrainRange(a);
+          const tc = b.terrainRange(c);
+          const ra = ta.max - ta.min;
+          const rc = tc.max - tc.min;
+          // the outer side by preference (ties), the other when it lowers the relief more
+          const takeA = outer < 0 ? ra <= rc : ra < rc;
+          r = takeA ? a : c;
+          tr = takeA ? ta : tc;
         }
         const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
         if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
@@ -873,7 +1122,39 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     merged.push({ ...p });
   }
   for (const { r } of merged) {
+    // (a zone is emitted only with the validator's cane support: one cane per zoneArea m² in it or within 2 m of it)
+    const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+    const n = canes.filter((c) => c.x >= r.x0 - 2 && c.x <= r.x1 + 2 && c.z >= r.z0 - 2 && c.z <= r.z1 + 2).length;
+    if (n < 1 || n * BAMBOO.zoneArea < area) continue;
     const tr = b.terrainRange(r);
+    b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
+    out.push(r);
+  }
+  // a second pass for the canes no band piece covers (the far bank, a shelf beside the river gorge): one zone round each
+  // 6 m cell with ≥ 2 of them, following its ground (≤ 3 m of relief), off the road, the water, the clearings and solids
+  const covered = (c: { x: number; z: number }) => out.some((r) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1);
+  const cells = new Map<string, { x: number; z: number }[]>();
+  for (const c of canes) {
+    if (covered(c)) continue;
+    const k = `${Math.floor(c.x / 6)},${Math.floor(c.z / 6)}`;
+    cells.set(k, [...(cells.get(k) ?? []), c]);
+  }
+  for (const [, cs] of [...cells].sort((p, q) => (p[0] < q[0] ? -1 : 1))) {
+    if (cs.length < 2) continue;
+    let r = rectXZ(r3(Math.min(...cs.map((c) => c.x)) - 0.5), r3(Math.min(...cs.map((c) => c.z)) - 0.5), r3(Math.max(...cs.map((c) => c.x)) + 0.5), r3(Math.max(...cs.map((c) => c.z)) + 0.5));
+    if (r.x1 - r.x0 < 1 || r.z1 - r.z0 < 1) continue;
+    if (out.some((o) => o.x0 < r.x1 && o.x1 > r.x0 && o.z0 < r.z1 && o.z1 > r.z0)) continue;
+    const tr = b.terrainRange(r);
+    if (tr.max - tr.min > 3) continue;
+    let bad = false;
+    for (let x = r.x0; x <= r.x1 + 1e-6 && !bad; x += 0.5)
+      for (let z = r.z0; z <= r.z1 + 1e-6 && !bad; z += 0.5) {
+        const rv = riverAt(b, x, z);
+        if (rv.d < rv.half + 0.05 || roadDistXZ(x, z) < half || clear.some((c) => Math.hypot(x - c.x, z - c.z) < c.r)) bad = true;
+      }
+    if (bad || b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue;
+    const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+    if (cs.length * BAMBOO.zoneArea < area) continue;
     b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
     out.push(r);
   }
@@ -921,7 +1202,17 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 }
 
 // ------------------------------------------------------------------------------------------------ build
+/** Milliseconds per phase of the last `buildAscent` (profiling). */
+export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  // (build phases timed into BUILD_PROFILE: ms per phase of the last build)
+  let tMark = performance.now();
+  for (const k of Object.keys(BUILD_PROFILE)) delete BUILD_PROFILE[k];
+  const mark = (name: string) => {
+    const t = performance.now();
+    BUILD_PROFILE[name] = (BUILD_PROFILE[name] ?? 0) + t - tMark;
+    tMark = t;
+  };
   const rng = new Rng(seed * 7919 + 13);
   const tc = newComposer();
   const B = ASCENT.bounds;
@@ -929,6 +1220,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // THE RELIEF (terrain coder, src/world/relief.ts): shelves, sheer bands between them, cuts, path floors, pads
   const info = ascentRelief(tc, ASCENT, new Rng(seed * 2654435 + 101));
   RELIEF.set(tc, info);
+  mark('relief');
   const hook = opts.landforms === undefined ? ascentLandforms(info) : opts.landforms;
   const { points: rp } = layoutRiver(ASCENT);
   const riverRec = { points: rp.map((q) => ({ x: q.x, y: q.z })), widths: rp.map(() => ASCENT.river.width), surfaceY: rp.map((q) => q.y), flow: 1.4 };
@@ -949,34 +1241,66 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the water (terrain coder): the river with its falls as steps, the mirror pond (a ring round the island); the
   // Empress's reflecting channel (mine: still, ankle deep — fire does not burn on it)
   const water = ascentWater(tc, ASCENT, info);
+  mark('water');
   const channel = ascentRivers().channel;
   tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
+  mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
   for (const r of [...water.reaches, water.pond, channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
+  mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
   for (const p of ASCENT.paths) stairs(b, p, 1100);
   shrineAlley(b, info);
   pondCrossing(b);
   // --- the arenas (Fort records, bosses), the path's torii (clear of the arenas'), the great trees, the camp
-  // each seal fills its cut to the rim (its top is the rim, not a landing below it: plan §11.2a)
+  // each seal is a TALL GATE across its cut (cut 1A-2b, the hard-line rule): two posts, a heavy lintel beam on them and
+  // the door leaves between (the leaves are `Fort.seal`). Its top — the lintel's — fills the cut to the rim and stands
+  // ≥ SEAL_RULE.over (7.5 m: the motor's vertical budget) over every standable surface on the arena's side within
+  // AIR_REACH_MAX + 2 m: the lower shelf's terrain, and the arena's decks (ruling P: ≤ floor + 4.5 m). The door's top lies
+  // under the lintel (no landing); the lintel is the line's only top.
   const seals: Record<string, Box3 | null> = {};
   for (const q of sealList) {
     const bx = q.box;
+    // (from the layout's shelves, not the noisy ground: the gate is the same on every seed — the closure judges it on
+    // the real terrain)
     let rim = bx.max.y;
     const wide = bx.max.x - bx.min.x >= bx.max.z - bx.min.z;
     for (let t = 0; t <= 1.0001; t += 0.1)
       for (const off of [-1.5, -0.75, 0.75, 1.5]) {
         const x = wide ? bx.min.x + (bx.max.x - bx.min.x) * t : (bx.min.x + bx.max.x) / 2 + off;
         const z = wide ? (bx.min.z + bx.max.z) / 2 + off : bx.min.z + (bx.max.z - bx.min.z) * t;
-        rim = Math.max(rim, b.th(x, z));
+        rim = Math.max(rim, info.shelf(x, z));
       }
-    seals[q.arena] = box3(bx.min.x, bx.min.y, bx.min.z, bx.max.x, r3(rim), bx.max.z);
+    const arena = stopOf(q.arena);
+    const g = info.shelfIndex((arena.pad!.x0 + arena.pad!.x1) / 2, (arena.pad!.z0 + arena.pad!.z1) / 2);
+    const cx = (bx.min.x + bx.max.x) / 2;
+    const cz = (bx.min.z + bx.max.z) / 2;
+    let low = arena.y + SEAL_RULE.deck;
+    for (let dx = -SEAL_RULE.radius; dx <= SEAL_RULE.radius; dx += 1)
+      for (let dz = -SEAL_RULE.radius; dz <= SEAL_RULE.radius; dz += 1) {
+        if (Math.hypot(dx, dz) > SEAL_RULE.radius) continue;
+        // (the arena side's shelves, to the floor + SEAL_RULE.ground: higher is a hillside its containment keeps away)
+        if (info.shelfIndex(cx + dx, cz + dz) <= g) low = Math.max(low, Math.min(info.shelf(cx + dx, cz + dz), arena.y + SEAL_RULE.ground));
+      }
+    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 2) / 2);
+    // the parts: posts 1 m at the span's ends, a 1 m lintel over all, the leaves between the posts — all over the seal's
+    // whole footprint (the leaves' top is covered everywhere)
+    const L = SEAL_RULE.lintel;
+    const P = SEAL_RULE.post;
+    const [a0, a1] = wide ? [bx.min.x, bx.max.x] : [bx.min.z, bx.max.z];
+    const [c0, c1] = wide ? [bx.min.z, bx.max.z] : [bx.min.x, bx.max.x];
+    const box = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number) => (wide ? box3(r3(u0), r3(y0), r3(v0), r3(u1), r3(y1), r3(v1)) : box3(r3(v0), r3(y0), r3(u0), r3(v1), r3(y1), r3(u1)));
+    const grp = SEAL_GROUP + sealList.indexOf(q);
+    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, bx.min.y - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
+    b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
+    seals[q.arena] = wide ? box3(r3(a0 + P), bx.min.y, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, bx.min.y, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
   const forts = buildArenas(b, seals);
+  mark('stairs+arenas');
   spawnGate(b);
   riverCrossings(b);
   toriiAlong(b);
@@ -996,9 +1320,12 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   wallEndPosts(b);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
   buildLines(b);
+  mark('structures+lines');
   // --- enemies, the start, checkpoints
   b.nextNinjaId(100);
   placeEnemies(b);
+  ambushScreens(b);
+  mark('enemies');
   const first = path('grove').points;
   // the player starts ON the road, 8 m in front of the closed gate, looking down the road (the view axis)
   b.playerStart(SPAWN_AXIS.from[0], SPAWN_AXIS.from[1], yawTo(SPAWN_AXIS.to[0] - SPAWN_AXIS.from[0], SPAWN_AXIS.to[1] - SPAWN_AXIS.from[1]));
@@ -1021,6 +1348,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       cz: SPAWN_GROVE.cz,
       rx: SPAWN_GROVE.rx,
       rz: SPAWN_GROVE.rz,
+      // (the floor is bounded by the accept rule below — wall to wall, gate to reveal — so no thinning fringe inside it)
+      shape: 'box',
       paths: [road],
       pathWidth: 3.6,
       clearings: [{ ...GLADE }],
@@ -1035,15 +1364,21 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
-    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0),
+    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0) && !inRevealClearing(b, x, z, R) && !farBankBeforeReveal(b, x, z),
     60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
-  // the worn earth paths are edged with small stones (decor, no collider) on both sides
+  revealBank(b, new Rng(seed * 211 + 5));
+  mark('bamboo');
+  // the worn earth paths are edged with small stones (decor, no collider) on both sides; the verge is planted
   pathEdgeRocks(b, new Rng(seed * 131 + 17));
+  vergePlanting(b, new Rng(seed * 173 + 41));
+  mark('edging+verge');
   foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
+  mark('foliage');
   // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
   plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
+  mark('slopeForest');
   // (where a road thicket reaches the slide band's foot, the slope forest gives way: no slope decor inside a thicket)
   {
     const th = b.zones.filter((z) => z.kind === 'thicket');
@@ -1063,6 +1398,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // solid inscribed in it (runnable / grab faces, seals and ≤ 0.5 m boxes stay)
   const rocksRounded = roundRocks(b);
   void rocksRounded;
+  // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
+  dropCrowdedTrees(b);
+  mark('landformRocks+round');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
   for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
@@ -1070,7 +1408,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
+  mark('zones');
   const level = b.build(bounds, backdrop);
+  level.terrain.arenaEdges = arenaEdgesOf(level.terrain, info);
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
@@ -1081,6 +1421,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   level.sections = ascentSections(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  mark('finish');
   void forts;
   void BOSS_IDS;
   return level;
@@ -1098,10 +1439,25 @@ function ascentSections(level: Level): NonNullable<Level['sections']> {
     return leg ? LEGS.indexOf(leg) : 0;
   };
   const add = (id: string, name: string, x: number, z: number, yaw: number, skip = skipAt(x, z)) => {
-    // feet on the highest ground under the body's footprint (a section on a sloping road stands clear of it)
-    const top0 = phys.terrainHeight(x, z) + 6;
-    const g = Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => phys.groundHeight(x + dx, z + dz, top0).y));
-    out.push({ id, name, pos: { x: r3(x), y: r3(g + FEET_LIFT), z: r3(z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
+    // feet on the highest ground under the body's footprint (a section on a sloping road stands clear of it) — at the
+    // nearest spot along its facing (± 1.5 m) where that is the ground under its centre too (a level stand)
+    const foot = (px: number, pz: number) => {
+      const top0 = phys.terrainHeight(px, pz) + 6;
+      const g = Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => phys.groundHeight(px + dx, pz + dz, top0).y));
+      return { g, level: g - phys.groundHeight(px, pz, top0).y <= 0.04 };
+    };
+    let best = { x, z, ...foot(x, z) };
+    for (let k = 1; k <= 6 && !best.level; k++)
+      for (const sgn of [-1, 1]) {
+        const px = x + Math.sin(yaw) * 0.25 * k * sgn;
+        const pz = z + Math.cos(yaw) * 0.25 * k * sgn;
+        const f = foot(px, pz);
+        if (f.level) {
+          best = { x: px, z: pz, ...f };
+          break;
+        }
+      }
+    out.push({ id, name, pos: { x: r3(best.x), y: r3(best.g + FEET_LIFT), z: r3(best.z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
   };
   /** The point `s` metres along a path (negative: from its end), facing along it. */
   const along = (id: string, s: number): [number, number, number] => {
