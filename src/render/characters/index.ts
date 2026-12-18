@@ -35,19 +35,34 @@ class ActorInk {
   private coats: T.ShaderMaterial[];
   private pending = 0;
   private lastAnim?: CharacterView['anim'];
-  // Time belongs to this incarnation, not the reusable actor id. Don't
-  // decimate portals, new moves or cleaver hand-offs. At low display rates
-  // flush early, before the next skip would exhaust the scarf's 67 ms cap.
+  private lastYaw = 0;
+  // Only quiet, grounded poses are eligible. Forget eligibility while a
+  // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     this.pending += dt;
+    const quiet =
+      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
+      v.grounded &&
+      v.awareness === 'unaware' &&
+      !v.exposed &&
+      !v.aim &&
+      !v.telegraph &&
+      !v.telegraphCommitted &&
+      !v.attackPhase &&
+      !v.feint &&
+      !v.charge &&
+      !v.phased;
+    // Moving a boss root alone would drag its world-locked feet. Rotation
+    // and starts/stops matter even when the current velocity is zero.
+    const planted = this.kind === 'shogun' || this.variant === 'heavy';
     if (
       offBeat &&
+      quiet &&
       this.lastAnim === v.anim &&
+      (!planted || (v.yaw === this.lastYaw && this.root.position.equals(v.pos))) &&
       this.pending + dt <= 0.067 &&
       (v.presence ?? 1) === 1 &&
       this.previousPresence === 1 &&
-      v.anim !== 'dead' &&
-      !(v.boss === 'banditKing' && v.telegraph === 'throw') &&
       this.root.position.distanceToSquared(v.pos) <= 0.36
     ) {
       // The scarf is a scene sibling, unlike the pelt. Translate the drawn
@@ -58,9 +73,13 @@ class ActorInk {
       this.wash.flash.value = clamp(v.hitFlash, 0, 1);
       return;
     }
-    this.lastAnim = v.anim;
-    this.update(v, this.pending, time);
-    this.pending = 0;
+    this.lastAnim = quiet ? v.anim : undefined;
+    this.lastYaw = v.yaw;
+    // A long frame after a skip may still exceed the cloth substep budget.
+    // Keep the excess for the next sample instead of silently losing time.
+    const step = Math.min(0.067, this.pending);
+    this.pending -= step;
+    this.update(v, step, time);
   }
   constructor(
     readonly kind: CharacterKind,

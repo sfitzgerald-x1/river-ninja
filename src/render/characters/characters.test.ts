@@ -121,6 +121,80 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('keeps off-beat danger cues, later contacts and exposure changes at full rate', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    me.pos.x = 99;
+    const v: CharacterView = { ...hero(), id: 4, kind: 'ninja', ninjaClass: 'archer' };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    let tick = 0;
+    const sync = () => renderer.sync([me, v], FIXED_DT, ++tick * FIXED_DT);
+    try {
+      sync();
+      v.telegraph = 'shoot';
+      sync();
+      v.telegraph = undefined;
+      sync();
+      expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(3);
+      for (const anim of ['bowDraw', 'attack', 'thrust', 'knockdown', 'cast'] as const) {
+        v.anim = anim;
+        v.aim = anim === 'bowDraw' ? { x: 1, y: 0, z: 0 } : null;
+        v.animProgress = 0;
+        sync();
+        if (v.aim) v.aim.y = 0.35;
+        v.animProgress = 0.5;
+        sync();
+        expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
+      }
+      v.kind = 'shogun';
+      v.boss = 'hollowRonin';
+      v.anim = 'idle';
+      sync();
+      const coat = (scene.getObjectByName('shogun')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
+        .material;
+      for (const exposed of [true, false, true, false]) {
+        v.exposed = exposed;
+        sync();
+        expect(coat.uniforms.spectral.value).toBe(exposed ? 0 : 1);
+      }
+      v.boss = 'banditKing';
+      v.height = 2.6;
+      sync();
+      for (let i = 0; i < 6; i++) {
+        v.pos.z += 0.05;
+        sync();
+      }
+      expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('retains scarf time across two skipped frames and a 50 ms hitch', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', id: 4 },
+      me = hero();
+    me.pos.x = 99;
+    const spy = vi.spyOn(Scarf.prototype, 'update');
+    let t = 0;
+    try {
+      for (const dt of [FIXED_DT, FIXED_DT, FIXED_DT, 0.05]) renderer.sync([me, v], dt, (t += dt));
+      me.pos.x = 0;
+      renderer.sync([me, v], FIXED_DT, (t += FIXED_DT));
+      const deltas = spy.mock.calls.filter(([a]) => a === v).map((call) => call[3]);
+      expect(deltas).toHaveLength(3);
+      expect(Math.max(...deltas)).toBeLessThanOrEqual(0.067);
+      expect(deltas.reduce((a, b) => a + b, 0)).toBeCloseTo(t, 9);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
   it.each(['banditKing', 'dragonEmpress', 'hollowRonin'] as const)(
     'keeps %s LOD integration bounded across distance bands',
     async (boss) => {
@@ -157,7 +231,8 @@ describe('3D character renderer', () => {
           }
         }
         const steps = spy.mock.calls.filter(([view]) => view === v).map(([, dt]) => dt);
-        expect(Math.max(...steps)).toBeCloseTo(4 * FIXED_DT);
+        expect(steps).toHaveLength(72);
+        expect(Math.max(...steps)).toBeCloseTo(2 * FIXED_DT);
         expect(steps.reduce((a, b) => a + b, 0)).toBeCloseTo(time);
       } finally {
         spy.mockRestore();
