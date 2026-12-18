@@ -429,6 +429,36 @@ v2: climbing pursuers on climbable faces.
   staggers; alert → searching → unaware returns to post; steering jumps a 1 m block and refuses deep water; two Sims
   share no squad state. Deterministic (`Rng` seeded by spawn id).
 
+### Pursuit through the parkour space (enemies v3 — user: "enemy assassins should be able to chase you onto roofs and such")
+
+A ninja that has perceived the player on something it cannot walk to follows through the same parkour space, with a
+reduced set of the player's moves. No shared motor: every move is a planned, swept, collision-checked manoeuvre like
+the v2 climb (full body volume validated against solids, hazards and living bodies before and during the move; abort
+safely when it stops being valid).
+
+- **Nav graph** (`enemies/nav.ts`, built once per `PhysicsWorld` from `Level.solids` + terrain, cached, deterministic;
+  no data from World needed): *surfaces* = the terrain and every solid top a ninja can stand on (footprint fits,
+  headroom, not a hazard); *links* between surfaces, each a validated manoeuvre with a cost in seconds:
+  | Link | Rule (same as the player where it makes sense) |
+  |---|---|
+  | step / walk | ≤ 0.4 m, existing steering |
+  | hop-up | ledge ≤ hop apex − 0.15 m: jump onto it |
+  | ledge grab + mantle | any solid's top edge within hop apex + reach (≈ 3.7 m above the feet): hop, hang, pull up (0.5 s) — house roofs (3.5 m), low walls, crates |
+  | wall-run up | PLAIN (non-climbable) wall, edge up to ≈ 5 m: run at it, run up ≤ 3 m, grab the edge, mantle. Never on trees |
+  | climb | `climbable` face of any height: hop ONTO it (climbs start in the air), climb, mantle (v2) |
+  | leap | gap ≤ 5 m between two tops at run speed, landing not more than 1 m higher; ballistic arc swept |
+  | drop | step off an edge onto a surface ≤ 10 m below, never into a hazard |
+- **Who goes:** up to 2 pursuers in transit per squad (two `climb` tokens; they prefer different links, so the player
+  is flanked), the others cover from below as throwers (perch rule) and follow one at a time as tokens free. With two
+  ninjas on the player's surface the squad re-forms there: ring slots are clipped to that surface.
+- **Fair:** a pursuer's commitment is visible and audible (hop `jump` event, 'wallRun' / 'climb' / 'mantle' anims; a
+  short shout on the first commit of a chase); any hit knocks a ninja off a wall, a hang, a mantle or a leap (it falls,
+  0.6 s stagger on landing); a dodge roll through a hanging / mantling ninja kicks it off without damage; a ninja that
+  arrives on the player's surface needs 0.6 s to get its footing and no slash may be telegraphed on a surface until
+  0.8 s after the first arrival there. Perception rules are unchanged: they chase what they perceived, search the
+  surface when they lose you, and go home by links (they can always get back down).
+- **Out of scope for v3:** tree perches (a 0.7 m trunk top fits one body — throwers handle it), the shogun.
+
 ### POC `pages/enemies.html` (port 5176)
 
 Third-person on the test range with its ninja groups plus a 4-ninja squad near the spawn. Player = `StubPlayer` with a
