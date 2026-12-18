@@ -4,7 +4,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { escapeAnalysis } from './landforms';
-import { buildAscentPreview, containmentReport, designatedOpen, foliageCoverage, sightClearance, VALLEY_WALL, viewAxis, VIEW_LANE } from './relief';
+import { RiverIndex } from './water';
+import { buildAscentPreview, containmentReport, designatedOpen, foliageCoverage, reliefFeatures, sheerFaces, sightClearance, valleySections, viewAxis, VIEW_LANE } from './relief';
 import { ascent1ADraft } from './relief.draft';
 import { validateLevel } from './validate';
 
@@ -22,22 +23,34 @@ describe('the tight valley (cut 1A)', () => {
       // the floor-width profile along the road: walkable ground (≤ 45°, within 1.5 m of the floor's level) round the
       // road's x, per 10 m of z
       const prof: string[] = [];
+      // (the river on the floor counts as floor: its banks are the channel's, not the valley's)
+      const rivs = lv.rivers.map((r) => new RiverIndex(r, 12));
+      const wet = (x: number, z: number) => rivs.some((r) => {
+        const h = r.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 2.5;
+      });
       for (let z0 = tv.gateZ; z0 < tv.revealZ; z0 += 10) {
         let mn = Infinity;
+        let minAt = '';
         let mx = 0;
         for (let z = z0 + 1; z < Math.min(z0 + 10, tv.revealZ); z += 2) {
           const c = tv.cx(z);
-          const fy = hf.height(c, z);
+          // (the floor's level: the road's height there — the river's channel lies lower)
+          const rp = L.paths.find((q) => q.id === 'grove')!.points.reduce((m, q) => (Math.abs(q[2] - z) < Math.abs(m[2] - z) ? q : m));
+          const fy = Math.max(hf.height(c, z), rp[1]);
           let a = c;
           let b = c;
-          while (a > c - 60 && hf.height(a - 0.5, z) < fy + 1.5 && hf.slopeDeg(a - 0.5, z) <= 45) a -= 0.5;
-          while (b < c + 60 && hf.height(b + 0.5, z) < fy + 1.5 && hf.slopeDeg(b + 0.5, z) <= 45) b += 0.5;
+          // (the floor: walkable ground under the toe's top — it rolls a little, the river's channel in it)
+          while (a > c - 60 && hf.height(a - 0.5, z) < fy + 3.5 && (hf.slopeDeg(a - 0.5, z) <= 45 || wet(a - 0.5, z))) a -= 0.5;
+          while (b < c + 60 && hf.height(b + 0.5, z) < fy + 3.5 && (hf.slopeDeg(b + 0.5, z) <= 45 || wet(b + 0.5, z))) b += 0.5;
+          if (b - a < mn) minAt = `z ${z.toFixed(0)}: x ${a}…${b} (c ${c.toFixed(1)}, fy ${fy.toFixed(1)})`;
           mn = Math.min(mn, b - a);
           mx = Math.max(mx, b - a);
         }
         prof.push(`z ${z0.toFixed(0)}…${(z0 + 10).toFixed(0)}: ${mn.toFixed(0)}–${mx.toFixed(0)} m`);
-        if (z0 >= tv.gateZ + 20) {
-          expect(mn, `floor at z ${z0}`).toBeGreaterThanOrEqual(28);
+        // (on the spawn rise the river's little gorge takes the east side of the floor: from 40 m past the spawn on)
+        if (z0 >= L.stops.find((q) => q.kind === 'spawn')!.centre[1] + 40) {
+          expect(mn, `floor at ${minAt}`).toBeGreaterThanOrEqual(24);
           expect(mx, `floor at z ${z0}`).toBeLessThanOrEqual(52);
         }
       }
@@ -47,19 +60,33 @@ describe('the tight valley (cut 1A)', () => {
         const fy = hf.height(c, z);
         let a = c;
         let b = c;
-        while (a > c - 30 && hf.height(a - 0.5, z) < fy + 1.5) a -= 0.5;
-        while (b < c + 30 && hf.height(b + 0.5, z) < fy + 1.5) b += 0.5;
+        // (the road's level between the hillsides' toes; the river's gorge beside it lies lower and is the arch's)
+        while (a > c - 30 && Math.abs(hf.height(a - 0.5, z) - fy) < 1.5) a -= 0.5;
+        while (b < c + 30 && Math.abs(hf.height(b + 0.5, z) - fy) < 1.5) b += 0.5;
         return b - a;
       })();
-      expect(gateW).toBeLessThanOrEqual(14);
-      // the walls: a VALLEY_WALL cliff from the floor's edge (≥ 8.2 m over the floor anywhere along the stretch)
-      let lowest = Infinity;
-      for (let z = tv.gateZ + 2; z < tv.revealZ - 10; z += 4)
-        for (const sd of [-1, 1]) {
-          const x = tv.cx(z) + sd * (tv.width(z) / 2 + 2.5);
-          lowest = Math.min(lowest, hf.height(x, z) - hf.height(tv.cx(z), z));
-        }
-      expect(lowest, 'wall over the floor').toBeGreaterThanOrEqual(8.2);
+      expect(gateW).toBeLessThanOrEqual(17); // the gate's 12 m between its posts + the water arch
+      // THE CARVED SIDES (1A-2): every 10 m of road, both sides — a walkable toe, then the slide band (no 2 m pitch
+      // under 53° inside it, ≥ 14 m of rise: beyond any chain from the toe), the sides ≥ 30 m over the road within 60 m;
+      // the hillsides' ends round down into the reveal (its last 40 m only look up). The 25°-up look hits a valley side
+      // above the bamboo (≥ 11 m over the road) within 60 m, both sides.
+      const sec = valleySections(lv, p.info, 10);
+      const body = sec.filter((q) => q.at[1] < tv.revealZ - 40);
+      for (const q of body) {
+        expect(q.slideMinDeg, `slide band at s ${q.s} side ${q.side}`).toBeGreaterThanOrEqual(53);
+        expect(q.slideRise, `slide rise at s ${q.s} side ${q.side}`).toBeGreaterThanOrEqual(14);
+        expect(q.top, `side top at s ${q.s} side ${q.side}`).toBeGreaterThanOrEqual(30);
+      }
+      // (the lead's stations: from the spawn to the glade)
+      const glade = L.stops.find((q) => q.kind === 'camp')!.pad!;
+      const looks = sec.filter((q) => q.at[1] <= glade.z1);
+      for (const q of looks) expect(q.rayHit && q.rayHit.y >= 11, `the 25° look at s ${q.s} side ${q.side}: ${JSON.stringify(q.rayHit)}`).toBe(true);
+      const lowest = Math.min(...body.map((q) => q.slideRise));
+      // no face steeper than 70° taller than 4 m outside the declared features (the gate's rock, the river's gorge under
+      // the spawn rise, the falls, the cuts, the shelf steps, the level edge)
+      const feats = reliefFeatures(p.info);
+      const faces = sheerFaces(lv, feats.inFeature).filter((f) => f.z >= tv.gateZ - 2 && f.z <= tv.revealZ + 25);
+      expect(faces.map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`)).toEqual([]);
       // the reach flood from the spawn: nothing behind the gate, nothing up on the walls
       const cont = containmentReport(lv, L, p.info);
       const valley = cont.find((c) => c.arena === 'valley')!;
@@ -91,7 +118,7 @@ describe('the tight valley (cut 1A)', () => {
         return Math.hypot(cx - ax.from[0] - ux * t, cz - ax.from[2] - uz * t) < VIEW_LANE && so.box.max.y - hf.height(cx, cz) > 0.5;
       });
       console.log(
-        `1A seed ${seed}: gate ${gateW.toFixed(1)} m; walls ≥ ${lowest.toFixed(1)} m over the floor (VALLEY_WALL ${VALLEY_WALL}); floor ${prof.join(' · ')}\n` +
+        `1A seed ${seed}: gate ${gateW.toFixed(1)} m; slide band ≥ ${lowest.toFixed(1)} m of rise, ${Math.min(...body.map((q) => q.slideMinDeg)).toFixed(0)}–${Math.max(...body.map((q) => q.slideMaxDeg)).toFixed(0)}°, toe ${Math.min(...body.map((q) => q.toeRise)).toFixed(1)}–${Math.max(...body.map((q) => q.toeRise)).toFixed(1)} m ≤ ${Math.max(...body.map((q) => q.toeMaxDeg)).toFixed(0)}°, top ≥ ${Math.min(...body.map((q) => q.top)).toFixed(0)} m; 25° look (spawn → glade, ${looks.length} looks) hits ${Math.min(...looks.map((q) => q.rayHit?.r ?? 99)).toFixed(0)}–${Math.max(...looks.map((q) => q.rayHit?.r ?? 0)).toFixed(0)} m out, ≥ ${Math.min(...looks.map((q) => q.rayHit?.y ?? 0)).toFixed(1)} m up; floor ${prof.join(' · ')}\n` +
           `  stretch coverage ${covered}/${cells} = ${((covered / Math.max(1, cells)) * 100).toFixed(1)} % (canes ${canes}, undergrowth ${under}); valley flood ${valley.reached} cells, crossed ${valley.crossed}; view lane solids ${inLane.length}`,
       );
       // THE REVEAL: from the road's last bamboo-edge point (eye 1.6 m) the first fort's camp (its centre 2 m up, its

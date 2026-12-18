@@ -15,7 +15,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { LevelBuilder } from './builder';
 import { tree, type TreeKind } from './forest';
 import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, roundRocks, siteField, type LandformOptions } from './landforms';
-import { fbm, ridged, valueNoise } from './noise';
+import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
@@ -175,11 +175,34 @@ function sightLines(layout: AscentLayout): [number, number, number, number][] {
   return sightTargets(layout).map((s) => [s.from[0], s.from[2], s.to[0], s.to[2]]);
 }
 
+/** The spawn stands on a RISE above the first arena's level (1A-2: an overlook over the bamboo): it is a hill of the
+ *  lowest shelf (its group reaches up to it), never a level that would chain the shelves into one. Null otherwise. */
+function spawnRise(layout: AscentLayout): { y: number; a1y: number } | null {
+  const sp = layout.stops.find((q) => q.kind === 'spawn');
+  const a1 = layout.stops.find((q) => q.boss && q.pad);
+  if (!sp || !a1 || sp.y <= a1.y || sp.centre[1] >= a1.centre[1]) return null;
+  return { y: sp.y, a1y: a1.y };
+}
+
+/** The river's width (m) at a course point: the valley's river south of the first arena (1A-2, 5 m), else the layout's. */
+const hasValley = new WeakMap<AscentLayout, boolean>();
+export function riverWidthAt(layout: AscentLayout, z: number): number {
+  const a1 = layout.stops.find((q) => q.boss && q.pad);
+  let v = hasValley.get(layout);
+  if (v === undefined) hasValley.set(layout, (v = !!tightValley(layout)));
+  return a1?.pad && v && z < a1.pad.z0 + 5 ? VALLEY_RIVER_W : layout.river.width;
+}
+/** The valley river's width (1A-2) and its wading depth. */
+export const VALLEY_RIVER_W = 5;
+const VALLEY_RIVER_DEPTH = 0.55;
+
 /** The profile stops (levels), south → north. */
 function levelsOf(layout: AscentLayout): { z: number; y: number; id: string }[] {
   const kinds = new Set(['spawn', 'camp', 'arena', 'pond', 'temple']);
+  const rise = spawnRise(layout);
   return layout.stops
     .filter((s) => kinds.has(s.kind) || !!s.pad)
+    .filter((s) => !(rise && s.kind === 'spawn'))
     .map((s) => ({ z: s.pad ? (s.pad.z0 + s.pad.z1) / 2 : s.centre[1], y: s.y, id: s.id }))
     .sort((a, b) => a.z - b.z);
 }
@@ -250,7 +273,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let k = 0; k <= n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      mark(x - layout.river.width / 2 - FLOOR_MARGIN, x + layout.river.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
+      const rw = riverWidthAt(layout, z) / 2;
+      mark(x - rw - FLOOR_MARGIN, x + rw + FLOOR_MARGIN, z - 2, z + 2);
     }
   }
   mark(pond.centre[0] - pond.rx - 14, pond.centre[0] + pond.rx + 14, pond.centre[1] - pond.rz - 10, pond.centre[1] + pond.rz + 10);
@@ -322,6 +346,11 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const g = groups[groups.length - 1];
     if (g && y - g.hi <= RAMP_MAX) g.hi = y;
     else groups.push({ lo: y, hi: y });
+  }
+  {
+    const rise = spawnRise(layout);
+    const g0 = rise ? groups.find((g) => g.lo - 0.01 <= rise.a1y && rise.a1y <= g.hi + 0.01) : undefined;
+    if (rise && g0) g0.hi = Math.max(g0.hi, rise.y);
   }
   const thresholds = groups.slice(1).map((g, k) => (groups[k].hi + g.lo) / 2);
   const groupOf = (y: number) => thresholds.filter((t) => y >= t).length;
@@ -839,27 +868,39 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     return { l, m, u, t };
   };
   void a3;
-  /** The valley wall e m beyond the side slope's top: three sheer faces (9–12 m over 2.4 m) with ledges 3–6 m deep
-   *  between them (trees on the ledges), then the high country rising to a broken skyline of ridged peaks and notches. */
-  const wallUp = (e: number, x: number, z: number): number => {
-    const FACE = 1;
-    let h = 0;
-    let pos = 0;
-    for (let k = 0; k < 3; k++) {
-      const fh = 10.5 + 1.5 * valueNoise(x / 37 + k * 5.1, z / 37, seed + 61 + k);
-      if (e < pos + FACE) return h + fh * ((e - pos) / FACE);
-      h += fh;
-      pos += FACE;
-      const lw = 4.5 + 1.5 * valueNoise(x / 29 + k * 3.7, z / 29, seed + 71 + k);
-      if (e < pos + lw) return h + 0.12 * (e - pos);
-      h += 0.12 * lw;
-      pos += lw;
-    }
-    const over = e - pos;
-    const peaks = 42 * Math.max(0, ridged(x, z, seed + 81, 70, 3) - 0.35) + 10 * fbm(x, z, seed + 83, 30, 2);
-    return h + 0.4 * over + Math.max(0, peaks) * smoothstep(4, 30, over);
+  /** THE CARVED VALLEY SIDE (1A-2, the user: "a valley doesnt have these sheer cliffs with sharp edges"; the lead's three
+   *  bands) at d m beyond the floor edge: (i) a concave TOE of talus and bank, 3.5 m of rise over 6.5 m (≤ 39°, walkable,
+   *  curving out of the floor); (ii) the SLIDE BAND, 56–64° (noise; steeper than the motor's walk limit: he slides back
+   *  down) for 26 m of rise (+ up to 8 m on the outside of a bend, ± 3 m of noise) — far beyond any jump chain from the
+   *  toe; (iii) a ROUNDED CREST: the slope eases to level over 14 m, then the high country with a soft, noisy skyline.
+   *  `bonus` adds rise (the outside of a bend). */
+  const carved = (d: number, x: number, z: number, bonus = 0): number => {
+    if (d <= 0) return 0;
+    const T = CARVE.toeRise;
+    const dT = CARVE.toeRun;
+    if (d < dT) return T * Math.pow(d / dT, 1.5);
+    const th = (CARVE.slideDeg + CARVE.slideNoise * clamp(valueNoise(x / 23, z / 23, seed + 91), -1, 1)) * (Math.PI / 180);
+    const tn = Math.tan(th);
+    const R = CARVE.slideRise + bonus + 3 * clamp(valueNoise(x / 31, z / 31, seed + 93), -1, 1);
+    const e = d - dT;
+    const dS = R / tn;
+    if (e < dS) return T + e * tn;
+    const c = e - dS;
+    const Lc = CARVE.crestRun;
+    if (c < Lc) return T + R + tn * c - (tn / (2 * Lc)) * c * c;
+    const over = c - Lc;
+    return T + R + (tn * Lc) / 2 + 0.12 * over + 6 * fbm(x, z, seed + 95, 40, 3) * smoothstep(0, 12, over);
   };
-  /** The valley side at distance d (m) beyond the floor edge. */
+  /** The valley wall e m beyond the walkable side slope's top (every leg; the lead's ruling: no sheer cliff on a valley
+   *  side): the carved side's slide band (56–64°, 26 ± 3 m of rise) and its rounded crest — no toe (the side slope is
+   *  the walkable part), no ledge, no face. */
+  const wallUp = (e: number, x: number, z: number): number => (e <= 0 ? 0 : carved(e + CARVE.toeRun, x, z) - CARVE.toeRise);
+  /** Rise bonus on the outside of the tight valley's bends (m): up to 8 m where the road turns at radius ≤ 25 m. */
+  const bendBonus = (x: number, z: number): number => {
+    if (!tv) return 0;
+    const sd = x < tv.cx(z) ? -1 : 1;
+    return 8 * clamp((-sd * tv.curve(z)) / 0.04, 0, 1);
+  };
   /** The valley side at distance d (m) beyond the floor edge; `flat` (0…1) fades the walkable side slope out (near a
    *  containment line: the slope's top would be a launch point over the step) — the wall keeps its faces, lower. */
   const side = (d: number, z: number, x: number, flat = 0): number => {
@@ -869,13 +910,26 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     // reach of the floor); behind the gate the same rock
     // (its top is broken rock: ± 3 m of ridged relief, no flat to read as a plateau)
     const massif = (dd: number) => VALLEY_WALL + Math.min(1.6 * Math.max(dd, 0), 16) + 0.05 * Math.max(dd - 10, 0) + 4 * fbm(x, z, seed + 17, 14, 3) * smoothstep(10, 16, dd);
-    if (tv && z < tv.gateZ - 1.5) return massif(d);
+    // behind the gate: rock (the gate's declared feature: the gatehouse spans the throat, the rock closes behind it)
+    // (+ 12 m: the spawn stands on a rise 10 m over the culvert's water the shelf behind the gate follows)
+    if (tv && z < tv.gateZ - 1.5) return massif(d) + 12;
     if (d <= 0) return 0;
-    // (no blend at the reveal: the walls END there in a sheer face — a ramp would be a way up onto them)
-    if (tv && z <= tv.revealZ) return massif(d);
-    // THE REVEAL: for VALLEY_OPEN m past the walls' end the valley opens (low ground ≤ 3 m over the floor right across:
-    // the walls step back, and the massif's end face stands ≥ 9 m over everything within a chain's reach of it)
-    if (tv && z <= tv.revealZ + VALLEY_OPEN) return Math.min(sideOpen(d, z, x, flat), VALLEY_WALL - 9);
+    // the tight valley's sides: carved hillsides (toe, slide band, rounded crest)
+    // (toward the reveal the hillsides END: within 40 m of it their height is capped by a slope rising away from it at
+    // the slide band's angle — the spur's end falls to the reveal's low band, never a face across the valley)
+    // (the end's own pitch is 68°: where it meets the slide band the spur's crest still falls at > 53° — a ridge
+    // between two planes is gentler than either)
+    if (tv && z <= tv.revealZ) return Math.min(carved(d, x, z, bendBonus(x, z)), 3 + Math.tan((CARVE.endDeg * Math.PI) / 180) * (tv.revealZ - z));
+    // THE REVEAL: for VALLEY_OPEN m past the sides' end the valley opens (low ground ≤ 3 m over the floor right across);
+    // the hillsides' ends round down into it as spurs at the slide band's angle (no end face)
+    if (tv && z <= tv.revealZ + VALLEY_OPEN + 60) {
+      const zr = tv.revealZ;
+      const tn = Math.tan((CARVE.endDeg * Math.PI) / 180);
+      // (a low band ≤ 2 m right across for 12 m (rule C: nothing in A1's margin stands 2.6 m over its floor) — the view from the bamboo's end to the camp and the bridge — then the
+      // open valley's own sides rise out of it along the road at the slide band's angle)
+      const cap = 2 + tn * Math.max(0, z - zr - (VALLEY_OPEN - 8));
+      return Math.min(sideOpen(d, z, x, flat), cap);
+    }
     return sideOpen(d, z, x, flat);
   };
   const sideOpen = (d: number, z: number, x: number, flat = 0): number => {
@@ -1311,7 +1365,7 @@ export interface AscentWater {
   /** Every fall (the pond spill included): its lip (upper surface), its foot (the pool's surface), the flow direction
    *  (unit, x / z), half its width, its drop — `Level.falls` (World Art draws the waterfall from it). */
   falls: AscentFall[];
-  /** South of this z (the tight valley's reveal) the river runs in a closed gorge outside the valley: no way on. */
+  /** South of this z (behind the spawn's gate) the river runs in a closed culvert through the rock: no way on. */
   closedBelowZ: number | null;
   pond: River;
   depths: number[];
@@ -1484,8 +1538,7 @@ const DEPTH = { run: 0.85, plunge: 2.4, pond: 2 };
 export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: ReliefInfo): AscentWater {
   const { points: rp, fallAfter } = layoutRiver(layout);
   const pond = layout.pond;
-  const width = layout.river.width;
-  const depths = rp.map(() => DEPTH.run);
+  const depths = rp.map((p) => (riverWidthAt(layout, p.z) === VALLEY_RIVER_W ? VALLEY_RIVER_DEPTH : DEPTH.run));
   const plunges: AscentWater['plunges'] = [];
   for (const k of fallAfter) {
     const drop = rp[k].y - rp[k + 1].y;
@@ -1496,7 +1549,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // interpolated surface up the fall — the hazard returns him to safe ground first)
   [...plunges].sort((a, b) => b.drop - a.drop).slice(0, 2).forEach((p) => (p.hazard = true));
   for (const p of plunges) if (info.containD[clamp(Math.round((p.z - tc.originZ) / tc.cellSize), 0, tc.rows - 1) * tc.cols + clamp(Math.round((p.x - tc.originX) / tc.cellSize), 0, tc.cols - 1)] < 6) p.hazard = true;
-  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map(() => width), surfaceY: rp.map((p) => p.y), flow: 1.4 };
+  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map((p) => riverWidthAt(layout, p.z)), surfaceY: rp.map((p) => p.y), flow: 1.4 };
   const inPond = (x: number, z: number, grow = 0) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
   const prev = tc.riverShaper;
   const before = tc.heights;
@@ -1686,7 +1739,42 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     });
   }
   const rough = roughenCliffs(tc, info, [...reaches, pondRec]);
-  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.revealZ - 2 : null, pond: pondRec, depths, plunges, rough };
+  benchRoads(tc, info, [...reaches, pondRec]);
+  // THE CARVED VALLEY HAS NO FACE (1A-2): from the gate to 80 m past the reveal, outside the declared features, no
+  // 2 m step steeper than 67° — where two carved surfaces meet (a hillside's end and the open valley's side, a bend's
+  // rise) the higher vertex comes down to 67°
+  if (info.tight) {
+    const tv = info.tight;
+    const feats = reliefFeatures(info);
+    const HH = tc.heights; // (the carve replaced the array: the live one)
+    const lim = Math.tan((67 * Math.PI) / 180) * tc.cellSize;
+    const C = tc.cols;
+    const R = tc.rows;
+    // (until nothing moves: a lowered vertex can leave the one above it steep in turn; ≤ 40 passes)
+    let changed = 1;
+    for (let pass = 0; pass < 40 && changed > 0; pass++) {
+      changed = 0;
+      for (let r = 0; r < R; r++) {
+        const z = tc.originZ + r * tc.cellSize;
+        if (z < tv.gateZ - 1 || z > tv.revealZ + 80) continue;
+        for (let c = 0; c < C; c++) {
+          const x = tc.originX + c * tc.cellSize;
+          const i = r * C + c;
+          if (feats.inFeature(x, z) || info.pathD[i] < 3) continue;
+          let m = Infinity;
+          if (c > 0) m = Math.min(m, HH[i - 1]);
+          if (c < C - 1) m = Math.min(m, HH[i + 1]);
+          if (r > 0) m = Math.min(m, HH[i - C]);
+          if (r < R - 1) m = Math.min(m, HH[i + C]);
+          if (HH[i] - m > lim) {
+            HH[i] = m + lim;
+            changed++;
+          }
+        }
+      }
+    }
+  }
+  return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
 }
 
 /** What `roughenCliffs` did: vertices raised for the broken skyline, buttress vertices, cliff vertices painted rock. */
@@ -2317,7 +2405,7 @@ export interface Biome {
 export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number, z: number) => Biome {
   const hf = new Heightfield(terrain);
   const layout = info.layout;
-  const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map(() => layout.river.width), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
+  const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map((p) => riverWidthAt(layout, p.z)), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
   const pond = layout.pond;
   const gates = layout.paths.find((p) => p.id === 'thousand-gates');
   const sightLines = sightTargets(layout);
@@ -2327,7 +2415,7 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   return (x: number, z: number): Biome => {
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
-    if (info.pathD[i] < 1) return { kind: 'none', density: 0, noClimbable: true };
+    if (info.pathD[i] < 0.4) return { kind: 'none', density: 0, noClimbable: true }; // (the path and its rock edging; the fringe starts there)
     // roughened crags and buttresses: bare rock
     if (info.cliffs?.[i]) return { kind: 'rock', density: 0, noClimbable: true };
     // the lower valley's walls (the tight valley to A1's shelf + 60 m): nothing climbable on a ledge ≥ 6 m over the floor
@@ -2450,7 +2538,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const sites = layoutSites(layout);
   const bounds = box3(B.x0, -40, B.z0, B.x1, 220, B.z1);
   const { points } = layoutRiver(layout);
-  const riverRec: River = { points: points.map((p) => ({ x: p.x, y: p.z })), widths: points.map(() => layout.river.width), surfaceY: points.map((p) => p.y), flow: 1.4 };
+  const riverRec: River = { points: points.map((p) => ({ x: p.x, y: p.z })), widths: points.map((p) => riverWidthAt(layout, p.z)), surfaceY: points.map((p) => p.y), flow: 1.4 };
   const hook = opts.landforms === false ? null : ascentLandforms(info);
   const ctx: LandformCtx = { rng: new Rng(seed * 104729 + 9), sites, river: riverRec, bounds };
   if (hook?.shapeTerrain) hook.shapeTerrain(tc, ctx);
@@ -2550,6 +2638,7 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
     for (let x = B.x0 + 4; x < B.x1 - 4; x += 6) {
       const px = x + rng.range(0, 6);
       const pz = z + rng.range(0, 6);
+      if (pz > B.z1 - 2 || px > B.x1 - 2) continue;
       const bm = biome(px, pz);
       if (bm.kind === 'none' || bm.kind === 'meadow' || bm.kind === 'rock' || rng.next() > bm.density) continue;
       // within reach of a containment line nothing climbable grows: bamboo (decor) instead of a tree
@@ -2570,7 +2659,7 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
         // (walk-through lanes every 8 m both ways, 2.4 m wide: a grove always has a 1.6 m corridor through it — the
         // draw above is kept so the rest of the forest is unchanged)
         const lane = (v: number) => ((v % 8) + 8) % 8 < 2.4;
-        if (lane(px) || lane(pz)) continue;
+        if (!info.tight?.onFloor(px, pz) && (lane(px) || lane(pz))) continue;
         const arr = bamboo.get(key) ?? [];
         arr.push([px, pz]);
         bamboo.set(key, arr);
@@ -3343,6 +3432,8 @@ export interface TightValley {
   /** The floor's centre x and width at z (12 m at the gate, 30 m 17 m on, 42 m from 37 m on). */
   cx(z: number): number;
   width(z: number): number;
+  /** The road's curvature (1/m; + where it bends toward + x) at z: the outside of a bend stands tallest. */
+  curve(z: number): number;
   /** Inside the valley's walkable floor (z between the gate and the reveal, x within the floor). */
   onFloor(x: number, z: number): boolean;
   /** Within the stretch (gate − 4 … reveal), walls and floor. */
@@ -3350,6 +3441,8 @@ export interface TightValley {
 }
 /** Cliff height (m over the floor) of the tight valley's walls: ≥ the hard line's 8.2 m over the undulating floor. */
 export const VALLEY_WALL = 12;
+/** The carved valley side's three bands (1A-2): toe rise / run, slide band angle (± 4° of noise) and rise, crest run. */
+export const CARVE = { toeRise: 3.5, toeRun: 6.5, slideDeg: 62, slideNoise: 3, endDeg: 68, slideRise: 26, crestRun: 14 } as const;
 /** Depth (m, along the road) of the open band past the tight valley's end (the reveal). */
 export const VALLEY_OPEN = 20;
 
@@ -3389,7 +3482,7 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     if (hit !== undefined) return hit;
     let sum = 0;
     let n = 0;
-    for (let dz = -15; dz <= 15; dz += 1.5) {
+    for (let dz = -6; dz <= 6; dz += 1.5) {
       const zz = clamp(z + dz, gateZ, revealZ);
       sum += roadX(zz);
       n++;
@@ -3398,24 +3491,12 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     cxs.set(key, v);
     return v;
   };
-  const base = (z: number) => {
-    const s = z - gateZ;
-    // (design widths: the cliffs' foot cells take ≈ 2 m a side, so the walkable floor is ≈ 4 m narrower — 30 m by 18 m
-    // on, 42 m from 38 m on)
-    return s <= 3 ? 12 : s < 18 ? 12 + (22 * (s - 3)) / 15 : s < 38 ? 34 + (12 * (s - 18)) / 20 : 46;
-  };
-  const width0 = (z: number): number => {
-    let w = base(z);
-    // the glade (and the spawn pad) always on the floor with 3 m to spare
-    for (const st of [camp, sp]) {
-      const P = st?.pad;
-      if (P && z >= P.z0 - 3 && z <= P.z1 + 3) w = Math.max(w, 2 * Math.max(cx0(z) - P.x0, P.x1 - cx0(z)) + 6);
-    }
-    return w;
-  };
-  // the river runs outside the valley's west (or east) wall: the floor keeps ≥ 8 m of rock between it and the channel
+  // THE CARVED VALLEY (1A-2, the user: "carve the path out of the valley"; the lead: the toe begins 10–20 m from the
+  // road's edge): the floor is the road ± 13 m (12 m at the gate's throat: posts at x 56 / 68 + the water arch to 71),
+  // widened to hold the river (+ 3 m of bank beyond its water) and the glade / the spawn pad (+ 3 m), never wider than
+  // the road ± 22 m
+  const ROAD_HALF = 13;
   const rpts = layout.river.points;
-  const hwR = layout.river.width / 2;
   const riverX = (z: number): number | null => {
     for (let k = 0; k + 1 < rpts.length; k++) {
       const [ax, , az] = rpts[k];
@@ -3424,15 +3505,45 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     }
     return null;
   };
-  const edges = (z: number): [number, number] => {
-    let lo = cx0(z) - width0(z) / 2;
-    let hi = cx0(z) + width0(z) / 2;
+  const edgesRaw = (z: number): [number, number] => {
+    const c = cx0(z);
+    const sGate = z - gateZ;
+    const half = sGate <= 3 ? 6 : sGate < 18 ? 6 + ((ROAD_HALF - 6) * (sGate - 3)) / 15 : ROAD_HALF;
+    let lo = c - half;
+    let hi = c + half;
+    if (sGate <= 6) hi = Math.max(hi, 71.5); // the water arch beside the gate (x 68…71)
     const rx = riverX(z);
-    if (rx !== null) {
-      if (rx < cx0(z)) lo = Math.max(lo, rx + hwR + 8);
-      else hi = Math.min(hi, rx - hwR - 8);
+    if (rx !== null && sGate > 3) {
+      const hw = VALLEY_RIVER_W / 2 + 3;
+      lo = Math.min(lo, rx - hw);
+      hi = Math.max(hi, rx + hw);
     }
-    return [lo, hi];
+    for (const st of [camp, sp]) {
+      const P = st?.pad;
+      if (P && z >= P.z0 - 3 && z <= P.z1 + 3) {
+        lo = Math.min(lo, P.x0 - 3);
+        hi = Math.max(hi, P.x1 + 3);
+      }
+    }
+    return [Math.max(lo, c - 22), Math.min(hi, c + 22)];
+  };
+  // (in plan the edges move ≤ 0.6 m per m of z: a widening for the glade or the river eases in — the side never
+  // turns its slide band to face along the road)
+  const edgeCache = new Map<number, [number, number]>();
+  const edges = (z: number): [number, number] => {
+    const key = Math.round(z * 2);
+    const hit = edgeCache.get(key);
+    if (hit) return hit;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let dz = -16; dz <= 16; dz += 1) {
+      const [l, h] = edgesRaw(z + dz);
+      lo = Math.min(lo, l + 0.6 * Math.abs(dz));
+      hi = Math.max(hi, h - 0.6 * Math.abs(dz));
+    }
+    const v: [number, number] = [lo, hi];
+    edgeCache.set(key, v);
+    return v;
   };
   const cx = (z: number) => {
     const [lo, hi] = edges(z);
@@ -3442,11 +3553,22 @@ export function tightValley(layout: AscentLayout): TightValley | null {
     const [lo, hi] = edges(z);
     return hi - lo;
   };
+  // the road's curvature (1/m, + where it bends toward + x): the OUTSIDE of a bend stands tallest
+  const curve = (z: number): number => {
+    const h = 6;
+    const a = cx0(z - h);
+    const b = cx0(z);
+    const c2 = cx0(z + h);
+    const d1 = (c2 - a) / (2 * h);
+    const d2 = (c2 - 2 * b + a) / (h * h);
+    return d2 / Math.pow(1 + d1 * d1, 1.5);
+  };
   return {
     gateZ,
     revealZ,
     cx,
     width,
+    curve,
     onFloor: (x, z) => z >= gateZ - 1.5 && z <= revealZ && Math.abs(x - cx(z)) <= width(z) / 2,
     inStretch: (x, z) => z >= gateZ - 30 && z <= revealZ && Math.abs(x - cx(clamp(z, gateZ, revealZ))) <= width(clamp(z, gateZ, revealZ)) / 2 + 30,
   };
@@ -3865,7 +3987,6 @@ export function plantUndergrowth(
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
       if (covered[k] || blocked[k] || under[k] >= 2) continue;
-      if (under[k] >= 1 && od.d[k] > FOLIAGE.near) continue;
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
       if (near && !near(x, z)) continue;
@@ -3907,7 +4028,8 @@ export function plantUndergrowth(
       const tags = bm.kind === 'meadow' ? ['grass', 'grass', 'shrub'] : bm.kind === 'rock' || bm.kind === 'pine' ? ['shrub', 'fern', 'grass'] : ['fern', 'fern', 'shrub'];
       // the TAPER: full cover (two items) within FOLIAGE.near m of the path or any open edge — the fringe the player
       // looks at; one item further out (the trees carry the far field); scaled by the FOLIAGE.density knob
-      const want = Math.max(1, Math.round((od.d[k] <= FOLIAGE.near ? 2 : 1) * FOLIAGE.density));
+      // (the bamboo valley's floor — biome bamboo ≥ 0.85 — is full cover wall to wall: the lead's 1A rule)
+      const want = Math.max(1, Math.round((od.d[k] <= FOLIAGE.near || (bm.kind === 'bamboo' && bm.density >= 0.85) ? 2 : 1) * FOLIAGE.density));
       for (let n = under[k]; n < want; n++) {
         const ox = n === 0 ? -0.5 : 0.5;
         const tag = tags[rng.int(0, tags.length - 1)];
@@ -3915,4 +4037,248 @@ export function plantUndergrowth(
       }
     }
   return added;
+}
+
+// ---------------------------------------------------------------------------------------------- the carved valley's evidence
+export interface ValleySection {
+  /** Distance (m) along the road from the gate, the station, the side (−1 left of the heading, +1 right). */
+  s: number;
+  at: [number, number];
+  side: -1 | 1;
+  /** Distance (m) from the road's centre to the toe's foot (ground 0.5 m over the road's height). */
+  footD: number;
+  toeRise: number;
+  toeMaxDeg: number;
+  slideRise: number;
+  slideMinDeg: number;
+  slideMaxDeg: number;
+  /** The side's height over the road 40 m out, and its top within 60 m. */
+  at40: number;
+  top: number;
+  /** The 25°-up look test: the ray from the eye (road + 1.7 m) hits terrain within 60 m, that far out and that high. */
+  rayHit: { r: number; y: number } | null;
+}
+
+/** Road stations every `every` m from the gate to the reveal (the grove road, then the toll road). */
+function valleyStations(layout: AscentLayout, every: number, toZ: number): { s: number; x: number; z: number; y: number; hx: number; hz: number }[] {
+  const pts: { x: number; y: number; z: number }[] = [];
+  for (const id of ['grove', 'toll-road']) for (const q of layout.paths.find((p) => p.id === id)?.points ?? []) pts.push(pl(q));
+  const out: { s: number; x: number; z: number; y: number; hx: number; hz: number }[] = [];
+  let acc = 0;
+  let next = 0;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const a = pts[k];
+    const b = pts[k + 1];
+    const L = Math.hypot(b.x - a.x, b.z - a.z);
+    if (L < 1e-6) continue;
+    while (next <= acc + L) {
+      const t = (next - acc) / L;
+      const z = a.z + (b.z - a.z) * t;
+      if (z > toZ) return out;
+      out.push({ s: next, x: a.x + (b.x - a.x) * t, z, y: a.y + (b.y - a.y) * t, hx: (b.x - a.x) / L, hz: (b.z - a.z) / L });
+      next += every;
+    }
+    acc += L;
+  }
+  return out;
+}
+
+/**
+ * THE CARVED VALLEY'S SECTIONS (1A-2, the lead's validator): at road stations every `every` m from the gate to the reveal,
+ * both sides, out along the road's normal: where the toe starts, its rise and steepest pitch (over 2 m), the slide band's
+ * rise and its flattest / steepest pitch (over 2 m: the grid's own spacing), the height 40 m out, the top within 60 m,
+ * and the 25°-up look test (from the eye at road + 1.7 m).
+ */
+export function valleySections(level: Level, info: ReliefInfo, every = 10): ValleySection[] {
+  const tv = info.tight;
+  if (!tv) return [];
+  const hf = new Heightfield(level.terrain);
+  const out: ValleySection[] = [];
+  for (const st of valleyStations(info.layout, every, tv.revealZ - 4)) {
+    if (st.z < tv.gateZ + 6) continue;
+    for (const side of [-1, 1] as const) {
+      // the section runs across the valley (along x: the sides are carved across it); the look test along the road's
+      // normal (left / right of its heading)
+      const h = (r: number) => hf.height(st.x + side * r, st.z) - st.y;
+      const nx = side * st.hz;
+      const nz = -side * st.hx;
+      const hn = (r: number) => hf.height(st.x + nx * r, st.z + nz * r) - st.y;
+      let r = 0;
+      while (r < 60 && h(r) < 0.5) r += 0.5;
+      const footD = r;
+      // toe: until the 2 m pitch exceeds 50°
+      const pitch = (q: number) => (Math.atan2(h(q + 2) - h(q), 2) * 180) / Math.PI;
+      let toeMax = 0;
+      const toe0 = h(footD);
+      while (r < 60 && pitch(r) <= 50) {
+        toeMax = Math.max(toeMax, pitch(r));
+        r += 0.5;
+      }
+      const toeRise = h(r) - toe0 + 0.5;
+      const slide0 = h(r);
+      let sMin = 90;
+      let sMax = 0;
+      const r0 = r;
+      while (r < 60 && pitch(r) > 50) {
+        sMax = Math.max(sMax, pitch(r));
+        if (r - r0 >= 2 && pitch(r + 2) > 50) sMin = Math.min(sMin, pitch(r)); // (the band's inside, not its ends)
+        r += 0.5;
+      }
+      const slideRise = h(r) - slide0;
+      let top = -Infinity;
+      for (let q = 0; q <= 60; q += 1) top = Math.max(top, h(q));
+      let rayHit: ValleySection['rayHit'] = null;
+      const tan25 = Math.tan((25 * Math.PI) / 180);
+      for (let q = 1; q <= 60; q += 0.5)
+        if (hn(q) >= 1.7 + tan25 * q) {
+          rayHit = { r: q, y: hn(q) };
+          break;
+        }
+      out.push({ s: st.s, at: [+st.x.toFixed(1), +st.z.toFixed(1)], side, footD, toeRise, toeMaxDeg: toeMax, slideRise, slideMinDeg: sMin === 90 ? 0 : sMin, slideMaxDeg: sMax, at40: h(40), top, rayHit });
+    }
+  }
+  return out;
+}
+
+/** The validator's face rule: outside the declared features no terrain face steeper than `maxDeg` taller than `maxH` m
+ *  (a run of grid cells, each steeper than maxDeg, along x or z). Returns the faces found (location, height). */
+export function sheerFaces(level: Level, exempt: (x: number, z: number) => boolean, maxDeg = 70, maxH = 4): { x: number; z: number; h: number }[] {
+  const t = level.terrain;
+  const C = t.cols;
+  const R = t.rows;
+  const cs = t.cellSize;
+  const H = t.heights;
+  const steep = Math.tan((maxDeg * Math.PI) / 180) * cs;
+  const out: { x: number; z: number; h: number }[] = [];
+  for (const [dc, dr] of [[1, 0], [0, 1]]) {
+    for (let r = 0; r + dr < R; r++)
+      for (let c = 0; c + dc < C; c++) {
+        // the foot of a run: this step is steep and the one before it is not
+        const i = r * C + c;
+        const j = (r + dr) * C + c + dc;
+        const d = H[j] - H[i];
+        if (Math.abs(d) < steep) continue;
+        const sg = Math.sign(d);
+        const pc = c - dc;
+        const pr = r - dr;
+        if (pc >= 0 && pr >= 0 && sg * (H[i] - H[pr * C + pc]) >= steep) continue;
+        let k = 0;
+        let rise = 0;
+        let cc = c;
+        let rr = r;
+        while (cc + dc < C && rr + dr < R) {
+          const a = H[rr * C + cc];
+          const b = H[(rr + dr) * C + cc + dc];
+          if (sg * (b - a) < steep) break;
+          rise += sg * (b - a);
+          cc += dc;
+          rr += dr;
+          k++;
+        }
+        if (rise <= maxH) continue;
+        const x = t.originX + (c + dc / 2) * cs;
+        const z = t.originZ + (r + dr / 2) * cs;
+        // (a declared feature at either end of the run, or under its middle)
+        if (exempt(x, z) || exempt(t.originX + c * cs, t.originZ + r * cs) || exempt(t.originX + cc * cs, t.originZ + rr * cs)) continue;
+        out.push({ x, z, h: rise });
+      }
+  }
+  return out;
+}
+
+/** A declared rock feature where a sheer face is the story (the lead: "a real gorge / cliff only as a declared
+ *  feature"): the validator's face rule exempts it. */
+export interface ReliefFeature {
+  kind: 'gorge' | 'cliff';
+  name: string;
+  rect: Rect;
+}
+/**
+ * The ascent's declared rock features: every fall (± 12 m: the fall's gorge), the close-quarters cuts (the slot ravine
+ * and the free cut, ± 4 m), the rock behind the spawn gate, the river's little gorge under the spawn rise (from the
+ * gate's water arch to where its banks fall under 4 m), the level's edge (14 m), and — until they are carved — the
+ * shelf steps between the arenas' shelves (± 3 m of the step line; legs 2–4).
+ */
+export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFeature: (x: number, z: number) => boolean } {
+  const L = info.layout;
+  const B = L.bounds;
+  const list: ReliefFeature[] = [];
+  const { points, fallAfter } = layoutRiver(L);
+  for (const k of fallAfter) {
+    const f = points[k];
+    list.push({ kind: 'gorge', name: `fall at (${f.x.toFixed(0)}, ${f.z.toFixed(0)})`, rect: { x0: f.x - 12, z0: f.z - 12, x1: f.x + 12, z1: f.z + 12 } });
+  }
+  for (const c of info.cuts) {
+    const [w0, , , w3] = c.wall;
+    const ln = c.lane;
+    const rect = c.axis === 'z' ? { x0: w0 - 4, z0: ln.z0 - 4, x1: w3 + 4, z1: ln.z1 + 4 } : { x0: ln.x0 - 4, z0: w0 - 4, x1: ln.x1 + 4, z1: w3 + 4 };
+    list.push({ kind: 'gorge', name: `cut ${c.name}`, rect });
+  }
+  const tv = info.tight;
+  if (tv) {
+    list.push({ kind: 'cliff', name: 'the rock behind the spawn gate (and where it meets the hillsides)', rect: { x0: B.x0, z0: B.z0, x1: B.x1, z1: tv.gateZ + 8 } });
+    const sp = L.stops.find((q) => q.kind === 'spawn');
+    if (sp) {
+      const zTo = sp.centre[1] + 40;
+      const rp = points.filter((p) => p.z >= tv.gateZ - 4 && p.z <= zTo);
+      if (rp.length) {
+        const xs = rp.map((p) => p.x);
+        list.push({ kind: 'gorge', name: "the river's gorge under the spawn rise", rect: { x0: Math.min(...xs) - VALLEY_RIVER_W / 2 - 6, z0: tv.gateZ - 4, x1: Math.max(...xs) + VALLEY_RIVER_W / 2 + 6, z1: zTo } });
+      }
+    }
+  }
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 14, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 14, z0: B.z0, x1: B.x1, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 14, x1: B.x1, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z0 + 14 } });
+  const inRect = (x: number, z: number) => list.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
+  return { list, inFeature: (x, z) => inRect(x, z) || info.boundaryDistance(x, z) < 3 };
+}
+
+/** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
+ *  the downhill shoulder falls at 34°. */
+export const BENCH = { margin: 0.6, cutDeg: 60, fillDeg: 34, reach: 6 } as const;
+/**
+ * THE ROAD IS CARVED (1A-2, the lead's ruling): every path is a CUT-AND-FILL BENCH — level across its width + 0.6 m each
+ * side at the path's own height; uphill of it a cut bank rising at 60° until it meets the ground (on the valley floor a
+ * few decimetres, into a toe up to 1.5 m); downhill a shoulder falling at 34° until it meets the ground. Over water (the
+ * bridges, the ford, the stepping stones) the ground is left to the river; within 22 m of a hard line and in the declared
+ * gorges / cuts the ground stays as the containment rule set it. Runs after the carve and the roughening.
+ */
+export function benchRoads(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): void {
+  const H = tc.heights;
+  const C = tc.cols;
+  const R = tc.rows;
+  const cs = tc.cellSize;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  const feats = reliefFeatures(info);
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const tCut = Math.tan((BENCH.cutDeg * Math.PI) / 180);
+  const tFill = Math.tan((BENCH.fillDeg * Math.PI) / 180);
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const i = r * C + c;
+      const d = info.pathD[i];
+      if (!(d < BENCH.margin + BENCH.reach)) continue;
+      const x = tc.originX + c * cs;
+      const z = tc.originZ + r * cs;
+      // (not at the hard lines — a stair's cut walls and rims stay as the containment rule set them — nor in a declared
+      // gorge / cut)
+      if (info.containD[i] < 22 || feats.inFeature(x, z)) continue;
+      // (the pond and its island: the crossing is bridges and stones over the water — the island's mound stays)
+      const pd = info.layout.pond;
+      if (((x - pd.centre[0]) / (pd.rx + 6)) ** 2 + ((z - pd.centre[1]) / (pd.rz + 6)) ** 2 < 1) continue;
+      // (pads and annexes keep their own flat height)
+      if (pads.some((q) => x >= q.x0 - 1 && x <= q.x1 + 1 && z >= q.z0 - 1 && z <= q.z1 + 1)) continue;
+      if (idx.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 1.5;
+      }))
+        continue;
+      const y = info.pathY[i];
+      const e = Math.max(0, d - BENCH.margin);
+      if (e <= 0) H[i] = y;
+      else if (H[i] > y) H[i] = Math.min(H[i], y + e * tCut);
+      else H[i] = Math.max(H[i], y - e * tFill);
+    }
 }
