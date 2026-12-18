@@ -58,7 +58,7 @@ export const EMPRESS_AI = {
   guardBlock: 1.4, // m round each guard that the always-a-path grid treats as blocked
   guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
   fireLead: 0.6, // s before her release she takes the second token / a heavy strike this close to landing holds the release
-  fireTail: 0.5, // s after her last fire has landed / lit she keeps the second token
+  fireTail: 1.0, // s after her last fire has landed / lit she keeps the second token (E4: 0.5 → 1.0 s, adopted)
   releaseHoldMax: 0.8, // s she may keep charging past her charge time while a guard's strike is about to land
   sprintPushMul: 0.15, // a sprint-attack push barely moves her
   cutCooldown: 2.0,
@@ -427,6 +427,7 @@ export class EmpressActor implements BossActor {
     this.castCd = TUNE.castCooldown;
     this.setAct('drop');
     this.vel = { x: 0, y: 0, z: 0 };
+    this.grounded = this.levH <= 0.05; // in the air (her hover height): she falls under gravity
     void ctx;
   }
 
@@ -1524,8 +1525,9 @@ export class EmpressActor implements BossActor {
       case 'hop':
         return 'jump';
       case 'stagger':
-      case 'drop':
         return 'stagger';
+      case 'drop':
+        return this.grounded ? 'stagger' : 'fall'; // a broken cast: falling under gravity, then the stun on the ground
       case 'flinch':
         return 'hurt';
       default: {

@@ -207,11 +207,17 @@ describe('breaks, reach and the punish windows', () => {
 
   it('breakShurikens (4) shuriken hits in one levitation break the cast: she drops, stunned breakStun s (× 1.5 damage)', () => {
     const w = forced('fan');
-    w.run(3, () => w.input(), () => levitating(w));
+    w.run(3, () => w.input(), () => w.empress.debug().act === 'charge'); // fully up: the break drops her from her hover height
     expect(levitating(w)).toBe(true);
     for (let i = 0; i < EMPRESS.levitate.breakShurikens; i++) deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: "shuriken", damage: 8, knockback: 1 }));
     expect(w.empress.debug().act).toBe('drop');
     expect(w.empress.stats.breaks).toBe(1);
+    // a broken cast: 'fall' while she drops under gravity, 'stagger' once she has landed for the stun
+    w.step();
+    expect(w.empress.view().anim).toBe('fall');
+    w.run(1.0, undefined, () => w.empress.view().anim === 'stagger');
+    expect(w.empress.view().anim).toBe('stagger');
+    expect(w.empress.view().grounded).toBe(true);
     w.run(0.6);
     expect(w.empress.pos.y).toBeLessThan(0.2);
     const hp = w.empress.hp();
