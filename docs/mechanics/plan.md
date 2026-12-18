@@ -1057,7 +1057,8 @@ postions. I find the wall running and jumping to be very nice, I want to feel in
 - **Kinds and payoffs** — the payoff is always real and visible from the main path:
   ENTRY (the way into an arena) · OPENER (a perch above a squad: drop attack or plunge on an unaware guard) · FLANK
   (comes out behind or above an archer post) · SHORTCUT (skips a fight or a long stair: run time is the score) · CACHE
-  (ends at an ink cache: restores ONE pip, never above the maximum; one per stretch between arenas, four in the run).
+  (ends at an ink cache: restores ONE pip, never above the maximum — `PlayerActor.heal(1)`; at full HP the cache stays
+  and nothing is emitted; one per stretch between arenas, four in the run).
 - **Where.** A lesson line before the first squad (one wall run over a shallow stream by the spawn grove: failing is
   wet feet). Every squad on the path has at least one OPENER or FLANK line; every stretch has one SHORTCUT and one
   CACHE. Arenas: the Bandit King and the Empress keep their walk-in gates and each gets an optional high ENTRY that
@@ -1069,8 +1070,11 @@ postions. I find the wall running and jumping to be very nice, I want to feel in
 - **Forgiving.** No kill volume or deep-water hazard under or within 3 m of any line; a fall lands on walkable ground
   or shallow water, at most 15 s of walking from the line's start. Mandatory lines use every move at ≤ 65 % of the
   motor's measured limit, optional ones at ≤ 85 %.
-- **Readable.** Surfaces meant for a wall run or kick carry tag `runnable`, intended ledges `grab`; the renderer marks
-  them (ink-stroke banners on walls, prayer-flag lines over gaps, worn chalk on ledges — decor kind `routeMarker`).
+- **Readable.** Each move names the surface it uses (`ParkourStep.solidId` / `zoneId`); wall and ledge roles are
+  DERIVED from those ids — authors never overwrite `Solid.tag` (a roof's tag feeds the roof graph). A move's `at` is its
+  feet endpoint (it starts at the previous `at`, or `route.start`; the last equals `route.end`); a `gap` says which reach
+  it needs (`mode: 'jump' | 'doubleJump' | 'airDash'`). The renderer marks lines with decor kind `routeMarker` (ink-stroke
+  banners on walls, prayer-flag lines over gaps — which may hang in the air — worn chalk on ledges).
   The start of every line is visible from the path, and its end from its start.
 - **Numbers.** `MOTOR_REACH` (shared; measured by the movement suite on the budgeted motor, with a test that fails if
   the motor drifts): wall-run length and height change at run and sprint speed, gap widths for jump / double jump /

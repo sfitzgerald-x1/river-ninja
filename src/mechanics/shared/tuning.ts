@@ -488,6 +488,7 @@ export const ARCHER = {
   // run-up ≈ 73 % and lets a sneak timed to the turn through (12 of 12 at 5.5 / 12). Only posts with `watch` scan.
   watchDwell: 12, // s facing its watched route
   postDwell: 6, // s facing its post yaw (looking away from the route): the sneak window
+  distractDwell: 6, // s a POSTED lookout keeps looking at a distraction (a thrown shuriken's impact) without walking; measured: at 3.5 s the route is unwatched 3.6 s and a far-side throw opens 0 of 3 routes, at 6 s it is 6.1 s and 2 of 3. A second distraction restarts it once; then one full scan before the next.
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,
