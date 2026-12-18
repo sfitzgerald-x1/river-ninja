@@ -17,7 +17,7 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, type CharacterView } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
@@ -184,11 +184,188 @@ describe('3D character renderer', () => {
     for (const [comboIndex, suffix] of ['A', 'B', 'C'].entries()) {
       b.pose({ ...v, comboIndex, animProgress: 0.92 }, 0);
       const clip = library.clips.get('Sword_Light_' + suffix)!;
-      expect(b.mixer.existingAction(clip)?.time).toBeCloseTo(0.92 * clip.duration);
+      const recovery = b.mixer.existingAction(clip)!.time / clip.duration;
+      expect(recovery).toBeGreaterThan(0.9);
+      expect(recovery).toBeLessThan(1);
       expect(a.parts.handR.matrixWorld.equals(first)).toBe(true);
     }
     a.dispose();
     b.dispose();
+  });
+  it('puts the fastest forward sword sweep on the first damaging tick of the live combo and aerial', () => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    r.pose(v, FIXED_DT);
+    // Successive buffered attacks cancel recovery on tick 10. Sample the
+    // rendered blade with the incoming locomotion/attack fade still enabled.
+    for (const [anim, comboIndex, duration, tick, frames] of [
+      ['swipe', 0, 0.3, 4, 10],
+      ['swipe', 1, 0.32, 4, 10],
+      ['swipe', 2, 0.5, 8, 18],
+      ['airSwipe', 0, 0.3, 3, 12],
+    ] as const) {
+      const prev = new T.Vector3(),
+        distances: number[] = [];
+      for (let i = 0; i < frames; i++) {
+        const animTime = i * FIXED_DT;
+        r.pose({ ...v, anim, comboIndex, animTime, animProgress: animTime / duration }, FIXED_DT);
+        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+        distances.push(i ? tip.distanceTo(prev) : 0);
+        if (i === tick) expect(tip.z).toBeGreaterThan(0.7);
+        prev.copy(tip);
+      }
+      expect(distances.indexOf(Math.max(...distances)), `${anim} ${comboIndex}`).toBe(tick);
+    }
+    r.dispose();
+  });
+  it('uses matching windup, first active and recovery frames, including enemy throw and fallback', () => {
+    for (const [kind, telegraph, anim, name, contact] of [
+      ['ninja', 'slash', 'attack', 'Sword_Heavy_A', 0.65],
+      ['ninja', 'throw', 'throw', 'OverhandThrow', 0.22],
+      ['shogun', 'sweep', 'sweep', 'Sword_Heavy_A', 0.65],
+      ['shogun', 'slam', 'slam', 'Sword_GroundPound', 0.263],
+      ['shogun', 'thrust', 'thrust', 'Sword_Dash', 0.203],
+      ['shogun', 'slash', 'attack', 'Sword_UpperCut', 0.31],
+      ['shogun', undefined, 'slam', 'Sword_GroundPound', 0.263],
+    ] as const) {
+      const r = new Rig(library, kind),
+        v = { ...hero(), kind, height: BODY_SIZE[kind].height };
+      const clip = library.clips.get(name)!;
+      r.pose({ ...v, anim: 'windup', telegraph, animProgress: 1 }, FIXED_DT);
+      if (telegraph) expect(r.mixer.existingAction(clip)?.time).toBeCloseTo(contact * clip.duration);
+      expect(r.drawn).toBe(telegraph !== 'throw');
+      r.pose({ ...v, anim }, FIXED_DT);
+      const action = r.mixer.existingAction(clip)!;
+      expect(action.time).toBeCloseTo(contact * clip.duration);
+      if (anim !== 'throw') {
+        r.pose({ ...v, anim, animProgress: 1 }, FIXED_DT);
+        const end = action.time;
+        r.pose({ ...v, anim: 'recover' }, FIXED_DT);
+        expect(action.time).toBeCloseTo(end);
+        expect(end).toBeGreaterThan(contact * clip.duration);
+      }
+      r.dispose();
+    }
+  });
+  it('keeps both feet on the uninterrupted sprint cycle throughout a moving throw', () => {
+    const v = hero(),
+      run = new Rig(library, 'player'),
+      thrower = new Rig(library, 'player');
+    v.anim = 'sprint';
+    v.vel.z = 12.5;
+    for (let i = -10; i <= 30; i++) {
+      v.animTime = (i + 10) * FIXED_DT;
+      run.pose(v, FIXED_DT);
+      const throwing = i >= 0 && i < 27;
+      thrower.pose(
+        throwing
+          ? { ...v, anim: 'throw', aim: { x: 0.6, y: 0, z: 0.8 }, animProgress: i / 27, animTime: i * FIXED_DT }
+          : v,
+        FIXED_DT,
+      );
+      for (const joint of ['hips', 'footL', 'footR'] as const)
+        expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
+      expect(thrower.yaw).toBe(run.yaw);
+      if (i === 6) {
+        const dir = new T.Vector3()
+          .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
+          .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
+          .normalize();
+        expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
+      }
+      if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+    }
+    thrower.dispose();
+    run.dispose();
+  });
+  it.each([30, 60, 144])('keeps a moving lateral fold at idle and walking speed at %i Hz', (hz) => {
+    const brush = brushTexture(),
+      scarf = new Scarf(washes(brush), true, false),
+      v = hero(),
+      neck = new T.Vector3(0, 1.42, 0);
+    for (const speed of [0, 1.26]) {
+      v.vel.z = speed;
+      let low = Infinity,
+        high = -Infinity;
+      for (let i = 0; i < 3 * hz; i++) {
+        neck.z += speed / hz;
+        scarf.update(v, neck, 0, 1 / hz, i / hz);
+        if (i < hz) continue;
+        const tip = scarf.points.at(-1)!;
+        expect(tip.x).toBeLessThan(-1);
+        expect(tip.z).toBeLessThan(neck.z - 1);
+        const fold = scarf.points[13].y - (neck.y + tip.y) / 2;
+        low = Math.min(low, fold);
+        high = Math.max(high, fold);
+      }
+      expect(high - low).toBeGreaterThan(0.24);
+    }
+    scarf.dispose();
+    brush.dispose();
+  });
+  it('constrains the entire scarf ribbon while sprinting along either wall', () => {
+    const brush = brushTexture(),
+      scarf = new Scarf(washes(brush), true, false),
+      v = hero();
+    v.anim = 'wallRun';
+    v.grounded = false;
+    v.vel.z = 12.5;
+    for (const side of [-1, 1]) {
+      v.wallNormal = { x: side, y: 0, z: 0 };
+      for (let i = 0; i < 60; i++) {
+        v.pos.z += v.vel.z * FIXED_DT;
+        scarf.update(v, new T.Vector3(0, 1, v.pos.z), 0, FIXED_DT, i * FIXED_DT);
+        const pos = scarf.mesh.geometry.attributes.position;
+        for (let k = 0; k < pos.count; k += 2)
+          if (side * pos.getX(k) < -BODY_SIZE.player.radius + 0.106 - 1e-6)
+            throw Error(`scarf crossed wall on tick ${i}`);
+      }
+    }
+    scarf.dispose();
+    brush.dispose();
+  });
+  it('keeps the swim hood, shoulders and scarf at the surface while feet stay submerged', () => {
+    const r = new Rig(library, 'player'),
+      brush = brushTexture(),
+      scarf = new Scarf(washes(brush), true, false);
+    const v = hero();
+    v.anim = 'swim';
+    v.grounded = false;
+    v.pos.y = -0.45;
+    v.vel.z = 3.5;
+    for (let i = 0; i < 120; i++) {
+      v.animTime = i * FIXED_DT;
+      v.pos.z += v.vel.z * FIXED_DT;
+      r.pose(v, FIXED_DT);
+      const height = (name: Joint) => r.parts[name].matrixWorld.elements[13] + v.pos.y;
+      expect(height('hood')).toBeGreaterThan(0.1);
+      expect(Math.max(height('upperR'), height('upperL'))).toBeGreaterThan(0);
+      expect(height('bootL')).toBeLessThan(0);
+      const neck = new T.Vector3(0, 0, -0.24).applyMatrix4(r.parts.neck.matrixWorld).add(v.pos);
+      scarf.update(v, neck, 0, FIXED_DT, v.animTime);
+      const tip = scarf.points.at(-1)!;
+      expect(tip.y).toBeGreaterThan(0);
+      expect(tip.y).toBeLessThan(0.21);
+    }
+    scarf.dispose();
+    brush.dispose();
+    r.dispose();
+  });
+  it('leans into a water skim without changing sprint feet or carrying lean back onto land', () => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'sprint';
+    v.vel.z = 12;
+    v.animTime = 0.3;
+    r.pose(v, 0);
+    const dry = r.parts.hood.matrixWorld.clone(),
+      foot = r.parts.footR.matrixWorld.clone();
+    r.pose({ ...v, anim: 'waterSkim' }, 0);
+    expect(r.parts.hood.matrixWorld.elements[14]).toBeGreaterThan(dry.elements[14] + 0.02);
+    expect(r.parts.footR.matrixWorld.equals(foot)).toBe(true);
+    r.pose(v, 0);
+    expect(r.parts.hood.matrixWorld.equals(dry)).toBe(true);
+    r.dispose();
   });
   it('scrubs the Shogun phase roar without accumulating or leaking additive bone rotations', () => {
     const r = new Rig(library, 'shogun');
