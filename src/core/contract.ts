@@ -774,6 +774,9 @@ export interface WorldRenderer {
   update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
   /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
   setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
+   *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
+  setSealOpen?(fortId: number): void;
   dispose(): void;
 }
 
