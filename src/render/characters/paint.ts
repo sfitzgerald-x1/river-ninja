@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { inkUniforms, inkWash } from '../ink';
+import { joints as sockets } from './model';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -52,6 +53,8 @@ export function washes(map: T.Texture) {
     charge: { value: 0 },
     tension: { value: 0 },
     phantom: { value: 0 },
+    spectral: { value: 0 },
+    updraft: { value: new T.Vector2() },
     presence: { value: 1 },
     portal: { value: new T.Vector3() },
   };
@@ -84,7 +87,7 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,fade,charge,presence,phantom;
+  uniform float flash,fade,charge,presence,phantom,spectral;
   varying vec3 strip;
   varying vec2 st;
   void finishInk(vec3 pigment){
@@ -117,6 +120,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
       uniform float charge, tension;
+      uniform vec2 updraft;
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -138,6 +142,15 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          // Lift only the trailing ends of the Empress's robe. Pin the sash
+          // and let each gore catch the ascending current at a different time.
+          if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
+            float lift=smoothstep(.12,.74,-position.y)*updraft.x;
+            float wave=sin(7.*position.x+updraft.y*6.+3.*position.z);
+            point.x+=lift*(position.x*.39+.062*wave);
+            point.y+=lift*(.18+.124*wave);
+            point.z-=lift*(.153-.085*wave);
+          }
           // Ivory on the hood: reserve the outer ends for oblique views.
           // Compensate foreshortening along the mask surface, not in screen
           // space: the cut still pitches with the head and hides in profile.
@@ -176,11 +189,15 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       varying vec3 dye,n;
       varying float grazing;
       void main(){
+        // Hollow Ronin: let paper through at tangencies on both passes.
+        // Ordered coverage keeps the layers depth-tested in one opaque batch.
+        float veil = spectral*(1.-smoothstep(.01,.46,grazing));
+        if(veil>0. && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<.72*veil) discard;
         #ifdef HULL
           vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
           float glow=(abs(dye.y-5.5)<.6)?charge:0.;
           if(dye.z<=0. || (glow<.15 && broken.r+.17*broken.a>.421-.066*n.y)) discard;
-          finishInk(mix(vec3(.035,.023,.026),vec3(1.,.55,.08),glow));
+          finishInk(mix(mix(vec3(.035,.023,.026),vec3(.42,.78,.92),spectral),vec3(1.,.55,.08),glow));
         #else
           float k=floor(dye.y+.5);
           vec3 N=normalize(n);
@@ -209,6 +226,13 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==5.) col=mix(vec3(.206,.201,.19),paper,v);
           if(k==8.) col=ink*.61;
           if(k==10.) col=mix(vec3(.025,.106,.323),vec3(.162,.515,.933),v)+stain*.15;
+          if(k==11.) col=mix(vec3(.29,.136,.063),vec3(.842,.564,.295),v)+stain*.16;
+          if(k==12.) col=mix(vec3(.136,.137,.161),vec3(.525,.535,.55),v);
+          if(k==13.) col=mix(vec3(.25,.236,.254),vec3(.827,.784,.68),v)+.16*fibre;
+          if(k==15.) col=mix(vec3(.93,.188,.018),vec3(1.,.728,.18),v);
+          if(k==16.) col=mix(vec3(.248,.012,.055),vec3(.777,.053,.12),v);
+          if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
+          if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.
           float dragline=smoothstep(.445,.61,mark.b+.36*fibre+.127*grain);
@@ -232,6 +256,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==9.) col=mix(carbon,vec3(.98,.68,.23)+.09*grain,tension*(1.-smoothstep(.21,.46,rest.z)));
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
+          if(k==14.) col=vec3(1.,.036,.012)+vec3(.2,.71,.39)*pow(1.-abs(st.y*2.-1.),5.);
+          if(k==18.) col=vec3(.72,.979,1.);
+          col=mix(col,vec3(.58,.872,1.),.45*veil);
           finishInk(col);
         #endif
       }`,

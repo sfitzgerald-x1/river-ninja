@@ -8,7 +8,7 @@ import type { Vec3 } from '../../core/math';
 import { angleDiff, box3, distXZ, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { COMBAT, NINJA } from '../shared/tuning';
-import { NINJA_AI, NinjaActor, squadFor } from './index';
+import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { TACTICS } from './tactics';
 import { at, flatLevel, setup, solid, spawn } from './testkit';
 
@@ -139,6 +139,27 @@ describe('commit cue — CharacterView.telegraphCommitted', () => {
     expect(committedFrames).toBeGreaterThan(5);
     expect(frames - committedFrames).toBeGreaterThan(3);
   });
+  it('S48: a wind-up inside flinch immunity (as right after a hurt) shows the cue on every frame a light hit is shrugged off', () => {
+    let frames = 0;
+    let early = 0;
+    for (let k = 0; k < 20; k++) {
+      const { w, n } = windup();
+      // the post-hurt state: the flinch ended just before this wind-up started, its immunity still runs
+      n['flinchImmunity'] = NINJA.hurtImmunity;
+      for (let i = 0; i < k; i++) {
+        w.player.health.invuln = 5;
+        w.step();
+      }
+      if (n.debug().action !== 'windup') break;
+      const cue = committedOf(n.view());
+      if (!n.committedWindup()) early++;
+      deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: 1, knockback: 3 }));
+      expect(n.debug().action === 'windup').toBe(cue);
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(10);
+    expect(early).toBeGreaterThan(3); // frames before commitFrac, where only the immunity keeps the wind-up going
+  });
   it('false after a heavy hit staggers a committed wind-up, and false with committed strikes switched off', () => {
     const { w, n } = windup();
     w.run(NINJA.slashTelegraph * 0.6, emptyInput(), () => (w.player.health.invuln = 5));
@@ -213,33 +234,81 @@ describe('S44 — distraction habituation', () => {
   const P = at(5, 1, 5);
   const FROM = at(40, 1, -20);
 
-  it('28 impacts on one spot in 60 s: one investigation, head turns, one scan back along the path — not held off its post', () => {
+  it('28 impacts on one spot in 60 s (3,600 frames): one investigation, head turns, one scan per 30 s back along the path — home at the end', () => {
     const { w, n } = guard();
     let susp = 0;
     let scans = 0;
     let scanYawOk = true;
-    let atPostLate = 0;
+    let atPostLast900 = 0;
     const pathYaw = yawOf({ x: FROM.x - P.x, y: 0, z: FROM.z - P.z });
     const liveYaw = () => yawOf({ x: w.player.pos.x - n.pos.x, y: 0, z: w.player.pos.z - n.pos.z });
-    for (let k = 0; k < 28; k++) {
-      impact(w, FROM, P);
-      w.run(60 / 28, emptyInput(), () => {
-        if (n.awareness() === 'suspicious') susp++;
-        if ((n['scanT'] as number) > 0) {
-          scans++;
-          // facing the line back along the path: its direction, never the player's live position
-          if (n['wantYaw'] !== undefined && Math.abs(angleDiff(n['scanYaw'] as number, pathYaw)) > 1e-6) scanYawOk = false;
-        }
-        if (w.sim.time > 45 && distXZ(n.pos, at(0, 0, 0)) < 1) atPostLate++;
-      });
+    const FRAMES = 3600;
+    const due = new Set(Array.from({ length: 28 }, (_, k) => Math.floor((k * FRAMES) / 28)));
+    for (let f = 0; f < FRAMES; f++) {
+      if (due.has(f)) impact(w, FROM, P);
+      w.step();
+      if (n.awareness() === 'suspicious') susp++;
+      if ((n['scanT'] as number) > 0) {
+        scans++;
+        // facing the line back along the path: its direction, never the player's live position
+        if (Math.abs(angleDiff(n['scanYaw'] as number, pathYaw)) > 1e-6) scanYawOk = false;
+      }
+      if (f >= FRAMES - 900 && distXZ(n.pos, at(0, 0, 0)) < 1) atPostLast900++;
     }
     expect(n.awareness()).not.toBe('alert');
     expect(scans).toBeGreaterThan(0);
+    expect(scans).toBeLessThanOrEqual(2 * Math.round(NINJA_AI.habitScanTime * 60) + 2); // ≤ one scan per 30 s
     expect(scanYawOk).toBe(true);
     expect(Math.abs(angleDiff(pathYaw, liveYaw()))).toBeGreaterThan(0.05); // the two directions differ in this fixture
+    if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.REVIEW_LOG)
+      console.log(`[S44] suspicious ${susp} / ${FRAMES} frames, scan frames ${scans}, at post ${atPostLast900} / 900 of the last 900`);
     // before habituation the guard stayed suspicious ~96 % of the time (3,442 / 3,600 frames in the review)
-    if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.REVIEW_LOG) console.log(`[S44] suspicious ${susp} / 3600 frames, scan frames ${scans}, at post after 45 s ${atPostLate}`);
-    expect(susp).toBeLessThan(0.6 * 3600);
+    expect(susp).toBeLessThan(0.6 * FRAMES);
+    // and it spends most of the last 15 s at its post
+    expect(atPostLast900).toBeGreaterThanOrEqual(600);
+  });
+  it('three DIFFERENT points, each repeated once, never add up to a scan (the repeat counter is per point)', () => {
+    const { w, n } = guard();
+    let scanned = false;
+    const pts = [at(5, 1, 5), at(-5, 1, 5), at(0, 1, 8)];
+    for (const q of pts) {
+      impact(w, FROM, q);
+      w.run(7, emptyInput(), () => (scanned ||= (n['scanT'] as number) > 0));
+    }
+    for (const q of pts) {
+      impact(w, FROM, q);
+      w.run(1, emptyInput(), () => (scanned ||= (n['scanT'] as number) > 0));
+    }
+    expect(scanned).toBe(false);
+  });
+  it('S49: an alert ends a scan and a glance for good; a glance never overrides an ACTIVE scan; no retrigger within 30 s', () => {
+    const { w, n } = guard();
+    impact(w, FROM, P);
+    w.run(8);
+    impact(w, FROM, P);
+    w.run(0.3);
+    impact(w, FROM, P);
+    w.run(0.3);
+    impact(w, FROM, P); // the 3rd repeat: scan
+    w.step();
+    expect(n['scanT'] as number).toBeGreaterThan(0);
+    // a 4th repeat during the scan: no glance, the scan direction is kept
+    impact(w, FROM, P);
+    w.step();
+    expect(n['glanceT'] as number).toBe(0);
+    expect(Math.abs(angleDiff(n['wantYaw'] as number, n['scanYaw'] as number))).toBeLessThan(1e-9);
+    // an unrelated alert (a squad-mate's shout) mid-scan
+    n.notice(w.ctx(), at(-20, 0, 0), 'group');
+    expect(n['scanT'] as number).toBe(0);
+    expect(n['glanceT'] as number).toBe(0);
+    // through alert → searching → unaware the scan never resumes; repeats within the 30 s cooldown do not retrigger it
+    let resumed = false;
+    w.run(15, emptyInput(), () => (resumed ||= (n['scanT'] as number) > 0));
+    for (let k = 0; k < 3; k++) {
+      impact(w, FROM, P);
+      w.run(0.3, emptyInput(), () => (resumed ||= (n['scanT'] as number) > 0));
+    }
+    expect(resumed).toBe(false);
   });
   it('a head turn on a repeated spot does not restart the suspicion clock or a new walk', () => {
     const { w, n } = guard();
@@ -295,5 +364,87 @@ describe('ring candidate-CHECK budget per step', () => {
     });
     const emptyScan = 36 * 2 * 17;
     expect(maxStep).toBeLessThanOrEqual(TACTICS.ringCheckBudget + 17 + emptyScan + 6 * 2 * 18);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- S47 ring search
+describe('S47 — an unfinished ring search resumes; every member gets its turn', () => {
+  const members = (ids: number[]) => ids.map((id, k) => ({ id, pos: at(0, 0, -5 - k), alive: () => true }));
+  const platforms = () => {
+    const w = setup([], at(40, 0, 40), flatLevel([solid(box3(-0.5, 0, -0.5, 0.5, 5, 0.5)), solid(box3(-0.5, 0, 5.5, 0.5, 5, 6.5))]));
+    return w.sim.physics;
+  };
+  it('two 1 × 1 m tops at y 5: the far top (an outer slot) is assigned in the end', () => {
+    const phys = platforms();
+    const sq = new Squad(10);
+    const ms = members([1, 2, 3, 4]);
+    for (const m of ms) sq.join(m);
+    sq.share(at(0, 5, 0), 0, 0);
+    let t = 0;
+    for (let f = 0; f < 180; f++, t += 1 / 60) for (const m of ms) sq.ringSlot(m.id, t, phys);
+    const assigned = ms.filter((m) => !sq.isHolding(m.id) && sq.slots.get(m.id));
+    expect(assigned.length).toBeGreaterThanOrEqual(1);
+    const slot = sq.slots.get(assigned[0].id)!;
+    expect(slot.y).toBeCloseTo(5, 1);
+    expect(slot.z).toBeGreaterThan(5.5);
+    if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.REVIEW_LOG)
+      console.log(`[S47] ${sq.candidateChecks} candidate checks in 180 steps; assigned ${assigned.length}, slot ${JSON.stringify(slot)}`);
+    expect(sq.candidateChecks).toBeLessThan(200_000); // was 544,630 before the fix
+  });
+  it('a deliberately tiny per-step budget: every member still completes a search (resumed across steps, queue rotated)', () => {
+    TACTICS.ringCheckBudget = 150;
+    const phys = platforms();
+    const sq = new Squad(10);
+    const ms = members([1, 2, 3, 4]);
+    for (const m of ms) sq.join(m);
+    sq.share(at(0, 5, 0), 0, 0);
+    const searched = new Set<number>();
+    let t = 0;
+    for (let f = 0; f < 1200 && searched.size < ms.length; f++, t += 1 / 60) {
+      for (const m of ms) sq.ringSlot(m.id, t, phys);
+      for (const m of ms) if ((sq['failed'] as Map<number, unknown>).has(m.id) || !sq.isHolding(m.id)) searched.add(m.id);
+    }
+    expect(searched.size).toBe(ms.length);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- hasCorpse
+describe('body discovery across classes (hasCorpse)', () => {
+  /** A non-ninja enemy corpse (an archer, say), joined to the blade's squad; `expired` / `withCorpse` steer the stub. */
+  const stub = (id: number, pos: Vec3, o: { expired?: boolean; withCorpse?: boolean } = {}) => {
+    const a = {
+      id,
+      kind: 'archer',
+      faction: 'enemy' as const,
+      groupId: 1,
+      pos: { ...pos },
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      alive: () => false,
+      bounds: () => ({ min: { x: pos.x - 0.35, y: pos.y, z: pos.z - 0.35 }, max: { x: pos.x + 0.35, y: pos.y + 0.4, z: pos.z + 0.35 } }),
+      notice: () => {},
+      awareness: () => 'unaware' as const,
+      ...(o.withCorpse === false ? {} : { corpseExpired: () => !!o.expired }),
+    };
+    return a;
+  };
+  const run = (o: { expired?: boolean; withCorpse?: boolean }) => {
+    const w = setup([spawn(900, at(0, 0, 0), 0, { groupId: 1 })], at(40, 0, -40), flatLevel());
+    w.run(0.05);
+    const sq = squadFor(w.sim.physics, 1);
+    sq.join(stub(5000, at(0, 0, 6), o) as unknown as Parameters<typeof sq.join>[0]);
+    w.run(12);
+    return w.events('awareness', (p) => p.enemyId === 900).map((e) => `${e.p.level}:${e.p.reason}`);
+  };
+  it('a dead non-ninja corpse in view is discovered — once — and found (alert: body)', () => {
+    const seq = run({});
+    expect(seq.filter((s) => s === 'suspicious:body').length).toBe(1);
+    expect(seq).toContain('alert:body');
+  });
+  it('an expired corpse is not discovered', () => {
+    expect(run({ expired: true })).toEqual([]);
+  });
+  it('a phantom that is merely gone (alive() false, no corpseExpired) is not a body', () => {
+    expect(run({ withCorpse: false })).toEqual([]);
   });
 });

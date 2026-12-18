@@ -7,6 +7,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { NINJA } from '../shared/tuning';
 import { stubShuriken } from '../shared/testing/stubs';
 import { CLIMB, createNinja, NINJA_AI, NinjaActor, squadFor } from './index';
+import { PURSUIT } from './nav';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
 
 const PI = Math.PI;
@@ -38,11 +39,10 @@ describe('B9 — the climb never passes through solid geometry', () => {
     });
     return { n, free, anims, frontX };
   };
-  it('a full-width lip just past the edge refuses every column; the body is free on every step', () => {
+  it('a full-width lip just past the edge refuses every column of that face; the body is free on every step', () => {
     const r = run([solid(box3(-9, 5.5, 4.05, 9, 6, 4.25))]);
     expect(r.free).toBe(true);
-    expect(r.anims.has('climb')).toBe(false);
-    expect(r.anims.has('mantle')).toBe(false);
+    expect(r.frontX).toEqual([]); // (v3 pursuit may still use a clear column on a side face)
   });
   it('a partial lip: climbs a clear column beside it, free on every step', () => {
     const r = run([solid(box3(-9, 5.5, 4.05, 0.5, 6, 4.25))]);
@@ -151,7 +151,7 @@ describe('B11 — no climbing into deep water or kill volumes', () => {
 });
 
 describe('B12 — a blocked approach never hogs the climb token', () => {
-  it('the ninja cut off by deep water gives way: the second climbs within 6 s of the alert', () => {
+  it('the ninja cut off by deep water gives way: the second is up the 3 m wall within 6 s of the alert', () => {
     const level = flatLevel([climbable(box3(-40, 0, 5, 40, 3, 15))], [zone('deepWater', box3(-6, -1, 1.5, 6, 1, 2))]);
     const w = setup([spawn(900, at(0, 0, 0), 0), spawn(901, at(10, 0, 2), 0)], at(0, 3, 5.38), level);
     alertAll(w);
@@ -159,9 +159,10 @@ describe('B12 — a blocked approach never hogs the climb token', () => {
     let second = -1;
     const sq = squadFor(w.sim.physics, 1);
     w.run(6, emptyInput(), () => {
-      if (second < 0 && w.ninjas[1].view().anim === 'climb') second = w.sim.time - t0;
-      // the token is only ever held by a ninja on its way up: the hop onto the face, the climb, the mantle
-      for (const id of sq.climbers) expect(['jump', 'climb', 'mantle'].includes(w.ninjas.find((n) => n.id === id)!.view().anim)).toBe(true);
+      const n = w.ninjas[1];
+      if (second < 0 && n.pos.y > 2.9 && n.view().grounded) second = w.sim.time - t0;
+      // a token is only held by a ninja approaching or on its way up — never by one stuck in place (bounded)
+      for (const id of sq.climbers) expect(w.ninjas.find((m) => m.id === id)!.debug().role).toBe('climb');
     });
     expect(second).toBeGreaterThan(0);
     expect(second).toBeLessThan(6);
@@ -263,7 +264,7 @@ describe('S17 / S18 / S21 — body discovery', () => {
 });
 
 describe('S20 — the climb token', () => {
-  it('a 3-ninja squad at the 12 m cliff: one real attach + landing; the three token sets are pairwise disjoint on every frame', () => {
+  it('a 3-ninja squad at the 12 m cliff: real attaches (≤ PURSUIT.maxInTransit) + landing; the three token sets are pairwise disjoint on every frame', () => {
     const w = setup([spawn(900, at(12, 0, 74), 0), spawn(901, at(14, 0, 74), 0), spawn(902, at(10, 0, 74), 0)], at(12, 12, 86));
     alertAll(w);
     const sq = squadFor(w.sim.physics, 1);
@@ -272,15 +273,17 @@ describe('S20 — the climb token', () => {
     w.run(9, emptyInput(), () => {
       const sets = [sq.melee, sq.throwers, sq.climbers];
       for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) for (const id of sets[i]) expect(sets[j].has(id)).toBe(false);
-      expect(sq.climbers.size).toBeLessThanOrEqual(1);
+      expect(sq.climbers.size).toBeLessThanOrEqual(PURSUIT.maxInTransit);
       attached = Math.max(attached, w.ninjas.filter((n) => n.view().anim === 'climb').length);
       if (w.ninjas.some((n) => n.pos.y > 11.9 && n.view().grounded)) landed = true;
     });
-    expect(attached).toBe(1);
+    expect(attached).toBeGreaterThanOrEqual(1);
+    expect(attached).toBeLessThanOrEqual(PURSUIT.maxInTransit);
     expect(landed).toBe(true);
   });
   it('a visible 5 m perch: another squad member throws while the first one climbs', () => {
-    const w = setup([spawn(900, at(0, 0, 0), 0), spawn(901, at(-4, 0, -6), 0), spawn(902, at(4, 0, -6), 0)], at(0, 5, 4.8), flatLevel([WALL()]));
+    // four: two may pursue (PURSUIT.maxInTransit), the others cover from below
+    const w = setup([spawn(900, at(0, 0, 0), 0), spawn(901, at(-4, 0, -6), 0), spawn(902, at(4, 0, -6), 0), spawn(903, at(0, 0, -9), 0)], at(0, 5, 4.8), flatLevel([WALL()]));
     alertAll(w);
     let throwsWhileClimbing = 0;
     w.run(8, emptyInput(), () => {
@@ -439,7 +442,7 @@ describe('B — the flinch rule (anti-stunlock)', () => {
     w.run(0.2);
     n['flinchImmunity'] = 0.4; // inside the window (forced: the approach outlasts the real one)
     light(w, n);
-    expect(n.debug().action).toBe('hurt');
+    expect(n.debug().action).toBe('fall'); // v3: knocked off, it falls and staggers on landing
     expect(n.debug().holdsClimb).toBe(false);
   });
 });
