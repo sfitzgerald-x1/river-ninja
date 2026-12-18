@@ -23,7 +23,7 @@ import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
-import { NINJA } from '../../mechanics/shared/tuning';
+import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -64,6 +64,14 @@ const PRESETS: Record<string, { x: number; y: number; z: number }> = {
 const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
 /** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
 const SENTRY_ID = 70;
+/**
+ * The ARROW TURRET: a stationary stand-in for an archer, 18 m north of the arena entrance. Every 3 s it draws for the
+ * real ARCHER.drawTelegraph (0.9 s, `enemyTelegraph` with that duration), freezes its aim ARCHER.aimLock before the
+ * release (the player's chest, the drop compensated) and looses an arrow with the ARCHER numbers through the real
+ * kit factory — dodge it, sidestep inside the last quarter second, or cut it with a swipe.
+ */
+const TURRET_ID = 71;
+const TURRET_PERIOD = 3;
 
 interface World {
   sim: Sim;
@@ -75,6 +83,10 @@ interface World {
 let W: World;
 let sentryOn = true;
 let sentryT = 2;
+let turretOn = true;
+let turretT = TURRET_PERIOD;
+let turretDrawing = false;
+let turretAim: Vec3 | null = null;
 let debug = false;
 let slowT = 0;
 let slowScale = 1;
@@ -103,6 +115,8 @@ function build(): World {
     new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
+    // the arrow turret (an archer stand-in: telegraphed arrows every 3 s, archer hp)
+    new TrainingDummy({ id: TURRET_ID, pos: { x: -16, y: 0, z: 11 }, yaw: Math.PI, hp: ARCHER.hp, reviveAfter: 5 }),
   ];
   for (const d of dummies) sim.add(d);
   sim.events.onAny((t, p) => onEvent(t, p as never));
@@ -145,6 +159,9 @@ function reset(): void {
   eventLog.length = 0;
   slowT = 0;
   trauma = 0;
+  turretT = TURRET_PERIOD;
+  turretDrawing = false;
+  turretAim = null;
   cam.snap(SPAWN, 0);
 }
 
@@ -164,7 +181,7 @@ function onEvent<K extends keyof GameEvents>(type: K, e: GameEvents[K]): void {
       break;
     case 'hit': {
       const h = e as GameEvents['hit'];
-      floaters.push({ pos: { ...h.pos, y: h.pos.y + 0.6 }, text: `${Math.round(h.damage)}${h.killed ? '!' : ''}`, color: h.kind === 'enemyShuriken' ? P.enemyRed : h.heavy ? P.sun : P.ink, t: 0 });
+      floaters.push({ pos: { ...h.pos, y: h.pos.y + 0.6 }, text: `${Math.round(h.damage)}${h.killed ? '!' : ''}`, color: h.kind === 'enemyShuriken' || h.kind === 'enemyArrow' ? P.enemyRed : h.heavy ? P.sun : P.ink, t: 0 });
       break;
     }
     case 'deflect':
@@ -306,6 +323,50 @@ function sentryStep(dt: number): void {
   });
 }
 
+// ---------------------------------------------------------------------------------------------- the arrow turret
+function turretStep(dt: number): void {
+  const s = W.dummies.find((d) => d.id === TURRET_ID)!;
+  if (!turretOn || !s.alive() || !W.player.alive()) {
+    turretT = TURRET_PERIOD;
+    turretDrawing = false;
+    return;
+  }
+  const from = chestOf(s);
+  const chest = chestOf(W.player);
+  const dist = Math.hypot(chest.x - from.x, chest.z - from.z);
+  if (dist > ARCHER.maxRange && !turretDrawing) return;
+  turretT -= dt;
+  if (!turretDrawing && turretT <= ARCHER.drawTelegraph) {
+    turretDrawing = true;
+    turretAim = null;
+    W.sim.events.emit('enemyTelegraph', { enemyId: s.id, pos: { ...s.pos }, kind: 'throw', duration: ARCHER.drawTelegraph });
+  }
+  if (turretDrawing && turretAim === null && turretT <= ARCHER.aimLock) {
+    // the aim freezes here: the player's chest now, raised by the arrow's drop over the distance
+    const t = Math.max(0, dist / ARCHER.arrowSpeed - ARCHER.arrowFlatTime);
+    turretAim = { x: chest.x, y: chest.y + 0.5 * ARCHER.arrowGravity * t * t, z: chest.z };
+  }
+  if (turretT > 0) return;
+  const aim = turretAim ?? chest;
+  turretT = TURRET_PERIOD;
+  turretDrawing = false;
+  turretAim = null;
+  const dir = norm3(sub3(aim, from));
+  throwShuriken(W.sim.context(emptyInput(), FIXED_DT), W.kit.shuriken, {
+    kind: 'arrow',
+    radius: ARCHER.arrowRadius,
+    ownerId: s.id,
+    faction: 'enemy',
+    pos: { ...from }, // from the chest: the first swept segment starts there (the projectile never hits its owner)
+    vel: { x: dir.x * ARCHER.arrowSpeed, y: dir.y * ARCHER.arrowSpeed, z: dir.z * ARCHER.arrowSpeed },
+    damage: ARCHER.arrowDamage,
+    hitKind: 'enemyArrow',
+    gravity: ARCHER.arrowGravity,
+    flatTime: ARCHER.arrowFlatTime,
+    life: ARCHER.arrowLife,
+  });
+}
+
 // ---------------------------------------------------------------------------------------------- overlay
 function pips(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, max: number, color: string, label: string): void {
   ctx.fillStyle = P.ink;
@@ -337,7 +398,7 @@ function drawStatus(ctx: CanvasRenderingContext2D): void {
   const c = W.kit.combat;
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
-  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
+  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T) · turret ${turretOn ? 'on' : 'off'} (5)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
   const w = ctx.measureText(text).width;
   const x = (stage.width - w) / 2;
   ctx.fillStyle = 'rgba(242,238,228,0.78)';
@@ -423,9 +484,30 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
     ctx.fillText(f.text, s.x, s.y);
     ctx.globalAlpha = 1;
   }
+  // arrows (both modes; no renderer draws an arrow shaft yet): a 0.8 m shaft along the flight — a stuck arrow keeps the
+  // direction it hit at (its view's vel is that direction × 1 mm/s), so it stands in the wall at its angle
+  for (const p of W.sim.projectiles) {
+    const v = p.view();
+    if (v.kind !== 'arrow') continue;
+    const l = Math.hypot(v.vel.x, v.vel.y, v.vel.z) || 1;
+    const tip = stage.project(v.pos);
+    const nock = stage.project({ x: v.pos.x - (v.vel.x / l) * 0.8, y: v.pos.y - (v.vel.y / l) * 0.8, z: v.pos.z - (v.vel.z / l) * 0.8 });
+    if (!tip.visible || !nock.visible) continue;
+    ctx.strokeStyle = v.stuck ? P.ink : P.enemyRed;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(nock.x, nock.y);
+    ctx.lineTo(tip.x, tip.y);
+    ctx.stroke();
+    ctx.fillStyle = P.enemyRed;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
   // live shurikens (greybox only): an ink dot + a short streak (the greybox star is tiny at camera distance)
   for (const p of inkMode ? [] : W.sim.projectiles) {
     const v = p.view();
+    if (v.kind === 'arrow') continue;
     const s = stage.project(v.pos);
     if (!s.visible) continue;
     const color = v.owner === 'player' ? P.ink : P.enemyRed;
@@ -457,7 +539,7 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
     ctx.fillStyle = P.enemyRed;
     ctx.fillRect(s.x - 22, s.y - 4, (44 * a.hp()) / a.maxHp(), 5);
     ctx.fillStyle = P.ink;
-    ctx.fillText(a.id === SENTRY_ID ? 'sentry' : a.awareness(), s.x, s.y - 8);
+    ctx.fillText(a.id === SENTRY_ID ? 'sentry' : a.id === TURRET_ID ? (turretDrawing ? 'turret: DRAWING' : 'turret') : a.awareness(), s.x, s.y - 8);
   }
   drawStatus(ctx);
   // event log
@@ -476,14 +558,15 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
 // ---------------------------------------------------------------------------------------------- main loop
 pocOverlay('Combat & Weapons', [
   'Click the view to capture the mouse (look around); Esc releases it',
-  'W A S D move · Space jump · Shift dodge (i-frames) / hold to sprint · C or Ctrl sneak',
+  'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift or X: sprint · hold Ctrl or toggle C: sneak',
   'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
-  'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
+  'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
+  'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
   'F1: hit volumes + body boxes · G: reset · page ?at=arena / behind / crates / ledge: start near the dummies / an assassination',
 ]);
@@ -492,6 +575,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return; // held B / V / T / G must not re-toggle
   if (e.code === 'KeyG') reset();
   if (e.code === 'KeyT') sentryOn = !sentryOn;
+  if (e.code === 'Digit5') turretOn = !turretOn;
   if (e.code === 'KeyB') setInkMode(!inkMode);
   if (e.code === 'KeyV') stickySneak = !stickySneak;
   if (SLOWMO[e.code] !== undefined) slowmo = SLOWMO[e.code];
@@ -517,6 +601,7 @@ const loop = new Loop({
     }
     for (const a of W.sim.actors) prevPos.set(a.id, { ...a.pos });
     sentryStep(FIXED_DT * scale * slowmo);
+    turretStep(FIXED_DT * scale * slowmo);
     W.sim.step(i, FIXED_DT * scale * slowmo);
   },
   render(alpha, frameDt) {

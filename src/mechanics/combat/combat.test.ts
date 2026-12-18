@@ -373,7 +373,7 @@ describe('lock-on', () => {
     w.step();
     expect(w.events('lockOn').at(-1)).toEqual({ targetId: 51 });
     // beyond lockBreakRange → unlock
-    w.ds[1].pos.z = 60;
+    w.ds[1].pos.z = w.p.pos.z + COMBAT.lockBreakRange + 5;
     w.step();
     expect(w.events('lockOn').at(-1)).toEqual({ targetId: null });
     expect(w.kit.combat.hud().lockOn).toBeNull();
