@@ -371,22 +371,26 @@ export class Disciplines {
       // Sweep a bearing instead of lerping opposite direction vectors:
       // keep the blade outside the right sleeve, then in front of the haori.
       const portal = a === 'portal' && v.telegraph === 'leap';
-      const load = preparing ? smoothstep(0, 0.66, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
+      const load = preparing ? smoothstep(0, 0.5, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
       const draw = portal ? smoothstep(0.56, 1, p) : a === 'thrust' ? smoothstep(0, 0.65, p) : 0;
       if (a !== 'recover') {
         this.extended = a === 'attack' ? 1 : draw;
         this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : a === 'thrust' ? smoothstep(0.65, 1, p) : 0;
-        this.stowed = load * (1 - draw);
+        // A shuriken can interrupt a held draw. Keep it in hand as he
+        // dissolves instead of jumping straight back to the idle guard.
+        if (a === 'portal' && !portal) this.stowed = Math.min(this.stowed, 1 - smoothstep(0, 0.43, p));
+        else this.stowed = load * (1 - draw);
       }
       const keep = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : 1;
       const reach = this.extended * keep,
         through = this.follow * keep,
         stow = this.stowed * keep;
       const angle = -0.93 - 0.64 * stow + 1.18 * reach + 0.91 * through;
+      const spent = rig.ronin!.spent * through;
       this.point.set(
-        -0.435 - 0.065 * stow + 0.245 * reach + 0.28 * through,
-        0.536 + 0.14 * stow + 0.34 * reach - 0.095 * through,
-        0.449 - 0.052 * stow + 0.234 * reach - 0.102 * through,
+        -0.435 + 0.47 * stow + 0.245 * reach + 0.28 * through,
+        0.536 + 0.044 * stow + 0.34 * reach - 0.095 * through - 0.127 * spent,
+        0.449 + 0.046 * stow + 0.234 * reach - 0.102 * through,
       );
       contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
       this.hold(
@@ -394,16 +398,18 @@ export class Disciplines {
         sword,
         k * 0.981,
         Math.sin(angle),
-        -0.435 + 0.57 * stow + 0.456 * reach - 0.17 * through,
+        -0.435 + 0.57 * stow + 0.456 * reach - 0.17 * through - 0.235 * spent,
         Math.cos(angle),
         0.32 - 1.71 * reach,
       );
-      contacts.solve(
-        handL,
-        this.point.set(0.252 + 0.18 * reach, 0.65 + 0.19 * reach, 0.179 - 0.45 * reach),
-        false,
-        this.pole.set(1, -0.13, -0.86),
-      );
+      // Seat the left wrist at the saya's last wrap until the draw;
+      // the elbow sweeps behind as the right wrist crosses centre.
+      this.point.set(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+      this.point.lerp(this.dir.set(0.252, 0.65, 0.179), 1 - stow);
+      this.point.x += 0.18 * reach + 0.23 * rig.ronin!.open;
+      this.point.y += 0.19 * reach - 0.19 * spent;
+      this.point.z -= 0.45 * reach;
+      contacts.solve(handL, this.point, false, this.pole.set(1, -0.13, -0.86));
     } else if (
       v.boss === 'shogun' &&
       !rig.guard?.guarding &&

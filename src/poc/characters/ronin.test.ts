@@ -46,6 +46,39 @@ it('recovers from the displayed partial iai when a grave stops the live dash on 
   rig.dispose();
 });
 
+function planted(rig: Rig) {
+  for (const s of [-1, 1]) {
+    const foot = s < 0 ? rig.parts.footR : rig.parts.footL;
+    const ball = new Vector3().setFromMatrixPosition(foot.matrixWorld);
+    expect(ball.distanceTo(new Vector3(s * 0.564, 0.014, 0.12 - 0.232 * s))).toBeLessThan(0.001);
+  }
+}
+
+function brim(rig: Rig) {
+  return new Vector3(0, 0, 1).applyMatrix4(rig.parts.hood.matrixWorld).y;
+}
+
+it('dips the near reeds and shifts his weight without dragging either foot', () => {
+  const w = setup(roninSpawns(), at(0, 0, -12));
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  const v = w.ronin.view();
+  v.anim = 'idle';
+  v.grounded = true;
+  const heights = [],
+    hips = [];
+  for (let tick = 0; tick < 210; tick++) {
+    v.animTime = tick * FIXED_DT;
+    rig.pose(v, FIXED_DT);
+    planted(rig);
+    heights.push(brim(rig));
+    hips.push(rig.parts.hips.matrixWorld.elements[13]);
+  }
+  expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(0.12);
+  expect(Math.max(...hips) - Math.min(...hips)).toBeGreaterThan(0.04);
+  expect(Math.max(...hips)).toBeLessThan(0.54);
+  rig.dispose();
+});
+
 // Use actual published ticks: neither the first thrust progress nor the
 // duration of the feint's invisible half is specified by the renderer.
 it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s contact and follow-through', (kind) => {
@@ -56,6 +89,7 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
   expect(w.ronin.debugStartAttack(kind, w.ctx())).toBe(true);
   const rig = new Rig(library, 'shogun', 'hollowRonin');
   let prev: Vector3 | undefined,
+    held = 0,
     previousAnim = '',
     struck = false,
     follow = 0;
@@ -65,7 +99,15 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
     rig.pose(v, FIXED_DT);
     const m = rig.parts.sword.matrixWorld;
     const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(m);
+    planted(rig);
     if (prev) expect(tip.distanceTo(prev), `tip step at ${tick}`).toBeLessThan(dash ? 0.54 : 0.33);
+    if (v.anim === 'windup' && v.animProgress >= 0.5) {
+      const collar = new Vector3(0.224, 0.015, 0.398).applyMatrix4(rig.parts.hips.matrixWorld);
+      const wrist = new Vector3().setFromMatrixPosition(rig.parts.handL.matrixWorld);
+      expect(wrist.distanceTo(collar)).toBeLessThan(0.005);
+      if (held > 0) expect(tip.distanceTo(prev!)).toBeLessThan(0.005);
+      held++;
+    }
     // Include the curved edge, not just the hilt and tip. The trailing
     // shawl is behind the shoulder; the cut must stay on the open side.
     for (let i = 0; i <= 16; i++) {
@@ -81,11 +123,92 @@ it.each(['step', 'feint', 'dash'] as const)('draws clear through live Ronin %s c
       expect(tip.z).toBeGreaterThan(1.45);
       expect(Math.abs(tip.x)).toBeLessThan(0.24);
       expect(tip.y).toBeGreaterThan(0.8);
+      expect(tip.z).toBeCloseTo(dash ? 1.536 : 1.573, 2);
+      if (dash) expect(held).toBeGreaterThanOrEqual(16);
       struck = true;
-    } else if (struck && ++follow === 9) break;
+    } else if (struck && ++follow === 9) {
+      if (!dash) {
+        expect(v.exposed).toBe(true);
+        expect(brim(rig)).toBeLessThan(0.98);
+        expect(tip.y).toBeLessThan(0.5);
+      }
+      break;
+    }
     previousAnim = v.anim;
     prev = tip;
   }
   expect(follow).toBe(9);
+  rig.dispose();
+});
+
+it.each([30, 60, 144])('leaves a trailing wake and opens the guard after a live evade at %i Hz', (hz) => {
+  const w = setup(roninSpawns(), at(0, 0, -6));
+  w.run(0.05);
+  engage(w);
+  const r = w.ronin;
+  expect(r.debugStartAttack('dash', w.ctx())).toBe(true);
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  const views = [];
+  for (let i = 0; i < 24; i++) {
+    w.step();
+    views.push(r.view());
+  }
+  r.receiveHit(
+    { attackerId: w.player.id, kind: 'shuriken', damage: 6, knockback: at(0, 0, 0), pos: { ...r.pos }, heavy: false },
+    w.ctx(),
+  );
+  for (let i = 0; i < 48; i++) {
+    w.step();
+    views.push(r.view());
+  }
+  let arrived = false,
+    open = false,
+    folded = false;
+  const last = new Vector3();
+  const feet = [new Vector3(), new Vector3()];
+  let plants = 0;
+  for (let f = 0; f * 60 < hz * views.length; f++) {
+    const i = Math.floor((60 * f) / hz);
+    const v = views[i];
+    rig.pose(v, 1 / hz);
+    const { bow, chest, offhand, handL, sword } = rig.parts;
+    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    if (i === 24) {
+      expect(v.anim).toBe('portal');
+      expect(tip.distanceTo(last)).toBeLessThan(0.08);
+    }
+    last.copy(tip);
+    if (v.anim === 'portal') {
+      const pivot = new Vector3(0, 0.37, 0);
+      expect(
+        pivot.clone().applyMatrix4(bow.matrixWorld).distanceTo(pivot.applyMatrix4(chest.matrixWorld)),
+      ).toBeLessThan(0.001);
+      const tail = new Vector3(0, 0, -0.5);
+      folded ||= tail.clone().applyMatrix4(bow.matrixWorld).distanceTo(tail.applyMatrix4(chest.matrixWorld)) > 0.16;
+    }
+    if (!v.exposed) continue;
+    // This evade makes him walk towards the player before countering.
+    // Measure support in world space, not relative to his moving centre.
+    for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+      const current = new Vector3().setFromMatrixPosition(foot.matrixWorld);
+      current.applyAxisAngle(new Vector3(0, 1, 0), v.yaw);
+      current.x += v.pos.x;
+      current.z += v.pos.z;
+      if (arrived && current.y < 0.0141 && feet[j].y < 0.0141) {
+        expect(current.distanceTo(feet[j])).toBeLessThan(0.002);
+        plants++;
+      }
+      feet[j].copy(current);
+    }
+    if (!arrived) {
+      expect(offhand.matrixWorld.elements[14]).toBeLessThan(-0.2);
+      arrived = true;
+    }
+    open ||= brim(rig) > 1.3 && handL.matrixWorld.elements[12] > 0.37;
+  }
+  expect(plants).toBeGreaterThan(5);
+  expect(folded).toBe(true);
+  expect(arrived).toBe(true);
+  expect(open).toBe(true);
   rig.dispose();
 });
