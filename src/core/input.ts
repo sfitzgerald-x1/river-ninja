@@ -22,6 +22,9 @@ const KEYMAP: Record<string, Action> = {
   // KeyC toggles sneak (see TOGGLES) — tap once instead of holding a key while steering
   KeyQ: 'lock',
   KeyX: 'sprint',
+  KeyV: 'ability1', // Rush
+  KeyG: 'ability2', // Ink Fire (hold to charge)
+  KeyZ: 'ability3', // Shadow Step
   Tab: 'pause',
   KeyP: 'pause',
   Escape: 'pause',
