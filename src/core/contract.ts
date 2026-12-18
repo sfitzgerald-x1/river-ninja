@@ -919,7 +919,32 @@ export interface Actor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
   view(): CharacterView;
+  /**
+   * ACTIVATION (optional; read by Sim.step only when the Sim's `activation` option is on). Return true only while
+   * thinning or skipping this actor's updates cannot be noticed by the player:
+   *  - it has not noticed the player (unaware: not suspicious, searching, alert or engaged);
+   *  - its squad or boss is not engaged, and it holds no attack token;
+   *  - it is not mid-action (attack, hit reaction, fall, vault, forced move), not burning, not being pushed;
+   *  - nothing it owns is in flight;
+   *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
+   * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   */
+  canSleep?(): boolean;
 }
+
+/** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
+ *  unaware actors took ~60 % of AI time on the ascent). Used only when `new Sim(level, { activation: true })`. */
+export const ACTIVATION = {
+  /** m: within this, every step. */
+  full: 60,
+  /** m: beyond this, no updates. */
+  dormant: 120,
+  /** m: a dormant actor wakes when the player is back within dormant − hysteresis. */
+  hysteresis: 10,
+  /** Between full and dormant: every Nth step, staggered by actor id; ctx.dt = time since its last update.
+   *  1 = no thin tier (full and dormant only). */
+  thinEvery: 4,
+} as const;
 
 export interface ProjectileLike {
   readonly id: number;
