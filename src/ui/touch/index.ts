@@ -1,19 +1,23 @@
-import type { HudView } from '../../core/contract';
+import { ABILITY_ORDER, type AbilityView, type HudView } from '../../core/contract';
 import type { Input } from '../../core/input';
-import { buttons, Gestures, RADIUS, type Button } from './gestures';
+import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
 import './touch.css';
 
 export interface TouchControls {
   readonly active: boolean;
   /** Call alongside HUD updates. Unchanged frames do no DOM work. */
-  update(hud: Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead'>): void;
+  update(hud: Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run'>): void;
   dispose(): void;
 }
 
 const labels: Record<Button, string> = {
+  ability1: 'Rush', ability2: 'Ink Fire — hold to charge, release to throw', ability3: 'Shadow Step',
   jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', interact: 'Interact',
 };
+
+// Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
+const offsets = Array.from({ length: 101 }, (_, i) => String(i));
 
 /** Attach to the full-screen game canvas, leaving menus, mouse and keyboard alone. */
 export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opts: { sensitivity?: number } = {}): TouchControls {
@@ -34,8 +38,46 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   keys.interact.hidden = true;
   keys.sneak.setAttribute('aria-pressed', 'false');
   keys.lock.setAttribute('aria-pressed', 'false');
+  const abilities = abilityButtons.map((action, i) => {
+    const key = keys[action];
+    key.hidden = true;
+    key.classList.add('ability');
+    const arc = key.querySelector('.progress')!;
+    let shown = false, cooling = false, charging = false, offset = -1;
+    return (views?: AbilityView[]) => {
+      let ability: AbilityView | undefined;
+      if (views) for (const v of views) if (v.id === ABILITY_ORDER[i]) ability = v;
+      if (!ability?.unlocked) {
+        if (shown) {
+          gestures.cancelButton(action);
+          key.classList.remove('held');
+          key.hidden = true;
+          shown = false;
+        }
+        return;
+      }
+      if (!shown) { key.hidden = false; shown = true; }
+      const busy = ability.cooldown > 0;
+      if (cooling !== busy) {
+        cooling = busy;
+        key.setAttribute('aria-disabled', String(busy));
+      }
+      const charge = ability.charging;
+      if (charging !== (charge !== undefined)) {
+        charging = charge !== undefined;
+        key.classList.toggle('charging', charging);
+      }
+      // Gold fills clockwise to ready; while aiming Ink Fire it measures charge instead.
+      const fraction = charge !== undefined ? 1 - charge : busy ? ability.cooldown / (ability.cooldownMax || 1) : 0;
+      const next = Math.round(100 * Math.min(1, Math.max(0, fraction)));
+      if (offset !== next) {
+        offset = next;
+        arc.setAttribute('stroke-dashoffset', offsets[next]);
+      }
+    };
+  });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, locked = false, prompt: string | null = null;
+  let active = coarse.matches, disabled = false, ended = false, locked = false, prompt: string | null = null;
   layer.hidden = !active;
   document.body.appendChild(layer);
 
@@ -70,24 +112,41 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     // pinch and scroll even when one finger starts on a button and one on canvas.
     if (e.cancelable) e.preventDefault();
     if (e.type === 'touchstart') activate();
-    if (disabled) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
+    if (disabled && !ended) return;
+    const changed = e.changedTouches;
+    // Real releases are already absent from touches. Deliver them first so taps still fire.
+    if (e.type === 'touchend' || e.type === 'touchcancel') {
+      for (let i = 0; i < changed.length; i++) {
+        const t = changed[i];
+        gestures.end(t.identifier, t.clientX, t.clientY, e.type === 'touchcancel');
+      }
+      gestures.reconcile(e.touches);
+      paint();
+      return;
+    }
+    // touches spans both canvas and buttons; targetTouches would drop the other thumb.
+    const recovered = gestures.reconcile(e.touches, e.type === 'touchstart' ? changed : undefined);
+    for (let i = 0; i < changed.length; i++) {
+      const t = changed[i];
       const id = t.identifier, x = t.clientX, y = t.clientY;
       if (e.type === 'touchstart') {
+        if (ended) {
+          gestures.start(id, x, y, 'restart');
+          continue;
+        }
         const target = t.target as HTMLElement;
         const button = target.closest<HTMLButtonElement>('button[data-action]');
         if (target !== canvas && !layer.contains(button)) continue;
+        // Consume spent seals rather than letting the tap fall through as a sword swipe.
+        if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
         const role = button?.dataset.action as Button | undefined;
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
-      } else if (e.type === 'touchmove') {
-        gestures.drag(id, x, y, e.timeStamp);
-        if (id === gestures.stick.id) paintStick();
       } else {
-        gestures.end(id, x, y, e.type === 'touchcancel');
+        gestures.drag(id, x, y, e.timeStamp);
+        if (!recovered && id === gestures.stick.id) paintStick();
       }
     }
-    if (e.type !== 'touchmove') paint();
+    if (recovered || e.type === 'touchstart') paint();
   }
   const prevent = (e: Event) => { if (e.cancelable) e.preventDefault(); };
   const surfaces: HTMLElement[] = [canvas, layer];
@@ -109,12 +168,15 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   return {
     get active() { return active; },
     update(hud) {
-      const hide = hud.paused || hud.dead;
-      if (disabled !== hide) {
+      const finished = !!hud.run && hud.run.state !== 'running';
+      const hide = hud.paused || hud.dead || finished;
+      if (disabled !== hide || ended !== finished) {
         disabled = hide;
-        if (hide) reset();
+        ended = finished;
+        reset();
         layer.hidden = !active || hide;
       }
+      if (active && !hide) for (const update of abilities) update(hud.abilities);
       if (prompt !== hud.prompt) {
         prompt = hud.prompt;
         keys.interact.hidden = !prompt;

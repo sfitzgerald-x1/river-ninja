@@ -41,7 +41,7 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit';
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -69,10 +69,13 @@ export const CROUCH_HEIGHT = 1.05;
  *  jump:     Space            (gamepad A)
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
- *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
- *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
- *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *            (F is the Warp ability; X Berserk; R Fire — user design 2026-12-18.)
+ *  throw:    E (also R; right mouse untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range
+ *            (a lock-on target wins). User: "Maybe e is shuriken".
+ *  ASSASSINATE = attack (F / left click) when the assassination prompt shows — no separate key (user: "assassinate is
+ *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
+ *  interact: (no keyboard key; gamepad X) — non-combat context actions only; prefer contextual attack / proximity.
  *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
  *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
  *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
@@ -93,8 +96,8 @@ export type Action =
   | 'lock'
   | 'pause'
   | 'debug'
-  /** Boss abilities, unlocked one per mini-boss (see AbilityId): ability1 = Rush (V), ability2 = Ink Fire (G, hold to
-   *  charge / release to throw), ability3 = Shadow Step (Z). Left hand. */
+  /** Boss abilities, unlocked one per mini-boss (see AbilityId; user design 2026-12-18): ability1 = Berserk (X),
+   *  ability2 = Fire (R), ability3 = Warp (F). Left hand. */
   | 'ability1'
   | 'ability2'
   | 'ability3';
@@ -266,6 +269,8 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
+  shrine?: Vec3;
 }
 
 export interface Checkpoint {
@@ -365,7 +370,12 @@ export type AnimState =
   | 'hurt'
   | 'stagger'
   | 'dead'
-  | 'assassinated';
+  | 'assassinated'
+  // four-boss run: boss + player abilities
+  | 'rush' // a charging dash-strike (Bandit King, Shogun, player Rush)
+  | 'levitate' // hovering while charging a fire attack (Dragon Empress, Shogun, player Ink Fire charge)
+  | 'cast' // releasing a fire attack
+  | 'shadowStep'; // a short ink teleport-strike (Hollow Ronin, Shogun, player Shadow Step)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -397,6 +407,8 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
+  attackPhase?: 'startup' | 'active' | 'recovery';
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
@@ -487,16 +499,27 @@ export const BOSS_NAMES: Record<BossId, string> = {
   shogun: 'The Shogun',
 };
 
-/** One ability per mini-boss: Bandit King → rush, Dragon Empress → inkFire, Hollow Ronin → shadowStep. */
-export type AbilityId = 'rush' | 'inkFire' | 'shadowStep';
-export const ABILITY_ORDER: readonly AbilityId[] = ['rush', 'inkFire', 'shadowStep'];
+/**
+ * One ability per mini-boss (user design, 2026-12-18):
+ *  - berserk (X, from the Bandit King): an ink-spray aura shows you are enraged; invincible for 5 s; 30 s cooldown.
+ *  - fire (R, from the Dragon Empress): a secondary ranged attack with area damage and push-back; 3 charges that refill
+ *    more slowly than shurikens.
+ *  - warp (F, from the Hollow Ronin): warp in the direction you push the stick; up to 2 warps, then a 10 s cooldown.
+ */
+export type AbilityId = 'berserk' | 'fire' | 'warp';
+export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'warp'];
 export interface AbilityView {
   id: AbilityId;
   unlocked: boolean;
-  /** Seconds of cooldown left (0 = ready). */
+  /** Seconds of cooldown left (0 = ready); for charge-based abilities, time until the next charge. */
   cooldown: number;
   cooldownMax: number;
-  /** 0..1 while holding Ink Fire to charge; absent otherwise. */
+  /** Charge-based abilities (fire: 3, warp: 2): charges available now / at most. Absent = a single-use ability. */
+  charges?: number;
+  chargesMax?: number;
+  /** Seconds left of an active effect (berserk's invincibility); absent when not active. */
+  active?: number;
+  /** 0..1 while holding to charge (if an ability charges); absent otherwise. */
   charging?: number;
 }
 
@@ -570,8 +593,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard';
-// Coming with the shared FEEL entries (mechanics lead), as one PR: 'rush' | 'fire' | 'enemyRush' | 'enemyFire'.
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {

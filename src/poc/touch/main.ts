@@ -1,6 +1,6 @@
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import { ACTIONS } from '../../core/contract';
+import { ABILITY_ORDER, ACTIONS, type AbilityView } from '../../core/contract';
 import { Input } from '../../core/input';
 import { Loop } from '../../core/loop';
 import { Sim } from '../../core/sim';
@@ -44,7 +44,8 @@ const sim = new Sim(level);
 const kit = createCombatKit();
 const player = createPlayer({ spawn: level.spawns.player, yaw: 0, combat: kit.combat });
 sim.add(player);
-if (new URLSearchParams(location.search).has('target')) {
+const params = new URLSearchParams(location.search);
+if (params.has('target')) {
   sim.add(createNinja({ id: 900, kind: 'ninja', groupId: 1, pos: { x: -1.6, y: 0, z: 35.3 }, yaw: 0 }, level, kit));
 }
 const camera = new ThirdPersonCamera();
@@ -58,14 +59,19 @@ world.init(level, stage.scene, stage.renderer);
 const characters = new InkCharacterRenderer();
 characters.init(stage.scene);
 
+// Optional controls preview, not gameplay tuning. Only the dojo synthesizes HUD timers.
+const preview: AbilityView[] | undefined = params.has('abilities') ? ABILITY_ORDER.map(id => ({
+  id, unlocked: true, cooldown: 0, cooldownMax: 5,
+})) : undefined;
 const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
   'Left: drag to move. Push to the rim or push twice to sprint.',
   'Right: drag to look, tap to slash or hold and release to spin.',
   'Arrows: jump ↑ and dodge →. Star: throw a shuriken.',
   'Closed eye: toggle sneak. Target: lock on. Red blade: assassinate.',
+  'Gold seals: Rush, hold and release Ink Fire, Shadow Step. Preview shows input and timers only.',
 ]);
-help.querySelector('.hint')!.innerHTML = '<a href="?target">Try a sentry</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
+help.querySelector('.hint')!.innerHTML = '<a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
 help.id = 'help';
 help.classList.toggle('hidden', touch.active);
 const syncGuide = () => guide.setAttribute('aria-expanded', String(!help.classList.contains('hidden')));
@@ -79,6 +85,14 @@ const loop = new Loop({
   step(dt) {
     const state = input.sample(dt);
     sim.step(state, dt);
+    if (preview) {
+      const [rush, fire, shadow] = preview;
+      for (const a of preview) a.cooldown = Math.max(0, a.cooldown - dt);
+      if (state.pressed.ability1) rush.cooldown = rush.cooldownMax;
+      if (state.pressed.ability3) shadow.cooldown = shadow.cooldownMax;
+      fire.charging = state.down.ability2 ? Math.min(1, state.held.ability2) : undefined;
+      if (state.released.ability2) fire.cooldown = fire.cooldownMax;
+    }
     const vector = `${state.move.x.toFixed(2)}, ${state.move.y.toFixed(2)}`;
     if (move.textContent !== vector) move.textContent = vector;
     const actions = ACTIONS.filter(a => state.down[a]).join(' + ') || '—';
@@ -93,7 +107,9 @@ const loop = new Loop({
     camera.look(delta.x, delta.y);
     camera.follow(player.pos, dt, sim.physics, { shoulderOffset: 0.25 });
     stage.applyCamera(camera);
-    touch.update(buildHudView(sim.actors, player));
+    const hud = buildHudView(sim.actors, player);
+    if (preview) hud.abilities = preview;
+    touch.update(hud);
     characters.sync(sim.actors.map(a => a.view()), dt, sim.time);
     characters.syncProjectiles(sim.projectiles.map(p => p.view()), dt, sim.time);
     world.update(stage.camera, sim.time, dt);

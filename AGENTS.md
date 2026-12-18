@@ -52,6 +52,9 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Phantom ninja class (Opus, boss coder) | `src/mechanics/phantom/**`, `pages/phantom.html`, `src/poc/phantom/**` |
 | Heavy samurai class (Opus, boss coder) | `src/mechanics/heavy/**`, `pages/heavy.html`, `src/poc/heavy/**` |
 | Archer ninja class (Opus) | `src/mechanics/archer/**`, `pages/archer.html`, `src/poc/archer/**` |
+| Bandit grunt + The Bandit King boss (Opus, bandit coder) | `src/mechanics/bandit/**`, `pages/bandit.html`, `src/poc/bandit/**` |
+| The Dragon Empress boss (Opus, archer coder) | `src/mechanics/empress/**`, `pages/empress.html`, `src/poc/empress/**` |
+| The Hollow Ronin boss (Opus, boss coder) | `src/mechanics/ronin/**`, `pages/ronin.html`, `src/poc/ronin/**` |
 | World structures (Opus) | `src/world/**` EXCEPT the terrain files below (assembly `riverValley.ts`, structures, forts, roofs, route, forest, validate, builder, metrics, testkit, index + tests), `pages/world.html`, `src/poc/world/**` |
 | World terrain (Opus) | `src/world/terrain.ts`, `src/world/noise.ts`, `src/world/water.ts`, `src/world/landforms.ts` (+ their tests), `pages/terrain.html`, `src/poc/terrain/**` — plugs into the assembly only via the `landforms` hook; changes heights only outside the exported `SITES` keep-outs |
 | World art / art direction (Astra) | `src/render/world/**`, `public/nature/**` + `scripts/build-nature.mjs` (CC0 tree models, see below), `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
@@ -82,7 +85,7 @@ SHOT_BASE=http://127.0.0.1:<port>/ node scripts/shot.mjs pages/<name>.html shots
 Look at the screenshot (view_image) and confirm it shows what you claim. `shot.mjs` exits non-zero on page errors
 (headless Chromium renders WebGL with SwiftShader — slow but correct). Start the dev server and run shot.mjs in the
 SAME shell command (background processes die when a command ends). Ports: captain 5173, movement 5174, combat 5175,
-enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181, terrain 5182, touch 5183.
+enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181, terrain 5182, touch 5183, archer + empress 5184, bandit 5185 (ronin uses the boss port 5177).
 
 ## Git
 

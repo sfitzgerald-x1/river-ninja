@@ -112,28 +112,29 @@ class Brush {
   }
 }
 
-function mask(b: Brush, boss: boolean, enemy: boolean) {
+function mask(b: Brush, boss: boolean, enemy: boolean, helmet = false) {
   const h = boss ? 0.3 : 0,
     w = boss ? 0.44 : 0.314,
     z = boss ? 0.21 : 0.145,
     d = boss ? 0.36 : 0.249;
   b.oval(enemy ? ember : black, 0, h, z, w, boss ? 0.365 : 0.304, d, 0, 28);
-  // A single calligraphic cut that follows the mask around both temples.
+  // The stroke lives entirely in the head's horizontal plane. Keep its
+  // centre flat across the nose, wrapping only in depth at the temples.
   const slit: Ring[] = [];
+  const eye = boss ? 0.254 : helmet ? 0.012 : 0.078;
   for (let i = -12; i <= 12; i++) {
-    const u = i / 12,
-      angle = u * 0.792;
-    const y = -0.009 + 0.036 * u * u + u * (boss ? 0.066 : 0.087);
-    const k = Math.sqrt(1 - (y / (boss ? 0.365 : 0.304)) ** 2);
+    const u = i / 12;
     slit.push([
-      w * sin(angle) * k,
-      h + y,
-      z + (d + 0.007) * cos(angle) * k,
-      (boss ? 0.045 : 0.036) * Math.pow(1 - Math.abs(u), 0.74) + 0.0001,
-      0.009,
+      w * 0.744 * u,
+      eye,
+      z + d * (1.006 - 0.285 * u * u),
+      (boss ? 0.03 : 0.019) * (1 - u ** 4) + 0.0002,
+      0.006,
     ]);
   }
-  b.loft(ivory, slit, 6, 0, [0, 1, 0]);
+  // Negative outline width marks a cut (no hull); its magnitude gives
+  // the quadratic depth coefficient for width compensation in paint.ts.
+  b.loft(ivory, slit, 6, -(d * 0.285) / (w * 0.744) ** 2, [0, 1, 0]);
 }
 
 function hood(b: Brush, c: number) {
@@ -174,10 +175,11 @@ function hood(b: Brush, c: number) {
   b.loft(
     c,
     [
-      [-0.326, 0.068, 0.215, 0.001],
-      [-0.195, 0.098, 0.336, 0.037, 0.028],
+      [-0.303, 0.181, 0.215, 0.001],
+      [-0.195, 0.174, 0.32, 0.035, 0.028],
       [0, 0.164, 0.344, 0.044, 0.035],
-      [0.266, 0.229, 0.216, 0.001],
+      [0.195, 0.174, 0.32, 0.035, 0.028],
+      [0.303, 0.181, 0.215, 0.001],
     ],
     9,
     0.003,
@@ -293,15 +295,15 @@ function archer(b: Brush) {
   b.loft(
     gold,
     [
-      [0, 0.18, 0, 0.768, 0.72],
-      [0, 0.22, 0, 0.75, 0.71],
+      [0, 0.261, 0, 0.768, 0.72],
+      [0, 0.301, 0, 0.75, 0.71],
       [0, 0.45, 0, 0.28],
       [0, 0.525, 0, 0.063],
       [0, 0.52, 0, 0.001],
     ],
     32,
   );
-  b.plate(black, 0, 0.16, 0, 0.77, 0.047, 0.72, 1);
+  b.plate(black, 0, 0.241, 0, 0.77, 0.047, 0.72, 1);
   b.plate(red, 0, 0.426, 0, 0.34, 0.046, 0.34, 0.68);
   const bowSilk = 9;
   b.joint = 'bow';
@@ -383,7 +385,7 @@ function sentry(b: Brush) {
     }
   }
   b.joint = 'hood';
-  mask(b, false, false);
+  mask(b, false, false, true);
   // Flared shikoro neck lames, black peak and a low, ribbed iron bowl.
   for (let i = 0; i < 3; i++) course(0, -0.29 + i * 0.126, -0.11, 0.542 - i * 0.047, 0.143, 0.39 - i * 0.021);
   b.loft(
@@ -412,7 +414,7 @@ function sentry(b: Brush) {
     );
   }
   b.plate(gold, 0, 0.426, -0.04, 0.118, 0.05, 0.099, 0.74, 0.002);
-  b.plate(black, 0, 0.09, 0.085, 0.49, 0.069, 0.468, 0.84, 0.009);
+  b.plate(black, 0, 0.115, 0.085, 0.49, 0.053, 0.468, 0.84, 0.009);
   b.plate(blue, 0, 0.134, 0.04, 0.447, 0.051, 0.421, 0.91, 0.004);
   b.oval(black, 0, 0.24, 0.404, 0.17, 0.165, 0.04);
   peaks(0.18, 0.452, 1.04);
