@@ -6,7 +6,7 @@ import { pocOverlay } from '../core/canvas';
 import type { CharacterView, GameEvents, HudView } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
-import { Input } from '../core/input';
+import { Input, emptyInput } from '../core/input';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
@@ -51,6 +51,18 @@ sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
   slowT = e.duration;
 });
 
+// Ink-swipe entrance (user: "When you spawn in, you spawn in via an ink swipe"): at game start and after every
+// checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
+const SPAWN_DURATION = 0.85;
+let spawnT = 0;
+let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
+function playerSpawn(reason: 'start' | 'respawn'): void {
+  awaitingStart = false;
+  spawnT = SPAWN_DURATION;
+  sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
+}
+sim.events.on('playerRespawn', () => playerSpawn('respawn'));
+
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
@@ -93,7 +105,13 @@ const loop = new Loop({
       scale = slowScale;
     }
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
-    sim.step(i, FIXED_DT * scale);
+    let si = i;
+    if (spawnT > 0 || awaitingStart) {
+      spawnT = Math.max(0, spawnT - dt);
+      // stepping out of the swipe: no player input yet (the camera still looks around)
+      si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
+    }
+    sim.step(si, FIXED_DT * scale);
     gates.step();
   },
   render(alpha, frameDt) {
@@ -108,6 +126,7 @@ const loop = new Loop({
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
+    if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
     if (pv) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
     stage.applyCamera(cam);
@@ -146,3 +165,6 @@ const loop = new Loop({
   },
 });
 loop.start();
+// step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
+const charsReady = (chars as { ready?: Promise<void> }).ready;
+void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));

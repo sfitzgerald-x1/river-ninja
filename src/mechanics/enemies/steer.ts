@@ -271,3 +271,41 @@ export class Steering {
     return 'moving';
   }
 }
+
+/**
+ * DEFENSIVE MOVES NEVER LEAVE THE CURRENT SURFACE (one rule for the back-step, the throw-band retreat and ring moves):
+ * how far (≤ `want`) a body at `from` may move along the horizontal unit `dir` without losing more than `maxDrop` of
+ * height relative to its take-off support, and without entering a hazard. Clipped before the edge (0.05 m samples).
+ * - kinematic (the back-step, which cannot jump): also no rise above MOVE.stepHeight and the body clear of solids.
+ * - steered (retreat, ring): rises are left to steering; on continuous terrain the drop is measured over the last 1 m
+ *   of path (an average steeper than 45° plus maxDrop is an edge), so walkable slopes stay allowed.
+ */
+export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean): number {
+  const probeY = from.y + MOVE.stepHeight + 0.05;
+  // support under the body's inner half (centre + corners at R/2): the body may never end hanging over the edge
+  const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => {
+    let y = -Infinity;
+    for (const [sx, sz] of [[0, 0], [-R / 2, -R / 2], [R / 2, -R / 2], [-R / 2, R / 2], [R / 2, R / 2]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
+    return { y };
+  };
+  const base = groundTop(phys, from.x, from.z, probeY).y;
+  const hs: number[] = [base];
+  let ok = 0;
+  for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
+    const x = from.x + dir.x * s;
+    const z = from.z + dir.z * s;
+    const g = groundTop(phys, x, z, Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05));
+    const prev = hs[hs.length - 1];
+    if (kinematic) {
+      if (base - g.y > maxDrop || g.y - base > MOVE.stepHeight) break;
+      if (!phys.isFree(bodyBox({ pos: { x, y: Math.max(g.y, from.y) + 0.02, z }, radius: R * 0.95, height: H - 0.05 }))) break;
+    } else {
+      const back = hs[Math.max(0, hs.length - 20)];
+      if (prev - g.y > maxDrop || back - g.y > Math.min(1, s) + maxDrop) break;
+    }
+    if (hazardAt(phys, { x, y: g.y, z })) break;
+    hs.push(g.y);
+    ok = s;
+  }
+  return ok;
+}

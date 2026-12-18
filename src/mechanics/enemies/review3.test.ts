@@ -6,7 +6,7 @@ import type { Vec3 } from '../../core/math';
 import { angleDiff, box3, distXZ, forwardFromYaw, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
-import { COMBAT, MOVE, NINJA } from '../shared/tuning';
+import { COMBAT, NINJA } from '../shared/tuning';
 import { NINJA_AI, Squad, squadFor } from './index';
 import { groundTop } from './steer';
 import { ringRadius, TACTICS } from './tactics';
@@ -36,9 +36,10 @@ export function combo(start: number, forward: boolean, interval: number, support
   const frames = 2 * interval + 60;
   for (let i = 0; i < frames; i++) {
     const press = i === 0 || i === interval || i === 2 * interval;
+    const before = { ...n.pos }; // reaction onset: where the ninja stood when the hit landed
     w.step(scriptedInput(forward ? ['forward'] : [], press ? ['attack'] : [], [], 0));
     const a = n.debug().action;
-    if (a === 'backstep' && !bsStart) bsStart = { ...n.pos };
+    if (a === 'backstep' && !bsStart) bsStart = before;
     if (a !== 'backstep' && bsStart) {
       maxTravel = Math.max(maxTravel, distXZ(bsStart, n.pos));
       bsStart = null;
@@ -71,9 +72,11 @@ describe('B13 — the back-step leaves the sword combo intact', () => {
       expect(r.coast).toBeLessThan(0.05);
     }
   });
-  it('supported (a squad-mate within 8 m): swipe 3 hits the same target in ≥ 90 % of 32 cases; displacement ≤ 2.25 + 0.15 m', () => {
+  it('supported (a squad-mate within 8 m): swipe 2 hits the same target in ≥ 45 %, swipe 3 in ≥ 90 % of 32 cases; displacement ≤ 1.75 + 0.15 m', () => {
     const rs = CASES.map(([s, f, iv]) => combo(s, f, iv, true));
+    const second = rs.filter((r) => r.s[1]).length;
     const third = rs.filter((r) => r.s[2]).length;
+    expect(second / rs.length).toBeGreaterThanOrEqual(0.45);
     expect(third / rs.length).toBeGreaterThanOrEqual(0.9);
     for (const r of rs) expect(r.maxTravel).toBeLessThanOrEqual(TACTICS.backstepDistSupported + 0.15);
   });
@@ -104,7 +107,7 @@ describe('S26 / S27 — back-step predicate and support rule', () => {
       expect(n.debug().action).toBe('backstep');
       let minY = Infinity;
       w.run(1, emptyInput(), () => (minY = Math.min(minY, n.pos.y)));
-      expect(minY).toBeGreaterThan(h - MOVE.stepHeight - 0.15 - 1e-6);
+      expect(minY).toBeGreaterThan(h - TACTICS.defensiveMaxDrop - 1e-6);
       expect(n.pos.z).toBeLessThanOrEqual(3);
     });
   }
@@ -173,6 +176,81 @@ describe('S28 — ring slots keep away from the actual attackers and are standab
     }
     const phys = new PhysicsWorld(flatLevel(trunks));
     for (const p of fakeSquad(phys, at(0, 0, 0), 6)) expect(standable(phys, p, 0)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- v2.1 follow-ups
+describe('S32 / S34 / S35 — ring validity, stability, and defensive moves stay on the surface', () => {
+  const sixOnWall = () => {
+    const level = flatLevel([solid(box3(-0.8, 0, -9, 0.8, 5, 9))]);
+    const phys = new PhysicsWorld(level);
+    const sq = new Squad(1);
+    const pos: Record<number, Vec3> = { 1: at(0, 5, 2), 2: at(-0.7, 5, -1), 3: at(0, 5, 3), 4: at(0, 5, -3), 5: at(0, 5, 4), 6: at(0, 5, -4) };
+    for (const id of [1, 2, 3, 4, 5, 6]) sq.join({ id, pos: pos[id], alive: () => true });
+    sq.share(at(0, 5, 0), 0, 3);
+    expect(sq.requestMelee(1)).toBe(true);
+    expect(sq.requestMelee(2)).toBe(true);
+    return { phys, sq, pos };
+  };
+  it('S32: on a 1.6 m wall-walk every ringer gets a supported, distinct destination (never an unvalidated endpoint)', () => {
+    const { phys, sq } = sixOnWall();
+    const slots = [3, 4, 5, 6].map((id) => sq.ringSlot(id, 0, phys)!);
+    for (const s of slots) {
+      const g = groundTop(phys, s.x, s.z, 6);
+      expect(Math.abs(g.y - 5)).toBeLessThan(0.05); // supported by the wall top
+      expect(phys.isFree({ min: { x: s.x - R, y: g.y + 0.02, z: s.z - R }, max: { x: s.x + R, y: g.y + 1.65, z: s.z + R } })).toBe(true);
+    }
+    for (let i = 0; i < slots.length; i++) for (let j = i + 1; j < slots.length; j++) expect(distXZ(slots[i], slots[j])).toBeGreaterThanOrEqual(TACTICS.slotMinDist - 1e-6);
+  });
+  it('S34: a stationary player — destination jumps > 1 m without a token / role change stay ≤ 0.3 per ringer-second', () => {
+    const w = setup(
+      Array.from({ length: 6 }, (_, i) => spawn(960 + i, at(Math.sin((i * PI) / 3) * 4, 0, Math.cos((i * PI) / 3) * 4), (i * PI) / 3 + PI, { groupId: 10 })),
+      at(0, 0, 0),
+      flatLevel(),
+    );
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const sq = squadFor(w.sim.physics, 10);
+    const prev = new Map<number, Vec3>();
+    let tokens = '';
+    let jumps = 0;
+    let ringerFrames = 0;
+    w.run(20, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      // a token or role change (melee / throw / ring membership) legitimately re-spreads the ring
+      const tk = [...sq.melee].sort().join(',') + '|' + [...sq.throwers].sort().join(',') + '|' + [...sq.ringers].sort().join(',');
+      const changed = tk !== tokens;
+      tokens = tk;
+      for (const id of sq.ringers) {
+        const s = sq.slots.get(id);
+        if (!s) continue;
+        ringerFrames++;
+        const p = prev.get(id);
+        if (p && !changed && distXZ(p, s) > 1) jumps++;
+        prev.set(id, { ...s });
+      }
+      for (const id of [...prev.keys()]) if (!sq.ringers.has(id)) prev.delete(id);
+    });
+    expect(ringerFrames).toBeGreaterThan(600);
+    expect(jumps / (ringerFrames / 60)).toBeLessThanOrEqual(0.3);
+  });
+  it('S35: a squad between the player and a 5 m terrace edge never walks off it (throw retreat, ring, back-step); it still throws', () => {
+    // terrace x −10…10, z −10…10 at 5 m; the squad stands between the player and the +z edge, so every retreat to
+    // the throw band (away from him) points off the terrace
+    const w = setup(
+      [spawn(900, at(0, 5, 7.5), PI), spawn(901, at(3, 5, 8), PI), spawn(902, at(-3, 5, 8), PI), spawn(903, at(1.5, 5, 6.5), PI)],
+      at(0, 5, 4),
+      flatLevel([solid(box3(-10, 0, -10, 10, 5, 10))]),
+    );
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    let minY = Infinity;
+    w.run(15, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      for (const n of w.ninjas) minY = Math.min(minY, n.pos.y);
+    });
+    expect(minY).toBeGreaterThan(5 - TACTICS.defensiveMaxDrop - 1e-6);
+    expect(w.events('throw', (p) => w.ninjas.some((n) => n.id === p.ownerId)).length).toBeGreaterThan(0);
   });
 });
 
