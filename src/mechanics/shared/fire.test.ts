@@ -77,6 +77,33 @@ describe('fire field (shared/fire.ts)', () => {
     expect(w.fire.burns(w.ctx(), p.pos, 'enemy')).toBe(false);
   });
 
+  it('an admission gate can hold a burn tick back: it is delivered on the first step the gate opens, not an interval later', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 5) });
+    w.sim.add(p);
+    w.run(0.5);
+    let open = false;
+    let asked = 0;
+    w.fire.ignite(w.ctx(), {
+      ownerId: 900,
+      faction: 'enemy',
+      pos: { ...p.pos },
+      radius: 3,
+      duration: 6,
+      hitKind: 'enemyFire',
+      admit: (_c, victim) => {
+        asked++;
+        return victim !== p || open;
+      },
+    });
+    w.run(FIRE.graceFirst + 0.5); // well past the grace: every step asks, every tick is held back
+    expect(p.hp()).toBe(PLAYER.maxHp);
+    expect(asked).toBeGreaterThan(10);
+    open = true;
+    w.run(2 / 60); // the gate opens: the held tick lands at once
+    expect(p.hp()).toBe(PLAYER.maxHp - 1);
+  });
+
   it("the player's fire burns enemies at FIRE.playerTick; overlapping patches do not stack; leaving resets the grace", () => {
     const w = world();
     const d = new TrainingDummy({ id: 50, pos: AT(-15, 5), hp: 100 });
