@@ -18,6 +18,28 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('shares wash uniforms but keeps ordinary, instanced and instance-coloured program keys separate',async()=>{
+  const level=makeTestLevel(), scene=new T.Scene();
+  level.terrain=terrainFromFn(-8,-8,1,17,17,()=>0);
+  level.forts[0].seal=[level.forts[0].entrances[0]];
+  level.zones=[]; level.rivers=[]; level.decor=[];
+  level.solids=(['wood','bamboo'] as const).map((material,id)=>({id,material,tag:'trunk',shape:'cylinder',
+    box:{min:{x:id-.1,y:-.3,z:-.1},max:{x:id+.1,y:4,z:.1}}}));
+  world.init(level,scene,{shadowMap:{}} as T.WebGLRenderer);
+  await world.ready;
+  const wash=(name:string)=>(scene.getObjectByName(name) as T.Mesh).material as T.ShaderMaterial;
+  const plain=wash('bound-exit'), instances=wash('broken-binding'), coloured=wash('bark-near');
+  expect(wash('canes-near')).toBe(instances);
+  expect(wash('bark-far')).toBe(coloured);
+  expect(new Set([plain,instances,coloured]).size).toBe(3);
+  expect(instances.uniforms).toBe(plain.uniforms);
+  expect(coloured.uniforms).toBe(plain.uniforms);
+  const dispose=vi.fn();
+  for(const m of [plain,instances,coloured]) m.addEventListener('dispose',dispose);
+  world.dispose();
+  expect(dispose).toHaveBeenCalledTimes(3);
+});
+
 function stalledForest(fetchOnly = false) {
   vi.useFakeTimers();
   vi.spyOn(console, 'warn').mockImplementation(() => {});

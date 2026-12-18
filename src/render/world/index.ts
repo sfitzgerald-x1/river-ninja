@@ -158,7 +158,15 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
-    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events);
+    // Three caches the current instancing and instanceColor flags per
+    // material. Give each layout its own cache, sharing the live wash.
+    let plainInstances: T.ShaderMaterial | undefined, tintedInstances: T.ShaderMaterial | undefined;
+    const instanceWash = () => {
+      const variant = formMaterial!.clone();
+      variant.uniforms = formMaterial!.uniforms;
+      return variant;
+    };
+    if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events);
     const forms = new Waymarks();
     for (const { id, gate } of level.forts) if (gate) {
@@ -184,6 +192,9 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if (this.grove.stems.length) {
       this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
+        mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
+      }
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
