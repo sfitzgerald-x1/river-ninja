@@ -68,6 +68,8 @@ class Stroke {
   portalId = 0;
   /** A pooled resource index (an Ink Fire burst's line-of-sight mask). */
   slot = 0;
+  /** The sim time of the event that started it, when the host stamps events (NaN = age by frame time instead). */
+  born = NaN;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -102,6 +104,8 @@ export class InkVfx implements VfxSystem {
   private rage = 0;
   /** Berserk's activation camera kick (trauma), from the same stroke age. */
   private rageKick = 0;
+  /** The host's event clock (see `attach`). */
+  private eventTime?: () => number;
   private foe = new T.Vector3();
   /** The longest the current opening has been seen to have left (s), when the mechanics publish it. */
   private exposedSpan = 0;
@@ -288,7 +292,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = s.cut = undefined; s.portalId = 0;
+    s.slash = s.cut = undefined; s.portalId = 0; s.born = NaN;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -760,7 +764,12 @@ export class InkVfx implements VfxSystem {
     if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
     this.fireBolts.set(id, kind);
   }
-  attach(bus: EventBus<GameEvents>) {
+  /**
+   * `eventTime` (optional): the sim time of the event being delivered, the same clock the characters age poses
+   * from. With it, event-started beats such as Berserk's activation age from their own event, not from the frame.
+   */
+  attach(bus: EventBus<GameEvents>, eventTime?: () => number) {
+    this.eventTime = eventTime;
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
@@ -805,6 +814,8 @@ export class InkVfx implements VfxSystem {
           // The activation: ink gathers in, then erupts at +0.15 s (the Characters' brace / chest-flare frame).
           this.cancel('rageStart', e.ownerId);
           const s = this.stroke('rageStart', e.pos, rageStartLife, e.ownerId);
+          const stamp = this.eventTime?.();
+          if (stamp !== undefined && Number.isFinite(stamp)) s.born = stamp;
           this.ground(s, 0.05); s.arc = this.rand.next() * tau;
         } else if (e.id === 'phase') this.stepper = e.ownerId;
         else if (e.id === 'fire') {
@@ -1814,7 +1825,10 @@ export class InkVfx implements VfxSystem {
           s.life = 0; continue;
         }
         if (s.slash) s.slash = undefined; // allow legacy animation-only tells on subsequent frames
-        s.age += timed ? simDt : dt;
+        // An event-stamped stroke ages from its own event's sim time, not the whole render interval: a Berserk that
+        // fires on the last tick of a catch-up frame starts at age zero there, in step with the Characters' brace.
+        if (!Number.isNaN(s.born)) s.age = Math.max(0, time - s.born);
+        else s.age += timed ? simDt : dt;
       }
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.

@@ -2073,6 +2073,25 @@ describe('Berserk activation', () => {
     vfx.update(0.15, [player], 0.551); expect(vfx.shakeOffset().length()).toBe(0);
     vfx.update(0.1, [player], 0.651); expect(decalsOf(scene).count).toBe(0);
   });
+  it('ages from the event’s own sim time: fired on the last tick of a six-tick catch-up frame, it peaks at stamp + 0.150 s', () => {
+    const { bus, vfx, scene } = harness(), player = runner('idle', 0);
+    let clock = 0;
+    vfx.attach(bus, () => clock);
+    vfx.update(0, [player], 0);
+    // One render interval of six 60 Hz ticks; Berserk fires on the last, stamped with that tick's end time.
+    for (let tick = 1; tick <= 6; tick++) {
+      clock = tick / 60;
+      if (tick === 6) press(bus, player);
+    }
+    const stamp = clock;
+    vfx.update(0.1, [player], stamp);
+    expect(decalsOf(scene).count).toBe(0);
+    // Then 60 Hz renders: still gathering on tick 8 after the stamp, erupting on tick 9 (stamp + 0.150 s).
+    for (let tick = 1; tick <= 9; tick++) {
+      vfx.update(1 / 60, [player], stamp + tick / 60);
+      expect(decalsOf(scene).count, `tick ${tick}`).toBe(tick < 9 ? 0 : 10);
+    }
+  });
   it('holds every element on one clock through hit-stop: spray, rings, screen hit and kick all freeze together', () => {
     const { bus, vfx, stamps, ribbons, ctx } = harness(), player = runner('idle', 0);
     vfx.update(0, [player], 0); press(bus, player);
