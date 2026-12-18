@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { GameEvents, Level, WorldRenderer } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -175,7 +175,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
 
-  update(camera: T.PerspectiveCamera, time: number, dt: number) {
+  update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
@@ -189,7 +189,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera)) this.stems?.update(camera.position);
+    if (this.grove?.update(camera, dt, actors)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -216,6 +216,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);
+      if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);
       if (mesh instanceof T.InstancedMesh) mesh.dispose();
       const shader = mesh.material as T.ShaderMaterial;
       if (shader.uniforms) for (const [name, u] of Object.entries(shader.uniforms)) {

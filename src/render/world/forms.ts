@@ -133,7 +133,9 @@ export class Forms extends Architecture {
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
     const sides = cane ? 16 : 12, base = this.points.length / 3;
-    const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
+    // The 6 m cane template has a ring at the soil (0.6 m) and seven
+    // more along its arc. The leader translates as a single section.
+    const rings = cane ? [0, .1*h, .14*h, .19*h, .25*h, .31*h, .38*h, .45*h, .51*h, h] : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
