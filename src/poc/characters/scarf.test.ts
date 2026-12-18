@@ -26,29 +26,39 @@ function ribbon() {
   )!;
 }
 
-it.each([30, 60, 144])('keeps the full ribbon off both long-wall faces through kick-off at %i Hz', (hz) => {
+const kicks = [30, 60, 144].flatMap((hz) => [
+  { hz, turn: false },
+  { hz, turn: true },
+]);
+it.each(kicks)('keeps the full ribbon off both walls at $hz Hz (interpolated kick-turn: $turn)', ({ hz, turn }) => {
   for (const side of [1, -1]) {
     // Mirror the parkour acceptance run on the two actual faces of the test wall.
     const wall = 33 + side;
     const r = rig({ x: wall + 4 * side, y: 0, z: 58 });
-    const yaw = -0.3 * side;
+    let yaw = -0.3 * side;
+    const prev = new Vector3();
     let jumped = false,
       launch = -1,
-      frame = 0,
+      frame = Math.ceil(hz / 60),
       clearance = Infinity;
     renderer.sync([], 0, 0);
     for (let tick = 0; tick < 200; tick++) {
+      prev.copy(r.p.pos);
       const jump = !jumped && r.p.pos.z > 66 && r.p.motor.grounded;
       if (jump) jumped = true;
       if (launch < 0 && r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.4) {
         launch = tick;
+        if (turn) yaw = 2.1 * side;
         r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw });
         expect(r.events('jump').at(-1)?.kind).toBe('wall');
         expect(r.p.view().wallNormal).toBeNull();
       } else r.step({ down: ['forward', 'sprint'], pressed: jump ? ['jump'] : [], yaw });
-      // Fixed 60 Hz motor; faster displays may see a view more than once.
-      for (; frame * 60 < (tick + 1) * hz; frame++) {
-        renderer.sync([r.p.view()], 1 / hz, frame / hz);
+      // As in game/main, render the latest pose at the interpolated position.
+      // Use integer frame scheduling so 30 Hz samples the kick tick itself.
+      for (; frame * 60 < (tick + 2) * hz; frame++) {
+        const view = r.p.view();
+        if (turn) view.pos = new Vector3().lerpVectors(prev, view.pos, (frame * 60 - (tick + 1) * hz) / hz);
+        renderer.sync([view], 1 / hz, r.sim.time);
         if (launch < 0 && r.p.motor.mode !== 'wallRun') continue;
         const mesh = ribbon();
         const { position } = mesh.geometry.attributes;

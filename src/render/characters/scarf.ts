@@ -196,9 +196,16 @@ export class Scarf {
     if (n) {
       this.wall.copy(n);
       this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth;
-      this.wallHold = player ? 0.25 : 0;
-    } else if (reset || v.grounded || surface !== null) this.wallHold = 0;
-    else this.wallHold = Math.max(0, this.wallHold - step);
+      this.wallHold = player ? 1 : 0;
+    } else if (this.wallHold > 0) {
+      // Even a fully extended ribbon must clear the plane before release:
+      // a kick-turn can swing the tip back after a momentary gap. The plane
+      // already includes half-width. One second caps stale contact at corners.
+      const clear = neck.dot(this.wall) - this.wallPlane > len + 0.05;
+      // A mantle crosses over the lip; don't pin the tail to an infinite wall above it.
+      const detached = reset || v.grounded || v.anim === 'mantle' || surface !== null;
+      this.wallHold = detached || clear ? 0 : Math.max(0, this.wallHold - step);
+    }
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
@@ -208,7 +215,7 @@ export class Scarf {
       dz = -(fw.z * 0.65 + v.vel.z * 0.083);
     const d = Math.sqrt(dx * dx + dz * dz) || 1;
     if (player) {
-      const side = n && right.dot(n) < -0.5 ? -1 : 1;
+      const side = this.wallHold > 0 && right.dot(this.wall) < -0.5 ? -1 : 1;
       // Cross to the other shoulder in ~0.22 s without switching sides in one tick.
       this.sweep = reset ? side : this.sweep + clamp(side - this.sweep, -9 * step, 9 * step);
       // A reversal should swing the wind around the neck rather than pull
