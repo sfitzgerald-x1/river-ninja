@@ -185,19 +185,9 @@ export class Forms extends Architecture {
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material === 'rock') {
-      const outcrop=s.tag==='outcrop';
-      const g=boulder(w,h,d,s.id,outcrop ? 'outcrop' : 'landing');
-      this.add(g,shale,0,0,0,1,1,1);
-      if(outcrop) {
-        // Attach moss to the actual bevel, not the invisible box corners.
-        const p=g.attributes.position;
-        for(let i=0;i<p.count;i++) {
-          const y=p.getY(i);
-          if(y<h*.78 || y>=h*.999 || !r.chance(.53)) continue;
-          const k=Math.min(w,d)*r.range(.14,.32);
-          this.add(stone,moss,p.getX(i),y-.025,p.getZ(i),k,.27*k,.68*k,r.range(-.43,.43));
-        }
-      }
+      // A high outcrop can still be reached from a neighbouring ledge.
+      // Every solid supports feet across the entire box; only decor can bevel.
+      this.add(boulder(w,h,d,s.id,'landing'),shale,0,0,0,1,1,1);
     } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;

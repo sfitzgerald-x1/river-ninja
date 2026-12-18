@@ -1,33 +1,26 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { box3 } from '../../core/math';
-import { solidOverlaps } from '../../core/physics';
+import { PhysicsWorld, solidOverlaps } from '../../core/physics';
+import { walkStudy } from '../../poc/world-art/walk';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
 import { buildRiverValley } from '../../world';
 import { surveyDensity, surveyFog } from './sky';
 import { vineRoutes, vines } from './vines';
 
-it('sculpts only outcrop shoulders and keeps a full-width belt and true peak',()=>{
-  const f=new Forms();
-  for(const id of [12,17,35,61,105]) {
-    f.solid({id,box:box3(-1,0,-1.25,1,2,1.25),material:'rock',tag:'outcrop'});
-    const g=f.geometry(), {position:p,color:c}=g.attributes;
-    const belt=new T.Box3(), crown=new T.Box3(), v=new T.Vector3();
-    for(let i=0;i<p.count;i++) {
-      if(Math.round(c.getW(i)*255)!==9) continue;
-      v.fromBufferAttribute(p,i);
-      if(v.y>.1 && v.y<.8) belt.expandByPoint(v);
-      if(v.y>1.7) crown.expandByPoint(v);
-    }
-    expect(belt.min.x).toBe(-1); expect(belt.max.x).toBe(1);
-    expect(belt.min.z).toBe(-1.25); expect(belt.max.z).toBe(1.25);
-    expect(crown.max.y).toBe(2);
-    expect(crown.min.y).toBeLessThan(1.83);
-    expect(crown.max.x-crown.min.x).toBeLessThan(1.65);
-    expect(crown.max.z-crown.min.z).toBeLessThan(2.05);
-    g.dispose();
+it('supports the entire physics shoulder of the jumpable 1.16 m outcrop in the walking study',()=>{
+  const level=walkStudy(false), physics=new PhysicsWorld(level);
+  const rock=level.solids.find(s=>s.tag==='outcrop')!, {min,max}=rock.box;
+  const f=new Forms(); f.solid(rock);
+  const mesh=f.mesh(new T.MeshBasicMaterial()), ray=new T.Raycaster(new T.Vector3(), new T.Vector3(0,-1,0));
+  for(const u of [.001,.12,.23,.5,.77,.88,.999]) for(const v of [.001,.12,.23,.5,.77,.88,.999]) {
+    const x=min.x+u*(max.x-min.x), z=min.z+v*(max.z-min.z);
+    const support=physics.raycast(ray.ray.origin.set(x,max.y+1,z),{x,y:min.y,z});
+    expect(support?.solid).toBe(rock);
+    expect(ray.intersectObject(mesh)[0]?.point.y).toBeCloseTo(support!.point.y,5);
   }
+  mesh.geometry.dispose(); mesh.material.dispose();
 });
 
 it.each(['rock','cliff','cut-wall','runnable','grab'])('gives %s a fractured, patinated crown without a box cap', tag=>{

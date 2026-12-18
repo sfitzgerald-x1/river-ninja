@@ -102,7 +102,7 @@ export class InkWorldRenderer implements WorldRenderer {
       // launch clear. No loose stones on the approach or in cut corridors.
       if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
         if(rubble) f.scree(s, terrain);
-        if(s.material==='rock' && s.tag!=='outcrop') f.moss(s);
+        if(s.material==='rock') f.moss(s);
       }, true);
     }
     for (const d of level.decor) {
@@ -206,7 +206,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
-    this.rustle?.update(dt);
+    const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
@@ -214,7 +214,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors)) this.stems?.update(camera.position);
+    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;

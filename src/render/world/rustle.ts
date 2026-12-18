@@ -25,13 +25,19 @@ export function ambushRustle(events: EventBus<GameEvents>, canes: readonly CaneS
   let head=0;
   const off=events.on('ambush',({groupId,pos,duration})=>{
     if(!(duration>0)) return;
-    for(const cane of canes) cane.rustle(pos,duration);
+    for(let i=0;i<canes.length;i++) canes[i].rustle(pos,duration);
     const b=bursts[head++%sprays];
     b.p.copy(pos); b.age=0; b.duration=duration; b.phase=groupId*2.4;
   });
-  function update(dt:number) {
+  // One simulation clock for the leaves and the additive shaft motion.
+  // Contact pressure keeps using the renderer's frame step, even in hit-stop.
+  let last:number|undefined;
+  function update(time:number) {
+    const dt=last===undefined ? 0 : Math.max(0,time-last);
+    last=time;
     mesh.count=0;
-    for(const b of bursts) {
+    for(let j=0;j<sprays;j++) {
+      const b=bursts[j];
       if(b.age>=b.duration) continue;
       const u=(b.age+=dt)/b.duration;
       if(u>=1-1e-8) continue;
@@ -47,6 +53,7 @@ export function ambushRustle(events: EventBus<GameEvents>, canes: readonly CaneS
     }
     mesh.visible=mesh.count>0;
     if(mesh.visible) { mesh.instanceMatrix.needsUpdate=true; mesh.computeBoundingSphere(); }
+    return dt;
   }
   // Geometry/material/instance disposal belongs to the world root.
   return {mesh,update,off};

@@ -18,11 +18,12 @@ it.each([30,60,120])('shakes only the ambush cover and sheds leaves for 0.6 seco
   const springs=[near.spring,far.spring,high.spring];
   const {mesh,update,off}=ambushRustle(bus,springs);
   const cue={groupId:12,pos:{x:0,y:0,z:0},duration:.6};
+  update(10);
   bus.emit('ambush',cue);
   let peak=0,leaves=0,changes=0,last=0;
   for(let frame=1;frame<=.6*hz;frame++) {
-    for(const c of springs) c.update([],1/hz);
-    update(1/hz);
+    const elapsed=update(10+frame/hz);
+    for(const c of springs) c.update([],1/hz,elapsed);
     const shaft=near.stem.transform.elements;
     const node=new T.Vector3(0,4.1,0).applyMatrix4(near.crown);
     expect(node.x-1).toBeCloseTo(shaft[4]*.465544,6);
@@ -37,6 +38,32 @@ it.each([30,60,120])('shakes only the ambush cover and sheds leaves for 0.6 seco
   off(); bus.emit('ambush',cue); update(.25);
   expect(mesh.count).toBe(0); expect(near.spring.update([],1/hz)).toBe(false);
   mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose();
+});
+
+it('holds both cues through hit-stop, then at quarter speed without slowing contact',()=>{
+  const bus=new EventBus<GameEvents>(), a=cane(.2), b=cane(.2), dt=1/60;
+  const rustle=ambushRustle(bus,[a.spring]);
+  const actors=[{id:1,hp:1,height:1.6,pos:{x:0,y:0,z:0},vel:{x:0,y:0,z:6.5}}];
+  let time=15; rustle.update(time);
+  bus.emit('ambush',{groupId:1,pos:actors[0].pos,duration:.6});
+  const frame=()=>{
+    a.spring.update(actors,dt,rustle.update(time));
+    b.spring.update(actors,dt);
+    return a.stem.transform.elements[4]-b.stem.transform.elements[4];
+  };
+  time+=.15;
+  const signal=frame(), leaves=rustle.mesh.instanceMatrix.array.slice();
+  expect(Math.abs(signal)).toBeGreaterThan(.1);
+  for(let i=0;i<48;i++) expect(frame()).toBeCloseTo(signal,7);
+  expect(rustle.mesh.instanceMatrix.array).toEqual(leaves);
+  expect(Math.abs(b.stem.transform.elements[4])).toBeGreaterThan(.3);
+  for(let i=1;i<=108;i++) {
+    time=15.15+i*dt/4; frame();
+    if(i===75) expect(rustle.mesh.count).toBeGreaterThan(0);
+  }
+  expect(rustle.mesh.visible).toBe(false);
+  expect(a.crown.equals(b.crown)).toBe(true);
+  rustle.off(); rustle.mesh.geometry.dispose(); rustle.mesh.material.dispose(); rustle.mesh.dispose();
 });
 
 it('returns to the exact contact pose even when a second group interrupts',()=>{

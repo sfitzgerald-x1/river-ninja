@@ -74,14 +74,15 @@ export class CaneSpring {
   private phase = 0;
   private driverId?: number;
   private side = 0;
-  private shake?: {age:number; duration:number; force:number; angle:number; x:number; z:number};
+  private readonly shake = {age:0, duration:0, force:0, angle:0, x:0, z:0};
 
   constructor(private readonly stem: Stem, private readonly crown?: T.Matrix4) {
     this.rest = crown?.clone();
     this.x = stem.transform.elements[12];
     this.z = stem.transform.elements[14];
     // Include displacement and flutter at frustum and shadow edges.
-    stem.bounds.radius += 1.36; // Combined reach of pressure and an ambush pulse.
+    this.shake.angle=this.x*7.8+this.z*4.5;
+    stem.bounds.radius += 1.55; // Combined reach of pressure and an ambush pulse.
   }
 
   // Keep the short ambush signal separate from body pressure. The next
@@ -89,12 +90,16 @@ export class CaneSpring {
   rustle(pos: {x:number;y:number;z:number}, duration:number) {
     const dist=Math.hypot(this.x-pos.x,this.z-pos.z);
     if(dist>=4.5 || Math.abs(this.stem.box.min.y+.6-pos.y)>3 || !(duration>0)) return;
-    const shaft=this.stem.transform.elements;
-    this.shake={age:0,duration,force:.86*(1-T.MathUtils.smoothstep(dist,1.4,4.5)),
-      angle:this.x*7.8+this.z*4.5, x:this.shake?.x??shaft[4], z:this.shake?.z??shaft[6]};
+    const s=this.shake;
+    if(!s.duration) {
+      const shaft=this.stem.transform.elements;
+      s.x=shaft[4]; s.z=shaft[6];
+    }
+    s.age=0; s.duration=duration;
+    s.force=1.04*(1-T.MathUtils.smoothstep(dist,1.65,4.5));
   }
 
-  update(actors: readonly Body[], dt: number) {
+  update(actors: readonly Body[], dt: number, simDt=dt) {
     // Views may be rebuilt or reordered. Track only the id across frames;
     // the incumbent must still pass every live/range check this frame.
     let current: Body | undefined, currentD2 = Infinity;
@@ -115,7 +120,7 @@ export class CaneSpring {
       this.side = 0;
     }
     const shaft = this.stem.transform.elements;
-    const shake=this.shake;
+    const shake=this.shake.duration ? this.shake : undefined;
     let x = shake?.x??shaft[4], z = shake?.z??shaft[6], tx = 0, tz = 0;
     if (!shake && !driver && !x && !z && !this.vx && !this.vz) return false;
     if (driver) {
@@ -165,8 +170,8 @@ export class CaneSpring {
     }
     if(shake) {
       shake.x=x; shake.z=z;
-      const u=(shake.age+=dt)/shake.duration;
-      if(u>=1-1e-8) this.shake=undefined;
+      const u=(shake.age+=simDt)/shake.duration;
+      if(u>=1-1e-8) shake.duration=0;
       else {
         const phase=shake.age*33+shake.angle;
         const pulse=shake.force*T.MathUtils.smoothstep(u,0,.095)*(1-T.MathUtils.smoothstep(u,.67,1));

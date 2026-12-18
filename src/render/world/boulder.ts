@@ -3,7 +3,7 @@ import { Rng } from '../../core/math';
 
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
-export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose' | 'outcrop') {
+export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {
   const r = new Rng(seed), points: number[] = [], faces: number[] = [], patina: number[] = [];
   const add = (x: number, y: number, z: number, shade = 0) => {
     points.push(x,y,z); patina.push(shade);
@@ -22,29 +22,6 @@ export function boulder(w: number, h: number, d: number, seed: number, shape: 'l
       if (!row) faces.push(i,k,33);
     }
     add(0,1.13*h,0); add(0,0,0);
-  } else if (shape==='outcrop') {
-    // World explicitly marks non-landing cover. Keep a full belly at
-    // vault height, then rake the shoulder toward an off-centre crest.
-    // Each ray cuts all rings at the same bearing to avoid folded faces.
-    const n=12, strike=r.range(0,2*Math.PI);
-    const ribs=Array.from({length:n},(_,j)=>{
-      const angle=(j+(j%3 ? r.range(-.29,.29) : 0))*2*Math.PI/n;
-      const x=Math.cos(angle), z=Math.sin(angle), high=Math.cos(angle-strike);
-      const strength=1/Math.max(Math.abs(x),Math.abs(z));
-      const span=j%3 ? r.range(.82,.99) : 1;
-      return {x:x*strength*w*.5,z:z*strength*d*.5,span,high,
-        fault:r.range(.56,.74)+.095*high,shade:r.range(.32,.96)};
-    });
-    for(let row=0;row<5;row++) for(let j=0;j<n;j++) {
-      const {x,z,span,high,fault,shade}=ribs[j];
-      const width=[span*.98,span,span*.91,span*.98,span*(.59+.22*high)][row];
-      const y=[0,.3,fault-.055,fault,.942+.051*high][row];
-      add(x*width,y*h,z*width,shade*[.46,.85,.15,1,.72][row]);
-      const i=row*n+j,k=row*n+(j+1)%n;
-      if(row) join(i,k,n); else faces.push(i,k,5*n);
-      if(row===4) faces.push(i,5*n+1,k);
-    }
-    add(0,0,0); add(0,h,0,.86);
   } else {
     // Each fracture plate has a projecting lip, a dark undercut and a
     // slanting shoulder. Breaks turn the corners and climb to the skyline.
