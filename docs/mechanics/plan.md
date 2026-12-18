@@ -1245,3 +1245,53 @@ These supersede §11.13 where they differ.
 - **Landing practice.** One pick per landing where possible (a squash onto main's files). A head that is strictly
   better than main lands with a narrow, harmless finding listed; a regression against main never does. Fix passes do
   not add behaviour beyond the finding.
+
+### 11.15 The motor's real reach and the hard-line rule (measured; replaces every "within 18 m" in §11.2a / §11.11)
+
+**What was measured** (movement, with the real `Player`; shared `MOTOR_REACH.air` / `MOTOR_REACH.lip`,
+`airReach()`, `lipReach()`, `AIR_REACH_MAX`, `LINE_TOP_MARGIN`):
+- **Air reach.** The best technique is a jump inside coyote time just past an edge, the double jump about 0.6 s and the
+  dash about 1.2 s after take-off. It buys airtime, not height. Level gap: 24.4 m onto a deck from any run-up of 2 m or
+  more (15.6 m standing), 23.0 m onto bare terrain. Dropping 4 m: 27.8 m. Onto a solid edge 4 m up: 19.8 m (ledge
+  grab). Onto terrain: 20.2 m at +2 m, 16.6 m at +3.5 m, never at +4 m. The older `jump.gap` values (18 m level) timed
+  both at the apex and are not a containment bound.
+- **Lip reach.** The highest solid top landed on, above the LAUNCH surface, by distance to the face: 6.7 m within 5 m,
+  5.9 m at 10 m, 5.8 m at 15 m, 3.9 m at 20 m, below the launch at 25 m, not reached beyond about 30 m.
+- **Vertical budget.** Re-searched with coyote take-offs and deck-edge launches: nothing at or above 7.5 m is topped
+  without a vine or climbable face (19 fixtures).
+
+**The hard-line rule.**
+- A solid top T on a hard line (seal door, lintel, cut wall, gatehouse, the opening gate and its wings) must satisfy
+  `T.y > S.y + lipReach(distance) + LINE_TOP_MARGIN` for every standable surface S on its low side, terrain and
+  deck / wall / platform tops alike, unless T is roofed and so not a landing.
+- Bare terrain beyond a line is never grabbed: it must be more than 4 m above S, or at least 2 m beyond
+  `airReach(runUp, rise, 'terrain', 'max')` × 1.05.
+- The reach closure uses `airReach(…, 'max')` × 1.05 with the run-up actually available behind the launch point;
+  terrain is landed on up to +3.5 m only; an arc over water or a kill volume is no shorter than one over ground.
+- Parkour lines use `airReach(…, 'comfort')` and the §11.11 line rule.
+
+**Proof standard.** A random-input real-motor search is not proof of containment. A crossing the closure reports is
+driven with the movement module's `jumpkit` (`longJump`, `highJump`) for 30 jittered attempts; one success is a real
+crossing. Every confirmed crossing is fixed in geometry and pinned as an always-on real-motor regression using the
+exact tries that succeeded.
+
+**Found this way.** Arena 3's seal top could be grabbed from the kick pair's top (4.2 m over the floor, about 18 m
+away, 4.7 m lower than the seal top): 4 landings in 1,080 jittered long jumps. The gate is raised.
+
+### 11.16 Rulings since §11.14
+
+- **Bandit grunt's swing.** The hit wedge's radius is the drawn blade (1.6 m; the target's radius adds to it). The
+  wind-up still starts at 2.0 m. A perfect dodge needs steel that actually reaches; the careful bench bot rolls late
+  and through. The vertical band stays at −0.2…+1.7 m: any band at or below 1.4 m lets "hold jump on the tell" beat
+  five grunts almost unhurt (0.10 pips against 1.95), with no cooldown. Honest vertical steel would need a grunt answer
+  to an airborne target; not built.
+- **Heavy guards' walk home: closed.** A lane counts as blocked only after an actual stall; both lanes' blocker records
+  survive timed retries. Accepted gap: pacing when a squad-mate steps aside and back every few seconds.
+- **Archer lookouts: closed at close lane 6.** Lane coverage times survive regrouping; a point gains its place in the
+  scan when it gains a bearing. Accepted gap: a scripted shove timed against the turn can keep one lane unwatched. No
+  turn-direction latch (it made the lookout spin).
+- **Hazard return: closed.** A push that would put the player into a hazard is undone; while that body still overlaps
+  him he may leave the overlap but not deepen it, clipped against all such bodies together; only bodies that pushed
+  toward the hazard are exempt. Accepted gap: a wall beside him can cancel one component and let him pass a boss.
+- **Escort crowding: no change.** A guard without the token inside 4.5 m is in its own recovery or walking back out.
+- **Dragon Empress.** A stun owed for 5 s is served in the air; a ring's damage is capped by the reach it published.

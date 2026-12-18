@@ -10,7 +10,7 @@ import { box3, distXZ, Rng } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
-import { AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
 import { at, engage, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
 
@@ -242,30 +242,69 @@ describe('fire (phase 2+)', () => {
     expect(w2.master.debug().levitation).toBeLessThan(3.5 - MH);
     expect(inGeometry(w2, w2.master)).toBe(false);
   });
-  it(`breaks: ${M.fire.breakShurikens} shuriken hits, a drop attack, or the player's Fire burst → he falls, stunned ${M.fire.breakStun} s; two shurikens do not`, () => {
-    for (const how of ['shurikens', 'drop', 'burst', 'two'] as const) {
+  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${M.fire.breakStun} s; one short does not`, () => {
+    // the adopted rule (the Empress's): 4 shurikens · Fire + 2 shurikens · 2 Fires · a drop attack at once; never a splash /
+    // a burn tick. (The Fire hits here deal little damage so no phase threshold ends the cast.)
+    type H = 'sh' | 'fire' | 'splash' | 'burn' | 'drop';
+    const deliver = (w: World, h: H) => {
+      const base = makeHit(w.player, w.master, { kind: (h === 'sh' ? 'shuriken' : h === 'drop' ? 'drop' : 'fire') as HitInfo['kind'], damage: h === 'drop' ? 20 : 4, poiseDamage: h === 'burn' ? 0 : h === 'drop' ? 30 : 25, heavy: h === 'drop', knockback: 0 });
+      const extra = h === 'fire' ? { thrown: true } : h === 'splash' ? { thrown: true, splash: true } : {};
+      deliverHit(w.ctx(), w.master, { ...base, ...extra } as HitInfo);
+    };
+    const cases: [string, H[], boolean][] = [
+      ['4 shurikens', ['sh', 'sh', 'sh', 'sh'], true],
+      ['3 shurikens', ['sh', 'sh', 'sh'], false],
+      ['a direct Fire + 2 shurikens', ['fire', 'sh', 'sh'], true],
+      ['a direct Fire + 1 shuriken', ['fire', 'sh'], false],
+      ['2 direct Fires', ['fire', 'fire'], true],
+      ['1 direct Fire', ['fire'], false],
+      ['3 splashes + 3 burn ticks', ['splash', 'splash', 'splash', 'burn', 'burn', 'burn'], false],
+      ['a drop attack', ['drop'], true],
+    ];
+    // the reference: one light sword hit on an IDLE master (no opening multiplier)
+    let idleDrop = 0;
+    {
+      const w = engaged(at(0, 0, -2));
+      const m = w.master;
+      m.debugSetPhase(w.ctx(), 2);
+      until(w, () => m.debug().state === 'idle', 3);
+      const hp0 = m.hp();
+      hit(w, { kind: 'swipe', damage: 4, poise: 0 });
+      idleDrop = hp0 - m.hp();
+      expect(idleDrop).toBeGreaterThan(0);
+    }
+    let checkedStunDamage = false;
+    for (const [label, hits, breaks] of cases) {
       const w = engaged(at(0, 0, -2));
       const m = w.master;
       m.debugSetPhase(w.ctx(), 2);
       until(w, () => m.debug().state === 'idle', 3);
       m.debugStartAttack('fire', w.ctx());
       w.run(0.4);
-      if (how === 'shurikens' || how === 'two') for (let k = 0; k < (how === 'two' ? 2 : 3); k++) hit(w, { kind: 'shuriken', damage: 6 });
-      if (how === 'drop') hit(w, { kind: 'drop', damage: 20, poise: 30, heavy: true });
-      if (how === 'burst') hit(w, { kind: 'fire', damage: 18, poise: 25 });
-      if (how === 'two') {
-        expect(m.debug().state).toBe('levitate');
+      expect(m.debug().state, label).toBe('levitate');
+      for (const h of hits) deliver(w, h);
+      if (!breaks) {
+        expect(m.debug().state, label).toBe('levitate');
         continue;
       }
-      expect(m.debug().state, how).toBe('fall');
+      expect(m.debug().state, label).toBe('fall');
       until(w, () => m.debug().state === 'stun', 2);
+      // (once) the × damage rule during the break stun is unchanged: MASTER_AI.stunDamageMul of the same hit when idle
+      if (!checkedStunDamage) {
+        const hp0 = m.hp();
+        hit(w, { kind: 'swipe', damage: 4, poise: 0 });
+        expect((hp0 - m.hp()) / idleDrop, label).toBeCloseTo(MASTER_AI.stunDamageMul, 6);
+        checkedStunDamage = true;
+      }
       let n = 0;
       while (m.debug().state === 'stun' && n < 300) {
         w.step();
         n++;
       }
-      expect(Math.abs(n * DT - M.fire.breakStun)).toBeLessThanOrEqual(2 * DT);
+      expect(Math.abs(n * DT - M.fire.breakStun), label).toBeLessThanOrEqual(2 * DT);
     }
+    expect(checkedStunDamage).toBe(true);
+    expect(M.fire.breakStun).toBe(1.0); // the master's stun (measured; the Empress keeps 1.5 s)
   });
   it('his fire is cleared on a reset and on his defeat', () => {
     const w = engaged(at(0, 0, -2));
