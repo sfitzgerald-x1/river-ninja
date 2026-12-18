@@ -1,7 +1,7 @@
 // Squad tactics (v2.1, fight length): every behaviour is behind a switch so variants can be measured
 // (measure.test.ts). Values derive from the shared tuning where the brief says so (COMBAT reach, NINJA timings).
 import { BODY_SIZE } from '../../core/contract';
-import { COMBAT, NINJA } from '../shared/tuning';
+import { COMBAT, MOVE, NINJA } from '../shared/tuning';
 
 const R = BODY_SIZE.ninja.radius;
 
@@ -24,12 +24,19 @@ export const TACTICS = {
   /** 3. BACK-STEP: a combo target that survives a light melee hit hops back instead of standing in swipes 2 and 3. */
   backstep: true,
   backstepTime: 0.3,
-  backstepDist: 3,
-  backstepCooldown: 2, // s (measured: 4 s → median clear 6.3 s, 2 s → 7.9 s vs the good-play bot)
+  /** Hop length with no living squad-mate within backstepSupportRadius: short, so the full combo still lands. */
+  backstepDistIsolated: 1.25,
+  /** With a squad-mate near: the ninja hops out of swipe 2, the finisher's step still catches it. */
+  backstepDistSupported: 2.25,
+  backstepSupportRadius: 8,
+  /** The hop never loses more than this height relative to its take-off support (it never leaves a roof). */
+  backstepMaxDrop: MOVE.stepHeight + 0.15,
+  backstepCooldown: 2,
   /** 4. TURTLING: no damage dealt and the player stays inside a small circle → throw cooldowns run twice as fast. */
   turtle: true,
   turtleRadius: 3,
   turtleTime: 3,
+  turtleGap: 1, // s without seeing the player invalidates the anchor (restarts on reacquisition)
 };
 
 /** The player's reach with a sword from rest: the first swipe's step + wedge (COMBAT.softRange) plus a ninja's radius. */

@@ -18,7 +18,7 @@ import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, findClimb, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { squadFor, type Squad } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult } from './steer';
+import { groundTop, hazardAt, JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -46,6 +46,8 @@ export const NINJA_AI = {
   slashTiltDeg: 15, // swipe event plane tilt (diagonal cut)
   throwAbortCooldown: 1.1, // s before a thrower whose shot was blocked tries again
   perchMarginDeg: 3, // a thrower backs off until a perched player is this far inside the vision cone's vertical limit
+  closeTurnGain: 18, // yaw damping gain while a heard player circles within closeTurnRange (default NINJA.turnRate)
+  closeTurnRange: 2, // m
   bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
   bodyFoundRange: 2, // m (3D): the body alarm needs real arrival this close, with a clear line to the body
   bodySearchMul: 2, // a body search lasts NINJA.searchTime × this
@@ -174,7 +176,10 @@ export class NinjaActor implements EnemyActor {
   private episodeReason: AlertReason = 'sight';
   // tactics (v2.1)
   private backstepCd = 0;
-  private backstepVel: Vec3 = { x: 0, y: 0, z: 0 };
+  private backstepFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  private backstepDir: Vec3 = { x: 0, y: 0, z: 1 };
+  private backstepLen = 0;
+  private backstepSupport = 0;
   private pincerWait = 0;
   /** Seconds left in which light hits deal damage but do not interrupt (after a flinch ends: anti-stunlock). */
   private flinchImmunity = 0;
@@ -417,6 +422,8 @@ export class NinjaActor implements EnemyActor {
     if (this.dead) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    const fromPlayer = !!ctx.player && hit.attackerId === ctx.player.id;
+    if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time); // anti-turtle: any applied damage, lethal too (S29)
     if (r.killed) {
       this.die(hit, silent, ctx.time);
       return { applied: true, damage: r.damage, killed: true };
@@ -428,12 +435,10 @@ export class NinjaActor implements EnemyActor {
     // S25: a stagger is a guaranteed punish window — light hits during it (or a hurt / back-step) only deal damage
     const reacting = this.action === 'hurt' || this.action === 'stagger' || this.action === 'backstep';
     const shrugs = !hit.heavy && !climbing && (reacting || this.flinchImmunity > 0);
-    const fromPlayer = !!ctx.player && hit.attackerId === ctx.player.id;
-    if (fromPlayer) this.squad?.noteHurt(ctx.time);
     const offence = this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup' || this.action === 'throwRelease';
     // BACK-STEP (TACTICS.backstep): a combo target that survives a light sword hit hops back out of swipes 2 and 3
     // (a wind-up kept by the flinch immunity continues instead; heavy finishers and spins still catch it)
-    const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && this.action !== 'stagger' && this.action !== 'backstep' && !(shrugs && offence);
+    const backstep = TACTICS.backstep && fromPlayer && hit.kind === 'swipe' && !hit.heavy && !climbing && this.grounded && this.backstepCd <= 0 && !reacting && !(shrugs && offence);
     if (backstep) this.startBackstep(ctx, hit);
     else if (!shrugs) {
       if (climbing) this.dropOff(ctx, true);
@@ -991,7 +996,8 @@ export class NinjaActor implements EnemyActor {
         this.pincerMelee(ctx, target, lead.pos, dxz, dy);
         return;
       }
-      // with TACTICS.longWindup the telegraph starts from the edge of the slash reach (the lunge closes in)
+      // with TACTICS.longWindup the telegraph starts from the edge of the slash reach (the lunge closes in):
+      // slashReach() − 0.1 = NINJA.meleeRange + slashLunge × slashLungeTime − 0.1 ≈ 2.88 m
       const startAt = TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
       if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
@@ -1036,7 +1042,7 @@ export class NinjaActor implements EnemyActor {
     }
 
     // ring: circle the player at an evenly spread slot
-    const slot = squad.ringSlot(this.id, ctx.time) ?? target;
+    const slot = squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target;
     if (this.moveTo(ctx, slot, NINJA.chaseSpeed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
   }
 
@@ -1189,12 +1195,39 @@ export class NinjaActor implements EnemyActor {
     }
     const l = Math.hypot(dx, dz) || 1;
     const dir = { x: dx / l, y: 0, z: dz / l };
-    const d = Math.min(TACTICS.backstepDist, safeTravel(ctx.physics, this.pos, dir, TACTICS.backstepDist), this.bodyClearance(ctx, dir));
-    this.backstepVel = { x: (dir.x * d) / TACTICS.backstepTime, y: 0, z: (dir.z * d) / TACTICS.backstepTime };
+    // isolated: a short hop (the full combo still lands); with a squad-mate near: out of swipe 2 (B13)
+    let supported = false;
+    for (const m of this.squad?.members.values() ?? [])
+      if (m !== this && m.alive() && distXZ(m.pos, this.pos) <= TACTICS.backstepSupportRadius) supported = true;
+    const want = supported ? TACTICS.backstepDistSupported : TACTICS.backstepDistIsolated;
+    const d = Math.min(want, this.backstepTravel(ctx, dir, want), this.bodyClearance(ctx, dir));
+    this.backstepFrom = { ...this.pos };
+    this.backstepDir = dir;
+    this.backstepLen = d;
+    this.backstepSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
     this.action = 'backstep';
     this.actionT = 0;
     this.backstepCd = TACTICS.backstepCooldown;
     this.flourish = 0;
+  }
+
+  /**
+   * How far the back-step may travel along `dir` (≤ want): its own support rule (S27) — never lose more than
+   * TACTICS.backstepMaxDrop relative to the take-off support, never into a hazard or a solid; clipped before an edge.
+   */
+  private backstepTravel(ctx: SimContext, dir: Vec3, want: number): number {
+    const phys = ctx.physics;
+    const base = groundTop(phys, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    let ok = 0;
+    for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
+      const x = this.pos.x + dir.x * s;
+      const z = this.pos.z + dir.z * s;
+      const g = groundTop(phys, x, z, this.pos.y + MOVE.stepHeight + 0.05);
+      if (base - g.y > TACTICS.backstepMaxDrop || g.y - base > MOVE.stepHeight) break;
+      if (hazardAt(phys, { x, y: g.y, z }) || !phys.isFree(bodyBox({ pos: { x, y: Math.max(g.y, this.pos.y) + 0.02, z }, radius: R * 0.95, height: H - 0.05 }))) break;
+      ok = s;
+    }
+    return ok;
   }
 
   /** Progress bookkeeping toward the player; flips `unreachable` after NINJA_AI.unreachableTime without progress. */
@@ -1262,13 +1295,27 @@ export class NinjaActor implements EnemyActor {
           if (light) this.flinchImmunity = NINJA.hurtImmunity;
         }
         return;
-      case 'backstep':
-        this.forceVel = { ...this.backstepVel };
-        if (t >= TACTICS.backstepTime) {
+      case 'backstep': {
+        // travel exactly backstepLen over backstepTime, revalidating the next step's support (S27); then BRAKE (B13)
+        const done = (this.pos.x - this.backstepFrom.x) * this.backstepDir.x + (this.pos.z - this.backstepFrom.z) * this.backstepDir.z;
+        const goal = this.backstepLen * Math.min(1, t / TACTICS.backstepTime);
+        let step = Math.max(0, Math.min(goal - done, this.backstepLen - done));
+        if (step > 0) {
+          const nx = this.pos.x + this.backstepDir.x * step;
+          const nz = this.pos.z + this.backstepDir.z * step;
+          const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
+          if (this.backstepSupport - g.y > TACTICS.backstepMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
+        }
+        this.forceVel = { x: (this.backstepDir.x * step) / ctx.dt, y: 0, z: (this.backstepDir.z * step) / ctx.dt };
+        if (t >= TACTICS.backstepTime || (step === 0 && t > ctx.dt)) {
           this.endAction();
+          this.forceVel = { x: 0, y: 0, z: 0 };
+          this.vel.x = 0;
+          this.vel.z = 0;
           this.flinchImmunity = NINJA.hurtImmunity; // the back-step is the light flinch
         }
         return;
+      }
       case 'windup':
         // track the player only while perceiving him; the lunge goes to the last OBSERVED position
         if (p && this.seen) this.wantYaw = yawToward(this.pos, p.pos);
@@ -1567,7 +1614,10 @@ export class NinjaActor implements EnemyActor {
         this.lungeLeft = 0;
       }
     }
-    if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
+    // close orbit (S30): an alert ninja that hears the player within closeTurnRange of the last known position turns
+    // faster, so a player circling it cannot stay outside its cone; cone, wind-up and lunge are unchanged
+    const close = this.aware === 'alert' && this.heard && !!this.lastKnown && distXZ(this.pos, this.lastKnown) <= NINJA_AI.closeTurnRange;
+    if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, close ? NINJA_AI.closeTurnGain : NINJA.turnRate, dt));
     // semi-implicit Euler: gravity into velocity first, then move
     this.vel.y = applyGravity(this.vel.y, dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };

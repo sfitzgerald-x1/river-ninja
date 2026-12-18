@@ -70,34 +70,52 @@ describe('S24 — a low climbable wall: the hop never snaps the body down', () =
 });
 
 describe('fairness', () => {
+  /**
+   * S31: every telegraph run is paired with ITS OWN release (the ninja's next swipe for 'slash', its next throw for
+   * 'throw'); runs interrupted before a release are discarded; the paired run must last exactly the real telegraph
+   * (± one frame). Every hit on the player must come from an attacker whose latest release before the hit was paired.
+   */
   for (const size of [4, 6]) {
-    it(`${size}-squad: every hit on the player follows a telegraph of its real duration (CharacterView.telegraph); slashes of different ninjas never land within ${TACTICS.slashSpacing} s`, () => {
+    it(`${size}-squad: each release follows its own telegraph of the real duration (CharacterView.telegraph); slashes of different ninjas never land within ${TACTICS.slashSpacing} s; ≥ 2 attackers completed attacks`, () => {
       const w = setup(squadOf(size), at(0, 0, 0), flatLevel());
       alertAll(w);
-      const tel = new Map<number, { t: number; k: string | undefined }[]>();
+      const runs = new Map<number, { kind: string; start: number; end: number }[]>();
+      const open = new Map<number, { kind: string; start: number } | null>();
       w.run(20, emptyInput(), () => {
-        w.player.health.invuln = 0;
-        if (!w.player.alive()) return;
         for (const n of w.ninjas) {
-          const arr = tel.get(n.id) ?? [];
-          arr.push({ t: w.sim.time, k: n.view().telegraph });
-          tel.set(n.id, arr);
+          const k = n.view().telegraph;
+          const cur = open.get(n.id) ?? null;
+          if (cur && cur.kind !== k) {
+            const arr = runs.get(n.id) ?? [];
+            arr.push({ ...cur, end: w.sim.time });
+            runs.set(n.id, arr);
+            open.set(n.id, null);
+          }
+          if (k && !(open.get(n.id) ?? null)) open.set(n.id, { kind: k, start: w.sim.time });
         }
       });
-      const hits = w.events('hit', (p) => p.targetId === w.player.id && w.ninjas.some((n) => n.id === p.attackerId));
-      expect(hits.length).toBeGreaterThan(0);
-      for (const h of hits) {
-        const kind = h.p.kind === 'enemySlash' ? 'slash' : 'throw';
-        const need = Math.round((kind === 'slash' ? NINJA.slashTelegraph : NINJA.throwTelegraph) * 60) - 1;
-        const frames = (tel.get(h.p.attackerId as number) ?? []).filter((f) => f.t <= h.time + 1e-9 && f.t >= h.time - 3);
-        let run = 0;
-        let best = 0;
-        for (const f of frames) {
-          run = f.k === kind ? run + 1 : 0;
-          best = Math.max(best, run);
-        }
-        expect(best, `hit at ${h.time.toFixed(2)} by ${h.p.attackerId}`).toBeGreaterThanOrEqual(need);
+      const dt = 1 / 60;
+      const paired = new Map<number, number[]>(); // attacker → release times that were paired with a full telegraph
+      const releases = [
+        ...w.events('swipe', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'slash' })),
+        ...w.events('throw', (p) => w.ninjas.some((n) => n.id === p.ownerId)).map((e) => ({ id: e.p.ownerId as number, t: e.time, kind: 'throw' })),
+      ];
+      for (const r of releases) {
+        const need = r.kind === 'slash' ? NINJA.slashTelegraph : NINJA.throwTelegraph; // the shuriken leaves as the tell ends
+        const own = (runs.get(r.id) ?? []).filter((x) => x.kind === r.kind && x.start < r.t + 1e-9);
+        const last = own[own.length - 1];
+        expect(last, `${r.kind} release by ${r.id} at ${r.t.toFixed(3)} has a telegraph`).toBeDefined();
+        // the tell's whole run, from its first frame to the frame the release replaces it
+        const span = last.end - last.start;
+        expect(Math.abs(span - need), `${r.kind} by ${r.id} at ${r.t.toFixed(3)}: tell ${span.toFixed(3)} s`).toBeLessThanOrEqual(dt + 1e-6);
+        const arr = paired.get(r.id) ?? [];
+        arr.push(r.t);
+        paired.set(r.id, arr);
       }
+      const hits = w.events('hit', (p) => p.targetId === w.player.id && w.ninjas.some((n) => n.id === p.attackerId));
+      for (const h of hits) expect((paired.get(h.p.attackerId as number) ?? []).some((t) => t <= h.time + 1e-9 && t >= h.time - 3), `hit at ${h.time.toFixed(2)}`).toBe(true);
+      const completed = [...paired.keys()];
+      expect(completed.length).toBeGreaterThanOrEqual(2);
       const slashes = w.events('swipe', (p) => w.ninjas.some((n) => n.id === p.ownerId));
       for (let i = 1; i < slashes.length; i++)
         if (slashes[i].p.ownerId !== slashes[i - 1].p.ownerId) expect(slashes[i].time - slashes[i - 1].time).toBeGreaterThanOrEqual(TACTICS.slashSpacing - 1e-6);
@@ -186,7 +204,7 @@ describe('BACK-STEP — a combo target hops out of swipes 2 and 3', () => {
     expect(n.view().anim).toBe('dodge');
     expect(n.view().telegraph).toBeUndefined();
     w.run(TACTICS.backstepTime + 0.02);
-    expect(n.pos.z - z0).toBeGreaterThan(TACTICS.backstepDist * 0.8);
+    expect(n.pos.z - z0).toBeGreaterThan(TACTICS.backstepDistIsolated * 0.8); // isolated: the short hop
     // a second light hit within the cooldown: no back-step (a normal flinch or the immunity)
     sword(w, n);
     expect(n.debug().action).not.toBe('backstep');
@@ -214,28 +232,37 @@ describe('BACK-STEP — a combo target hops out of swipes 2 and 3', () => {
 });
 
 describe('TURTLING — throw cooldowns run twice as fast against a player who stays put and deals no damage', () => {
-  it('Squad.turtling: after turtleTime in a turtleRadius circle without damage; damage or a move resets it', () => {
+  it('Squad.turtling: after turtleTime in a turtleRadius circle without damage (observed throughout); damage or a move resets it', () => {
     const sq = new Squad(1);
-    sq.trackPlayer(at(0, 0, 0), 0);
-    sq.trackPlayer(at(1, 0, 0), 2);
+    for (let t = 0; t <= 2.9; t += 0.1) sq.trackPlayer(at(t < 2 ? 0 : 1, 0, 0), t);
     expect(sq.turtling(2.9)).toBe(false);
-    sq.trackPlayer(at(1, 0, 1), 3.1);
-    expect(sq.turtling(3.1)).toBe(true);
+    for (let t = 3.0; t <= 3.15; t += 0.05) sq.trackPlayer(at(1, 0, 1), t);
+    expect(sq.turtling(3.15)).toBe(true);
     sq.noteHurt(3.2);
-    expect(sq.turtling(4)).toBe(false);
-    sq.trackPlayer(at(5, 0, 0), 7);
+    expect(sq.turtling(3.3)).toBe(false);
+    sq.trackPlayer(at(5, 0, 0), 3.4);
     expect(sq.turtling(7)).toBe(false);
   });
-  it('a standing player draws more throws with TACTICS.turtle on', () => {
-    const throws = (on: boolean) => {
-      TACTICS.turtle = on;
-      const w = setup([spawn(900, at(0, 0, 12), PI)], at(0, 5, 0), flatLevel([solid(box3(-1, 0, -1, 1, 5, 1))]));
-      alertAll(w);
-      w.run(20, emptyInput(), () => (w.player.health.invuln = 5));
-      return w.events('throw', (p) => p.ownerId === 900).length;
+  it('throw cooldowns run twice as fast while the squad sees the player turtling', () => {
+    const decay = (turtle: boolean) => {
+      TACTICS.turtle = turtle;
+      const w = setup([spawn(900, at(0, 0, 12), PI)], at(-50, 0, -50), flatLevel());
+      w.sim.player = null; // nothing else to do: only the cooldown changes
+      w.run(0.05);
+      const n = w.ninjas[0];
+      const sq = squadFor(w.sim.physics, 1);
+      for (let t = 0; t <= w.sim.time + 1e-9; t += 0.05) sq.trackPlayer(at(0, 0, 0), t - 3.5);
+      n['throwCooldown'] = 2;
+      for (let k = 0; k < 30; k++) {
+        sq.trackPlayer(at(0, 0, 0), w.sim.time);
+        sq['anchorSince'] = w.sim.time - 4;
+        w.step();
+      }
+      return 2 - (n['throwCooldown'] as number);
     };
-    const off = throws(false);
-    const on = throws(true);
-    expect(on).toBeGreaterThan(off);
+    const off = decay(false);
+    const on = decay(true);
+    expect(off).toBeCloseTo(0.5, 2);
+    expect(on).toBeCloseTo(1.0, 2);
   });
 });

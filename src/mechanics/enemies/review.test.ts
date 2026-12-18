@@ -392,7 +392,7 @@ describe('S6 — live ring spread and the pool detour', () => {
       for (const sl of slots) expect(Math.abs(distXZ(sl, c) - ringRadius())).toBeLessThan(0.05);
       const b = slots.map((sl) => yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }));
       for (let i = 0; i < b.length; i++)
-        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThan((2 * PI) / Math.min(ringers.length + sq.melee.size, Math.floor(360 / TACTICS.ringMinSepDeg)) - 1e-6); // attackers share the spacing (TACTICS.exposure)
+        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThanOrEqual((TACTICS.ringMinSepDeg * PI) / 180 - 1e-6); // S28: ringers ≥ ringMinSepDeg apart (and from the attackers)
     });
     expect(stable).toBeGreaterThan(60);
   });

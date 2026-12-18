@@ -4,7 +4,10 @@
 import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import { BODY_SIZE } from '../../core/contract';
+import { bodyBox } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
+import { groundTop, hazardAt, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
@@ -15,6 +18,8 @@ export interface SquadMember {
 }
 
 const TAU = Math.PI * 2;
+const R = BODY_SIZE.ninja.radius;
+const H = BODY_SIZE.ninja.height;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
@@ -47,6 +52,7 @@ export class Squad {
     this.throwers.delete(id);
     this.climbers.delete(id);
     this.melee.add(id);
+    this.assignedAt = NaN; // the attackers changed: re-spread the ring at the next call
     this.leaveRing(id);
     return true;
   }
@@ -80,6 +86,7 @@ export class Squad {
 
   releaseMelee(id: number): void {
     this.melee.delete(id);
+    this.assignedAt = NaN;
   }
   releaseThrow(id: number): void {
     this.throwers.delete(id);
@@ -120,15 +127,15 @@ export class Squad {
    * first melee attacker stands, ordered by current bearing so nobody crosses the circle. Slots are assigned once per
    * step for everyone (and again when a ringer joins mid-step: a membership change).
    */
-  ringSlot(id: number, time: number): Vec3 | null {
+  ringSlot(id: number, time: number, phys: PhysicsWorld | null = null): Vec3 | null {
     if (!this.center) return null;
     const joined = !this.ringers.has(id);
     this.ringers.add(id);
-    if (joined || this.assignedAt !== time) this.assign(time);
+    if (joined || this.assignedAt !== time) this.assign(time, phys);
     return this.slots.get(id) ?? null;
   }
 
-  private assign(time: number): void {
+  private assign(time: number, phys: PhysicsWorld | null = null): void {
     this.assignedAt = time;
     this.prune(this.ringers);
     for (const id of this.slots.keys()) if (!this.ringers.has(id)) this.slots.delete(id);
@@ -138,44 +145,81 @@ export class Squad {
     const ids = [...this.ringers].sort((a, b) => a - b);
     if (ids.length === 0) return;
     const radius = ringRadius();
+    const at = (yaw: number, r: number): Vec3 => {
+      const f = forwardFromYaw(yaw);
+      return { x: center.x + f.x * r, y: center.y, z: center.z + f.z * r };
+    };
     if (!TACTICS.exposure) {
       // v2: evenly spread round the centre, leaving a gap where the first melee attacker stands
       const first = this.members.get(ids[0])!;
       const base = atts[0] ? bearing(atts[0].pos) : bearing(first.pos) - Math.PI / (ids.length + 1);
       const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU;
       const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
-      order.forEach((m, i) => {
-        const f = forwardFromYaw(base + ((i + 1) * TAU) / (order.length + 1));
-        this.slots.set(m, { x: center.x + f.x * radius, y: center.y, z: center.z + f.z * radius });
-      });
+      order.forEach((m, i) => this.slots.set(m, this.feasible(phys, at(base + ((i + 1) * TAU) / (order.length + 1), radius))));
       return;
     }
-    // EXPOSURE: attackers and ringers share evenly spaced bearings (≥ TACTICS.ringMinSepDeg apart); the slots nearest
-    // the attackers are theirs, ringers take the rest in bearing order; ringers beyond the inner ring's capacity wait on
-    // an outer ring (+ TACTICS.outerRingStep), interleaved
+    // EXPOSURE (S28): candidate bearings every ringMinSepDeg from the first attacker; any within ringMinSepDeg of an
+    // ACTUAL attacker's bearing is rejected; ringers take the rest in bearing order (so they are ≥ ringMinSepDeg from
+    // each other and from both attackers); overflow waits on an outer ring at the bearings farthest from the attackers
+    const sep = (TACTICS.ringMinSepDeg * Math.PI) / 180;
     const cap = Math.max(1, Math.floor(360 / TACTICS.ringMinSepDeg));
-    const base = atts[0] ? bearing(atts[0].pos) : bearing(this.members.get(ids[0])!.pos);
-    const inner = Math.min(cap, ids.length + atts.length);
-    const free: number[] = [];
-    for (let k = 0; k < inner; k++) free.push(base + (k * TAU) / inner);
-    for (const a of atts) {
-      if (!free.length) break;
-      const b = bearing(a.pos);
-      let bi = 0;
-      for (let i = 1; i < free.length; i++) if (Math.abs(angleDiff(free[i], b)) < Math.abs(angleDiff(free[bi], b))) bi = i;
-      free.splice(bi, 1);
+    const attB = atts.map((a) => bearing(a.pos));
+    const base = attB.length ? attB[0] : bearing(this.members.get(ids[0])!.pos);
+    const clear = (y: number) => attB.every((b) => Math.abs(angleDiff(y, b)) >= sep - 1e-6);
+    const inner: number[] = [];
+    for (let k = 0; k < cap; k++) {
+      const y = base + (k * TAU) / cap;
+      if (clear(y)) inner.push(y);
     }
-    const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU;
-    const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
-    const innerSlots = free.sort((a, b) => ((((a - base) % TAU) + TAU) % TAU) - ((((b - base) % TAU) + TAU) % TAU));
-    const rest = order.length - innerSlots.length;
+    const rel = (y: number) => (((y - base) % TAU) + TAU) % TAU;
+    inner.sort((a, b) => rel(a) - rel(b));
+    const relM = (m: number) => rel(bearing(this.members.get(m)!.pos)) || TAU;
+    const order = ids.sort((a, b) => relM(a) - relM(b) || a - b);
+    const rest = Math.max(0, order.length - inner.length);
+    // outer bearings: evenly spread, rotated to keep the most clearance from the attackers
+    const outer: number[] = [];
+    if (rest > 0) {
+      let bestOff = 0;
+      let bestClear = -1;
+      for (let o = 0; o < 12; o++) {
+        const off = (o * TAU) / (12 * rest);
+        let c = Infinity;
+        for (let k = 0; k < rest; k++) for (const b of attB) c = Math.min(c, Math.abs(angleDiff(base + off + (k * TAU) / rest, b)));
+        if (c > bestClear) {
+          bestClear = c;
+          bestOff = off;
+        }
+      }
+      for (let k = 0; k < rest; k++) outer.push(base + bestOff + (k * TAU) / rest);
+    }
     order.forEach((m, i) => {
-      const inRing = i < innerSlots.length;
-      const yaw = inRing ? innerSlots[i] : base + ((i - innerSlots.length + 0.5) * TAU) / Math.max(1, rest);
-      const r = inRing ? radius : radius + TACTICS.outerRingStep;
-      const f = forwardFromYaw(yaw);
-      this.slots.set(m, { x: center.x + f.x * r, y: center.y, z: center.z + f.z * r });
+      const p = i < inner.length ? at(inner[i], radius) : at(outer[i - inner.length], radius + TACTICS.outerRingStep);
+      this.slots.set(m, this.feasible(phys, p));
     });
+  }
+
+  /**
+   * A slot a body can stand on (S28): floor support within 1 m of the player's perceived height, body clear of solids
+   * and hazards; else the nearest valid point toward the centre (bounded march); else the centre-ward end of it.
+   */
+  private feasible(phys: PhysicsWorld | null, p: Vec3): Vec3 {
+    if (!phys || !this.center) return p;
+    const c = this.center;
+    const ok = (q: Vec3): Vec3 | null => {
+      const g = groundTop(phys, q.x, q.z, c.y + 1);
+      if (Math.abs(g.y - c.y) > 1) return null;
+      const feet = { x: q.x, y: g.y, z: q.z };
+      if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
+      if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
+      return feet;
+    };
+    const d = Math.hypot(p.x - c.x, p.z - c.z);
+    for (let k = 0; k <= 16; k++) {
+      const f = 1 - (k / 16) * (1 - Math.min(1, 1.2 / Math.max(d, 1e-6)));
+      const q = ok({ x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f });
+      if (q) return q;
+    }
+    return { x: c.x + (p.x - c.x) * Math.min(1, 1.2 / Math.max(d, 1e-6)), y: c.y, z: c.z + (p.z - c.z) * Math.min(1, 1.2 / Math.max(d, 1e-6)) };
   }
 
   // ------------------------------------------------------------ fairness + turtling
@@ -209,12 +253,13 @@ export class Squad {
   private anchor: Vec3 | null = null;
   private anchorSince = 0;
   private lastHurt = -Infinity;
-  private trackedAt = NaN;
+  private trackedAt = -Infinity;
   /** A member saw the player at `pos` (once per step is enough). */
   trackPlayer(pos: Vec3, time: number): void {
     if (this.trackedAt === time) return;
+    const gap = time - this.trackedAt > TACTICS.turtleGap; // a long loss of observation restarts the anchor (S29)
     this.trackedAt = time;
-    if (!this.anchor || Math.hypot(pos.x - this.anchor.x, pos.z - this.anchor.z) > TACTICS.turtleRadius) {
+    if (gap || !this.anchor || Math.hypot(pos.x - this.anchor.x, pos.z - this.anchor.z) > TACTICS.turtleRadius) {
       this.anchor = { ...pos };
       this.anchorSince = time;
     }
@@ -225,7 +270,7 @@ export class Squad {
   }
   /** The player has dealt no damage and stayed inside TACTICS.turtleRadius for TACTICS.turtleTime. */
   turtling(time: number): boolean {
-    return TACTICS.turtle && !!this.anchor && time - this.anchorSince >= TACTICS.turtleTime && time - this.lastHurt >= TACTICS.turtleTime;
+    return TACTICS.turtle && !!this.anchor && time - this.trackedAt <= TACTICS.turtleGap && time - this.anchorSince >= TACTICS.turtleTime && time - this.lastHurt >= TACTICS.turtleTime;
   }
 }
 

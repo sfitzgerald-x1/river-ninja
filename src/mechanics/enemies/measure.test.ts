@@ -52,6 +52,10 @@ interface FightResult {
   ringerReach: number; // ninja-seconds everyone else spent there
   perfect: number;
   throws: number;
+  combos: number; // player combos whose first swipe hit a ninja
+  c2: number; // … whose swipe 2 hit that same ninja
+  c3: number; // … whose swipe 3 hit it
+  c123: number; // … all three
 }
 
 /**
@@ -145,7 +149,33 @@ function fight(radius: number, offset: number, o: FightOpts = {}): FightResult {
     const targets = new Set(hits.filter((h) => h.time >= t0 && h.time < t1).map((h) => h.p.targetId));
     if (targets.size >= 2) multi++;
   }
+  // combo connect: for each swipe with comboIndex 0 that hit a ninja, did swipes 1 and 2 of the same combo hit it?
+  const sw = w.events('swipe', (p) => p.ownerId === pid);
+  const hitBy = (k: number) => {
+    const t0 = sw[k].time;
+    const t1 = k + 1 < sw.length ? sw[k + 1].time : Infinity;
+    return new Set(hits.filter((h) => h.time >= t0 && h.time < t1).map((h) => h.p.targetId as number));
+  };
+  let combos = 0;
+  let c2 = 0;
+  let c3 = 0;
+  let c123 = 0;
+  for (let k = 0; k < sw.length; k++) {
+    if (sw[k].p.comboIndex !== 0) continue;
+    const first = [...hitBy(k)][0];
+    if (first === undefined) continue;
+    combos++;
+    const s2 = k + 1 < sw.length && sw[k + 1].p.comboIndex === 1 && hitBy(k + 1).has(first);
+    const s3 = k + 2 < sw.length && sw[k + 1].p.comboIndex === 1 && sw[k + 2].p.comboIndex === 2 && hitBy(k + 2).has(first);
+    if (s2) c2++;
+    if (s3) c3++;
+    if (s2 && s3) c123++;
+  }
   return {
+    combos,
+    c2,
+    c3,
+    c123,
     won: clear >= 0 && !lost,
     clear,
     pips: Math.min(PLAYER.maxHp, w.events('playerDamaged').reduce((acc, e) => acc + (e.p.amount as number), 0)),
@@ -174,6 +204,11 @@ function summary(rs: FightResult[]): string {
     `2+ swipes ${((100 * multi) / Math.max(1, swipes)).toFixed(0)} %`,
     `attacker s in reach median ${median(rs.map((r) => r.attackerReach)).toFixed(2)}`,
     `ringer s in reach median ${median(rs.map((r) => r.ringerReach)).toFixed(2)}`,
+    (() => {
+      const n = rs.reduce((a, r) => a + r.combos, 0);
+      const pc = (k: 'c2' | 'c3' | 'c123') => ((100 * rs.reduce((a, r) => a + r[k], 0)) / Math.max(1, n)).toFixed(0);
+      return `combo connect (of ${n} first hits): swipe 2 ${pc('c2')} %, swipe 3 ${pc('c3')} %, all three ${pc('c123')} %`;
+    })(),
   ].join(' · ');
 }
 
@@ -256,7 +291,7 @@ describe.skipIf(!on)('measurements (real player)', () => {
 
   it('a decent (not frame-perfect) bot: 0.25 s reaction, 20 % missed dodges — 4-squad and 6-squad', () => {
     const base = { ...TACTICS };
-    for (const [name, o] of [['v2 (all off)', { exposure: false, pincer: false, backstep: false, turtle: false }], ['chosen', {}]] as [string, Partial<typeof TACTICS>][]) {
+    for (const [name, o] of [['v2 (all off)', { exposure: false, pincer: false, backstep: false, turtle: false, longWindup: false }], ['chosen', {}]] as [string, Partial<typeof TACTICS>][]) {
       Object.assign(TACTICS, base, o);
       for (const size of [4, 6]) {
         const rs = LAYOUTS.map(([r, off], k) => fight(r, off, { size, bot: 'decent', seed: 101 + k }));
