@@ -52,6 +52,16 @@ import { BoundsMemo } from '../shared/boundsmemo';
 export const MR = M.radius;
 export const MH = M.height;
 const CHEST = MH * 0.62;
+/** (B-FIRE) A hit's OWN cast-break weight — the shared `castBreakOf(hit)` the Mechanics Lead is adding; local until it
+ *  lands: a shuriken 1; a DIRECT Fire by its charge level (`HitInfo.level`, 1–3; absent = 1) →
+ *  ABILITY.fire.levels[level − 1].castBreakWeight (2 / 3 / 4); its splash and any burn tick 0. */
+export function castBreakOf(hit: HitInfo): number {
+  if (hit.kind === 'shuriken') return 1;
+  const h = hit as HitInfo & { thrown?: boolean; splash?: boolean; level?: 1 | 2 | 3 };
+  if (hit.kind !== 'fire' || h.thrown !== true || h.splash === true) return 0;
+  const lv = ABILITY.fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1];
+  return lv.castBreakWeight;
+}
 
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
@@ -622,11 +632,10 @@ export class ShogunMaster implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.updatePhase(ctx);
-    // a levitation breaks on M.fire.breakShurikens (4) thrown hits — a shuriken counts 1, a DIRECT Fire
-    // ABILITY.fire.castBreakWeight (2), a splash or a burn tick none (the Empress's rule) — or at once on a drop attack
+    // a levitation breaks on M.fire.breakShurikens (4) of the hits' OWN cast-break weights (castBreakOf: a shuriken 1, a
+    // DIRECT Fire 2 / 3 / 4 by its charge level, a splash or a burn tick 0 — the Empress's rule) — or at once on a drop
     if (levitating) {
-      if (hit.kind === 'shuriken') this.breakShurikens++;
-      else if (hit.kind === 'fire' && isThrownHit(hit) && (hit as { splash?: boolean }).splash !== true) this.breakShurikens += ABILITY.fire.castBreakWeight;
+      this.breakShurikens += castBreakOf(hit); // (B-FIRE) the hit's own weight: a level-3 Fire alone breaks it
       if (this.breakShurikens >= M.fire.breakShurikens || hit.kind === 'drop') {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
