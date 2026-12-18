@@ -66,6 +66,8 @@ export const LOCAL = {
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
 } as const;
+/** cos(climbHeadOnDeg), with a 1e-9 tolerance so an exact 30° approach is head-on in every orientation (float rounding). */
+const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
 
@@ -1587,7 +1589,7 @@ export class Motor implements MotorView {
       if (speed >= MOVE.vaultMinSpeed && faceH <= MOVE.vaultMaxHeight && faceH > MOVE.stepHeight && this.tryVault(n, speed, k)) return true;
       if (this.attachCd > 0) continue;
       // head-on at a climbable face on the ground: stop there (no wall run carrying the body up — user rule, B1)
-      if (w.solid.climbable && k.wishMag > 0.1 && toward / k.wishMag >= Math.cos(LOCAL.climbHeadOnDeg * DEG)) continue;
+      if (w.solid.climbable && k.wishMag > 0.1 && toward / k.wishMag >= HEAD_ON_COS) continue;
       if (faceH >= MOVE.wallMinHeight && speed >= MOVE.wallRunMinSpeed && into > 0.5 && this.canRunOn(w.solid, n)) {
         const angle = Math.atan2(into, Math.sqrt(Math.max(0, speed * speed - into * into))) / DEG;
         if (w.solid.climbable && angle > MOVE.wallRunAlongMaxAngleDeg) continue; // climbable: only ALONG, never up
@@ -1611,8 +1613,8 @@ export class Motor implements MotorView {
    * a jump (grounded, or airborne within coyote time). Combat ends a swipe on it instead of letting the motor jump.
    */
   get jumpBuffered(): boolean {
-    // PROJECTED through the upcoming step (its dt = the dt we were last stepped with, hit-stop included): step() first
-    // ages the press by dt and drops it past jumpBuffer, so the press must survive that to fire
+    // PROJECTED through the upcoming step: its dt is handed in by prepare(physics, dt) before combat.update (hit-stop
+    // included); step() first ages the press by dt and drops it past jumpBuffer, so the press must survive that to fire
     const dt = this.lastDt;
     if (!this.jumpPending || this.sincePress + dt > MOVE.jumpBuffer + EPS) return false;
     if ((this.mode === 'ground' || this.mode === 'slide') && this.grounded) return true;
@@ -1625,7 +1627,8 @@ export class Motor implements MotorView {
     const vin = this.vPre;
     const speed = lenXZ(vin);
     // a corner contact reports two faces: try the one whose normal most opposes the wish (or the velocity) first
-    const walls = this.solidWalls().sort((a, b) => -dotXZ(k.wishMag > 0.1 ? k.wish : vin, a.normal) < -dotXZ(k.wishMag > 0.1 ? k.wish : vin, b.normal) ? 1 : -1);
+    const ref = k.wishMag > 0.1 ? k.wish : vin;
+    const walls = this.solidWalls().sort((a, b) => -dotXZ(ref, b.normal) - -dotXZ(ref, a.normal)); // most opposing first (stable on ties)
     for (const w of walls) {
       const n = w.normal;
       const into = -dotXZ(vin, n);
@@ -1641,7 +1644,10 @@ export class Motor implements MotorView {
       // "holding toward the face" is about the stick's DIRECTION (a half-stick walk on a diagonal still counts)
       const towardDir = k.wishMag > 0.1 ? toward / k.wishMag : 0;
       const climbable = w.solid.climbable && towardDir >= LOCAL.towardDot && this.climbableFace(n, w.solid);
-      const headOn = k.wishMag > 0.1 && toward / k.wishMag >= Math.cos(LOCAL.climbHeadOnDeg * DEG);
+      const headOn = k.wishMag > 0.1 && toward / k.wishMag >= HEAD_ON_COS;
+      // a jump pressed on the very tick before impact: keep the mandatory air tick (no climb yet) but do not let a wall
+      // run consume the airtime — the next contact climbs
+      if (climbable && headOn && this.jumpAir && this.takeoffTick) return;
       if (climbable && this.climbAllowed() && headOn) return this.enterClimb(n, w.solid);
       if (faceH >= MOVE.wallMinHeight && speed >= MOVE.wallRunMinSpeed && this.canRunOn(w.solid, n)) {
         this.startWallRun(n, w.solid, vin);
@@ -2006,8 +2012,10 @@ export class Motor implements MotorView {
     const b = this.bounds();
     if (this.skimming) return b;
     const w = ph.waterAt(this.pos.x, this.pos.z);
-    const deep = !!w && w.depth >= MOVE.shallowDepth && this.pos.y < w.surfaceY - 0.02;
-    if (this.mode !== 'swim' && !deep) return b;
+    // "sunk" = swimming, or airborne with the feet under the surface over deep water (sinking from a run / a plunge);
+    // a GROUNDED wader keeps the plain body box even where the centre bed sample is deep (steep banks)
+    const sunk = this.mode === 'swim' || (!!w && !this.grounded && w.depth >= MOVE.shallowDepth && this.pos.y < w.surfaceY - 0.02);
+    if (!sunk) return b;
     b.min.y = Math.min(b.min.y, ph.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.01).y);
     return b;
   }
