@@ -20,7 +20,7 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
-import { ShrineBells, restoreBells, type BellPlayer, type BellRestorer } from './shrines';
+import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, resolveResumePose, retireGroups, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
@@ -162,7 +162,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
 // a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
-if (saved) restoreBells(world as BellRestorer, level, saved.beaten, saved.rung);
+if (saved) restoreBells(world, level, saved.beaten, saved.rung);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);

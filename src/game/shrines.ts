@@ -4,7 +4,7 @@
 // (player.grantAbility), restores him to full HP with a refill (player.restore), and emits `abilityUnlocked`, which
 // the world (the bell), VFX and HUD react to. The Shogun has no bell. A practice start (?at=…) is granted the
 // abilities of the bosses it skipped, so later arenas can be tested with the full kit.
-import type { AbilityId, Actor, BossId, GameEvents, Level, SimContext } from '../core/contract';
+import type { AbilityId, Actor, BossId, GameEvents, Level, SimContext, WorldRenderer } from '../core/contract';
 import { ABILITY_ORDER } from '../core/contract';
 
 /** Horizontal touch radius (m) around the bell, and the vertical band around the player's feet. */
@@ -110,17 +110,11 @@ export class ShrineBells {
   }
 }
 
-/** The world renderer's bell hook (contract WorldRenderer.restoreBell?, landing with the captain's PR): show a bell
- *  earned in a saved run as revealed (`rung` false) or already rung. */
-export interface BellRestorer {
-  restoreBell?(fortId: number, rung: boolean): void;
-}
-
 /** After `world.init` on a restored run: every beaten fort that has a bell (Fort.shrine, and a boss that grants an
  *  ability, so not the Shogun) is shown as earned, rung or not. No bossDefeated / abilityUnlocked is re-emitted (the HUD,
- *  VFX and run tracker must not replay them). Returns the calls made. */
+ *  VFX and run tracker must not replay them). WorldRenderer.restoreBell? (contract). Returns the calls made. */
 export function restoreBells(
-  world: BellRestorer,
+  world: Pick<WorldRenderer, 'restoreBell'>,
   level: Pick<Level, 'forts'>,
   beaten: readonly { fortId: number; boss?: BossId }[],
   rung: readonly number[],
