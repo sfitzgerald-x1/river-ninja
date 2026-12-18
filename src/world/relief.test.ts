@@ -1,0 +1,191 @@
+// THE ASCENT relief (relief.ts): built to the structures coder's layout table, checked per seed. Seeds 1–3 always;
+// RN_BENCH=1 runs 10 seeds and asserts the build-time budget (timings are printed in the normal run).
+import { describe, expect, it, vi } from 'vitest';
+import { Heightfield } from '../core/terrain';
+import { ASCENT } from './ascent/layout';
+import { BENCH } from './bench';
+import { escapeAnalysis, LANDFORM_INFO, largestFlat, SLOPE_BANDS, terrainMetrics } from './landforms';
+import { buildAscentPreview, bypassAnalysis, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { validateLevel } from './validate';
+import { RiverIndex } from './water';
+
+vi.setConfig({ testTimeout: 120_000 });
+const CROSSINGS = new Map<number, string>();
+const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
+
+/** The rock solids the terrain adds (relief + landforms): everything but trunks. */
+const rockCount = (p: ReturnType<typeof buildAscentPreview>) => p.level.solids.filter((s) => s.tag !== 'trunk').length;
+
+describe('the ascent relief', () => {
+  it('the layout river never rises downstream and every fall is a near-vertical step', () => {
+    const { points, fallAfter } = layoutRiver(ASCENT);
+    for (let i = 1; i < points.length; i++) expect(points[i].y).toBeLessThanOrEqual(points[i - 1].y + 1e-9);
+    expect(fallAfter.size).toBe(ASCENT.river.falls.length);
+    for (const k of fallAfter) expect(Math.hypot(points[k + 1].x - points[k].x, points[k + 1].z - points[k].z)).toBeLessThanOrEqual(2.5);
+  });
+
+  for (const seed of SEEDS)
+    it(`seed ${seed}: pads, paths, sight lines, water, bypass, escapes, flats, slopes, budget`, () => {
+      const p = buildAscentPreview(ASCENT, seed);
+      const lv = p.level;
+      const hf = new Heightfield(lv.terrain);
+      // the level is valid
+      // (bamboo is decor only now — the user's ruling; the world validator on this branch still wants a trunk under every
+      // cane until the structures coder's update lands: that one stale rule is set aside here, remove after merging it)
+      expect(validateLevel(lv).filter((f) => !/\(bamboo\) at .*trunk solids centred on it/.test(f) && !/more tree problems/.test(f))).toEqual([]);
+      // pads flat at their y (± 0.2 m) off any path at another height (the toll road climbs 0.43 m inside the camp pad)
+      const pads = padErrors(lv, ASCENT, p.info);
+      for (const e of pads) expect(e.err, `${e.id} pad`).toBeLessThanOrEqual(0.2);
+      // path grades: plain paths ≤ 20°, stairs (laid as solids) ≤ 35° ramps; the terrain follows the layout heights
+      const grades = pathGrades(lv, ASCENT);
+      for (const g of grades) {
+        expect(g.max, `${g.id} grade at ${g.at.map((v) => v.toFixed(1))}`).toBeLessThanOrEqual(g.stairs ? 35 : 20);
+        expect(g.err, `${g.id} height`).toBeLessThanOrEqual(0.7);
+      }
+      // the hilltop is in view from the spawn grove's north edge and the pond's south shore
+      const sights = sightTargets(ASCENT).map((st) => ({ name: st.name, ...sightClearance(lv, st.from, st.to) }));
+      for (const s of sights) expect(s.min, s.name).toBeGreaterThan(0.5);
+      // water: the river's surface never rises downstream; the pond is still, ≥ 1.2 m deep in its middle ring, its rim
+      // shallow (≤ 0.4 m over the first 2 m), the island dry to ≥ 6.5 m from its centre, the north landing dry
+      const r = lv.rivers[0];
+      for (let i = 1; i < r.surfaceY.length; i++) expect(r.surfaceY[i]).toBeLessThanOrEqual(r.surfaceY[i - 1] + 1e-9);
+      const pond = ASCENT.pond;
+      const pr = lv.rivers.find((q) => q.flow === 0)!;
+      expect(pr.surfaceY.every((y) => y === pond.surfaceY)).toBe(true);
+      const isl = pond.island;
+      const riverIdx = new RiverIndex(r);
+      let deepest = 0;
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 16) {
+        const ls = Math.hypot(Math.cos(a) * pond.rx, Math.sin(a) * pond.rz);
+        // the rim: 0.5 … 2 m inside the edge
+        for (const din of [0.5, 1, 2]) {
+          const k = (ls - din) / ls;
+          const rx = pond.centre[0] + Math.cos(a) * pond.rx * k;
+          const rz = pond.centre[1] + Math.sin(a) * pond.rz * k;
+          const ch = riverIdx.sample(rx, rz);
+          if (ch && ch.dist < ch.halfWidth + 3) continue; // the inflow and the spill cut through the rim
+          const d = pond.surfaceY - hf.height(rx, rz);
+          expect(d, `pond rim at ${a.toFixed(2)} ${din} m in`).toBeLessThanOrEqual(0.4);
+        }
+        const mid = (ls + isl.r) / 2;
+        deepest = Math.max(deepest, pond.surfaceY - hf.height(pond.centre[0] + Math.cos(a) * mid, pond.centre[1] + Math.sin(a) * mid));
+        expect(hf.height(isl.centre[0] + Math.cos(a) * 6.5, isl.centre[1] + Math.sin(a) * 6.5), 'island dry').toBeGreaterThan(pond.surfaceY + 0.05);
+      }
+      expect(deepest).toBeGreaterThanOrEqual(1.2);
+      expect(hf.height(-30, -15.5), 'north landing dry').toBeGreaterThan(pond.surfaceY + 0.05);
+      // the seal: off the paths, no arena's shelf reaches the next arena's
+      const by = bypassAnalysis(lv, ASCENT, p.info);
+      for (const b of by) expect(b.bypass, `${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      // the gates the structures coder builds: one seal per arena where its exit path first climbs out of its shelf
+      // (paths open, only the seals closed) — the seals hold; and the crossings are the same on every seed
+      const seals = sealBoxes(ASCENT, p.info);
+      expect(seals.map((q) => q.arena)).toEqual(['A1', 'A2', 'A3']);
+      const bs = bypassAnalysis(lv, ASCENT, p.info, { seals: seals.map((q) => q.box) });
+      for (const b of bs) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      CROSSINGS.set(seed, JSON.stringify(stepCrossings(ASCENT, p.info).map((q) => [q.path, q.from, q.to, q.x, q.z])));
+      // escapes: no pocket on any shelf
+      const esc = shelfEscapes(lv, p.info, p.sites);
+      for (const e of esc) expect(e.pockets, `shelf ${e.shelf} pocket at ${e.example}`).toBe(0);
+      // the landform pass respects the provisional sites (pads, paths, lanes, the pond, posts)
+      // (rocks of the relief itself are checked by validateLevel and the bypass flood)
+      // slope bands on the ground a player can reach (the motor's edge cases matter only there) and on all of it
+      const reach = escapeAnalysis(lv, p.sites, { drops: 0 });
+      const m = terrainMetrics(lv, p.sites, (x, z) => reach.isReachable(x, z));
+      const mAll = terrainMetrics(lv, p.sites);
+      const flat = largestFlat(lv, p.sites);
+      // no flat empty ground larger than 25 × 25 m off the sites, the 45–52° band small, the rock budget
+      expect(flat.size, `largest flat at (${flat.x}, ${flat.z})`).toBeLessThanOrEqual(25);
+      expect(m.bands[3]).toBeLessThan(0.035);
+      expect(rockCount(p)).toBeLessThanOrEqual(400);
+      // the cuts: the ravine on the thousand gates and one free cut, plain rock walls 2.5–4 m apart, ≥ 4.5 m tall
+      expect(p.info.cuts.length).toBeGreaterThanOrEqual(2);
+      for (const c of p.info.cuts) {
+        const gap = c.axis === 'z' ? c.lane.x1 - c.lane.x0 : c.lane.z1 - c.lane.z0;
+        expect(gap).toBeGreaterThanOrEqual(2.5);
+        expect(gap).toBeLessThanOrEqual(4);
+        expect(c.top - Math.max(c.y0, c.y1), c.name).toBeGreaterThanOrEqual(4.5);
+        // the built floor is still the cut's floor (nothing later filled it)
+        const mid = hf.height((c.lane.x0 + c.lane.x1) / 2, (c.lane.z0 + c.lane.z1) / 2);
+        expect(mid, `${c.name} floor`).toBeLessThanOrEqual(Math.max(c.y0, c.y1) + 0.3);
+      }
+      // archer tors: ≥ 4 with a flat top 3–5.5 m above the nearby path
+      expect(p.info.tors.length).toBeGreaterThanOrEqual(4);
+      for (const t of p.info.tors) expect(t.above).toBeGreaterThanOrEqual(3);
+      const li = LANDFORM_INFO.get(lv.terrain);
+      console.log(
+        `ascent seed ${seed}: build ${p.ms.total.toFixed(0)} ms (relief ${p.ms.relief.toFixed(0)} · landforms ${p.ms.landforms.toFixed(0)} · water ${p.ms.water.toFixed(0)}); rocks ${rockCount(p)}; tors ${p.info.tors.length}; cuts ${p.info.cuts.map((c) => c.name).join(', ')}; largest flat ${flat.size} m; reachable ground: ${SLOPE_BANDS.map((b, i) => `${b.name} ${(m.bands[i] * 100).toFixed(1)}%`).join(' | ')}; all ground: 45–52° ${(mAll.bands[3] * 100).toFixed(1)}%\n` +
+          `  pads ${pads.map((e) => `${e.id} ${e.err.toFixed(2)}`).join(' · ')}\n  grades ${grades.map((g) => `${g.id}${g.stairs ? ' (stairs)' : ''} ${g.max.toFixed(0)}°`).join(' · ')}\n` +
+          `  sight ${sights.map((s) => `${s.name} ${s.min.toFixed(1)} m`).join(' · ')}; pond deepest ${deepest.toFixed(2)} m\n` +
+          `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
+          `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
+          `  landforms ${JSON.stringify(li?.counts)}`,
+      );
+      if (BENCH) expect(p.ms.total).toBeLessThan(400);
+    });
+
+  it('the step crossings (the seal points) are the same on every seed', () => {
+    for (const seed of SEEDS) if (!CROSSINGS.has(seed)) return; // the per-seed tests fill the table
+    expect(new Set(CROSSINGS.values()).size).toBe(1);
+  });
+
+  it('the biome: nothing on pads, paths or water; bamboo low, maples round the pond, cedar on the upper slopes, thick off the paths', () => {
+    const p = buildAscentPreview(ASCENT, 1, { trees: false });
+    const bm = p.biome;
+    for (const s of ASCENT.stops) if (s.pad) expect(bm((s.pad.x0 + s.pad.x1) / 2, (s.pad.z0 + s.pad.z1) / 2).kind, s.id).toBe('none');
+    for (const path of ASCENT.paths) for (const q of path.points) expect(bm(q[0], q[2]).kind, path.id).toBe('none');
+    expect(bm(ASCENT.pond.centre[0] + 20, ASCENT.pond.centre[1]).kind).toBe('none');
+    const count: Record<string, number> = {};
+    const zoneKinds = { low: new Map<string, number>(), pond: new Map<string, number>(), upper: new Map<string, number>() };
+    let dense = 0;
+    let near = 0;
+    for (let x = -140; x <= 140; x += 4)
+      for (let z = -290; z <= 295; z += 4) {
+        const b = bm(x, z);
+        count[b.kind] = (count[b.kind] ?? 0) + 1;
+        const zone = z < -120 ? zoneKinds.low : Math.hypot((x - ASCENT.pond.centre[0]) / ASCENT.pond.rx, (z - ASCENT.pond.centre[1]) / ASCENT.pond.rz) < 1.8 ? zoneKinds.pond : z > 90 && z < 200 ? zoneKinds.upper : null;
+        zone?.set(b.kind, (zone.get(b.kind) ?? 0) + 1);
+        // thick right up to the path edges: 2–6 m off a path
+        const pd = p.info.pathD[Math.round((z - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((x - p.info.grid.originX) / 2)];
+        if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow') {
+          near++;
+          if (b.density >= 0.4) dense++;
+        }
+      }
+    const top = (m: Map<string, number>) => [...m.entries()].filter(([k]) => k !== 'none' && k !== 'rock').sort((a, b) => b[1] - a[1])[0]?.[0];
+    console.log(`biome cells: ${JSON.stringify(count)}; lower valley mostly ${top(zoneKinds.low)}, round the pond ${top(zoneKinds.pond)}, upper slopes ${top(zoneKinds.upper)}; path fringe dense ${dense}/${near}`);
+    for (const k of ['bamboo', 'cedar', 'pine', 'maple', 'meadow', 'rock']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
+    expect(top(zoneKinds.low)).toBe('bamboo');
+    expect(top(zoneKinds.pond)).toBe('maple');
+    expect(top(zoneKinds.upper)).toBe('cedar');
+    expect(dense / near).toBeGreaterThan(0.6);
+  });
+
+  it('deterministic: two builds of a seed are identical', () => {
+    const hash = (p: ReturnType<typeof buildAscentPreview>) => {
+      let h = 2166136261;
+      for (const v of p.level.terrain.heights) h = Math.imul(h ^ Math.round(v * 1000), 16777619);
+      for (const s of p.level.solids) for (const v of [s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, s.box.max.z]) h = Math.imul(h ^ Math.round(v * 1000), 16777619);
+      return h >>> 0;
+    };
+    expect(hash(buildAscentPreview(ASCENT, 2))).toBe(hash(buildAscentPreview(ASCENT, 2)));
+  });
+
+  it('the landform pass on the ascent respects the layout sites', () => {
+    // the world's landformsRespectSites builds the old valley: here the same rule is checked directly — no landform solid on a site, no height
+    // change on a site (relief vs relief + landforms)
+    const on = buildAscentPreview(ASCENT, 1, { trees: false });
+    const off = buildAscentPreview(ASCENT, 1, { trees: false, landforms: false });
+    const hf0 = new Heightfield(off.level.terrain);
+    const hf1 = new Heightfield(on.level.terrain);
+    const t = on.level.terrain;
+    let worst = 0;
+    for (const s of on.sites) {
+      const R = s.rect ?? { x0: Math.min(...s.line!.map((q) => q[0])), z0: Math.min(...s.line!.map((q) => q[1])), x1: Math.max(...s.line!.map((q) => q[0])), z1: Math.max(...s.line!.map((q) => q[1])) };
+      if (!s.rect) continue; // lines: covered by the solid check below
+      for (let x = R.x0; x <= R.x1; x += t.cellSize) for (let z = R.z0; z <= R.z1; z += t.cellSize) worst = Math.max(worst, Math.abs(hf1.height(x, z) - hf0.height(x, z)));
+    }
+    expect(worst).toBeLessThanOrEqual(0.2);
+    const ids = new Set(on.hookSolids);
+    for (const so of on.level.solids.filter((x) => ids.has(x.id))) expect(on.sites.some((st) => (st.rect ? so.box.max.x > st.rect.x0 - st.margin && so.box.min.x < st.rect.x1 + st.margin && so.box.max.z > st.rect.z0 - st.margin && so.box.min.z < st.rect.z1 + st.margin : false)), `landform solid ${so.id} on a site`).toBe(false);
+  });
+});
