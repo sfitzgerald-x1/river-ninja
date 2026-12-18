@@ -14,7 +14,8 @@ import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, stop } from './layout';
 import { inCorridor } from './relief';
 import { reliefFeatures, sheerFaces } from '../relief';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
-import { AIR_REACH_MAX, beyondSeal, edgeSlack, reachClosure, type Closure, type CNode } from './closure';
+import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
+import { chainOf, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { validateWater, withFalls } from '../water';
 import { validateRocks } from '../landforms';
@@ -1042,6 +1043,11 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   return out;
 }
 
+/** Arenas whose approach shrine is still PENDING: fort 3 (the Hollow Ronin) — no quiet stand exists between A2's exit
+ *  and A3 on today's layout (the avenue watch, group 5, starts 2 m past the first spot 15 m clear of A2's box and sees
+ *  down the avenue; the ravine squad, group 6, sits at the shrine stairs' foot). It comes with the leg-3 rebuild. */
+export const SHRINE_PENDING_FORTS = [3];
+
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
 export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
@@ -1051,7 +1057,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...shrineProblems(level, phys, chainOf(pathChain()), level.forts.length + 1 - SHRINE_PENDING_FORTS.length, SHRINE_PENDING_FORTS));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

@@ -3,7 +3,9 @@
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import type { Backdrop, EnemySpawn, Level, LevelPath, PathSurface } from '../../core/contract';
+import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface } from '../../core/contract';
+import { addShrines, chainArc, chainOf, entryArc, shrineOrder, type ChainPt } from '../shrines';
+import { pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -1538,6 +1540,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   RELIEF_OF.set(level, info);
   attachLines(level);
   level.sections = ascentSections(level);
+  ascentShrines(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   mark('finish');
@@ -1545,6 +1548,27 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   void BOSS_IDS;
   return level;
 }
+
+/** The main walked line (the layout's paths in walking order) for the resume shrines. */
+export const ascentMainLine = (): ChainPt[] => chainOf(pathChain());
+/** Where the shrines' search ran (the arc windows), for the tests. */
+export const SHRINE_NAMES = ['Sakura shrine', 'Fort shrine', 'Pond shrine', 'Sunken shrine', 'Temple shrine'] as const;
+/** RESUME SHRINES (the lead, 18:15 / 18:43): the Sakura shrine on the road past the glade's far edge (the first quiet
+ *  stand past the camp, before the ford ambush's trigger), then one on each arena's approach — 20–30 m before the road
+ *  enters the fort's box, else the first quiet stand farther back (to 90 m). Each with its stone-lantern marker. Failures
+ *  are left to `shrineProblems` (validateAscent) to report. */
+function ascentShrines(level: Level): void {
+  SHRINE_MISSES.length = 0;
+  const phys = new PhysicsWorld(level);
+  const ch = ascentMainLine();
+  const glade = chainArc(ch, GLADE.x, GLADE.z).s;
+  const forts = level.forts.map((f) => ({ f, s: entryArc(ch, f.bounds) })).filter((e): e is { f: Fort; s: number } => e.s !== null).sort((a, b) => a.s - b.s);
+  const plan: { name: string; order: number[] }[] = [{ name: SHRINE_NAMES[0], order: shrineOrder(glade + GLADE.r + 2, glade + GLADE.r + 40, glade + GLADE.r) }];
+  forts.forEach((e, i) => plan.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, order: shrineOrder(e.s - 30, e.s - 20, e.s - 90) }));
+  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
+}
+/** The shrines the last build could not place (and why) — for the tests' messages. */
+export const SHRINE_MISSES: string[] = [];
 
 /** DEBUG STARTS (`Level.sections`, `?at=<id>`): the spawn, every beat of the opening (ambushes, crossings, the glade,
  *  the reveal), each arena's entry, each leg's start, each platforming line's start and each ink cache. A section stands
