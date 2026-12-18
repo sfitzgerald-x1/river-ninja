@@ -10,7 +10,8 @@ import { findAssassinationTarget } from '../shared/perception';
 import { StubPlayer, type DummyOptions } from '../shared/testing/stubs';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { createCombatKit } from './kit';
-import { canThrowNow, STRIKE_PROGRESS } from './playerCombat';
+import { STRIKE_PROGRESS } from './playerCombat';
+import { canThrowIn, type MotorDirective, type MotorView } from '../shared/player';
 import { LOCK_SWITCH_MARGIN } from './lockOn';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
 import { createShuriken } from './shuriken';
@@ -1199,9 +1200,84 @@ describe('lock-on switching (plan §1.3): Q while locked switches when another t
   });
 });
 
-describe('throw modes', () => {
+describe('throw modes (shared canThrowIn)', () => {
   it('ground, air, slide, wall run, swim: yes; climb, ledge hang, wall slide, mantle, dodge, air dash, hurt, dead: no', () => {
-    for (const m of ['ground', 'air', 'slide', 'wallRun', 'swim'] as const) expect(canThrowNow(m), m).toBe(true);
-    for (const m of ['climb', 'ledgeHang', 'wallSlide', 'mantle', 'dodge', 'airDash', 'hurt', 'dead'] as const) expect(canThrowNow(m), m).toBe(false);
+    for (const m of ['ground', 'air', 'slide', 'wallRun', 'swim'] as const) expect(canThrowIn(m), m).toBe(true);
+    for (const m of ['climb', 'ledgeHang', 'wallSlide', 'mantle', 'dodge', 'airDash', 'hurt', 'dead'] as const) expect(canThrowIn(m), m).toBe(false);
+  });
+});
+
+describe('lock switching ranks strictly by screen-centre angle (three candidates, both insertion orders)', () => {
+  // camera at chest height looking +Z, so the angles are purely horizontal
+  const CAM = { x: -20, y: 1.02, z: -5 };
+  const at = (deg_: number, z: number) => AT(-20 + (z - CAM.z) * Math.tan(deg(deg_)), z);
+  for (const curDeg of [5.5, 9]) {
+    for (const order of ['cur-far-near', 'near-far-cur'] as const) {
+      it(`current at ${curDeg}° / 10 m, candidates ≈ 0° / 20 m and 1° / 4 m (${order}): Q switches to the ≈ 0° one`, () => {
+        const cur = dummy(50, at(curDeg, 10));
+        const far = dummy(51, at(0.05, 20));
+        const near = dummy(52, at(1, 4));
+        const list = order === 'cur-far-near' ? [cur, far, near] : [near, far, cur];
+        const w = arena(AT(-20, 0), 0, list);
+        w.settle();
+        const c = w.ds.find((d) => d.id === 50)!;
+        const q = (aim: { x: number; y: number; z: number }) => {
+          const i = w.input([], ['lock']);
+          i.cameraPos = { ...CAM };
+          i.aimDir = aim;
+          w.step(i);
+        };
+        const ch = chestOf(c);
+        const d = { x: ch.x - CAM.x, y: ch.y - CAM.y, z: ch.z - CAM.z };
+        const l = Math.hypot(d.x, d.y, d.z);
+        q({ x: d.x / l, y: d.y / l, z: d.z / l }); // lock the current one (aim straight at it)
+        expect(w.kit.combat.lock.target?.id).toBe(50);
+        w.clear();
+        q({ x: 0, y: 0, z: 1 }); // look straight ahead
+        expect(w.kit.combat.lock.target?.id).toBe(51);
+        expect(w.events('lockOn')).toEqual([{ targetId: 51 }]);
+      });
+    }
+  }
+});
+
+describe('swim rule', () => {
+  it("swimming: four attacks chain swipe 0, 1, 2, 0 — never 'airSwipe', no setVelY, no setVelXZ", () => {
+    const w = arena(AT(-20, -10), 0);
+    w.settle();
+    // a minimal fake MotorView in 'swim' (main's motors never report it): combat is driven directly
+    const pos = { x: -20, y: -0.6, z: -10 };
+    const motor: MotorView = {
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode: 'swim',
+      modeTime: 1,
+      grounded: false,
+      wallNormal: null,
+      height: 1.7,
+      sneaking: false,
+      sprinting: false,
+      dodgeInvulnerable: false,
+      center: () => ({ x: pos.x, y: pos.y + 1.02, z: pos.z }),
+    };
+    const ds: MotorDirective[] = [];
+    const step = (pressed: boolean) => {
+      const i = w.input([], pressed ? ['attack'] : []);
+      ds.push(w.kit.combat.update(w.sim.context(i, FIXED_DT), w.p, motor));
+    };
+    const total2 = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery;
+    for (let k = 0; k < 4; k++) {
+      step(true);
+      // chain points for 0 → 1 → 2; after the finisher let it run out before the 4th press
+      for (let n = 0; n < (k < 2 ? stepAt(COMBAT.comboChainFrom) : stepAt(total2) + 2) - 1; n++) step(false);
+    }
+    const swipes = w.events('swipe');
+    expect(swipes.map((e) => e.comboIndex)).toEqual([0, 1, 2, 0]);
+    expect(swipes.every((e) => !e.air)).toBe(true);
+    expect(ds.some((d) => d.anim?.anim === 'airSwipe')).toBe(false);
+    expect(ds.filter((d) => d.anim?.anim === 'swipe').length).toBeGreaterThan(0);
+    expect(ds.every((d) => d.setVelY === undefined)).toBe(true);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
   });
 });

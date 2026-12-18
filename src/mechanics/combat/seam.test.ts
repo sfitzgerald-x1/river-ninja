@@ -196,7 +196,7 @@ describe('combat on the real parkour player', () => {
     expect(w.m.mode).toBe('climb');
   });
 
-  it("entering a parkour mode cancels a swipe (interrupt('parkour')) and the action never comes back", () => {
+  it('no new attack while climbing (attached modes do not start swipes)', () => {
     const w = makeArena(real, AT(15, 78), 0);
     w.settle();
     let n = 0;
@@ -207,6 +207,60 @@ describe('combat on the real parkour player', () => {
     w.step(w.input(['forward']), 5);
     expect(w.events('swipe')).toHaveLength(0);
     expect(w.kit.combat.phase()).toBe('idle');
+  });
+
+  it("entering a parkour mode cancels a running swipe (interrupt('parkour')): idle, no later wind-up or spin", () => {
+    const w = makeArena(real, AT(15, 78.8), 0); // the climbable cliff face is at z 80
+    w.settle();
+    w.clear();
+    w.step(w.input(['forward'], ['attack']));
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(w.kit.combat.phase()).toBe('swipe');
+    w.step(w.input(['forward'], [], ['attack']));
+    let n = 0;
+    while (w.m.mode !== 'climb' && n++ < 60) w.step(w.input(['forward']));
+    expect(w.m.mode).toBe('climb');
+    expect(n).toBeLessThan(stepAt(COMBAT.swipes[0].startup + COMBAT.swipes[0].active + COMBAT.swipes[0].recovery)); // mid-swipe
+    expect(w.kit.combat.phase()).toBe('idle');
+    w.step(w.input(['forward']), 60);
+    expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.events('chargeStart')).toHaveLength(0);
+    expect(w.events('chargeRelease')).toHaveLength(0);
+  });
+
+  it('a charging player still makes an emergency ledge grab when falling past a ledge (charge cancelled, no hazard)', () => {
+    for (const y0 of [10, 13]) {
+      for (const charging of [false, true]) {
+        // a 6 m block (face at z 10) with deep water in front of it; the player falls straight past its edge and
+        // pushes toward the face once below its top
+        const w = makeArena(real, AT(0, 9.62, y0), 0, [], (l) => {
+          l.solids.push({ id: 9001, box: box3(-2, 0, 10, 2, 6, 12), material: 'stone' });
+          l.zones.push({ id: 9002, kind: 'deepWater', box: box3(-3, -1, 6, 3, 1.2, 10) });
+        });
+        const toward = (i: ReturnType<typeof w.input>) => {
+          i.move = { x: 0, y: w.p.pos.y < 6.8 ? 1 : 0 };
+          return i;
+        };
+        w.step(toward(w.input([], charging ? ['attack'] : [])));
+        let n = 0;
+        let charged = false;
+        let grabbed = false;
+        while (n++ < 180 && !(w.m.grounded && w.p.pos.y > 5.9)) {
+          w.step(toward(w.input(charging ? ['attack'] : [])));
+          if (w.kit.combat.phase() === 'windup') charged = true;
+          if (w.m.mode === 'wallSlide' || w.m.mode === 'ledgeHang' || w.m.mode === 'mantle') grabbed = true;
+        }
+        expect(charged, `y0 ${y0}: the wind-up was on before the grab`).toBe(charging);
+        expect(grabbed, `y0 ${y0} charging ${charging}`).toBe(true);
+        expect(w.p.pos.y).toBeGreaterThan(5.9); // mantled onto the block
+        expect(w.events('playerDamaged')).toHaveLength(0);
+        if (charging) {
+          expect(w.kit.combat.phase()).not.toBe('windup'); // the grab (a parkour mode change) interrupted the charge
+          w.step(w.input([], [], ['attack']));
+          expect(w.events('chargeRelease')).toHaveLength(0);
+        }
+      }
+    }
   });
 
   it('throws while sprinting (the run keeps its speed) and while sliding', () => {
@@ -286,17 +340,15 @@ describe('combat on the real parkour player', () => {
 });
 
 describe('the POC plunge demo is reachable by parkour', () => {
-  it('climb the crate stack at (10, 28) by holding forward, step to its edge, E plunges onto the dummy below', () => {
-    const w = makeArena((o) => createPlayer(o), AT(14, 28), -Math.PI / 2, [dummy(62, AT(12.4, 40), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })]);
-    w.setCamera(-Math.PI / 2); // facing −X: forward = −X, back = +X
+  it('climb the crate stack at (10, 28) by holding forward (dummy already in place), then E plunges onto it', () => {
+    const w = makeArena((o) => createPlayer(o), AT(14, 28.85), -Math.PI / 2, [dummy(62, AT(12.4, 28), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })]);
+    w.setCamera(-Math.PI / 2); // facing −X: forward = −X
     w.settle();
     let n = 0;
     while (!(w.m.grounded && w.p.pos.y > 4.9) && n++ < 200) w.step(w.input(['forward']));
-    expect(w.p.pos.y).toBeGreaterThan(4.9); // wall run → ledge hang → mantle, twice
-    w.step(emptyInput(), 10);
-    w.ds[0].pos.z = 28; // the dummy steps in below the crate's +X face (it was out of the climbing path)
-    n = 0;
-    while (w.kit.combat.hud().prompt === null && n++ < 60) w.step(w.input(['back']));
+    expect(w.p.pos.y).toBeGreaterThan(4.9); // wall run → ledge hang → mantle, twice, past the dummy
+    w.step(emptyInput(), 5);
+    expect(w.ds[0].alive()).toBe(true);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
     w.step(w.input([], ['interact']));
@@ -304,5 +356,16 @@ describe('the POC plunge demo is reachable by parkour', () => {
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
     expect(w.ds[0].alive()).toBe(false);
+  });
+
+  it('on the top crate the overhead prompt shows from x ≈ 10.2 (head sight line); a wall in between still blocks it', () => {
+    for (const [x, wallIn, expected] of [[10.2, false, 'Assassinate'], [10.6, false, 'Assassinate'], [10.2, true, null], [10.6, true, null]] as const) {
+      const w = makeArena((o) => createPlayer(o), AT(x, 28, 5.01), -Math.PI / 2, [dummy(62, AT(12.4, 28), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })], (l) => {
+        if (wallIn) l.solids.push({ id: 9001, box: box3(11.6, 0, 26, 11.7, 7, 30), material: 'stone' });
+      });
+      w.settle();
+      expect(w.p.pos.y).toBeGreaterThan(4.9);
+      expect(w.kit.combat.hud().prompt, `x ${x} wall ${wallIn}`).toBe(expected);
+    }
   });
 });

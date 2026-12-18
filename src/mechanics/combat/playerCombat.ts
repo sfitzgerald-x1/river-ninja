@@ -41,9 +41,6 @@ const PLUNGE_ABORT_GAP = 1.0;
 export const STRIKE_PROGRESS = 0.3;
 /** Modes the body is attached to a wall in: a plunge may start from them (the motor lets go on the snapYaw). */
 const ATTACHED_MODES: readonly MotorMode[] = ['climb', 'ledgeHang', 'wallSlide', 'wallRun'];
-/** Throws: everywhere canThrowIn allows EXCEPT hanging on a wall (plan §3: ground, air, slide, wall run, swim). */
-const NO_THROW_MODES: readonly MotorMode[] = ['climb', 'ledgeHang', 'wallSlide'];
-export const canThrowNow = (m: MotorMode): boolean => canThrowIn(m) && !NO_THROW_MODES.includes(m);
 /** A plunge whose feet end up this far below the target's feet has missed it. */
 const PLUNGE_BELOW = 0.5;
 /** Lower bound on the plunge's time-to-impact estimate (one 60 Hz step). */
@@ -369,7 +366,9 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.buffer <= 0) return;
     if (!a) {
       this.buffer = 0;
-      if (motor.grounded) this.startSwipe(ctx, self, motor, this.nextIndex(), false);
+      // SWIM RULE: in the water an attack is the ground chain (no air-swipe budget, no pogo); the lunge is never forced
+      // there (swipeDrive stops forcing whenever the motor is not grounded), the motor caps drives at swim speed anyway
+      if (motor.grounded || motor.mode === 'swim') this.startSwipe(ctx, self, motor, this.nextIndex(), false);
       else if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
         this.startSwipe(ctx, self, motor, this.airSwipes, true);
         this.airSwipes++;
@@ -377,7 +376,7 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     // buffered chain into the next combo step (cancels recovery; never cuts the active frames short)
-    if (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && motor.grounded) {
+    if (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
       this.buffer = 0;
       this.startSwipe(ctx, self, motor, a.index + 1, false);
     }
@@ -546,7 +545,7 @@ export class PlayerCombat implements PlayerCombatModule {
       th.t += ctx.dt;
       if (th.released && th.t >= COMBAT.throwAnimTime - EPS) th = this.throwing = null;
     }
-    if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowNow(motor.mode)) {
+    if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
       this.ammo--;
       this.throwCd = COMBAT.throwCooldown;
       th = this.throwing = { t: 0, dir: throwDirection(ctx, self, motor.center(), input, this.lock.target), released: false };
@@ -554,7 +553,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!th || th.released || th.t < COMBAT.throwStartup - EPS) return;
     const a = this.action;
     if (a?.kind === 'swipe' && inActive(a.t, a.spec)) return; // never during the sword's active frames
-    if (!canThrowNow(motor.mode)) return;
+    if (!canThrowIn(motor.mode)) return;
     th.released = true;
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
@@ -610,7 +609,9 @@ export class PlayerCombat implements PlayerCombatModule {
           ...lock,
           moveScale: COMBAT.chargeMoveScale,
           maxSpeed: MOVE.runSpeed,
-          allowParkour: false,
+          // deliberate climbing / wall runs from the ground stay blocked while charging, but a FALLING player may still
+          // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
+          allowParkour: motor.mode === 'air' && motor.vel.y < 0,
           anim: { anim: 'chargeWindup', time: a.t, progress: this.chargeNow, charge: this.chargeNow },
         };
       case 'spin': {

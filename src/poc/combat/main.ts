@@ -57,8 +57,8 @@ input.camera = cam;
 const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   arena: { x: -16, y: 0, z: 0.6 },
   behind: { x: -27, y: 0, z: -4.6 },
-  // at the +X edge of the top crate: the crate itself would block the line down to the dummy from its middle
-  crates: { x: 10.9, y: 5.01, z: 28 },
+  // on the top crate, toward its +X side: the overhead prompt shows from x ≈ 10.2 (head sight line, shared perception)
+  crates: { x: 10.2, y: 5.01, z: 28 },
   ledge: { x: 0, y: 6.45, z: 79.1 },
 };
 const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
@@ -320,12 +320,13 @@ function pips(ctx: CanvasRenderingContext2D, x: number, y: number, n: number, ma
   }
 }
 
-function drawOverlay(dt: number): void {
+/** `dt` = presentation delta (paused 0, × slow motion); `realDt` = wall-clock frame time (HUD feedback). */
+function drawOverlay(dt: number, realDt: number): void {
   const ctx = stage.beginOverlay();
   const hv = buildHudView(W.sim.actors, W.player, paused);
   if (inkMode) {
     vfx?.drawScreen(ctx, stage.width, stage.height, W.sim.time, stage.project);
-    hud.update(dt, hv);
+    hud.update(realDt, hv);
     hud.draw(ctx, stage.width, stage.height, W.sim.time, stage.project);
   } else drawGreyHud(ctx, hv);
   drawCommon(ctx, dt);
@@ -478,7 +479,7 @@ pocOverlay('Combat & Weapons', [
   'W A S D move · Space jump · Shift dodge (i-frames) / hold to sprint · C or Ctrl sneak',
   'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
-  'Q or middle click: lock on / off (strafe around the target)',
+  'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or climb the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
   'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations)',
@@ -487,6 +488,7 @@ pocOverlay('Combat & Weapons', [
 ]);
 
 window.addEventListener('keydown', (e) => {
+  if (e.repeat) return; // held B / V / T / G must not re-toggle
   if (e.code === 'KeyG') reset();
   if (e.code === 'KeyT') sentryOn = !sentryOn;
   if (e.code === 'KeyB') setInkMode(!inkMode);
@@ -520,15 +522,19 @@ const loop = new Loop({
     const look = input.takeLook(frameDt);
     cam.look(look.x, look.y);
     cam.zoom(input.takeWheel());
-    const views: CharacterView[] = W.sim.actors.map((a) => {
-      const v = a.view();
-      const p = prevPos.get(a.id);
-      if (p) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+    // inspection clock: paused → freeze at the current pose (no interpolation drift) with zero presentation delta;
+    // slow motion scales every presentation delta (characters, VFX, trails, damage numbers). Screen shake and the HUD's
+    // hit feedback stay real-time.
+    const a = paused ? 1 : alpha;
+    const views: CharacterView[] = W.sim.actors.map((actor) => {
+      const v = actor.view();
+      const p = prevPos.get(actor.id);
+      if (p) v.pos = { x: p.x + (v.pos.x - p.x) * a, y: p.y + (v.pos.y - p.y) * a, z: p.z + (v.pos.z - p.z) * a };
       return v;
     });
     const pv = views.find((v) => v.id === W.player.id)!;
     const t = W.sim.time;
-    const dt = paused ? 0 : frameDt;
+    const dt = paused ? 0 : frameDt * slowmo;
     trauma = Math.max(0, trauma - frameDt * 1.6);
     const k = trauma * trauma * 0.35;
     cam.follow(pv.pos, frameDt, W.sim.physics);
@@ -546,10 +552,10 @@ const loop = new Loop({
       t,
     );
     vfx?.update(dt, views, t);
-    updateTrails(frameDt);
+    updateTrails(dt);
     updateDebug();
     stage.renderer.render(stage.scene, stage.camera);
-    drawOverlay(frameDt);
+    drawOverlay(dt, frameDt);
   },
 });
 loop.start();
