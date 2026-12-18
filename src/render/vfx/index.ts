@@ -66,6 +66,11 @@ export class InkVfx implements VfxSystem {
   }
 
   private hit(e: GameEvents['hit']) {
+    if (e.killed) {
+      this.cancel('mark', e.targetId);
+      this.cancel('tell', e.targetId);
+      this.cancel('charge', e.targetId);
+    }
     const kind = this.actor(e.targetId)?.kind;
     const black = kind === 'player' || (!kind && (e.kind === 'hazard' || e.kind === 'shogunHeavy' || e.kind.startsWith('enemy')));
     const gold = kind === 'shogun';
