@@ -2,7 +2,7 @@
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
 import type { Actor, Awareness, SimContext } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { COMBAT, STEALTH } from './tuning';
 
@@ -10,10 +10,57 @@ import { COMBAT, STEALTH } from './tuning';
 export interface StealthProfile {
   /** In the sneak state (crouched, slow, silent) at the end of the previous step. */
   sneaking: boolean;
-  /** Sneaking inside a 'grass' zone and not attacking: invisible beyond STEALTH.hiddenRevealRange. */
+  /** Concealed (see concealment()): inside a 'thicket', or sneaking inside 'grass' — and not revealed by an attack. Invisible beyond STEALTH.hiddenRevealRange. */
   hidden: boolean;
   /** Radius (m) inside which enemies hear the player this step; 0 = silent. */
   noiseRadius: number;
+}
+
+/**
+ * What conceals a body at `bounds`: a 'thicket' zone hides it whether it sneaks or not; 'grass' only while sneaking.
+ * The player sets `StealthProfile.hidden = concealment(…) !== null && !revealed`, where `revealed` is true while
+ * attacking / throwing and, inside a thicket, for STEALTH.thicketRevealTime after an attack, a throw or taking a hit.
+ */
+export function concealment(physics: SimContext['physics'], bounds: Box3, sneaking: boolean): 'thicket' | 'grass' | null {
+  if (physics.inZone(bounds, 'thicket')) return 'thicket';
+  return sneaking && physics.inZone(bounds, 'grass') ? 'grass' : null;
+}
+
+/**
+ * Noise radius (m) of moving at horizontal `speed` on the ground: sneak / walk / run / sprint bands, and the rustle of
+ * a 'thicket' (running and sprinting through bamboo is heard further than in the open). `sneaking` is always silent.
+ */
+export function movementNoise(speed: number, sneaking: boolean, inThicket: boolean, runSpeed: number, walkSpeed: number): number {
+  if (sneaking || speed < 0.5) return STEALTH.noiseSneak;
+  if (speed <= walkSpeed + 0.25) return STEALTH.noiseWalk;
+  if (speed <= runSpeed + 0.25) return inThicket ? STEALTH.noiseThicketRun : STEALTH.noiseRun;
+  return inThicket ? STEALTH.noiseThicketSprint : STEALTH.noiseSprint;
+}
+
+/** Where the player is looking (the third-person camera), published by PlayerActor.camera(); see inPlayerView(). */
+export interface PlayerCamera {
+  pos: Vec3;
+  yaw: number;
+}
+
+/**
+ * Is `point` inside what the player currently looks at: within ± halfDeg (horizontal) of the camera yaw, as seen from
+ * the camera, with a clear line from the camera? Phantoms pick appear points for which this is FALSE. Falls back to
+ * the body (feet + eye height, body yaw) for a player without a camera.
+ */
+export function inPlayerView(ctx: SimContext, player: Actor & { yaw?: number }, point: Vec3, halfDeg: number): boolean {
+  const cam = (player as Partial<{ camera(): PlayerCamera | null }>).camera?.() ?? null;
+  const b = player.bounds();
+  const from = cam ? cam.pos : { x: (b.min.x + b.max.x) / 2, y: b.max.y - 0.15, z: (b.min.z + b.max.z) / 2 };
+  const yaw = cam ? cam.yaw : (player.yaw ?? 0);
+  const dx = point.x - from.x;
+  const dz = point.z - from.z;
+  const flat = Math.hypot(dx, dz);
+  if (flat > 0.3) {
+    const f = forwardFromYaw(yaw);
+    if ((dx * f.x + dz * f.z) / flat < Math.cos((halfDeg * Math.PI) / 180)) return false;
+  }
+  return ctx.physics.lineOfSight(from, point);
 }
 
 export const LOUD: Readonly<StealthProfile> = Object.freeze({ sneaking: false, hidden: false, noiseRadius: STEALTH.noiseRun });
