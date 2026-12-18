@@ -16,6 +16,22 @@ const cast = new InkCharacterRenderer();
 cast.init(scene);
 const shade = shadows(scene);
 const wall = contactWall(scene);
+// ?contact: compare the costumes at exact body contact, independent of zoom.
+const fitting = new URLSearchParams(location.search).has('contact');
+const gap = BODY_SIZE.player.radius + BODY_SIZE.shogun.radius;
+const rings = fitting
+  ? (['player', 'shogun'] as const).map((kind) => {
+      const r = BODY_SIZE[kind].radius;
+      const ring = new T.Mesh(
+        new T.RingGeometry(r - 0.012, r, 80),
+        new T.MeshBasicMaterial({ color: kind === 'player' ? 0x9d281f : 0x755528 }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(kind === 'player' ? -gap / 2 : gap / 2, 0.012, 0);
+      scene.add(ring);
+      return ring;
+    })
+  : [];
 scene.add(new T.HemisphereLight(0xfff6e7, 0x8c929e, 1.75));
 const sun = new T.DirectionalLight(0xfff4dc, 1.65);
 sun.position.set(-0.7, 1, 0.1);
@@ -187,7 +203,8 @@ canvas.onwheel = (e) => {
 function view(kind: CharacterKind, i: number): CharacterView {
   const b = kind === 'shogun',
     t = time - start;
-  let anim = states[select.selectedIndex];
+  const atContact = fitting && !running && focus < 0;
+  let anim = atContact && !b ? 'idle' : states[select.selectedIndex];
   if (
     b &&
     ![
@@ -210,7 +227,8 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const theta = t * 1.42 * (flip ? -1 : 1),
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
-  const yaw = (running ? theta + Math.PI / 2 : [0.609, -0.39, -0.221][i]) + flip;
+  const yaw =
+    (running ? theta + Math.PI / 2 : atContact ? (b ? -Math.PI / 2 : Math.PI / 2) : [0.609, -0.39, -0.221][i]) + flip;
   const f = forwardFromYaw(yaw),
     r = rightFromYaw(yaw);
   const speed =
@@ -225,7 +243,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
             : 0;
   const pos = running
     ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
-    : { x: [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
+    : { x: atContact ? (b ? gap / 2 : -gap / 2) : [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
   const low = ['crouch', 'slide', 'sneak'].includes(anim);
   const at = t % (b ? 1.85 : 1.19);
   const wallNormal =
@@ -272,10 +290,14 @@ function frame(now: number) {
   const dt = paused ? 0 : clamp((now - previous) * 0.001, 0, 0.067);
   previous = now;
   time += dt;
-  const views = (running ? kinds.slice(0, 1) : kinds).map(view),
+  const paired = fitting && !running && focus < 0;
+  const views = kinds
+      .filter((kind) => (running ? kind === 'player' : !paired || kind !== 'ninja'))
+      .map((kind) => view(kind, kinds.indexOf(kind))),
     selected = views[running ? 0 : focus];
-  views.forEach((v, i) => {
-    shade[i].position.set(v.pos.x, 0, v.pos.z);
+  for (const ring of rings) ring.visible = paired;
+  views.forEach((v) => {
+    shade[v.id - 1].position.set(v.pos.x, 0, v.pos.z);
   });
   const contact =
     selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
@@ -285,7 +307,7 @@ function frame(now: number) {
     wall.position.y += 0.83;
     wall.rotation.y = yawOf(contact);
   }
-  shade.forEach((s, i) => (s.visible = !contact && !!views[i] && (running || focus < 0 || focus === i)));
+  shade.forEach((s, i) => (s.visible = !contact && views.some((v) => v.id === i + 1 && (!selected || selected === v))));
   cast.sync(selected ? [selected] : views, dt, time);
   const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
@@ -313,9 +335,9 @@ function frame(now: number) {
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : 8.78) *
+    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : paired ? 7.38 : 8.78) *
     zoom *
-    Math.max(1, (selected ? 1.04 : 1.72) / camera.aspect);
+    Math.max(1, (selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
     orbit +
     (running
@@ -330,8 +352,17 @@ function frame(now: number) {
   else renderer.render(scene, camera);
   const c = stage.beginOverlay();
   c.textAlign = 'center';
+  if (paired) {
+    c.fillStyle = '#201e21';
+    c.font = '20px Georgia';
+    c.fillText(
+      `Body contact   /   ${gap.toFixed(2)} m   ·   Shogun ${display(views[1].anim).toLowerCase()}`,
+      stage.width / 2,
+      stage.height * 0.865,
+    );
+  }
   views.forEach((v, i) => {
-    if (running || (selected && (selected !== v || zoom < 0.93))) return;
+    if (paired || running || (selected && (selected !== v || zoom < 0.93))) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
       y = stage.height * (selected ? 0.825 : 0.797);
