@@ -243,11 +243,11 @@ describe('auto-target for throws (targeting.ts)', () => {
     expect(pickThrowTarget(w.ctx(), p, o2, down)).toBeNull();
   });
 
-  it('REACHABLE: a body standing in the line takes the pick from the enemy behind it; ON SCREEN follows the real projection when the view gives it', () => {
+  it('the pick is the AIM, not the first contact (combat previews the trajectories); ON SCREEN follows the real projection when the view gives it, in both tiers', () => {
     const w = world();
     const p = new StubPlayer({ spawn: AT(-20, 0) });
     const back = new TrainingDummy({ id: 50, pos: AT(-20, 12) }); // dead ahead, 12 m
-    const front = new TrainingDummy({ id: 51, pos: AT(-19.4, 6) }); // 0.6 m off the line at 6 m: Fire's bolt would clip it
+    const front = new TrainingDummy({ id: 51, pos: AT(-19.4, 6) }); // 0.6 m off the line at 6 m
     for (const a of [p, back, front]) w.sim.add(a);
     w.run(0.3);
     p.pos.x = -20;
@@ -255,21 +255,8 @@ describe('auto-target for throws (targeting.ts)', () => {
     back.pos.y = front.pos.y = p.pos.y;
     const origin = p.motor.center();
     const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
-    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(51); // the one in the way, not the one on the crosshair behind it
-    front.pos = AT(-18.4, 6, p.pos.y); // 1.6 m off the line: clear
+    // the one on the crosshair is the pick; whether a fat bolt would clip the nearer body is the caller's preview to say
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
-    front.pos = AT(-19.2, 12, p.pos.y); // shoulder to shoulder with the target (0.8 m beside it): does not hide it
-    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
-    // DIAGONAL lines: a body is a box, wider across a diagonal than its half-width — the combat property's layout 498:
-    // the far one at (-22.63, 6.54), the near one at (-22.59, 4.46), 0.739 m from the line: a 0.3 m bolt clips its corner
-    back.pos = AT(-22.63, 6.54, p.pos.y);
-    front.pos = AT(-22.59, 4.46, p.pos.y);
-    const toBack = Math.hypot(-2.63, 6.54);
-    const diag = { cameraPos: origin, aimDir: { x: -2.63 / toBack, y: 0, z: 6.54 / toBack } }; // aimed dead at the far one
-    expect(pickThrowTarget(w.ctx(), p, origin, diag)?.id).toBe(51);
-    front.pos = AT(-23.6, 4.46, p.pos.y); // a metre further from the line: clear
-    expect(pickThrowTarget(w.ctx(), p, origin, diag)?.id).toBe(50);
-    back.pos = AT(-20, 12, p.pos.y);
     // ON SCREEN by the real projection: the same layout at three window shapes (camera 3 m behind, looking +Z, 60° FOV)
     const cam = { x: -20, y: origin.y + 0.4, z: -3 };
     const view = (aspect: number) => ({ cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 }, fovY: Math.PI / 3, aspect });
@@ -282,6 +269,13 @@ describe('auto-target for throws (targeting.ts)', () => {
     expect(pickThrowTarget(w.ctx(), p, origin, view(4 / 3))).toBeNull();
     // with no projection on the view: the 16:9 constants
     expect(pickThrowTarget(w.ctx(), p, origin, { cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 } })?.id).toBe(51);
+    // the AIM tier is gated too: a PORTRAIT window (9:16) cuts off a target 22° off-centre that the aim cone would take
+    front.pos = AT(-20 + 3 * Math.tan((22 * Math.PI) / 180), 0, p.pos.y); // 3 m in front of the camera, 22° to the side: inside the aim cone at that distance (25°)
+    const fwd = { x: 0, y: 0, z: 1 };
+    const wide = { cameraPos: cam, aimDir: fwd, fovY: Math.PI / 3, aspect: 16 / 9 };
+    const portrait = { cameraPos: cam, aimDir: fwd, fovY: Math.PI / 3, aspect: 9 / 16 }; // horizontal bound 21.3°
+    expect(pickThrowTarget(w.ctx(), p, origin, wide)?.id).toBe(51);
+    expect(pickThrowTarget(w.ctx(), p, origin, portrait)).toBeNull();
   });
 
   it('an enemy behind a wall is skipped, in both tiers', () => {
