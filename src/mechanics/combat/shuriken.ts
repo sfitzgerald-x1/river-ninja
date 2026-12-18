@@ -233,7 +233,14 @@ export class Shuriken implements Cuttable {
     if (SPINNING.has(this.kind)) this.spin += SPIN_RATE * dt;
     if (this.age >= this.life - LIFE_EPS) {
       this.live = false;
-      if (this.burst) this.burst(ctx, { ...this.pos }); // at the end of its range: in the air
+      if (this.burst) {
+        // at the end of its range: an AIR burst — the same presentation as every other burst (one projectileImpact,
+        // no surface: onEntity false, normal = against the flight direction), then the damage query at that origin
+        const at = { ...this.pos };
+        const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+        ctx.events.emit('projectileImpact', { projectileId: this.id, pos: { ...at }, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: false });
+        this.burst(ctx, at);
+      }
     }
   }
 
