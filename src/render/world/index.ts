@@ -6,6 +6,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
 import { naturalRock, outcrops } from './forms';
+import { escarpments } from './escarpment';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -84,7 +85,9 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
     }
-    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined), 80)) {
+    const scarps = escarpments(level, paths);
+    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
       for(const pond of this.ponds) pond.shore(tile,true);
@@ -102,6 +105,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
