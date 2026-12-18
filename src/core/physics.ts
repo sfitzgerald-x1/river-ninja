@@ -120,6 +120,9 @@ const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+/** Half-baseline (m) of the terrain-gradient probe that blocks sustained steep climbs (smooths small facets). */
+const SLOPE_BASE = 0.35;
 
 export class PhysicsWorld {
   readonly level: Level;
@@ -379,14 +382,37 @@ export class PhysicsWorld {
       const n = t.normal(hx, hz);
       const rise = h - body.pos.y;
       if (n.y < WALK_NORMAL_Y && rise > stepH * 0.5) {
-        body.pos[ax] -= d;
-        const nn = { x: n.x, y: 0, z: n.z };
-        const l = Math.hypot(nn.x, nn.z) || 1;
-        c.walls.push({ normal: { x: nn.x / l, y: 0, z: nn.z / l }, solid: null });
-        c.impact[ax] = body.vel[ax];
-        body.vel[ax] = 0;
+        this.blockSlope(body, ax, d, c, n.x, n.z);
+        return;
       }
     }
+    // Sustained steep slope at ANY orientation: a body can climb a steep slope in small per-step rises that slip under
+    // the per-step test above, and on a slope that is not axis-aligned the leading edge centre underestimates the grade.
+    // So sample the leading footprint (centre + both corners, as groundUnder does), take the terrain GRADIENT there over
+    // a ~0.7 m baseline (small facets / bumps on walkable ground still step up), and block the step when the terrain
+    // lifts the body there, is steeper than the walk limit, and this axis step goes uphill on it.
+    const lat = body.radius * 0.9;
+    for (let k = -1; k <= 1; k++) {
+      const px = ax === 'x' ? lead : body.pos.x + k * lat;
+      const pz = ax === 'z' ? lead : body.pos.z + k * lat;
+      if (t.height(px, pz) <= body.pos.y + EPS) continue;
+      const gx = (t.height(px + SLOPE_BASE, pz) - t.height(px - SLOPE_BASE, pz)) / (2 * SLOPE_BASE);
+      const gz = (t.height(px, pz + SLOPE_BASE) - t.height(px, pz - SLOPE_BASE)) / (2 * SLOPE_BASE);
+      const uphill = (ax === 'x' ? gx : gz) * Math.sign(d);
+      if (uphill > 0 && gx * gx + gz * gz > WALK_GRADE * WALK_GRADE) {
+        this.blockSlope(body, ax, d, c, -gx, -gz);
+        return;
+      }
+    }
+  }
+
+  /** Undo an axis step into too-steep terrain; report it as a wall whose normal points down the slope. */
+  private blockSlope(body: Body, ax: 'x' | 'z', d: number, c: Contacts, nx: number, nz: number): void {
+    body.pos[ax] -= d;
+    const l = Math.hypot(nx, nz) || 1;
+    c.walls.push({ normal: { x: nx / l, y: 0, z: nz / l }, solid: null });
+    c.impact[ax] = body.vel[ax];
+    body.vel[ax] = 0;
   }
 
   private stepY(body: Body, d: number, c: Contacts): void {
