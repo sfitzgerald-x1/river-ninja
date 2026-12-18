@@ -26,7 +26,7 @@ import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, MOVE, NINJA, PHANTOM } from '../shared/tuning';
@@ -34,6 +34,9 @@ import { animOf, hitIs } from '../heavy/ambush';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 
 /** Phantom timings not in the tuning table. */
+/** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
+const FORCED_DROP_MAX = 1.5;
+
 export const PHANTOM_AI = {
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
   fallbackRetry: 1.0, // s between searches once the tries ran out (fighting from the ring meanwhile)
@@ -260,8 +263,9 @@ export class PhantomActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
+  /** Light enemy: unaware, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry. */
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
+    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
   isDead(): boolean {
     return this.dead;
@@ -370,8 +374,12 @@ export class PhantomActor implements EnemyActor {
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
-    // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does
-    const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed;
+    // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does — and so does a
+    // LEG SWEEP that lands on an eligible (not downed, not knockdown-immune) phantom: it knocks a light enemy down
+    // whatever it is doing
+    const downed = this.react === 'down' || this.react === 'getUp';
+    const sweepDown = hitIs(hit, 'legSweep') && !downed && ctx.time >= this.knockImmuneUntil;
+    const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed && !sweepDown;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
     if (r.killed) {
@@ -384,14 +392,19 @@ export class PhantomActor implements EnemyActor {
     }
     const p0 = ctx.player;
     const revealAt = !!p0 && p0.alive() && p0.id === hit.attackerId && distXZ(p0.pos, this.pos) <= PHANTOM_AI.hitRevealRange ? p0.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z };
-    // knocked down: further hits deal damage but never restart or extend it
-    if (this.react === 'down' || this.react === 'getUp') {
+    // knocked down: further hits deal damage but never restart or extend it — their push still moves it (a sprint
+    // slash, a fire burst), through the same forced-displacement guard as any knockback
+    if (downed) {
+      if (hit.knockback.x !== 0 || hit.knockback.z !== 0 || hit.knockback.y > 0) {
+        this.vel = { ...hit.knockback };
+        this.grounded = false;
+      }
       this.becomeAlert(ctx, 'hit', revealAt);
       return { applied: true, damage: r.damage, killed: false, staggered: false };
     }
     // LEG SWEEP (slide attack): knocked down (KNOCKDOWN.down + getUp), its sequence, lock, token and reservation
     // released; within KNOCKDOWN.immunity after getting up another leg cut only flinches
-    if (hitIs(hit, 'legSweep') && ctx.time >= this.knockImmuneUntil) {
+    if (sweepDown) {
       if (this.seq !== 'none') this.cancelSequence(ctx, 'hit');
       this.releaseStrikeWindow();
       this.releaseMelee();
@@ -1290,8 +1303,22 @@ export class PhantomActor implements EnemyActor {
     }
     if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
     this.vel.y = applyGravity(this.vel.y, dt);
+    const pre = { ...this.pos };
+    const wasGrounded = this.grounded;
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    let c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // FORCED-DISPLACEMENT GUARD on the COLLISION-RESOLVED position (knockback, sprint push, fire push, a stopped leap,
+    // walking): a step that would leave its support more than FORCED_DROP_MAX below where it stood, or put its support or
+    // body in deep water / a kill volume, is undone and retried with vertical motion only (a low step is fine; a perch
+    // or a riverbank is not)
+    if (!this.dead && (this.pos.x !== pre.x || this.pos.z !== pre.z) && !this.displacementOk(ctx, pre)) {
+      this.pos.x = pre.x;
+      this.pos.y = pre.y;
+      this.pos.z = pre.z;
+      this.vel.x = 0;
+      this.vel.z = 0;
+      c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    }
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
     if (this.dead) return;
@@ -1299,6 +1326,22 @@ export class PhantomActor implements EnemyActor {
       this.health.damage(this.health.hp);
       this.die(ctx, false);
     }
+  }
+
+  /** Is the resolved position after a horizontal move acceptable (see the forced-displacement guard in integrate)? */
+  private displacementOk(ctx: SimContext, pre: Vec3): boolean {
+    const phys = ctx.physics;
+    const sPre = phys.groundHeight(pre.x, pre.z, pre.y + 0.2).y;
+    const sNow = phys.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.2).y;
+    if (Number.isFinite(sPre) && (!Number.isFinite(sNow) || sPre - sNow > FORCED_DROP_MAX)) return false;
+    const preBad = hazardAt(phys, { x: pre.x, y: sPre, z: pre.z }) || this.bodyInDanger(phys, pre);
+    if (preBad) return true; // already in it: never trap it there
+    if (Number.isFinite(sNow) && hazardAt(phys, { x: this.pos.x, y: sNow, z: this.pos.z })) return false;
+    return !this.bodyInDanger(phys, this.pos);
+  }
+  private bodyInDanger(phys: SimContext['physics'], p: Vec3): boolean {
+    const b = bodyBox({ pos: p, radius: R, height: H });
+    return phys.inZone(b, 'deepWater') || phys.inZone(b, 'killVolume');
   }
 
   // ---------------------------------------------------------------- view

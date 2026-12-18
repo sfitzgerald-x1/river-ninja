@@ -10,6 +10,7 @@ import { findAssassinationTarget, isMajorEnemy } from '../shared/perception';
 import { deliverHit, makeHit } from '../shared/damage';
 import { AMBUSH, HEAVY, KNOCKDOWN } from '../shared/tuning';
 import { alertOn as alertPhantom, flatLevel as phantomLevel, setup as setupPhantom, spawn as phantomSpawn, zone } from '../phantom/testkit';
+import { squadFor } from '../enemies';
 import { animOf } from './ambush';
 import type { HeavyActor } from './heavy';
 import { alertOn, at, flatLevel, setup, solid, spawn, type World } from './testkit';
@@ -140,6 +141,24 @@ describe('phantom (light): the LEG SWEEP knocks it down; the sprint slash pushes
     hitAt(w as never, ph, { kind: 'legSweep', damage: 1, knock: 0 });
     w.step();
     expect(ph.view().anim).toBe('hurt'); // immune: only a flinch
+  });
+  it('S4: from a GROUND-LEAP tell (token and reservation live), a leg sweep releases both in the squad', () => {
+    // a sealed six-metre room, both inside: no portal point exists → the ground leap (it holds a melee token)
+    const room = [solid(box3(-3.5, 0, -3.5, 3.5, 4, -3)), solid(box3(-3.5, 0, 3, 3.5, 4, 3.5)), solid(box3(-3.5, 0, -3, -3, 4, 3)), solid(box3(3, 0, -3, 3.5, 4, 3)), solid(box3(-3.5, 4, -3.5, 3.5, 4.4, 3.5), 'wood')];
+    const w = setupPhantom([phantomSpawn(101, at(-2.2, 0, -2.2), Math.PI / 4)], at(2.2, 0, 2.2), phantomLevel(room), -Math.PI * 0.75);
+    w.run(0.05);
+    const ph = w.phantoms[0];
+    alertPhantom(w, ph);
+    for (let i = 0; i < 600 && !(ph.debug().ground && ph.debug().seq === 'tell'); i++) w.step();
+    expect(ph.debug().ground && ph.debug().seq === 'tell').toBe(true);
+    const sq = squadFor(w.sim.physics, 1);
+    const reserved = () => (sq as unknown as { slashAt: Map<number, number> }).slashAt.has(ph.id);
+    expect(sq.melee.has(ph.id)).toBe(true); // the live token
+    expect(reserved()).toBe(true); // the live slash reservation
+    hitAt(w as never, ph, { kind: 'legSweep', damage: 1, knock: 0 });
+    expect(sq.melee.has(ph.id)).toBe(false);
+    expect(reserved()).toBe(false);
+    expect(ph.debug().holdsStrike || ph.debug().holdsMelee).toBe(false);
   });
   it('a sprint slash pushes it back like a blade, but never off a ledge into deep water', () => {
     const w = setupPhantom([phantomSpawn(101, at(0, 0, 1.5), 0)], at(0, 0, 0), phantomLevel([], [zone('deepWater', box3(-5, -2, 3.2, 5, 0.5, 9))]), 0);

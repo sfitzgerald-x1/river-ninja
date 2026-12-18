@@ -14,7 +14,10 @@ export const animOf = (name: 'knockdown' | 'getUp'): AnimState => name as unknow
 
 /**
  * Does `hit` on `self` (yaw `yaw`) qualify as an ambush? (The caller checks unaware / dormant and once-per-period.)
- * A drop attack always does; otherwise the attacker (or the hit position) must be within behindDeg of its back.
+ * The ATTACKER ACTOR is looked up by `hit.attackerId`: a hit whose attacker is missing from ctx.actors, or is not the
+ * player's faction, never qualifies (there is no fallback to the hit position). A shuriken never does. A drop attack
+ * always does. Otherwise the attacker's position must lie within AMBUSH.behindDeg of its back (measured on XZ from its
+ * feet); an attacker standing exactly on its XZ position (coincident, e.g. landing on it) counts as behind.
  */
 export function isAmbushHit(ctx: SimContext, self: Actor & { yaw: number }, hit: HitInfo): boolean {
   if (hit.kind === 'shuriken') return false;

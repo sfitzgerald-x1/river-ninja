@@ -975,8 +975,7 @@ export class HeavyActor implements EnemyActor {
     if (!owner || !owner.alive() || owner.faction === this.faction) return;
     const seesOwner = (owner === ctx.player && this.seen) || ctx.physics.lineOfSight(this.chest(), e.from);
     if (!seesOwner) return;
-    this.lastDive = key;
-    if (distXZ(this.pos, e.to) >= e.radius + R) return;
+    if (distXZ(this.pos, e.to) >= e.radius + R) return; // a dive whose ring misses it is not this dive's reaction
     const out = e.radius + R + HEAVY_AI.evadeMargin;
     let ax = this.pos.x - e.to.x;
     let az = this.pos.z - e.to.z;
@@ -1001,6 +1000,7 @@ export class HeavyActor implements EnemyActor {
       }
     }
     if (!best) return;
+    this.lastDive = key; // recorded only once it actually evades this dive
     this.evadeTo = best;
     this.evadeUntil = ctx.time + e.duration + 0.6;
   }

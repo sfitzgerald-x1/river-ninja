@@ -188,9 +188,9 @@ window.addEventListener('keydown', (e) => {
 pocOverlay('Shogun Boss', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox fort. Click the view to capture the mouse; Esc releases it.',
   'W A S D move (camera-relative) · Space jump — jump the sweep and the shockwave ring · run at the fort wall and JUMP onto it to climb · Space on a wall = wall jump',
-  'Shift tap: dodge roll (i-frames: roll THROUGH his attacks and his body) · in the air: air dash · Shift hold or X: sprint',
-  `Left click or F: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash; sliding: leg sweep) · right click, E or R: throw a shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on`,
-  `He is a MAJOR enemy — never assassinated. AMBUSH instead: your first hit from behind him (or a drop attack onto him) while he is still dormant deals × ${AMBUSH.damageMul} damage and × ${AMBUSH.bossPoiseMul} poise, once. C or Ctrl: sneak`,
+  'Shift tap: dodge roll (i-frames: roll THROUGH his attacks and his body) · in the air: air dash · Shift held: sprint',
+  `Left click: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash; sliding: leg sweep) · E: throw a shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on · X: Berserk, R: Fire, F: Phase (when unlocked)`,
+  `He is a MAJOR enemy — never assassinated. AMBUSH instead: your first hit from behind him (or a drop attack onto him) while he is still dormant deals × ${AMBUSH.damageMul} damage and × ${AMBUSH.bossPoiseMul} poise, once. C or Ctrl: sneak (left click when an Assassinate prompt shows — never on him)`,
   `T: teleport (wall top → plunge over his head, still unaware → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset`,
   'The gate closes behind you when he engages and opens again when he is defeated or disengages (T outside → 6 s leash → he walks home, the gate opens).',
   `Demo attacks now: V slam (${SHOGUN.slam.damage} pips, ${SHOGUN.slam.damageEnraged} when telegraphed in phase 3) · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
