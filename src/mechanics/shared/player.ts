@@ -163,9 +163,8 @@ export interface MotorDirective {
    */
   faceYaw?: number;
   /**
-   * One-shot: set the body yaw immediately (swipe start toward the soft/locked target, assassination). Honoured in
-   * EVERY grounded mode incl. the SLIDE: for a slide attack (`anim` 'slideAttack') the motor sets the yaw and keeps
-   * it for the rest of the attack instead of re-facing the velocity; the carry stays along the slide's own velocity.
+   * One-shot: set the body yaw immediately (swipe start toward the soft/locked target, assassination). The SLIDE
+   * ignores it: a slide attack strikes along the slide (the body keeps facing its direction of travel).
    */
   snapYaw?: number;
   /** One-shot: replace horizontal velocity before moving (swipe step, spin drive, plunge steering; ROOTED sends 0,0). */
