@@ -31,6 +31,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 /** Phantom timings not in the tuning table. */
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
@@ -330,9 +331,11 @@ export class PhantomActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return this.boundsMemo.get(this.pos, R, H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   /** False while dead, or while its presence is below PHANTOM.hittablePresence (no body to hit, push or lock on). */
   alive(): boolean {
     return !this.dead && this.bodyPresent();
