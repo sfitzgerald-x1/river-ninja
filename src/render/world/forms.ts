@@ -476,7 +476,12 @@ export class Forms extends Architecture {
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
     // No tall spalls in physics-clear space. Follow the actual grade at
     // every vertex (the downhill edge can be well below its centre).
-    const start = this.points.length;
+    const drape=(first:number,base:number)=>{
+      for(let i=first;i<this.points.length;i+=3) {
+        const support=field.height(this.points[i],this.points[i+2]);
+        this.points[i+1]=support+Math.min(.135,this.points[i+1]-base);
+      }
+    };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
       for(let j=0;j<6;j++) {
@@ -488,8 +493,7 @@ export class Forms extends Architecture {
           if(y<min.y-.1 || y>max.y-.24) continue;
           const size=r.range(.15,.69), first=this.points.length;
           this.add(stone,shale,x,y,z,size,size*.48,size*.72,r.range(-.34,.34));
-          for(let i=first;i<this.points.length;i+=3) this.points[i+1]=
-            field.height(this.points[i],this.points[i+2])+Math.min(.135,this.points[i+1]-y);
+          drape(first,y);
         }
       }
       return;
@@ -501,15 +505,16 @@ export class Forms extends Architecture {
         this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
         const span=r.range(.66,1.02);
         for(let i=0;i<4;i++) {
-          const size=span*(1-.2*i);
-          this.add(boulder(size,.19,size*r.range(.56,.96),r.int(1,999999),'loose'),shale,i*.217,-.08-i*.013,r.range(-.34,.34),1,1,1);
+          const size=span*(1-.2*i), first=this.points.length;
+          const shard=boulder(size,.19,size*r.range(.56,.96),r.int(1,999999),'loose');
+          this.add(shard,shale,i*.217,-.08-i*.013,r.range(-.34,.34),1,1,1);
+          shard.dispose();
+          // Replace the corner datum after yaw and translation; preserve
+          // negative offsets so even the outer shard cuts into the bank.
+          drape(first,y);
         }
       }
       this.origin.set(0,0,0); this.yaw=0;
-      for(let i=start;i<this.points.length;i+=3) {
-        const support=field.height(this.points[i],this.points[i+2]);
-        this.points[i+1]=Math.min(this.points[i+1],support+.135);
-      }
     }
     for (let j = 0; j < 4; j++) {
       const alongX = j % 2 === 0, side = j < 2 ? 1 : -1;
@@ -526,10 +531,7 @@ export class Forms extends Architecture {
           const size = (.45-.29*out)*r.range(.29,1.17);
           const first = this.points.length;
           this.add(stone, shale, x, y, z, size*1.38, size*.54, size, r.range(-.24,.24));
-          for (let i=first; i<this.points.length; i+=3) {
-            const support = field.height(this.points[i],this.points[i+2]);
-            this.points[i+1] = support + Math.min(.135, this.points[i+1] - y);
-          }
+          drape(first,y);
         }
       }
     }
