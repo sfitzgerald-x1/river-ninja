@@ -12,24 +12,26 @@ export interface Impact {
   time: number;
   pos: Vec3;
   ownerId: number;
+  /** Where the projectile was launched (the 'throw' event): only its DIRECTION from the impact is ever used. */
+  from: Vec3 | null;
 }
 
 export class Ears {
-  private readonly owners = new Map<number, number>();
+  private readonly owners = new Map<number, { ownerId: number; from: Vec3 }>();
   readonly impacts: Impact[] = [];
   private seq = 0;
   private time = 0;
 
   constructor(events: EventBus<GameEvents>) {
     events.on('throw', (e) => {
-      this.owners.set(e.projectileId, e.ownerId);
+      this.owners.set(e.projectileId, { ownerId: e.ownerId, from: { ...e.pos } });
       if (this.owners.size > 512) this.owners.delete(this.owners.keys().next().value as number);
     });
     events.on('projectileImpact', (e) => {
       if (e.onEntity) return;
-      const ownerId = this.owners.get(e.projectileId);
-      if (ownerId === undefined) return;
-      this.impacts.push({ seq: ++this.seq, time: this.time, pos: { ...e.pos }, ownerId });
+      const o = this.owners.get(e.projectileId);
+      if (o === undefined) return;
+      this.impacts.push({ seq: ++this.seq, time: this.time, pos: { ...e.pos }, ownerId: o.ownerId, from: o.from });
     });
   }
 

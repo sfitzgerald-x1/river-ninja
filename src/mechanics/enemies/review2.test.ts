@@ -201,8 +201,9 @@ describe('S19 — the perch throw band and its goal stay inside the alert vision
     });
     return { maxGoal, maxPos, throwGoals, n };
   };
-  it('a 16 m tower (sight angle impossible): no throw-band destination is requested; goals and position ≤ 23 m', () => {
-    const r = tower(16);
+  // (S43: alert throwers look up to NINJA_AI.alertUpDeg, so the impossible perch is now ~30 m, not 16 m)
+  it('a 30 m tower (sight angle impossible): no throw-band destination is requested; goals and position ≤ 23 m', () => {
+    const r = tower(30);
     expect(r.throwGoals).toBe(0);
     expect(r.maxGoal).toBeLessThanOrEqual(NINJA.visionRangeAlert - 1 + 1e-6);
     expect(r.maxPos).toBeLessThanOrEqual(NINJA.visionRangeAlert - 1 + 0.5);
