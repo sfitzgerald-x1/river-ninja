@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
-import { clamp, damp, smoothstep } from '../../core/math';
+import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import { common, peel, type Washes } from './paint';
 
 const count = 27;
@@ -26,6 +26,10 @@ export class Scarf {
   private fresh = true;
   private spacing = 0;
   private wallPlane = 0;
+  private wall = new T.Vector3();
+  private wallHold = 0;
+  private sweep = 1;
+  private windYaw = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -183,18 +187,42 @@ export class Scarf {
     // playable side of the contact plane. The spline uses convex weights.
     const clearPlayer = v.kind === 'shogun' && v.grounded && !this.cape;
     const halfWidth = this.mesh.material.uniforms.width.value;
+    const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
+    const step = clamp(dt, 0, 0.067);
+    const player = v.kind === 'player';
     const n = v.wallNormal;
-    this.wallPlane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
+    // The feet leave first. Keep the last wall fixed in world space while
+    // the trailing cloth clears it; never drag the plane along with the jump.
+    if (n) {
+      this.wall.copy(n);
+      this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth;
+      this.wallHold = player ? 0.25 : 0;
+    } else if (reset || v.grounded || surface !== null) this.wallHold = 0;
+    else this.wallHold = Math.max(0, this.wallHold - step);
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     // In the chase view straight slipstream points into the lens. Carry the
     // player's crosswind through the stride, away from the contact wall.
-    const sweep = v.kind === 'player' ? (n && right.dot(n) < -0.5 ? -1 : 1) : 0;
-    const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
-      dz = -(fw.z * 0.65 + v.vel.z * 0.083),
-      d = Math.sqrt(dx * dx + dz * dz) || 1;
-    const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
+    let dx = -(fw.x * 0.65 + v.vel.x * 0.083),
+      dz = -(fw.z * 0.65 + v.vel.z * 0.083);
+    const d = Math.sqrt(dx * dx + dz * dz) || 1;
+    if (player) {
+      const side = n && right.dot(n) < -0.5 ? -1 : 1;
+      // Cross to the other shoulder in ~0.22 s without switching sides in one tick.
+      this.sweep = reset ? side : this.sweep + clamp(side - this.sweep, -9 * step, 9 * step);
+      // A reversal should swing the wind around the neck rather than pull
+      // the entire ribbon through it. Ordinary steering tracks exactly.
+      const heading = Math.atan2(dx, dz);
+      const delta = reset ? 0 : angleDiff(this.windYaw, heading);
+      const lag = clamp(delta, -9 * step, 9 * step) - delta;
+      this.windYaw = heading + lag;
+      if (lag) {
+        dx = Math.sin(this.windYaw) * d;
+        dz = Math.cos(this.windYaw) * d;
+        right.set(-Math.cos(yaw + lag), 0, Math.sin(yaw + lag));
+      }
+    }
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
@@ -220,8 +248,7 @@ export class Scarf {
       }
     }
     this.start.copy(pts[0]);
-    const step = clamp(dt, 0, 0.067),
-      iterations = Math.max(1, Math.ceil(step * 90));
+    const iterations = Math.max(1, Math.ceil(step * 90));
     const h = step / iterations;
     const berserk = v.kind === 'player' && v.berserk;
     // Stop forcing the cloth immediately, retaining its simulated momentum.
@@ -276,8 +303,8 @@ export class Scarf {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
           const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 1.15 * this.rage);
-          const trailing = len * f * (sweep ? 0.91 : 0.972);
-          const side = f * (sweep ? sweep * (1.19 + 0.14 * flap) : 0.24 + 0.14 * flap);
+          const trailing = len * f * (player ? 0.91 : 0.972);
+          const side = f * (player ? this.sweep * (1.19 + 0.14 * flap) : 0.24 + 0.14 * flap);
           this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * side - this.goal.x);
           this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
@@ -298,7 +325,7 @@ export class Scarf {
   private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, clearPlayer: boolean) {
     const pts = this.points,
       prev = this.old,
-      n = v.wallNormal;
+      n = this.wallHold > 0 ? this.wall : v.wallNormal;
     const rest = this.spacing,
       plane = this.wallPlane,
       halfWidth = this.mesh.material.uniforms.width.value;
