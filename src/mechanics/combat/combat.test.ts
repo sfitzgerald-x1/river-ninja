@@ -185,7 +185,11 @@ describe('shadow swipe', () => {
     expect(d[act - 1].noise).toBeUndefined();
     expect(d[act].noise).toBe(STEALTH.noiseAttack);
     expect(d[rec].noise).toBeUndefined();
-    expect(d[rec]).toMatchObject({ allowJump: true, allowParkour: true }); // recovery
+    expect(d[rec]).toMatchObject({ allowParkour: true }); // recovery
+    // a jump may cancel the ground swipe from the chain point on (like the dodge), never inside the active frames
+    const jumpFrom = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    expect(d.slice(0, jumpFrom).every((x) => x.allowJump === false)).toBe(true);
+    expect(d[jumpFrom].allowJump).toBe(true);
     // progress spans startup + active + recovery
     expect(d[0].anim!.progress).toBe(0);
     expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / (s0.startup + s0.active + s0.recovery), 5);
@@ -1423,5 +1427,81 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
     while (!w.m.grounded && n++ < 60) w.step();
     w.step(w.input(['forward']), 20);
     expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running again: audible
+  });
+});
+
+const swipeTotalOf = (sp: { startup: number; active: number; recovery: number }) => sp.startup + sp.active + sp.recovery;
+
+describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only on the press step)', () => {
+  const s0 = COMBAT.swipes[0];
+  const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+  /** Swipe 0 from rest; a jump press on tick `pressAt` after the attack press (tick 0), then `rest` empty steps. */
+  const run = (pressAt: number, rest: number) => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.clear();
+    w.step(w.input([], ['attack']));
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), pressAt - 2);
+    w.step(w.input(['jump'], ['jump']));
+    const atPress = { phase: w.kit.combat.phase(), jumps: w.events('jump').length };
+    w.step(emptyInput(), rest);
+    return { w, atPress };
+  };
+
+  it('never jumps during the active frames (any press tick before the cancel point)', () => {
+    for (let k = stepAt(s0.startup); k < from; k++) {
+      const { w, atPress } = run(k, from - k - 1); // up to the step before the cancel point
+      expect(atPress).toEqual({ phase: 'swipe', jumps: 0 });
+      expect(w.events('jump')).toHaveLength(0);
+      expect(w.directives.slice(0, from).every((d) => d.allowJump === false)).toBe(true);
+    }
+  });
+
+  it('a press made more than MOVE.jumpBuffer before the cancel point is dropped: the swipe completes, no jump', () => {
+    const early = from - stepAt(MOVE.jumpBuffer) - 1;
+    expect(early).toBeGreaterThan(0);
+    const { w } = run(early, from + 2 - early);
+    expect(w.kit.combat.phase()).toBe('swipe'); // not cancelled at the cancel point: still running past it
+    let n = 0;
+    while (w.kit.combat.phase() === 'swipe' && n++ < 60) w.step();
+    const ran = w.directives.filter((d) => d.anim?.anim === 'swipe');
+    expect(stepAt(swipeTotalOf(s0)) - ran.length).toBeLessThanOrEqual(1); // it ran its full length
+    expect(w.events('jump')).toHaveLength(0);
+  });
+
+  it('a press on the cancel point ends the swipe and jumps on that step (combo kept)', () => {
+    const { w, atPress } = run(from, 0);
+    expect(atPress).toEqual({ phase: 'idle', jumps: 1 });
+    expect(w.m.grounded).toBe(false);
+    expect(w.kit.combat.comboIndex()).toBe(1); // the next press continues the combo
+  });
+});
+
+describe('jump-cancel step: no assassination prompt (the jump keeps priority)', () => {
+  it('E + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, E not replayed', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
+    w.settle();
+    w.setCamera(Math.PI); // the swipe goes the other way (-Z), away from the dummy
+    w.clear();
+    const s0 = COMBAT.swipes[0];
+    const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    w.step(w.input([], ['attack'])); // a swipe (not yet sneaking); the sneak — and so the behind opening — comes during it
+    w.step(w.input(['sneak'], [], ['attack']), from - 1);
+    expect(w.kit.combat.phase()).toBe('swipe');
+    w.step(w.input(['sneak', 'jump', 'interact'], ['jump', 'interact']));
+    expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.events('jump')).toHaveLength(1);
+    expect(w.events('assassinate')).toHaveLength(0);
+    expect(w.kit.combat.hud().prompt).toBeNull();
+    expect(w.m.grounded).toBe(false); // already airborne on the cancel step
+    w.step(w.input(['sneak']));
+    expect(w.events('assassinate')).toHaveLength(0); // E is not replayed
+    // control: the same opening once the swipe has simply ended on the ground shows the prompt
+    let n = 0;
+    while (!w.m.grounded && n++ < 90) w.step(w.input(['sneak']));
+    w.step(w.input(['sneak']), 3);
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
   });
 });

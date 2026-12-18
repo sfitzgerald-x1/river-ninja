@@ -128,6 +128,8 @@ export interface PlayerCombatDeps {
 }
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
+/** A ground swipe may be cancelled by a jump from the combo chain point (never inside its active frames). */
+const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
 /** Charge 0..1 for a press held `holdT` seconds: 0 at COMBAT.chargeHold, 1 at COMBAT.chargeFull. */
@@ -156,9 +158,16 @@ export class PlayerCombat implements PlayerCombatModule {
   private holdT = 0;
   private chargeArmed = false;
   private buffer = 0;
+  /** The attack buffer survives the one step deferred by a jump-cancel (it must not expire before start() sees it). */
+  private carryAttack = false;
   // combo
   private lastIndex: number | null = null;
   private sinceSwipe = Infinity;
+  /**
+   * Seconds since the last jump press made during a swipe — our own copy of the motor's jump buffer (MOVE.jumpBuffer),
+   * used only while the motor does not publish `MotorView.jumpBuffered`.
+   */
+  private jumpPressT = Infinity;
   private airSwipes = 0;
   // shurikens
   private ammo: number = COMBAT.shurikenMax;
@@ -196,6 +205,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
+    this.carryAttack = false;
     this.lastIndex = null;
     this.assassin = null;
     this.drive = null;
@@ -224,8 +234,11 @@ export class PlayerCombat implements PlayerCombatModule {
       }
     } else this.regenT = 0;
     this.throwCd = Math.max(0, this.throwCd - dt);
-    this.buffer = Math.max(0, this.buffer - dt);
+    if (this.carryAttack) this.carryAttack = false;
+    else this.buffer = Math.max(0, this.buffer - dt);
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
+    this.jumpPressT += dt;
+    if (input.pressed.jump && this.action?.kind === 'swipe') this.jumpPressT = 0;
     if (motor.grounded) this.airSwipes = 0;
     // ---- attack hold clock: holdT = time from the press step to THIS step, the release step included
     this.releasedNow = false;
@@ -257,11 +270,15 @@ export class PlayerCombat implements PlayerCombatModule {
       this.action = null;
       this.chargeArmed = false;
     }
-    this.advance(ctx, self, motor);
+    // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
+    // buffer and becomes an air swipe next step) — otherwise a pending attack would eat the jump and loop ground swipes
+    const jumpCancelled = this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
-    this.assassin = this.action === null ? this.opening(ctx, self, motor) : null;
+    // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
+    this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
-    this.start(ctx, self, motor);
+    if (!jumpCancelled) this.start(ctx, self, motor);
+    else if (this.buffer > EPS) this.carryAttack = true;
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     if (!this.holding && this.action?.kind !== 'windup') this.chargeArmed = false;
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
@@ -271,11 +288,24 @@ export class PlayerCombat implements PlayerCombatModule {
     return this.directive(motor, pogo);
   }
 
+  /**
+   * A jump the motor will perform as soon as the directive allows it: pressed this step, or still in the motor's
+   * jump buffer. The motor's own `jumpBuffered` wins when it publishes one — specified as still valid through the
+   * UPCOMING motor step (the motor projects its buffer by the current dt); until then we mirror its buffer with the
+   * same constant, which matches the motor at the expiry boundary.
+   */
+  private jumpWanted(ctx: SimContext, motor: MotorView): boolean {
+    if (ctx.input.pressed.jump) return true;
+    const published = motor.jumpBuffered;
+    if (published !== undefined) return published;
+    return this.jumpPressT <= MOVE.jumpBuffer + EPS;
+  }
+
   // ------------------------------------------------------------------------------------------ transitions
-  /** Advance / finish the running action. */
-  private advance(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  /** Advance / finish the running action; true exactly when a ground swipe was jump-cancelled on this step. */
+  private advance(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const a = this.action;
-    if (!a) return;
+    if (!a) return false;
     switch (a.kind) {
       case 'swipe':
         if (a.t >= swipeTotal(a.spec) - EPS) {
@@ -284,28 +314,35 @@ export class PlayerCombat implements PlayerCombatModule {
             this.sinceSwipe = 0;
           }
           this.action = null;
+        } else if (!a.air && motor.grounded && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
+          // jump-cancel (like the dodge): from the chain point a jump — pressed now or still buffered by the motor —
+          // ends a ground swipe on the step the motor jumps; the combo index survives
+          this.lastIndex = a.index;
+          this.sinceSwipe = 0;
+          this.action = null;
+          return true;
         }
-        return;
+        return false;
       case 'windup':
         if (!this.holding) this.startSpin(ctx, self, motor);
-        return;
+        return false;
       case 'spin': {
         const s = COMBAT.spin;
         const rec = a.t - s.active;
         if (a.t >= s.active + s.recovery - EPS) this.action = null;
         else if (rec >= s.cancelFrom - EPS && ctx.input.pressed.jump && motor.grounded) this.action = null; // jump-cancel
-        return;
+        return false;
       }
       case 'plunge': {
         const t = a.target;
         if (!t.alive() || !ctx.actors.includes(t) || a.t >= COMBAT.assassinPlungeMaxTime - EPS) {
           this.action = null; // gone / dead / too long: abort (no event, no hit, invulnerability ends this step)
-          return;
+          return false;
         }
         const gap = motor.pos.y - t.bounds().max.y;
         if (motor.pos.y < t.pos.y - PLUNGE_BELOW) {
           this.action = null; // fell past it (or it was lifted away): no strike from below
-          return;
+          return false;
         }
         if (!motor.grounded) a.airborne = true;
         if (gap <= PLUNGE_STRIKE_GAP || (motor.grounded && a.airborne)) {
@@ -318,11 +355,11 @@ export class PlayerCombat implements PlayerCombatModule {
           if (contact) this.assassinate(ctx, self, t, yawToward(motor.pos, t.pos), null, a.t);
           else this.action = null;
         }
-        return;
+        return false;
       }
       case 'assassinate':
         if (a.t >= COMBAT.assassinTime - EPS) this.action = null;
-        return;
+        return false;
     }
   }
 
@@ -597,7 +634,7 @@ export class PlayerCombat implements PlayerCombatModule {
           gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
           allowDodge: true,
-          allowJump: recovering,
+          allowJump: a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS, // ground: the jump-cancel point; air: double jump in recovery
           allowParkour: recovering,
           anim: { anim: (a.air ? 'airSwipe' : 'swipe') as AnimState, time: a.t, progress: clamp(a.t / swipeTotal(s), 0, 1), comboIndex: a.index },
         };
