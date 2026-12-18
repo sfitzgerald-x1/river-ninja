@@ -52,11 +52,19 @@ function violations(sim: Sim, player: StubPlayer, perceived: Vec3, p: Vec3): str
   const land = landingFor(ctx, p, perceived);
   for (let i = 1; i <= 30; i++) {
     const s = leapPoint(p, land, i / 30);
-    if (!phys.isFree(bodyBox({ pos: { x: s.x, y: s.y + 0.05, z: s.z }, radius: R, height: H - 0.08 }))) {
+    const b = bodyBox({ pos: { x: s.x, y: s.y + 0.05, z: s.z }, radius: R, height: H - 0.08 });
+    if (!phys.isFree(b)) {
       out.push(`leap blocked at ${(i / 30).toFixed(2)}`);
       break;
     }
+    if (phys.inZone(b, 'deepWater') || phys.inZone(b, 'killVolume')) {
+      out.push(`leap crosses a hazard at ${(i / 30).toFixed(2)}`);
+      break;
+    }
   }
+  // both footprints inside level.bounds
+  const lb = sim.level.bounds;
+  for (const q of [p, land]) if (q.x - R < lb.min.x || q.x + R > lb.max.x || q.z - R < lb.min.z || q.z + R > lb.max.z) out.push('outside level.bounds');
   const lg = phys.groundHeight(land.x, land.z, land.y + 0.3);
   if (Math.abs(lg.y - land.y) > 0.2) out.push('landing not on the ground');
   if (phys.inZone(bodyBox({ pos: { x: land.x, y: land.y - 0.4, z: land.z }, radius: R, height: H + 0.4 }), 'deepWater')) out.push('landing in water');

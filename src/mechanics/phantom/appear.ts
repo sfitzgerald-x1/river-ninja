@@ -5,13 +5,17 @@
 // the highest surface below perceived feet + TOP_REACH (roofs, wall tops, ledges, solid tops) and the surface near the
 // player's own level. Each candidate runs the checks below in cost order and stops at the first failure:
 //   dist     horizontal distance in range, height within [−DROP_MAX, +TOP_REACH] of the perceived feet
-//   floor    standable: a solid top, or terrain flatter than MAX_WALK_SLOPE_DEG; the whole footprint supported (no edge)
+//   leash    the caller's filter (the phantom: within its leash of its post; never across its fort's CLOSED gate)
+//   bounds   the footprint inside level.bounds
+//   floor    standable: the ground UNDER THE CENTRE is at the feet (a solid top, or terrain flatter than
+//            MAX_WALK_SLOPE_DEG by the terrain normal there); every footprint corner within edgeTolerance of the centre
 //   hazard   not in deep water / a kill volume (enemies/steer hazardAt)
 //   solid    the full body volume (radius × height, so headroom too) free of solids and terrain
 //   body     no living body (other than the phantom itself) overlapping the volume (+ margin)
 //   los      a clear line from its chest to the perceived chest of the player
 //   view     OUT OF VIEW: inPlayerView(ctx, player, chest, appearViewHalfDeg) is false, or ≥ appearAboveMin above the feet
-//   leap     the leap to the strike landing point swept free (solids, terrain, other bodies), landing standable + safe and
+//   leap     the leap to the strike landing point swept free (solids, terrain, other bodies, and the BODY never in a kill
+//            volume / deep water), the landing standable + safe + in bounds and
 //            within the strike's height band of the perceived feet (so the strike can connect)
 // Preference: category 0 above-and-behind, 1 behind, 2 flank, 3 other out-of-view (occluded in front / above in front);
 // within a category a deterministic seeded jitter (actor id + search counter) — no Math.random.
@@ -42,7 +46,9 @@ export const APPEAR = {
   behindDeg: 120, // |bearing from view yaw| beyond this counts as "behind"
 } as const;
 
-export type AppearReject = 'dist' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
+export type AppearReject = 'dist' | 'leash' | 'bounds' | 'floor' | 'edge' | 'slope' | 'hazard' | 'solid' | 'body' | 'los' | 'view' | 'leap';
+/** A caller's extra acceptance rule for appear points (true = allowed). */
+export type AppearFilter = (p: Vec3) => boolean;
 export interface AppearCandidate {
   pos: Vec3;
   ok: boolean;
@@ -75,8 +81,25 @@ export function landingFor(ctx: SimContext, from: Vec3, target: Vec3): Vec3 {
   const l = Math.hypot(dx, dz) || 1;
   const x = target.x + (dx / l) * APPEAR.landGap;
   const z = target.z + (dz / l) * APPEAR.landGap;
-  const g = groundTop(ctx.physics, x, z, Math.max(from.y, target.y) + 0.5);
-  return { x, y: Number.isFinite(g.y) ? g.y + 0.001 : target.y, z };
+  return groundAtLanding(ctx, x, z, Math.max(from.y, target.y) + 0.5) ?? { x, y: target.y, z };
+}
+
+/** The landing surface under (x, z) at or below `fromY` (feet + 1 mm), or null when there is none. */
+export function groundAtLanding(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
+  const g = ctx.physics.groundHeight(x, z, fromY);
+  return Number.isFinite(g.y) ? { x, y: g.y + 0.001, z } : null;
+}
+
+/** The footprint at `p` inside level.bounds. */
+export function inBounds(ctx: SimContext, p: Vec3): boolean {
+  const b = ctx.level.bounds;
+  return p.x - R >= b.min.x && p.x + R <= b.max.x && p.z - R >= b.min.z && p.z + R <= b.max.z && p.y >= b.min.y && p.y + H <= b.max.y;
+}
+
+/** Would a body with its feet at `feet` overlap a kill volume or deep water? */
+export function bodyInHazard(ctx: SimContext, feet: Vec3): boolean {
+  const b = bodyBox({ pos: { x: feet.x, y: feet.y + 0.03, z: feet.z }, radius: R, height: H - 0.05 });
+  return ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater');
 }
 
 /**
@@ -107,17 +130,26 @@ export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readon
   const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
   if (len / PHANTOM.leapTime > PHANTOM.leapSpeedMax + 1e-6) return false;
   const n = Math.max(2, Math.ceil(len / APPEAR.sweepStep));
-  for (let i = 1; i <= n; i++) if (!bodyFree(ctx, leapPoint(from, to, i / n), exclude)) return false;
-  if (hazardAt(ctx.physics, to)) return false;
-  // land with the centre on the ground (not perched on a footprint corner over a ramp or an edge)
-  if (Math.abs(ctx.physics.groundHeight(to.x, to.z, to.y + 0.3).y - to.y) > 0.15) return false;
+  for (let i = 1; i <= n; i++) {
+    const s = leapPoint(from, to, i / n);
+    // every sample: body free of solids / terrain / other bodies, and the body never in a kill volume or deep water
+    if (!bodyFree(ctx, s, exclude) || bodyInHazard(ctx, s)) return false;
+  }
+  return landingOk(ctx, to);
+}
+
+/** A leap landing: in bounds, not a hazard, standable under its centre (+ corners, slope), safe footing. */
+export function landingOk(ctx: SimContext, to: Vec3): boolean {
+  if (!inBounds(ctx, to) || hazardAt(ctx.physics, to)) return false;
   return standable(ctx, to) === null && safeFooting(ctx.physics, to, to.x, to.z);
 }
 
 /** null if a body can stand with its feet at `p` (solid top, or walkable terrain, whole footprint supported), else why not. */
 export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' | null {
-  const g = groundTop(ctx.physics, p.x, p.z, p.y + 0.2);
-  if (!Number.isFinite(g.y) || p.y - g.y > 0.15) return 'floor';
+  // the ground UNDER THE CENTRE (never the highest footprint sample: a corner on a ledge must not hold a body whose
+  // centre hangs over a drop or sits on a cliff)
+  const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
+  if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return 'floor';
   const tol = APPEAR.edgeTolerance;
   for (const [sx, sz] of [
     [-R, -R],
@@ -127,14 +159,7 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
   ]) {
     if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, p.y + 0.2).y - g.y) > tol) return 'edge';
   }
-  if (!g.solid) {
-    // terrain slope from a small central difference
-    const e = 0.25;
-    const hx = ctx.physics.groundHeight(p.x + e, p.z, p.y + 1).y - ctx.physics.groundHeight(p.x - e, p.z, p.y + 1).y;
-    const hz = ctx.physics.groundHeight(p.x, p.z + e, p.y + 1).y - ctx.physics.groundHeight(p.x, p.z - e, p.y + 1).y;
-    const nY = 1 / Math.hypot(hx / (2 * e), hz / (2 * e), 1);
-    if (nY < WALK_NORMAL_Y) return 'slope';
-  }
+  if (!g.solid && ctx.physics.terrain.normal(p.x, p.z).y < WALK_NORMAL_Y) return 'slope';
   return null;
 }
 
@@ -142,12 +167,14 @@ export function standable(ctx: SimContext, p: Vec3): 'floor' | 'edge' | 'slope' 
  * Check one appear point for a phantom (`self`, may be null) against a player perceived at `perceived`. Returns the
  * first failed check or null; `count` is bumped per check run.
  */
-export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }): AppearReject | null {
+export function checkAppear(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, p: Vec3, count?: { n: number }, accept?: AppearFilter): AppearReject | null {
   const bump = () => count && count.n++;
   const exclude: Actor[] = self ? [self, player] : [player];
   bump();
   const d = Math.hypot(p.x - perceived.x, p.z - perceived.z);
   if (d < PHANTOM.appearDistMin - 1e-6 || d > PHANTOM.appearDistMax + 1e-6 || p.y - perceived.y > APPEAR.topReach + 1e-6 || perceived.y - p.y > APPEAR.dropMax + 1e-6) return 'dist';
+  if (accept && !accept(p)) return 'leash';
+  if (!inBounds(ctx, p)) return 'bounds';
   bump();
   const st = standable(ctx, p);
   if (st) return st;
@@ -185,7 +212,7 @@ export function categoryOf(p: Vec3, perceived: Vec3, view: { yaw: number }): num
  * Search the appear point for `self` against `player` perceived at `perceived` (never the live position). `seed`
  * (actor id + a counter) orders equally good candidates. Deterministic.
  */
-export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number): AppearSearch {
+export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, seed: number, accept?: AppearFilter): AppearSearch {
   const view = playerView(player);
   const rng = new Rng((Math.imul(seed, 2654435761) ^ 0x9e3779b9) >>> 0);
   const count = { n: 0 };
@@ -203,7 +230,7 @@ export function searchAppearPoint(ctx: SimContext, self: Actor | null, player: A
         if (seen.has(key)) continue;
         seen.add(key);
         const pos = { x, y: g.y + 0.001, z };
-        const reason = checkAppear(ctx, self, player, perceived, pos, count);
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept);
         candidates.push({ pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) });
       }
     }

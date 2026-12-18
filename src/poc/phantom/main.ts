@@ -74,7 +74,7 @@ const prevPos = new Map<number, Vec3>();
 const log: { text: string; t: number }[] = [];
 let slowT = 0;
 let slowScale = 1;
-let slowMo = false; // N: debug slow motion (sim × 0.2)
+let slowMo = false; // G: debug slow motion (sim × 0.2)
 
 function say(text: string): void {
   log.push({ text, t: performance.now() });
@@ -156,7 +156,7 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     }
-    case 'KeyN':
+    case 'KeyG':
       slowMo = !slowMo;
       say(slowMo ? 'slow motion × 0.2' : 'normal speed');
       break;
@@ -176,8 +176,8 @@ pocOverlay('Phantom Ninja', [
   `After spotting you a phantom vanishes (${PHANTOM.vanishTime} s), is gone (${PHANTOM.unseenTime} s), then an ink portal opens OUT OF YOUR VIEW (behind you, on your flank, or ≥ ${PHANTOM.appearAboveMin} m above you) — ${PHANTOM.appearTell} s tell — and it leaps out at you (${PHANTOM.leapTime} s): dodge-roll in the last moment. Then it is open for ${PHANTOM.recover} s: punish it (${PHANTOM.hp} HP).`,
   'W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · hold Shift or X: sprint · Ctrl hold / C toggle: sneak (assassinate an unaware phantom: E) · jump onto walls to climb',
   'Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken · Q: lock-on — a swipe or a shuriken during the tell interrupts the leap',
-  'T: teleport (meadow → by the crates → fort courtyard → tower roof) · Z: reset · B: greybox characters ⇄ ink · V: (debug) turn the camera to the next portal · N: (debug) slow motion × 0.2',
-  'F1: debug — every appear candidate of each phantom\'s last search (green valid; red in view, orange no line, purple leap blocked, grey floor / edge / slope, brown solid / body, blue hazard), the view cone the search used (red lines, ± 60°) and the chosen point (ring)',
+  'T: teleport (meadow → by the crates → fort courtyard → tower roof) · Z: reset · B: greybox characters ⇄ ink · V: (debug) turn the camera to the next portal · G: (debug) slow motion × 0.2',
+  'F1: debug — every appear candidate of each phantom\'s last search (green valid; red in view, orange no line, purple leap blocked, grey floor / edge / slope / bounds, brown solid / body, blue hazard, indigo leash / closed-gate side), the view cone the search used (red lines, ± 60°) and the chosen point (ring)',
 ]);
 
 // ---------------------------------------------------------------- debug layer (scene)
@@ -195,6 +195,8 @@ const REASON_COLOR: Record<AppearReject | 'ok', number> = {
   body: 0x6b4a2a,
   hazard: 0x2a6fc4,
   dist: 0xbbbbbb,
+  leash: 0x4a4a8a,
+  bounds: 0xbbbbbb,
 };
 const lineMat = new THREE.LineBasicMaterial({ color: 0xc8231c });
 const chosenMat = new THREE.LineBasicMaterial({ color: 0x151515 });

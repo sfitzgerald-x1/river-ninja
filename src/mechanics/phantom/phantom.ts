@@ -7,25 +7,30 @@
 //   enemyTelegraph 'slash' of appearTell + leapTime, anim 'portal', presence 0 → 1; hittable from 0.5: a hit interrupts)
 //   → LEAP (leapTime, swept ballistic arc at the PERCEIVED player, anim 'leapStrike') → STRIKE (strikeRadius / strikeArcDeg
 //   wedge, line of sight, 1 pip) → RECOVER (on the ground, open) → COOLDOWN (squad ring, no melee) → vanish again.
-//   No valid appear point after PHANTOM.maxTries (one per TRY_GAP s): it keeps to the ring and retries every
-//   FALLBACK_RETRY s (it does not melee like a blade).
+//   No valid appear point after PHANTOM.maxTries (one per tryGap s): GROUND LEAP fallback — the same strike without the
+//   teleport (melee token + slash reservation, closes to groundLeapMin–Max on foot, tell in place with anim 'windup',
+//   telegraph 'leap' of appearTell + leapTime) — and it retries the portal every fallbackRetry s while not committed.
+//   Every way a teleport ends early (hit, death, player lost, blocked re-pick, reservation timeout) goes through
+//   restoreSafely (a valid spot near where it vanished, else it stays non-physical until one exists) and emits
+//   teleportCancelled (local shim until the contract has it). Leash: PHANTOM_AI.leash of its post; never across its
+//   fort's closed gate.
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
-import { NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
-import { classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
-import { applySeparation } from '../shared/separation';
+import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { APPEAR, bodyFree, CHEST, H, landingFor, leapPoint, R, searchAppearPoint, type AppearSearch } from './appear';
+import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 
 /** Phantom timings not in the tuning table. */
 export const PHANTOM_AI = {
@@ -40,10 +45,30 @@ export const PHANTOM_AI = {
   respawnJump: 6,
   investigateCap: 25,
   strikeSpacing: 0.25, // s: the squad's slash spacing around the phantom's strike (enemies TACTICS.slashSpacing)
-  maxHold: 2, // s a phantom may stay gone beyond unseenTime waiting for a free slash slot; then it comes back unseen-struck
+  maxHold: 2, // s a phantom may stay gone beyond unseenTime waiting for a free slash slot; then it comes back, no strike
+  leash: 30, // m (horizontal) from its post: appear points and ground pursuit stay within it
+  leashGrace: 2, // s beyond the leash before it walks back
+  groundLeapMin: 2.5, // m: the ground-leap fallback commits from this distance…
+  groundLeapMax: 6, // …up to this (it closes to ≈ 5 m on foot first)
+  restoreRadii: [0.6, 1.2, 1.8, 2.4, 3.0] as readonly number[], // m around where it vanished, 8 bearings each
 } as const;
 
-type Seq = 'none' | 'vanish' | 'gone' | 'tell' | 'leap' | 'recover';
+/**
+ * S4 shim: GameEvents.teleportCancelled { actorId, pos, reason } is requested from the captain. Until the contract has
+ * it, it is emitted here — the ONE place — untyped through the shared event bus.
+ */
+export type TeleportCancelReason = 'hit' | 'death' | 'lost' | 'blocked' | 'timeout';
+export interface TeleportCancelled {
+  actorId: number;
+  pos: Vec3;
+  reason: TeleportCancelReason;
+}
+function emitTeleportCancelled(ctx: SimContext, e: TeleportCancelled): void {
+  (ctx.events as unknown as { emit(type: string, payload: unknown): void }).emit('teleportCancelled', e);
+}
+
+/** 'limbo': a cancelled teleport with no safe spot to come back to yet (non-physical until one exists). */
+type Seq = 'none' | 'vanish' | 'gone' | 'tell' | 'leap' | 'recover' | 'limbo';
 type React = 'none' | 'hurt' | 'stagger';
 export type PhantomRole = 'guard' | 'patrol' | 'return' | 'investigate' | 'search' | 'chase' | 'ring' | 'sequence';
 
@@ -62,8 +87,12 @@ export interface PhantomDebug {
   leapTo: Vec3 | null;
   tries: number;
   fallback: boolean;
+  /** The current strike is the ground leap (fallback), not a portal. */
+  ground: boolean;
   cooldown: number;
   holdsStrike: boolean;
+  holdsMelee: boolean;
+  leashOut: number;
 }
 
 /** One phantom per squad sequences at a time: the squad → phantom id holding the "teleport" lock. */
@@ -141,6 +170,13 @@ export class PhantomActor implements EnemyActor {
   private leapStopped = false;
   private hitOnce = new HitOnce();
   private holdsStrike = false;
+  private holdsMelee = false;
+  private ground = false;
+  private lastPortal: Vec3 | null = null;
+  private leashOut = 0;
+  private readonly fort: Fort | null;
+  private gateClosed = false;
+  private unlistenGate: (() => void) | null = null;
 
   // reactions / death
   private react: React = 'none';
@@ -154,7 +190,9 @@ export class PhantomActor implements EnemyActor {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level: Level | null = null,
   ) {
+    this.fort = level ? fortOf(level, spawn) : null;
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
@@ -214,8 +252,11 @@ export class PhantomActor implements EnemyActor {
       leapTo: this.leapTo ? { ...this.leapTo } : null,
       tries: this.tries,
       fallback: this.fallback,
+      ground: this.ground,
       cooldown: this.untilVanish,
       holdsStrike: this.holdsStrike,
+      holdsMelee: this.holdsMelee,
+      leashOut: this.leashOut,
     };
   }
 
@@ -295,9 +336,9 @@ export class PhantomActor implements EnemyActor {
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
-    // any hit cancels a teleport in progress (vanish / tell / leap): the body is back, fully present, where it is
+    // any hit cancels a teleport in progress (vanish / tell / leap): the body is back, fully present, where it safely can be
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || this.seq === 'leap';
-    if (interrupted || this.seq === 'recover') this.endSequence(ctx, false);
+    if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
     if (r.killed) {
       this.die(ctx, silent);
       return { applied: true, damage: r.damage, killed: true };
@@ -315,7 +356,12 @@ export class PhantomActor implements EnemyActor {
   }
 
   private die(ctx: SimContext, silent: boolean): void {
-    this.endSequence(ctx, false);
+    this.cancelSequence(ctx, 'death');
+    if (this.seq === 'limbo') {
+      // nowhere safe to put the body: it falls where it stood
+      this.seq = 'none';
+      this.endSequence(ctx);
+    }
     this.releaseSquad();
     this.dead = true;
     this.assassinated = silent;
@@ -324,6 +370,8 @@ export class PhantomActor implements EnemyActor {
     this.react = 'none';
     this.unlisten?.();
     this.unlisten = null;
+    this.unlistenGate?.();
+    this.unlistenGate = null;
   }
 
   // ---------------------------------------------------------------- update
@@ -334,6 +382,12 @@ export class PhantomActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    if (this.fort && !this.unlistenGate) {
+      const fortId = this.fort.id;
+      this.unlistenGate = ctx.events.on('gate', (e) => {
+        if (e.fortId === fortId) this.gateClosed = e.closed;
+      });
+    }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
     this.health.tick(dt);
@@ -405,7 +459,7 @@ export class PhantomActor implements EnemyActor {
       if (this.aware === 'alert') this.becomeSearching(ctx);
       else this.abortSequence(ctx);
     }
-    if (this.seq === 'gone' || (this.seq === 'vanish' && !this.bodyPresent())) {
+    if (this.seq === 'gone' || this.seq === 'limbo' || (this.seq === 'vanish' && !this.bodyPresent())) {
       // no eyes while gone: the perceived position is the remembered one
       this.sinceSeen += dt;
       return;
@@ -546,7 +600,7 @@ export class PhantomActor implements EnemyActor {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
     } else if (!this.arrived) {
-      const r = this.moveTo(ctx, stim, NINJA.investigateSpeed * this.variance.speed, 0.6);
+      const r = this.moveTo(ctx, this.leashed(stim), NINJA.investigateSpeed * this.variance.speed, 0.6);
       if (r !== 'moving') {
         this.arrived = true;
         this.startLook();
@@ -563,7 +617,7 @@ export class PhantomActor implements EnemyActor {
     this.searchT += ctx.dt;
     const lk = this.lastKnown ?? this.post;
     if (!this.arrived) {
-      const r = this.moveTo(ctx, lk, NINJA.investigateSpeed * this.variance.speed, 0.8);
+      const r = this.moveTo(ctx, this.leashed(lk), NINJA.investigateSpeed * this.variance.speed, 0.8);
       if (r !== 'moving') {
         this.arrived = true;
         this.startLook();
@@ -575,33 +629,104 @@ export class PhantomActor implements EnemyActor {
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
   private combat(ctx: SimContext): void {
     const squad = this.squad!;
-    const target = this.perceivedTarget(ctx);
-    if (!target || (!this.seen && !this.heard && this.sinceSeen > NINJA.trackGrace)) {
-      // lost the player: run to the last observed position (the lose-sight timer runs)
+    const speed = NINJA.chaseSpeed * this.variance.speed;
+    // LEASH: beyond it for leashGrace → walk back to its post (no teleports meanwhile)
+    this.leashOut = distXZ(this.pos, this.post) > PHANTOM_AI.leash ? this.leashOut + ctx.dt : 0;
+    if (this.leashOut > PHANTOM_AI.leashGrace) {
       squad.leaveRing(this.id);
-      this.role = 'chase';
-      if (this.lastKnown) this.moveTo(ctx, this.lastKnown, NINJA.chaseSpeed * this.variance.speed, 0.8);
+      this.releaseMelee();
+      this.role = 'return';
+      this.moveTo(ctx, this.post, speed, 0.5);
       return;
     }
-    // keep to the squad's ring (never a melee token) and face the player
+    const target = this.perceivedTarget(ctx);
+    if (!target || (!this.seen && !this.heard && this.sinceSeen > NINJA.trackGrace)) {
+      // lost the player: run to the last observed position, inside the leash (the lose-sight timer runs)
+      squad.leaveRing(this.id);
+      this.releaseMelee();
+      this.role = 'chase';
+      if (this.lastKnown) this.moveTo(ctx, this.leashed(this.lastKnown), speed, 0.8);
+      return;
+    }
+    // keep to the squad's ring and face the player; in the fallback (no portal point) close to ground-leap range
     this.role = 'ring';
-    const slot = squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target;
-    if (this.moveTo(ctx, slot, NINJA.chaseSpeed * this.variance.speed, 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
-    if (this.untilVanish > 0 || this.nextTry > 0 || !this.grounded) return;
-    if (!this.claimStrikeWindow(ctx)) return; // another phantom of the squad is sequencing, or blades hold the melee slots
+    const d = distXZ(this.pos, target);
+    const closing = this.fallback && this.untilVanish <= 0 && d > PHANTOM_AI.groundLeapMax - 0.3;
+    const goal = this.leashed(closing ? target : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
+    if (this.moveTo(ctx, goal, speed, closing ? PHANTOM_AI.groundLeapMax - 1 : 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+    if (this.untilVanish > 0 || !this.grounded) return;
+    // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
+    if (distXZ(target, this.post) > PHANTOM_AI.leash) return;
     const p = ctx.player!;
-    const search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++);
-    this.lastSearch = search;
-    if (!search.chosen) {
+    if (this.nextTry <= 0) {
+      if (!this.claimStrikeWindow(ctx)) return; // another phantom of the squad is sequencing
+      const search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
+      this.lastSearch = search;
+      if (search.chosen) {
+        this.tries = 0;
+        this.fallback = false;
+        this.releaseMelee(); // a teleport never holds a melee token
+        this.startVanish(ctx, search.chosen.pos);
+        return;
+      }
       this.releaseStrikeWindow();
       this.tries++;
       if (this.tries >= PHANTOM.maxTries) this.fallback = true;
       this.nextTry = this.fallback ? PHANTOM_AI.fallbackRetry : PHANTOM_AI.tryGap;
-      return;
     }
-    this.tries = 0;
-    this.fallback = false;
-    this.startVanish(ctx, search.chosen.pos);
+    if (this.fallback) this.tryGroundLeap(ctx, target);
+  }
+
+  /** Goals are clamped inside the leash. */
+  private leashed(p: Vec3): Vec3 {
+    const dx = p.x - this.post.x;
+    const dz = p.z - this.post.z;
+    const d = Math.hypot(dx, dz);
+    if (d <= PHANTOM_AI.leash) return p;
+    return { x: this.post.x + (dx / d) * PHANTOM_AI.leash, y: p.y, z: this.post.z + (dz / d) * PHANTOM_AI.leash };
+  }
+  private insideFort(p: Vec3): boolean {
+    const b = this.fort!.bounds;
+    return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+  }
+  /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from where it stands now. */
+  private appearFilter(from: Vec3 = this.pos): AppearFilter {
+    const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
+    return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side);
+  }
+
+  /**
+   * The fallback when no portal point exists: the same strike from where it stands (no teleport). Needs a clear line,
+   * ground-leap range, the squad phantom lock, a melee token and the slash reservation of its landing.
+   */
+  private tryGroundLeap(ctx: SimContext, target: Vec3): void {
+    const d = distXZ(this.pos, target);
+    if (d < PHANTOM_AI.groundLeapMin || d > PHANTOM_AI.groundLeapMax) return;
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
+    if (!this.claimStrikeWindow(ctx)) return;
+    const sq = this.squad!;
+    if (!this.holdsMelee) {
+      if (!sq.requestMelee(this.id)) {
+        this.releaseStrikeWindow();
+        return;
+      }
+      this.holdsMelee = true;
+    }
+    if (!this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) {
+      this.releaseStrikeWindow();
+      return; // keeps the token and tries again next step
+    }
+    sq.leaveRing(this.id);
+    this.role = 'sequence';
+    this.ground = true;
+    this.seq = 'tell';
+    this.seqT = 0;
+    this.seqFrom = { ...this.pos };
+    this.appearAt = { ...this.pos };
+    this.presence = 1;
+    this.hitOnce = new HitOnce();
+    this.wantYaw = yawToward(this.pos, target);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
   }
 
   /**
@@ -641,8 +766,15 @@ export class PhantomActor implements EnemyActor {
     if (seqLock.get(sq) === this.id) seqLock.delete(sq);
   }
 
+  private releaseMelee(): void {
+    if (!this.holdsMelee) return;
+    this.holdsMelee = false;
+    this.squad?.releaseMelee(this.id);
+  }
+
   private releaseSquad(): void {
     this.releaseStrikeWindow();
+    this.releaseMelee();
     this.squad?.release(this.id);
   }
 
@@ -676,14 +808,17 @@ export class PhantomActor implements EnemyActor {
         if (this.seqT < PHANTOM.unseenTime - 1e-9) break;
         // the strike must land clear of every squad-mate's slash: hold the portal shut until a slot is free
         if (this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) this.startTell(ctx, target);
-        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) {
-          this.pos = { ...this.seqFrom! };
-          this.endSequence(ctx, false);
-        }
+        else if (this.seqT >= PHANTOM.unseenTime + PHANTOM_AI.maxHold - 1e-9) this.restoreSafely(ctx, 'timeout');
+        break;
+      }
+      case 'limbo': {
+        this.presence = 0;
+        const spot = this.findRestSpot(ctx);
+        if (spot) this.materialize(spot);
         break;
       }
       case 'tell': {
-        this.presence = clamp(this.seqT / PHANTOM.appearTell, 0, 1);
+        this.presence = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
         if (target) this.wantYaw = yawToward(this.pos, target);
         if (this.seqT >= PHANTOM.appearTell - 1e-9) this.startLeap(ctx, target);
         break;
@@ -691,14 +826,18 @@ export class PhantomActor implements EnemyActor {
       case 'leap': {
         this.leapStep(ctx);
         if (this.seqT >= PHANTOM.leapTime - 1e-9) {
-          this.strike(ctx);
+          // the announced strike time is kept; only an unsafe spot (a hazard under it) cancels the strike
+          if (!hazardAt(ctx.physics, this.pos) && !bodyInHazard(ctx, this.pos)) this.strike(ctx);
+          this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
           this.seq = 'recover';
           this.seqT = 0;
         }
         break;
       }
       case 'recover': {
-        if (this.seqT >= PHANTOM.recover - 1e-9) this.endSequence(ctx, true);
+        // the recovery counts on the ground: a strike that ended above it first falls (gravity) and lands
+        if (!this.grounded) this.seqT = 0;
+        if (this.seqT >= PHANTOM.recover - 1e-9) this.endSequence(ctx);
         break;
       }
       case 'none':
@@ -707,21 +846,21 @@ export class PhantomActor implements EnemyActor {
   }
 
   private startTell(ctx: SimContext, target: Vec3 | null): void {
-    // the chosen point must still hold a body (something may have walked into it); else search again from here
+    // the chosen point must still be PHYSICALLY valid (a body walked into it, a gate closed, …): else search again from
+    // here. (A player who turned toward it meanwhile earned the warning: the view is not re-checked.)
     let at = this.appearAt!;
     const p = ctx.player;
-    if (!bodyFree(ctx, at, [this]) && p && target) {
-      const again = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++);
-      this.lastSearch = again;
-      if (!again.chosen) {
-        // nowhere to appear: come back where it vanished, no strike
-        this.pos = { ...this.seqFrom! };
-        this.endSequence(ctx, false);
+    if (!this.spotOk(ctx, at, this.appearFilter())) {
+      const again = p && target ? searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
+      if (again) this.lastSearch = again;
+      if (!again?.chosen) {
+        this.restoreSafely(ctx, 'blocked'); // nowhere to appear: back near where it vanished, no strike
         return;
       }
       at = again.chosen.pos;
     }
     this.appearAt = { ...at };
+    this.lastPortal = { ...at };
     this.pos = { ...at };
     this.vel = { x: 0, y: 0, z: 0 };
     this.grounded = true;
@@ -730,7 +869,7 @@ export class PhantomActor implements EnemyActor {
     this.seqT = 0;
     this.presence = 0;
     ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.seqFrom! }, to: { ...at }, duration: PHANTOM.appearTell });
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'slash', duration: PHANTOM.appearTell + PHANTOM.leapTime });
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...at }, kind: 'leap', duration: PHANTOM.appearTell + PHANTOM.leapTime });
   }
 
   private startLeap(ctx: SimContext, target: Vec3 | null): void {
@@ -739,25 +878,47 @@ export class PhantomActor implements EnemyActor {
     this.seqT = 0;
     this.leapFrom = { ...this.pos };
     this.leapStopped = false;
-    // at the PERCEIVED player; never further than leapSpeedMax × leapTime; shortened until the landing is safe
+    this.grounded = false;
+    // at the PERCEIVED player; never further than leapSpeedMax × leapTime. The FINAL path runs the same checks as the
+    // appear search (swept body, hazards, landing standable / safe / in bounds); else shortened along the line, sampling
+    // the ground under each shortened point; else it strikes from where it stands.
+    const p = ctx.player;
+    const exclude: Actor[] = p ? [this, p] : [this];
     let to = target ? landingFor(ctx, this.pos, target) : { ...this.pos };
     const max = PHANTOM.leapSpeedMax * PHANTOM.leapTime;
     const d = dist3(this.pos, to);
-    if (d > max) to = { x: this.pos.x + ((to.x - this.pos.x) * max) / d, y: this.pos.y + ((to.y - this.pos.y) * max) / d, z: this.pos.z + ((to.z - this.pos.z) * max) / d };
-    for (let k = 0; k < 10 && !this.safeLanding(ctx, to); k++) {
-      to = { x: this.pos.x + (to.x - this.pos.x) * 0.8, y: to.y, z: this.pos.z + (to.z - this.pos.z) * 0.8 };
-      to.y = landingFor(ctx, { ...to, y: this.pos.y + 1 }, { ...to, x: to.x + 1e-3 }).y;
+    if (d > max) {
+      const g = groundAtLanding(ctx, this.pos.x + ((to.x - this.pos.x) * max) / d, this.pos.z + ((to.z - this.pos.z) * max) / d, Math.max(this.pos.y, to.y) + 0.5);
+      to = g ?? { ...this.pos };
     }
-    if (!this.safeLanding(ctx, to)) to = { ...this.pos };
+    let ok = leapClear(ctx, this.pos, to, exclude);
+    for (let k = 0; k < 10 && !ok; k++) {
+      const g = groundAtLanding(ctx, this.pos.x + (to.x - this.pos.x) * 0.8, this.pos.z + (to.z - this.pos.z) * 0.8, Math.max(this.pos.y, to.y) + 0.5);
+      if (!g) break;
+      to = g;
+      ok = leapClear(ctx, this.pos, to, exclude);
+    }
+    if (!ok) to = { ...this.pos };
     this.leapTo = to;
     if (target) this.yaw = this.wantYaw = yawToward(this.pos, target);
   }
 
-  private safeLanding(ctx: SimContext, to: Vec3): boolean {
-    return safeFooting(ctx.physics, this.pos, to.x, to.z) && Math.abs(ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y - to.y) < 0.3;
+  /** Would a body at `feet` touch a living body (cylinders; a dodging player is passed through)? */
+  private bodyContact(ctx: SimContext, feet: Vec3): boolean {
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
+      const b = a.bounds();
+      if (b.max.y <= feet.y || b.min.y >= feet.y + H) continue;
+      if (distXZ(a.pos, feet) < R + (b.max.x - b.min.x) / 2 + 0.01) return true;
+    }
+    return false;
   }
 
-  /** One swept step along the arc: stops (and stays) at the first sample that is not free of solids and bodies. */
+  /**
+   * One swept step along the arc: stops at the first sample that is not free of solids / terrain, would touch a body
+   * (cylinder contact; a rolling player passes) or would put the body in a kill volume / deep water. Once stopped it
+   * brakes and falls (gravity) for the rest of the leap.
+   */
   private leapStep(ctx: SimContext): void {
     if (this.leapStopped || !this.leapFrom || !this.leapTo) return;
     const t = clamp(this.seqT / PHANTOM.leapTime, 0, 1);
@@ -766,8 +927,9 @@ export class PhantomActor implements EnemyActor {
     const n = Math.max(1, Math.ceil(dist3(from, next) / 0.2));
     for (let i = 1; i <= n; i++) {
       const s = { x: from.x + ((next.x - from.x) * i) / n, y: from.y + ((next.y - from.y) * i) / n, z: from.z + ((next.z - from.z) * i) / n };
-      if (!bodyFree(ctx, s, [this])) {
+      if (!bodyFree(ctx, s, [this], false) || bodyInHazard(ctx, s) || this.bodyContact(ctx, s)) {
         this.leapStopped = true;
+        this.vel = { x: 0, y: 0, z: 0 };
         return;
       }
       this.pos = s;
@@ -790,45 +952,114 @@ export class PhantomActor implements EnemyActor {
     this.vel = { x: 0, y: 0, z: 0 };
   }
 
-  /** End the sequence: `completed` → cooldown; otherwise an interruption / abort (presence back to 1). */
-  private endSequence(ctx: SimContext, completed: boolean): void {
-    if (this.seq === 'none') return;
-    if (this.seq === 'gone' || (this.seq === 'vanish' && this.presence < 1)) {
-      // the body was gone (or going): it is back where it vanished
-      if (this.seqFrom && this.seq === 'gone') this.pos = { ...this.seqFrom };
-    }
+  /** End the sequence (completed or cancelled): the cooldown starts; the squad reservation and token are released. */
+  private endSequence(ctx: SimContext): void {
+    void ctx;
     this.seq = 'none';
     this.seqT = 0;
     this.presence = 1;
+    this.ground = false;
     this.leapFrom = this.leapTo = null;
+    this.leapStopped = false;
     this.releaseStrikeWindow();
+    this.releaseMelee();
     this.untilVanish = PHANTOM.cooldown * this.variance.cooldown;
     this.nextTry = 0;
     this.role = 'ring';
-    void ctx;
-    void completed;
   }
 
-  /** Abort (player death / respawn / lost): no strike, body present where it stood (or where it vanished). */
-  private abortSequence(ctx: SimContext): void {
-    if (this.seq === 'none') {
-      this.releaseStrikeWindow();
-      return;
+  /**
+   * Cancel whatever the sequence is doing, for `reason`:
+   *   vanish / gone / limbo → restoreSafely (teleportCancelled; a valid spot near where it vanished, else limbo);
+   *   tell → it stays at the portal, fully present, no strike (teleportCancelled for a portal tell);
+   *   leap → it brakes (no leap velocity is kept) and lands under gravity; recover → ends.
+   */
+  private cancelSequence(ctx: SimContext, reason: TeleportCancelReason): void {
+    switch (this.seq) {
+      case 'none':
+        this.releaseStrikeWindow();
+        this.releaseMelee();
+        return;
+      case 'vanish':
+      case 'gone':
+      case 'limbo':
+        this.restoreSafely(ctx, reason);
+        return;
+      case 'tell':
+        if (!this.ground) emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason });
+        break;
+      case 'leap':
+        this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
+        this.grounded = false;
+        break;
+      case 'recover':
+        break;
     }
-    if (this.seqFrom && (this.seq === 'gone' || this.seq === 'vanish')) this.pos = { ...this.seqFrom };
-    this.endSequence(ctx, false);
+    this.endSequence(ctx);
+  }
+
+  /** Abort (player death / respawn / lost): no strike. */
+  private abortSequence(ctx: SimContext): void {
+    this.cancelSequence(ctx, 'lost');
+  }
+
+  /**
+   * THE return path of every teleport that ends without its strike: revalidate where it vanished → the last valid
+   * portal point → a bounded deterministic search around where it vanished (body clearance, support, hazards, bounds,
+   * the closed-gate side); none → it stays non-physical ('limbo') and retries every step.
+   */
+  private restoreSafely(ctx: SimContext, reason: TeleportCancelReason): void {
+    if (this.seq !== 'limbo') emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...(this.seqFrom ?? this.pos) }, reason });
+    const spot = this.findRestSpot(ctx);
+    this.endSequence(ctx);
+    if (spot) this.materialize(spot);
+    else {
+      this.seq = 'limbo';
+      this.seqT = 0;
+      this.presence = 0;
+    }
+  }
+
+  private materialize(spot: Vec3): void {
+    this.seq = 'none';
+    this.seqT = 0;
+    this.pos = { ...spot };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.grounded = false; // recomputed by the next moveAndCollide
+    this.presence = 1;
+  }
+
+  /** A body can stand at `p` (and, optionally, `filter` allows it). */
+  private spotOk(ctx: SimContext, p: Vec3, filter?: AppearFilter): boolean {
+    return inBounds(ctx, p) && !hazardAt(ctx.physics, p) && !bodyInHazard(ctx, p) && standable(ctx, p) === null && bodyFree(ctx, p, [this]) && (!filter || filter(p));
+  }
+
+  private findRestSpot(ctx: SimContext): Vec3 | null {
+    const origin = this.seqFrom ?? this.pos;
+    const filter = this.appearFilter(origin);
+    const list: Vec3[] = [origin];
+    if (this.lastPortal) list.push(this.lastPortal);
+    for (const r of PHANTOM_AI.restoreRadii) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        const g = groundAtLanding(ctx, origin.x + Math.sin(a) * r, origin.z + Math.cos(a) * r, origin.y + 1.5);
+        if (g) list.push(g);
+      }
+    }
+    for (const c of list) if (this.spotOk(ctx, c, filter) && landingOk(ctx, c)) return c;
+    return null;
   }
 
   // ---------------------------------------------------------------- body
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
-    if (!this.dead && (this.seq === 'gone' || this.seq === 'vanish' || this.seq === 'leap')) {
-      // gone / dissolving: no body physics; the leap is kinematic (leapStep)
+    if (!this.dead && (this.seq === 'gone' || this.seq === 'vanish' || this.seq === 'limbo' || (this.seq === 'leap' && !this.leapStopped))) {
+      // gone / dissolving / limbo: no body physics; the leap is kinematic (leapStep) until it stops
       if (this.seq !== 'leap') this.vel = { x: 0, y: 0, z: 0 };
       if (this.seq !== 'leap') this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
       return;
     }
-    const rooted = this.dead || this.flourish > 0 || this.seq === 'tell' || this.seq === 'recover';
+    const rooted = this.dead || this.flourish > 0 || this.seq === 'tell' || this.seq === 'leap' || this.seq === 'recover';
     const reacting = this.react !== 'none';
     const want = rooted || reacting ? { x: 0, z: 0 } : this.wish;
     const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.5) * (reacting || this.dead ? 0.35 : 1) * dt;
@@ -897,8 +1128,10 @@ export class PhantomActor implements EnemyActor {
     switch (this.seq) {
       case 'vanish':
       case 'gone':
-      case 'tell':
+      case 'limbo':
         return 'portal';
+      case 'tell':
+        return this.ground ? 'windup' : 'portal';
       case 'leap':
         return 'leapStrike';
       case 'recover':
@@ -949,13 +1182,14 @@ export class PhantomActor implements EnemyActor {
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.presence < 1 ? { presence: this.presence } : {}),
-      ...(this.seq === 'tell' ? { telegraph: 'slash' as const } : {}),
+      // the announced warning is the whole tell + leap (it ends on the strike)
+      ...(this.seq === 'tell' || this.seq === 'leap' ? { telegraph: 'leap' as const } : {}),
     };
   }
 }
 
 /** EnemyFactory for phantoms (wire it as byClass({ …, phantom: createPhantom })). Actor id = spawn.id. */
-export const createPhantom = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): PhantomActor => new PhantomActor(spawn, deps);
+export const createPhantom = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): PhantomActor => new PhantomActor(spawn, deps, level);
 
 export const isPhantom = (a: Actor): a is PhantomActor => a instanceof PhantomActor;
 

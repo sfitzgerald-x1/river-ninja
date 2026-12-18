@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3, boxesOverlap } from '../../core/math';
+import { box3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { buildRiverValley } from '../../world';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -59,7 +59,7 @@ describe('the teleport sequence', () => {
     expect(appear.p.to).toEqual(vanish.p.to);
     const tele = w.events('enemyTelegraph', (p) => p.enemyId === ph.id)[0];
     expect(tele.time).toBe(appear.time);
-    expect(tele.p.kind).toBe('slash');
+    expect(tele.p.kind).toBe('leap');
     expect(tele.p.duration).toBeCloseTo(TELL, 9);
     expect(tele.p.duration).toBeGreaterThanOrEqual(0.4);
     const hit = phantomHits(w, ph.id)[0];
@@ -92,7 +92,7 @@ describe('the teleport sequence', () => {
     expect(ph.view().ninjaClass).toBe('phantom');
   });
 
-  it('view: anims portal (vanish / gone / tell), leapStrike, recover; telegraph field only during the tell', () => {
+  it('view: anims portal (vanish / gone / tell), leapStrike, recover; telegraph \'leap\' through the whole tell + leap (S5)', () => {
     const w = duel();
     const ph = w.phantoms[0];
     const seen = new Map<string, Set<string>>();
@@ -103,8 +103,8 @@ describe('the teleport sequence', () => {
       seen.get(d.seq)!.add(`${v.anim}|${v.telegraph ?? '-'}`);
     });
     expect([...seen.get('vanish')!]).toEqual(['portal|-']);
-    expect([...seen.get('tell')!]).toEqual(['portal|slash']);
-    expect([...seen.get('leap')!]).toEqual(['leapStrike|-']);
+    expect([...seen.get('tell')!]).toEqual(['portal|leap']);
+    expect([...seen.get('leap')!]).toEqual(['leapStrike|leap']);
     expect([...seen.get('recover')!]).toEqual(['recover|-']);
   });
 
@@ -402,13 +402,25 @@ describe('leaps never end in geometry, a hazard or another body (per tick, real 
         w.run(0.05);
         alertOn(w, w.phantoms[0]);
         const ph = w.phantoms[0];
+        let prev = 'none';
         w.run(6, undefined, () => {
-          if (ph.debug().seq !== 'leap' && ph.debug().seq !== 'recover') return;
-          if (ph.debug().seq === 'leap') leaps++;
+          const seq = ph.debug().seq;
+          if (seq === 'recover' && prev === 'leap') leaps++; // completed sequences (leap → recover), not leap frames
+          prev = seq;
+          if (seq !== 'leap' && seq !== 'recover') return;
           const b = bodyBox({ pos: { x: ph.pos.x, y: ph.pos.y + 0.05, z: ph.pos.z }, radius: R, height: H - 0.08 });
           if (!w.sim.physics.isFree(b)) bad.push(`#${k} inside geometry at ${ph.pos.x.toFixed(2)},${ph.pos.y.toFixed(2)},${ph.pos.z.toFixed(2)}`);
           if (w.sim.physics.inZone(b, 'deepWater') || w.sim.physics.inZone(b, 'killVolume')) bad.push(`#${k} in a hazard`);
-          for (const a of w.sim.actors) if (a !== ph && a.alive() && boxesOverlap(a.bounds(), bodyBox({ pos: ph.pos, radius: R - 0.05, height: H }))) bad.push(`#${k} inside actor ${a.id}`);
+          // the recovery only counts on the ground
+          if (seq === 'recover' && ph.debug().seqT > 0 && !ph.view().grounded) bad.push(`#${k} recovering in the air`);
+          // real body separation (cylinders; the stub player never rolls)
+          for (const a of w.sim.actors) {
+            if (a === ph || !a.alive()) continue;
+            const ab = a.bounds();
+            if (ab.max.y <= ph.pos.y || ab.min.y >= ph.pos.y + H) continue;
+            const dd = Math.hypot(a.pos.x - ph.pos.x, a.pos.z - ph.pos.z);
+            if (dd < R + (ab.max.x - ab.min.x) / 2 - 0.02) bad.push(`#${k} overlaps actor ${a.id} (${dd.toFixed(2)} m)`);
+          }
         });
       }
     }
