@@ -166,9 +166,9 @@ function isOblivious(a: Actor): boolean {
  *      cannot mark, and a wide one never hides someone it can; and within throwAutoConeDeg of the camera heading as
  *      seen from the player. Best = smallest distance from `origin`.
  * Valid: alive, hostile, within `range` of `origin` (the chest), visible from `origin`, and REACHABLE: no other living
- * hostile's body stands within throwClearRadius of the straight line chest → chest (the fatter Fire bolt would burst
- * on it, so the mark would name one enemy while R hit another; the body in the way is itself a candidate and, being
- * nearer and close to the line, takes the pick). An enemy that has NOT
+ * hostile's body would be touched first by a straight projectile of radius throwClearRadius flying chest → chest (the
+ * fatter Fire bolt would burst on it, so the mark would name one enemy while R hit another; the body in the way is
+ * itself a candidate and, being nearer and close to the line, takes the pick). An enemy that has NOT
  * noticed the player (awareness 'unaware' / 'suspicious') is valid only in tier 1 and only within throwAutoUnawareDeg
  * of the aim ray: aim decides in stealth, a throw aimed past a patrol still flies where it is aimed.
  * STICKY: `prev` (last step's pick) is kept while it is valid in the SAME tier as the best candidate unless that
@@ -190,31 +190,72 @@ const TIE = 1e-9;
 export const THROW_SCREEN_NDC = 1.2;
 
 /**
- * Does another living hostile's body stand in the straight line `origin` → (cx, cy, cz) (the chest of `target`), within
- * COMBAT.throwClearRadius of it? Bodies are treated as upright cylinders from their bounds; the last 0.5 m before the
- * target is ignored (two enemies shoulder to shoulder do not hide each other). Allocation-free apart from bounds().
+ * Where does the segment `o` → `o + d` (t in 0…1) ENTER box `b` inflated by `r` on every axis? Returns the entry t (0 if
+ * `o` is already inside), or Infinity if it misses. A slab test: allocation-free.
+ */
+function entryT(o: Vec3, dx: number, dy: number, dz: number, b: { min: Vec3; max: Vec3 }, r: number): number {
+  let t0 = 0;
+  let t1 = 1;
+  // x
+  if (Math.abs(dx) < 1e-9) {
+    if (o.x < b.min.x - r || o.x > b.max.x + r) return Infinity;
+  } else {
+    let a = (b.min.x - r - o.x) / dx;
+    let c = (b.max.x + r - o.x) / dx;
+    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return Infinity;
+  }
+  // y
+  if (Math.abs(dy) < 1e-9) {
+    if (o.y < b.min.y - r || o.y > b.max.y + r) return Infinity;
+  } else {
+    let a = (b.min.y - r - o.y) / dy;
+    let c = (b.max.y + r - o.y) / dy;
+    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return Infinity;
+  }
+  // z
+  if (Math.abs(dz) < 1e-9) {
+    if (o.z < b.min.z - r || o.z > b.max.z + r) return Infinity;
+  } else {
+    let a = (b.min.z - r - o.z) / dz;
+    let c = (b.max.z + r - o.z) / dz;
+    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
+    if (a > t0) t0 = a;
+    if (c < t1) t1 = c;
+    if (t0 > t1) return Infinity;
+  }
+  return t0;
+}
+
+/**
+ * REACHABLE: would a straight projectile of radius COMBAT.throwClearRadius from `origin` to (cx, cy, cz) (the chest of
+ * `target`) touch another living hostile's body BEFORE it touches `target`? Bodies are their bounds (axis-aligned
+ * boxes) inflated by that radius — exact for a box across a diagonal line, where a cylinder of the half-width
+ * under-counts by up to 0.15 m. A body behind the origin never counts; one the projectile would reach within 1 cm of
+ * the target itself does not (two enemies shoulder to shoulder do not hide each other). Allocation-free apart from
+ * bounds().
  */
 function bodyInTheWay(ctx: SimContext, player: Actor, target: Actor, origin: Vec3, cx: number, cy: number, cz: number): boolean {
   const dx = cx - origin.x;
   const dy = cy - origin.y;
   const dz = cz - origin.z;
-  const flat2 = dx * dx + dz * dz;
-  if (flat2 < 1e-6) return false;
   const len = Math.hypot(dx, dy, dz);
-  const tMax = 1 - 0.5 / len;
+  if (len < 1e-3) return false;
+  const r = COMBAT.throwClearRadius;
+  let tTarget = entryT(origin, dx, dy, dz, target.bounds(), r);
+  if (tTarget === Infinity) tTarget = 1;
+  const slack = 0.01 / len;
   for (const o of ctx.actors) {
     if (o === target || o === player || o.faction === player.faction || !o.alive()) continue;
     const b = o.bounds();
-    const ox = (b.min.x + b.max.x) / 2;
-    const oz = (b.min.z + b.max.z) / 2;
-    const t = ((ox - origin.x) * dx + (oz - origin.z) * dz) / flat2;
-    if (t <= 0.02 || t >= tMax) continue;
-    const px = origin.x + dx * t - ox;
-    const pz = origin.z + dz * t - oz;
-    const r = (b.max.x - b.min.x) / 2 + COMBAT.throwClearRadius;
-    if (px * px + pz * pz > r * r) continue;
-    const y = origin.y + dy * t;
-    if (y >= b.min.y - COMBAT.throwClearRadius && y <= b.max.y + COMBAT.throwClearRadius) return true;
+    // behind the origin: the projectile flies away from it
+    if (((b.min.x + b.max.x) / 2 - origin.x) * dx + ((b.min.z + b.max.z) / 2 - origin.z) * dz <= 0) continue;
+    if (entryT(origin, dx, dy, dz, b, r) < tTarget - slack) return true;
   }
   return false;
 }
