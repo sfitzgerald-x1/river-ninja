@@ -180,8 +180,10 @@ export class Encounters {
   /** Dragon Empress cast: she levitates, a young dragon coils up from her raised
    * palm as the cast charges, embers ride an updraft past her robes and heat
    * shimmers on the ground below her. The dragon follows her live (raised) `pos`.
-   * `power` is the cast envelope (0..1), continuous across rise and charge. */
-  dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number) {
+   * `power` is the cast envelope (0..1), continuous across rise and charge.
+   * `arch` latches the side the dragon arches to (±1) for the whole cast; pass 0
+   * to choose one. Returns the side used. */
+  dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number, arch = 0) {
     const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
     // Right palm as Characters measured it on the held cast pose, in her frame:
     // local x −0.407 (her right), y 1.549, z +0.368 (forward).
@@ -195,8 +197,9 @@ export class Encounters {
     // profile. Drawn across the view so the coil never collapses into a column;
     // a slower sway in depth keeps it round.
     const rise = 0.35 + 1.3 * grow;
-    // Arch away from her body: towards whichever side of the screen her palm is on.
-    const side = (palm.x - pos.x) * this.right.x + (palm.z - pos.z) * this.right.z < 0 ? -1 : 1;
+    // Arch away from her body: towards whichever side of the screen her palm is on
+    // when the cast starts. Then hold it, so turning or mouse-look never flips a grown head.
+    const side = arch || ((palm.x - pos.x) * this.right.x + (palm.z - pos.z) * this.right.z < 0 ? -1 : 1);
     for (let i = 0; i < n; i++) {
       const u = i / (n - 1), wave = 1.5 * Math.PI * u - t * 2.2;
       const amp = (0.1 + 0.4 * u) * grow;
@@ -226,6 +229,7 @@ export class Encounters {
     }
     this.p.copy(pos); this.p.y = floor + 0.3;
     this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
+    return side;
   }
   /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {

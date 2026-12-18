@@ -79,8 +79,8 @@ export class InkVfx implements VfxSystem {
   private bossFoot = new T.Vector3();
   /** Fire bolts by projectile id and thrower: the player's Ink Fire, the Empress's dragon, or any other enemy's comet. */
   private fireBolts = new Map<number, 'player' | 'empress' | 'enemy'>();
-  /** The Empress's cast envelope: seconds since her fire telegraph against its full duration (rise + charge). */
-  private cast = { actor: -1, age: 0, duration: 0, peak: 0 };
+  /** The Empress's live cast: its envelope so far (never shrinks within a cast) and the latched arch side. */
+  private cast = { peak: 0, side: 0 };
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
@@ -642,7 +642,6 @@ export class InkVfx implements VfxSystem {
         }
       }),
       bus.on('enemyTelegraph', e => {
-        if (e.kind === 'fire') Object.assign(this.cast, { actor: e.enemyId, age: 0, duration: e.duration, peak: 0 });
         this.cancel('tell', e.enemyId);
         const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
         if (e.kind === 'slash') s.slash = 'pending';
@@ -1235,7 +1234,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
   }
-  private resetCast() { Object.assign(this.cast, { actor: -1, age: 0, duration: 0, peak: 0 }); }
+  private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
   private bossPaint(time: number, simDt: number) {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
@@ -1256,17 +1255,22 @@ export class InkVfx implements VfxSystem {
     }
     if (a.telegraph === 'fire') {
       if ((a.boss ?? this.boss) === 'dragonEmpress') {
-        // One envelope across rise and charge: the live animProgress restarts at the
-        // rise → charge switch. Without a telegraph event, never let it shrink.
+        // Read the envelope from her live state, not from events: her line and ring
+        // releases also emit 'fire' telegraphs, and a chained phase-2 cast charges
+        // again with none. Rise (0.4 of the 1.6 s cast) reports animProgress with
+        // charge 0; charge, including a chained follow-up with no rise, reports
+        // charge 0..1. Other casters fall back to animProgress. Never shrink
+        // within a cast: animProgress restarts at the rise → charge switch.
         const cast = this.cast;
-        if (cast.actor === a.id && cast.duration > 0) cast.age += simDt;
-        cast.peak = Math.max(cast.peak, cast.actor === a.id && cast.duration > 0 ? cast.age / cast.duration : unit(a.animProgress));
+        const envelope = a.charge > 0 ? 0.25 + 0.75 * unit(a.charge)
+          : a.anim === 'levitate' ? 0.25 * unit(a.animProgress) : unit(a.animProgress);
+        cast.peak = Math.max(cast.peak, envelope);
         // She levitates: the actor pos rises 2.5 m. Shimmer on the ground beneath it.
         const ground = this.sample?.(a.pos.x, a.pos.z, a.pos.y)?.y;
-        fx.dragonCast(a.pos, a.yaw, a.height, unit(cast.peak), ground);
+        cast.side = fx.dragonCast(a.pos, a.yaw, a.height, unit(cast.peak), ground, cast.side);
       }
       else fx.levitate(a.pos, a.height, unit(a.animProgress));
-    } else if (this.cast.age > 0 || this.cast.peak > 0) this.resetCast();
+    } else this.resetCast(); // the fire tell ended: release, cast pose, stagger or death
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {
       fx.cleavers(a.pos, a.yaw, a.height, unit(a.animProgress));
     }

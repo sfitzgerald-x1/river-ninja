@@ -53,6 +53,51 @@ describe('combat variety', () => {
     // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
     expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
   });
+  it('follows her live rise and charge, ignores release telegraphs, and regrows a chained cast with no new event', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    const m = new T.Matrix4(), top = () => {
+      let y = -Infinity;
+      for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); y = Math.max(y, m.elements[13]); }
+      return y;
+    };
+    const view = (anim: CharacterView['anim'], animProgress: number, charge: number, fire = true) =>
+      ({ ...empress(anim, animProgress), charge, telegraph: fire ? 'fire' : undefined } as CharacterView);
+    let time = 0;
+    const frame = (v: CharacterView) => { time += 0.05; vfx.update(0.05, [v], time); return top(); };
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -10), kind: 'fire', duration: 1.6 });
+    const risen = frame(view('levitate', 1, 0));
+    let full = 0;
+    for (let c = 0.1; c <= 1; c += 0.1) full = frame(view('levitate', 0, c));
+    expect(full - risen).toBeGreaterThan(0.6);
+    // The ring release emits its own 'fire' telegraph (the ring's 1.6 s close), then the cast pose.
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -10), kind: 'fire', duration: 1.6 });
+    frame(view('cast', 0.5, 0, false)); expect(stamps.count).toBe(0);
+    // Phase 2 chains a 0.4 s charge with no rise and no new event: it must reach full size by release.
+    const first = frame(view('levitate', 0.1, 0.1));
+    let chained = 0;
+    for (let c = 0.25; c <= 1.001; c += 0.25) chained = frame(view('levitate', c, c));
+    expect(first).toBeLessThan(full - 0.4);
+    expect(chained).toBeCloseTo(full, 0);
+  });
+  it('latches the arch side for the whole cast, so turning never flips a grown dragon across her', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    const m = new T.Matrix4(), head = () => {
+      // The highest stamp belongs to the arched head end.
+      let y = -Infinity, x = 0;
+      for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); if (m.elements[13] > y) { y = m.elements[13]; x = m.elements[12]; } }
+      return x;
+    };
+    const view = (yaw: number) => ({ ...empress('levitate', 0), charge: 1, yaw } as CharacterView);
+    vfx.update(0.05, [view(Math.PI)], 1); const before = head();
+    // Her palm swings to the other side of her on screen.
+    vfx.update(0.05, [view(Math.PI + 0.2)], 1.05); vfx.update(0.05, [view(0)], 1.1);
+    expect(Math.abs(head() - before)).toBeLessThan(1);
+    // A new cast may choose the other side.
+    vfx.update(0.05, [{ ...view(0), telegraph: undefined }], 1.15); vfx.update(0.05, [view(0)], 1.2);
+    expect(Math.sign(head())).not.toBe(Math.sign(before));
+  });
   it('grows the casting dragon continuously through the rise → charge switch, then resets for the next cast', () => {
     const { bus, vfx, stamps } = harness();
     bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
