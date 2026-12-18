@@ -1821,9 +1821,10 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     let sight = 1;
     for (const s of sightLines) {
       const sn = segNear(s.from[0], s.from[2], s.to[0], s.to[2], x, z);
-      if (sn.d < 14 && sn.t > 0) {
+      // (a lane ± 6 m: enough to see down, narrow enough that the corridor never opens into a field)
+      if (sn.d < 6 && sn.t > 0) {
         const lineY = s.from[1] + (s.to[1] - s.from[1]) * sn.t;
-        if (lineY - y < 18) sight = Math.min(sight, smoothstep(4, 14, sn.d));
+        if (lineY - y < 18) sight = Math.min(sight, smoothstep(1.5, 6, sn.d));
       }
     }
     // zones
@@ -1840,7 +1841,9 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
       kind = valueNoise(x / 11, z / 11, 91) > 0 ? 'bamboo' : 'cedar';
       density = 0.75;
     } else if (f < 0.32) {
-      kind = moist > 0.6 ? 'meadow' : valueNoise(x / 18, z / 18, 93) > -0.25 ? 'bamboo' : 'pine';
+      // (river meadows only away from the paths: within 30 m of a path the riverside is reed-bamboo — the guided
+      // corridor never opens onto a field)
+      kind = moist > 0.6 && info.pathD[i] > 30 ? 'meadow' : valueNoise(x / 18, z / 18, 93) > -0.25 || moist > 0.6 ? 'bamboo' : 'pine';
       density = kind === 'meadow' ? 0.25 : 0.7;
     } else if (f < 0.55) {
       kind = valueNoise(x / 16, z / 16, 95) > 0.15 ? 'maple' : 'pine';
@@ -2646,6 +2649,89 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
     }
     out.push({ arena: A.id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------- the guided corridor
+/** Clearings where open ground beside the path is intended (spawn clearing, sakura camp, pond shore, arenas, plaza). */
+export function corridorClearings(layout: AscentLayout): Rect[] {
+  const out: Rect[] = [];
+  for (const s of layout.stops) {
+    if (s.kind === 'spawn' || s.kind === 'camp' || s.boss || s.kind === 'gate') {
+      for (const r of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) out.push({ x0: r.x0 - 8, z0: r.z0 - 8, x1: r.x1 + 8, z1: r.z1 + 8 });
+    }
+  }
+  const p = layout.pond;
+  out.push({ x0: p.centre[0] - p.rx - 8, z0: p.centre[1] - p.rz - 8, x1: p.centre[0] + p.rx + 8, z1: p.centre[1] + p.rz + 8 });
+  return out;
+}
+
+export interface CorridorStretch {
+  path: string;
+  /** Sampled metres of path outside clearings. */
+  length: number;
+  /** Widest walkable OPEN ground beside the path (m from the path's edge), and where. */
+  widest: number;
+  at: [number, number];
+}
+
+/**
+ * The guided corridor, measured: every 3 m along each path (outside the clearings), out from the path's edge on both
+ * sides, the run of walkable OPEN ground — dry, ≤ 35°, no solid, and no foliage (biome density < 0.4, or meadow) —
+ * until something closes it (a slope, rock, a thicket, water). The widest per path stretch.
+ */
+export function corridorWidths(p: { level: Level; info: ReliefInfo; biome: (x: number, z: number) => Biome }): CorridorStretch[] {
+  const lv = p.level;
+  const hf = new Heightfield(lv.terrain);
+  const rivers = lv.rivers.map((r) => new RiverIndex(r));
+  const clear = corridorClearings(p.info.layout);
+  const inClear = (x: number, z: number) => clear.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
+  const solidAt = (x: number, z: number) => lv.solids.some((s) => s.tag !== 'trunk' && x >= s.box.min.x && x <= s.box.max.x && z >= s.box.min.z && z <= s.box.max.z);
+  const open = (x: number, z: number) => {
+    if (hf.slopeDeg(x, z) > 35) return false;
+    if (rivers.some((ri) => ri.surfaceAt(x, z) !== null)) return false;
+    if (solidAt(x, z)) return false;
+    const b = p.biome(x, z);
+    return b.kind === 'meadow' || b.kind === 'none' || b.density < 0.4;
+  };
+  const out: CorridorStretch[] = [];
+  for (const path of p.info.layout.paths) {
+    const hw = path.width / 2;
+    let widest = 0;
+    let at: [number, number] = [path.points[0][0], path.points[0][2]];
+    let length = 0;
+    for (let k = 0; k + 1 < path.points.length; k++) {
+      const [ax, , az] = path.points[k];
+      const [bx, , bz] = path.points[k + 1];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 1e-6) continue;
+      const tx = (bx - ax) / L;
+      const tz = (bz - az) / L;
+      for (let u = 0; u <= L; u += 3) {
+        const x = ax + tx * u;
+        const z = az + tz * u;
+        if (inClear(x, z)) continue;
+        length += 3;
+        for (const sd of [-1, 1]) {
+          let w = 0;
+          // from the edge of the path's flat floor outward
+          for (let d = hw + PATH_SHOULDER + 0.5; d <= hw + 60; d += 1) {
+            const qx = x - tz * d * sd;
+            const qz = z + tx * d * sd;
+            if (inClear(qx, qz) || !open(qx, qz)) break;
+            // another path's floor is the corridor too
+            if (p.info.pathD[Math.round((qz - p.info.grid.originZ) / 2) * p.info.grid.cols + Math.round((qx - p.info.grid.originX) / 2)] <= PATH_SHOULDER) break;
+            w += 1;
+          }
+          if (w > widest) {
+            widest = w;
+            at = [Math.round(x), Math.round(z)];
+          }
+        }
+      }
+    }
+    out.push({ path: path.id, length, widest, at });
   }
   return out;
 }

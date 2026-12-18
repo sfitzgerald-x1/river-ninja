@@ -6,7 +6,7 @@ import { siteRectDistance } from './sites';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -221,7 +221,7 @@ describe('the ascent relief', () => {
           const dx = st.to[0] - st.from[0];
           const dz = st.to[2] - st.from[2];
           const t = Math.max(0, Math.min(1, ((x - st.from[0]) * dx + (z - st.from[2]) * dz) / (dx * dx + dz * dz)));
-          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 14;
+          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 6;
         });
         if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow' && !inSight) {
           near++;
@@ -236,6 +236,10 @@ describe('the ascent relief', () => {
     expect(top(zoneKinds.pond)).toBe('maple');
     expect(top(zoneKinds.upper)).toBe('cedar');
     expect(dense / near, `sparse: ${sparse.join(' | ')}`).toBeGreaterThan(0.6);
+    // THE GUIDED CORRIDOR (cut 1): outside the clearings no walkable open ground beside a path wider than 12 m
+    const cor = corridorWidths(p);
+    console.log(`corridor (widest walkable open ground beside the path, outside clearings): ${cor.map((c) => `${c.path} ${c.widest} m${c.widest ? ` at (${c.at})` : ''} over ${c.length} m`).join(' · ')}`);
+    for (const c of cor) expect(c.widest, `${c.path} at (${c.at})`).toBeLessThanOrEqual(12);
   });
 
   it('deterministic: two builds of a seed are identical', () => {
