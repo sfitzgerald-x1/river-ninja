@@ -10,7 +10,9 @@ import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
-  terrainRibs, AIR_MARGIN } from './relief';
+  terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge } from './relief';
+import { LevelBuilder } from './builder';
+import { Rng } from '../core/math';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -389,4 +391,46 @@ describe('the ascent relief', () => {
     // (the sites' own distance rule: rectangle-to-rectangle distance minus the margin)
     for (const so of on.level.solids.filter((x) => ids.has(x.id))) expect(on.sites.some((st) => st.rect && siteRectDistance(st, { x0: so.box.min.x, z0: so.box.min.z, x1: so.box.max.x, z1: so.box.max.z }) <= 0), `landform solid ${so.id} on a site`).toBe(false);
   });
+  // T-ART 1's seasonal undergrowth reaches a level only through plantUndergrowth's optional arguments: the DEFAULT call
+  // (no snow line) plants what it planted before — no sasa anywhere; with the snow line, sasa only above it; leg 3's
+  // maple scrub comes from the biome either way
+  it('plantUndergrowth: no sasa without the snow line; sasa only above it; maple scrub in maple country', () => {
+    const p = buildAscentPreview(ASCENT, 1, { trees: false });
+    const biome = ascentBiome(p.level.terrain, p.info);
+    const open = designatedOpen(p.info, p.water.river);
+    const count = (snowLine?: number) => {
+      const b = new LevelBuilder('undergrowth', p.level.terrain);
+      plantUndergrowth(b, biome, open, new Rng(7), p.info.keepOut, undefined, undefined, snowLine);
+      const lv = b.build(p.level.bounds, p.level.backdrop);
+      const sasa = lv.decor.filter((d) => d.kind === 'grass' && d.tag === 'sasa');
+      // (placed by its cell's centre: on the slide band the ± 0.9 m jitter moves an item ≈ 1.6 m in height)
+      return { sasa: sasa.length, sasaBelow: sasa.filter((d) => d.pos.y <= (snowLine ?? Infinity) - 3).length, scrub: lv.decor.filter((d) => d.kind === 'maple' && d.tag === 'shrub').length, total: lv.decor.length };
+    };
+    const plain = count();
+    const snowy = count(47);
+    expect(plain.sasa).toBe(0);
+    expect(snowy.sasa).toBeGreaterThan(0);
+    expect(snowy.sasaBelow).toBe(0);
+    expect(plain.scrub).toBeGreaterThan(0);
+    expect(snowy.scrub).toBeGreaterThan(0); // (the snow branch draws other random numbers: counts differ)
+  }, 300000);
+
+  // the ground behind the Shogun's court falls away to open sky (no wall at the level's edge — the last vertex row
+  // included), with or without the leg-4 draft's open stair
+  it("behind the court the ground falls away to the hilltop's edge", () => {
+    const p = buildAscentPreview(ASCENT, 1, { trees: false });
+    const te = templeEdge(p.info)!;
+    expect(te).toBeTruthy();
+    const a4 = ASCENT.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
+    const t = p.level.terrain;
+    const lastZ = t.originZ + (t.rows - 1) * t.cellSize;
+    for (const x of [-20, 0, 20]) {
+      let prev = Infinity;
+      for (let z = a4.pad!.z1 + 2; z <= lastZ; z += 2) {
+        const h = t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)];
+        expect(h, `(${x}, ${z})`).toBeLessThanOrEqual(Math.min(prev + 0.01, a4.y));
+        prev = h;
+      }
+    }
+  }, 300000);
 });

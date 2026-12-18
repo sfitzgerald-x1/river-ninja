@@ -1367,6 +1367,54 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
  * floor and walkable side slopes; not the wall's faces and ledges); raised where it does not. Run after the relief and
  * again after the water carve (the carve makes new line cells beside a channel).
  */
+/** The structures coder's gate tops (the lintel's top, m) on each hard line — the seal stand-ins stop lower. */
+export const GATE_LINTEL_TOP: Record<string, number> = { A1: 19.0, A2: 36.0, A3: 58.0 };
+/**
+ * THE RIMS BESIDE THE GATE POSTS (the containment re-review): a long jump from the cut floor into the inside corner of
+ * a post and the cut wall peaked 0.13 m over the rim there; the rims come up to the lintel's top for 4 m beyond each
+ * post (vertex columns 2 m apart: the full 3 m stands at the lintel's top), ± 3 m across the seal — only where the ground is already wall (≥ 3 m over the seal's foot), never the floor in
+ * front of the gate or the path. Returns the vertices raised.
+ */
+export function gatePostRims(tc: TerrainComposer, info: ReliefInfo): number {
+  const H = tc.heights;
+  let raised = 0;
+  for (const sb of sealBoxes(info.layout, info)) {
+    const b = sb.box;
+    const top = Math.max(b.max.y, GATE_LINTEL_TOP[sb.arena] ?? b.max.y);
+    const alongX = b.max.x - b.min.x >= b.max.z - b.min.z;
+    const ends = alongX
+      ? [rectXZ(b.min.x - 4, b.min.z - 3, b.min.x + 1, b.max.z + 3), rectXZ(b.max.x - 1, b.min.z - 3, b.max.x + 4, b.max.z + 3)]
+      : [rectXZ(b.min.x - 3, b.min.z - 4, b.max.x + 3, b.min.z + 1), rectXZ(b.min.x - 3, b.max.z - 1, b.max.x + 3, b.max.z + 4)];
+    for (const e of ends)
+      tc.forEachIn(e, (i, x, z) => {
+        if (H[i] >= top || H[i] < b.min.y + 3 || info.pathD[i] <= PATH_SHOULDER + 0.2) return;
+        // (not under the seal itself: the doorway between the posts stays the path's)
+        if (x > b.min.x + 1 && x < b.max.x - 1 && z > b.min.z + 1 && z < b.max.z - 1) return;
+        H[i] = top;
+        raised++;
+      });
+  }
+  return raised;
+}
+
+/** A vertex a body can stand at: one of the four grid cells round it slopes ≤ `deg` (its mean gradient) — the foot of
+ *  a face, whose own neighbour steps and central difference see the face, is still the top of a walkable cell. */
+function cellStandable(H: ArrayLike<number>, C: number, R: number, cs: number, i: number, deg = 52): boolean {
+  const c = i % C;
+  const r = (i - c) / C;
+  const lim = Math.tan((deg * Math.PI) / 180);
+  for (const [dr, dc] of [[0, 0], [0, -1], [-1, 0], [-1, -1]]) {
+    const r0 = r + dr;
+    const c0 = c + dc;
+    if (r0 < 0 || c0 < 0 || r0 + 1 >= R || c0 + 1 >= C) continue;
+    const k = r0 * C + c0;
+    const sx = (H[k + 1] - H[k] + H[k + C + 1] - H[k + C]) / (2 * cs);
+    const sz = (H[k + C] - H[k] + H[k + C + 1] - H[k + 1]) / (2 * cs);
+    if (Math.hypot(sx, sz) <= lim) return true;
+  }
+  return false;
+}
+
 export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   const H = tc.heights;
   const cols = tc.cols;
@@ -1392,7 +1440,12 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     if (m <= Math.tan((50 * Math.PI) / 180) * cs) return true;
     const gx = c > 0 && c < cols - 1 ? (H[i + 1] - H[i - 1]) / (2 * cs) : 0;
     const gz = i - cols >= 0 && i + cols < H.length ? (H[i + cols] - H[i - cols]) / (2 * cs) : 0;
-    return Math.atan(Math.hypot(gx, gz)) <= (52 * Math.PI) / 180;
+    if (Math.atan(Math.hypot(gx, gz)) <= (52 * Math.PI) / 180) return true;
+    // (or a cell round it is ≤ 52°: the foot of a face — its vertex's neighbour test and central difference both see
+    // the face, yet the walkable cell below it rises to that vertex and a body stands there; on the shelf's own ground
+    // only, ≤ 4 m over its height — never the crest country high above, which nobody reaches from below)
+    const r = (i - c) / cols;
+    return H[i] <= info.shelf(tc.vx(c), tc.vz(r)) + 4 && cellStandable(H, cols, tc.rows, cs, i);
   };
   const lowStand = new Uint8Array(H.length);
   // reachable low ground only: the floor and the walkable side slope (the wall's faces — ≥ 9 m each — and its tree
@@ -1869,6 +1922,11 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // THE AIR RULE (the motor's measured long jumps): the low side's standable ground within the air reach of a line
   // comes down until no long jump lands beyond it (with 2 m to spare)
   airCaps(tc, info, [river]);
+  // (the caps' lean-back may take a line's top vertex down with the hillside — they carry the low side's label — so the
+  // rims measure the line again over the capped ground: ≥ 8.2 m over every standable low cell within reach)
+  containmentRims(tc, info);
+  // THE RIMS BESIDE THE GATE POSTS: the cut walls round each seal come up to its lintel's top beside the posts
+  gatePostRims(tc, info);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
   const { reaches, falls } = splitAtFalls(river, fallAfter);
@@ -3508,6 +3566,12 @@ export function airReachMax(runUp: number, rise: number, onto: 'solid' | 'terrai
  * when it reaches a cell of a higher shelf than the arena's (off the path floor beyond the seal). `margin`: the rule's
  * number — the least (top of a cell beyond the line − a reached standable within CONTAIN.near m of it).
  */
+/** The motor's air reach for a launch with any run-up (m, 'max'): the largest over the table's run-up rows — the run-up
+ *  is direction-free (sprint speed survives a 90° turn) and the table is not monotone in it. */
+export function airReachAny(rise: number, onto: 'solid' | 'terrain'): number {
+  return Math.max(...AIR_MIRROR.runUp.map((ru) => airReachMax(ru, rise, onto)));
+}
+
 export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo): ContainmentResult[] {
   const t = level.terrain;
   const C = t.cols;
@@ -3582,9 +3646,11 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   // THE AIR QUESTION: from every reached standable cell S (dry, no hazard) within AIR_REACH_MAX + 2 m of the far side,
   // every landing T beyond the line (standable terrain, or a solid's top) within that radius: is the gap inside the
   // motor's air reach for S's run-up (straight level walkable ground behind S, away from T, ≤ 14 m) and the rise?
-  const AR = Math.ceil((AIR_REACH_MAX_MIRROR + 2) / cs);
+  // (one cell further than the reach: the gap is measured as the distance less a cell)
+  const AIR_RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
+  const AR = Math.ceil(AIR_RAD / cs);
   const airDisk: [number, number, number][] = [];
-  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_REACH_MAX_MIRROR + 2) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
+  for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= AIR_RAD) airDisk.push([dr, dc, Math.hypot(dr, dc) * cs]);
   const runUpAt = (i: number, ux: number, uz: number): number => {
     const x0 = vx(i);
     const z0 = vz(i);
@@ -3634,8 +3700,10 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const rise = g[j] - g[i];
         const onto = kind[j] === 0 ? 'terrain' : 'solid';
         if (rise > (onto === 'terrain' ? 4 : 4) + 1e-9) continue;
+        // (RUN-UP IS DIRECTION-FREE: the motor keeps sprint speed through a 90° turn — every launch gets the largest
+        // reach over the table's run-up rows; `runUp` reports the straight run-up toward T for the record)
         const ru = runUpAt(i, (dc * cs) / d, (dr * cs) / d);
-        const reach = airReachMax(ru, rise, onto) * AIR_SAFETY;
+        const reach = airReachAny(rise, onto) * AIR_SAFETY;
         if (reach <= 0) continue;
         const gap = Math.max(0, d - cs);
         const hSlack = reach - gap;
@@ -3755,6 +3823,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         // the reach by distance: ≤ cap higher within reachH, ≤ levelRise higher within levelH, lower within dropH
         const lim = dist <= CONTAIN.reachH ? top : dist <= CONTAIN.levelH ? g[i] + CONTAIN.levelRise : g[i];
         if (!(hj <= lim || (near1 && climb[j]))) continue;
+        // (onto bare TERRAIN the motor lands < 4 m up — its measured air table: "never at + 4 m"; the 7.5 m budget is
+        // a solid's edge, grabbed — so a hop up a hillside from ledge to ledge tops out under 4 m)
+        if (kind[j] === 0 && Number.isNaN(water[j]) && hj - g[i] >= 4 && !(near1 && climb[j])) continue;
         if (!stand[j] && Number.isNaN(water[j]) && hj > g[i]) continue; // a steep face above you is no landing
         // nothing higher than the chain's top on the way
         // (3 samples per cell along the line, each the highest of the 4 vertices round it: no corner-cutting past a
@@ -3775,6 +3846,35 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           if (hb > top) clear = false;
         }
         if (!clear) continue;
+        seen[j] = 1;
+        parent[j] = i;
+        q.push(j);
+      }
+      // AIR EDGES (the motor's long jumps, chained: a landing that only launches the next jump counts) — from every
+      // reached standable dry cell, any landing within airReachAny(rise, onto) × 1.05 (gap = distance less a cell),
+      // ≤ 4 m up, whose straight flight clears everything between by the higher end + 3.5 m; a deep-water hazard is
+      // no landing (the player is returned)
+      if (hazard[i]) continue;
+      for (const [dr, dc, d] of airDisk) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
+        const j = rr * C + cc;
+        if (seen[j] || hazard[j]) continue;
+        const wj = !Number.isNaN(water[j]);
+        if (!wj && !stand[j]) continue;
+        const hj = wj ? water[j] : g[j];
+        const rise = hj - g[i];
+        if (rise > 4) continue;
+        const reach = airReachAny(rise, kind[j] === 0 || wj ? 'terrain' : 'solid') * AIR_SAFETY;
+        if (Math.max(0, d - cs) > reach) continue;
+        const ftop = Math.max(g[i], hj) + 3.5;
+        let fclear = true;
+        for (let u = 1; u < d && fclear; u++) {
+          const f = u / d;
+          if (g[Math.round(r + dr * f) * C + Math.round(c + dc * f)] > ftop) fclear = false;
+        }
+        if (!fclear) continue;
         seen[j] = 1;
         parent[j] = i;
         q.push(j);
@@ -5281,9 +5381,14 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
     if (m <= Math.tan((52 * Math.PI) / 180) * cs) return true;
     const gx = c > 0 && c < C - 1 ? (H[i + 1] - H[i - 1]) / (2 * cs) : 0;
     const gz = i - C >= 0 && i + C < N ? (H[i + C] - H[i - C]) / (2 * cs) : 0;
-    return Math.atan(Math.hypot(gx, gz)) <= (52 * Math.PI) / 180;
+    if (Math.atan(Math.hypot(gx, gz)) <= (52 * Math.PI) / 180) return true;
+    // (or any of the four cells round the vertex is ≤ 52°: the reach flood and the structures coder's 1 m closure stand
+    // inside a cell, between vertices — a launch spot the vertex tests miss is still a launch spot)
+    return cellStandable(H, C, R, cs, i);
   };
-  const RAD = AIR_REACH_MAX_MIRROR + 2;
+  // (the gap is measured as the distance less a cell: the disk reaches one cell further, so every pair within the air
+  // reach by that measure is seen)
+  const RAD = AIR_REACH_MAX_MIRROR + 2 + cs;
   const AR = Math.ceil(RAD / cs);
   const disk: [number, number, number][] = [];
   for (let dr = -AR; dr <= AR; dr++) for (let dc = -AR; dc <= AR; dc++) if ((dr || dc) && Math.hypot(dr, dc) * cs <= RAD) disk.push([dr, dc, Math.hypot(dr, dc) * cs]);
@@ -5325,8 +5430,20 @@ export function airCaps(tc: TerrainComposer, info: ReliefInfo, water: readonly R
         q.push(j);
       }
     }
+    // (and every vertex next to a launch cell: the surface a body stands on between vertices rises to the highest
+    // corner of its cell — capping the walked vertices alone leaves a steep corner above them as a launch height)
+    const launch = new Uint8Array(walk);
     for (let i = 0; i < N; i++) {
       if (!walk[i]) continue;
+      const c = i % C;
+      for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C, c > 0 ? i - C - 1 : -1, c < C - 1 ? i - C + 1 : -1, c > 0 ? i + C - 1 : -1, c < C - 1 ? i + C + 1 : -1])
+        // (never a vertex on or by the line itself — a face's top edge carries the low side's label too, and capping it
+        // would lower the line)
+        // (and only the corner just above a walked vertex — ≤ 2.5 m over it — never the hillside beyond)
+        if (j >= 0 && j < N && label[j] <= ga && info.containD[j] > 2 * cs + 0.01 && H[j] - H[i] <= 2.5) launch[j] = 1;
+    }
+    for (let i = 0; i < N; i++) {
+      if (!launch[i]) continue;
       const c = i % C;
       const r = (i - c) / C;
       const x = tc.vx(c);
@@ -5414,15 +5531,19 @@ export function templeEdge(info: ReliefInfo): { drop: Rect; kill: Box3; lip: num
   const L = info.layout;
   const a4 = L.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
   const st = templeStair(info);
-  if (!a4 || !st || Math.abs(st.uz) < 0.7) return null; // (the stair climbs north: the court's far side is its north)
-  const p = a4.pad!;
+  if (!a4?.pad) return null;
+  const p = a4.pad;
   const B = L.bounds;
-  const back = st.uz > 0 ? p.z1 : p.z0;
-  const room = st.uz > 0 ? B.z1 - back : back - B.z0;
+  // the court's far side: away from the open stair it is reached by — or, with no open stair in the layout (the
+  // assembled level before the leg-4 draft lands), the pad's side nearer the level's edge
+  if (st && Math.abs(st.uz) < 0.7) return null;
+  const north = st ? st.uz > 0 : B.z1 - p.z1 <= p.z0 - B.z0;
+  const back = north ? p.z1 : p.z0;
+  const room = north ? B.z1 - back : back - B.z0;
   if (room < 12) return null;
-  const lip = back + Math.sign(st.uz) * Math.min(18, room - 8); // the last terrace's lip
-  const drop: Rect = st.uz > 0 ? { x0: p.x0 - 40, z0: lip - 1, x1: p.x1 + 40, z1: B.z1 } : { x0: p.x0 - 40, z0: B.z0, x1: p.x1 + 40, z1: lip + 1 };
-  const kill = box3(drop.x0, a4.y - 60, st.uz > 0 ? lip + 3 : B.z0, drop.x1, a4.y - 8, st.uz > 0 ? B.z1 + 2 : lip - 3);
+  const lip = back + (north ? 1 : -1) * Math.min(18, room - 8); // the last terrace's lip
+  const drop: Rect = north ? { x0: p.x0 - 40, z0: lip - 1, x1: p.x1 + 40, z1: B.z1 } : { x0: p.x0 - 40, z0: B.z0, x1: p.x1 + 40, z1: lip + 1 };
+  const kill = box3(drop.x0, a4.y - 60, north ? lip + 3 : B.z0 - 2, drop.x1, a4.y - 8, north ? B.z1 + 2 : lip - 3);
   return { drop, kill, lip };
 }
 
@@ -5435,10 +5556,9 @@ export function templeEdge(info: ReliefInfo): { drop: Rect; kill: Box3; lip: num
  */
 export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
   const st = templeStair(info);
-  if (!st) return;
   const H = tc.heights;
   const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
-  tc.forEachIn(rectXZ(st.ax - 40, Math.min(st.az, st.az + st.uz * st.top) - 40, st.ax + 40, Math.max(st.az, st.az + st.uz * st.top) + 40), (i, x, z) => {
+  if (st) tc.forEachIn(rectXZ(st.ax - 40, Math.min(st.az, st.az + st.uz * st.top) - 40, st.ax + 40, Math.max(st.az, st.az + st.uz * st.top) + 40), (i, x, z) => {
     const along = (x - st.ax) * st.ux + (z - st.az) * st.uz;
     const lat = (x - st.ax) * st.uz - (z - st.az) * st.ux;
     for (const bn of st.benches) if (along >= bn.a0 && along <= bn.a1 && lat >= bn.lat0 && lat <= bn.lat1) H[i] = bn.y;
@@ -5458,12 +5578,15 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
   const a4 = info.layout.stops.filter((s) => s.boss && s.pad).slice(-1)[0];
   if (!te || !a4) return;
   const p = a4.pad!;
-  const back = st.uz > 0 ? p.z1 : p.z0;
-  const sg = Math.sign(st.uz);
+  const sg = te.lip > (p.z0 + p.z1) / 2 ? 1 : -1;
+  const back = sg > 0 ? p.z1 : p.z0;
   const cx = (p.x0 + p.x1) / 2;
   const half = (p.x1 - p.x0) / 2;
   const lipD = Math.abs(te.lip - back);
-  tc.forEachIn(rectXZ(p.x0 - 80, sg > 0 ? back : te.drop.z0, p.x1 + 80, sg > 0 ? te.drop.z1 : back), (i, x, z) => {
+  // (through the grid's last vertex row too — it lies a cell past the level's bounds, and left at the edge's height it
+  // stood behind the court as a wall: World Art's frame)
+  const cs = tc.cellSize;
+  tc.forEachIn(rectXZ(p.x0 - 80, sg > 0 ? back : te.drop.z0 - 2 * cs, p.x1 + 80, sg > 0 ? te.drop.z1 + 2 * cs : back), (i, x, z) => {
     const d = (z - back) * sg;
     if (d < 1) return;
     let cap: number;
