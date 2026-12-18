@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterView, GameEvents, Level, Solid } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
 
@@ -53,7 +55,7 @@ describe('combat variety', () => {
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
-  it('draws the dragon for the Empress’s bolts and the gold comet for the Shogun’s; player and unknown bolts keep the comet', () => {
+  it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
     const count = (ownerId: number | null, id: number) => {
@@ -65,7 +67,7 @@ describe('combat variety', () => {
     };
     const dragon = count(2, 11), shogunBolt = count(3, 12), playerBolt = count(1, 13), unknown = count(null, 14);
     expect(shogunBolt).toBe(13); // his black comet: six ink-and-gold segments and a pale gold head
-    expect(playerBolt).toBe(unknown + 15); // the comet plus the player's 15-fleck launch spray
+    expect(playerBolt).toBe(16 + 15); // his own ink-and-red comet (7 segments, a red spill, an ember head) plus the 15-fleck launch spray
     expect(dragon).not.toBe(unknown);
     // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
     expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
@@ -560,12 +562,14 @@ describe('arena signals', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
     const player = runner('idle', 0);
     bus.emit('abilityUnlocked', { id: 'phase', pos });
-    function radius(dt: number) {
-      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(3);
+    // The ensō brushes itself round the bell (its arc grows), staying there while the player moves off.
+    const params = ribbons.geometry.getAttribute('params');
+    function arc(dt: number) {
+      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(2);
       ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x); expect(m.elements[14]).toBe(pos.z);
-      return m.elements[0];
+      return Math.abs(params.getZ(0));
     }
-    const start = radius(0.06); player.pos.x = 10; expect(radius(0.2)).toBeGreaterThan(start);
+    const start = arc(0.06); player.pos.x = 10; expect(arc(0.2)).toBeGreaterThan(start);
     vfx.update(1, [player], 1.2); expect(ribbons.count).toBe(0);
   });
   it.each(['sprintAttack', 'slideAttack'] as const)('follows the incoming %s with the correct blade height and trail', anim => {
@@ -954,7 +958,9 @@ describe('four-boss signals', () => {
     vfx.update(0.8, [player], 0); stamps.getMatrixAt(7, second); expect(second.equals(first)).toBe(true);
     player.pos.x = 2; vfx.update(0.01, [player], 4.98); stamps.getMatrixAt(7, second);
     expect(second.elements[12] - first.elements[12]).toBeGreaterThan(1);
-    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count + ribbons.count).toBe(0);
+    // The first inactive frame: the spray stops at once, and only the end burst (two rings, no spray) marks it.
+    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count).toBe(0); expect(ribbons.count).toBe(2);
+    vfx.update(0.4, [player], 5.4); expect(stamps.count + ribbons.count).toBe(0);
     player.berserk = true; vfx.update(0.01, [player], 6); bus.emit('playerRespawn', { pos });
     expect(stamps.count + ribbons.count).toBe(0);
   });
@@ -980,8 +986,10 @@ describe('four-boss signals', () => {
     vfx.update(0.05, [player], 0.15); expect(ribbons.count).toBe(3);
     const m = new T.Matrix4(), axis = new T.Vector3(); ribbons.getMatrixAt(0, m);
     expect(m.elements[12]).toBeCloseTo(1); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2);
+    // Near the end its rendered edge (the shader's swell included) reaches out to, never past, 3.5 m.
     vfx.update(0.32, [player], 0.47); ribbons.getMatrixAt(0, m);
-    expect(axis.setFromMatrixColumn(m, 0).length()).toBeCloseTo(3.5, 2);
+    const edge = axis.setFromMatrixColumn(m, 0).length() * (1 + 0.18 * 1.44 * 0.038);
+    expect(edge).toBeGreaterThan(3.3); expect(edge).toBeLessThanOrEqual(3.5);
     bus.emit('throw', { ...bolt, ownerId: 2 }); bus.emit('projectileImpact', impact);
     vfx.update(0.1, [player], 0.57); expect(ribbons.count).toBe(0);
   });
@@ -1933,5 +1941,91 @@ describe('the Shogun (final master)', () => {
       if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3)
         expect(Math.abs(steady.ribbons.geometry.getAttribute('params').getZ(i))).toBeCloseTo(2 * Math.PI, 5);
     }
+  });
+});
+describe('player abilities', () => {
+  // A small world with a terrain RIDGE to the east (1.4–2.0 m out, 2.5 m high) and a LOW WALL to the north
+  // (0.5 m high, 1.6 m out): combat's own hit query (sphere + clearPath with physics line of sight) is the judge.
+  const world = () => {
+    const terrain = terrainFromFn(-8, -8, 0.25, 65, 65, (x, z) => (x >= 1.4 && x <= 2.0 && Math.abs(z) < 1.2 ? 2.5 : 0));
+    const lowWall = { id: 1, box: { min: { x: -1.5, y: 0, z: -1.8 }, max: { x: 1.0, y: 0.5, z: -1.6 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [lowWall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    return { level, physics: new PhysicsWorld(level) };
+  };
+  const burst = (at: Vec3, normal: Vec3, physics?: PhysicsWorld, level?: Level) => {
+    const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
+    if (level) vfx.setLevel(level);
+    if (physics) vfx.setPhysics(physics);
+    vfx.update(0, [player], 0);
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal });
+    const covers = (vfx as unknown as { burstCovers: { bits: Uint32Array; sectors: number; width: number }[] }).burstCovers;
+    return { bus, vfx, ribbons, stamps, player, covers };
+  };
+  it('keeps each overlapping burst’s own mask: a second, open-ground impact does not repaint the first', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    // A few frames in, the first burst has judged out past the ridge.
+    for (let f = 1; f <= 20; f++) vfx.update(1 / 160, [player], f / 160);
+    const first = covers[0] as unknown as { next: number; rays: Uint32Array; bits: Uint32Array };
+    const judged = first.next, known = (1 << judged) - 1, before = Array.from(first.rays, r => r & known);
+    expect(Math.min(...Array.from(first.bits))).toBeLessThan((1 << (judged - 1)) - 1); // clipped by the ridge
+    // A second bolt lands in the open 0.05 s later, while the first is still burning.
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 8, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: { x: -5, y: 0.3, z: 5 }, projectileId: 8, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    vfx.update(0.05, [player], 0.1);
+    expect(Array.from(first.rays, r => r & known)).toEqual(before); // its judged samples are untouched
+    // The first burst's rings are still arcs (clipped), the second's whole.
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), arcs = { first: [] as number[], second: [] as number[] };
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      (Math.hypot(m.elements[12], m.elements[14]) < 1 ? arcs.first : arcs.second).push(Math.abs(params.getZ(i)));
+    }
+    expect(arcs.first.length).toBeGreaterThan(0); expect(Math.max(...arcs.first)).toBeLessThan(2 * Math.PI - 1e-3);
+    expect(arcs.second.every(a => Math.abs(a - 2 * Math.PI) < 1e-6)).toBe(true);
+  });
+  it('shares one per-frame budget round-robin: a catch-up frame never spikes, and three bursts all show at once', () => {
+    const { physics, level } = world();
+    const { bus, vfx, ribbons, stamps, player, covers } = burst({ x: 0, y: 0.3, z: 0 }, { x: 0, y: 1, z: 0 }, physics, level);
+    for (const [id, x] of [[8, -4], [9, 4]] as const) {
+      bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: id, vel: up, kind: 'fireBolt' });
+      bus.emit('projectileImpact', { pos: { x, y: 0.3, z: 4 }, projectileId: id, onEntity: false, normal: { x: 0, y: 1, z: 0 } });
+    }
+    // A view from above and behind all three, so their flames and flash are in front of the camera.
+    const camera = (vfx as unknown as { camera: T.PerspectiveCamera }).camera;
+    camera.position.set(0, 9, 14); camera.lookAt(0, 0, 2); camera.updateMatrixWorld();
+    const checks = vi.spyOn(vfx as unknown as { bodyHit: () => boolean }, 'bodyHit');
+    const budget = 10 * 2 * 96 + 3; // ten radial steps of one mask, plus each burst's centre
+    const slotOf = (m: T.Matrix4) => (Math.hypot(m.elements[12], m.elements[14]) < 1 ? 0 : m.elements[12] < 0 ? 1 : 2);
+    const shown = [Infinity, Infinity, Infinity], m = new T.Matrix4();
+    // A 100 ms catch-up frame first, then 60 Hz.
+    let now = 0.1; vfx.update(0.1, [player], now);
+    for (;;) {
+      expect(checks.mock.calls.length).toBeLessThanOrEqual(budget);
+      const judged = covers.slice(0, 3).map(c => Math.min(28, (c as unknown as { next: number }).next - 1));
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const slot = slotOf(m);
+        // Nothing drawn outside judged cells.
+        const width = Math.abs(ribbons.geometry.getAttribute('params').getW(i));
+        expect(new T.Vector3().setFromMatrixColumn(m, 0).length() * (1 + width * 1.44 * 0.038)).toBeLessThanOrEqual(judged[slot] * 0.125 + 1e-6);
+        shown[slot] = Math.min(shown[slot], now);
+      }
+      // Its flames and flash count as showing too (they fill in from the centre first).
+      const centres = [[0, 0], [-4, 4], [4, 4]];
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        const d = centres.map(([x, z]) => Math.hypot(m.elements[12] - x, m.elements[14] - z)), near = d.indexOf(Math.min(...d));
+        if (d[near] < 3.6 && m.elements[13] > 0) shown[near] = Math.min(shown[near], now);
+      }
+      if (now > 0.3) break;
+      checks.mockClear(); now += 1 / 60; vfx.update(1 / 60, [player], now);
+    }
+    // Every burst is on screen within ~100 ms of landing (the round-robin keeps them all moving).
+    for (const at of shown) expect(at).toBeLessThanOrEqual(0.1 + 1 / 60 + 1e-9);
+  });
+  it('draws the burst whole where there is no physics or level (study pages)', () => {
+    const { covers } = burst({ x: 0, y: 0.3, z: -6 }, { x: 0, y: 1, z: 0 });
+    expect(Math.min(...covers[0].bits)).toBe((1 << 28) - 1); // every cell open
   });
 });

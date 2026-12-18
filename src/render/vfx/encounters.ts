@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
-import type { CoverReach } from './cover';
+import type { BurstMask, CoverReach } from './cover';
 
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
@@ -356,6 +356,29 @@ export class Encounters {
       this.flame(this.p, 0.46 + 0.5 * power, a - 0.64, 0.87);
     }
   }
+  /** Berserk ending: the aura bursts once outward in ink and red and is gone, so the end of invincibility reads. */
+  berserkEnd(pos: Vec3, height: number, t: number) {
+    const p = this.center.copy(pos).addScaledVector(this.eye, -0.41); p.y += height * 0.52;
+    const r = height * (0.6 + 0.6 * (1 - (1 - t) ** 3)), fade = unit(2 * (1 - t));
+    this.ring(p, r, this.eye, this.right, 0.4, tau * 0.9, -0.3, ink, fade);
+    this.ring(p, r * 1.02, this.eye, this.right, 0.5, tau * 0.85, 0.06, scarlet, fade);
+  }
+  /** An ability unlocked at a shrine bell: an ensō brushed round the player on the floor in ink with the
+   * ability's colour as a hairline, and three strokes of that colour rising through it. */
+  unlock(pos: Vec3, normal: Vec3, along: Vec3, t: number, dye: T.Color) {
+    const draw = unit(t * 1.8), fade = unit(2.2 * (1 - t));
+    const n = normal as T.Vector3, a = along as T.Vector3;
+    this.center.copy(pos);
+    this.ring(this.center, 2.2, n, a, 1.9, tau * 0.93 * draw, 0.4, ink, fade, 0.05);
+    this.ring(this.center, 2.26, n, a, 1.9, tau * 0.93 * draw, 0.06, dye, fade, 0.06);
+    for (let i = -1; i <= 1; i++) {
+      const rise = unit(t * 2.5 - 0.3 - 0.15 * Math.abs(i));
+      this.p.copy(pos).addScaledVector(this.right, i * 0.7).addScaledVector(this.eye, -0.3);
+      this.p.y += 0.6 + 1.6 * rise;
+      this.brush(this.p, Stamp.Brush, 1.2 * rise, 0.14, Math.PI / 2 + i * 0.25, ink, fade);
+      this.brush(this.p, Stamp.Brush, 1.0 * rise, 0.05, Math.PI / 2 + i * 0.25, dye, fade);
+    }
+  }
   /** Two broken protective strokes behind the silhouette. Spatter accelerates
    * up and out of the loaded edges; nothing keeps emitting when the flag drops. */
   berserk(pos: Vec3, height: number) {
@@ -363,7 +386,8 @@ export class Encounters {
     p.y += height * 0.52;
     if (this.depth(p) < 0.85) return;
     const t = this.t, r = height * (0.59 + 0.026 * Math.sin(t * 14));
-    this.brush(p, Stamp.Mist, 3.7 * r, 3.5 * r, 0, scarlet, 0.76);
+    // His enrage is ink first: a dark wash with his scarf's red only at the edges (the Bandit King's is vermilion).
+    this.brush(p, Stamp.Mist, 3.4 * r, 3.2 * r, 0, ink, 0.55);
     for (let side = -1; side <= 1; side += 2) {
       const a = (side < 0 ? Math.PI : 0) + t * 3;
       this.ring(p, r, this.eye, this.right, a, 2.86, -0.34, ink);
@@ -398,6 +422,32 @@ export class Encounters {
       this.brush(this.p, Stamp.Brush, h * 0.23, 0.023, 1.57 - side * Math.cos(a) * 0.32, ice, fade * 0.91);
       if (i % 3 === 0) this.brush(this.p, Stamp.Mist, 0.69, 0.94, a, steel, fade * 0.38);
     }
+  }
+  /** The Ink Fire cast: a short loaded stroke of ink and his red pulled forward off the casting hand, with an ember
+   * spark at its tip, over the 0.15 s before the bolt leaves it. */
+  castFlick(hand: Vec3, dir: Vec3, t: number) {
+    const a = this.p.copy(hand).project(this.camera), b = this.w.copy(hand).addScaledVector(dir as T.Vector3, 1).project(this.camera);
+    const angle = Math.atan2(b.y - a.y, (b.x - a.x) * this.camera.aspect);
+    const reach = 0.25 + 0.75 * unit(t * 2.5), fade = unit(2.5 * (1 - t));
+    const mid = this.axis.copy(hand).addScaledVector(dir as T.Vector3, 0.35 * reach);
+    this.brush(mid, Stamp.Mist, 0.9 * reach, 0.6, angle, ink, 0.5 * fade);
+    this.brush(mid, Stamp.Brush, 0.9 * reach, 0.2, angle, ink, fade);
+    this.brush(mid, Stamp.Brush, 0.75 * reach, 0.09, angle, scarlet, fade);
+    this.p.copy(hand).addScaledVector(dir as T.Vector3, 0.7 * reach);
+    this.brush(this.p, Stamp.Star, 0.45, 0.35, angle, ember, fade);
+  }
+  /** The player's Ink Fire bolt: an ink comet with his scarf's red flame and an ember head. */
+  playerBolt(pos: Vec3, vel: Vec3) {
+    const dir = this.axis.copy(vel).normalize();
+    const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
+    for (let i = 6; i >= 0; i--) {
+      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.18);
+      const s = Math.sin(14 * this.t + i * 1.15); p.y += s * i * 0.016;
+      this.brush(p, Stamp.Mist, 0.62, 0.6, i, ink, 0.9 - i * 0.1);
+      this.brush(p, Stamp.Rise, 0.66 - i * 0.08, 0.95 - i * 0.09, angle + Math.PI + 0.3 * s, i > 3 ? ink : scarlet, 1 - i * 0.1);
+    }
+    this.brush(this.p, Stamp.Spill, 0.5, 0.5, this.t * 5, scarlet);
+    this.brush(this.p, Stamp.Star, 0.7, 0.55, angle, ember);
   }
   fireball(pos: Vec3, vel: Vec3) {
     const dir = this.axis.copy(vel).normalize();
@@ -705,21 +755,54 @@ export class Encounters {
     }
   }
   /** An airborne pressure front and radially thrown flames, not a fire patch. */
-  burst(pos: Vec3, r: number, t: number) {
+  burst(pos: Vec3, r: number, t: number, mask: BurstMask) {
+    // The player's Ink Fire burst, in his own colours (ink, his scarf's red, an ember hairline), and honest: every
+    // ring arc, flame and the central flash is drawn only over cells of `mask` (sector × radius) where the burst
+    // can hit a body, filled once at the burst from combat's own rule; gaps stay gaps.
     const spread = 1 - (1 - t) ** 4, alpha = unit(1.65 * (1 - t));
     const p = this.center.copy(pos); p.y += 0.09;
-    this.ring(p, r * spread, y, x, t * 2, tau, -0.18, ink, alpha, 0.19);
-    this.ring(p, r * spread, y, x, t, tau, 0.11, orange, alpha, 0.24);
-    this.ring(p, r * spread, y, x, t, tau, 0.047, bone, alpha, 0.26);
-    this.brush(p, Stamp.Mist, 4.9, 4.65, t, orange, alpha);
-    this.brush(p, Stamp.Star, 3.7, 2.78, t, bone, unit(1.35 - 3 * t));
+    const front = Math.max(0.15, (r - 0.06) * spread) / swell(0.18);
+    this.maskRing(p, front, t * 2, -0.18, ink, alpha, 0.19, mask);
+    this.maskRing(p, front * 0.98, t, 0.11, scarlet, alpha, 0.24, mask);
+    this.maskRing(p, front, t, 0.04, ember, alpha, 0.26, mask);
+    // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
+    // (half-diagonal 1.38 × `heart`).
+    let heart = 1.6;
+    while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
+    if (heart > 0.15) {
+      this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
+      this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
+    }
     for (let i = 0; i < 21; i++) {
-      const angle = i * 2.39996, d = r * spread * (0.62 + Math.cos(i * 11) * 0.23);
-      const h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
-      this.p.copy(p); this.p.x += d * Math.sin(angle); this.p.z += d * Math.cos(angle);
+      const angle = i * 2.39996, d = front * (0.62 + Math.cos(i * 11) * 0.23);
+      let h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
+      this.p.copy(p); this.p.x += d * Math.cos(angle); this.p.z -= d * Math.sin(angle);
       this.p.y += 0.24 * h + t * Math.cos(i * 3);
+      // A flame is a camera-facing puff about h across: it shrinks to fit inside hittable cells, or is left out.
+      const uv = mask.map(this.p.x, this.p.z), rc = Math.hypot(uv.u, uv.v), theta = Math.atan2(uv.v, uv.u);
+      const rho = h * 0.75, fit = mask.fit(theta, rc, rho) / rho;
+      if (fit < 0.3) continue;
+      h *= fit;
       this.brush(this.p, Stamp.Mist, h, h, angle, smoke, alpha);
-      this.flame(this.p, h, -0.9 * Math.sin(angle), alpha);
+      this.brush(this.p, Stamp.Rise, h * 0.8, h, -0.9 * Math.sin(angle), i % 3 ? scarlet : ink, alpha);
+      this.brush(this.p, Stamp.Rise, h * 0.4, h * 0.55, -0.9 * Math.sin(angle), ember, alpha);
+    }
+  }
+  /** A flat ring (basis X, up × X) at radius `r`, drawn only over sectors whose cells cover its whole rendered
+   * band, from its inner edge `r·(1 − |width|)` to its swollen outer edge `r·swell(width)`. */
+  private maskRing(c: T.Vector3, r: number, start: number, width: number, color: T.Color, alpha: number, lift: number, mask: BurstMask) {
+    const r0 = r * (1 - Math.abs(width)), r1 = r * swell(width), count = mask.sectors, w = mask.width;
+    let dead = -1;
+    for (let k = 0; k < count; k++) if (!mask.clear(k, r0, r1)) { dead = k; break; }
+    if (dead < 0) { this.ring(c, r, y as T.Vector3, x as T.Vector3, start, tau, width, color, alpha, lift); return; }
+    for (let step = 1, from = -1; step <= count; step++) {
+      const k = (dead + step) % count, live = mask.clear(k, r0, r1);
+      if (live && from < 0) from = k;
+      if (from >= 0 && (!live || step === count)) {
+        const end = live ? k + 1 : k, arc = (((end - from) % count) + count) % count * w;
+        this.ring(c, r, y as T.Vector3, x as T.Vector3, from * w, arc, width, color, alpha, lift);
+        from = -1;
+      }
     }
   }
   step(pos: Vec3, dir: Vec3, t: number, arrival: boolean) {
