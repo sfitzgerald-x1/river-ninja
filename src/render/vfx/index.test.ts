@@ -495,13 +495,13 @@ describe('arena signals', () => {
     bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: a.pos, duration: 0.5 });
     const translate = vi.fn(), scale = vi.fn(); ctx.translate = translate; ctx.scale = scale;
     vfx.update(0.2, [a], 0.2); vfx.drawScreen(ctx, 960, 540, 0.2, vi.fn());
-    expect(stamps.count).toBe(3 * 19); // no extra actor-anchored windup stamp
+    expect(stamps.count).toBe(3 * 23); // no extra actor-anchored windup stamp
     expect(new Set(translate.mock.calls.map(([x]) => x)).size).toBe(3);
     const sizes = scale.mock.calls.map(([size]) => size).filter(size => size > 1);
     expect(sizes).toHaveLength(3); expect(new Set(sizes).size).toBe(1);
     for (let i = 0; i < 3; i++) if (i !== real) bus.emit('teleportCancelled', { actorId: 2, portalId: i, pos, reason: 'feint' });
     a.anim = 'portal'; a.telegraph = undefined;
-    vfx.update(0, [a], 0.2); expect(stamps.count).toBe(19); expect(drops.count).toBe(0);
+    vfx.update(0, [a], 0.2); expect(stamps.count).toBe(23); expect(drops.count).toBe(0);
     const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(real - 1);
     vfx.update(0.01, [a], 0.61); expect(drops.count).toBe(28);
   });
@@ -512,14 +512,14 @@ describe('arena signals', () => {
       phase: 'appear', from: pos, to: v3(portalId - 1, 0, -6), duration: 0.6 });
     for (const portalId of [1, 2]) bus.emit('teleportCancelled', { actorId: 2, portalId, pos, reason: 'feint' });
     for (const id of [0, 1, 2]) open(2, id);
-    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(19);
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(23);
     const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(-1);
     const other = windup('shogun'); other.id = 3; vfx.update(0, [other], 0.1);
-    open(3, 1); vfx.update(0, [], 0.1); expect(stamps.count).toBe(38);
+    open(3, 1); vfx.update(0, [], 0.1); expect(stamps.count).toBe(46);
     vfx.update(1, [], 1.1);
     bus.emit('teleport', { actorId: 2, phase: 'vanish', from: pos, to: pos, duration: 0.1 });
     for (const id of [0, 1, 2]) open(2, id);
-    vfx.update(0.1, [], 1.2); expect(stamps.count).toBe(57);
+    vfx.update(0.1, [], 1.2); expect(stamps.count).toBe(69);
   });
   it.each(['runStart', 'bossDisengaged'] as const)('clears early cancellations at %s including an omitted exit zero', reset => {
     const { vfx, bus, stamps } = harness();
@@ -529,7 +529,7 @@ describe('arena signals', () => {
     vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(0);
     if (reset === 'runStart') bus.emit('runStart', { at: 0 });
     else bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(19);
+    engage(); open(); vfx.update(0.1, [], 0.2); expect(stamps.count).toBe(23);
   });
   it('keeps both in-frame warnings above the phase plaque without shifting their bearing', () => {
     const { vfx, bus, ctx, camera } = harness();
@@ -552,9 +552,9 @@ describe('arena signals', () => {
     for (const [actorId, portalId] of [[2, 0], [2, 1], [3, 0]]) bus.emit('teleport', {
       actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
     bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'interrupted' });
-    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(38);
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(46);
     bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
-    vfx.update(0, [], 0.1); expect(stamps.count).toBe(19);
+    vfx.update(0, [], 0.1); expect(stamps.count).toBe(23);
   });
   it('expands the unlock ring at the bell, not the moving player', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
@@ -629,7 +629,8 @@ describe('four-boss signals', () => {
       for (const exposed of [false, true, true, false]) {
         fill.mockClear(); boss.exposed = exposed; vfx.update(0.02, [boss], 1);
         vfx.drawScreen(ctx, 960, 560, 1, () => ({ visible: true, x: 480, y: 190 }));
-        expect(ribbons.count).toBe(Number(exposed)); expect(fill).toHaveBeenCalledTimes(Number(exposed));
+        // The Ronin's opening adds a ground ring (a dark wash, then frost and ice draining) under the seal's countdown.
+        expect(ribbons.count).toBe(exposed ? (id === 'hollowRonin' ? 4 : 1) : 0); expect(fill).toHaveBeenCalledTimes(Number(exposed));
       }
     }
   });
@@ -1693,5 +1694,91 @@ describe('ground sampler reuse', () => {
       expect(profiles[j]).toBeCloseTo(0.5, 6);
       expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
     }
+  });
+});
+describe('Hollow Ronin', () => {
+  const cold = '2b3a50', black = '0d0e12';
+  const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'The Hollow Ronin', fortId: 3 });
+  const view = (id: number, extra: Partial<CharacterView>) => ({ ...windup('shogun'), id, anim: 'idle', pos: v3(0, 0, -5), ...extra } as CharacterView);
+  /** The colour of the first (body) crescent a swipe by `ownerId` paints. */
+  const cutColour = (ownerId: number, views: CharacterView[], ronin = true) => {
+    const { bus, vfx, ribbons } = harness(); if (ronin) engage(bus);
+    vfx.update(0, views, 0);
+    bus.emit('swipe', { ownerId, pos: v3(0, 1, -5), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2.6, arc: 2, comboIndex: 0 } as GameEvents['swipe']);
+    vfx.update(0.05, views, 0.05);
+    const c = new T.Color(); ribbons.getColorAt(0, c); return c.getHexString(); // instance colours are float32
+  };
+  it('cuts in cold blue-grey ink for him and his phantoms; black for the player, the Shogun and other phantoms', () => {
+    const player = { ...view(1, {}), kind: 'ninja' } as CharacterView;
+    const ronin = view(2, { boss: 'hollowRonin' }), phantom = { ...view(7, {}), kind: 'ninja', ninjaClass: 'phantom' } as CharacterView;
+    expect(cutColour(2, [ronin])).toBe(cold);
+    expect(cutColour(7, [ronin, phantom])).toBe(cold);
+    expect(cutColour(1, [player, ronin])).toBe(black);
+    expect(cutColour(7, [phantom], false)).toBe(black); // a phantom away from his fight
+    expect(cutColour(2, [view(2, { boss: 'shogun' })], false)).toBe(black);
+  });
+  it('marks his opening with a frost ring on the floor under him that drains as the window closes', () => {
+    const { bus, vfx, ribbons } = harness(); engage(bus);
+    vfx.setGroundSampler(() => ({ y: 1.5, normal: { x: 0, y: 1, z: 0 } }));
+    const ronin = view(2, { boss: 'hollowRonin', exposed: true, pos: v3(0, 1.5, -5) });
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4();
+    const frost = () => {
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const r = new T.Vector3().setFromMatrixColumn(m, 0).length();
+        if (Math.abs(r - 1.16) < 1e-3) return { y: m.elements[13], arc: Math.abs(params.getZ(i)) };
+      }
+      return undefined;
+    };
+    vfx.update(0.02, [ronin], 1); const early = frost()!;
+    expect(early.y).toBeCloseTo(1.5, 5); expect(early.arc).toBeGreaterThan(6);
+    vfx.update(0.45, [ronin], 1.45); expect(frost()!.arc).toBeLessThan(early.arc * 0.6);
+  });
+  it('unravels him in spirit ink right at the portal the mechanics opened', () => {
+    const { bus, vfx, stamps } = harness(); engage(bus);
+    const to = v3(3, 0, -7);
+    bus.emit('teleport', { actorId: 2, phase: 'vanish', from: to, to: v3(-3, 0, -7), duration: 0.3 });
+    vfx.update(0.1, [view(2, { boss: 'hollowRonin', pos: to })], 0.1);
+    const m = new T.Matrix4();
+    expect(stamps.count).toBeGreaterThan(15);
+    for (let i = 0; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, m);
+      expect(Math.hypot(m.elements[12] - to.x, m.elements[14] - to.z)).toBeLessThan(1.5);
+    }
+  });
+  it('blinks his phantoms in his cold ink, and other phantoms in the usual black and red', () => {
+    for (const ronin of [true, false]) {
+      const { bus, vfx } = harness(); if (ronin) engage(bus);
+      const phantom = { ...view(7, {}), kind: 'ninja', ninjaClass: 'phantom' } as CharacterView;
+      vfx.update(0, [phantom], 0);
+      bus.emit('teleport', { actorId: 7, phase: 'appear', from: v3(0, 0, -5), to: v3(2, 0, -6), duration: 0.4 });
+      const s = (vfx as unknown as { strokes: { type: string; life: number; color: T.Color }[] }).strokes.find(x => x.life && x.type === 'appear')!;
+      expect(s.color.getHexString()).toBe(ronin ? 'b8e6f2' : '0d0e12');
+    }
+  });
+});
+describe('Dragon Empress release', () => {
+  it('ties a fan of bolts to her palm with one flick from the palm to their shared origin', () => {
+    const { bus, vfx, stamps } = harness();
+    const empress = { ...windup('shogun'), boss: 'dragonEmpress', anim: 'cast', pos: v3(0, 0, -6), yaw: Math.PI } as CharacterView;
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    vfx.update(0, [empress], 0);
+    const origin = v3(0, 1.3, -6);
+    for (let i = 0; i < 5; i++) bus.emit('throw', { ownerId: 2, projectileId: 40 + i, kind: 'fireBolt', pos: origin, vel: v3(Math.sin(i - 2), 0, 8) });
+    vfx.update(0.1, [empress], 0.1);
+    const strokes = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes;
+    expect(strokes.filter(s => s.life && s.type === 'handoff')).toHaveLength(1);
+    // Her palm for yaw π: local (−0.407, 1.549, 0.368) → world (0.407, 1.549, −6.368).
+    const palm = v3(0.407, 1.549, -6.368), m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+    let flicks = 0;
+    for (let i = 0; i < stamps.count; i++) {
+      if (params.getY(i) !== Stamp.Brush) continue;
+      stamps.getMatrixAt(i, m);
+      const p = new T.Vector3().setFromMatrixPosition(m), seg = new T.Vector3().subVectors(origin, palm);
+      const u = new T.Vector3().subVectors(p, palm).dot(seg) / seg.lengthSq();
+      const off = new T.Vector3().subVectors(p, palm).addScaledVector(seg, -u).length();
+      if (off < 1e-3 && u > 0 && u <= 1) flicks++;
+    }
+    expect(flicks).toBe(3); // scarlet, orange and the ember core, all on the palm → origin line
   });
 });

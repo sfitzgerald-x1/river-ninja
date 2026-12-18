@@ -11,12 +11,21 @@ const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember =
  * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
 const shockInk = 0.34, shockRim = 0.07;
 export const swell = (w: number) => 1 + Math.abs(w) * 1.44 * 0.038;
+/** The Dragon Empress's right palm on her held cast pose, as Characters measured it in her frame: local x −0.407
+ * (her right), y 1.549, z +0.368 (forward); local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for her yaw. */
+export function empressPalm(pos: Vec3, yaw: number, out: T.Vector3) {
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  out.set(pos.x - 0.407 * c + 0.368 * s, pos.y + 1.549, pos.z + 0.407 * s + 0.368 * c);
+  return out;
+}
 const crimson = new T.Color('#8e0f1c'), vermilion = new T.Color('#ff3d12');
 export interface Support { y: number; nx: number; ny: number; nz: number }
 const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
 // The charge clock's brush layers: width (m), lift along the normal (m), colour.
 const RING_LAYERS = [[0.46, 0.05, new T.Color('#1b1315')], [0.28, 0.055, new T.Color('#d21e0a')], [0.1, 0.06, new T.Color('#ffce59')]] as const;
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
+/** The Hollow Ronin's spirit body: slate-grey ink with a cold indigo depth, under his blue wisps. */
+const slate = new T.Color('#4a5a70'), wraith = new T.Color('#1a2233'), frost = new T.Color('#b8e6f2');
 const bronze = new T.Color('#e48b40');
 const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
@@ -198,13 +207,11 @@ export class Encounters {
    * `arch` latches the side the dragon arches to (±1) for the whole cast; pass 0
    * to choose one. Returns the side used. */
   dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number, arch = 0) {
-    const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
+    const t = this.t;
     // Right palm as Characters measured it on the held cast pose, in her frame:
     // local x −0.407 (her right), y 1.549, z +0.368 (forward).
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
-    const palm = this.center.copy(pos);
-    palm.x += -0.407 * c + 0.368 * s; palm.z += 0.407 * s + 0.368 * c;
-    palm.y += 1.549; // the measured palm, whatever her collision height
+    const palm = empressPalm(pos, yaw, this.center);
     const grow = 0.25 + 0.75 * unit(power * 1.4), n = 16;
     // An S rising from the palm and arching over, as in the reference: the body
     // climbs, then levels out so the head turns side-on and its open jaw reads in
@@ -400,7 +407,10 @@ export class Encounters {
     this.brush(this.p, Stamp.Spill, 0.69, 0.69, this.t * 5, orange);
     this.brush(this.p, Stamp.Star, 0.91, 0.71, angle, bone);
   }
-  exposed(pos: Vec3, height: number, fraction: number) {
+  /** The Hollow Ronin's opening right after a teleport: the seal over his head, and on the ground at his feet a
+   * pale frost ring that drains as the window closes, so the cue reads at a glance from anywhere around him.
+   * `ground` is the floor under him; without it (other bosses' openings) only the seal is drawn. */
+  exposed(pos: Vec3, height: number, fraction: number, ground?: number) {
     const p = this.p.copy(pos); p.y += height + 0.35;
     const remaining = unit(fraction);
     this.brush(p, Stamp.Mist, 1.42, 1.1, 0, steel, 0.84);
@@ -410,18 +420,38 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.54, 0.11, i * 0.79, bone);
     }
     this.ring(p, 0.38, this.eye, this.right, 1.57, -tau * remaining, 0.088, bone);
+    if (ground === undefined) return;
+    // The ground ring: a dark wash, then frost draining clockwise with the time left.
+    const g = this.center.copy(pos); g.y = ground;
+    const pulse = 0.85 + 0.15 * Math.sin(this.t * 10);
+    this.ring(g, 1.2, y as T.Vector3, x as T.Vector3, 0, tau, 0.3, wraith, 0.8, 0.05);
+    this.ring(g, 1.16, y as T.Vector3, x as T.Vector3, this.t * 0.6, tau * remaining, 0.16, ice, pulse, 0.06);
+    this.ring(g, 1.2, y as T.Vector3, x as T.Vector3, this.t * 0.6, tau * remaining, 0.045, frost, pulse, 0.065);
   }
-  /** A disappearing boss pulls cold trailing curls inwards. Arrival reverses them. */
+  /** A teleporting Hollow Ronin comes apart into the same spirit ink as his body: slate and indigo strands
+   * unravelling up out of a cold wash (vanish), or winding back down into him (arrival), with a few blue wisps.
+   * Drawn exactly where the mechanics put the portal. */
   spectral(pos: Vec3, strength: number, arriving: boolean) {
     const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
-    this.brush(p, Stamp.Mist, 2.78, 3.87, 0, steel, strength);
-    this.brush(p, Stamp.Rift, 1.64, 3.54, 0.27, ice, strength);
-    this.brush(p, Stamp.Brush, 3.3, 0.17, 1.84, bone, strength);
-    for (let i = 0; i < 16; i++) {
-      const angle = i * 2.4 + t, radius = strength * (0.63 + 0.19 * Math.cos(i));
+    this.brush(p, Stamp.Mist, 2.7, 3.9, 0, wraith, strength);
+    this.brush(p, Stamp.Rift, 1.6, 3.6, 0.27, slate, strength);
+    this.brush(p, Stamp.Rift, 0.9, 3.2, 0.25, ice, 0.85 * strength);
+    this.brush(p, Stamp.Rift, 0.4, 2.9, 0.24, frost, strength);
+    this.brush(p, Stamp.Brush, 3.0, 0.14, 1.84, bone, 0.8 * strength);
+    // Unravelling strands: long thin ink pulls spiralling up and outward as he goes (inward as he comes).
+    for (let i = 0; i < 10; i++) {
+      const u = i / 10, angle = i * 2.4 + t * 0.6;
+      const radius = strength * (0.35 + 0.55 * u);
       this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
-      this.p.y += 0.42 + i * 0.114;
-      this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
+      this.p.y += 0.35 + 2.1 * u;
+      this.brush(this.p, Stamp.Brush, 1.1 - 0.45 * u, 0.11 + 0.06 * (i % 2), 1.2 + 0.5 * Math.sin(angle), i % 3 ? slate : wraith, strength);
+    }
+    // Blue wisps, fewer and cooler than before: the spirit fire on his body.
+    for (let i = 0; i < 8; i++) {
+      const angle = i * 2.4 + t, radius = strength * (0.55 + 0.2 * Math.cos(i));
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.5 + i * 0.22;
+      this.brush(this.p, Stamp.Rise, 0.48, 1.15, -0.18 + 0.44 * Math.sin(angle), i % 2 ? blue : ice, 0.85 * strength);
     }
   }
   /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
@@ -512,6 +542,20 @@ export class Encounters {
       this.brush(this.p, Stamp.Brush, length * 1.08, width * 1.35, lean, ink, 0.55 * flare);
       this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
     }
+  }
+  /** The Empress's release: a short flame-ink flick from her palm to where her bolts actually start, drawn out
+   * from the palm over the first quarter of its life and then drying. Purely visual: the bolts' own origin and
+   * hit volumes are untouched. */
+  handoff(from: Vec3, to: Vec3, t: number) {
+    const a = this.p.copy(from).project(this.camera), b = this.w.copy(to).project(this.camera);
+    if (a.z > 1 || b.z > 1) return;
+    const angle = Math.atan2(b.y - a.y, (b.x - a.x) * this.camera.aspect);
+    const reach = unit(t * 4), fade = unit(1.6 * (1 - t)), len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) * reach;
+    if (len < 0.02) return;
+    const mid = this.axis.copy(to).sub(from).multiplyScalar(reach / 2).add(from);
+    this.brush(mid, Stamp.Brush, len * 1.1, 0.16, angle, scarlet, fade);
+    this.brush(mid, Stamp.Brush, len, 0.08, angle, orange, fade);
+    this.brush(mid, Stamp.Brush, len * 0.8, 0.035, angle, ember, fade);
   }
   flyingCleaver(pos: Vec3, vel: Vec3) {
     const p = this.p.copy(pos);
