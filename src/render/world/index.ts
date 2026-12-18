@@ -33,6 +33,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private rustle?: ReturnType<typeof ambushRustle>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
+  private formMaterial: T.ShaderMaterial | null = null;
   private gates = new Map<number, SlidingGate>();
   private rites?: FortRites;
   private unbindCaches?: () => void;
@@ -157,7 +158,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
-    const formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = this.formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
     let plainInstances: T.ShaderMaterial | undefined, tintedInstances: T.ShaderMaterial | undefined;
@@ -287,6 +288,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.forest.dispose(); this.forest = undefined;
     }
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
+    // The original owns the inkMap lease even if only its clones were drawn.
+    if (this.formMaterial) resources.add(this.formMaterial);
+    this.formMaterial = null;
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);
       if (mesh.customDepthMaterial) resources.add(mesh.customDepthMaterial);

@@ -56,7 +56,7 @@ describe('ascent kit',()=>{
     for(const finish of [2,3,4,5]) expect(c.array.some((v,i)=>i%4===3&&v===finish)).toBe(true);
     g.dispose(); (mesh.material as T.Material).dispose();
   });
-  it('caps a mossy toro at 2.6 m with four amber windows and a buried foot',()=>{
+  it('caps a mossy toro at 2.15 m with four amber windows and a buried foot',()=>{
     const forms=new Forms();
     const slope=new Heightfield(terrainFromFn(-2,-2,.25,17,17,(x,z)=>.69*x-.53*z));
     const decor={id:31,kind:'stoneLantern' as const,tag:'toro',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:13};
@@ -76,7 +76,7 @@ describe('ascent kit',()=>{
     forms.solid(solid,slope);
     forms.decor(decor,slope,[solid]);
     const g=forms.geometry();g.computeBoundingBox();
-    expect(g.boundingBox!.max.y).toBeCloseTo(2.6,3);
+    expect(g.boundingBox!.max.y).toBeCloseTo(2.15,3);
     expect(g.boundingBox!.min.y).toBeLessThan(-.61);
     const c=g.attributes.color,p=g.attributes.position;
     const glowing=new Set<string>();let moss=0;
@@ -108,6 +108,24 @@ describe('ascent kit',()=>{
     }
     throw new Error('missed the shaft');
   });
+  it('supports a falling player at the visible stone, including diagonal overlaps with the finial',()=>{
+    const physics=new PhysicsWorld(level), lamp=level.solids.find(s=>s.id===10000)!;
+    const {min,max}=lamp.box, x=(min.x+max.x)/2, z=(min.z+max.z)/2;
+    const f=new Forms();f.solid(lamp,field);
+    const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=f.mesh(mat);
+    const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
+    for(const offset of [.6,.45,.3,0]) for(let j=0;j<24;j++) {
+      const a=j*Math.PI/12, pos={x:x+offset*Math.cos(a),y:max.y+1,z:z+offset*Math.sin(a)};
+      ray.ray.origin.copy(pos);
+      const stone=ray.intersectObject(mesh)[0].point.y;
+      const body={pos,...BODY_SIZE.player,vel:{x:0,y:-4,z:0}};
+      let landed=false;
+      for(let i=0;i<25 && !landed;i++) landed=physics.moveAndCollide(body,1/60).grounded;
+      expect(landed).toBe(true);
+      expect(Math.abs(pos.y-stone),`r=${offset}, angle=${j*15}°`).toBeLessThan(.075);
+    }
+    mesh.geometry.dispose();mat.dispose();
+  });
   it('matches the narrow shafts and wide eaves of all eight torii-walk lights to separate cylinders',()=>{
     const physics=new PhysicsWorld(level),lights=level.solids.filter(s=>s.tag==='toro');
     expect(lights).toHaveLength(8);
@@ -116,9 +134,11 @@ describe('ascent kit',()=>{
       const d=level.decor.find(d=>d.tag==='toro' && d.pos.x===x && d.pos.z===z)!;
       const shade=level.solids.find(t=>t.tag==='toro-eave' && Math.abs(t.box.min.x+.67-x)<.001 && Math.abs(t.box.min.z+.67-z)<.001)!;
       expect(shade.box.min.y).toBeCloseTo(max.y,5);
-      const forms=new Forms();forms.solid(s,field);forms.solid(shade,field);forms.decor(d,field,lights);
+      const cap=level.solids.find(t=>t.tag==='toro-cap' && Math.abs(t.box.min.x+.07-x)<.001 && Math.abs(t.box.min.z+.07-z)<.001)!;
+      expect(cap.box.min.y).toBeCloseTo(shade.box.max.y,5);
+      const forms=new Forms();forms.solid(s,field);forms.solid(shade,field);forms.solid(cap,field);forms.decor(d,field,lights);
       const g=forms.geometry();g.computeBoundingBox();
-      expect(g.boundingBox!.max.y).toBeCloseTo(shade.box.max.y,4);
+      expect(g.boundingBox!.max.y).toBeCloseTo(cap.box.max.y,4);
       const p=g.attributes.position, radius=(max.x-min.x)/2;
       const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=new T.Mesh(g,mat);
       let eave=0;

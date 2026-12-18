@@ -184,3 +184,34 @@ describe('job 3.4: the separation push of an airborne body', () => {
     });
   }
 });
+
+describe('job 3.5: the player Fire and the kerb', () => {
+  it('the Fire (18 + 25 poise, 10 m/s push) toward deep water: an ordinary non-heavy hit, the push never carries it in', () => {
+    const { w, ph } = one([{ id: 7500, kind: 'deepWater', box: box3(-6, -2, 5.2, 6, 0.6, 12) }]);
+    const hp0 = (ph as unknown as { hp(): number }).hp();
+    deliverHit(w.ctx(), ph as never, { ...makeHit(w.player as never, ph as never, { kind: 'fire', damage: 18, poiseDamage: 25, heavy: false, knockback: 0 }), thrown: true, knockback: { x: 0, y: 0, z: 10 } } as HitInfo);
+    let overlap = 0;
+    for (let i = 0; i < steps(1.5); i++) {
+      w.step();
+      if (w.sim.physics.inZone(ph.bounds(), 'deepWater')) overlap++;
+    }
+    expect(overlap).toBe(0);
+    expect((ph as unknown as { hp(): number }).hp()).toBeLessThan(hp0);
+  });
+  it('GUARD (not a repro — the phantom\'s separation stops at the kerb face, so the blades\' kerb case cannot be produced here): the player overlapping it at x −0.35 beside a 0.36 m kerb under a kill slab (y 1.90–2.02): 0 overlap frames, not dead', async () => {
+    const { setupReal } = await import('./testkit');
+    // (the enemies reviewer's case: the player overlapping it at x −0.35, so separation pushes it at once toward the kerb)
+    const level = flatLevel([{ id: 9500, box: box3(0.4, 0, 2, 4, 0.36, 6), material: 'stone', tag: 'kerb' }], [{ id: 7501, kind: 'killVolume', box: box3(0.4, 1.9, 2, 4, 2.02, 6) }]);
+    const w = setupReal([spawn(601, at(0, 0, 4), Math.PI)], at(-0.35, 0, 4), level, Math.PI / 2);
+    w.run(0.05);
+    const ph = w.enemies[0] as unknown as Ph;
+    let overlap = 0;
+    for (let i = 0; i < steps(2.5); i++) {
+      const p = w.player.pos;
+      w.step({ ...emptyInput(), move: { x: 0, y: 1 }, cameraYaw: Math.atan2(ph.pos.x - p.x, ph.pos.z - p.z) });
+      if (w.sim.physics.inZone(ph.bounds(), 'killVolume')) overlap++;
+    }
+    expect(overlap).toBe(0);
+    expect((ph as unknown as { isDead(): boolean }).isDead()).toBe(false); // (alive() is false while it vanishes into a portal)
+  });
+});
