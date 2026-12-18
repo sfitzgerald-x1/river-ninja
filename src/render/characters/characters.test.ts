@@ -124,6 +124,49 @@ describe('3D character renderer', () => {
       armour.dispose();
     },
   );
+  it('keeps the Shogun scarf above a player at rear contact through slam and recovery', () => {
+    const { radius, height } = BODY_SIZE.shogun;
+    const player = BODY_SIZE.player;
+    const rig = new Rig(library, 'shogun');
+    const brush = brushTexture();
+    const scarf = new Scarf(washes(brush), false, true);
+    const v: CharacterView = { ...hero(), kind: 'shogun', height, telegraph: 'slam' };
+    const rear = -(radius + player.radius);
+    const halfWidth = scarf.mesh.material.uniforms.width.value;
+    const spline = scarf.mesh.geometry.attributes.position;
+    const anchor = new T.Vector3(),
+      sample = new T.Vector3();
+    let time = 0;
+    for (const [anim, duration] of [
+      ['windup', 0.9],
+      ['slam', 0.12],
+      ['recover', 1.3],
+    ] as const) {
+      v.anim = anim;
+      let clearance = Infinity;
+      for (let i = 0; i * FIXED_DT < duration; i++) {
+        v.animTime = i * FIXED_DT;
+        v.animProgress = v.animTime / duration;
+        rig.pose(v, FIXED_DT);
+        anchor.set(0, 0, -0.52).applyMatrix4(rig.parts.neck.matrixWorld);
+        time += FIXED_DT;
+        scarf.update(v, anchor, 0, FIXED_DT, time);
+        expect(scarf.points.at(-1)!.y).toBeGreaterThan(player.height + halfWidth);
+        // The shader expands the camera-facing strip on both sides of each
+        // spline point. Allow the full half-width in both axes for any view.
+        for (let j = 0; j < spline.count; j += 2) {
+          sample.fromBufferAttribute(spline, j).add(scarf.mesh.position);
+          if (Math.hypot(sample.x, sample.z - rear) <= player.radius + halfWidth)
+            clearance = Math.min(clearance, sample.y - halfWidth - player.height);
+        }
+      }
+      expect.soft(clearance, anim).toBeGreaterThanOrEqual(0);
+      expect.soft(Number.isFinite(clearance), anim).toBe(true);
+    }
+    rig.dispose();
+    scarf.dispose();
+    brush.dispose();
+  });
   it.each(['wallRun', 'climb', 'wallRunUp'] as const)('plants %s contact surfaces on both wall sides', (anim) => {
     const v = hero(),
       r = new Rig(library, 'player'),
