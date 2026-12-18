@@ -520,3 +520,46 @@ describe('M-RETURN 8: an exempt body is not walked through; only the bodies that
     expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
   });
 });
+
+describe('M-RETURN 9: several exempt bodies are clipped together — no overlap deepens', () => {
+  const lvl = (l: Level) => {
+    flatLevel([])(l);
+    l.zones = [{ id: 9901, kind: 'killVolume', box: box3(0, -2, -50, 12, 4, 50) } as Zone];
+  };
+  const body = (r: Rig, id: number, x: number, z: number, kind: 'ninja' | 'shogun') => {
+    const d = new TrainingDummy({ id, pos: { x, y: 0.001, z }, kind } as never);
+    (d as unknown as { update: () => void }).update = () => {};
+    r.sim.add(d as unknown as Actor);
+    return d;
+  };
+  const run = (bodies: [number, number, number, 'ninja' | 'shogun'][]) => {
+    const r = rig({ x: -0.351, y: 0, z: 0 }, { level: lvl });
+    const ds = bodies.map(([id, x, z, kind]) => body(r, id, x, z, kind));
+    r.step({});
+    const d0 = ds.map((d) => Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z));
+    const worst = ds.map(() => 0);
+    let inHazard = 0;
+    for (let k = 0; k < 40; k++) {
+      r.step({ yaw: -Math.PI / 2, down: ['forward', 'sprint'] });
+      ds.forEach((d, j) => (worst[j] = Math.max(worst[j], d0[j] - Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z))));
+      if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inHazard++;
+    }
+    return { worst, inHazard };
+  };
+  const boss: [number, number, number, 'shogun'] = [77, -0.891, 0.935307, 'shogun'];
+  const ninja: [number, number, number, 'ninja'] = [78, -0.641, -0.502295, 'ninja'];
+  for (const [name, order] of [['boss first', [boss, ninja]], ['ninja first', [ninja, boss]]] as const)
+    it(`the reviewer's boss + ninja at the bank (${name}): sprinting inland deepens neither overlap by more than 1 mm`, () => {
+      const { worst, inHazard } = run(order as never);
+      for (const w of worst) expect(w).toBeLessThanOrEqual(0.001);
+      expect(inHazard).toBe(0);
+    });
+  it('three exempt bodies round him: no overlap deepens; he can still leave sideways', () => {
+    const sum = BODY_SIZE.player.radius + 0.35 - 0.12;
+    const at = (deg: number): [number, number] => [-0.351 - Math.cos((deg * Math.PI) / 180) * sum, Math.sin((deg * Math.PI) / 180) * sum];
+    const [a, b, c] = [at(50), at(-50), at(0)];
+    const { worst, inHazard } = run([[81, a[0], a[1], 'ninja'], [82, b[0], b[1], 'ninja'], [83, c[0], c[1], 'ninja']]);
+    for (const w of worst) expect(w).toBeLessThanOrEqual(0.001);
+    expect(inHazard).toBe(0);
+  });
+});
