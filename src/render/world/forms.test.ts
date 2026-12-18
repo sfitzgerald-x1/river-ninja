@@ -77,8 +77,9 @@ describe('collidable ink architecture', () => {
     const mesh = meshFor({ box: box3(-.5, -.6, -.5, .5, 5.78, .5), tag: 'trunk', id: 39, material: 'bamboo' });
     const through = (x: number) => new T.Raycaster(new T.Vector3(x, 1, 2), new T.Vector3(0, 0, -1)).intersectObject(mesh);
     expect(through(0).length).toBeGreaterThanOrEqual(3);
-    expect(through(.2)).toHaveLength(0);
-    expect(through(-.2)).toHaveLength(0);
+    // The new ring has canes at ±.20; the first gap is beside the centre cane.
+    expect(through(.095)).toHaveLength(0);
+    expect(through(-.095)).toHaveLength(0);
     expect(through(.4).length).toBeGreaterThan(0);
     expect(through(-.4).length).toBeGreaterThan(0);
     mesh.geometry.dispose();

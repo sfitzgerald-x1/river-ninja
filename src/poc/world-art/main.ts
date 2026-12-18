@@ -110,6 +110,14 @@ if (valley === 'autumn') {
 if (valley === 'thicket') level.zones.push({ id: 800018, kind: 'thicket', box: {
   min: { x: 42, y: 0, z: -5 }, max: { x: 63, y: 12, z: 23 },
 } });
+// A thin solid plus the existing wider interaction zone should paint just
+// one curtain. Inspect the crease and silhouette at climbing distance.
+const ivyZone = level.zones.find(z => z.kind === 'climb' && z.tag === 'vine');
+if (valley === 'ivy' && ivyZone) {
+  const { min, max } = ivyZone.box;
+  level.solids.push({ id: 800019, material: 'vine', climbable: true,
+    box: { min: { ...min, x: max.x-.18 }, max: { ...max } } });
+}
 // Optional fixture for pre-gate valley revisions, where entrance 0 is the throat.
 if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= fort.entrances[0];
 world.init(level, stage.scene, stage.renderer);
@@ -187,7 +195,19 @@ function visit(name: string) {
   overlay.classList.add('hidden');
   if (name === 'autumn') return frame(-54, terrain.height(-54,-272)+1.83, -272, .04, .214, 68);
   if (name === 'thicket') name = 'canes';
+  if (name === 'ivy' && ivyZone) {
+    const { min, max } = ivyZone.box;
+    return frame(max.x-1.48, (min.y+max.y)*.5, min.z+1.1, 1.32, .21, 66);
+  }
   if (name === 'vines') return frame(56.1, 7.23, 38, 1.36, .46, 66);
+  if (name === 'clump') {
+    const clump = level.solids.filter(s => s.tag === 'trunk' && s.material === 'bamboo')
+      .sort((a,b) => (b.box.max.x-b.box.min.x) - (a.box.max.x-a.box.min.x))[0];
+    if (clump) {
+      const { min, max } = clump.box;
+      return frame((min.x+max.x)/2-2.35, min.y+2.8, (min.z+max.z)/2-2.35, Math.PI/4, -.29, 63);
+    }
+  }
   if (name === 'boulders') return frame(-81.4, terrain.height(-81.4,-94)+2.8, -94, -.735, -.287, 58);
   if (name === 'stepping') return frame(-5.9, 2.93, -128.3, 1.16, -.215, 61);
   if (name === 'overview') return frame(0, 560, -560, 0, -.751, 50);

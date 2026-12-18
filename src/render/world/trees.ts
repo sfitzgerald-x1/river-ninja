@@ -69,6 +69,49 @@ export class Strokes {
     }
   }
 
+  // Climbing-distance foliage. Curl two uneven lobes down from a narrow,
+  // raised midrib, then sweep them back into a single bent brush tip.
+  ivy(a: T.Vector3, b: T.Vector3, angle: number, width: number, color: string) {
+    const r = this.detail, base = this.xyz.length / 3;
+    const spread = radial(angle + Math.PI / 2, width, 0);
+    const bend = r.range(-.49,.49), twist = r.range(-.28,.28);
+    this.color.set(color);
+    this.point(a, .47);
+    const stride = this.near ? 5 : 2;
+    let prev = base;
+    for (const [t, span] of [[.12,.66],[.29,1],[.51,.93],[.72,.54],[.89,.24]]) {
+      const arc = Math.sin(t*Math.PI);
+      const mid = a.clone().lerp(b,t).addScaledVector(spread,bend*arc);
+      mid.y += width*.41*arc;
+      const i = this.xyz.length / 3;
+      // Both distances use the same contour samples and random stream.
+      // The far strip keeps just the two broadest pairs and the endpoints.
+      const keep = this.near || t === .29 || t === .72;
+      for (const side of [-1,1]) {
+        const rim = mid.clone().addScaledVector(spread,side*span*r.range(.84,1.1));
+        rim.y -= width*span*(.32+twist*side+r.range(-.06,.09));
+        const value = (side < 0 ? .53 : .96)*r.range(.67,1.36)+.24*t;
+        if (!keep) continue;
+        if (side < 0) this.point(rim, value);
+        if (this.near) {
+          this.point(mid.clone().lerp(rim,.069), side < 0 ? 1.12 : 2.13);
+          if (side < 0) this.point(mid, .21+.14*arc);
+        }
+        if (side > 0) this.point(rim, value);
+      }
+      if (!keep) continue;
+      for (let k=0; k<stride-1; k++) {
+        const l = i+k, p = prev+k;
+        if (prev === base) this.index.push(base,l,l+1);
+        else this.index.push(p,l,p+1, p+1,l,l+1);
+      }
+      prev = i;
+    }
+    const tip = this.xyz.length / 3;
+    this.point(b, 1.58);
+    for (let k=0; k<stride-1; k++) this.index.push(prev+k,tip,prev+k+1);
+  }
+
   blade(a: T.Vector3, b: T.Vector3, angle: number, width: number, color: string) {
     const i = this.xyz.length / 3, m = a.clone().lerp(b, .46);
     m.y += a.distanceTo(b) * .21;

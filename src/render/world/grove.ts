@@ -13,8 +13,8 @@ export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math
 
 // World rounds decor and both collider faces separately to millimetres. A
 // reconstructed centre can differ by half a millimetre on either axis.
-export function upright({ tag, box: { min, max } }: Solid) {
-  return tag === 'trunk' && max.y - min.y > Math.max(max.x - min.x, max.z - min.z);
+export function upright({ material, tag, box: { min, max } }: Solid) {
+  return material !== 'vine' && tag === 'trunk' && max.y - min.y > Math.max(max.x - min.x, max.z - min.z);
 }
 
 function trunkCenters(level: Level, stems: Stem[]) {

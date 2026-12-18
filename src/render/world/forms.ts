@@ -158,12 +158,14 @@ export class Forms {
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
-        // A clump collider encloses several separate canes, not a timber post.
-        this.stem(0, 0, w * .123, d * .123, h, true, r.int(0, 255));
-        for (const side of [-1, 1]) {
-          const a = r.range(.08, .116), b = r.range(.082, .117);
-          this.stem(side * w * (.5 - a), 0, w * a, d * a, h * r.range(.84, .99), true, r.int(0, 255));
-          this.stem(0, side * d * (.5 - b), w * b, d * b, h * r.range(.86, .98), true, r.int(0, 255));
+        // Keep full-height canes tangent all the way around the contact
+        // cylinder. Narrow gaps remain between adjacent stalks, not quadrants.
+        const dx = s.shape === 'cylinder' ? Math.min(w,d) : w;
+        const dz = s.shape === 'cylinder' ? dx : d;
+        this.stem(0, 0, dx*.087, dz*.087, h, true, r.int(0, 255));
+        for (let i = 0; i < 12; i++) {
+          const a = i*Math.PI/6, radius = r.range(.088,.099), reach = .5-radius;
+          this.stem(Math.cos(a)*dx*reach, Math.sin(a)*dz*reach, dx*radius, dz*radius, h, true, r.int(0,255));
         }
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
@@ -281,6 +283,21 @@ export class Forms {
     const { min, max } = s.box, r = new Rng(s.id);
     const w = max.x-min.x, d = max.z-min.z;
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
+    if (s.tag === 'rock') {
+      // Broken shoulders emerge from the ground at the foot of the slab.
+      // Partly bury each spall; don't perch one on the water or the cap.
+      const size = Math.min(.79, w*.38, d*.38, (max.y-min.y)*.46);
+      for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
+        const px = x + (x === min.x ? 1 : -1)*size*r.range(-.04,.38);
+        const pz = z + (z === min.z ? 1 : -1)*size*r.range(-.04,.38);
+        const y = field.height(px,pz), h = Math.min(size*r.range(.67,1.19), (max.y-y)*.68);
+        if (h < .12 || y < min.y-.12) continue;
+        this.yaw = r.range(-1.3,1.3);
+        this.origin.set(px,y-h*.27,pz);
+        this.add(boulder(size*r.range(.86,1.42),h,size*r.range(.67,1.21),r.int(1,99999),false), shale, 0,0,0,1,1,1);
+      }
+      this.yaw = 0; this.origin.set(0,0,0);
+    }
     for (let j = 0; j < 4; j++) {
       const alongX = j % 2 === 0, side = j < 2 ? 1 : -1;
       const length = alongX ? w : d;

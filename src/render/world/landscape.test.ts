@@ -4,7 +4,7 @@ import { box3 } from '../../core/math';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
 import { surveyDensity, surveyFog } from './sky';
-import { vines } from './vines';
+import { vineRoutes, vines } from './vines';
 
 it('keeps playable boulder tops flush, including the four collision corners', () => {
   const mat = new T.MeshBasicMaterial();
@@ -40,6 +40,34 @@ it('embeds each piece of scree in sloped terrain', () => {
     expect(Math.max(...offsets)).toBeGreaterThan(0);
   }
   g.dispose();
+});
+
+it('routes thin vine solids as curtains, not timber, anchors or duplicate zones', () => {
+  const solid = { id:31, material:'vine' as const, climbable:true, box:box3(0,0,0,3,7,.16) };
+  const wall = { id:32, material:'stone' as const, box:box3(-1,-1,-2,4,8,0) };
+  const zone = { id:33, kind:'climb' as const, tag:'vine', box:box3(-.1,0,-.1,3.1,7,.8) };
+  const adjacent = { ...zone, id:34, box:box3(3,0,0,6,7,.8) };
+  const only = vineRoutes([solid,wall], []);
+  expect(only.hanging).toEqual([solid]);
+  expect(only.walls).toEqual([wall]);
+  expect(vineRoutes([solid,wall],[zone,adjacent]).hanging).toEqual([solid,adjacent]);
+  const g = vines(only.hanging,only.walls);
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.y).toBeGreaterThan(6.95);
+  expect(g.boundingBox!.min.y).toBeLessThan(.05);
+  const p = g.attributes.position, c = g.attributes.color;
+  let leaves = 0;
+  for (let i = 0; i < p.count; i++) if (c.getY(i) > c.getX(i) && p.getZ(i) > 0) leaves++;
+  expect(leaves).toBeGreaterThan(500);
+  const far = vines(only.hanging,only.walls,false);
+  expect(far.index!.count).toBeLessThan(g.index!.count*.5);
+  // Each distant point must be an actual near point, including both ends
+  // of every strand and the tips of the leaves attached to it.
+  const xyz = (a: T.BufferAttribute | T.InterleavedBufferAttribute, i: number) => `${a.getX(i)},${a.getY(i)},${a.getZ(i)}`;
+  const nearPoints = new Set(Array.from({length:p.count}, (_,i) => xyz(p,i)));
+  const q = far.attributes.position;
+  expect(Array.from({length:q.count}, (_,i) => nearPoints.has(xyz(q,i))).every(Boolean)).toBe(true);
+  far.dispose(); g.dispose();
 });
 
 it.each(['x','z'] as const)('anchors vine stems against either %s wall and reaches the bottom', axis => {

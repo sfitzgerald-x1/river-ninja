@@ -12,7 +12,7 @@ import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
 import { createInkMaterial } from '../ink/material';
-import { vines } from './vines';
+import { vineRoutes, vines } from './vines';
 import { mountains, skydome, mist, surveyFog } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
@@ -28,6 +28,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
+  private curtains: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer) {
@@ -70,20 +71,26 @@ export class InkWorldRenderer implements WorldRenderer {
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const terrain = new Heightfield(level.terrain);
-    for (const s of level.solids) if (!upright(s)) {
+    const { walls, hanging } = vineRoutes(level.solids, level.zones);
+    for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
       if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
     }
     for (const d of level.decor) {
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
-    const hanging = level.zones.filter(z => z.kind === 'climb' && z.tag === 'vine');
     if (hanging.length) {
-      const ivy = new T.Mesh(vines(hanging, level.solids), createInkMaterial({
-        color: '#ffffff', vertexColors: true, side: T.DoubleSide, scale: .83,
-      }));
-      ivy.receiveShadow = ivy.castShadow = true;
-      this.root.add(ivy);
+      const leaf = createInkMaterial({ color: '#ffffff', vertexColors: true, side: T.DoubleSide, scale: .83 });
+      // Cull each climb separately; a visible cliff must not submit distant fort foliage.
+      for (const route of hanging) {
+        const near = new T.Mesh(vines([route], walls), leaf);
+        const far = new T.Mesh(vines([route], walls, false), leaf);
+        near.receiveShadow = near.castShadow = true;
+        far.visible = false;
+        const bounds = new T.Box3(new T.Vector3().copy(route.box.min), new T.Vector3().copy(route.box.max));
+        this.curtains.push({ near, far, bounds });
+        this.root.add(near, far);
+      }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level);
@@ -141,6 +148,12 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
+    // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
+    // prevents oscillating foliage when standing on the transition radius.
+    for (const { near, far, bounds } of this.curtains) {
+      near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
+      far.visible = !near.visible;
+    }
     if (this.grove?.update(camera)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -173,7 +186,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.curtains = [];
+    this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;
   }
 }

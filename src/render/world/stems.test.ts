@@ -23,6 +23,31 @@ it.each([true, false])('inscribes round bark and cane clumps in non-square footp
   expect(new T.Vector3().setFromMatrixPosition(stem.transform).toArray()).toEqual([8,2,-5.75]);
 });
 
+it('keeps a full-height cane within 10 cm around a 1.4 m clump, including diagonals', () => {
+  const stem = new Stem({ ...tree(0,0,true), shape:'cylinder', box:box3(-.7,0,-.7,.7,6,.7) });
+  const batches = new StemBatches([stem], new T.MeshBasicMaterial(), new T.Vector3(0,1,0));
+  const mesh = batches.meshes.find(m => m.name === 'canes-near')!;
+  const g = mesh.geometry.clone().applyMatrix4(stem.transform), p = g.attributes.position;
+  // Test nearest distance to the actual faceted rim rather than ideal circles.
+  const q = new T.Vector3(), hit = new T.Vector3(), edge = new T.Line3();
+  let worst = 0;
+  for (let i=0; i<720; i++) {
+    const a = i*Math.PI/360;
+    q.set(.7*Math.cos(a),6,.7*Math.sin(a));
+    let gap = Infinity;
+    const indices = g.index!;
+    for (let j=0; j<indices.count; j++) {
+      edge.start.fromBufferAttribute(p,indices.getX(j));
+      edge.end.fromBufferAttribute(p,indices.getX(j%3 === 2 ? j-2 : j+1));
+      if (edge.start.y < 5.999 || edge.end.y < 5.999) continue;
+      gap = Math.min(gap,edge.closestPointToPoint(q,true,hit).distanceTo(q));
+    }
+    worst = Math.max(worst,gap);
+  }
+  expect(worst).toBeLessThan(.10);
+  g.dispose(); release(batches.meshes);
+});
+
 it('compacts a common crown and bark set on stationary turns, zoom and frustum edges', () => {
   const level = makeTestLevel();
   level.zones = [];

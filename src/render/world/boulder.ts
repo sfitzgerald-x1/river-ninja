@@ -5,24 +5,33 @@ import { Rng } from '../../core/math';
  * flush top to all four corners; only loose stones can shear and taper freely. */
 export function boulder(w: number, h: number, d: number, seed: number, playable: boolean) {
   const rng = new Rng(seed), points: number[] = [], faces: number[] = [], patina: number[] = [];
-  const count = playable ? 16 : 8, relief = Math.min(.096, w*.12, d*.12);
+  const count = playable ? 32 : 8, relief = Math.min(.096, w*.12, d*.12);
   const shear = rng.range(-.37,.37), pitch = rng.range(-.18,.18);
   const cut = Array.from({length: count}, () => rng.range(.76,1.06));
+  // A different break height and depth for each corner. Follow the fault
+  // through the lower courses instead of lofting four matching rectangles.
+  const faults = Array.from({length: 4}, () => ({
+    shoulder: rng.range(.54,.91), bite: rng.range(.21,.41), lean: rng.range(-.18,.18),
+  }));
   for (let row = 0; row < 4; row++) {
     const t = [0,.36,.82,1][row];
     for (let j = 0; j < count; j++) {
       const a = j * 2 * Math.PI / count;
       const x = Math.cos(a), z = Math.sin(a), edge = Math.max(Math.abs(x),Math.abs(z));
-      const corner = j % 4 === 2;
+      const corner = j % 8 === 4;
       let y = t;
       if (row === 1 || row === 2) y += x*.064 + rng.range(-.09,.09);
       if (playable) {
-        // The upper rim flares between corners, never recedes inside the
-        // landing. Keep a dark perimeter around a lighter, chipped oval crown.
-        const r = row === 3 ? (corner ? 0 : relief*rng.range(.12,.99))
-          : relief * (corner ? rng.range(-1,-.73) : rng.range(-.93,1));
-        points.push(x / edge * (w*.5+r), h*y, z / edge * (d*.5+r));
-        patina.push(row === 3 ? (corner ? 0 : rng.range(.11,.57)) : rng.range(.09,.63));
+        const f = faults[Math.floor(j/8)], u = (j%8-4)/4;
+        const chip = Math.max(0,1-Math.abs(u-f.lean)*1.63);
+        const fracture = chip*f.bite*[.47,1,.78,0][row];
+        const inset = row === 3 ? 0 : (fracture + (1-t)*rng.range(0,.075))*Math.min(w,d)*.5;
+        if (row === 2) y = T.MathUtils.lerp(y,f.shoulder,chip);
+        // The flat cap entirely covers the landing. Beneath it the split
+        // courses pinch in and shear, most strongly at the corner faults.
+        const r = relief * (row === 3 ? (corner ? 0 : rng.range(.14,.98)) : rng.range(-.72,.95));
+        points.push(x/edge*(w*.5+r-inset), h*y, z/edge*(d*.5+r-inset));
+        patina.push((1-chip)*rng.range(.16,.67) + (row === 1 ? .12 : 0));
       } else {
         const r = [1,1.1,.94,.62][row] * cut[j] * rng.range(.87,1.08) / Math.sqrt(edge);
         points.push((x*r + shear*t)*w*.5, (y + pitch*x + rng.range(-.043,.043))*h, z*r*d*.5);
