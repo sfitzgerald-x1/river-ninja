@@ -141,7 +141,7 @@ export class Grove {
   readonly stems: Stem[] = [];
   readonly trees: Sapling[] = [];
   private forest?: Forest;
-  private readonly canes: CaneSpring[] = [];
+  readonly canes: CaneSpring[] = [];
   private readonly bambooStands: Stand[] = [];
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
   private projection = new T.Matrix4();
@@ -289,10 +289,10 @@ export class Grove {
 
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
-  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors) {
+  update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
     let bending = false;
     if (dt > 0) for (let i=0; i<this.canes.length; i++) {
-      if (this.canes[i].update(actors,dt)) bending = true;
+      if (this.canes[i].update(actors,dt,simDt)) bending = true;
     }
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;

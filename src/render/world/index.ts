@@ -17,6 +17,7 @@ import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
 import { campfires } from './campfire';
+import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
 import { mountains, skydome, mist, surveyFog } from './sky';
@@ -28,6 +29,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private hearth?: ReturnType<typeof campfires>;
+  private rustle?: ReturnType<typeof ambushRustle>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
@@ -95,7 +97,13 @@ export class InkWorldRenderer implements WorldRenderer {
     const portalSolids = walls.filter(isPortalPost);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
-      if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
+      const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
+      // Break up long run-wall silhouettes as well, but keep the face and
+      // launch clear. No loose stones on the approach or in cut corridors.
+      if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
+        if(rubble) f.scree(s, terrain);
+        if(s.material==='rock') f.moss(s);
+      }, true);
     }
     for (const d of level.decor) {
       if (bellMarker(d)) continue;
@@ -128,6 +136,10 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level, paths);
+    if (events && this.grove.canes.length) {
+      this.rustle=ambushRustle(events,this.grove.canes);
+      this.root.add(this.rustle.mesh);
+    }
     this.hearth = campfires(level.decor,field);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (level.decor.some(d => d.kind === 'maple' || (d.kind === 'blossom' && d.scale>=1.65))) {
@@ -194,6 +206,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
+    const simDt=this.rustle?.update(time);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
@@ -201,7 +214,7 @@ export class InkWorldRenderer implements WorldRenderer {
       near.visible = bounds.distanceToPoint(camera.position) < (near.visible ? 58 : 52);
       far.visible = !near.visible;
     }
-    if (this.grove?.update(camera, dt, actors)) this.stems?.update(camera.position);
+    if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -219,6 +232,7 @@ export class InkWorldRenderer implements WorldRenderer {
   dispose() {
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
+    this.rustle?.off(); this.rustle = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;

@@ -34,7 +34,17 @@ class ShrineForms extends Forms {
     }
   }
 
-  barrier(w: number, h: number, d: number) {
+  barrier(w: number, height: number, d: number, lacquer:string) {
+    // From above the cut the first thing visible is the crown, not the
+    // charm. Tile a continuous lintel and carry the binding over its top.
+    const cap=Math.min(height*.062,d*.46), h=height-cap;
+    this.box(lacquer,0,h+cap*.47,0,w,cap*.94,d*.93);
+    const bays=Math.ceil(w/.48), tile=w/bays;
+    for(let i=0;i<bays;i++) {
+      this.box(i%3===1?'#87969f':'#516276',(i+.5)*tile-w*.5,h+cap*.57,0,tile*.966,cap*.84,d*.987);
+    }
+    for (const side of [-1,1]) this.box(gold,0,h+cap*.852,side*d*.386,w,cap*.29,d*.054);
+    this.box(lacquer,0,h+cap*.68,0,w*.155,cap*.64,d);
     const n = Math.max(5, Math.round(w / .35)), pitch = w / n;
     const y = Math.min(h * .5, 2.55), k = Math.min(1, w / 3.6, h / 4);
     // The entire seal blocks movement and sight. Slats are shallow relief,
@@ -47,11 +57,21 @@ class ShrineForms extends Forms {
       if (edge) for (const f of [.12, .88]) this.box(gold, x, f * h, 0, pitch, .062 * k, d);
     }
     for (const f of [.041, .79, .959]) {
-      this.box(ink, 0, f * h, 0, w, h * .082, d * .969);
-      for (let i = 1; i < n - 1; i += 2) this.add(disc, gold, (i + .5) * pitch - w / 2, f * h, 0, .074*k, .074*k, d);
+      this.box(f>.9 ? lacquer : ink, 0, f * h, 0, w, h * .082, d * .969);
+      for (let i = 1; i < n - 1; i += 2) this.box(gold, (i + .5) * pitch - w / 2, f * h, 0, .087*k, .087*k, d, Math.PI/4);
     }
+    // A closed pair of braced leaves seen from either bank. Keep the
+    // bindings in front and the diagonal braces within the side stiles.
+    for(const side of [-1,1]) {
+      const rise=h*.37, run=w*.304;
+      this.box('#83604a',side*w*.248,h*.563,0,Math.hypot(rise,run),.17*k,d*.85,side*Math.atan2(rise,run));
+      this.box(lacquer,side*w*.418,h*.5,0,.054*w,h*.88,d*.884);
+      this.box(gold,side*w*.418,h*.5,0,.009*w,h*.87,d*.91);
+    }
+    this.box('#dfc9aa',0,h*.866,0,w*.8,h*.089,d*.87);
+    this.box(lacquer,0,h*.733,0,w*.93,.21*k,d*.938);
     // Lacquered sash and sagging straw rope on both faces, with folded paper shide.
-    this.box(red, 0, h * .5, 0, k * 1.01, h * .837, d * .86);
+    this.box(red, 0, h * .5, 0, k * 1.01, h * .827, d * .876);
     for (const side of [-1, 1]) {
       this.box(gold, side * .43 * k, .5 * h, 0, .035 * k, h * .837, d * .88);
       for (let j = 0; j < 12; j++) {
@@ -123,11 +143,11 @@ export class ExitSeal {
   private age = 0;
   private readonly pose = new T.Object3D();
 
-  constructor({ min, max }: Box3, material: T.Material) {
+  constructor({ min, max }: Box3, material: T.Material, lacquer=red) {
     const w = max.x - min.x, h = max.y - min.y, d = max.z - min.z;
     const span = Math.max(w, d), depth = Math.min(w, d);
     const forms = new ShrineForms();
-    forms.barrier(span, h, depth);
+    forms.barrier(span, h, depth, lacquer);
     this.barrier = forms.mesh(material);
     this.barrier.name = 'bound-exit';
     this.barrier.position.set((min.x+max.x)/2, min.y, (min.z+max.z)/2);
@@ -226,7 +246,8 @@ export class FortRites {
     const markers = level.decor.filter(bellMarker);
     for (const { id, seal, shrine } of level.forts) {
       if (seal?.length) this.seals.set(id, seal.map(box => {
-        const exit = new ExitSeal(box, material);
+        // Echo the camp palisade, vermilion court and indigo shrine.
+        const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red);
         this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;
       }));
