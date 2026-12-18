@@ -23,7 +23,7 @@ const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
 const walk = valley==='walk';
-const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare'),query.has('round'),query.get('stand')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -198,7 +198,7 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · B ambush · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, maple or blossom · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',

@@ -25,7 +25,7 @@ import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, Hit
 import { BOSS_NAMES } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
-import { bodyBox, type Body } from '../../core/physics';
+import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
 import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
@@ -39,6 +39,7 @@ import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
+import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 export const R = RONIN.radius;
 export const H = RONIN.height;
@@ -212,9 +213,11 @@ export class HollowRonin implements BossActor {
   }
 
   // ---------------------------------------------------------------- Actor / boss basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return this.boundsMemo.get(this.pos, R, H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.state !== 'dead';
   }
@@ -513,8 +516,7 @@ export class HollowRonin implements BossActor {
     if (ambush) this.ambushUsed = true;
     // the dormant opener from a thrower he cannot reach: the projectile guard arms at once ("every later one is cut")
     if (this.state === 'dormant' && hit.kind === 'shuriken' && this.attackerUnreachable(ctx, hit)) {
-      this.unreachable = true;
-      this.unreachableT = RONIN_AI.unreachableAfter;
+      this.unreachable = true; // the guard arms now; the reset clock is NOT preloaded (it still resets at unreachableReset)
     }
     // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched
     if (!ambush && !fireTick && !splash && this.poised()) {

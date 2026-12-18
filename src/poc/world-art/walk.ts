@@ -5,7 +5,7 @@ import { makeTestLevel } from '../../core/testLevel';
 
 /** Same valley, vegetation seeds, stones and sun on both passes. Only the
  * Level.paths input changes. The last 12 m are a paved forecourt. */
-export function walkStudy(bare: boolean): Level {
+export function walkStudy(bare: boolean, round=false, stand:string|null=null): Level {
   const level=makeTestLevel(), rng=new Rng(38942);
   level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
     .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
@@ -40,6 +40,7 @@ export function walkStudy(bare: boolean): Level {
   ] as const) {
     const y=terrain.height(x,z);
     level.solids.push({id:level.solids.length+80,tag,material:'rock',climbable:h>4,
+      shape:round && tag!=='cut-wall' ? 'cylinder' : 'box',
       box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
   }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
@@ -71,7 +72,28 @@ export function walkStudy(bare: boolean): Level {
     place('stoneLantern',5.55*side,61,1.25);
     place('maple',7.1*side,66,1.24);
   }
+  // Reproduce each stand from gameplay data, including the actual hit volumes.
+  if(stand==='cedar'||stand==='pine'||stand==='bamboo'||stand==='maple'||stand==='blossom') {
+    level.decor=level.decor.filter(d=>d.kind!=='pine' && d.kind!=='bamboo');
+    const spacing=stand==='bamboo'?1.5:4.3;
+    for(let z=4;z<54;z+=spacing) for(const side of [-1,1]) for(let j=0;j<4;j++) {
+      const x=center(z)+side*(3.8+j*spacing+rng.range(-.48,.48));
+      const scale=rng.range(.85,1.29),id=90000+level.decor.length;
+      place(stand==='cedar'?'pine':stand,x,z+rng.range(-.53,.53),scale,stand);
+      const pos=level.decor.at(-1)!.pos;
+      const bamboo=stand==='bamboo',radius=bamboo?.05+.035*scale:.29*scale;
+      const height=bamboo?5.78:stand==='maple'||stand==='blossom'?2.65:5.59;
+      level.solids.push({id,tag:'trunk',material:bamboo?'bamboo':'wood',shape:'cylinder',
+        box:box3(x-radius,pos.y-.6,pos.z-radius,x+radius,pos.y+height*scale,pos.z+radius)});
+    }
+  }
   place('blossom',-2.85,78,2.25);
+  if(stand) for(const {pos:{x,y,z},scale,kind,id} of level.decor) {
+    if(z<60 || (kind!=='maple' && kind!=='blossom')) continue;
+    const radius=.32*scale;
+    level.solids.push({id:91000+id,tag:'trunk',material:'wood',shape:'cylinder',
+      box:box3(x-radius,y-.6,z-radius,x+radius,y+(kind==='maple'?2.65:5.59)*scale,z+radius)});
+  }
   place('campfire',1.65,75,1);
   return level;
 }

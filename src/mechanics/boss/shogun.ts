@@ -15,6 +15,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import { FIXED_DT, GRAVITY } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
+import { armourMul } from '../shared/damage';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, Rng, sphereOverlapsBox, wrapAngle } from '../../core/math';
 import type { Contacts } from '../../core/physics';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
@@ -28,6 +29,7 @@ import { isAmbushHit } from '../heavy/ambush';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, SHOGUN } from '../shared/tuning';
 import { ATTACKS, BELOW_DISTANCE, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHAIN_CHANCE, CHEST_HEIGHT, reachableSlamCenter, sweepWedge, telegraphFor, thrustCapsule, UNREACHABLE_WAIT, upSlashCenter, WALK_CONE, WALL_STUN_ANGLE_DEG, type AttackDef, type AttackId } from './attacks';
+import { BoundsMemo } from './shared/boundsmemo';
 
 /** 'stun' = thrust wall stun (anim 'stagger', damage × staggerDamageMul, poise untouched); 'stagger' = poise break. */
 export type ShogunState = 'dormant' | 'approach' | 'telegraph' | 'active' | 'recover' | 'stagger' | 'stun' | 'roar' | 'return' | 'waiting' | 'dead';
@@ -200,9 +202,11 @@ export class Shogun implements BossActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: BOSS_RADIUS, height: BOSS_HEIGHT });
+    return this.boundsMemo.get(this.pos, BOSS_RADIUS, BOSS_HEIGHT);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.health.alive;
   }
@@ -248,7 +252,7 @@ export class Shogun implements BossActor {
     // He is never assassinated: an 'assassination' hit counts as a sword finisher (damage and poise).
     const asFinisher = hit.kind === 'assassination';
     const raw = (asFinisher ? COMBAT.swipes[2].damage : hit.damage) * (ambush ? AMBUSH.damageMul : 1);
-    const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : SHOGUN.damageTakenMul;
+    const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : armourMul(hit, SHOGUN.damageTakenMul); // pierced by the heavy stroke
     // poise-break stagger and the thrust wall stun both open him up (× 1.5): the stun is the reward for baiting him
     const staggerMul = this.state === 'stagger' || this.state === 'stun' ? SHOGUN.staggerDamageMul : 1;
     const r = this.health.damage(raw * armour * staggerMul);

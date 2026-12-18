@@ -1,6 +1,43 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
+/** A circle, never its bounding box. The last ring is tangent to the
+ * complete collision disc (polygon excess < 3 mm); carve only below it. */
+export function roundBoulder(radius:number,h:number,seed:number) {
+  const r=new Rng(seed), phase=r.range(0,Math.PI*2);
+  const sides=Math.max(32,Math.ceil(Math.PI/Math.acos(radius/(radius+.003))));
+  const points:number[]=[], patina:number[]=[], index:number[]=[];
+  const cap=radius/Math.cos(Math.PI/sides), cut=Math.min(.035,radius*.12);
+  // Slant fractures across successive courses. Let one cheek bulge as
+  // the other recedes, retaining a 4 cm radial contact budget including
+  // chord error. Only the walkable ring is truly concentric.
+  const rings=[0,.24,.45,.61,.72,.93,1];
+  const lean=[-.9,-.25,.64,.93,.52,-.46,0];
+  for(let row=0;row<rings.length;row++) for(let i=0;i<sides;i++) {
+    const t=rings[row], a=i*2*Math.PI/sides;
+    const vein=.5+.25*Math.cos(5*a+phase)+.25*Math.sin(a*11-phase);
+    const y=h*(t+Math.sin(Math.PI*t)*(.068*Math.sin(3*a+phase)+.043*vein));
+    const angle=a+lean[row]*.9/sides;
+    const plate=(angle+phase+.62*t)*12/(2*Math.PI);
+    const facet=Math.sin(Math.floor(plate)*47.31+phase);
+    const seam=1-(plate-Math.floor(plate));
+    const pinch=.14+.43*lean[row]*Math.cos(a+phase)+.19*facet+.34*Math.sin(5*a+phase-7*t)+seam**3;
+    const d=t===1 ? cap : radius-cut*T.MathUtils.clamp(pinch,0,1);
+    const x=Math.cos(angle)*d,z=Math.sin(angle)*d;
+    points.push(x,y,z);
+    patina.push((.64+.26*facet+.2*(vein-.5))*(1-seam**2),.5+x/(2*cap),.5+z/(2*cap));
+    const j=row*sides+i,k=row*sides+(i+1)%sides;
+    if(row) index.push(j-sides,j,k,j-sides,k,k-sides);
+    if(t===1) index.push(j,sides*rings.length,k);
+    if(!row) index.push(j,k,sides*rings.length+1);
+  }
+  points.push(0,h,0,0,0,0);patina.push(.51,.5,.5,.16,.5,.5);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {
@@ -49,10 +86,23 @@ export function boulder(w: number, h: number, d: number, seed: number, shape: 'l
       const {x,z,lip,drop,shade,lean}=rim[j];
       const level=[0, .22+.095*x, 1-drop-.075, 1-drop, 1-drop*.12, 1][row];
       const offset=[.001,r.range(.001,.022),.001,lip,lip,lip>.012?lip*1.14:.0003][row];
-      // Skew the parting lines along the wall, pinning each corner.
+      // Curl the arris into the stone under the skyline. Leave a narrow
+      // projecting cheek either side, so even a ray along the collision
+      // face still finds stone within 4 cm. Never recess the landing.
       const slant = lean * [1,.78,.55,.26,.12,0][row];
-      const px=(x+slant*(1-Math.abs(x)))*(w*.5+offset);
-      const pz=(z+slant*(1-Math.abs(z)))*(d*.5+offset);
+      const chip=Math.min(.014,w*.03,d*.03)*[.49,1,.83,.41,.19,0][row];
+      const next=rim[(j+1)%n], prev=rim[(j+n-1)%n];
+      const corner=row<5 && Math.abs(x*z)===1;
+      const cheek=row<5 && (Math.abs(next.x*next.z)===1 || Math.abs(prev.x*prev.z)===1);
+      // Pin the two adjacent samples within 55 mm of the corner even
+      // on long cliff spans and heavily skewed plates.
+      const axis=(a:number,half:number)=>{
+        const u=a+slant*(1-Math.abs(a));
+        if(corner) return a*(half-chip);
+        if(!cheek) return u*(half+offset);
+        return Math.abs(a)===1 ? a*(half+.036) : Math.sign(a)*Math.max(Math.abs(u)*half,half-.055);
+      };
+      const px=axis(x,w*.5), pz=axis(z,d*.5);
       // Cap pigment is continuous with the slanted faces. Triangulate the
       // irregular outline directly; never converge on a pale centre vertex.
       if(row===5) contour.push(new T.Vector2(px,pz));
