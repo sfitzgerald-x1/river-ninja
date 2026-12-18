@@ -171,8 +171,10 @@ export function tollCamp(b: LevelBuilder): Fort {
   b.decorAt('campfire', 9, -145.5, { scale: 0.9 });
   b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
   b.decorAt('banner', 14, -141.5, { yaw: -Math.PI / 2 });
-  // the toll bridge over the river (deck at the road's height), from the bank to the far side
-  bridge(b, { axis: 'x', from: P.x1, to: 35.5, at: -145, width: 3.2, deckY: y + 0.02, group: 2001 });
+  // the toll bridge over the wading reach (deck at the road's height): from the camp's bank (x 16) over the water
+  // (x ≈ 17.5…24.9) onto the far bank where it stands level with the deck (x 28…), ending at x 29 — the river under its
+  // middle, ≈ 4 m of dry deck at the east end, 1.75 m at the west; two pier pairs in the stream (x ≈ 20.3, 24.7)
+  bridge(b, { axis: 'x', from: P.x1, to: 29, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 4.3 });
   // the entrance gate: across the bridge's west end (closed while the King is engaged)
   const gate = box3(P.x1 - 0.5, y, -146.6, P.x1, y + DOOR_H, -143.4);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1 - 2);
@@ -397,7 +399,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   ])
     b.decorAt('campfire', fx, fz, { scale: 1, tag: 'brazier', y: y + 0.885 });
   // the pagoda behind the hall: the landmark seen from the valley floor
-  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0 });
+  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0, y: Math.round(b.th(0, 288) * 1000) / 1000 }); // (on the terrain: a rock there is rounded later)
   const door = box3(-5, y, hall.z0, 5, y + 6, hall.z0 + 1);
   const court = rectXZ(-18, 246, 18, 270);
   const boss = bossSpawn(b, 'shogun', 4, 0, 263, Math.PI, y);

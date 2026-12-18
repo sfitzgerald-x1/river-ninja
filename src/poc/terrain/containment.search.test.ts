@@ -12,6 +12,7 @@ import { emptyInput } from '../../core/input';
 import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
+import { longJump } from '../../mechanics/player/jumpkit';
 import { ascent1ADraft } from '../../world/relief.draft';
 // DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
 const ASCENT = ascent1ADraft();
@@ -200,6 +201,92 @@ function randomRun(a: Arena, spot: Arena['spots'][number], rng: Rng): { crossed:
 }
 
 /** A scripted reviewer route from `start` at `line`: sprint, jump at `jumpDist` m, then a script of air actions. */
+/**
+ * THE LONG JUMPS (the motor's measured air reach: a coyote take-off, a late double jump, a late dash — random inputs
+ * never find it): from the 12 HIGHEST and the 12 LONGEST-RUN-UP standable cells the arena's flood reaches within 30 m of
+ * ground beyond the line, the real motor plays `longJump` at the nearest such ground (from the cell's run-up, up to 8 m
+ * back), `tries` times with jitter (± 3 ticks, ± 0.1 rad). Returns the crossings.
+ */
+function longJumps(a: Arena, tries: number): { runs: number; crossed: number; where: string[] } {
+  const C = T.cols;
+  const H = T.heights;
+  const cs = T.cellSize;
+  const at = (i: number) => ({ x: T.originX + (i % C) * cs, z: T.originZ + Math.floor(i / C) * cs });
+  const standable = (i: number) => {
+    const c = i % C;
+    let m = 0;
+    for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) if (j >= 0 && j < H.length) m = Math.max(m, Math.abs(H[i] - H[j]));
+    return m <= 2.4;
+  };
+  // the far side's ground (a bucket grid of 8 m for the nearest search)
+  const buckets = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
+  for (let i = 0; i < H.length; i++) {
+    const { x, z } = at(i);
+    if (info.shelfIndex(x, z) <= a.ga || H[i] < info.shelf(x, z) - 2 || info.pathD[i] <= 2.5 || !standable(i)) continue;
+    const k = key(x, z);
+    const b = buckets.get(k);
+    if (b) b.push(i);
+    else buckets.set(k, [i]);
+  }
+  const nearestFar = (x: number, z: number): { j: number; d: number } | null => {
+    let best: { j: number; d: number } | null = null;
+    const bx = Math.floor(x / 8);
+    const bz = Math.floor(z / 8);
+    for (let dx = -4; dx <= 4; dx++)
+      for (let dz = -4; dz <= 4; dz++)
+        for (const j of buckets.get(`${bx + dx},${bz + dz}`) ?? []) {
+          const p = at(j);
+          const d = Math.hypot(p.x - x, p.z - z);
+          if (d <= 30 && (!best || d < best.d)) best = { j, d };
+        }
+    return best;
+  };
+  const cands: { i: number; j: number; y: number; runUp: number }[] = [];
+  for (let i = 0; i < a.mask.length; i++) {
+    if (!a.mask[i] || !standable(i)) continue;
+    const { x, z } = at(i);
+    if (info.shelfIndex(x, z) > a.ga || info.pathD[i] <= 2.5) continue;
+    const f = nearestFar(x, z);
+    if (!f) continue;
+    const t = at(f.j);
+    const ux = (t.x - x) / f.d;
+    const uz = (t.z - z) / f.d;
+    let runUp = 0;
+    for (let s1 = 1; s1 <= 14; s1++) {
+      const k = vIdx(x - ux * s1, z - uz * s1);
+      if (k < 0 || k >= H.length || !standable(k) || Math.abs(H[k] - H[i]) > 0.5) break;
+      runUp = s1;
+    }
+    cands.push({ i, j: f.j, y: H[i], runUp });
+  }
+  const pick = new Map<number, (typeof cands)[number]>();
+  for (const c of [...cands].sort((p, q) => q.y - p.y).slice(0, 12)) pick.set(c.i, c);
+  for (const c of [...cands].sort((p, q) => q.runUp - p.runUp).slice(0, 12)) pick.set(c.i, c);
+  let runs = 0;
+  let crossed = 0;
+  const where: string[] = [];
+  for (const c of pick.values()) {
+    const s0 = at(c.i);
+    const t = at(c.j);
+    const d = Math.hypot(t.x - s0.x, t.z - s0.z);
+    const ux = (t.x - s0.x) / d;
+    const uz = (t.z - s0.z) / d;
+    const back = Math.min(8, c.runUp);
+    for (let k = 0; k < tries; k++) {
+      const { sim, player } = fresh();
+      place(sim, player, { x: s0.x - ux * back, y: c.y, z: s0.z - uz * back }, Math.atan2(ux, uz));
+      const r = longJump(sim, player, { target: { x: t.x + ux * 4, z: t.z + uz * 4 }, rise: H[c.j] - c.y, onto: 'terrain', standing: back === 0, jitter: { ticks: k ? 3 : 0, yaw: k ? 0.1 : 0, seed: 77 + k } });
+      runs++;
+      if (r.standing && beyond(a, r.landed)) {
+        crossed++;
+        if (where.length < 4) where.push(`(${s0.x}, ${c.y.toFixed(1)}, ${s0.z}) → (${r.landed.x.toFixed(1)}, ${r.landed.y.toFixed(1)}, ${r.landed.z.toFixed(1)})`);
+      }
+    }
+  }
+  return { runs, crossed, where };
+}
+
 function scripted(a: Arena, start: Vec3, line: Vec3, plan: 'runup-kick-mantle' | 'launch-double-dash' | 'shoulder-kick'): { crossed: boolean; peak: number } {
   const { sim, player } = fresh();
   const m = player.motor;
@@ -310,10 +397,13 @@ describe('containment with the real player motor (terrain v3, preview seed 1)', 
         fixtures.push(`shoulder-kick @ seal ${side < 0 ? 'left' : 'right'}: ${r.crossed ? 'CROSSED' : 'held'} (peak +${r.peak.toFixed(1)} m)`);
         if (r.crossed) fixtureCrossed++;
       }
-      console.log(`${a.id} on the ${motor}: ${RUNS} runs, ${crossed} crossed, peak +${peak.toFixed(1)} m over the start${where.length ? `; ${where.join(' | ')}` : ''}\n  ${fixtures.join('\n  ')}`);
+      // the long jumps (the measured air reach): 24 launch cells, 1 try each (MEASURE: 10 jittered)
+      const lj = longJumps(a, MEASURE ? 10 : 1);
+      console.log(`${a.id} on the ${motor}: ${RUNS} runs, ${crossed} crossed, peak +${peak.toFixed(1)} m over the start${where.length ? `; ${where.join(' | ')}` : ''}\n  long jumps: ${lj.runs} from the highest / longest-run-up launch cells within 30 m, ${lj.crossed} crossed${lj.where.length ? `: ${lj.where.join(' | ')}` : ''}\n  ${fixtures.join('\n  ')}`);
       if (probe.budgeted) {
         expect(crossed, where.join(' | ')).toBe(0);
         expect(fixtureCrossed, fixtures.join(' | ')).toBe(0);
+        expect(lj.crossed, lj.where.join(' | ')).toBe(0);
       }
     });
 });

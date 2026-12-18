@@ -12,6 +12,7 @@ import { emptyInput } from '../../core/input';
 import { Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
+import { longJump } from '../../mechanics/player/jumpkit';
 import { buildAscentPreview, CARVE } from '../../world/relief';
 import { ascent1ADraft } from '../../world/relief.draft';
 
@@ -123,6 +124,83 @@ describe('the carved valley sides hold against the real motor (1A-2)', () => {
         const b = best.get(spot.name);
         if (!b || gain > b.gain) best.set(spot.name, { gain, pattern: acts.join(' ') });
       }
+      // THE LONG JUMPS (the measured air reach; random inputs never find the pattern): from the 12 HIGHEST and the 12
+      // LONGEST-RUN-UP standable cells on the floor and the toe, `longJump` at the nearest ground up a side (> 6 m over
+      // the road) or behind the gate within 30 m; 1 try each (MEASURE: 10 jittered)
+      const T = lv.terrain;
+      const C = T.cols;
+      const H = T.heights;
+      const cs = T.cellSize;
+      const at = (i: number) => ({ x: T.originX + (i % C) * cs, z: T.originZ + Math.floor(i / C) * cs });
+      const standable = (i: number) => {
+        const c = i % C;
+        let mx = 0;
+        for (const j of [c > 0 ? i - 1 : -1, c < C - 1 ? i + 1 : -1, i - C, i + C]) if (j >= 0 && j < H.length) mx = Math.max(mx, Math.abs(H[i] - H[j]));
+        return mx <= 2.4;
+      };
+      const farOf = (x: number, z: number, y: number) => (!tv.onFloor(x, z) && y > roadY(z) + 6) || (z < tv.gateZ - 2 && y > roadY(z) + 3);
+      const far: number[] = [];
+      const lows: number[] = [];
+      for (let i = 0; i < H.length; i++) {
+        const { x, z } = at(i);
+        if (z < tv.gateZ - 30 || z > tv.revealZ || !standable(i)) continue;
+        if (farOf(x, z, H[i])) far.push(i);
+        else if (z >= tv.gateZ && H[i] <= roadY(z) + CARVE.toeRise + 0.5) lows.push(i);
+      }
+      const cands: { i: number; j: number; runUp: number }[] = [];
+      for (const i of lows) {
+        const p0 = at(i);
+        let bj = -1;
+        let bd = 30;
+        for (const j of far) {
+          const q = at(j);
+          const d = Math.hypot(q.x - p0.x, q.z - p0.z);
+          if (d < bd) {
+            bd = d;
+            bj = j;
+          }
+        }
+        if (bj < 0) continue;
+        const q = at(bj);
+        const ux = (q.x - p0.x) / bd;
+        const uz = (q.z - p0.z) / bd;
+        let runUp = 0;
+        for (let s1 = 1; s1 <= 14; s1++) {
+          const c = Math.round((p0.x - ux * s1 - T.originX) / cs);
+          const r = Math.round((p0.z - uz * s1 - T.originZ) / cs);
+          if (c < 0 || r < 0 || c >= C || r >= T.rows) break;
+          const k2 = r * C + c;
+          if (!standable(k2) || Math.abs(H[k2] - H[i]) > 0.5) break;
+          runUp = s1;
+        }
+        cands.push({ i, j: bj, runUp });
+      }
+      const pick = new Map<number, (typeof cands)[number]>();
+      for (const c of [...cands].sort((p0, q) => H[q.i] - H[p0.i]).slice(0, 12)) pick.set(c.i, c);
+      for (const c of [...cands].sort((p0, q) => q.runUp - p0.runUp).slice(0, 12)) pick.set(c.i, c);
+      let ljRuns = 0;
+      for (const c of pick.values()) {
+        const s0 = at(c.i);
+        const t1 = at(c.j);
+        const d = Math.hypot(t1.x - s0.x, t1.z - s0.z);
+        const ux = (t1.x - s0.x) / d;
+        const uz = (t1.z - s0.z) / d;
+        const back = Math.min(8, c.runUp);
+        for (let k = 0; k < (MEASURE ? 10 : 1); k++) {
+          const sim = new Sim(structuredClone(lv));
+          const player: Player = createPlayer({ spawn: lv.spawns.player, yaw: lv.spawns.playerYaw });
+          sim.add(player);
+          for (let j = 0; j < 6; j++) sim.step(emptyInput(), FIXED_DT);
+          const sx = s0.x - ux * back;
+          const sz = s0.z - uz * back;
+          player.teleport({ x: sx, y: sim.physics.groundHeight(sx, sz, hfH(sx, sz) + 3).y + 0.02, z: sz }, sim.context(emptyInput(), FIXED_DT), Math.atan2(ux, uz));
+          for (let j = 0; j < 6; j++) sim.step(emptyInput(), FIXED_DT);
+          const r = longJump(sim, player, { target: { x: t1.x + ux * 4, z: t1.z + uz * 4 }, rise: H[c.j] - H[c.i], onto: 'terrain', standing: back === 0, jitter: { ticks: k ? 3 : 0, yaw: k ? 0.1 : 0, seed: 91 + k } });
+          ljRuns++;
+          if (r.standing && farOf(r.landed.x, r.landed.z, r.landed.y)) crossings.push(`long jump (${s0.x}, ${H[c.i].toFixed(1)}, ${s0.z}) → (${r.landed.x.toFixed(1)}, ${r.landed.y.toFixed(1)}, ${r.landed.z.toFixed(1)})`);
+        }
+      }
+      console.log(`valley sides seed ${seed}: long jumps ${ljRuns} from ${pick.size} launch cells (highest / longest run-up within 30 m of a side or behind the gate)`);
       const gains = [...best.values()].map((b) => b.gain);
       const top = [...best.entries()].sort((a, b) => b[1].gain - a[1].gain)[0];
       console.log(
