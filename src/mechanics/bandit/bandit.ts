@@ -668,6 +668,10 @@ export class BanditActor implements EnemyActor {
     }
     const p = ctx.player;
     if (!p || !p.alive() || !this.ambush) return;
+    // the trigger's occupancy is sampled FIRST, whatever else this lurker does this tick (K-RESUME.2): after a re-arm,
+    // every tick the player spends outside the trigger counts as the exit an entry needs
+    const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
+    if (!inside && this.squad) needExitGroups.delete(this.squad);
     this.updateFound(p.pos);
     if (this.found) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
@@ -675,12 +679,8 @@ export class BanditActor implements EnemyActor {
       this.spring(ctx, ctx.time);
       return;
     }
-    const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
     // re-armed after the player's death: an entry counts only once he has been outside the trigger
-    if (this.squad && needExitGroups.has(this.squad)) {
-      if (!inside) needExitGroups.delete(this.squad);
-      return;
-    }
+    if (this.squad && needExitGroups.has(this.squad)) return;
     if (inside) this.springGroup(ctx);
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushFoundKeep). */
@@ -872,13 +872,15 @@ export class BanditActor implements EnemyActor {
       own.center = null;
     }
     if (this.fleeTo) return; // a fleeing bandit (its King fell) keeps running for the exit
+    // an ambusher of a sprung group — one that rose, or a SURVIVOR still lying in wait (found, never risen) — clears its
+    // own generation's spring mark and re-arms it with the exit requirement (K-RESUME.2)
+    if (this.ambush && own && clearSprung(own, this)) needExitGroups.add(own);
+    if (this.ambush) this.found = false;
     if (this.ambush && !this.lurking) {
       this.riseFrames = 0;
-      this.found = false;
       this.rearm = true;
       this.seated = false;
       this.post = { ...this.ambushHome };
-      if (own && clearSprung(own, this)) needExitGroups.add(own);
     }
     this.becomeUnaware(ctx);
     this.ignoreBodies(ctx);

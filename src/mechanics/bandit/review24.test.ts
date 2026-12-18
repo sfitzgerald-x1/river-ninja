@@ -205,3 +205,76 @@ describe('K-RESUME.1 hardening: a FALLEN King keeps his id reserved until he is 
       }
     });
 });
+
+// K-RESUME.2 — the K-RESUME.1 review's two road-ambush repros (f15993bd, rn-kresume1-9j77xM), pinned.
+describe('K-RESUME.2: every re-armed road ambush needs a real exit, and every tick outside counts', () => {
+  const forward = scriptedInput(['forward', 'sprint'], [], [], 0);
+  const back = scriptedInput(['forward', 'sprint'], [], [], Math.PI);
+  const walkUntil = (w: W, input: ReturnType<typeof scriptedInput>, done: () => boolean) => {
+    for (let n = 0; n < 240 && !done(); n++) w.step(input);
+    expect(done()).toBe(true);
+  };
+
+  it('the LAST SURVIVING lurker (found, never risen; its springer killed) does not rise on a stationary resume inside the trigger; he leaves and re-enters → exactly 1 ambush', () => {
+    const goal = at(-40, 0, -40);
+    const g = 80;
+    const w = setupReal(
+      [spawn(716, at(-38.5, 0, -40), 0, { groupId: g, ambush: { at: goal, radius: 2.5 } }), spawn(717, at(-45, 0, -36), 0, { groupId: g, ambush: { at: goal, radius: 2.5 } })],
+      goal,
+      plain(),
+      0,
+      { autoRespawn: false },
+    );
+    w.step();
+    const [found, sprung] = w.bandits();
+    expect(found.isLurking()).toBe(true);
+    expect(sprung.isLurking()).toBe(false);
+    expect(w.events('ambush')).toHaveLength(1);
+    expect(hit(w, sprung).killed).toBe(true);
+    killPlayer(w, found);
+    w.run(2);
+    // resumed inside the same trigger, > 3 m from the survivor (it no longer counts him as found); he stands still
+    w.player.respawn(at(goal.x - 2, 0, goal.z), w.ctx());
+    w.run(1.5);
+    expect(found.isLurking()).toBe(true);
+    expect(w.events('ambush')).toHaveLength(1);
+    // out of the trigger, then back in
+    walkUntil(w, back, () => w.player.pos.z <= goal.z - 3.5);
+    walkUntil(w, forward, () => w.events('ambush').length === 2);
+    w.run(0.5);
+    expect(w.events('ambush')).toHaveLength(2);
+    expect(found.isLurking()).toBe(false);
+  });
+
+  it('a 4.4 m excursion past the far edge — the guard discovering him on every tick outside — still counts as the exit: 1 ambush on return', () => {
+    const goal = at(-40, 0, -40);
+    const w = setupReal([spawn(715, at(-38.9, 0, -36.6), 0, { groupId: 79, ambush: { at: goal, radius: 2.5 } })], at(-40, 0, -48), plain(), 0, { autoRespawn: false });
+    const b = w.bandits()[0];
+    walkUntil(w, forward, () => w.events('ambush').length === 1);
+    w.run(2);
+    killPlayer(w, b);
+    w.run(12);
+    expect(b.isLurking()).toBe(true);
+    w.player.respawn(goal, w.ctx());
+    walkUntil(w, forward, () => w.player.pos.z >= goal.z + 4.25);
+    expect(w.events('ambush')).toHaveLength(1);
+    walkUntil(w, back, () => w.player.pos.z <= goal.z + 0.3);
+    w.run(0.4);
+    expect(w.player.pos.z).toBeGreaterThan(goal.z - 2.5); // never left on the near side
+    expect(w.events('ambush')).toHaveLength(2);
+  });
+
+  it('resumed inside, he walks out through the FAR edge and back: 0 ambushes on the way out, 1 on the return', () => {
+    const goal = at(-40, 0, -40);
+    const w = setupReal([spawn(714, at(-45, 0, -36), 0, { groupId: 78, ambush: { at: goal, radius: 2.5 } })], at(-40, 0, -48), plain(), 0, { autoRespawn: false });
+    walkUntil(w, forward, () => w.events('ambush').length === 1);
+    w.run(2);
+    killPlayer(w, w.bandits()[0]);
+    w.run(12);
+    w.player.respawn(goal, w.ctx());
+    walkUntil(w, forward, () => w.player.pos.z >= goal.z + 9);
+    expect(w.events('ambush')).toHaveLength(1);
+    walkUntil(w, back, () => w.events('ambush').length === 2);
+    expect(w.player.pos.z).toBeGreaterThan(goal.z);
+  });
+});
