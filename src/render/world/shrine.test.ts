@@ -32,6 +32,46 @@ describe('exit seals and shrine bells', () => {
       expect(barrier.geometry.index!.count).toBeLessThan(18000);
     });
 
+  it.each([false, true])('backs every slat gap with opaque wood on both faces (rotated: %s)', rotated => {
+    const panels = camp.seal!.map(({min, max}) => rotated ?
+      box3(min.z,min.y,-max.x,max.z,max.y,-min.x) : {min,max});
+    const sim = new Sim({...level, solids:[], forts:[{...camp, seal:panels}]});
+    new GateController(sim);
+    for (const box of panels) {
+      const {barrier} = new ExitSeal(box, material);
+      barrier.updateMatrixWorld();
+      const half = (rotated ? box.max.z : box.max.x), height = box.max.y - box.min.y;
+      const slats = Math.round(half * 2 / .35);
+      const offsets = Array.from({length:slats-1}, (_, i) => half * (2 * (i+1) / slats - 1));
+      // Include the exact misses reported on the short and tall panels.
+      offsets.push(-2.489, -2.294);
+      for (const x of offsets) for (const y of [.19,1.5,3.105,5.52,height*.87,height-.02]) {
+        if (y >= height) continue;
+        for (const side of [-1,1]) {
+          const from = barrier.localToWorld(new T.Vector3(x,y,-side));
+          const to = barrier.localToWorld(new T.Vector3(x,y,side));
+          const hit = sim.physics.raycast(from,to);
+          expect(hit?.solid?.tag).toBe('seal');
+          const ray = new T.Raycaster(from,to.sub(from).normalize(),0,2);
+          const surface = ray.intersectObject(barrier)[0];
+          expect(surface?.distance).toBeGreaterThanOrEqual(.699);
+          expect(surface.distance).toBeLessThan(.795); // backing inset 93 mm
+        }
+      }
+      barrier.geometry.dispose();
+    }
+  });
+
+  it('keeps both rock shoulders solid when the tall seal clears', () => {
+    const sim = new Sim(level);
+    new GateController(sim);
+    const tag = (x:number) => sim.physics.raycast({x,y:1,z:24},{x,y:1,z:32})?.solid?.tag;
+    for (const x of [-2.99,0,2.99]) expect(tag(x)).toBe('seal');
+    sim.events.emit('bossDefeated',{fortId:camp.id,enemyId:camp.bossSpawnId});
+    for (const x of [-2.99,0,2.99]) expect(tag(x)).toBeUndefined();
+    for (const x of [-24,-8,-3.01,3.01,8,24]) expect(tag(x)).toBe('rock');
+  });
+
   it('keeps two exits sealed across a retreat, then clears both with their physics, exactly once', () => {
     const sim = new Sim({...level, forts:[second, camp]});
     const controller = new GateController(sim);

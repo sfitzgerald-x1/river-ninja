@@ -7,7 +7,7 @@ import { portalPosts } from '../../render/world/portal';
 /** Composition studies only. World owns the shipped route and combat bounds. */
 export const ascentViews:Record<string,[number,number,number,number,number,number]>={
   bandit:[-3,1.65,-14,.18,.09,65], seal:[-.4,1.65,7,.05,.091,64],
-  bell:[-1.84,1.56,1.21,-.285,.038,59], binding:[.31,1.63,-.65,-.17,.054,60],
+  throat:[.92,1.65,19,-.095,.24,60], bell:[-1.84,1.56,1.21,-.285,.038,59], binding:[.31,1.63,-.65,-.17,.054,60],
   pond:[-10.5,1.69,35,.42,.18,66],
   island:[-19,6.4,44,.88,.062,69], crossing:[.41,1.66,42,.028,.27,71],
   empress:[-5,1.66,114,.26,.105,64], ronin:[2.6,1.68,188,-.14,.063,62],
@@ -134,6 +134,12 @@ export function ascent():Level {
          (Math.abs(x)<20 && z>327 && z<358)) continue;
       put(i%6?'grass':'rock',x,z,r.range(.42,1.49),i%7===1?'fern':i%5===1?'shrub':undefined,r.range(-3.14,3.14));
     }
+  }
+  // Permanent shoulders tie the high panel into the outer outcrops.
+  // Only the six-metre opening between the jambs clears on defeat.
+  for (const side of [-1,1]) {
+    solid('rock',side*6,28,6,side < 0 ? 9.6 : 10.4,4.6,'rock',-1);
+    solid('rock',side*17.5,28,17,side < 0 ? 13 : 11,6.8,'rock',-2);
   }
   // Two exits, one shrine. The POC drives the same GateController as the game.
   const gate = box3(-3.2,0,-13.8,3.2,3.32,-13.2);

@@ -37,9 +37,9 @@ class ShrineForms extends Forms {
   barrier(w: number, h: number, d: number) {
     const n = Math.max(5, Math.round(w / .35)), pitch = w / n;
     const y = Math.min(h * .5, 2.55), k = Math.min(1, w / 3.6, h / 4);
-    // Through-slots only above head level. A full sill, jambs and cap meet
-    // all six faces of the collider. Relief stays inside its depth budget.
-    this.box(ink, 0, y * .63, 0, w, y * 1.26, d * .69);
+    // The entire seal blocks movement and sight. Slats are shallow relief,
+    // not open bars, including the upper spans of tall stair seals.
+    this.box(ink, 0, h * .5, 0, w, h, d * .69);
     for (let i = 0; i < n; i++) {
       const edge = !i || i === n - 1, x = (i + .5) * pitch - w / 2;
       this.box(edge ? ink : i % 2 ? '#4e3832' : '#71432f', x, h * .5, 0,
@@ -161,12 +161,13 @@ export class ExitSeal {
     const t = this.age / .85;
     if (t >= 1) { this.charms.visible = false; return; }
     const pose = this.pose, burst = 1 - (1 - t) ** 3;
-    this.flights.forEach(({x,y,z,drift,lift,spin}, i) => {
+    for (let i = 0; i < this.flights.length; i++) {
+      const {x,y,z,drift,lift,spin} = this.flights[i];
       pose.position.set(x + drift*burst, y + lift*burst - t*t*3, z*(1+burst*4));
       pose.rotation.set(.65*Math.sin(spin+10*t), t*spin, spin*(.1+t*.58));
       pose.scale.setScalar(1.48*(1-T.MathUtils.smoothstep(t,.4,1)));
       pose.updateMatrix(); this.charms.setMatrixAt(i, pose.matrix);
-    });
+    }
     this.charms.instanceMatrix.needsUpdate = true;
   }
 }
@@ -217,6 +218,8 @@ export const bellMarker = (d: Decor) => d.kind === 'stoneLantern' && d.tag === '
 export class FortRites {
   readonly seals = new Map<number, ExitSeal[]>();
   readonly bells = new Map<number, ShrineBell>();
+  private readonly panels: ExitSeal[] = [];
+  private readonly shrines: ShrineBell[] = [];
   private off: Array<() => void> = [];
 
   constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>) {
@@ -224,11 +227,13 @@ export class FortRites {
     for (const { id, seal, shrine } of level.forts) {
       if (seal?.length) this.seals.set(id, seal.map(box => {
         const exit = new ExitSeal(box, material);
+        this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;
       }));
       if (shrine) {
         const marker = markers.find(d => Math.hypot(d.pos.x-shrine.x, d.pos.z-shrine.z) < .1);
         const bell = new ShrineBell(shrine, marker, material);
+        this.shrines.push(bell);
         this.bells.set(id, bell); root.add(bell.frame, bell.bell, bell.light);
       }
     }
@@ -246,8 +251,8 @@ export class FortRites {
   }
 
   update(time: number, dt: number) {
-    for (const exits of this.seals.values()) for (const exit of exits) exit.update(dt);
-    for (const bell of this.bells.values()) bell.update(time);
+    for (let i = 0; i < this.panels.length; i++) this.panels[i].update(dt);
+    for (let i = 0; i < this.shrines.length; i++) this.shrines[i].update(time);
   }
 
   // The renderer owns all root children and their shared materials.

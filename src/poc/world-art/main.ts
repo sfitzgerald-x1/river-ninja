@@ -16,6 +16,7 @@ import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
 
+const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
@@ -406,7 +407,7 @@ stage.renderer.setAnimationLoop(t => {
     box.visible = x >= min.x - 34 && x <= max.x + 34 && y >= min.y - 34 && y <= max.y + 34 && z >= min.z - 34 && z <= max.z + 34;
   });
   world.update(stage.camera, t / 1000, dt);
-  vfx?.update(dt, [], t / 1000);
+  vfx?.update(dt, emptyViews, t / 1000);
   if (ink) post.render(stage.renderer, stage.scene, stage.camera, t / 1000);
   else stage.renderer.render(stage.scene, stage.camera);
   if (stats) {
