@@ -44,6 +44,21 @@ describe('collidable ink architecture', () => {
     }
   });
 
+  it.each(['wood', 'bamboo'] as const)('keeps %s trunk bark on every collision face without projecting grips', material => {
+    const box = box3(-3.8, .9, 42, -3.1, 9, 42.7);
+    const mesh = meshFor({ box, tag: 'trunk', id: 53, material, climbable: true });
+    mesh.geometry.computeBoundingBox();
+    for (const axis of ['x','y','z'] as const) for (const sign of [-1, 1]) {
+      const side = sign < 0 ? 'min' : 'max';
+      const start = new T.Vector3().addVectors(box.min, box.max).multiplyScalar(.5);
+      start[axis] = box[side][axis] + sign;
+      const ray = new T.Raycaster(start, new T.Vector3().setComponent('xyz'.indexOf(axis), -sign));
+      expect(ray.intersectObject(mesh)[0].distance).toBeCloseTo(1, 5);
+      expect(mesh.geometry.boundingBox![side][axis]).toBeCloseTo(box[side][axis], 5);
+    }
+    mesh.geometry.dispose();
+  });
+
   it('leaves just one rock face on the landing plane', () => {
     const s: Solid = { id: 3, material: 'rock', box: box3(0, 0, 0, 6, 3, 4) };
     const ray = new T.Raycaster(new T.Vector3(2.18, 4, 1.71), new T.Vector3(0, -1, 0));

@@ -44,6 +44,10 @@ const composite = `
     vec3 color=mix(base,bleed,wet);
     color=mix(color,min(bleed,base),stroke*wet);
     float line=max(stroke*fade,rim*.72)*min(.99,pressure*.94);
+    // Don't encircle each pale blossom with the full black silhouette nib.
+    // Dark vermilion (scarf, enemy tunics and gates) retains its contour.
+    float blush = smoothstep(.33,.57,base.r)*smoothstep(.055,.15,base.g)*smoothstep(.12,.28,base.r-base.g);
+    line*=1.-.94*blush*smoothstep(.55,.81,base.b/max(.001,base.g));
     color=mix(color,vec3(.001,.002,.003),line);
     float haze=smoothstep(29.,165.,z)*(1.-smoothstep(.84,1.,z/planes.y));
     color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));

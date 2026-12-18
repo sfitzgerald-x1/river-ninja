@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { Rng } from '../../core/math';
-import { dab, sheet } from '../ink/brush';
+import { brush, dab, sheet } from '../ink/brush';
 
 /** A baked wash of ambient ink under grounded objects. Map in XZ so it hugs the heightfield,
  * including sloping banks. No shadow passes, frame-to-frame jitter or hovering decals. */
@@ -39,6 +39,23 @@ export function contact(level: Level) {
       const pad = .12 + j * j * .008;
       c.globalAlpha = .104 - .0066 * j;
       c.fillRect(min.x - pad, min.z - pad, max.x - min.x + pad * 2, max.z - min.z + pad * 2);
+    }
+  }
+  // Earth-painted plazas interrupt the route paint. Sweep a worn track through
+  // each torii (G), and settle petals under flowering trees (B). Multiplying
+  // only one channel leaves the base contact wash (R) intact.
+  c.globalAlpha = 1; c.globalCompositeOperation = 'multiply';
+  for (const { pos, kind, yaw, scale } of level.decor) {
+    if (kind === 'blossom') {
+      dab(c, pos.x, pos.z, 5 * scale, 4 * scale, '#ff0', .72);
+      dab(c, pos.x + 1, pos.z, 6 * scale, 5 * scale, '#ff0', .42);
+    } else if (kind === 'torii') {
+      c.save(); c.translate(pos.x, pos.z); c.rotate(-yaw);
+      for (let i = 0; i < 25; i++) {
+        const x = r.range(-1.4, 1.4) * scale;
+        brush(c, r, '#f0f', x, -r.range(11, 24), x, r.range(34, 90), r.range(.45, 2.1), .5, r.range(-1.2, 1.2), .28);
+      }
+      c.restore();
     }
   }
   const map = new T.CanvasTexture(c.canvas);

@@ -69,7 +69,18 @@ export function mountains(level: Level) {
 }
 
 export function mist(level: Level, field: T.Texture) {
-  const clouds = level.decor.filter(d => d.kind === 'mist');
+  const clouds: { pos: { x: number; y: number; z: number }; scale: number }[] = level.decor.filter(d => d.kind === 'mist');
+  // Low billows of spray at the transition from a steep drop to a pool.
+  for (const { points, surfaceY, widths } of level.rivers) {
+    const steep = (i: number) => i + 1 < points.length && surfaceY[i] - surfaceY[i + 1] >
+      Math.hypot(points[i].x - points[i + 1].x, points[i].y - points[i + 1].y);
+    for (let i = 1; i < points.length; i++) if (steep(i - 1) && !steep(i)) {
+      for (let j = -2; j <= 2; j++) clouds.push({
+        pos: { x: points[i].x + widths[i] * j * .23, y: surfaceY[i] + Math.abs(j) * .38, z: points[i].y },
+        scale: .54 + .17 * Math.cos(j * 2),
+      });
+    }
+  }
   const material = new T.ShaderMaterial({
     uniforms: { field: { value: field }, time: { value: 0 } },
     transparent: true, depthWrite: false, side: T.FrontSide,
@@ -81,7 +92,9 @@ export function mist(level: Level, field: T.Texture) {
     fragmentShader: `varying vec3 p,unit; uniform sampler2D field; uniform float time;
       void main(){
         float w=texture2D(field,p.xz*.041+vec2(time*.009,0.)).r;
-        float a=pow(abs(unit.y),1.55)*w*.23*smoothstep(6.,24.,length(cameraPosition-p));
+        vec3 view=normalize(cameraPosition-p);
+        float soft=max(0.,dot(unit,normalize(view*vec3(.5,2.86,1.))));
+        float a=soft*soft*w*.34*smoothstep(6.,24.,length(cameraPosition-p));
         gl_FragColor=vec4(.97,.94,.91,a);
         #include <colorspace_fragment>
       }`,
