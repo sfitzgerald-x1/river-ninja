@@ -1,6 +1,6 @@
 // River queries with a spatial index (same nearest-segment semantics as core physics `riverSample`), and the
 // deep-water hazard volumes built from the carved riverbed.
-import type { River } from '../core/contract';
+import type { Level, River } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
 import type { Heightfield } from '../core/terrain';
 
@@ -189,4 +189,119 @@ function mergeRows(boxes: Box3[]): Box3[] {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------- the water data rule
+/** Steepest water surface a river record may carry (degrees, per segment): a run, never a fall. */
+export const RIVER_MAX_SLOPE = 10;
+
+/** A fall's record — the captain's `Level.falls?: Fall[]` (branch captain/level-falls, same shape): `lip` = the centre of
+ *  the upper water's surface at the edge, `foot` = the pool's surface below it, `dir` = the flow, `halfWidth` = half the
+ *  falling sheet's width, `drop`. World Art draws the waterfall from it. */
+export interface Fall {
+  lip: { x: number; y: number; z: number };
+  foot: { x: number; y: number; z: number };
+  dir: { x: number; z: number };
+  halfWidth: number;
+  drop: number;
+}
+/** The typed shim for `Level.falls` until the contract on main carries it. */
+export function withFalls(level: Level): Level & { falls?: Fall[] } {
+  return level as Level & { falls?: Fall[] };
+}
+
+/**
+ * THE WATER DATA RULE (the user: "make sure the river isnt folding like this"): the renderer draws one ribbon per
+ * `Level.rivers` entry and core's water queries read the same entries, so a surface interpolated across a fall is a
+ * tilted sheet in both. Checks, per level:
+ *  - every flowing record: each segment's surface slope ≤ RIVER_MAX_SLOPE and never rising downstream;
+ *  - still water (flow 0) is flat;
+ *  - no two records overlap in plan (each with its round end caps: core clamps to the end points) at different heights
+ *    (> 0.25 m apart);
+ *  - with `falls` (`Level.falls`): every boundary between consecutive flowing records with a height change has exactly one record
+ *    whose lip is within the upper reach's half-width + 1 m of its end and within 0.5 m of its surface, whose foot is
+ *    within the lower reach's half-width + 2.5 m of its start and within 0.5 m of its surface; lip → foot ≤ 2.5 m
+ *    across (near-vertical); halfWidth ≤ the upper reach's half-width. A flowing record's end that is no fall's lip lies within
+ *    12 m of the level's edge (or in still water).
+ */
+export function validateWater(level: Level, waterfalls?: readonly Fall[]): string[] {
+  const out: string[] = [];
+  const tan = Math.tan((RIVER_MAX_SLOPE * Math.PI) / 180);
+  const rv = level.rivers;
+  rv.forEach((r, i) => {
+    const n = r.points.length;
+    if (r.widths.length !== n || r.surfaceY.length !== n) return;
+    if (r.flow === 0) {
+      if (r.surfaceY.some((y) => Math.abs(y - r.surfaceY[0]) > 1e-6)) out.push(`water ${i}: still water is not flat`);
+      return;
+    }
+    for (let k = 0; k + 1 < n; k++) {
+      const L = Math.hypot(r.points[k + 1].x - r.points[k].x, r.points[k + 1].y - r.points[k].y);
+      const d = r.surfaceY[k + 1] - r.surfaceY[k];
+      if (d > 1e-6) out.push(`water ${i}: the surface rises ${d.toFixed(2)} m downstream at (${r.points[k + 1].x.toFixed(1)}, ${r.points[k + 1].y.toFixed(1)})`);
+      if (Math.abs(d) > tan * L + 1e-6) out.push(`water ${i}: a ${((Math.atan2(Math.abs(d), L) * 180) / Math.PI).toFixed(0)}° surface at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}) — a fall folded into a record (max ${RIVER_MAX_SLOPE}°)`);
+    }
+  });
+  // overlaps in plan at different heights
+  const idx = rv.map((r) => new RiverIndex(r, Math.max(...r.widths) / 2 + 1));
+  const bb = rv.map((r) => {
+    const hw = Math.max(...r.widths) / 2;
+    return { x0: Math.min(...r.points.map((p) => p.x)) - hw, x1: Math.max(...r.points.map((p) => p.x)) + hw, z0: Math.min(...r.points.map((p) => p.y)) - hw, z1: Math.max(...r.points.map((p) => p.y)) + hw };
+  });
+  for (let a = 0; a < rv.length; a++)
+    for (let b = a + 1; b < rv.length; b++) {
+      const x0 = Math.max(bb[a].x0, bb[b].x0);
+      const x1 = Math.min(bb[a].x1, bb[b].x1);
+      const z0 = Math.max(bb[a].z0, bb[b].z0);
+      const z1 = Math.min(bb[a].z1, bb[b].z1);
+      if (x0 > x1 || z0 > z1) continue;
+      let hit: string | null = null;
+      for (let x = x0; x <= x1 && !hit; x += 1)
+        for (let z = z0; z <= z1 && !hit; z += 1) {
+          const sa = idx[a].sample(x, z);
+          const sb = idx[b].sample(x, z);
+          if (sa && sb && sa.dist <= sa.halfWidth && sb.dist <= sb.halfWidth && Math.abs(sa.surfaceY - sb.surfaceY) > 0.25) hit = `water ${a} (${sa.surfaceY.toFixed(1)}) and water ${b} (${sb.surfaceY.toFixed(1)}) overlap at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+        }
+      if (hit) out.push(hit);
+    }
+  if (waterfalls) {
+    const flowing = rv.map((r, i) => ({ r, i })).filter((q) => q.r.flow > 0);
+    const still = rv.filter((r) => r.flow === 0).map((r) => new RiverIndex(r));
+    const used = new Set<number>();
+    for (const { r, i } of flowing) {
+      const n = r.points.length;
+      const end = { x: r.points[n - 1].x, z: r.points[n - 1].y, y: r.surfaceY[n - 1], hw: r.widths[n - 1] / 2 };
+      const wi = waterfalls.findIndex((w) => Math.hypot(w.lip.x - end.x, w.lip.z - end.z) <= end.hw + 1);
+      if (wi < 0) {
+        const B = level.bounds;
+        const edge = Math.min(end.x - B.min.x, B.max.x - end.x, end.z - B.min.z, B.max.z - end.z);
+        if (edge > 12 && !still.some((s) => s.surfaceAt(end.x, end.z) !== null)) out.push(`water ${i}: ends at (${end.x.toFixed(1)}, ${end.z.toFixed(1)}) — neither a fall's lip nor the level's edge`);
+        continue;
+      }
+      used.add(wi);
+      const w = waterfalls[wi];
+      if (Math.abs(w.lip.y - end.y) > 0.5) out.push(`waterfall ${wi}: lip ${w.lip.y.toFixed(2)} vs the upper reach's end ${end.y.toFixed(2)}`);
+      if (w.halfWidth > r.widths[n - 1] / 2 + 1e-6) out.push(`waterfall ${wi}: ${w.halfWidth * 2} m wide, wider than its river (${r.widths[n - 1]} m)`);
+      if (Math.hypot(w.foot.x - w.lip.x, w.foot.z - w.lip.z) > 2.5) out.push(`waterfall ${wi}: lip → foot ${Math.hypot(w.foot.x - w.lip.x, w.foot.z - w.lip.z).toFixed(1)} m across (≤ 2.5: near-vertical)`);
+      const next = flowing.find((q) => q.r !== r && Math.hypot(q.r.points[0].x - w.foot.x, q.r.points[0].y - w.foot.z) <= q.r.widths[0] / 2 + 2.5);
+      if (!next) out.push(`waterfall ${wi}: no reach starts in its pool at (${w.foot.x.toFixed(1)}, ${w.foot.z.toFixed(1)})`);
+      else if (Math.abs(next.r.surfaceY[0] - w.foot.y) > 0.5) out.push(`waterfall ${wi}: foot ${w.foot.y.toFixed(2)} vs the pool reach's start ${next.r.surfaceY[0].toFixed(2)}`);
+    }
+    waterfalls.forEach((_, k) => {
+      if (!used.has(k)) out.push(`waterfall ${k}: no reach ends at its lip`);
+    });
+  }
+  return out;
+}
+
+/** The steepest segment of any flowing record (degrees) — the report's number. */
+export function maxRiverSlope(level: Level): number {
+  let m = 0;
+  for (const r of level.rivers)
+    if (r.flow > 0)
+      for (let k = 0; k + 1 < r.points.length; k++) {
+        const L = Math.hypot(r.points[k + 1].x - r.points[k].x, r.points[k + 1].y - r.points[k].y);
+        m = Math.max(m, (Math.atan2(Math.abs(r.surfaceY[k + 1] - r.surfaceY[k]), L) * 180) / Math.PI);
+      }
+  return m;
 }
