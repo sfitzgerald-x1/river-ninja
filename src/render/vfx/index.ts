@@ -55,7 +55,9 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 /** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
 const roninInk = new T.Color('#4a5a70');
-type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+/** The Shogun's gold leaf: marks his cuts, portals and bolts, and edges them. */
+const masterGold = new T.Color('#e2b24c');
+type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -112,7 +114,7 @@ export class InkVfx implements VfxSystem {
   /** Between `runEnd` and the next `runStart`: the results screen. Frozen projectile snapshots are ignored. */
   private ended = false;
   /** Fire bolts by projectile id and thrower: the player's Ink Fire, the Empress's dragon, or any other enemy's comet. */
-  private fireBolts = new Map<number, 'player' | 'empress' | 'enemy'>();
+  private fireBolts = new Map<number, 'player' | 'empress' | 'master' | 'enemy'>();
   /** The Empress's live cast: its envelope so far (never shrinks within a cast) and the latched arch side. */
   private cast = { peak: 0, side: 0 };
   private ribbons?: Batch;
@@ -561,6 +563,7 @@ export class InkVfx implements VfxSystem {
     s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
     if (e.timed) { s.color = gold; s.power *= 1.16; }
     else if (this.spirit(e.ownerId)) s.color = frost; // the Hollow Ronin's and his phantoms' cold katana
+    else if (this.master(e.ownerId)) s.color = masterGold; // the Shogun's black stroke with a gold-leaf edge
     if (s.cut === 'wide') s.power = 0.61;
     if (s.cut === 'heavy' || s.cut === 'launcher') {
       const rising = s.cut === 'launcher';
@@ -571,6 +574,10 @@ export class InkVfx implements VfxSystem {
       const vertical = this.tangent.crossVectors(s.normal, s.dir).y;
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
+  }
+  /** The Shogun (the run's final master): his cuts, rush, fire and shadow step are black lacquer and gold leaf. */
+  private master(id: number) {
+    return (this.actor(id)?.boss ?? (id === this.bossActor ? this.boss : undefined)) === 'shogun';
   }
   /** The Hollow Ronin, or one of the phantoms fighting beside him: their cuts and blinks are spirit ink. */
   private spirit(id: number) {
@@ -584,7 +591,7 @@ export class InkVfx implements VfxSystem {
   }
   // Throws and impacts may share a render tick, and producers reuse snapshot
   // arrays. Store only the thrower class by projectile id, not a borrowed view.
-  private rememberFire(id: number, kind: 'player' | 'empress' | 'enemy') {
+  private rememberFire(id: number, kind: 'player' | 'empress' | 'master' | 'enemy') {
     if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
     this.fireBolts.set(id, kind);
   }
@@ -598,7 +605,16 @@ export class InkVfx implements VfxSystem {
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
       }),
-      bus.on('bossPhase', e => { if (e.boss === 'banditKing' && e.phase >= 3) this.enraged = e.enemyId; }),
+      bus.on('bossPhase', e => {
+        if (e.boss === 'banditKing' && e.phase >= 3) this.enraged = e.enemyId;
+        const actor = this.actor(e.enemyId);
+        if ((e.boss ?? actor?.boss) === 'shogun' && e.phase >= 2 && actor) {
+          // A dignified flourish: an ensō round him and one gold stroke, under a second.
+          this.cancel('flourish', e.enemyId);
+          const s = this.stroke('flourish', actor.pos, 0.9, e.enemyId);
+          this.ground(s, 0.05); s.radius = actor.height;
+        }
+      }),
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
       bus.on('groundTell', e => {
@@ -647,7 +663,8 @@ export class InkVfx implements VfxSystem {
         }
         const s = this.stroke(e.phase, pos, Math.max(0.01, e.duration), e.actorId);
         s.portalId = e.portalId ?? 0;
-        if ((actor?.boss ?? (e.actorId === this.bossActor ? this.boss : undefined)) === 'hollowRonin') s.color = roninInk;
+        if (this.master(e.actorId)) s.color = masterGold;
+        else if ((actor?.boss ?? (e.actorId === this.bossActor ? this.boss : undefined)) === 'hollowRonin') s.color = roninInk;
         else if (actor?.kind === 'shogun' || e.actorId === this.bossActor) s.color = spectral;
         else if (this.spirit(e.actorId)) s.color = frost; // the Ronin's phantoms blink in his cold ink
         s.pos.y += 1.05;
@@ -733,7 +750,7 @@ export class InkVfx implements VfxSystem {
           const player = this.player ? this.player.id === e.ownerId : e.ownerId !== this.bossActor && this.actor(e.ownerId)?.kind !== 'shogun';
           // Classify by the actual thrower: the Shogun throws enemy fire bolts too.
           const thrower = this.actor(e.ownerId), empress = !player && thrower?.boss === 'dragonEmpress';
-          this.rememberFire(e.projectileId, player ? 'player' : empress ? 'empress' : 'enemy');
+          this.rememberFire(e.projectileId, player ? 'player' : empress ? 'empress' : !player && this.master(e.ownerId) ? 'master' : 'enemy');
           if (empress) {
             // Her fan bolts start ~60 cm off her offering palm: tie the release to the hand with one flick
             // (a fan's bolts share one origin and one flick).
@@ -868,10 +885,11 @@ export class InkVfx implements VfxSystem {
   }
   private portal(s: Stroke, t: number) {
     const opening = s.type === 'appear';
-    if (s.color === spectral || s.color === roninInk) {
+    if (s.color === spectral || s.color === roninInk || s.color === masterGold) {
       this.p.copy(s.pos); this.p.y -= 1.05;
       const strength = opening ? 0.45 + 0.55 * t : 1 - t * t;
       if (s.color === roninInk) this.encounters!.roninPortal(this.p, strength, opening);
+      else if (s.color === masterGold) this.encounters!.masterPortal(this.p, strength, opening);
       else this.encounters!.spectral(this.p, strength, opening);
       return;
     }
@@ -912,7 +930,11 @@ export class InkVfx implements VfxSystem {
     }
   }
   private portalBurst(s: Stroke) {
-    if (s.color === roninInk) {
+    if (s.color === masterGold) {
+      this.scatter(s.pos, up, 22, 2.4, 0.09, ink, Stamp.Brush, true);
+      this.scatter(s.pos, up, 8, 2.2, 0.05, masterGold, Stamp.Bead, true);
+      this.scatter(s.pos, up, 6, 1.1, 0.8, ink, Stamp.Mist, true);
+    } else if (s.color === roninInk) {
       this.scatter(s.pos, up, 24, 2.4, 0.095, coldInk, Stamp.Brush, true);
       this.scatter(s.pos, up, 6, 2.7, 0.07, spectral, Stamp.Brush, true);
       this.scatter(s.pos, up, 8, 1.1, 0.84, indigo, Stamp.Mist, true);
@@ -942,7 +964,7 @@ export class InkVfx implements VfxSystem {
     c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
     c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
   }
-  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'strike') {
+  private portalCue(c: CanvasRenderingContext2D, w: number, h: number, pos: Vec3, t: number, mode: 'portal' | 'spectral' | 'master' | 'strike') {
     const camera = this.camera!;
     const p = this.p.copy(pos).applyMatrix4(camera.matrixWorldInverse);
     const scale = clamp(Math.min(w / 1120, h / 660), 0.59, 1.4);
@@ -954,7 +976,7 @@ export class InkVfx implements VfxSystem {
       const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
       const px = w * (1 - x / p.z) * 0.5, py = h * (1 - y / p.z) * 0.5;
       const radius = eye * 1.12 + 4;
-      glint(c, px, warningY(w, h, px, py, radius, radius), eye, mode === 'spectral' ? '#69dafa' : P.scarfRed);
+      glint(c, px, warningY(w, h, px, py, radius, radius), eye, mode === 'spectral' ? '#69dafa' : mode === 'master' ? '#e2b24c' : P.scarfRed);
       return;
     }
     // Preserve elevation across the camera plane. Only turn down once the
@@ -974,7 +996,7 @@ export class InkVfx implements VfxSystem {
       if (px < 295 * scale) py = Math.max(py, Math.min(h * 0.48, 185 * scale + 26));
       else if (px > w - 263 * scale) py = Math.max(py, Math.min(h * 0.48, 80 * scale + 22));
     }
-    portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, mode !== 'portal');
+    portalFlick(c, px, py, Math.atan2(dy, dx), t, scale, mode !== 'portal' && mode !== 'master');
     if (mode === 'strike') {
       const side = Math.abs(dx) > Math.abs(dy);
       const inset = 68 * scale;
@@ -1038,14 +1060,14 @@ export class InkVfx implements VfxSystem {
           this.p.copy(s.from).addScaledVector(this.v, i).addScaledVector(this.tangent, 0.48);
           this.p.y += 0.13; this.tangent.y = 0.48;
           this.scatter(this.p, this.tangent, 5, 1.84, 1.21, ink, Stamp.Mist, true);
-          this.scatter(this.p, this.tangent, 4, 2.1, 0.083, gold, Stamp.Brush, true);
+          this.scatter(this.p, this.tangent, 4, 2.1, 0.083, this.master(actor.id) ? masterGold : gold, Stamp.Brush, true);
         }
       }
       s.power = (distance + s.power) % stride;
       s.from.copy(actor.pos);
     }
     this.p.copy(s.pos).sub(actor.pos).clampLength(0, 4.8).add(actor.pos);
-    this.encounters!.rush(this.p, actor.pos, unit(fade * 2), true);
+    this.encounters!.rush(this.p, actor.pos, unit(fade * 2), true, this.master(actor.id));
   }
   /** The spear and retreat smear have a physical axis, not a projected
    * heading. Turn only the flat of the brush toward the camera. */
@@ -1191,6 +1213,14 @@ export class InkVfx implements VfxSystem {
       case 'cutHit': this.cutHit(s, t); break;
       case 'inkHit': this.inkHit(s, t); break;
       case 'handoff': this.encounters!.handoff(s.from, s.pos, t); break;
+      case 'flourish': {
+        // It belongs to him: it stays round him if he moves during the roar's last moments, on the floor it was
+        // laid on (never lifted into the air with a levitation).
+        const master = this.actor(s.id);
+        if (master) { s.pos.x = master.pos.x; s.pos.z = master.pos.z; }
+        this.encounters!.flourish(s.pos, s.normal, s.dir, s.radius, t);
+        break;
+      }
       case 'slam': this.encounters!.shock(s.pos, s.normal, s.dir, s.radius, t, s.arc, this.slamCover); break;
       case 'swipe': {
         if (s.cut === 'thrust') { this.straightCut(s, t); break; }
@@ -1229,15 +1259,15 @@ export class InkVfx implements VfxSystem {
         const radius = s.radius * (0.9 + 0.13 * reach);
         const a = unit(2.12 * fade), lift = low ? 0.16 : 0.8 * s.power;
         // A spirit cut (the Hollow Ronin's) is cold blue-grey ink with a frost edge, not the player's black.
-        const cold = s.color === frost, body = cold ? coldInk : ink;
+        const cold = s.color === frost, mastered = s.color === masterGold, body = cold ? coldInk : ink;
         // One saturated crescent, a split dry tail, and a hair of paper against dark foliage.
         this.arc(s, radius, start, span, 0.4 * s.power, lift, a, body, 0, s.normal, s.dir, true);
         if (heavy) {
           this.arc(s, radius * 0.84, start, span, 0.59, 0.82, a, body, 0.024, s.normal, s.dir, true);
-          this.arc(s, radius * 1.04, start + span * 0.06, span * 0.93, 0.095, 0.16, a, cold ? spectral : red, 0, s.normal, s.dir, true);
+          this.arc(s, radius * 1.04, start + span * 0.06, span * 0.93, 0.095, 0.16, a, cold ? spectral : mastered ? masterGold : red, 0, s.normal, s.dir, true);
         }
         const timed = s.color === gold;
-        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : 0.058, 0.11, a, low ? red : s.color, -0.08);
+        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : mastered ? 0.03 : 0.058, 0.11, a, low ? red : s.color, -0.08);
         if (timed) this.arc(s, radius * 1.045, start + span * 0.16, span * 0.95, 0.055, 0.1, a, gold, 0.18);
         this.arc(s, radius * 1.01, start + span * 0.07, span * 0.9, 0.058, 0.09, a, paper, -0.14);
         this.arc(s, radius * 0.86, start - span * 0.12, span, 0.34, lift * 1.29, fade * 0.57, body, 0.07);
@@ -1423,7 +1453,7 @@ export class InkVfx implements VfxSystem {
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
     if (this.enraged === id) this.enraged = -1;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
-    this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.leaps.delete(id);
+    this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
     for (const f of this.flecks) if (f.owner === id) f.life = 0;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
@@ -1466,23 +1496,23 @@ export class InkVfx implements VfxSystem {
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
       this.exposedAt ??= time;
-      const ronin = (a.boss ?? this.boss) === 'hollowRonin';
+      const ronin = (a.boss ?? this.boss) === 'hollowRonin', master = (a.boss ?? this.boss) === 'shogun';
       // The time left, when the mechanics publish it: the countdown drains from that, over the longest stretch the
       // window has been seen to have (a recovery can extend it). Unknown for the Ronin: a steady ring, never a guess.
       const left = (a as CharacterView & { exposedLeft?: number }).exposedLeft;
       if (left !== undefined && Number.isFinite(left)) {
         if (opening || left > this.exposedSpan) this.exposedSpan = Math.max(left, 1e-3);
         this.exposureProgress = 1 - unit(left / this.exposedSpan);
-      } else if (ronin) this.exposureProgress = 0;
+      } else if (ronin || master) this.exposureProgress = 0;
       else this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
       let floor: { y: number; normal: Vec3 } | undefined;
-      if (ronin) {
+      if (ronin || master) {
         // Copy the sample at once (a sampler may reuse its result object).
         const g = this.sample?.(a.pos.x, a.pos.z, a.pos.y);
         this.floorNormal.set(g?.normal.x ?? 0, g?.normal.y ?? 1, g?.normal.z ?? 0);
         this.floorAt.y = g?.y ?? a.pos.y; floor = this.floorAt;
       }
-      fx.exposed(a.pos, a.height, 1 - this.exposureProgress, floor, time - this.exposedAt);
+      fx.exposed(a.pos, a.height, 1 - this.exposureProgress, floor, time - this.exposedAt, master);
     }
     if (a.telegraph === 'fire') {
       if ((a.boss ?? this.boss) === 'dragonEmpress') {
@@ -1500,6 +1530,7 @@ export class InkVfx implements VfxSystem {
         const ground = this.sample?.(a.pos.x, a.pos.z, a.pos.y)?.y;
         cast.side = fx.dragonCast(a.pos, a.yaw, a.height, unit(cast.peak), ground, cast.side);
       }
+      else if ((a.boss ?? this.boss) === 'shogun') fx.masterCast(a.pos, a.height, unit(a.animProgress));
       else fx.levitate(a.pos, a.height, unit(a.animProgress));
     } else this.resetCast(); // the fire tell ended: release, cast pose, stagger or death
     if ((a.boss ?? this.boss) === 'banditKing' && (a.anim === 'attack' || a.anim === 'sweep' || a.anim === 'slam' || a.anim === 'thrust')) {
@@ -1563,6 +1594,7 @@ export class InkVfx implements VfxSystem {
         let fire = this.fireBolts.get(shot.id);
         if (!fire) this.rememberFire(shot.id, fire = shot.owner === 'player' ? 'player' : 'enemy');
         if (fire === 'empress') this.encounters!.dragonBolt(shot.pos, shot.vel);
+        else if (fire === 'master') this.encounters!.masterBolt(shot.pos, shot.vel);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
@@ -1570,7 +1602,7 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
@@ -1659,7 +1691,7 @@ export class InkVfx implements VfxSystem {
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
-        this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
+        this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === masterGold ? 'master' : s.color === spectral || s.color === frost || s.color === roninInk ? 'spectral' : 'portal');
       }
       if (s.type !== 'mark' || (s.id === this.bossActor && this.feintOpen)) continue;
       const p = project(s.pos); if (!p.visible) continue;
