@@ -1,15 +1,20 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { Awareness, CharacterView, HitInfo, SimContext } from '../../core/contract';
+import type { Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
-import type { StealthProfile } from '../shared/perception';
+import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
-import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../shared/tuning';
-import { LOCAL, Motor } from './motor';
+import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
+import { Motor } from './motor';
+
+/** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
+const SPAWN_CLEAR_RADIUS = 1.5;
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -23,6 +28,24 @@ export class Player implements PlayerActor {
   private directive: MotorDirective = FREE;
   private perfectSerial = -1;
   private hidden = false;
+  /** Seconds a thicket still gives the position away after an attack, a throw or a hit (STEALTH.thicketRevealTime). */
+  private revealT = 0;
+  /** Inside a 'thicket' zone after the last step (sprint / run rustle louder there). */
+  private inThicket = false;
+  /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
+  private cam: PlayerCamera | null = null;
+  /** The motor's control cues of the last step (HudView.affordances). */
+  private cues: ControlCue[] = [];
+  /**
+   * SPAWN-IN (GameEvents.playerSpawn, emitted by the game at start and on respawn): for `duration` s the body stands at
+   * the spawn facing its yaw, presence ramps 0 → 1, all input is ignored (combat is not updated), hits evade, it is
+   * hidden and silent and no hazard is processed. Without a playerSpawn event nothing changes.
+   */
+  private spawnT = 0;
+  private spawnDur = 0;
+  private pendingSpawn: GameEvents['playerSpawn'] | null = null;
+  private deferredSpawn: GameEvents['playerSpawn'] | null = null;
+  private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
   private regenT = 0;
@@ -36,7 +59,8 @@ export class Player implements PlayerActor {
     // bodies are solid to each other (shared/separation.ts): applied inside every free-moving collision move, with the
     // velocity the mode has just set, so running at a body stops at it; a dodge passes through
     this.body.beforeMove = (ctx, body, grounded) => {
-      if (this.alive()) applySeparation(ctx, this, body, grounded);
+      // (while spawning in the player is non-solid and immovable: no separation from bodies either way on its side)
+      if (this.alive() && !this.spawning) applySeparation(ctx, this, body, grounded);
     };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
@@ -70,11 +94,21 @@ export class Player implements PlayerActor {
   awareness(): Awareness {
     return 'unaware';
   }
+  camera(): PlayerCamera | null {
+    return this.cam;
+  }
+
   stealth(): StealthProfile {
+    if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0, untargetable: true };
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
   hud(): PlayerHud {
-    return { ...this.combat.hud(), hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive() };
+    const c = this.combat.hud();
+    // control cues: the motor's (this step) + combat's, deduplicated in a stable order; none while dead or spawning in
+    const live = this.alive() && !this.spawning;
+    const affordances: ControlCue[] = [];
+    if (live) for (const a of [...this.cues, ...(c.affordances ?? [])]) if (!affordances.includes(a)) affordances.push(a);
+    return { ...c, hp: this.health.hp, maxHp: this.health.max, hidden: this.hidden, dead: !this.alive(), affordances };
   }
   /** The directive in force this step (debug HUD). */
   currentDirective(): Readonly<MotorDirective> {
@@ -97,6 +131,12 @@ export class Player implements PlayerActor {
     this.clearCombatState();
     this.combat.interrupt('respawn');
     ctx.events.emit('playerRespawn', { pos: { ...this.body.pos } });
+    // a spawn event that arrived while dead starts now, from where the respawn placed the body
+    if (this.deferredSpawn) {
+      const e = this.deferredSpawn;
+      this.deferredSpawn = null;
+      this.onSpawn({ ...e, pos: { ...this.body.pos } });
+    }
   }
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
@@ -114,8 +154,38 @@ export class Player implements PlayerActor {
     ctx.events.emit('playerDied', { pos: { ...this.body.pos } });
   }
 
+  /**
+   * Subscribe to the game events the Player reacts to (playerSpawn). Idempotent per bus. The game must call it right
+   * after `sim.add(player)` — `player.bindEvents(sim.events);` — so a spawn emitted before the first fixed update is
+   * not lost (review B3); update() binds too as a fallback.
+   */
+  bindEvents(events: SimContext['events']): void {
+    if (this.spawnBus === events) return;
+    this.spawnBus = events;
+    events.on('playerSpawn', (e) => this.onSpawn(e));
+  }
+
+  private onSpawn(e: GameEvents['playerSpawn']): void {
+    const ev = { ...e, pos: { ...e.pos } };
+    // delivered while dead: deferred until the respawn (presence is not held at 0 through the death delay)
+    if (!this.alive()) {
+      this.deferredSpawn = ev;
+      return;
+    }
+    this.pendingSpawn = ev;
+    // duration ≤ 0: an immediate reset with no input lock at all
+    this.spawnDur = Math.max(0, e.duration);
+    this.spawnT = this.spawnDur;
+  }
+
+  /** Inside a spawn-in sequence (presence < 1). */
+  get spawning(): boolean {
+    return this.spawnT > 0 || (this.pendingSpawn !== null && this.pendingSpawn.duration > 0);
+  }
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
+    if (this.spawning) return EVADED; // stepping out of the ink swipe: not there yet
     if (this.body.dodgeInvulnerable) {
       if (this.perfectSerial !== this.body.dodgeSerial) {
         this.perfectSerial = this.body.dodgeSerial;
@@ -126,6 +196,7 @@ export class Player implements PlayerActor {
     if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
+    this.revealT = STEALTH.thicketRevealTime; // a hit gives a thicket position away
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     if (r.killed) this.die(ctx, hit.knockback);
     else {
@@ -139,8 +210,21 @@ export class Player implements PlayerActor {
   update(ctx: SimContext): void {
     const dt = ctx.dt;
     const m = this.body;
+    this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
+    this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
+      // an instant spawn: place and carry on this very step, nothing locked
+      const e = this.pendingSpawn;
+      this.pendingSpawn = null;
+      m.reset(e.pos, ctx.physics, e.yaw);
+      this.clearCombatState();
+      this.combat.interrupt('respawn');
+      this.settleSpawn(ctx);
+    }
+    if (this.spawning && this.alive()) return this.spawnStep(ctx);
     // 1. timers: health, respawn, regen, checkpoints
     this.health.tick(dt);
+    this.revealT = Math.max(0, this.revealT - dt);
     if (m.mode === 'dead') {
       this.directive = FREE;
       this.hidden = false;
@@ -188,10 +272,71 @@ export class Player implements PlayerActor {
     }
     // 4. stealth outputs
     const dd = this.directive;
-    this.hidden = m.sneaking && ctx.physics.inZone(b, 'grass') && !dd.anim;
+    // thicket (plan §9.1): hidden standing, walking, running or sprinting; grass only while sneaking. Revealed while
+    // attacking / throwing, and in a thicket for thicketRevealTime after an attack, a throw or a hit.
+    // judged on the ORIGINAL combat directive `d` (an attack + dodge on one step still emits the swipe even though the
+    // directive in force became FREE); quiet poses (assassinations) never reveal
+    const revealing = !!d.anim && !d.quiet;
+    if (revealing) this.revealT = STEALTH.thicketRevealTime;
+    const cover = concealment(ctx.physics, b, m.sneaking);
+    this.inThicket = cover === 'thicket';
+    const revealed = revealing || (cover === 'thicket' && this.revealT > 0);
+    this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
     this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
+    this.cues = m.affordances(ctx.input, ctx);
+  }
+
+  /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
+  private spawnStep(ctx: SimContext): void {
+    const m = this.body;
+    if (this.pendingSpawn) {
+      const e = this.pendingSpawn;
+      this.pendingSpawn = null;
+      m.reset(e.pos, ctx.physics, e.yaw); // (ground-snapped; clears every motor buffer)
+      this.clearCombatState();
+      this.combat.interrupt('respawn');
+    }
+    this.health.tick(ctx.dt);
+    this.spawnT = Math.max(0, this.spawnT - ctx.dt);
+    const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
+    m.prepare(ctx.physics, ctx.dt);
+    m.step(ctx, none, FREE);
+    this.directive = FREE;
+    this.hidden = true;
+    this.noise = 0;
+    if (this.spawnT <= 0) this.settleSpawn(ctx); // (release: never left inside another body)
+    // (the sequence ends with no press pending: the motor only ever saw empty input, combat was not updated)
+  }
+
+  /**
+   * On release from the spawn-in: when another living body overlaps the player, move the PLAYER (never the other body)
+   * to the nearest free standable spot within spawnClearRadius — rings of 0.25 m, 16 bearings, deterministic.
+   */
+  private settleSpawn(ctx: SimContext): void {
+    const m = this.body;
+    const R = BODY_SIZE.player.radius;
+    const clear = (x: number, z: number): boolean =>
+      ctx.actors.every((a) => a === this || !a.alive() || Math.hypot(a.pos.x - x, a.pos.z - z) >= R + this.radiusOf(a) - 1e-6);
+    if (clear(m.pos.x, m.pos.z)) return;
+    for (let ring = 1; ring * 0.25 <= SPAWN_CLEAR_RADIUS + 1e-9; ring++)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const x = m.pos.x + Math.sin(a) * ring * 0.25;
+        const z = m.pos.z + Math.cos(a) * ring * 0.25;
+        const g = ctx.physics.groundHeight(x, z, m.pos.y + MOVE.stepHeight);
+        if (Math.abs(g.y - m.pos.y) > MOVE.stepHeight) continue;
+        const pos = { x, y: g.y, z };
+        if (!ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
+        m.reset(pos, ctx.physics, m.yaw);
+        return;
+      }
+  }
+
+  private radiusOf(a: { bounds(): { min: Vec3; max: Vec3 } }): number {
+    const b = a.bounds();
+    return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   }
 
   /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
@@ -208,11 +353,16 @@ export class Player implements PlayerActor {
     if (m.skimming) n = STEALTH.noiseSprint;
     else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
       if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = STEALTH.noiseRun; // crouch-braking out of a slide
-      else n = m.sprinting && sp > MOVE.runSpeed * 0.95 ? STEALTH.noiseSprint : sp > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : sp > MOVE.walkSpeed + 0.5 && !m.crouched ? STEALTH.noiseRun : STEALTH.noiseWalk;
+      else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
+      else {
+        // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
+        const band = m.sprinting && sp > MOVE.runSpeed * 0.95 ? Math.max(sp, MOVE.runSpeed + 0.3) : sp;
+        n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed);
+      }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
-    else if (m.steepSliding && m.mode === 'air' && sp > LOCAL.steepNoiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
+    else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }
@@ -269,6 +419,9 @@ export class Player implements PlayerActor {
       hidden: this.hidden,
       aim: o?.aim ?? null,
       targetId: this.directive.targetId ?? null,
+      // foot planting: combat's plant point of the attack (CharacterView.plantAt — contract PR #21; typed cast until then)
+      ...(o?.plantAt !== undefined ? ({ plantAt: o.plantAt } as object) : {}),
+      ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : {}),
     };
   }
 }

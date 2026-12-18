@@ -418,6 +418,45 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     expect(res.anims).toBeLessThanOrEqual(6);
     expect(net).toBeLessThanOrEqual(0.1);
   });
+  it('S2: the real start (−21.303, 211.632), yaw −1.61487, W held 5 s: ≤ 6 anim transitions', () => {
+    const valley = buildRiverValley();
+    const t0 = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) }).sim.physics.terrain;
+    const yaw = -1.61487;
+    const r = rig({ x: -21.303, y: t0.height(-21.303, 211.632), z: 211.632 }, { yaw, level: (l) => Object.assign(l, valley) });
+    const res = hold(r, { down: ['forward'], yaw }, 300);
+    console.info(`S2 (−21.3, 211.6): ${res.anims} anim transitions`);
+    expect(res.anims).toBeLessThanOrEqual(6);
+    expect(res.invalid).toBe(0);
+  });
+  for (const [stick, deg] of [
+    [0.3, 20.01],
+    [0.2, 45],
+  ] as const)
+    it(`idle glide: a ${stick} stick ${deg}° off straight into the remembered bank walks once it really moves (no gliding idle)`, () => {
+      const valley = buildRiverValley();
+      const s = bankStarts(valley).find((q) => Math.abs(q.x - 264.5) < 0.05 && Math.abs(q.z + 150.013) < 0.05)!;
+      const r = rig({ x: s.x, y: s.y, z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
+      r.run(60, { down: ['forward'], yaw: s.yaw }); // pressed against the bank
+      const a = (deg * Math.PI) / 180;
+      const p0 = { ...r.p.pos };
+      let idleMoving = 0;
+      let walked = false;
+      let last = { ...r.p.pos };
+      for (let i = 0; i < 60; i++) {
+        r.step({ move: { x: Math.sin(a) * stick, y: Math.cos(a) * stick }, yaw: s.yaw });
+        const moved = Math.hypot(r.p.pos.x - p0.x, r.p.pos.z - p0.z);
+        const stepD = Math.hypot(r.p.pos.x - last.x, r.p.pos.z - last.z);
+        last = { ...r.p.pos };
+        if (r.p.view().anim === 'walk') walked = true;
+        if (moved > 0.15 && stepD > 0.003 && r.p.view().anim === 'idle') idleMoving++;
+      }
+      const moved = Math.hypot(r.p.pos.x - p0.x, r.p.pos.z - p0.z);
+      console.info(`idle glide ${stick} @ ${deg}°: moved ${moved.toFixed(3)} m, walked ${walked}, idle-while-moving ticks past 0.15 m ${idleMoving}`);
+      if (moved > 0.15) {
+        expect(walked).toBe(true);
+        expect(idleMoving).toBeLessThanOrEqual(3);
+      }
+    });
 });
 
 // ---------------------------------------------------------------------------------------------- slope guard review
@@ -465,8 +504,18 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
     });
   for (const [how, input] of ENTRIES)
     it(`a 4 cm deck gap over a 60° sideways slope: ${how} crosses it`, () => {
+      // the slope really runs under the deck: clamp(12 + x·tan 60°, 0, 16) — at x 0 the terrain is 12 m, 2 m under it
+      const g = Math.tan((60 * Math.PI) / 180);
       const deck = (id: number, z0: number, z1: number): Solid => ({ id, box: box3(-2, 13.6, z0, 2, 14, z1), material: 'wood' });
-      const r = rig({ x: 0, y: 14, z: 2 }, { yaw: 0, level: sideSlope([deck(1502, 0, 10), deck(1503, 10.04, 20)]) });
+      const lv = (l: Level) => {
+        l.terrain = terrainFromFn(-30, -10, 0.25, 241, 201, (x) => Math.max(0, Math.min(16, 12 + x * g)));
+        bare(l);
+        l.solids = [deck(1502, 0, 10), deck(1503, 10.04, 20)];
+      };
+      const r = rig({ x: 0, y: 14, z: 2 }, { yaw: 0, level: lv });
+      const t = r.sim.physics.terrain;
+      expect(t.normal(0, 10.02).y).toBeLessThan(Math.cos((59 * Math.PI) / 180)); // a real 60° slope under the gap
+      expect(14 - t.height(0, 10.02)).toBeGreaterThan(MOVE.snapDown + 1); // far below the deck
       const n = r.until(() => r.p.pos.z > 11.5, input(0), 120);
       expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
       expect(r.p.pos.y).toBeGreaterThan(13.9);
@@ -483,9 +532,14 @@ describe('slope guard review S1: contour travel inside the grounded hysteresis b
         bare(l);
       };
       const r = rig({ x: 0, y: 12, z: 22 }, { yaw: Math.PI, level: lv });
-      r.until(() => r.p.pos.z < 19, { move: { x: 0, y: 0.4 }, yaw: Math.PI }, 200); // walk down onto the slope
+      const n = r.until(() => r.p.pos.z < 19, { move: { x: 0, y: 0.4 }, yaw: Math.PI }, 200); // walk down onto the slope
+      expect(n, 'walked down onto the slope').toBeGreaterThanOrEqual(0);
       r.run(3, { yaw: Math.PI });
       expect(r.p.motor.grounded, `grounded on ${deg}°`).toBe(true);
+      const ny = r.sim.physics.terrain.normal(r.p.pos.x, r.p.pos.z).y;
+      const walk = Math.cos((50 * Math.PI) / 180);
+      expect(ny, 'the start is inside the 50…50.75° band').toBeLessThan(walk);
+      expect(ny).toBeGreaterThanOrEqual(walk - 0.01);
       const p0 = { ...r.p.pos };
       let maxY = p0.y;
       for (let i = 0; i < 45; i++) {
