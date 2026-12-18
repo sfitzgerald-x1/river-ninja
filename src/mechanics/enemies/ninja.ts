@@ -2600,6 +2600,22 @@ export class NinjaActor implements EnemyActor {
     return { x: from.x + (plan.over.x - from.x) * over, y: from.y + (plan.over.y - from.y) * up, z: from.z + (plan.over.z - from.z) * over };
   }
 
+  /**
+   * How far the lunge may travel (≤ want) before the support under the body's inner half falls more than
+   * TACTICS.pushMaxDrop below the support it began on (v4.3 B-a) — a DROP limit only: steps up, solids and bodies are
+   * judged as before (safeTravel, the resolved movement, bodyClearance).
+   */
+  private lungeDropTravel(ctx: SimContext, want: number): number {
+    const probeY = this.pos.y + MOVE.stepHeight + 0.05;
+    let ok = 0;
+    for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
+      const g = innerSupport(ctx.physics, this.pos.x + this.lungeDir.x * s, this.pos.z + this.lungeDir.z * s, probeY);
+      if (this.lungeSupport - g > TACTICS.pushMaxDrop) return ok;
+      ok = s;
+    }
+    return want;
+  }
+
   /** Telegraph over: snap toward the last observed position, plan a hazard-safe lunge, sweep the wedge. */
   private strike(ctx: SimContext): void {
     this.action = 'strike';
@@ -2614,7 +2630,7 @@ export class NinjaActor implements EnemyActor {
     // v4.3 B-a: the lunge never drops more than TACTICS.pushMaxDrop below the support it starts from (planning here,
     // the resolved movement in integrate() against the same support)
     this.lungeSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
-    this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), surfaceTravel(ctx.physics, this.pos, this.lungeDir, want, TACTICS.pushMaxDrop, true, false), this.bodyClearance(ctx, this.lungeDir));
+    this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.lungeDropTravel(ctx, want), this.bodyClearance(ctx, this.lungeDir));
     this.lungeSpeed = this.lungeLeft / NINJA.slashLungeTime;
     const w = this.slashWedge();
     ctx.events.emit('swipe', {
