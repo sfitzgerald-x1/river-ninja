@@ -249,7 +249,7 @@ export class StubPlayer implements PlayerActor, MotorView {
     this.hidden = this.sneaking && ctx.physics.inZone(this.bounds(), 'grass') && !m.anim;
     const speed = Math.hypot(this.vel.x, this.vel.z);
     const moveNoise = !this.grounded || speed < 0.5 ? 0 : this.sneaking ? STEALTH.noiseSneak : speed > MOVE.runSpeed + 1 ? STEALTH.noiseSprint : speed > MOVE.walkSpeed + 0.5 ? STEALTH.noiseRun : STEALTH.noiseWalk;
-    this.noise = Math.max(moveNoise, m.noise ?? 0);
+    this.noise = Math.max(m.quiet ? 0 : moveNoise, m.noise ?? 0); // a quiet directive silences the motor's own noise
   }
 
   /** Semi-implicit Euler (tuning.ts convention): gravity into velocity first, then move. */
