@@ -150,3 +150,30 @@ export function analogExactTrace(): string {
     }
   return out.join(';');
 }
+
+/** Finding 2 (review of 259c4dd): run W + D off an 8 m deck ending at z = 3, W alone for four ticks, release, turn the
+ *  camera to +135° for 17 ticks (airborne), then an air dash with no movement input: the dash direction's yaw (deg). */
+export function airDashAfterCamera(): { dash: number; pos: string } {
+  const r = rig({ x: 0, y: 8, z: 0 }, { yaw: 0, level: flatLevel([P(9951, -30, -1, -40, 30, 8, 3)]) });
+  r.run(44, K('WD', false));
+  r.run(4, K('W', false));
+  const cam = (135 * Math.PI) / 180;
+  for (let i = 0; i < 17; i++) r.step({ yaw: cam });
+  const pos = `${r.p.pos.x.toFixed(4)},${r.p.pos.y.toFixed(4)},${r.p.pos.z.toFixed(4)} ${r.p.motor.mode}`;
+  r.step({ yaw: cam, down: ['dodge'], pressed: ['dodge'] });
+  r.step({ yaw: cam });
+  return { dash: (Math.atan2(r.p.vel.x, r.p.vel.z) * 180) / Math.PI, pos };
+}
+/** Finding 1: after W + D for 50 ticks, W alone for `gap` ticks, release, then a dodge with no key — the backstep's
+ *  travel yaw vs the published view yaw (deg). */
+export function backstepAfterRelease(gap: number): { travel: number; view: number } {
+  const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+  r.run(50, K('WD', false));
+  r.run(gap, K('W', false));
+  r.step({ yaw: 0 });
+  const view = r.p.view().yaw;
+  const p0 = { ...r.p.pos };
+  r.step({ yaw: 0, down: ['dodge'], pressed: ['dodge'] });
+  r.run(6, { yaw: 0 });
+  return { travel: Math.atan2(r.p.pos.x - p0.x, r.p.pos.z - p0.z), view };
+}

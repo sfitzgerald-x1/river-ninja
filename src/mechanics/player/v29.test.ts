@@ -4,7 +4,7 @@
 // untouched. Numbers pinned from the measurement kit dir8.ts (before → after in the commit message).
 import { describe, expect, it } from 'vitest';
 import { alternate, analogTrace, angDiff, fresh, keys, oneHeld, releaseGap, turnTo, yawFor, yawOfVel, type Gait } from './dir8';
-import { analogExactTrace, climbableApproaches, dodgeAfterRelease, drift, hangTap, hash, keyboardTrace, sideFixtures, vineLeap } from './dir8b';
+import { airDashAfterCamera, analogExactTrace, backstepAfterRelease, climbableApproaches, dodgeAfterRelease, drift, hangTap, hash, keyboardTrace, sideFixtures, vineLeap } from './dir8b';
 import { LOCAL } from './motor';
 
 const GAITS: Gait[] = ['walk', 'run', 'sprint'];
@@ -123,3 +123,19 @@ describe('M-8DIR 2: propulsion and parkour decisions are exactly main\'s', () =>
   it('a mixed keyboard script (turns, staggered releases, jumps): the position trace equals main\'s', () => expect(hash(keyboardTrace())).toBe(2475681765));
   it('analog sticks at exact axis / diagonal values: the position trace equals main\'s', () => expect(hash(analogExactTrace())).toBe(682323392));
 });
+
+// M-8DIR 3 (confirmation review of 259c4dd): the held facing is a LATCHED WORLD-SPACE heading, never applied in the air,
+// and ends when the body has stopped; every no-stick fallback uses exactly the heading the view publishes.
+describe('M-8DIR 3: the held facing', () => {
+  it('Finding 2: run W + D off an 8 m deck, W alone 4 ticks, release, turn the camera to +135° for 17 ticks (airborne), air dash with no input → the dash goes where main\'s goes (−35.4°)', () => {
+    const a = airDashAfterCamera();
+    expect(a.pos.endsWith('air'), a.pos).toBe(true);
+    expect(Math.abs(a.dash - -35.370134139950025)).toBeLessThan(0.1);
+  });
+  for (const gap of [1, 2, 3, 4, 8])
+    it(`Finding 1 (by design): after W + D, W alone ${gap} tick(s), release${gap > 4 ? ' (past the grace)' : ''} — a no-stick backstep travels along view yaw + 180° (± 1°)`, () => {
+      const b = backstepAfterRelease(gap);
+      expect(angDiff(b.travel, b.view + Math.PI)).toBeLessThan(1);
+    });
+});
+
