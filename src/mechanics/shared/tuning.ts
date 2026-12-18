@@ -340,7 +340,7 @@ export const DROP = {
   waveDamageMin: 6,
   waveDamageMax: 12, // light: flinches blades, knocks them back, never interrupts a committed strike
   waveKnockback: 7,
-  fullHeight: 5, // m of fall (start − landing SURFACE) at which damage / poise / radius reach their max (was 8: a roof-height dive + one timed swipe now kills a blade)
+  fullHeight: 6.4, // m of fall (start − landing SURFACE) at which damage / poise / radius reach their max. Measured (4-squad, real kit): at 6.4 a true 4 m dive deals ≈ 27.7, so dive + one timed swipe kills a 40 HP blade; 5 made the skilled opener 1.3 s slower; 8 left roof-height dives short
   landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
   landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
   landMissLock: 0.2, // (0.3 left 7 escape frames beside a fresh blade wind-up; 0.2 leaves 13)
@@ -644,45 +644,62 @@ export const REACH = {
 // module measures and proposes changes (bots: mash loses, "decent" and "skilled" targets in §11.4).
 // ---------------------------------------------------------------------------
 
-/** The player's boss abilities (combat). One cooldown each, no ammo. Keys: ability1 = V, ability2 = G, ability3 = Z. */
+/**
+ * The player's boss abilities (combat), as the USER specified them: "bandit king -> berserk (x) … invincible for 5
+ * seconds with a 30 second cool down · Dragon empress -> fire attacks (r) … AoE and push back. Three charges, slower
+ * refill than shuriken · Shadow Ronin -> warp (f) … warp in the direction you push, up to 2 warps with a small cool
+ * down (10 seconds)" — then: "lets call warp -> phase" (see `phase`). Keys: ability1 = X, ability2 = R, ability3 = F.
+ * AbilityId 'berserk' | 'fire' | 'phase'.
+ */
 export const ABILITY = {
-  rush: {
-    cooldown: 4,
-    plant: 0.15, // s: the wind-up step before the dash (a hit here cancels it)
-    distance: 7, // m along the aim / lock direction; stops at walls, ledges (support swept) and heavy bodies
-    time: 0.22, // s of dash
-    damage: 18,
-    poise: 30, // pierces hyper-armour: counts as a HEAVY hit on blades / bandits (staggers), not on bosses
-    knockback: 7,
-    halfWidth: 0.9, // m: the swept lane
-    recover: 0.4, // s after the dash: no i-frames anywhere in the move
-    passThrough: true, // the dash passes THROUGH light enemies (blade, archer, phantom, bandit) and ends behind them; heavies and bosses stop it at contact
+  berserk: {
+    duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
+    cooldown: 30, // s, counted from the moment berserk ENDS (AbilityView.active shows the 5 s, then cooldown the 30)
+    damageMul: 1, // no damage boost: invincibility is the whole ability
+    hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
-  inkFire: {
-    cooldown: 8,
-    chargeMin: 0.4, // s held before a release throws anything (earlier: cancelled, no cooldown)
-    chargeFull: 1.2,
-    hover: 1.2, // m the body rises while charging (rooted in x / z; a hit drops it and cancels the charge)
-    boltSpeed: 22, // m/s, ballistic like a shuriken; bursts on the first solid, body or the ground
-    radiusMin: 3, // burst radius at chargeMin .. at chargeFull
-    radiusMax: 4.5,
-    damageMin: 16,
-    damageMax: 28,
-    poiseMin: 15,
-    poiseMax: 30,
-    burn: 3, // s the burst leaves burning ground (FIRE.playerTick on enemies standing in it)
-    cast: 0.25, // s release pose
+  fire: {
+    charges: 3,
+    recharge: 7, // s per charge, one at a time (shurikens: 2.5 s)
+    startup: 0.15, // press → the fireball leaves the hand (anim 'cast'); upper body only, never slows the run
+    cooldown: 0.5, // s between casts
+    boltSpeed: 24, // m/s, flat like a shuriken's first stretch; auto-aimed exactly like a shuriken (pickThrowTarget, lead)
+    boltRadius: 0.3,
+    range: 26, // m: bursts on the first solid, hostile body or the ground — or in the air at this range
+    burstRadius: 3.5, // m, needs a clear line from the burst point
+    damage: 18, // to every hostile in the burst (HitKind 'fire'); not `heavy`
+    poise: 25,
+    knockback: 10, // m/s radially away from the burst point: the push-back
+    lift: 0.25,
+    selfSafe: true, // never hurts or pushes the player
+    burn: 0, // s of burning ground left behind: none (area denial is the Empress's and the Shogun's)
   },
-  shadowStep: {
-    cooldown: 5,
-    distance: 6, // m in the move direction (no input: forward) — through bodies and across gaps, never through solids
-    lockRange: 9, // m: with a locked target inside this, the step lands behind it (lockBehind m from its back)
-    lockBehind: 1.3,
-    iframes: 0.25, // s invulnerable from the vanish
-    vanish: 0.12, // s the body is gone (presence 0); `teleport` events bracket it
-    strikeWindow: 0.6, // s after the step: the next swipe is a step-strike
-    strikeDamageMul: 1.5,
-    strikeHeavyFromBehind: true,
+  phase: {
+    // ONE charge, spent in halves (user: "phasing in a direction to teleport only uses half a charge"; standing still
+    // "makes you invisible and undetectable for up to 5 seconds until you attack again. This uses your phase charge fully").
+    recharge: 10, // s after the last use (a teleport, or the END of an invisibility) the charge is full again
+    stickDeadzone: 0.3, // stick beyond this → directional phase; inside it → still phase
+    // --- directional: an instant ink-swipe teleport, 0.5 charge ---
+    stepCost: 0.5,
+    distance: 6, // m in the stick direction (camera-relative)
+    minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
+    vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
+    iframes: 0.2, // s invulnerable from the press
+    safeDrop: 4, // m: standable, hazard-free ground within this below the end point (air phases allowed)
+    keepSpeed: true,
+    // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
+    // --- still: invisible and undetectable, the whole charge ---
+    stillCost: 1,
+    invisible: 5, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
+    // assassination), on taking damage (area attacks and fire can still hit him) or on a hazard. Moving, jumping,
+    // parkour, dodging and Berserk do NOT end it. While invisible: never seen, noise 0, untargetable, passes
+    // through bodies; `presence` 0.25 (a ghost to the player's own eyes).
+    strikeDamageMul: 1.5, // the attack that ends the invisibility ("from the shadows")
+    strikeHeavy: true, // …and it staggers light enemies
+    // Light enemies that cannot perceive a phased player can be ASSASSINATED from behind / above whatever their
+    // awareness (shared isPhased + the receivers' canBeAssassinatedBy); majors never (isMajorEnemy).
+    // BOSSES: a phased player is LOST, not GONE — the boss stays engaged (no reset, gate shut, no regen), strikes
+    // its last known position once with an area attack, then holds the arena centre until he reappears.
   },
 } as const;
 
