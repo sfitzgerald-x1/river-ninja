@@ -594,11 +594,10 @@ export class PhysicsWorld {
         if (s.box.max.x <= bb.min.x + EPS || s.box.min.x >= bb.max.x - EPS || s.box.max.z <= bb.min.z + EPS || s.box.min.z >= bb.max.z - EPS) continue;
         const x0 = body.pos.x;
         const z0 = body.pos.z;
+        // only the faces on the body CENTRE's side of the solid's mid-planes: never across the solid (a seal leaf)
         const outs: [axis: 'x' | 'z', to: number][] = [
-          ['x', s.box.min.x - body.radius - EPS],
-          ['x', s.box.max.x + body.radius + EPS],
-          ['z', s.box.min.z - body.radius - EPS],
-          ['z', s.box.max.z + body.radius + EPS],
+          ['x', x0 < (s.box.min.x + s.box.max.x) / 2 ? s.box.min.x - body.radius - EPS : s.box.max.x + body.radius + EPS],
+          ['z', z0 < (s.box.min.z + s.box.max.z) / 2 ? s.box.min.z - body.radius - EPS : s.box.max.z + body.radius + EPS],
         ];
         outs.sort((a, b) => Math.abs(a[1] - (a[0] === 'x' ? x0 : z0)) - Math.abs(b[1] - (b[0] === 'x' ? x0 : z0)));
         for (const [axis, to] of outs) {
@@ -680,7 +679,17 @@ export class PhysicsWorld {
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;
       // (already inside it before the step — strictly, on every axis: not a hit along the move)
-      if (s.shape !== 'cylinder' && s.box.min.x < pre.max.x - EPS && s.box.max.x > pre.min.x + EPS && s.box.min.z < pre.max.z - EPS && s.box.max.z > pre.min.z + EPS && s.box.min.y < pre.max.y - EPS && s.box.max.y > pre.min.y + EPS) continue;
+      if (s.shape !== 'cylinder' && s.box.min.x < pre.max.x - EPS && s.box.max.x > pre.min.x + EPS && s.box.min.z < pre.max.z - EPS && s.box.max.z > pre.min.z + EPS && s.box.min.y < pre.max.y - EPS && s.box.max.y > pre.min.y + EPS) {
+        // ...it may walk OUT of it the near way (away from its mid-plane), never deeper in or through it
+        if ((body.pos[ax] - d - (s.box.min[ax] + s.box.max[ax]) / 2) * d >= 0) continue;
+        body.pos[ax] -= d;
+        const normal = { x: 0, y: 0, z: 0 };
+        normal[ax] = d > 0 ? -1 : 1;
+        c.walls.push({ normal, solid: s });
+        c.impact[ax] = body.vel[ax];
+        body.vel[ax] = 0;
+        return;
+      }
       hit = s;
       // try step-up
       if (stepH > 0 && s.box.max.y - body.pos.y <= stepH) {
