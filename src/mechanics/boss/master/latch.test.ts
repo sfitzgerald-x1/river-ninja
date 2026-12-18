@@ -127,5 +127,38 @@ describe('job 3.8b: the latch ends on reachability only after a GROUNDED 0.5 s d
     w.run(1.5);
     expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
   });
+  const shutters = (cx: number, cz: number) =>
+    [box3(cx - 1.2, 0, cz - 1.2, cx + 1.2, 3, cz - 0.9), box3(cx - 1.2, 0, cz + 0.9, cx + 1.2, 3, cz + 1.2), box3(cx - 1.2, 0, cz - 0.9, cx - 0.9, 3, cz + 0.9), box3(cx + 0.9, 0, cz - 0.9, cx + 1.2, 3, cz + 0.9)].map(
+      (b, i) => ({ id: 9900 + i, box: b, material: 'wood' as const, tag: 'shutter' }),
+    );
+  it('3.9b: shutters close round the grounded player 0.10 s into the dwell → he stays latched; the next Fire is cut', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    w.run(0.1);
+    w.sim.physics.setDynamicSolids(shutters(4, -4)); // (the master's test world has no gate controller)
+    expect((w.master as unknown as { reachable(c: unknown, p: unknown): boolean }).reachable(w.ctx(), w.player.pos)).toBe(false);
+    w.run(1.5);
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    const r = deliverHit(w.ctx(), w.master, fireHit(w, w.master));
+    expect(r.applied).toBe(false);
+    expect(w.master.hp()).toBe(M.hp);
+    expect(w.events('bossEngaged').length).toBe(engaged0);
+  });
+  it('3.9b: in reverse — shut in, then the shutters open: the latch ends within 1.5 s on reachable ground (exactly one bossEngaged)', () => {
+    const w = perched();
+    w.run(8);
+    const engaged0 = w.events('bossEngaged').length;
+    const ids = shutters(4, -4);
+    w.sim.physics.setDynamicSolids(ids);
+    Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
+    (w.player as unknown as { grounded: boolean }).grounded = true;
+    w.run(1.2);
+    expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
+    w.sim.physics.setDynamicSolids([]);
+    w.run(1.5);
+    expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
+  });
 });
-

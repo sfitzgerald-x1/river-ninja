@@ -325,6 +325,7 @@ export class ShogunMaster implements BossActor {
   private latchDwell = 0; // (job 3.8b) continuous time the player has stood GROUNDED on ground he can reach
   private latchCell = '';
   private latchCellOk = false;
+  private latchCellAt = -Infinity; // (job 3.9b) when the cached reachability was computed
   private reachAt = -Infinity;
   private reachCache = true;
   private limboSince = -Infinity;
@@ -696,6 +697,11 @@ export class ShogunMaster implements BossActor {
     if (this.unreachableT >= MASTER_AI.unreachableReset - 1e-9 && free) {
       this.disengage(ctx);
       this.latched = true; // (job 3.7b) the perched player cannot farm him after the reset
+      // (job 3.9b) a fresh latch starts with no cached reachability
+      this.latchCell = '';
+      this.latchCellOk = false;
+      this.latchCellAt = -Infinity;
+      this.latchDwell = 0;
     }
   }
   /**
@@ -717,10 +723,15 @@ export class ShogunMaster implements BossActor {
       this.latchDwell = 0;
       return;
     }
+    // (job 3.9b) the cached result is re-run when the player's cell changes, and on a bounded timer — every 0.25 s for a
+    // positive result during the dwell, every 0.5 s for a negative one (geometry / hazards can change under a still
+    // player: the physics exposes no revision); the latch only clears after a FRESH check on that very step
     const cell = `${Math.round(p.pos.x * 2)},${Math.round(p.pos.y * 2)},${Math.round(p.pos.z * 2)}`;
-    if (cell !== this.latchCell) {
+    const age = ctx.time - this.latchCellAt;
+    if (cell !== this.latchCell || age >= (this.latchCellOk ? 0.25 : 0.5) - 1e-9) {
       this.latchCell = cell;
       this.latchCellOk = this.reachable(ctx, p.pos);
+      this.latchCellAt = ctx.time;
     }
     if (!this.latchCellOk) {
       this.latchDwell = 0;
@@ -728,8 +739,12 @@ export class ShogunMaster implements BossActor {
     }
     this.latchDwell += ctx.dt;
     if (this.latchDwell >= MASTER_AI.latchDwell - 1e-9) {
-      this.latched = false;
       this.latchDwell = 0;
+      if (this.reachable(ctx, p.pos)) this.latched = false;
+      else {
+        this.latchCellOk = false;
+        this.latchCellAt = ctx.time;
+      }
     }
   }
   private updatePhase(ctx: SimContext): void {
