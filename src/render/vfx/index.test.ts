@@ -10,7 +10,7 @@ import { Stamp } from './ink';
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
 const windup = (kind: 'ninja' | 'shogun' = 'ninja') => ({
-  id: 2, kind, anim: 'windup', pos, hp: 4, height: kind === 'ninja' ? 1.7 : 2.9,
+  id: 2, kind, anim: 'windup', animProgress: 0, pos, hp: 4, height: kind === 'ninja' ? 1.7 : 2.9,
 } as CharacterView);
 function harness() {
   // Build real Three batches in Node. Only the initial texture-painting surface needs a shim.
@@ -551,6 +551,49 @@ describe('InkVfx', () => {
     vfx.update(0.54, actors, 20.85); expect(stamps.count).toBe(0);
   });
 
+  it('snaps the blade seal at one quarter, holds through a light hit and yields at the strike', () => {
+    const { bus, vfx, stamps } = harness();
+    const a = windup(); a.pos = v3(0, 0, -7); a.telegraph = 'slash'; a.animProgress = 0.249;
+    const tiles = () => Array.from({ length: stamps.count }, (_, i) => stamps.geometry.getAttribute('params').getY(i));
+    bus.emit('enemyTelegraph', { enemyId: a.id, pos: a.pos, kind: 'slash', duration: 0.42 });
+    vfx.update(0.2, [a], 0.2); // sim clock ahead of the render pose
+    expect(tiles()).toEqual([Stamp.Star, Stamp.Star]);
+    a.animProgress = 0.25;
+    vfx.update(0, [a], 0.2);
+    const locked = [Stamp.Seal, Stamp.Seal, Stamp.Star, Stamp.Star];
+    expect(tiles()).toEqual(locked);
+    const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
+    bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
+    vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
+    expect(held.equals(snap)).toBe(true); expect(tiles()).toEqual(locked);
+    a.animProgress = 1;
+    vfx.update(0.3, [a], 0.5); stamps.getMatrixAt(0, held);
+    const diameter = (m: T.Matrix4) => new T.Vector3().setFromMatrixColumn(m, 0).length();
+    expect(diameter(held)).toBeLessThan(diameter(snap));
+    expect(tiles()).toEqual(locked); // nominal duration elapsed, but still winding up
+    a.anim = 'attack'; a.telegraph = undefined;
+    vfx.update(0, [a], 0.5); expect(tiles()).toEqual([]);
+  });
+
+  it('uses explicit commitment over progress and never seals other squad members’ attacks', () => {
+    const { bus, vfx, stamps } = harness();
+    const classes: CharacterView['ninjaClass'][] = ['blade', 'blade', 'phantom', 'heavy', 'archer', 'blade', undefined];
+    const actors = classes.map((kind, i) => {
+      const a = windup(i === 6 ? 'shogun' : 'ninja');
+      a.id += i; a.pos = v3(i, 0, -8); a.ninjaClass = kind;
+      a.animProgress = i === 0 ? 0.08 : 0.85; a.telegraphCommitted = i !== 1;
+      a.telegraph = i === 5 ? 'throw' : 'slash';
+      bus.emit('enemyTelegraph', { enemyId: a.id, pos: a.pos, kind: a.telegraph, duration: 1 });
+      return a;
+    });
+    vfx.update(0, actors, 0);
+    const params = stamps.geometry.getAttribute('params');
+    const seals = () => Array.from({ length: stamps.count }, (_, i) => i).filter(i => params.getY(i) === Stamp.Seal);
+    expect(seals()).toEqual([0, 1]);
+    actors[0].anim = 'hurt'; actors[0].telegraph = undefined;
+    vfx.update(0, actors, 0); expect(seals()).toEqual([]);
+  });
+
   it.each(['ninja', 'shogun'] as const)('keeps a protected %s warning through a light hit until the strike', kind => {
     const { bus, vfx, stamps } = harness();
     const actor = windup(kind);
@@ -567,7 +610,7 @@ describe('InkVfx', () => {
 
   it.each(['interrupted', 'killed'] as const)('immediately clears the %s ninja’s tell amid hit particles', outcome => {
     const { bus, vfx, stamps } = harness();
-    const actor = windup(); actor.telegraph = 'slash';
+    const actor = windup(); actor.telegraph = 'slash'; actor.animProgress = 0.24;
     bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
     vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
     const killed = outcome === 'killed';
@@ -576,7 +619,7 @@ describe('InkVfx', () => {
     if (!killed) { actor.telegraph = undefined; actor.anim = 'hurt'; }
     vfx.update(0, [actor], 0.1);
     const args = stamps.geometry.getAttribute('params');
-    for (let i = 0; i < stamps.count; i++) expect(args.getY(i)).not.toBe(Stamp.Star);
+    for (let i = 0; i < stamps.count; i++) expect([Stamp.Star, Stamp.Seal]).not.toContain(args.getY(i));
   });
 
   it('honours the explicit throw telegraph outside the windup pose', () => {
