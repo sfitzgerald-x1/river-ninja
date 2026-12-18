@@ -78,6 +78,27 @@ it('dismisses only the engaged boss title on first attack, not the ability cerem
   expect(labels()).toContain('NEW ABILITY'); hud.dispose();
 });
 
+it('flashes only new phases of the engaged boss, freezing on pause and clearing on disengage', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const fillText = vi.fn(), c = new Proxy({ fillText, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const boss = { name: 'Ronin', hp: 7, maxHp: 18 }, view = { boss, hp: 5, maxHp: 5 } as HudView;
+  function draw(dt = 0) {
+    fillText.mockClear(); hud.update(dt, view); hud.draw(c, 960, 540, 0, vi.fn());
+    return fillText.mock.calls.map(([text]) => text).filter(text => text.startsWith('Phase '));
+  }
+  const event = { enemyId: 4, fortId: 3 };
+  bus.emit('bossEngaged', { ...event, name: boss.name });
+  bus.emit('bossPhase', { ...event, phase: 1 }); bus.emit('bossPhase', { ...event, enemyId: 8, phase: 2 });
+  expect(draw()).toEqual([]);
+  bus.emit('bossPhase', { ...event, phase: 2 }); expect(draw(0.25)).toEqual(['Phase II']);
+  hud.update(2, { ...view, paused: true }); expect(draw()).toEqual(['Phase II']);
+  expect(draw(1.5)).toEqual([]); bus.emit('bossPhase', { ...event, phase: 2 }); expect(draw()).toEqual([]);
+  bus.emit('bossPhase', { ...event, phase: 3 }); expect(draw()).toEqual(['Phase III']);
+  bus.emit('bossDisengaged', event); expect(draw()).toEqual([]); hud.dispose();
+});
+
 it('projects a visible target only and adds the assassination binding once', () => {
   const hud = new InkHud();
   const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,

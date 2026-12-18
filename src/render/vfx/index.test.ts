@@ -32,6 +32,74 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('arena signals', () => {
+  it.each([0, 1, 2])('keeps three identical warnings, then resolves only Ronin exit %i', real => {
+    const { vfx, bus, stamps, drops, ctx } = harness();
+    const a = windup('shogun'); a.pos = v3(real - 1, 0, -6); a.telegraph = 'slash';
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    for (const portalId of [1, 0, 2, 1]) bus.emit('teleport', { actorId: 2, portalId, phase: 'appear',
+      from: pos, to: v3(portalId - 1, 0, -6), duration: 0.6 });
+    bus.emit('enemyTelegraph', { enemyId: 2, kind: 'slash', pos: a.pos, duration: 0.5 });
+    const translate = vi.fn(), scale = vi.fn(); ctx.translate = translate; ctx.scale = scale;
+    vfx.update(0.2, [a], 0.2); vfx.drawScreen(ctx, 960, 540, 0.2, vi.fn());
+    expect(stamps.count).toBe(3 * 19); // no extra actor-anchored windup stamp
+    expect(new Set(translate.mock.calls.map(([x]) => x)).size).toBe(3);
+    const sizes = scale.mock.calls.map(([size]) => size).filter(size => size > 1);
+    expect(sizes).toHaveLength(3); expect(new Set(sizes).size).toBe(1);
+    for (let i = 0; i < 3; i++) if (i !== real) bus.emit('teleportCancelled', { actorId: 2, portalId: i, pos, reason: 'feint' });
+    a.anim = 'portal'; a.telegraph = undefined;
+    vfx.update(0, [a], 0.2); expect(stamps.count).toBe(19); expect(drops.count).toBe(0);
+    const m = new T.Matrix4(); stamps.getMatrixAt(0, m); expect(m.elements[12]).toBe(real - 1);
+    vfx.update(0.01, [a], 0.61); expect(drops.count).toBe(28);
+  });
+  it('maps omitted portal IDs to zero, without cancelling other slots or actors', () => {
+    const { vfx, bus, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const other = windup('shogun'); other.id = 3; vfx.update(0, [other], 0);
+    for (const [actorId, portalId] of [[2, 0], [2, 1], [3, 0]]) bus.emit('teleport', {
+      actorId, portalId, phase: 'appear', from: pos, to: v3(0, 0, -5), duration: 0.6 });
+    bus.emit('teleportCancelled', { actorId: 2, pos, reason: 'interrupted' });
+    vfx.update(0.1, [], 0.1); expect(stamps.count).toBe(38);
+    bus.emit('bossDisengaged', { enemyId: 2, fortId: 3 });
+    vfx.update(0, [], 0.1); expect(stamps.count).toBe(19);
+  });
+  it('expands the unlock ring at the bell, not the moving player', () => {
+    const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
+    const player = runner('idle', 0);
+    bus.emit('abilityUnlocked', { id: 'phase', pos });
+    function radius(dt: number) {
+      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(3);
+      ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x); expect(m.elements[14]).toBe(pos.z);
+      return m.elements[0];
+    }
+    const start = radius(0.06); player.pos.x = 10; expect(radius(0.2)).toBeGreaterThan(start);
+    vfx.update(1, [player], 1.2); expect(ribbons.count).toBe(0);
+  });
+  it.each(['sprintAttack', 'slideAttack'] as const)('follows the incoming %s with the correct blade height and trail', anim => {
+    const { vfx, bus, ribbons, stamps } = harness(), m = new T.Matrix4(), player = runner('run', 9);
+    vfx.update(0, [player], 0);
+    const low = anim === 'slideAttack';
+    bus.emit('swipe', { ownerId: 1, pos: v3(0, low ? 0.45 : 0.85, -6.5), dir: v3(1, 0, 0), planeNormal: up,
+      radius: 2.4, arc: low ? 3.49 : 1.75, comboIndex: 0, air: false });
+    const next = runner(anim, 10); next.pos.x = 0.65;
+    vfx.update(0.08, [next], 0.08); ribbons.getMatrixAt(0, m);
+    expect(m.elements[12]).toBeCloseTo(0.65); expect(m.elements[13]).toBeCloseTo(low ? 0.21 : 0.85);
+    if (!low) { stamps.getMatrixAt(0, m); expect(m.elements[0]).toBeGreaterThan(1.4); }
+  });
+  it('kicks forward dust on a shove and waits for an actual knockdown on a low cut', () => {
+    function hit(kind: 'sprintSlash' | 'legSweep', anim: CharacterView['anim']) {
+      const { vfx, bus, drops, ribbons } = harness(), a = windup();
+      a.pos = v3(0, 0, -4); vfx.update(0, [a], 0);
+      bus.emit('hit', { targetId: 2, attackerId: 1, kind, pos: a.pos, dir: v3(1, 0, 0), heavy: false, killed: false, damage: 1 });
+      vfx.update(0.02, [{...a, anim}], 0.02); vfx.update(0.01, [{...a, anim}], 0.03);
+      return { drops: drops.count, rings: ribbons.count };
+    }
+    const heavy = hit('legSweep', 'stagger'); expect(heavy.rings).toBe(0);
+    expect(hit('sprintSlash', 'hurt').drops).toBeGreaterThan(heavy.drops);
+    const down = hit('legSweep', 'knockdown'); expect(down.rings).toBe(1); expect(down.drops).toBeGreaterThan(heavy.drops);
+  });
+});
+
 describe('four-boss signals', () => {
   it('uses authoritative fire snapshots over events and clears on arena reset', () => {
     const { bus, vfx, ribbons } = harness();
