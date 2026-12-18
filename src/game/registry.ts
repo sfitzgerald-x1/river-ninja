@@ -7,6 +7,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
+import { createNinja } from '../mechanics/enemies';
 import { createPlayer } from '../mechanics/player';
 import { buildHudView, spawnEnemies } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
@@ -21,7 +22,7 @@ const landed: Record<string, boolean> = {
   'VFX & HUD': true,
   movement: true,
   combat: true,
-  enemies: false,
+  enemies: true,
   boss: true,
 };
 
@@ -37,8 +38,7 @@ export const components = {
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
-    // ninja: createNinja lands with rn/enemies.
-    spawnEnemies(level, { shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),

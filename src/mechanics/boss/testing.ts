@@ -15,7 +15,7 @@ export const BOSS_ID = 950;
 /** Courtyard interior: x −15…15, z −15…15. Walls 1.5 m thick, 8 m tall; south gate x −3…3 (4 m tall). */
 export const YARD = box3(-15, 0, -15, 15, 12, 15);
 
-export function makeCourtyardLevel(bossPos: Vec3 = { x: 0, y: 0, z: 5 }, bossYaw = Math.PI): Level {
+export function makeCourtyardLevel(bossPos: Vec3 = { x: 0, y: 0, z: 5 }, bossYaw = Math.PI, extra: Omit<Solid, 'id'>[] = []): Level {
   let id = 1;
   const solids: Solid[] = [];
   const zones: Zone[] = [];
@@ -28,6 +28,7 @@ export function makeCourtyardLevel(bossPos: Vec3 = { x: 0, y: 0, z: 5 }, bossYaw
   S(box3(-15 - t, 0, 15, 15 + t, h, 15 + t)); // north
   S(box3(-15 - t, 0, -15, -15, h, 15)); // west
   S(box3(15, 0, -15, 15 + t, h, 15)); // east
+  for (const e of extra) solids.push({ ...e, id: id++ });
   zones.push({ id: id++, kind: 'fortInterior', box: YARD, tag: 'fort-1' });
   const shogun: EnemySpawn = { id: BOSS_ID, kind: 'shogun', pos: { ...bossPos }, yaw: bossYaw, groupId: 4, fortId: 1 };
   return {
@@ -67,8 +68,8 @@ export interface Harness {
   events<K extends keyof GameEvents>(type: K): GameEvents[K][];
 }
 
-export function harness(opts: { player?: Vec3; bossPos?: Vec3; bossYaw?: number; settle?: boolean } = {}): Harness {
-  const level = makeCourtyardLevel(opts.bossPos, opts.bossYaw);
+export function harness(opts: { player?: Vec3; bossPos?: Vec3; bossYaw?: number; settle?: boolean; solids?: Omit<Solid, 'id'>[] } = {}): Harness {
+  const level = makeCourtyardLevel(opts.bossPos, opts.bossYaw, opts.solids);
   const sim = new Sim(level);
   const player = new StubPlayer({ spawn: opts.player ?? level.spawns.player });
   sim.add(player); // player FIRST
