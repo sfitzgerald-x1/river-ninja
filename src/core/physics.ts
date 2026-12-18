@@ -214,7 +214,7 @@ export class PhysicsWorld {
     // terrain: sample centre + 4 corners, use centre normal
     const t = this.terrain;
     const th = Math.max(t.height(body.pos.x, body.pos.z), t.height(body.pos.x - r, body.pos.z - r), t.height(body.pos.x + r, body.pos.z - r), t.height(body.pos.x - r, body.pos.z + r), t.height(body.pos.x + r, body.pos.z + r));
-    if (th <= fromY + EPS) best = th;
+    best = th; // terrain has no underside: always a ground candidate, even above the feet (walking uphill, spawns)
     const probe: Box3 = { min: { x: body.pos.x - r, y: fromY - 50, z: body.pos.z - r }, max: { x: body.pos.x + r, y: fromY + EPS, z: body.pos.z + r } };
     for (const s of this.querySolids(probe)) {
       const top = s.box.max.y;
@@ -294,6 +294,9 @@ export class PhysicsWorld {
           return;
         }
       }
+      // rising into a slope: never end a step below the terrain
+      const up = this.groundUnder(body, body.pos.y + EPS);
+      if (up && up.solid === null && body.pos.y < up.y) body.pos.y = up.y + EPS;
       return;
     }
     // falling / resting: find ground under the footprint between prev and new feet
