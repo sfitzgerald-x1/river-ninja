@@ -5,7 +5,7 @@
 // the policy branch that produced it. Each asserts (1) no reaction of that branch between the onset and the notice and
 // (2) the reaction DOES occur, within its window after the notice.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT as dt } from '../../core/contract';
+import { FIXED_DT as dt, moveDirWorld, type InputState } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { fight, type BotKind } from './bots';
@@ -21,10 +21,19 @@ interface Probe {
   early: number;
 }
 /** One short fight. `onsetOf` reports the cue's onset from the sim (independent of the bot); every input is recorded. */
+/** The REAL action of each reaction (the branch tag alone is not enough: the input must do it). */
+const ACTION: Record<string, (i: InputState) => boolean> = {
+  burnOut: (i) => {
+    const d = moveDirWorld(i);
+    return Math.hypot(d.x, d.z) > 1e-6;
+  },
+  levitateThrow: (i) => !!i.pressed.throw || !!i.pressed.lock,
+  punishHer: (i) => !!i.pressed.attack || !!i.down.attack || !!i.released.attack,
+};
 function probe(kind: BotKind, seed: number, cue: string, branch: string, onStep: (w: Court) => number | null): Probe {
   const onsets: number[] = [];
   let noticed = -1;
-  const inputs: { t: number; branch: string }[] = [];
+  const inputs: { t: number; branch: string; acts: boolean }[] = [];
   fight(kind, seed, {
     heavies: false,
     maxTime: 8,
@@ -35,14 +44,16 @@ function probe(kind: BotKind, seed: number, cue: string, branch: string, onStep:
     onNotice: (c, _from, at) => {
       if (c === cue && noticed < 0) noticed = at;
     },
-    onInput: (w, _i, b) => inputs.push({ t: w.sim.time, branch: b }),
+    // EVERY input from the first tick, with whether it performs this branch's real action (the InputState itself)
+    onInput: (w, i, b) => inputs.push({ t: w.sim.time, branch: b, acts: ACTION[branch](i) }),
   });
   // the occurrence he noticed: the latest onset at or before the notice (a missed earlier one draws no reaction at all)
   const onset = noticed < 0 ? (onsets[0] ?? -1) : Math.max(-1, ...onsets.filter((t) => t <= noticed + 1e-9));
   const mine = inputs.filter((x) => x.branch === branch);
   // any reaction of this branch before the notice — after the noticed onset, or to an earlier (missed) occurrence
   const early = mine.filter((x) => x.t < (noticed < 0 ? Infinity : noticed) - 1e-9 && x.t >= (onsets[0] ?? 0) - 1e-9).length;
-  const first = mine.find((x) => x.t >= noticed - 1e-9);
+  // the reaction: the first input of this branch that really performs its action
+  const first = mine.find((x) => x.acts && x.t >= noticed - 1e-9);
   return { onset, noticed, firstReaction: first ? first.t : -1, early };
 }
 const frames = (s: number) => (s / dt).toFixed(1);
