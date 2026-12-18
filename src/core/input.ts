@@ -16,7 +16,7 @@ const KEYMAP: Record<string, Action> = {
   Space: 'jump',
   ShiftLeft: 'dodge',
   KeyE: 'throw', // shuriken (user: "Maybe e is shuriken"); auto-aims at the nearest eligible enemy
-  // assassinate = attack (F / left click) when the assassination prompt shows; no separate key (user)
+  // assassinate = attack (left click) when the assassination prompt shows; no separate key (user)
   ControlLeft: 'sneak', // hold
   // KeyC toggles sneak (see TOGGLES) — tap once instead of holding a key while steering
   KeyQ: 'lock',
