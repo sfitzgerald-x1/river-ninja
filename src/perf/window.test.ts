@@ -234,13 +234,14 @@ describe('the attack workload and REAL hazards (the test range deep-water pool)'
     body.pos.y = -1.5;
     cap.invulnerable = true;
     try {
-      for (let i = 0; i < 3; i++) sim.step(emptyInput(), FIXED_DT);
-      // the real hazard path ran (not an hp assignment): −1 pip, alive, returned to safe ground (the return pose there
-      // is by a checkpoint, which itself heals — the game's own rule)
+      // step until the hazard tick (the real hazard path, not an hp assignment), and look at HP RIGHT THEN — before
+      // any later heal (the return pose here is by a checkpoint, which heals on the next step)
+      for (let i = 0; i < 5 && !damaged.length; i++) sim.step(emptyInput(), FIXED_DT);
       expect(damaged).toEqual([player.maxHp() - 1]);
+      expect(player.hp()).toBe(player.maxHp() - 1);
       expect(player.alive()).toBe(true);
-      expect(sim.physics.inZone(player.bounds(), 'deepWater')).toBe(false);
-      // the workload's per-step refill tops up whatever a hazard took
+      expect(sim.physics.inZone(player.bounds(), 'deepWater')).toBe(false); // returned to safe ground
+      // the workload's per-step refill tops up exactly what the hazard took
       cap.refill();
       expect(player.hp()).toBe(player.maxHp());
     } finally {

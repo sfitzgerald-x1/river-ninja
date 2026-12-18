@@ -46,20 +46,25 @@ export class StandPoint {
     private readonly level: Pick<Level, 'bounds'>,
   ) {}
 
-  /** The first safe point round `boss` facing `yaw`, or null (the caller keeps the player where it was). */
+  /** The first safe pose round `boss` facing `yaw` (x, the VALIDATED ground y, z — place the player exactly there, no
+   *  re-query), or null. The result object is reused. */
   near(boss: Vec3, yaw: number): Vec3 | null {
     for (const r of DISTS)
       for (const a of ANGLES) {
-        const x = boss.x + Math.sin(yaw + a) * r;
-        const z = boss.z + Math.cos(yaw + a) * r;
-        if (this.safe(x, z, boss.y)) {
-          this.out.x = x;
-          this.out.z = z;
-          this.out.y = this.ground.y;
-          return this.out;
-        }
+        const p = this.at(boss.x + Math.sin(yaw + a) * r, boss.z + Math.cos(yaw + a) * r, boss.y);
+        if (p) return p;
       }
     return null;
+  }
+
+  /** The validated pose at (x, z) on the floor near `floorY` (the ground found from floorY + 2.5 m: at stacked floors,
+   *  THAT surface), or null when it is not safe. The result object is reused. */
+  at(x: number, z: number, floorY: number): Vec3 | null {
+    if (!this.safe(x, z, floorY)) return null;
+    this.out.x = x;
+    this.out.z = z;
+    this.out.y = this.ground.y;
+    return this.out;
   }
 
   safe(x: number, z: number, floorY: number): boolean {

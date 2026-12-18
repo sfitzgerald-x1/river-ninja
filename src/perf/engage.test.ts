@@ -55,3 +55,34 @@ describe('engage: a hazard-safe stand point', () => {
     expect(none.near({ x: 0, y: 0, z: 0 }, 0)).toBeNull();
   });
 });
+
+describe('engage: the fallback pose on stacked floors', () => {
+  // a ground floor at y 0 everywhere and, over x < 0, an upper floor at y 5 (found only when querying from above 5);
+  // the upper floor's west half (x < −10) is a kill volume
+  const physics: StandPhysics = {
+    groundHeight: (x, _z, from = Infinity, out) => {
+      const o = out ?? { y: 0, solid: null };
+      o.y = x < 0 && from >= 5 ? 5 : 0;
+      o.solid = null;
+      return o;
+    },
+    inZone: (b, kind) => kind === 'killVolume' && b.min.x < -10 && b.max.y > 5,
+    isFree: () => true,
+  };
+  const level = { bounds: { min: { x: -100, y: -10, z: -100 }, max: { x: 100, y: 50, z: 100 } } };
+  it('returns the EXACT validated pose for the floor it was asked about (placement uses it, no re-query)', () => {
+    const stand = new StandPoint(physics, level);
+    expect({ ...stand.at(-5, 0, 5)! }).toEqual({ x: -5, y: 5, z: 0 }); // the upper floor
+    expect({ ...stand.at(-5, 0, 0)! }).toEqual({ x: -5, y: 0, z: 0 }); // the floor under it
+    expect(stand.at(-20, 0, 5)).toBeNull(); // upper floor, but in the kill volume
+  });
+  it('a boss with no safe point round him falls back to the spawn pose on the spawn floor — or to nothing', () => {
+    const stand = new StandPoint({ ...physics, inZone: (b, kind) => kind === 'killVolume' && b.max.y > 5 && b.min.x < 0 && Math.abs(b.min.z) < 20 }, level);
+    // the boss on the upper floor, every point round him lethal
+    expect(stand.near({ x: -5, y: 5, z: 0 }, 0)).toBeNull();
+    // the spawn on the upper floor further along z is safe: that exact pose (y 5, not the ground floor under it)
+    expect({ ...stand.at(-5, 30, 5)! }).toEqual({ x: -5, y: 5, z: 30 });
+    // the spawn in the lethal strip too: no pose — the page fails the workload before moving the player
+    expect(stand.at(-5, 0, 5)).toBeNull();
+  });
+});

@@ -15,8 +15,9 @@ import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
-import { codeHeldAt, keyGroups, readRunParams, runDeadline } from '../../perf/params';
+import { readRunParams, runDeadline } from '../../perf/params';
 import { pickArenaBoss, StandPoint } from '../../perf/engage';
+import { KeyScript } from '../../perf/keyscript';
 import type { Solid } from '../../core/contract';
 import { InkCharacterRenderer } from '../../render/characters';
 
@@ -210,16 +211,16 @@ void (async () => {
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
   const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
-  // key presses: one state per code (same-code entries merge); their clock starts when gameplay accepts input
-  const groups = keyGroups(keys);
-  const keyDown = groups.map(() => false);
-  let keyT0 = -1;
+  // key presses: one state per game action (aliases merge); their clock starts when gameplay accepts input
+  const script = new KeyScript(keys, (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })));
+  // set when the window closes (arrival, failure or deadline): the step driver does nothing more from then on
+  let stopped = false;
   // engage: the INTENDED arena boss (the boss actor nearest the arena start), and a hazard-safe stand point by him
   const arenaBoss = engage && hold > 0 ? pickArenaBoss(sim.actors, player) : null;
   if (engage && hold > 0 && !arenaBoss) throw new Error('perf: &engage=1 found no arena boss near the start');
   const stand = new StandPoint(sim.physics, sim.level);
   const groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null }; // (reused: the driver allocates nothing per step)
-  const fight = { presses: 0, hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
+  const fight = { hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
   sim.events.on('hit', () => run.active && fight.hits++);
   sim.events.on('enemyTelegraph', () => run.active && fight.telegraphs++);
   sim.events.on('groundTell', () => run.active && fight.groundTells++);
@@ -227,7 +228,7 @@ void (async () => {
   sim.events.on('fireZone', () => run.active && fight.fireZones++);
   sim.events.on('bossEngaged', () => run.active && fight.bossEngaged++);
   driver.beforeStep = (sm, dt) => {
-    if (run.finished) return;
+    if (stopped || run.finished) return;
     simT += dt;
     if (arrival?.pending) {
       // arrived: hold the player ON the entry, still, until a rendered frame shows it (beforeFollow below)
@@ -241,39 +242,28 @@ void (async () => {
     if (cap.invulnerable) cap.refill();
     // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them; their clock
     // starts on the first step the player is out of the spawn-in (the game ignores input before that)
-    if (groups.length && keyT0 < 0 && !(player as { spawning?: boolean }).spawning) keyT0 = simT;
-    if (keyT0 >= 0)
-      for (let i = 0; i < groups.length; i++) {
-        const down = codeHeldAt(groups[i], simT - keyT0);
-        if (down !== keyDown[i]) {
-          keyDown[i] = down;
-          window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code: groups[i].code, bubbles: true }));
-          if (down) fight.presses++;
-        }
-      }
+    script.step(simT, !(player as { spawning?: boolean }).spawning);
     if (hold > 0) {
       // stand at the spawn (or, engaged, 6 m from the arena's boss, following it) and look around
-      let px = startPos.x;
-      let pz = startPos.z;
-      let py = -Infinity;
-      if (arenaBoss?.actor.alive()) {
+      if (arenaBoss) {
         // 6 m in front of him (inside his sight cone; engaged, he turns to face the player, so this follows the fight
-        // round), or the nearest hazard-safe point round him (no kill volume, deep water or solid; on his floor)
-        const p = stand.near(arenaBoss.actor.pos, arenaBoss.actor.yaw);
-        if (p) {
-          px = p.x;
-          pz = p.z;
-          py = p.y;
-        } else {
-          // no safe point round him: the spawn, if IT is safe — else the workload fails (a hazard with no return pose
-          // could kill the player outside any hit, and refill only helps the living)
+        // round), or the nearest hazard-safe point round him; with none (or him dead), the spawn's own validated pose;
+        // with none of those the workload FAILS before the player is moved. The exact validated pose (x, y, z) is placed
+        // — no second ground query that could pick another floor.
+        let pose = arenaBoss.actor.alive() ? stand.near(arenaBoss.actor.pos, arenaBoss.actor.yaw) : null;
+        if (!pose) {
           fight.standFallbacks++;
-          if (!stand.safe(startPos.x, startPos.z, startPos.y)) throw new Error(`perf: engage: no safe stand point near ${arenaBoss.id} or at the spawn`);
+          pose = stand.at(startPos.x, startPos.z, startPos.y);
         }
+        if (!pose) throw new Error(`perf: engage: no safe stand point near ${arenaBoss.id} or at the spawn`);
+        player.pos.x = pose.x;
+        player.pos.y = pose.y;
+        player.pos.z = pose.z;
+      } else {
+        player.pos.x = startPos.x;
+        player.pos.z = startPos.z;
+        player.pos.y = sm.physics.groundHeight(startPos.x, startPos.z, player.pos.y + 2.5, groundOut).y;
       }
-      player.pos.x = px;
-      player.pos.z = pz;
-      player.pos.y = py > -Infinity ? py : sm.physics.groundHeight(px, pz, player.pos.y + 2.5, groundOut).y;
       player.vel.x = player.vel.z = 0;
       if (simT >= hold) run.finished = true;
       return;
@@ -338,12 +328,10 @@ void (async () => {
     // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
     throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
   } finally {
-    // release every scripted key still held (the window closed mid-press): nothing stays pressed after the run
-    for (let i = 0; i < groups.length; i++)
-      if (keyDown[i]) {
-        keyDown[i] = false;
-        window.dispatchEvent(new KeyboardEvent('keyup', { code: groups[i].code, bubbles: true }));
-      }
+    // stop the step driver FIRST (a deadline leaves run.finished false: without this the next step could press again),
+    // then release every scripted key still held
+    stopped = true;
+    script.stop();
   }
   const end = probe.frame;
   const where = (f: number) => {
@@ -361,7 +349,8 @@ void (async () => {
         ? 'INVULNERABLE ATTACK WORKLOAD (not a representative fight): the arena boss attacks a player held at a hazard-safe point; hits land (hurt, knockback, the attacker sees them land) and HP refills every step'
         : 'scripted keys',
       ...fight,
-      keyClockStart: keyT0,
+      presses: script.presses,
+      keyClockStart: script.clockStart,
       boss: eb ? `${arenaBoss!.id} (${eb.kind} #${eb.id}) hp ${eb.hp().toFixed(0)}/${eb.maxHp().toFixed(0)}` : null,
     };
   }
