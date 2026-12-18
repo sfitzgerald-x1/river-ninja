@@ -28,7 +28,7 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
-// Point VITE_SHOGUN_MAIN at a checkout of 3b1fc0dc for a matrix-by-matrix
+// Point VITE_SHOGUN_MAIN at a checkout of 48ce5036 for a matrix-by-matrix
 // comparison. Keep its full replay fingerprints for shallow CI checkouts.
 it.skipIf(size !== 1 || 'foot' in MASTER_AI)('matches main from live 2 m idle through the chain', async () => {
   const root = import.meta.env.VITE_SHOGUN_MAIN;
@@ -39,6 +39,7 @@ it.skipIf(size !== 1 || 'foot' in MASTER_AI)('matches main from live 2 m idle th
   const w = setup(at(0, 0, -20));
   w.sim.events.on('swipe', (e) => rig.swipe(e));
   const trace = { hood: [] as number[], hips: [] as number[], sword: [] as number[] };
+  const tip = (r: Rig) => new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld);
   for (let tick = -60; tick < 120; tick++) {
     if (tick === 0) {
       w.player.pos.z = 1;
@@ -48,8 +49,15 @@ it.skipIf(size !== 1 || 'foot' in MASTER_AI)('matches main from live 2 m idle th
     const v = w.master.view();
     expect(v.height).toBe(2);
     expect(v.footwork).toBeUndefined();
-    main?.pose(v, FIXED_DT);
     rig.pose(v, FIXED_DT);
+    if (main) {
+      main.pose(v, FIXED_DT);
+      // Check the pelvis bone as well as the fitted armour socket below.
+      expect(rig.parts.hips.parent!.matrixWorld.elements, `pelvis ${tick}`).toEqual(
+        main.parts.hips.parent!.matrixWorld.elements,
+      );
+      expect(tip(rig), `steel tip ${tick}`).toEqual(tip(main));
+    }
     for (const key of ['hood', 'hips', 'sword'] as const) {
       const matrix = rig.parts[key].matrixWorld.elements;
       if (main) expect(matrix, `${key} ${v.anim} tick ${tick}`).toEqual(main.parts[key].matrixWorld.elements);
