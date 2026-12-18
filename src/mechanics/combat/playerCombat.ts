@@ -340,6 +340,20 @@ export function spinFor(charge: number) {
   };
 }
 
+/** T1.1: the throw preview's reused scratch (no allocation per previewed step). */
+const PREVIEW_BODIES: { a: Actor; box: Box3; vx: number; vz: number }[] = [];
+const PV_P = { x: 0, y: 0, z: 0 };
+const PV_Q = { x: 0, y: 0, z: 0 };
+const PV_D = { x: 0, y: 0, z: 0 };
+const PV_AT = { x: 0, y: 0, z: 0 };
+const PV_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+/** T1.1: `bodyless` without the allocating view(): the actor's `noBodyContact` flag, and its `presence` FIELD when it
+ *  keeps one (the Hollow Ronin, the phantom and the Bandit King do; an actor without one always has its body). */
+export function cheapBodyless(a: Actor): boolean {
+  const x = a as { noBodyContact?: boolean; presence?: unknown };
+  return x.noBodyContact === true || (typeof x.presence === 'number' && x.presence < PHANTOM.hittablePresence);
+}
+
 export class PlayerCombat implements PlayerCombatModule {
   private action: CombatAction | null = null;
   readonly lock = new LockOn();
@@ -423,7 +437,10 @@ export class PlayerCombat implements PlayerCombatModule {
    *  accepted attack: a sword action, a throw or a cast (never an assassination); used once, on its first strike. */
   private shadow: { action?: CombatAction; throw?: object; cast?: object; at?: number } | null = null;
   /** A4 Fire: the STICKY pick shared by the mark and the press (the marked enemy is the one that gets hit). */
-  private readonly fireAim = new AutoAim();
+  /** (one predicate instance: no closure per step; T1.1 — a CHEAP body test with no view() call: an actor's own
+   *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
+   *  an actor without the field always has its body) */
+  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a);
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
@@ -539,7 +556,6 @@ export class PlayerCombat implements PlayerCombatModule {
       this.dodgeBlockUntil = -Infinity;
       this.lockUntil = -Infinity;
       this.autoAim.clear(); // (S2) no sticky pick survives death
-      this.fireAim.clear();
       this.throwPossible = false;
       this.lockOccludedT = 0;
       this.launchY = NaN;
@@ -754,7 +770,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
     // (A6: a target without a body — a Ronin's evade, a phantom mid-teleport — is never ranked: it cannot shadow a
     // valid alternate)
-    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, (a) => !bodyless(a));
+    // T1.1: ONE pick for both weapons — kept fresh while EITHER could fire now
+    const fireCould = !busy && this.ab.fireReady() && canThrowIn(motor.mode);
+    if ((this.throwPossible || fireCould) && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, this.bodied);
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
     // PHASE (still) ends on ANY attack (swipe, release, throw, fire, drop, sprint / slide attack, assassination): that
@@ -1463,24 +1481,56 @@ export class PlayerCombat implements PlayerCombatModule {
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
     const radius = bolt ? ABILITY.fire.boltRadius : COMBAT.shurikenRadius;
     const life = bolt ? ABILITY.fire.range / ABILITY.fire.boltSpeed : COMBAT.shurikenLife;
-    const vel = { x: dir.x * sp, y: dir.y * sp, z: dir.z * sp };
-    const bodies: { a: Actor; box: Box3; v: Vec3 }[] = [];
+    // (T1.1: allocation-light — the bodies, the swept box and the path points live in reused scratch objects)
+    const vx = dir.x * sp;
+    let vy = dir.y * sp;
+    const vz = dir.z * sp;
+    let n = 0;
     for (const a of ctx.actors) {
-      if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) continue;
-      bodies.push({ a, box: inflateBox(a.bounds(), radius), v: (a as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 } });
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
+      const bb = a.bounds();
+      b.a = a;
+      b.box.min.x = bb.min.x - radius;
+      b.box.min.y = bb.min.y - radius;
+      b.box.min.z = bb.min.z - radius;
+      b.box.max.x = bb.max.x + radius;
+      b.box.max.y = bb.max.y + radius;
+      b.box.max.z = bb.max.z + radius;
+      const v = (a as { vel?: Vec3 }).vel;
+      b.vx = v?.x ?? 0;
+      b.vz = v?.z ?? 0;
+      n++;
     }
-    let p = { ...o };
+    const p = PV_P;
+    const q = PV_Q;
+    const d = PV_D;
+    const box = PV_BOX;
+    const at = PV_AT;
+    p.x = o.x;
+    p.y = o.y;
+    p.z = o.z;
     const dt = FIXED_DT;
     for (let t = 0; t < life; t += dt) {
-      if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vel.y -= COMBAT.shurikenGravity * dt;
-      const q = { x: p.x + vel.x * dt, y: p.y + vel.y * dt, z: p.z + vel.z * dt };
-      const d = { x: q.x - p.x, y: q.y - p.y, z: q.z - p.z };
+      if (!bolt && t >= COMBAT.shurikenFlatTime - EPS) vy -= COMBAT.shurikenGravity * dt;
+      q.x = p.x + vx * dt;
+      q.y = p.y + vy * dt;
+      q.z = p.z + vz * dt;
+      d.x = q.x - p.x;
+      d.y = q.y - p.y;
+      d.z = q.z - p.z;
       const wall = bolt ? ctx.physics.raycast(p, q) : null;
       let best: Actor | null = null;
       let bestT = wall?.t ?? Infinity;
-      for (const b of bodies) {
+      for (let i = 0; i < n; i++) {
+        const b = PREVIEW_BODIES[i];
         const k = t + dt; // the body where it is at the end of this step
-        const box = { min: { x: b.box.min.x + b.v.x * k, y: b.box.min.y, z: b.box.min.z + b.v.z * k }, max: { x: b.box.max.x + b.v.x * k, y: b.box.max.y, z: b.box.max.z + b.v.z * k } };
+        box.min.x = b.box.min.x + b.vx * k;
+        box.min.y = b.box.min.y;
+        box.min.z = b.box.min.z + b.vz * k;
+        box.max.x = b.box.max.x + b.vx * k;
+        box.max.y = b.box.max.y;
+        box.max.z = b.box.max.z + b.vz * k;
         let h = segmentBox(p, d, box);
         if (bolt && h && h.t < bestT) {
           const real = inflateBox(box, -radius);
@@ -1492,11 +1542,21 @@ export class PlayerCombat implements PlayerCombatModule {
           best = b.a;
         }
       }
-      const at = best ? { x: p.x + d.x * bestT, y: p.y + d.y * bestT, z: p.z + d.z * bestT } : q;
+      if (best) {
+        at.x = p.x + d.x * bestT;
+        at.y = p.y + d.y * bestT;
+        at.z = p.z + d.z * bestT;
+      } else {
+        at.x = q.x;
+        at.y = q.y;
+        at.z = q.z;
+      }
       if (!ctx.physics.lineOfSight(p, at)) return null; // cover first
       if (best) return best;
       if (ctx.physics.groundHeight(q.x, q.z, q.y + 0.5).y > q.y) return null; // into the ground
-      p = q;
+      p.x = q.x;
+      p.y = q.y;
+      p.z = q.z;
     }
     return null;
   }
@@ -2401,7 +2461,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (d) d.invulnerable = true;
     }
     if (d) {
-      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, (a) => !bodyless(a));
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied);
       this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
@@ -2435,7 +2495,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
     if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
-    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view, (a) => !bodyless(a)) : null;
+    return DEPTH.throwAuto ? this.autoAim.update(ctx, self, origin, view, this.bodied) : null; // (T1.1: THE pick, shared with E)
   }
 
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */
