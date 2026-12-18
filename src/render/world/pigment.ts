@@ -206,9 +206,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               paperInk=vec3(.072,.10,.071)*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
             } else {
-              float veins=smoothstep(.58,.78,scar.g)*scar.r;
-              paperInk=vec3(.024,.025,.029)*(.41+1.46*smoothstep(.34,.65,scar.g)+.43*streak);
-              paperInk+=vec3(.11,.10,.091)*veins;
+              float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
+              vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
+              float veins=smoothstep(.57,.76,hair.g)*scar.r;
+              paperInk=vec3(.032,.027,.025)*(.26+1.42*smoothstep(.36,.68,hair.g)+.36*streak);
+              paperInk*=.5+.77*smoothstep(.35,.64,scar.g);
+              paperInk+=vec3(.12,.105,.09)*veins;
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);

@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
+import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -121,6 +122,8 @@ class Stand {
     this.refresh(this.near); this.refresh(this.far);
   }
 
+  hide() { this.near.visible = this.far.visible = false; }
+
   private refresh(mesh: T.InstancedMesh) {
     mesh.visible = mesh.count > 0;
     if (!mesh.visible) return;
@@ -133,6 +136,8 @@ const horizonDistance = 130;
 
 export class Grove {
   readonly stems: Stem[] = [];
+  readonly trees: Sapling[] = [];
+  private forest?: Forest;
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
@@ -153,6 +158,16 @@ export class Grove {
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
       const matrix = this.stands.get(key)!.place(p, scale, yaw);
       if (rigid) this.crowns.push({ kind, stem: rigid, matrix });
+      if (kind === 'pine' || kind === 'blossom') {
+        const radius = .344 * scale;
+        // The test range also has non-colliding trees. Their render-only stems
+        // are activated with the kit, not during the procedural fallback.
+        const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
+          min: { x:p.x-radius, y:p.y-.6, z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
+        } });
+        if (!rigid) { stem.active = false; this.stems.push(stem); }
+        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
+      }
     };
     const terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
@@ -215,6 +230,18 @@ export class Grove {
     }
   }
 
+  install(kit: Awaited<ReturnType<typeof readForest>>) {
+    this.forest = new Forest(this.trees, kit);
+    for (const { stem } of this.trees) stem.active = true;
+    for (const [key, stand] of this.stands) {
+      if (stand.kind === 'pine' || stand.kind === 'blossom') {
+        stand.hide(); this.stands.delete(key);
+      }
+    }
+    this.eye.set(Infinity, Infinity, Infinity);
+    return this.forest.meshes;
+  }
+
   update(view: T.Vector3 | T.PerspectiveCamera) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
@@ -231,6 +258,7 @@ export class Grove {
       for (const stand of this.stands.values()) stand.update(eye);
     }
     for (const stem of this.stems) stem.visible = !camera || this.frustum.intersectsSphere(stem.bounds);
+    this.forest?.update(this.eye, horizonDistance);
     for (const mesh of this.horizon.values()) mesh.count = 0;
     for (const { kind, matrix, stem } of this.crowns) {
       if (!stem.visible) continue;

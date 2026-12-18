@@ -10,6 +10,7 @@ export class Stem {
   readonly transform: T.Matrix4;
   readonly bamboo: boolean;
   visible = true;
+  active = true;
 
   constructor(s: Solid) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
@@ -24,9 +25,39 @@ export class Stem {
 // main camera sees only the detailed stems; the proxy never writes scene depth.
 export const SHADOW_LAYER = 30;
 
+// A bark sleeve grafts the artist's crooked forks to the climbable envelope.
+// Flutes rotate up the bole. Through the perch its radius stays in [.91, 1]
+// times the supplied half width; only the leader above the perch bends freely.
+export function bole() {
+  const xyz: number[] = [], tint: number[] = [], indices: number[] = [];
+  const n = 24;
+  const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1,1.035,1.065,1.1,1.14];
+  for (const [j,y] of rings.entries()) {
+    const t = Math.min(1,y), tip = (y-t)/.14;
+    for (let i=0; i<n; i++) {
+      const a = 2*Math.PI*i/n + .28*Math.sin(t*5);
+      const groove = Math.sin(6*a+5*t) * .5 + Math.cos(9*a-11*t) * .5;
+      const ridge = .019*groove + .018*Math.sin(a + 9*t);
+      const radius = Math.min(1,.99 - .038*t + ridge) * (1 - .98*tip);
+      const x = radius*Math.cos(a) + tip*.18, z = radius*Math.sin(a) + tip*tip*.15;
+      xyz.push(x*.5, y, z*.5);
+      const normal = a + .12*Math.sin(6*a+5*t);
+      tint.push(Math.round(127.5*(1+Math.cos(normal))), Math.round(127.5*(1+Math.sin(normal))), 72, 6);
+      const k = j*n+i, next = j*n+(i+1)%n;
+      if (j) indices.push(k-n,k,next-n,next-n,k,next);
+      if (j===rings.length-1 && i>0 && i<n-1) indices.push(j*n,next,k,0,i,i+1);
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  geometry.setAttribute('color',new T.Uint8BufferAttribute(tint,4,true));
+  return geometry.setIndex(indices);
+}
+
 function template(bamboo: boolean, width: number) {
+  if (!bamboo) return bole();
   const forms = new Forms(), half = width / 2;
-  forms.solid({ id: 73, material: bamboo ? 'bamboo' : 'wood', tag: 'trunk',
+  forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
     box: { min: { x: -half, y: 0, z: -half }, max: { x: half, y: 6, z: half } } });
   return forms.geometry().scale(1 / width, 1 / 6, 1 / width);
 }
@@ -43,8 +74,7 @@ export class StemBatches {
     for (const bamboo of [false, true]) {
       const batch = stems.filter(s => s.bamboo === bamboo);
       if (!batch.length) continue;
-      // Use the broadest cross-section so scaling a trunk back to its own
-      // collider cannot amplify the 40 mm bevel, even on a custom level.
+      // Normalize the cane clump once; instances carry the exact box size.
       const width = batch.reduce((w, s) => Math.max(w, s.transform.elements[0], s.transform.elements[10]), .8);
       const geometry = template(bamboo, width);
       for (const near of [true, false]) {
@@ -76,6 +106,7 @@ export class StemBatches {
   update(eye: T.Vector3) {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const stem of this.stems) {
+      if (!stem.active) continue;
       const near = stem.box.distanceToPoint(eye) <= 28;
       if (stem.visible) {
         const target = this.bark[Number(stem.bamboo) * 2 + Number(!near)];

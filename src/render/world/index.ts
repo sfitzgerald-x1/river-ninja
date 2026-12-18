@@ -4,6 +4,7 @@ import type { Vec3 } from '../../core/math';
 import { contact } from './contact';
 import { Forms } from './forms';
 import { SlidingGate } from './gate';
+import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
@@ -12,6 +13,7 @@ import { mountains, skydome, mist } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
+  private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private sky?: T.Mesh;
   private grove?: Grove;
   private stems?: StemBatches;
@@ -90,6 +92,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(m); this.animated.push(m.material);
     }
     scene.add(this.root);
+    const grove = this.grove;
+    if (grove.trees.length) void readForest().then(kit => {
+      if (this.grove !== grove) { kit.dispose(); return; }
+      const meshes = grove.install(kit);
+      this.forest = { meshes, dispose: kit.dispose };
+      this.root.add(...meshes);
+    }).catch(err => console.warn('Using fallback forest:', err));
   }
 
   setGateClosed(fortId: number, closed: boolean) {
@@ -116,6 +125,10 @@ export class InkWorldRenderer implements WorldRenderer {
 
   dispose() {
     this.root.removeFromParent();
+    if (this.forest) {
+      for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
+      this.forest.dispose(); this.forest = undefined;
+    }
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
     for (const mesh of this.root.children) if (mesh instanceof T.Mesh) {
       resources.add(mesh.geometry); resources.add(mesh.material);

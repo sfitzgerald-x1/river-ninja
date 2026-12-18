@@ -163,7 +163,8 @@ function frame(x: number, y: number, z: number, yaw: number, pitch: number, fov:
 }
 // Gameplay-scale route inspection: the real, unmodified Level and chase rig.
 const stops: Record<string, [number, number, number, number]> = {
-  spawn: [-55, -268, 0, -.25], village: [-59, -248, -.4, -.16],
+  spawn: [-55, -268, 0, -.25], cherry: [-53.63, -272.975, .7854, .064],
+  village: [-59, -248, -.4, -.16],
   river: [32, -225, .58, -.21], bridge: [-12, -5, 1.32, -.2],
   terraces: [-78, -136, .14, -.14], trunks: [-90, -42, 0, .075],
   bamboo: [45, -5, 1.3, .015], canes: [52, 2, 0, .085],
