@@ -27,6 +27,8 @@ pocOverlay('Ink & shadow', [
   '<b>1–3</b> Awareness', '<b>T</b> Telegraph',
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
+  '<b>5</b> Phantom', '<b>6</b> Rear portal',
+  '<b>A</b> Arrow · stick', '<b>A then Z</b> Cut arrow',
   '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
 ], 'right', controls.signal);
 
@@ -39,10 +41,25 @@ function actor(id: number, x: number, z: number): CharacterView {
   };
 }
 const player = actor(1, -0.54, 1.34), enemy = actor(2, 0.45, -0.72), guard = actor(3, 2.24, -2.95);
-const cast = [player, enemy, guard];
+const cast = [player, enemy, guard], withoutPhantom = [player, guard];
+const home = new T.Vector3().copy(enemy.pos), exit = new T.Vector3();
+const vanishTime = 0.35, appearTime = 0.5, leapTime = 0.3;
+let vanish = -1, appear = -1, drawing = false, parry = false;
+const arrow = { id: 0, kind: 'arrow', owner: 'enemy', pos: new T.Vector3(), vel: new T.Vector3(), spin: 0, stuck: false as boolean } satisfies ProjectileView;
+let flight = -1;
+// Sandbox shaft: the current shared character renderer treats arrows as shuriken.
+const shaft = new T.Group(), arrowAxis = new T.Vector3();
+const gravity = 12, flightTime = 0.55;
+const wood = new T.MeshBasicMaterial({ color: 0x161317 });
+const fletching = new T.MeshBasicMaterial({ color: 0xb62114 });
+const rod = new T.Mesh(new T.CylinderGeometry(0.014, 0.014, 0.84, 6), wood);
+const head = new T.Mesh(new T.ConeGeometry(0.044, 0.145, 4), wood);
+const feather = new T.Mesh(new T.CylinderGeometry(0.013, 0.052, 0.19, 4), fletching);
+rod.position.y = -0.45; head.position.y = -0.07; feather.position.y = -0.77;
+shaft.add(rod, head, feather); scene.add(shaft);
 const windupDuration = 0.87;
 function stopWindup(a: CharacterView) {
-  if (a.anim !== 'windup') return;
+  if (a.anim !== 'windup' && a.anim !== 'bowDraw') return;
   a.anim = 'idle'; a.animTime = a.animProgress = 0;
 }
 const shadows = contactShadows(scene, cast);
@@ -57,12 +74,12 @@ const view: HudView = {
   hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
 };
 const aim = new T.Vector3(), lock = new T.Vector3(), focus = new T.Vector3();
-const normal = v3(0, 1, 0), across = v3(1, 0, 0);
+const normal = new T.Vector3(0, 1, 0), across = v3(1, 0, 0);
 const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
 const target = () => view.boss ? guard : enemy;
 let yaw = 0.23, pitch = 0.235, distance = 5.45;
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
-let serial = 0, framing = 0;
+let serial = 10, framing = 0;
 const visibleShots: ProjectileView[] = [];
 const shots = Array.from({ length: 5 }, () => ({ id: 0, kind: 'shuriken' as const, owner: 'player' as const,
   pos: new T.Vector3(), vel: new T.Vector3(), life: 0, spin: 0, stuck: false }));
@@ -73,6 +90,72 @@ function launch() {
   s.vel.copy(view.lockOn ?? focus).sub(s.pos).normalize().multiplyScalar(13);
   events.emit('throw', { ownerId: player.id, projectileId: s.id, pos: s.pos, vel: s.vel });
   view.shuriken--; lastThrow = time;
+}
+function teleport(behind: boolean) {
+  if (vanish >= 0 || appear >= 0) return;
+  stopWindup(enemy); enemy.ninjaClass = 'phantom';
+  vanish = time;
+  if (behind) {
+    exit.copy(camera.position).addScaledVector(origin, 2.8 / Math.max(0.01, origin.length()));
+    exit.x += Math.cos(yaw) * 1.5; exit.z -= Math.sin(yaw) * 1.5; exit.y = 0;
+  } else exit.set(enemy.pos.x > 0 ? -3.48 : 1.73, 0, -1.61);
+  events.emit('teleport', { actorId: enemy.id, phase: 'vanish', from: enemy.pos, to: exit, duration: vanishTime });
+}
+function phantomStep() {
+  if (vanish >= 0) {
+    enemy.presence = clamp(1 - (time - vanish) / vanishTime, 0, 1);
+    enemy.anim = 'portal'; enemy.animProgress = 1 - enemy.presence;
+    if (time - vanish < vanishTime + 0.5) return;
+    vanish = -1; appear = time;
+    events.emit('teleport', { actorId: enemy.id, phase: 'appear', from: enemy.pos, to: exit, duration: appearTime });
+    Object.assign(enemy.pos, exit); faceOff();
+    enemy.telegraph = 'slash';
+    events.emit('enemyTelegraph', { enemyId: enemy.id, pos: exit, kind: enemy.telegraph, duration: appearTime + leapTime });
+  }
+  if (appear < 0) return;
+  const t = clamp((time - appear - appearTime) / leapTime, 0, 1);
+  enemy.presence = clamp((time - appear) / appearTime, 0, 1);
+  enemy.anim = 'portal'; enemy.animProgress = enemy.presence;
+  if (t > 0) {
+    enemy.anim = 'leapStrike'; enemy.animProgress = t;
+    enemy.pos.x = exit.x + (player.pos.x + 0.78 - exit.x) * t;
+    enemy.pos.z = exit.z + (player.pos.z - 0.84 - exit.z) * t;
+    enemy.pos.y = 2.8 * t * (1 - t);
+    if (t === 1) { appear = -1; enemy.telegraph = undefined; faceOff(); }
+  }
+}
+function drawBow() {
+  if (view.boss || drawing || flight >= 0) return;
+  drawing = true; parry = false; guard.ninjaClass = 'archer';
+  guard.pos.x = 3.89; guard.pos.z = -1.87; faceOff();
+  guard.anim = 'bowDraw'; guard.telegraph = 'throw'; guard.animTime = guard.animProgress = 0;
+  events.emit('enemyTelegraph', { enemyId: guard.id, pos: chest(guard), kind: 'throw', duration: windupDuration });
+}
+function arrowStep(dt: number) {
+  if (drawing && guard.anim !== 'bowDraw') {
+    drawing = false; guard.telegraph = undefined;
+    if (guard.hitFlash || view.boss) return;
+    flight = time; arrow.id = ++serial; arrow.stuck = false;
+    arrow.pos.copy(guard.pos); arrow.pos.y += 1.31;
+    // Slow the shot for inspection, without changing the game's projectile tuning.
+    arrow.vel.set(-2.1, parry ? 0.87 : 0, 2.05).sub(arrow.pos).multiplyScalar(1 / flightTime);
+    arrow.vel.y += 0.5 * gravity * flightTime;
+    events.emit('throw', { kind: 'arrow', projectileId: arrow.id, ownerId: guard.id, pos: arrow.pos, vel: arrow.vel });
+  }
+  if (flight < 0) return;
+  if (arrow.stuck) { if (time - flight > 1.8) flight = -1; return; }
+  if (time - flight < 0.22) { guard.anim = 'bowRelease'; guard.animProgress = (time - flight) / 0.22; }
+  arrow.pos.addScaledVector(arrow.vel, dt);
+  arrow.pos.y -= 0.5 * gravity * dt * dt;
+  arrow.vel.y -= gravity * dt;
+  shaft.quaternion.setFromUnitVectors(normal, arrowAxis.copy(arrow.vel).normalize());
+  if (parry && time - flight >= 0.27) {
+    events.emit('deflect', { attackerId: player.id, targetId: arrow.id, pos: arrow.pos }); flight = -1;
+    if (held < 0) { player.anim = 'swipe'; player.animTime = 0; swingTime = time - 0.08; }
+  } else if (arrow.pos.y <= 0) {
+    arrow.pos.y = 0; arrow.stuck = true;
+    events.emit('projectileImpact', { projectileId: arrow.id, pos: arrow.pos, normal, onEntity: false });
+  }
 }
 function strike(a: CharacterView, heavy = false, killed = false) {
   const hurt = a === player; a.hitFlash = 1;
@@ -106,6 +189,9 @@ function release() {
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
+  vanish = appear = flight = -1; drawing = false;
+  enemy.presence = enemy.telegraph = guard.telegraph = guard.ninjaClass = enemy.ninjaClass = undefined;
+  Object.assign(enemy.pos, home); guard.pos.x = 2.24; guard.pos.z = -2.95;
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
   guard.kind = 'ninja'; guard.height = 1.7;
   for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
@@ -116,7 +202,7 @@ function reset() {
   events.emit('playerRespawn', { pos: player.pos });
 }
 function toggleBoss() {
-  stopWindup(guard);
+  stopWindup(guard); guard.ninjaClass = guard.telegraph = undefined; drawing = false;
   if (view.boss) {
     events.emit('bossDefeated', { enemyId: guard.id, fortId: 1 });
     guard.kind = 'ninja'; guard.height = 1.7; view.boss = null;
@@ -139,10 +225,15 @@ function action(code: string) {
   switch (code) {
     case 'KeyF': if (held < 0) held = time; break;
     case 'KeyR': launch(); break;
+    case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
+    case 'KeyA': drawBow(); break;
     case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
     case 'KeyS': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
     case 'KeyD': events.emit('wallContact', { id, pos: chest(player), normal: across }); break;
-    case 'KeyZ': events.emit('deflect', { targetId: a.id, attackerId: id, pos: chest(a) }); break;
+    case 'KeyZ':
+      if (drawing || (flight >= 0 && !arrow.stuck)) parry = true;
+      else events.emit('deflect', { targetId: a.id, attackerId: id, pos: chest(a) });
+      break;
     case 'KeyV':
     case 'ShiftLeft':
       if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
@@ -200,11 +291,12 @@ function step(dt: number) {
   time += dt;
   for (const a of cast) {
     a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
-    if (a.anim === 'windup') {
+    if (a.anim === 'windup' || a.anim === 'bowDraw') {
       if (a.animTime >= windupDuration) stopWindup(a);
       else a.animProgress = a.animTime / windupDuration;
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
+  phantomStep(); arrowStep(dt);
   if (jump >= 0) {
     const t = clamp((time - jump) / 0.74, 0, 1);
     player.pos.y = 4 * t * (1 - t) * 1.64;
@@ -278,11 +370,13 @@ function render(alpha: number, dt: number) {
   clearOrbit(radius);
   camera.position.copy(aim).add(origin).add(vfx.shakeOffset()); camera.lookAt(aim);
   focus.copy(aim).addScaledVector(origin, -1.1 / radius);
-  characters.sync(cast, delta, time); shadows();
+  characters.sync(enemy.presence === 0 ? withoutPhantom : cast, delta, time); shadows();
   visibleShots.length = 0;
   for (const s of shots) if (s.life > 0) visibleShots.push(s);
   characters.syncProjectiles(visibleShots, delta, time);
-  vfx.update(delta, cast, time);
+  shaft.visible = flight >= 0;
+  if (shaft.visible) { shaft.position.copy(arrow.pos); visibleShots.push(arrow); }
+  vfx.update(delta, cast, time, visibleShots);
   post.render(stage.renderer, scene, camera, time);
   const c = stage.beginOverlay();
   vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
