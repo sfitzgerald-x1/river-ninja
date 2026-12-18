@@ -153,11 +153,16 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
       const gi = Math.floor(goal / nz);
       const gj = goal % nz;
       const goalY = ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y;
+      // the goal's ACTUAL point must not burn (the final edge's midpoint may be clear while its end is inside a patch):
+      // a blocking patch or candidate over it → unreachable; a start patch over it → reachable only without leaving them
+      const end = { x: to.x, y: goalY, z: to.z };
+      if (!Number.isFinite(goalY) || blocks(end)) return false;
+      const endInStart = startBurn(end);
       for (let a = gi - 1; a <= gi + 1; a++)
         for (let b = gj - 1; b <= gj + 1; b++) {
           if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
           const k = a * nz + b;
-          for (const st of [0, 1]) if (seen[k * 2 + st] && segOpen(cx(a), cz(b), groundY[k], to.x, to.z, goalY, st === 1)) return true;
+          for (const st of [0, 1]) if (seen[k * 2 + st] && !(st === 1 && endInStart) && segOpen(cx(a), cz(b), groundY[k], to.x, to.z, goalY, st === 1)) return true;
         }
       return false;
     },

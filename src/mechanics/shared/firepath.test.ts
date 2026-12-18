@@ -36,6 +36,16 @@ describe('fire path (shared/firepath.ts)', () => {
     expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: { ...to }, radius: 1.2 } })).toBe(false);
   });
 
+  it("the goal's actual point must not burn: a candidate whose rim just covers the goal is refused although the last edge's midpoint is clear", () => {
+    const w = world();
+    const from = w.ground(-18, 5);
+    const to = w.ground(-12, 5);
+    // centred 2.19 m beyond the goal with radius 2.2: the goal is 1 cm inside the patch
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: w.ground(-12 + 2.19, 5), radius: 2.2 } })).toBe(false);
+    // and clear of it (rim + the player's half-width short of the goal): a route exists
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: w.ground(-12 + 2.9, 5), radius: 2.2 } })).toBe(true);
+  });
+
   it('several candidates together (a fire line) block as their union: a line across the whole rect leaves no route', () => {
     const w = world();
     const from = w.ground(-18, 5);
