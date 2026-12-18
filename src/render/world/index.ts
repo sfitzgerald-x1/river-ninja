@@ -88,7 +88,7 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
     }
     Object.assign(wash.uniforms, contact(level, field));
-    const paths = new WalkingPaths(level.paths), pathMap = paths.texture(level.terrain, level.solids);
+    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, level.solids, level.rivers);
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
@@ -136,13 +136,9 @@ export class InkWorldRenderer implements WorldRenderer {
         if(s.material==='rock') f.moss(s,terrain);
       }, true);
     }
+    if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     for (const d of level.decor) {
-      if (bellMarker(d)) continue;
-      if(d.kind==='rock' && d.tag==='path-edge' && pathMap) {
-        const stone=paths.edging(d,terrain);
-        if(stone) batch(stone.pos,f=>f.decor(stone,terrain),true);
-        continue;
-      }
+      if (bellMarker(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
@@ -176,7 +172,7 @@ export class InkWorldRenderer implements WorldRenderer {
       f.litter(litter(patch,paths,terrain));
       if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
     },true);
-    this.grove = new Grove(level, paths, camp?.tree.pos);
+    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);

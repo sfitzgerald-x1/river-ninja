@@ -163,6 +163,34 @@ export function steppingStone(radius:number,h:number,seed:number) {
   return g.setIndex(idx);
 }
 
+/** A water-worn marker. The belly fixes the long diameter even when
+ * the crown leans; the four rings stay inside a unit-diameter disc. */
+export function roadRock(seed:number) {
+  const r=new Rng(seed),breadth=r.range(.67,.96),lean=r.range(-.14,.14);
+  const color=new T.Color(r.pick(['#e3d7be','#c5cbd0','#d9cfbc','#c5c1b6']));
+  const xyz:number[]=[],rgb:number[]=[],index:number[]=[];
+  const point=(x:number,y:number,z:number,v:number)=>{
+    xyz.push(x,y,z);rgb.push(v*color.r,v*color.g,v*color.b);
+  };
+  for(let i=0;i<8;i++) {
+    const angle=i*Math.PI/4+(i%4?r.range(-.13,.13):0);
+    const radius=i%4?r.range(.43,.5):.5,x=radius*Math.cos(angle),z=radius*breadth*Math.sin(angle);
+    const tilt=.17*x+lean*z;
+    point(.77*x,-.42,.77*z,.035);
+    point(x,.15+tilt,z,.075);
+    point(.89*x,.55+tilt+r.range(-.08,.08),.89*z,r.range(.29,.56));
+    point(.55*x+lean,.85+tilt,.55*z,r.range(.73,1.08));
+    const a=i*4,b=(i+1)%8*4;
+    for(let j=0;j<3;j++) index.push(a+j,a+j+1,b+j,b+j,a+j+1,b+j+1);
+    index.push(a+3,32,b+3,a,b,33);
+  }
+  point(lean,1,0,1.11);point(0,-.48,0,.035);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(rgb,3));
+  return g.setIndex(index);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {

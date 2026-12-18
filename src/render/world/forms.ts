@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
+import { boulder, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -731,13 +731,21 @@ export class Forms extends TollKit {
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
-        // Non-solid stones never create a knee-high obstacle. Fit a low
-        // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        // Path-edge scale is the long diameter in metres. Ordinary scatter
-        // retains its historical scale and footprint.
-        const edging=d.tag==='path-edge';
-        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
+        if(d.tag==='path-edge') {
+          const start=this.points.length,rock=roadRock(d.seed);
+          const height=T.MathUtils.clamp(d.scale*r.range(.46,.61),.15,.39);
+          this.add(rock,ink,0,0,0,1,height/d.scale,1);
+          rock.dispose();
+          // Seat each column after yaw. The dark foot stays buried even
+          // across cell boundaries where a single tangent plane would float.
+          for(let i=start;i<this.points.length;i+=3) {
+            this.points[i+1]+=ground.height(this.points[i],this.points[i+2])-d.pos.y;
+          }
+          break;
+        }
+        // Ordinary scatter keeps its low flake profile and slope limit.
+        this.scale=Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -753,12 +761,13 @@ export class Forms extends TollKit {
         let sink=0;
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
-        if(edging && r.chance(.25)) sink+=this.scale*r.range(.06,.14);
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
+        const flake=boulder(1.48,r.range(.67,1.08),1.18,d.seed,'loose');
+        this.add(flake,shale,0,-.29,0,1,1,1);
+        flake.dispose();
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
+          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
         }
         break;
       }
