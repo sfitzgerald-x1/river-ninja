@@ -11,6 +11,10 @@ import { ASCENT, ascentCampLevel, ascentHenchmen, ascentSpawns } from './ascent'
 import { KING_AI, strayGroupOf } from './king';
 import { at, setup, spawn, type World } from './kingkit';
 
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
+
 const DT = FIXED_DT;
 const K = BANDIT_KING;
 const godMode = (w: World) => ((w.player as unknown as { health: { invuln: number } }).health.invuln = 1);

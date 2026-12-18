@@ -3,7 +3,7 @@
 // player's feet within `radius` (XZ, ± 3 m vertically) of the road point `at`, or any ambusher hit — once, with ONE
 // event at the cover anchor (the centroid of the ambushers' spawns); a 0.6 s rise before any move; no strike starts
 // within 0.8 s of the event. Found within 2 m it stays passive (and assassinable) while the player stays within 3 m.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -12,6 +12,10 @@ import { StubPlayer } from '../shared/testing/stubs';
 import { BANDIT_AI } from './bandit';
 import { at, setup, type World } from './kingkit';
 import { ROAD, roadAmbushers, roadLevel } from './road';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const godMode = (w: World) => ((w.player as unknown as { health: { invuln: number } }).health.invuln = 1);
