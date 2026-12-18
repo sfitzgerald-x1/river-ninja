@@ -123,6 +123,57 @@ function takeSearch(ctx: SimContext, id: number): boolean {
 
 /** One phantom per squad sequences at a time: the squad → phantom id holding the "teleport" lock. */
 const seqLock = new WeakMap<Squad, number>();
+/** A member that wants the lock with PRIORITY (the Hollow Ronin's strikes): phantoms do not start while it waits. */
+const seqPriority = new WeakMap<Squad, number>();
+
+/**
+ * THE squad teleport-attack lock, shared by phantoms and the Hollow Ronin: one teleport ATTACK sequence at a time in a
+ * squad. A member takes part by implementing `sequencing()`; a priority member's pending claim blocks new phantom
+ * sequences. Evades are not sequences and never take it.
+ */
+export interface TeleportSequencer {
+  readonly id: number;
+  alive(): boolean;
+  sequencing(): boolean;
+}
+const isSequencer = (a: unknown): a is TeleportSequencer => !!a && typeof (a as Partial<TeleportSequencer>).sequencing === 'function';
+/** Is the lock free for `id` (no other member sequencing; no other priority claim when `respectPriority`)? */
+export function teleportLockFree(sq: Squad, id: number, respectPriority = true): boolean {
+  const holder = seqLock.get(sq);
+  if (holder !== undefined && holder !== id) {
+    const other = sq.members.get(holder);
+    if (isSequencer(other) && other.sequencing()) return false;
+  }
+  if (respectPriority) {
+    const pri = seqPriority.get(sq);
+    if (pri !== undefined && pri !== id) {
+      const want = sq.members.get(pri);
+      if (want && want.alive()) return false;
+    }
+  }
+  return true;
+}
+/** Take the lock (callers check teleportLockFree first). */
+export function claimTeleportLock(sq: Squad, id: number): void {
+  seqLock.set(sq, id);
+  if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+export function releaseTeleportLock(sq: Squad, id: number): void {
+  if (seqLock.get(sq) === id) seqLock.delete(sq);
+  if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+/** A priority member announces (or withdraws) that it wants the lock as soon as it is free. */
+export function wantTeleportLock(sq: Squad, id: number, want: boolean): void {
+  if (want) seqPriority.set(sq, id);
+  else if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+/** Which member holds the lock while sequencing (debug / tests). */
+export function teleportLockHolder(sq: Squad): number | null {
+  const holder = seqLock.get(sq);
+  if (holder === undefined) return null;
+  const other = sq.members.get(holder);
+  return isSequencer(other) && other.sequencing() ? holder : null;
+}
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
@@ -837,11 +888,12 @@ export class PhantomActor implements EnemyActor {
 
   /** The squad's phantom lock is free for this phantom (nobody else is sequencing). */
   private lockFree(): boolean {
-    const sq = this.squad!;
-    const holder = seqLock.get(sq);
-    if (holder === undefined || holder === this.id) return true;
-    const other = sq.members.get(holder);
-    return !(other && other instanceof PhantomActor && !other.dead && other.seq !== 'none');
+    return teleportLockFree(this.squad!, this.id);
+  }
+
+  /** TeleportSequencer: a teleport attack sequence in progress (vanish → recovery). */
+  sequencing(): boolean {
+    return !this.dead && this.seq !== 'none';
   }
 
   /** Goals are clamped inside the leash. */
@@ -922,13 +974,9 @@ export class PhantomActor implements EnemyActor {
   private claimStrikeWindow(ctx: SimContext): boolean {
     void ctx;
     const sq = this.squad!;
-    const holder = seqLock.get(sq);
-    if (holder !== undefined && holder !== this.id) {
-      const other = sq.members.get(holder);
-      if (other && other instanceof PhantomActor && !other.dead && other.seq !== 'none') return false;
-    }
+    if (!teleportLockFree(sq, this.id)) return false;
     this.holdsStrike = true;
-    seqLock.set(sq, this.id);
+    claimTeleportLock(sq, this.id);
     return true;
   }
 
@@ -948,7 +996,7 @@ export class PhantomActor implements EnemyActor {
     this.holdsStrike = false;
     if (!sq) return;
     sq.cancelSlash(this.id);
-    if (seqLock.get(sq) === this.id) seqLock.delete(sq);
+    releaseTeleportLock(sq, this.id);
   }
 
   private releaseMelee(): void {
