@@ -87,4 +87,31 @@ describe('Input virtual (touch) controls', () => {
     inp.setVirtual({ jump: true }, { x: 0, y: 0 });
     expect(inp.sample().down.sneak).toBe(false);
   });
+
+  it('mouse buttons merge with keys and touch through one path (no double press, no early release)', () => {
+    listeners.clear();
+    const canvasListeners = new Map<string, ((e: unknown) => void)[]>();
+    const canvas = {
+      addEventListener: (t: string, fn: (e: unknown) => void) => canvasListeners.set(t, [...(canvasListeners.get(t) ?? []), fn]),
+      removeEventListener: () => undefined,
+      focus: () => undefined,
+    } as unknown as HTMLElement;
+    const inp = new Input(canvas);
+    (inp as unknown as { pointerLock: boolean }).pointerLock = false;
+    const mouse = (type: string, button: number) => {
+      const e = { button, preventDefault: () => undefined };
+      for (const fn of canvasListeners.get(type) ?? []) fn(e);
+      for (const fn of listeners.get(type) ?? []) fn(e);
+    };
+    mouse('mousedown', 0); // left click = attack
+    expect(inp.sample().pressed.attack).toBe(true);
+    fire('keydown', 'KeyF'); // F while the mouse already holds attack: no second press
+    expect(inp.sample().pressed.attack).toBe(false);
+    fire('keyup', 'KeyF'); // releasing F must not release the held mouse button
+    const a = inp.sample();
+    expect(a.released.attack).toBe(false);
+    expect(a.down.attack).toBe(true);
+    mouse('mouseup', 0);
+    expect(inp.sample().released.attack).toBe(true);
+  });
 });

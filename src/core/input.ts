@@ -77,6 +77,8 @@ export class Input {
   private padLook: Vec2 = { x: 0, y: 0 };
   /** Virtual (touch) controls: set by the on-screen joystick / buttons layer (src/ui/touch). */
   private touchDown = rec(false);
+  /** Mouse buttons held (attack / throw / lock), merged with keys in refresh(). */
+  private mouseHeld = rec(false);
   private touchMove: Vec2 = { x: 0, y: 0 };
   private lookAcc: Vec2 = { x: 0, y: 0 };
   /** Keyboard keys currently held, per action (KEYMAP). */
@@ -124,6 +126,7 @@ export class Input {
     on(window, 'blur', () => {
       for (const a of ACTIONS) {
         this.keyHeld[a] = false;
+        this.mouseHeld[a] = false;
         this.toggled[a] = false;
         if (this.touchDown[a]) {
           this.touchDown[a] = false;
@@ -156,14 +159,14 @@ export class Input {
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         e.preventDefault();
-        if (!this.raw[a]) this.latchedPress[a] = true;
-        this.raw[a] = true;
+        this.mouseHeld[a] = true;
+        this.refresh(a);
       });
       on(window, 'mouseup', (e) => {
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
         if (!a) return;
-        if (this.raw[a]) this.latchedRelease[a] = true;
-        this.raw[a] = false;
+        this.mouseHeld[a] = false;
+        this.refresh(a);
       });
       on(window, 'mousemove', (e) => {
         if (!this.locked() && this.pointerLock) return;
@@ -193,7 +196,7 @@ export class Input {
   }
 
   private refresh(a: Action): void {
-    const v = this.keyHeld[a] || this.toggled[a];
+    const v = this.keyHeld[a] || this.mouseHeld[a] || this.toggled[a];
     // Only latch an edge when no other source (pad / touch) already holds the action: a key pressed while a touch
     // button holds the same action must not fire a second press, and releasing it must not release the touch hold.
     const other = this.padDown[a] || this.touchDown[a];
