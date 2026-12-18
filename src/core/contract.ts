@@ -312,6 +312,7 @@ export type AnimState =
   | 'climb' // on a climbable face; see wallNormal + climbDir
   | 'ledgeHang'
   | 'mantle'
+  | 'shimmy' // hanging from a ledge and moving sideways along it; see climbDir
   | 'vault'
   | 'waterSkim'
   | 'swim'
@@ -324,6 +325,10 @@ export type AnimState =
   | 'chargeWindup' // holding attack; see charge 0..1
   | 'chargeSpin' // circular charge attack
   | 'throw'
+  | 'bowDraw' // archer drawing / aiming (hold); aim pitch via aimDir
+  | 'bowRelease' // archer loosing an arrow
+  | 'portal' // phantom crouched inside its ink portal (presence rising), about to leap out
+  | 'leapStrike' // phantom leaping out of the portal into its strike
   | 'assassinate'
   | 'windup' // enemy/boss telegraph
   | 'attack' // enemy strike
@@ -443,7 +448,8 @@ export interface GameEvents {
   wallContact: { id: number; pos: Vec3; normal: Vec3 };
   footstep: { id: number; pos: Vec3; run: boolean; surface: SurfaceKind };
   splash: { pos: Vec3; size: number };
-  throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3 };
+  /** kind (optional): what was thrown / shot; absent = 'shuriken'. */
+  throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
   projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
