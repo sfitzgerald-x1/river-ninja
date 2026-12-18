@@ -32,7 +32,7 @@ import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssas
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { ARCHER, MOVE, NINJA, STEALTH } from '../shared/tuning';
-import { flightClear, pathHitsBoxes, solveShot, type ArrowShot } from './ballistics';
+import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
@@ -50,22 +50,16 @@ export const ARCHER_AI = {
   sitHalfAngleDeg: 40, // …and a narrower cone
   investigateArrive: 1.5, // m: a ground archer walks this close to a noise / sighting it investigates
   elevatedAbove: 1.0, // m above the terrain under it: an elevated post (distractions: it only turns to look)
-  // --- lookout: the routes its post covers (EnemySpawn.watch proposal; world GUARDED_VINES) ---
-  watchRange: 32, // m: unaware sight range toward a watched route (a climber on it)…
-  watchRadius: 4, // …for a player within this horizontal distance of a watch point
-  watchDwellPost: 3, // s looking along its post yaw…
-  watchDwell: 2.5, // …then this long toward each watch point, in turn
+  // --- lookout (ARCHER.watchRange / watchRadius / watchDwell / postDwell): the scan dwells per DIRECTION ---
+  watchClusterDeg: 30, // watch points within this bearing of each other are looked at as one direction
   // --- the shot ---
   sightLossAbort: 0.3, // s without sight during a draw → abort
   abortCooldown: 0.6, // s before the next draw after an aborted one
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
-  friendlyCheck: 6, // m of the arrow's path checked against living squad-mates at lock time
-  friendlyMargin: 0.2, // m added to the arrow radius for that check
-  /** PROPOSAL (ARCHER.leadSpeedCap): the led velocity is capped at this speed — a run is led, a sprint outruns the aim. */
-  leadSpeedCap: 9,
-  /** PROPOSAL (ARCHER.leadJitter): ± fraction of the lead distance, per shot (seeded): fast targets are judged roughly. */
-  leadJitter: 0.15,
+  friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
+  friendlyMax: 12, // bodies checked (the nearest)
+  friendlyStopShort: 0.5, // m before the aim point where the friendly check ends (the target's own body)
   spacingDrawMargin: 0.1, // s added to ARCHER.shotSpacing when a draw starts (the arrival is an estimate then)
   spacingLockMargin: 0.04, // s added at lock time (exact arrival at the aim point; contact may be one step earlier)
   slashSpacing: 0.25, // s: the squad's blade slashes never land this close to an arrow (enemies TACTICS.slashSpacing)
@@ -192,6 +186,11 @@ export class ArcherActor implements EnemyActor {
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
   private watchT = 0;
+  private watchDirs: number[] | null = null;
+  /** The player was seen on a watched route this step (a lookout spotting what it watches is ready: no flourish). */
+  private onRoute = false;
+  /** Lookout numbers (ARCHER.watchRange / watchRadius / watchDwell / postDwell); tests may override them to measure. */
+  readonly lookout = { watchRange: ARCHER.watchRange as number, watchRadius: ARCHER.watchRadius as number, watchDwell: ARCHER.watchDwell as number, postDwell: ARCHER.postDwell as number, readyOnRoute: true };
   private playerId: number | null = null;
   private role: ArcherRole = 'guard';
 
@@ -208,6 +207,10 @@ export class ArcherActor implements EnemyActor {
   private predicted: Vec3 | null = null;
   private aimDir: Vec3 | null = null;
   private holdsMelee = false;
+  /** This archer's committed landings (the current draw, arrows in flight, the jab): the squad's single slash slot holds
+   *  the earliest; when it has landed the next one is re-reserved (a jab never erases an arrow still in flight). */
+  private readonly lands = new Map<string, number>();
+  private reservedSlash: number | null = null;
   private hitOnce = new HitOnce();
   private goal: Vec3 | null = null;
   private retreatTo: Vec3 | null = null;
@@ -217,11 +220,8 @@ export class ArcherActor implements EnemyActor {
   private candidates: { pos: Vec3; ok: boolean }[] = [];
   private searches = 0;
   private perched = false;
-  /**
-   * Lead model. 'proposed' (default): perceived velocity capped at ARCHER_AI.leadSpeedCap, led over aimLock + flight,
-   * ± leadJitter. 'spec': the brief's literal rule — perceived velocity × flight time × ARCHER.lead (measurement only).
-   */
-  leadMode: 'proposed' | 'spec' = 'proposed';
+  /** Measurement hook (tests only): replaces the lead rule — (perceived chest, perceived velocity, flight s) → aim point. */
+  leadOverride: ((chest: Vec3, vel: Vec3, flight: number) => Vec3) | null = null;
   /** Shots loosed (tests). */
   shotsFired = 0;
   /** Draws aborted, by reason (tests / debug). */
@@ -256,14 +256,41 @@ export class ArcherActor implements EnemyActor {
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
-    const w = (spawn as EnemySpawn & { watch?: Vec3[] }).watch;
-    if (w?.length) this.setWatch(w);
+    const w = watchOf(spawn);
+    if (w.length) this.setWatch(w);
   }
 
-  /** The routes this post covers (a climbing route's foot / centre). Proposed contract field: EnemySpawn.watch. */
+  /** The routes this post covers (EnemySpawn.watch: a vine's foot, 4 m out along its approach, mid-height; stepping stones). Tests set them directly. */
   setWatch(points: readonly Vec3[]): void {
     this.watch = points.map((p) => ({ ...p }));
     this.watchT = 0;
+    this.watchDirs = null;
+  }
+
+  /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
+  private scanDirs(): number[] {
+    if (this.watchDirs) return this.watchDirs;
+    const dirs: { yaw: number; n: number }[] = [];
+    const tol = deg(ARCHER_AI.watchClusterDeg);
+    for (const w of this.watch) {
+      const y = yawToward(this.post, w);
+      const d = dirs.find((c) => Math.abs(wrapAngle(c.yaw - y)) <= tol);
+      if (d) {
+        d.yaw = wrapAngle(d.yaw + wrapAngle(y - d.yaw) / (d.n + 1));
+        d.n++;
+      } else dirs.push({ yaw: y, n: 1 });
+    }
+    return (this.watchDirs = dirs.map((d) => d.yaw));
+  }
+  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). Exposed for tests / the POC. */
+  scanYaw(t = this.watchT): number | null {
+    const dirs = this.scanDirs();
+    if (!dirs.length) return null;
+    const L = this.lookout;
+    const cycle = L.postDwell + L.watchDwell * dirs.length;
+    const u = ((t % cycle) + cycle) % cycle;
+    if (u < L.postDwell) return null;
+    return dirs[Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell))];
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -355,7 +382,8 @@ export class ArcherActor implements EnemyActor {
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
     this.alertReason = reason;
-    this.flourish = this.react !== 'none' ? 0 : ARCHER_AI.alertFlourish;
+    // a lookout that spots a player on the route it watches is already set: no alert flourish
+    this.flourish = this.react !== 'none' || (reason === 'sight' && this.onRoute && this.lookout.readyOnRoute) ? 0 : ARCHER_AI.alertFlourish;
     if (at) this.wantYaw = yawToward(this.pos, at);
     this.returning = false;
     this.nextPlan = 0;
@@ -461,6 +489,7 @@ export class ArcherActor implements EnemyActor {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
 
+    this.syncSlash(ctx.time);
     if (this.dead) {
       this.deadTime += dt;
       this.integrate(ctx);
@@ -540,10 +569,12 @@ export class ArcherActor implements EnemyActor {
     };
     let s: Sighting = canSee(ctx, this, p, vision);
     // lookout: a player ON a route this post covers is seen from further (the archer watches that route)
-    if (!s.seen && !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= ARCHER_AI.watchRadius)) {
-      const far = canSee(ctx, this, p, { ...vision, range: ARCHER_AI.watchRange });
+    this.onRoute = !alertish && !this.sitting && this.watch.some((w) => Math.hypot(p.pos.x - w.x, p.pos.z - w.z) <= this.lookout.watchRadius);
+    if (!s.seen && this.onRoute) {
+      const far = canSee(ctx, this, p, { ...vision, range: this.lookout.watchRange });
       if (far.seen) s = far;
     }
+    this.onRoute = this.onRoute && s.seen;
     this.heard = this.sitting ? hearsWithin(this.pos, p, mul) : canHear(this.pos, p);
     if (s.seen) {
       this.seen = true;
@@ -553,6 +584,8 @@ export class ArcherActor implements EnemyActor {
       // a climber's steady vertical motion is perceived and led too (a jumper's ballistic arc is not)
       const an = p.view().anim;
       if (an === 'climb' || an === 'wallRunUp') this.lastKnownVel.y = p.vel.y;
+      // a body thrown by a hit is not going anywhere on purpose: no lead on knockback
+      if (an === 'hurt' || an === 'stagger') this.lastKnownVel = { x: 0, y: 0, z: 0 };
       const b = p.bounds();
       this.chestOffset = (b.max.y - b.min.y) * 0.6;
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
@@ -643,11 +676,10 @@ export class ArcherActor implements EnemyActor {
       this.role = this.sitting ? 'sit' : 'guard';
       this.wantYaw = this.postYaw;
       if (!this.sitting && this.watch.length) {
-        // lookout scan: its post yaw, then each covered route in turn
-        const cycle = ARCHER_AI.watchDwellPost + ARCHER_AI.watchDwell * this.watch.length;
-        this.watchT = (this.watchT + ctx.dt) % cycle;
-        const k = Math.floor((this.watchT - ARCHER_AI.watchDwellPost) / ARCHER_AI.watchDwell);
-        if (this.watchT >= ARCHER_AI.watchDwellPost && k < this.watch.length) this.wantYaw = yawToward(this.pos, this.watch[k]);
+        // lookout scan: its post yaw (postDwell), then each watched direction (watchDwell), in turn
+        this.watchT += ctx.dt;
+        const y = this.scanYaw();
+        if (y !== null) this.wantYaw = y;
       }
       return;
     }
@@ -788,10 +820,11 @@ export class ArcherActor implements EnemyActor {
     this.candidates = [];
     let best: Vec3 | null = null;
     let bestScore = Infinity;
+    const friends = this.friends(ctx, ARCHER.maxRange + 10);
     for (const c of cands) {
       const bow = this.bowAt(c.pos, yawToward(c.pos, P));
       const d = dist3(bow, Pc);
-      let ok = d <= ARCHER.maxRange - 0.5 && ctx.physics.lineOfSight(bow, Pc);
+      let ok = d <= ARCHER.maxRange - 0.5 && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
       // a perched archer holds its perch: it repositions along the top, never down a step
       if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
       if (ok && c.travel > 0 && segPointDistXZ(this.pos, c.pos, P) < ARCHER.retreatWithin + 0.5) ok = false;
@@ -886,8 +919,12 @@ export class ArcherActor implements EnemyActor {
     const facing = yawToward(this.pos, P);
     const bow = this.bowAt(this.pos, facing);
     const range = dist3(bow, Pc);
-    if (this.seen && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && ctx.physics.lineOfSight(bow, Pc)) {
-      if (this.tryDraw(ctx, P, bow)) return;
+    // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
+    const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && ctx.physics.lineOfSight(bow, Pc)) {
+      if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
+        if (this.tryDraw(ctx, P, bow)) return;
+      } else this.nextPlan = Math.min(this.nextPlan, 0); // a squad-mate in the lane: find another one
     }
 
     // POSITION
@@ -928,9 +965,10 @@ export class ArcherActor implements EnemyActor {
     const sq = this.squad!;
     const at = this.estimateArrival(ctx, bow, this.chestAt(P));
     if (!book.canLand(this.id, at, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin)) return false;
-    if (!sq.canSlash(this.id, at)) return false;
+    if (!this.mayLand(at, 'draw')) return false;
+    void sq;
     book.reserve(this.id, at);
-    sq.reserveSlash(this.id, at);
+    this.land(ctx, 'draw', at);
     this.shot = 'draw';
     this.shotT = 0;
     this.unseenInDraw = 0;
@@ -949,12 +987,12 @@ export class ArcherActor implements EnemyActor {
     let vx = vel.x;
     let vz = vel.z;
     const sp = Math.hypot(vx, vz);
-    if (sp > ARCHER_AI.leadSpeedCap) {
-      vx *= ARCHER_AI.leadSpeedCap / sp;
-      vz *= ARCHER_AI.leadSpeedCap / sp;
+    if (sp > ARCHER.leadSpeedCap) {
+      vx *= ARCHER.leadSpeedCap / sp;
+      vz *= ARCHER.leadSpeedCap / sp;
     }
     const k = horizon * (1 + jitter);
-    const vy = clamp(vel.y, -ARCHER_AI.leadSpeedCap, ARCHER_AI.leadSpeedCap);
+    const vy = clamp(vel.y, -ARCHER.leadSpeedCap, ARCHER.leadSpeedCap);
     return { x: chest.x + vx * k, y: chest.y + vy * k, z: chest.z + vz * k };
   }
 
@@ -1016,6 +1054,8 @@ export class ArcherActor implements EnemyActor {
         this.role = 'cornered';
         if (this.shotT >= ARCHER.jabTelegraph - 1e-9) {
           this.jabStrike(ctx);
+          this.lands.delete('jab');
+          this.syncSlash();
           this.shot = 'jabStrike';
           this.shotT = 0;
         }
@@ -1053,14 +1093,11 @@ export class ArcherActor implements EnemyActor {
     const chest = this.chestAt(P);
     const facing = yawToward(this.pos, P);
     const bow = this.bowAt(this.pos, facing);
-    const jitter = (this.rng.next() * 2 - 1) * ARCHER_AI.leadJitter;
+    const jitter = (this.rng.next() * 2 - 1) * ARCHER.leadJitter;
     let shot = solveShot(bow, chest);
     let at = chest;
     for (let i = 0; i < 3; i++) {
-      at =
-        this.leadMode === 'spec'
-          ? { x: chest.x + vel.x * shot.flight * ARCHER.lead, y: chest.y, z: chest.z + vel.z * shot.flight * ARCHER.lead }
-          : this.leadPoint(chest, vel, ARCHER.aimLock + shot.flight, jitter);
+      at = this.leadOverride ? this.leadOverride(chest, vel, shot.flight) : this.leadPoint(chest, vel, ARCHER.aimLock + shot.flight, jitter);
       shot = solveShot(bow, at);
     }
     this.bow = bow;
@@ -1068,11 +1105,10 @@ export class ArcherActor implements EnemyActor {
     this.predicted = at;
     this.aimDir = shot.dir;
     this.wantYaw = yawOf({ x: shot.dir.x, y: 0, z: shot.dir.z });
-    // friendly bodies in the first metres of the path: never shoot a squad-mate in the back
-    const friends: Box3[] = [];
-    for (const a of ctx.actors) if (a !== this && a.alive() && a.faction === 'enemy') friends.push(a.bounds());
-    if (pathHitsBoxes(bow, shot.dir, ARCHER_AI.friendlyCheck, friends, ARCHER.arrowRadius + ARCHER_AI.friendlyMargin)) {
+    // a living squad-mate within friendlyClear of the solved path, anywhere before the target: never shoot past him
+    if (this.friendOnPath(ctx, bow, shot)) {
       this.abortShot('friendly');
+      this.nextPlan = 0;
       return false;
     }
     if (!shot.reachable || !flightClear(ctx.physics, bow, shot.vel, shot.flight)) {
@@ -1082,14 +1118,35 @@ export class ArcherActor implements EnemyActor {
     const arrival = ctx.time + ARCHER.aimLock + shot.flight;
     const book = this.book!;
     const sq = this.squad!;
-    if (!book.canLand(this.id, arrival, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !sq.canSlash(this.id, arrival)) {
+    void sq;
+    if (!book.canLand(this.id, arrival, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(arrival, 'draw')) {
       this.abortShot('spacing');
       return false;
     }
     book.reserve(this.id, arrival);
-    sq.reserveSlash(this.id, arrival);
+    this.land(ctx, 'draw', arrival);
     this.locked = shot;
     return true;
+  }
+
+  /** The nearest ≤ friendlyMax living enemies (not itself) within `reach` m. */
+  private friends(ctx: SimContext, reach: number): Box3[] {
+    const near: { d: number; b: Box3 }[] = [];
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || a.faction !== 'enemy') continue;
+      const d = dist3(a.pos, this.pos);
+      if (d <= reach) near.push({ d, b: a.bounds() });
+    }
+    near.sort((x, y) => x.d - y.d);
+    return near.slice(0, ARCHER_AI.friendlyMax).map((n) => n.b);
+  }
+  /** Is a squad-mate within friendlyClear of the solved flight path (until friendlyStopShort before the aim point)? */
+  friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot): boolean {
+    const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
+    const until = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
+    const boxes = this.friends(ctx, sp * until + 2);
+    if (!boxes.length) return false;
+    return pathNearBoxes(flightPath(bow, shot.vel, until), boxes, ARCHER_AI.friendlyClear);
   }
 
   private loose(ctx: SimContext): void {
@@ -1109,6 +1166,9 @@ export class ArcherActor implements EnemyActor {
       life: ARCHER.arrowLife,
     });
     this.shotsFired++;
+    const at = this.lands.get('draw');
+    this.lands.delete('draw');
+    if (at !== undefined) this.lands.set(`arrow${this.shotsFired}`, at);
     this.shot = 'release';
     this.shotT = 0;
   }
@@ -1118,11 +1178,10 @@ export class ArcherActor implements EnemyActor {
     if (this.shot === 'draw') {
       this.aborts[reason]++;
       this.book?.cancel(this.id);
-      this.squad?.cancelSlash(this.id);
+      this.lands.delete('draw');
       this.cooldown = Math.max(this.cooldown, ARCHER_AI.abortCooldown * this.variance.cooldown);
-    } else if (this.shot === 'jab') {
-      this.squad?.cancelSlash(this.id);
-    }
+    } else if (this.shot === 'jab') this.lands.delete('jab');
+    this.syncSlash();
     if (this.shot === 'jab' || this.shot === 'jabStrike' || this.shot === 'jabRecover') this.releaseMelee();
     if (this.shot === 'release') this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
     this.shot = 'none';
@@ -1136,10 +1195,10 @@ export class ArcherActor implements EnemyActor {
   private tryJab(ctx: SimContext): void {
     const sq = this.squad!;
     const landAt = ctx.time + ARCHER.jabTelegraph;
-    if (!sq.canSlash(this.id, landAt)) return;
+    if (!this.mayLand(landAt, 'jab')) return;
     if (!sq.requestMelee(this.id)) return;
     this.holdsMelee = true;
-    sq.reserveSlash(this.id, landAt);
+    this.land(ctx, 'jab', landAt);
     this.shot = 'jab';
     this.shotT = 0;
     this.hitOnce = new HitOnce();
@@ -1165,12 +1224,42 @@ export class ArcherActor implements EnemyActor {
     this.holdsMelee = false;
   }
 
+  /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
   private releaseSquad(): void {
     this.abortShot('lost');
-    this.book?.cancel(this.id);
-    this.squad?.cancelSlash(this.id);
+    this.lands.delete('draw');
+    this.lands.delete('jab');
+    this.syncSlash();
     this.releaseMelee();
     this.squad?.release(this.id);
+  }
+
+  // ---------------------------------------------------------------- slash spacing (squad) for every landing
+  /** May a landing at `at` be added: no squad-mate's slash within slashSpacing, nor another landing of its own? */
+  private mayLand(at: number, key: string): boolean {
+    if (!this.squad!.canSlash(this.id, at)) return false;
+    for (const [k, t] of this.lands) if (k !== key && Math.abs(t - at) < ARCHER_AI.slashSpacing) return false;
+    return true;
+  }
+  private land(ctx: SimContext, key: string, at: number): void {
+    this.lands.set(key, at);
+    this.syncSlash(ctx.time);
+  }
+  /** The squad's single slot holds the EARLIEST pending landing; landed ones are dropped and the next re-reserved. */
+  private syncSlash(now = -Infinity): void {
+    const sq = this.squad;
+    if (!sq) return;
+    for (const [k, t] of this.lands) if (t < now) this.lands.delete(k); // landed: the next one takes the slot
+    let first: number | null = null;
+    for (const t of this.lands.values()) if (first === null || t < first) first = t;
+    if (first === this.reservedSlash) return;
+    this.reservedSlash = first;
+    if (first === null) sq.cancelSlash(this.id);
+    else sq.reserveSlash(this.id, first);
+  }
+  /** Landing times this archer holds (tests / debug). */
+  landings(): number[] {
+    return [...this.lands.values()].sort((a, b) => a - b);
   }
 
   // ---------------------------------------------------------------- body
@@ -1334,6 +1423,11 @@ function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): 
     [R / 2, R / 2],
   ]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
   return y;
+}
+
+/** The routes an archer's post watches (`EnemySpawn.watch`; absent = none). */
+export function watchOf(spawn: EnemySpawn): Vec3[] {
+  return spawn.watch?.map((p) => ({ ...p })) ?? [];
 }
 
 /** canHear with the noise radius scaled (a seated guard hears less). */

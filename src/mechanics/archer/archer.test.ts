@@ -6,12 +6,12 @@ import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ, yawOf } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
-import { throwShuriken } from '../shared/enemy';
+import { hasCorpse, throwShuriken } from '../shared/enemy';
 import { assassinationOpening } from '../shared/perception';
 import { ARCHER, NINJA } from '../shared/tuning';
-import { hazardAt } from '../enemies';
+import { hazardAt, squadFor } from '../enemies';
 import { ArcherActor, ARCHER_AI } from './archer';
-import { flightPath, solveShot } from './ballistics';
+import { flightPath, pathNearBoxes, solveShot } from './ballistics';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid, type Arena } from './testkit';
 
 // heavy measurement loops: generous timeout under the full parallel suite (no wall-clock assertions)
@@ -105,6 +105,7 @@ describe('the shot: a stationary player is hit by every arrow', () => {
         if (drawStart < 0) drawStart = w.sim.time;
         progress.push(v.animProgress);
         expect(v.telegraph).toBe('shoot');
+        expect(v.telegraphCommitted ?? false).toBe(false); // any hit interrupts the draw
         expect(v.aim).not.toBeNull();
         expect(Math.hypot(v.aim!.x, v.aim!.y, v.aim!.z)).toBeCloseTo(1, 5);
         if (a.debug().locked && lockedAt < 0) lockedAt = w.sim.time;
@@ -326,6 +327,21 @@ describe('assassination, flinch, stagger, death', () => {
     expect(a.corpseExpired()).toBe(false);
     w.run(NINJA.corpseTime + 0.1);
     expect(a.corpseExpired()).toBe(true);
+    expect(hasCorpse(a)).toBe(true); // the interface; discovery reads corpseExpired()
+  });
+
+  it('hasCorpse: a dead archer is a discoverable corpse until NINJA.corpseTime, then expired; a living one is not a corpse', () => {
+    const w = arena([archerSpawn(714, at(0, 0, 14), PI)], at(0, 0, 0));
+    w.run(0.1);
+    const a = w.archers[0];
+    expect(hasCorpse(a)).toBe(true);
+    const corpse = () => hasCorpse(a) && !a.alive() && !a.corpseExpired();
+    expect(corpse()).toBe(false);
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 99, knockback: 1 }));
+    w.run(0.1);
+    expect(corpse()).toBe(true);
+    w.run(NINJA.corpseTime);
+    expect(corpse()).toBe(false);
     expect(w.releases().length).toBe(0);
   });
 });
@@ -430,17 +446,20 @@ describe('positioning, retreat, perch, cornered', () => {
       w.alertAll();
       const a = w.archers[0];
       let telAt = -1;
+      let committedSeen = false;
       w.run(3, () => {
         if (dodge && telAt >= 0 && w.sim.time - telAt > ARCHER.jabTelegraph - 0.2 && w.sim.time - telAt < ARCHER.jabTelegraph - 0.2 + FIXED_DT) return w.input(['back'], ['dodge']);
         return w.input();
       }, () => {
         const tel = w.events('enemyTelegraph', (p) => p.enemyId === 740 && p.kind === 'slash');
         if (tel.length && telAt < 0) telAt = tel[0].time;
+        if (a.view().telegraphCommitted) committedSeen = true;
       });
-      return { w, a, telAt };
+      return { w, a, telAt, committedSeen };
     };
     const hit = run(false);
     const tel = hit.w.events('enemyTelegraph', (p) => p.enemyId === 740 && p.kind === 'slash');
+    expect(hit.committedSeen).toBe(false); // the jab is never committed (a hit interrupts it)
     expect(tel.length).toBeGreaterThanOrEqual(1);
     expect(tel[0].p.duration).toBe(ARCHER.jabTelegraph);
     const jabHits = hit.w.events('hit', (p) => p.attackerId === 740 && p.kind === 'enemySlash');
@@ -495,22 +514,103 @@ describe('squad fairness', () => {
     console.log(`archer + 2 blades, 10 s: ${arrows.length} arrows on the player, ${slashes.length} slashes`);
   });
 
-  it('a squad-mate in the first 6 m of the path: the draw is aborted, never loosed through him', () => {
-    // a blade standing still between the archer and the player, 3 m in front of the archer (a guard post, unaware-proof:
-    // the test pins it by notice + the line geometry)
-    const w = arena([archerSpawn(820, at(0, 0, 18), PI), bladeSpawn(821, at(0, 0, 15), PI, { groupId: 2 })], at(0, 0, 0));
+  /** Every arrow loosed: no living squad-mate within friendlyClear of its path before the player (checked at release). */
+  function watchLanes(w: Arena): { releases: number; violations: number; first6: number } {
+    let seen = 0;
+    const out = { releases: 0, violations: 0, first6: 0 };
+    return Object.assign(out, {
+      tick: () => {
+        const rel = w.releases();
+        for (; seen < rel.length; seen++) {
+          out.releases++;
+          const e = rel[seen].p as { pos: Vec3; vel: Vec3; ownerId: number };
+          const chest = { x: w.player.pos.x, y: w.player.pos.y + 1, z: w.player.pos.z };
+          const flight = Math.max(0, (Math.hypot(chest.x - e.pos.x, chest.z - e.pos.z) - 0.5) / Math.hypot(e.vel.x, e.vel.z));
+          const path = flightPath(e.pos, e.vel, flight);
+          const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z);
+          const first6 = [e.pos, { x: e.pos.x + (e.vel.x / sp) * 6, y: e.pos.y + (e.vel.y / sp) * 6, z: e.pos.z + (e.vel.z / sp) * 6 }];
+          for (const b of w.blades) {
+            if (!b.alive()) continue;
+            if (pathNearBoxes(path, [b.bounds()], ARCHER_AI.friendlyClear - 0.05)) out.violations++;
+            if (pathNearBoxes(first6, [b.bounds()], 0)) out.first6++;
+          }
+        }
+      },
+    });
+  }
+
+  it('a squad-mate ANYWHERE within 0.6 m of the solved path (here 10 m down the lane): never loosed past him — abort / reposition', () => {
+    // an unaware blade guard standing on the lane 10 m in front of the archer (facing away from the player)
+    const w = arena([archerSpawn(820, at(0, 0, 18), PI), bladeSpawn(821, at(0.2, 0, 8), 0, { groupId: 2 })], at(0, 0, 0));
+    const lanes = watchLanes(w) as ReturnType<typeof watchLanes> & { tick: () => void };
     w.run(0.1);
     w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
-    w.run(3);
+    w.run(8, undefined, lanes.tick);
     const a = w.archers[0];
-    // either it aborted for the friendly, or it moved to a clear line first — never an arrow through the body
-    const through = w.releases().filter((e) => {
-      const p = e.p.pos as Vec3;
-      return Math.abs(p.x) < 0.6 && p.z > 15;
-    });
-    expect(a.aborts.friendly + w.releases().length).toBeGreaterThanOrEqual(1);
+    console.log(`blade on the lane: ${lanes.releases} arrows loosed (after moving to a clear lane), friendly aborts ${a.aborts.friendly}, archer moved ${distXZ(a.pos, at(0, 0, 18)).toFixed(1)} m`);
+    expect(lanes.violations).toBe(0);
     expect(w.events('hit', (p) => p.kind === 'enemyArrow' && p.targetId === 821).length).toBe(0);
-    void through;
+    expect(lanes.releases).toBeGreaterThanOrEqual(1); // it found another lane
+  });
+
+  it('mixed squad that really shoots: archer on a rise + 2 blades engaging from the sides, 20 s — ≥ 3 arrows arrive, none within 0.25 s of a slash, none loosed past a blade', () => {
+    // a 2 m rise 20 m ahead; the blades start wide on both flanks
+    const level = flatLevel([solid(box3(-5, 0, 19, 5, 2, 25), 'rock')]);
+    const w = arena([archerSpawn(850, at(0, 2, 20), PI), bladeSpawn(851, at(-9, 0, 3), PI / 2), bladeSpawn(852, at(9, 0, 3), -PI / 2)], at(0, 0, 0), { level });
+    const lanes = watchLanes(w) as ReturnType<typeof watchLanes> & { tick: () => void };
+    w.run(0.1);
+    w.alertAll();
+    const heal = w.player as unknown as { health: { heal(n: number): void } };
+    const closest = new Map<number, { d: number; t: number }>();
+    w.run(20, () => w.input(), () => {
+      lanes.tick();
+      const c = { x: w.player.pos.x, y: w.player.pos.y + 1.0, z: w.player.pos.z };
+      for (const p of w.sim.projectiles) {
+        const v = p.view();
+        if (v.kind !== 'arrow' || v.stuck) continue;
+        const d = dist3(v.pos, c);
+        const o = closest.get(p.id);
+        if (!o || d < o.d) closest.set(p.id, { d, t: w.sim.time });
+      }
+      heal.health.heal(5); // keep the target standing: this measures the squad, not the player's survival
+    });
+    // arrived = hit the player, or passed within 1 m of his chest (dodged / knocked aside by a slash)
+    const arrived = [...closest.entries()].filter(([, c]) => c.d <= 1).map(([, c]) => c.t);
+    const slashes = w.events('swipe', (p) => p.ownerId === 851 || p.ownerId === 852).map((e) => e.time);
+    let close = 0;
+    for (const t of arrived) for (const x of slashes) if (Math.abs(t - x) < 0.25 - FIXED_DT - 1e-6) close++;
+    const a = w.archers[0];
+    console.log(`MIXED SQUAD 20 s: ${lanes.releases} arrows loosed, ${arrived.length} arrived (hit or within 1 m), ${w.arrowHits().length} hits, ${slashes.length} blade slashes, arrow-slash gaps < 0.25 s: ${close}, friendly aborts ${a.aborts.friendly}, spacing aborts ${a.aborts.spacing}`);
+    expect(arrived.length).toBeGreaterThanOrEqual(3);
+    expect(slashes.length).toBeGreaterThanOrEqual(1);
+    expect(close).toBe(0);
+    expect(lanes.violations).toBe(0);
+    expect(lanes.first6).toBe(0);
+  });
+
+  it('a jab never erases an arrow still in flight: the squad slot holds the earlier landing, then the jab', () => {
+    const w = arena([archerSpawn(860, at(0, 0, 12), PI), bladeSpawn(861, at(30, 0, 30), 0)], at(0, 0, 0));
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    const a = w.archers[0];
+    w.run(3, undefined, () => w.releases().length > 0);
+    const arrowAt = a.landings()[0];
+    expect(arrowAt).toBeGreaterThan(w.sim.time);
+    const sq = squadFor(w.sim.physics, 1);
+    // force the cornered jab now (the test drives the private trigger): it lands 0.6 s later, after the arrow
+    (a as unknown as { tryJab(c: ReturnType<Arena['ctx']>): void }).tryJab(w.ctx());
+    const l = a.landings();
+    expect(l.length).toBe(2);
+    expect(l[0]).toBeCloseTo(arrowAt, 6);
+    const jabAt = l[1];
+    // the arrow's landing is still reserved with the squad (a blade may not slash on it) …
+    expect(sq.canSlash(861, arrowAt)).toBe(false);
+    // … and once the arrow has landed, the jab's landing is re-reserved
+    expect(jabAt - arrowAt).toBeGreaterThanOrEqual(ARCHER_AI.slashSpacing - 1e-9);
+    w.run(arrowAt - w.sim.time + 0.05);
+    expect(w.sim.time).toBeLessThan(jabAt);
+    expect(a.landings()).toEqual([jabAt]);
+    expect(sq.canSlash(861, jabAt)).toBe(false);
   });
 });
 

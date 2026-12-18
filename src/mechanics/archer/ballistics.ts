@@ -141,3 +141,15 @@ export function pathHitsBoxes(origin: Vec3, dir: Vec3, len: number, boxes: reado
   for (const b of boxes) if (segmentBox(origin, d, inflateBox(b, r))) return true;
   return false;
 }
+
+/** Does the polyline `pts` pass within `r` of any of `boxes` (each segment against the box inflated by r)? */
+export function pathNearBoxes(pts: readonly Vec3[], boxes: readonly Box3[], r: number): boolean {
+  for (const b of boxes) {
+    const ib = inflateBox(b, r);
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      if (segmentBox(a, { x: pts[i].x - a.x, y: pts[i].y - a.y, z: pts[i].z - a.z }, ib)) return true;
+    }
+  }
+  return false;
+}

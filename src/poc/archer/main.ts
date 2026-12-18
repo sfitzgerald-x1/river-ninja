@@ -3,7 +3,8 @@
 // Scenes (T cycles): 0 one archer at 20 m in the open · 1 an archer on a 6 m rock perch covering the climbable cliff ·
 // 2 an archer on the hill + two blades · 3 two archers on the fort wall.
 // URL options (screenshots): ?scene=0..3 · ?alert=1 alert every enemy at load · ?freeze=draw|release freeze the sim
-// mid-draw / with an arrow in flight · ?chars=grey greybox characters · ?debug=0 hide the F1 layer · ?view=side side camera.
+// mid-draw / with an arrow in flight · ?chars=grey greybox characters · ?debug=0 hide the F1 layer · ?view=side side camera ·
+// ?view=archer a camera ≈ 6 m from the scene's archer, over its shoulder.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -136,7 +137,9 @@ function line(points: Vec3[], color: number, loop = false): void {
     pool.push(l);
   }
   used++;
-  l.geometry.setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+  // a fresh geometry each time: a pooled line reused with fewer points must not keep stale vertices (a stray segment)
+  l.geometry.dispose();
+  l.geometry = new THREE.BufferGeometry().setFromPoints(points.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
   (l.material as THREE.LineBasicMaterial).color.setHex(color);
   l.visible = true;
 }
@@ -285,7 +288,15 @@ const loop = new Loop({
     const pv = views.find((v) => v.id === player.id);
     if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
-    if (params.get('view') === 'side') {
+    if (params.get('view') === 'archer') {
+      // over the archer's shoulder, ≈ 6 m from it: the bow pose reads (screenshots)
+      const a = archers.find((x) => x.groupId === SCENES[scene].group);
+      if (a) {
+        const f = { x: Math.sin(a.yaw), z: Math.cos(a.yaw) };
+        stage.camera.position.set(a.pos.x - f.x * 3.5 - f.z * 4.5, a.pos.y + 2.6, a.pos.z - f.z * 3.5 + f.x * 4.5);
+        stage.camera.lookAt(a.pos.x + f.x * 1.5, a.pos.y + 1.3, a.pos.z + f.z * 1.5);
+      }
+    } else if (params.get('view') === 'side') {
       const a = archers.find((x) => x.groupId === SCENES[scene].group);
       if (a) {
         stage.camera.position.set((a.pos.x + player.pos.x) / 2 + 14, Math.max(a.pos.y, player.pos.y) + 5, (a.pos.z + player.pos.z) / 2);

@@ -12,6 +12,8 @@ import { arena, archerSpawn, at, flatLevel, solid, type Arena } from './testkit'
 vi.setConfig({ testTimeout: 120_000 });
 
 const PI = Math.PI;
+/** The brief's original lead fraction (reference only). */
+const LITERAL_LEAD = 0.5;
 /** Big seeded sweeps only with MEASURE=1 (load rule); the always-on run keeps a small subset. */
 const MEASURE = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.MEASURE === '1';
 const SEEDS = MEASURE ? 20 : 4;
@@ -31,7 +33,8 @@ function crossing(d: number, mode: Mode, seed: number, lead: 'proposed' | 'spec'
   const dir = rng.chance(0.5) ? 1 : -1;
   const x0 = -dir * SPEED[mode] * rng.range(0.9, 1.5);
   const w = arena([archerSpawn(500 + seed, at(0, 0, d), PI)], at(x0, 0, 0));
-  w.archers[0].leadMode = lead;
+  // the brief's literal rule, kept test-local as a reference (perceived velocity × flight × 0.5; nothing reads ARCHER.lead)
+  if (lead === 'spec') w.archers[0].leadOverride = (c, v, flight) => ({ x: c.x + v.x * flight * LITERAL_LEAD, y: c.y, z: c.z + v.z * flight * LITERAL_LEAD });
   w.run(0.1);
   w.alertAll();
   const delay = rng.range(0, 0.4);
@@ -73,7 +76,7 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       }
       rows.push(`${mode.padEnd(6)} (${SPEED[mode]} m/s): ${cells.join(' · ')}`);
     }
-    console.log(`ARCHER HIT RATES (proposed lead: cap ${9} m/s, ±15 % jitter, over aimLock + flight)\n${rows.join('\n')}`);
+    console.log(`ARCHER HIT RATES (lead: cap ${ARCHER.leadSpeedCap} m/s, ±${ARCHER.leadJitter * 100} % jitter, over aimLock + flight)\n${rows.join('\n')}`);
     const rate = (m: Mode) => total[m][0] / total[m][1];
     expect(total.stand[0]).toBe(total.stand[1]);
     expect(rate('walk')).toBeGreaterThanOrEqual(0.8);
@@ -84,7 +87,7 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
     expect(1 - rate('sprint')).toBeGreaterThanOrEqual(0.9);
   });
 
-  it.skipIf(!MEASURE)('reference (MEASURE=1): the brief’s literal lead (velocity × flight × ARCHER.lead) — printed for the tuning proposal', () => {
+  it.skipIf(!MEASURE)('reference (MEASURE=1): the brief’s literal lead (velocity × flight × 0.5) — printed for the tuning proposal', () => {
     const rows: string[] = [];
     for (const mode of ['walk', 'run', 'sprint'] as Mode[]) {
       const cells: string[] = [];
@@ -101,7 +104,7 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       }
       rows.push(`${mode.padEnd(6)}: ${cells.join(' · ')}`);
     }
-    console.log(`LITERAL LEAD (lead ${ARCHER.lead} × flight):\n${rows.join('\n')}`);
+    console.log(`LITERAL LEAD (lead ${LITERAL_LEAD} × flight):\n${rows.join('\n')}`);
   });
 });
 
