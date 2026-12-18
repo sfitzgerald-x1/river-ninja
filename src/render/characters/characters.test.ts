@@ -56,13 +56,17 @@ function hero(): CharacterView {
 }
 
 // Read the same rigid joint palette used by the vertex shader.
-function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint) => void) {
+function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint, dye: number) => void) {
   const { position, swatch } = g.attributes;
   const point = new T.Vector3(),
     turn = new T.Matrix4().makeRotationY(r.yaw);
   for (let i = 0; i < position.count; ++i) {
     const j = swatch.getX(i);
-    measure(point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn), joints[j]);
+    measure(
+      point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn),
+      joints[j],
+      swatch.getY(i),
+    );
   }
 }
 
@@ -2756,19 +2760,41 @@ describe('3D character renderer', () => {
     for (let i = 0; i < 12; i++) {
       v.animTime = i * 0.134;
       r.pose(v, FIXED_DT);
-      samples(r, g, (p, j) => {
+      samples(r, g, (p, j, dye) => {
         if (j === 'offhand' || j === 'sword') return;
         box.expandByPoint(p);
+        // The torn reed brim is costume overhang, not the skull.
+        if (boss === 'hollowRonin' && (dye === 35 || dye === 36)) return;
         if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
       });
     }
     expect(box.max.y).toBeLessThan(height + 0.025);
-    expect(box.max.y).toBeGreaterThan(height * 0.92);
+    expect(box.max.y).toBeGreaterThan(height * (boss === 'hollowRonin' ? 0.79 : 0.92));
     expect(torso).toBeLessThan(radius + 0.055);
     g.dispose();
     r.dispose();
   });
-  it('keeps both Empress fans on their own wrists through carry, ascent and release', () => {
+  it('frames a low, wide Hollow Ronin with three head widths of torn reeds', () => {
+    const r = new Rig(library, 'shogun', 'hollowRonin'),
+      g = model('shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    r.pose(v, FIXED_DT);
+    const brim = new T.Box3(),
+      skull = new T.Box3();
+    samples(r, g, (p, j, dye) => {
+      if (j !== 'hood') return;
+      if (dye === 35 || dye === 36) brim.expandByPoint(p);
+      if (dye === 3) skull.expandByPoint(p);
+    });
+    const ratio = (brim.max.x - brim.min.x) / (skull.max.x - skull.min.x);
+    expect(ratio).toBeGreaterThan(2.5);
+    expect(ratio).toBeLessThan(3.2);
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(0.56);
+    expect(r.parts.footL.matrixWorld.elements[12] - r.parts.footR.matrixWorld.elements[12]).toBeGreaterThan(1.09);
+    g.dispose();
+    r.dispose();
+  });
+  it('keeps the Empress open palms and sweeping cuffs registered through ascent and release', () => {
     const r = new Rig(library, 'shogun', 'dragonEmpress'),
       g = model('shogun', 'dragonEmpress');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
@@ -2778,10 +2804,10 @@ describe('3D character renderer', () => {
     ] as const;
     for (const [weapon] of hands) {
       const swatch = g.attributes.swatch;
-      let ribs = 0;
+      let fingers = 0;
       for (let i = 0; i < swatch.count; i++)
-        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.5) ribs++;
-      expect(ribs).toBeGreaterThan(100);
+        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.16) fingers++;
+      expect(fingers).toBeGreaterThan(30);
     }
     for (const a of ['idle', 'walk', 'levitate', 'cast', 'fall', 'recover'] as const) {
       v.anim = a;
@@ -2795,13 +2821,120 @@ describe('3D character renderer', () => {
           expect(m.determinant()).toBeGreaterThan(0.25);
           const grip = new T.Vector3().setFromMatrixPosition(m);
           const wrist = new T.Vector3().setFromMatrixPosition(r.parts[hand].matrixWorld);
-          expect(grip.distanceTo(wrist)).toBeCloseTo(0.04, 2);
+          expect(grip.distanceTo(wrist)).toBeCloseTo(0.059 * 0.871, 4);
           expect(Math.sign(m.elements[8])).toBe(weapon === 'sword' ? -1 : 1);
         }
       }
     }
     g.dispose();
     r.dispose();
+  });
+  it.each([
+    [2.5, 162],
+    [2.5, 137],
+    [2.5, 103],
+    [1.35, 162],
+    [1.35, 103],
+  ])('keeps Empress palms continuous with a %f m rise, descent starting at tick %i', (rise, drop) => {
+    const rig = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'dragonEmpress',
+      height: 1.8,
+      grounded: false,
+      anim: 'levitate',
+      telegraph: 'fire',
+    };
+    const silk = rig.silks!;
+    const palm = new T.Vector3(),
+      cuff = new T.Vector3();
+    // Tick 103 interrupts six ticks into release; 137 breaks the recharge.
+    const broken = drop !== 162,
+      land = drop + (broken ? 27 : 18);
+    for (let i = 0; i <= land; i++) {
+      const rising = i < 24,
+        charging = i < 96 || (i >= 117 && i < 141);
+      v.grounded = i === land;
+      v.anim = v.grounded
+        ? broken
+          ? 'stagger'
+          : 'recover'
+        : i >= drop
+          ? broken
+            ? 'fall'
+            : 'levitate'
+          : charging
+            ? 'levitate'
+            : 'cast';
+      const start = v.grounded ? land : i >= drop ? drop : i >= 141 ? 141 : i >= 117 ? 117 : i >= 96 ? 96 : 0;
+      v.animTime = (i - start) / 60;
+      v.telegraph = charging && i < drop ? 'fire' : undefined;
+      v.charge = v.telegraph ? (i < 96 ? Math.max(0, (i - 24) / 72) : (i - 117) / 24) : 0;
+      const descent = Math.max(0, (i - drop) / (land - drop));
+      v.animProgress = v.grounded ? 0 : i >= drop ? descent : rising ? i / 24 : charging ? v.charge : v.animTime / 0.35;
+      v.vel.y = rising ? 5 * rise * (1 - i / 24) : v.grounded ? 0 : (-120 * rise * descent) / (land - drop);
+      const height = (v.pos.y = 7 + rise * (1 - (rising ? 1 - i / 24 : descent) ** 2));
+      rig.pose(v, FIXED_DT);
+      expect(v.pos.y).toBe(height);
+      if (i >= 24 && i <= drop) expect(silk.lift).toBeCloseTo(1, 5);
+      if (!broken && i === drop + 9) expect(silk.lift).toBeCloseTo(0.5, 5);
+      if (!v.grounded) expect(rig.parts.bootL.matrixWorld.determinant()).toBe(0);
+      const nextPalm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+      const nextCuff = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
+      if (i === 24 || (i >= 117 && i <= 141) || i >= drop) {
+        expect(nextPalm.distanceTo(palm), `palm tick ${i}`).toBeLessThan(0.055);
+        expect(nextCuff.distanceTo(cuff), `cuff tick ${i}`).toBeLessThan(0.065);
+      }
+      if (i === 103 && drop === i) expect(silk.arc).toBeGreaterThan(0.95);
+      if ((i === 117 && drop > i) || (!broken && i === drop)) expect(silk.sweep).toBe(1);
+      if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+      palm.copy(nextPalm);
+      cuff.copy(nextCuff);
+    }
+    expect(silk.lift).toBeCloseTo(0, 5);
+    expect(silk.wind).toBeGreaterThan(0);
+    rig.dispose();
+  });
+  it.each(['glide', 'break'])('settles Empress sleeves across a short capped %s', (mode) => {
+    const rig = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    const glide = mode === 'glide';
+    const drop = glide ? 125 : 103; // eight hover samples or a break six ticks into release
+    const land = drop + (glide ? 18 : 14);
+    let palm = new T.Vector3(),
+      cuff = new T.Vector3();
+    for (let i = 0; i <= land + 24; i++) {
+      v.grounded = i >= land;
+      v.anim = v.grounded
+        ? glide
+          ? 'recover'
+          : 'stagger'
+        : i >= drop && !glide
+          ? 'fall'
+          : i >= 96 && i < 117
+            ? 'cast'
+            : 'levitate';
+      const start = v.grounded ? land : glide && i >= 117 ? 117 : i >= drop ? drop : i >= 96 ? 96 : 0;
+      v.animTime = (i - start) / 60;
+      const d = Math.max(0, Math.min(1, (i - drop + (glide ? 1 : 0)) / (land - drop)));
+      v.animProgress = v.grounded ? v.animTime / 1.5 : v.anim === 'cast' ? (i - 96) / 21 : i < 24 ? i / 24 : d;
+      v.pos.y = 7 + 1.35 * (1 - (i < 24 ? 1 - i / 24 : d) ** 2);
+      v.vel.y = i < 24 ? 5 : v.grounded ? 0 : -5 * d;
+      rig.pose(v, FIXED_DT);
+      const hand = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+      const sleeve = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
+      if (i >= drop) {
+        expect(hand.distanceTo(palm), `palm ${i}`).toBeLessThan(0.055);
+        expect(sleeve.distanceTo(cuff), `cuff ${i}`).toBeLessThan(0.065);
+      }
+      if (glide && i === drop) expect(rig.silks!.sweep).toBeCloseTo(0.62, 2);
+      if (!glide && i === land) expect(rig.silks!.arc).toBeGreaterThan(0.35);
+      palm = hand;
+      cuff = sleeve;
+    }
+    expect(rig.silks!.lift + rig.silks!.arc + rig.silks!.sweep).toBe(0);
+    rig.dispose();
   });
   it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
@@ -3100,6 +3233,7 @@ describe('3D character renderer', () => {
         anim: 'levitate',
         grounded: false,
         height: role === 'shogun' ? 2 : 1.8,
+        animTime: 1.35,
         animProgress: 0.85,
       };
       for (let i = 0; i < 16; i++) r.pose(v, FIXED_DT);
@@ -3109,6 +3243,16 @@ describe('3D character renderer', () => {
       expect(Math.abs(r.parts.footL.matrixWorld.elements[13] - r.parts.footR.matrixWorld.elements[13])).toBeGreaterThan(
         0.14,
       );
+      if (role === 'dragonEmpress') {
+        const palm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld);
+        expect(palm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.025);
+        v.animProgress = 0;
+        r.pose(v, FIXED_DT);
+        expect(new T.Vector3(0, 0.035, 0.06).applyMatrix4(r.parts.sword.matrixWorld).distanceTo(palm)).toBeLessThan(
+          0.01,
+        );
+        expect(r.silks!.lift).toBe(1);
+      }
       const z = wrist[14];
       v.pos.y = 2.5;
       r.pose(v, FIXED_DT);
@@ -3122,6 +3266,29 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('keeps the Ronin in a wide low guard, then draws clear of the sheath on the iai dash', () => {
+    const rig = new Rig(library, 'shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    const { footL, footR, sword, handR } = rig.parts;
+    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    rig.pose(v, FIXED_DT);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
+    expect(tip().y).toBeGreaterThan(0);
+    expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
+    v.anim = 'thrust';
+    v.animProgress = 0;
+    rig.pose(v, FIXED_DT);
+    const atHip = tip();
+    v.animProgress = 0.71;
+    rig.pose(v, FIXED_DT);
+    expect(tip().distanceTo(atHip)).toBeGreaterThan(1);
+    expect(
+      new T.Vector3()
+        .setFromMatrixPosition(handR.matrixWorld)
+        .distanceTo(new T.Vector3().setFromMatrixPosition(sword.matrixWorld)),
+    ).toBeLessThan(0.061);
+    rig.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
