@@ -9,7 +9,6 @@ import { GateController } from '../../core/gates';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, distXZ, Rng } from '../../core/math';
 import { bodyBox } from '../../core/physics';
-import { Sim } from '../../core/sim';
 import { buildRiverValley } from '../../world';
 import { squadFor } from '../enemies';
 import { deliverHit } from '../shared/damage';
@@ -32,25 +31,17 @@ function until(w: World, pred: () => boolean, max = 8): boolean {
   return pred();
 }
 
-/** True once the enemies' fix is in: a reservation is honoured whatever its owner's alive() says (a phantom mid-portal). */
-function squadHonoursHiddenReservations(): boolean {
-  const sim = new Sim(flatLevel());
-  const sq = squadFor(sim.physics, 424242);
-  sq.join({ id: 91, alive: () => false } as never);
-  sq.reserveSlash(91, 5);
-  return !sq.canSlash(92, 5);
-}
+const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 
 describe('B1 — squad slash spacing with phantoms (swipe times of every attacker)', () => {
-  // On this branch's main the squad ignores the reservation of a member whose alive() is false (a phantom in early
-  // tell); the enemies fix (origin/rn/enemies 77b474a, in review) makes reservations authoritative. The phantom side
-  // (reserve at the tell, cancelSlash on every abort / interrupt / death) is what this proves; it runs once the fix is
-  // on the branch (verified in a scratch merge — see the report).
-  it.runIf(squadHonoursHiddenReservations())('≥ 100 seeded set-ups (incl. six-blade squads): no two attackers\' swipes within the slash spacing', () => {
+  // The squad's reservations are authoritative (enemies 77b474a, on main): the full 104-seed sweep runs with MEASURE=1,
+  // an always-on subset of 16 seeds otherwise (load rule).
+  it(`${MEASURE ? 104 : 16} seeded set-ups (incl. six-blade squads): no two attackers' swipes within the slash spacing`, () => {
+    const seeds = MEASURE ? Array.from({ length: 104 }, (_, k) => k + 1) : [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 99, 100, 101, 102, 103, 104];
     let swipes = 0;
     let phantomStrikes = 0;
     const bad: string[] = [];
-    for (let seed = 1; seed <= 104; seed++) {
+    for (const seed of seeds) {
       const rng = new Rng(seed * 7919);
       const blades = seed > 98 ? 6 : 1 + Math.floor(rng.next() * 5);
       const phantoms = seed > 98 ? 1 : 1 + Math.floor(rng.next() * 2);
@@ -71,9 +62,9 @@ describe('B1 — squad slash spacing with phantoms (swipe times of every attacke
         for (let j = i + 1; j < list.length; j++)
           if (list[i].owner !== list[j].owner && Math.abs(list[j].t - list[i].t) < PHANTOM_AI.strikeSpacing - 1e-6) bad.push(`seed ${seed}: ${list[i].owner} @${list[i].t.toFixed(3)} vs ${list[j].owner} @${list[j].t.toFixed(3)}`);
     }
-    console.log(`[phantom] B1 sweep: 104 set-ups, ${swipes} swipes (${phantomStrikes} phantom strikes), ${bad.length} spacing violations`);
+    console.log(`[phantom] B1 sweep: ${seeds.length} set-ups, ${swipes} swipes (${phantomStrikes} phantom strikes), ${bad.length} spacing violations`);
     expect(bad).toEqual([]);
-    expect(phantomStrikes).toBeGreaterThan(50);
+    expect(phantomStrikes).toBeGreaterThan(seeds.length / 2);
   }, 600_000);
 
   it('the phantom cancels its reservation on every abort / interrupt / death path', () => {
@@ -151,8 +142,7 @@ describe('B3 — every return path restores to a safe spot (never into a newly c
     expect(ph.alive()).toBe(true);
   });
 
-  const heron = buildRiverValley().forts.find((f) => f.name === 'Heron Gate');
-  it.runIf(!!heron?.gate)('Heron Gate (real GateController): it vanishes in the gate, the gate shuts while it is gone, the player dies → never in geometry', () => {
+  it('Heron Gate (real GateController): it vanishes in the gate, the gate shuts while it is gone, the player dies → never in geometry', () => {
     const level = buildRiverValley();
     const fort = level.forts.find((f) => f.name === 'Heron Gate')!;
     const w = setup([spawn(951, at(122, 20.02, 88.7), 0, 'phantom', { fortId: fort.id })], at(122, 20.02, 96), level, Math.PI);

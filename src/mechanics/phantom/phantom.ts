@@ -17,7 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -51,20 +51,14 @@ export const PHANTOM_AI = {
   groundLeapMin: 2.5, // m: the ground-leap fallback commits from this distance…
   groundLeapMax: 6, // …up to this (it closes to ≈ 5 m on foot first)
   restoreRadii: [0.6, 1.2, 1.8, 2.4, 3.0] as readonly number[], // m around where it vanished, 8 bearings each
+  fallbackStallTime: 3, // s inside the ground leap's minimum with no valid take-off before it strikes from where it stands
 } as const;
 
-/**
- * S4 shim: GameEvents.teleportCancelled { actorId, pos, reason } is requested from the captain. Until the contract has
- * it, it is emitted here — the ONE place — untyped through the shared event bus.
- */
+/** GameEvents.teleportCancelled reasons this actor emits. */
 export type TeleportCancelReason = 'hit' | 'death' | 'lost' | 'blocked' | 'timeout';
-export interface TeleportCancelled {
-  actorId: number;
-  pos: Vec3;
-  reason: TeleportCancelReason;
-}
-function emitTeleportCancelled(ctx: SimContext, e: TeleportCancelled): void {
-  (ctx.events as unknown as { emit(type: string, payload: unknown): void }).emit('teleportCancelled', e);
+export type TeleportCancelled = GameEvents['teleportCancelled'];
+function emitTeleportCancelled(ctx: SimContext, e: TeleportCancelled & { reason: TeleportCancelReason }): void {
+  ctx.events.emit('teleportCancelled', e);
 }
 
 /** 'limbo': a cancelled teleport with no safe spot to come back to yet (non-physical until one exists). */
@@ -93,6 +87,33 @@ export interface PhantomDebug {
   holdsStrike: boolean;
   holdsMelee: boolean;
   leashOut: number;
+  searches: number;
+  takeoff: Vec3 | null;
+}
+
+/**
+ * S4: at most SEARCHES_PER_STEP full appear searches per fixed step per Sim (keyed by its physics world), FIFO-fair:
+ * a deferred phantom keeps its place in the queue and is served first on a later step. A deferred search does not
+ * advance the search seed, the failure counter or the cooldown and holds no lock. Deterministic (no wall clock).
+ */
+export const SEARCHES_PER_STEP = 2;
+const searchBudget = new WeakMap<object, { time: number; used: number; queue: { id: number; lastAsk: number }[] }>();
+function takeSearch(ctx: SimContext, id: number): boolean {
+  let b = searchBudget.get(ctx.physics);
+  if (!b) searchBudget.set(ctx.physics, (b = { time: NaN, used: 0, queue: [] }));
+  if (b.time !== ctx.time) {
+    b.time = ctx.time;
+    b.used = 0;
+    b.queue = b.queue.filter((q) => q.lastAsk >= ctx.time - 1.5 * ctx.dt); // drop those that stopped asking
+  }
+  let me = b.queue.find((q) => q.id === id);
+  if (!me) b.queue.push((me = { id, lastAsk: ctx.time }));
+  me.lastAsk = ctx.time;
+  const ahead = b.queue.indexOf(me);
+  if (b.used >= SEARCHES_PER_STEP || ahead >= SEARCHES_PER_STEP - b.used) return false;
+  b.queue.splice(ahead, 1);
+  b.used++;
+  return true;
 }
 
 /** One phantom per squad sequences at a time: the squad → phantom id holding the "teleport" lock. */
@@ -174,6 +195,12 @@ export class PhantomActor implements EnemyActor {
   private ground = false;
   private lastPortal: Vec3 | null = null;
   private leashOut = 0;
+  /** Ground-leap fallback below its minimum range: the take-off point it walks to, re-picked every so often. */
+  private takeoff: Vec3 | null = null;
+  private takeoffAge = 0;
+  private fallbackStall = 0;
+  /** Full appear searches run (S4 accounting). */
+  private searches = 0;
   private readonly fort: Fort | null;
   private gateClosed = false;
   private unlistenGate: (() => void) | null = null;
@@ -257,6 +284,8 @@ export class PhantomActor implements EnemyActor {
       holdsStrike: this.holdsStrike,
       holdsMelee: this.holdsMelee,
       leashOut: this.leashOut,
+      searches: this.searches,
+      takeoff: this.takeoff ? { ...this.takeoff } : null,
     };
   }
 
@@ -337,11 +366,17 @@ export class PhantomActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // any hit cancels a teleport in progress (vanish / tell / leap): the body is back, fully present, where it safely can be
-    const interrupted = this.seq === 'vanish' || this.seq === 'tell' || this.seq === 'leap';
+    // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does
+    const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed;
+    const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
     if (r.killed) {
       this.die(ctx, silent);
       return { applied: true, damage: r.damage, killed: true };
+    }
+    if (committedLeap) {
+      this.becomeAlert(ctx, 'hit', { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
+      return { applied: true, damage: r.damage, killed: false, staggered: false };
     }
     // every light hit flinches (no immunity); heavy hits — and any hit that breaks a teleport — stagger
     this.react = hit.heavy || interrupted ? 'stagger' : 'hurt';
@@ -382,7 +417,7 @@ export class PhantomActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
-    if (this.fort && !this.unlistenGate) {
+    if (this.fort && !this.unlistenGate && !this.dead) {
       const fortId = this.fort.id;
       this.unlistenGate = ctx.events.on('gate', (e) => {
         if (e.fortId === fortId) this.gateClosed = e.closed;
@@ -651,15 +686,48 @@ export class PhantomActor implements EnemyActor {
     // keep to the squad's ring and face the player; in the fallback (no portal point) close to ground-leap range
     this.role = 'ring';
     const d = distXZ(this.pos, target);
-    const closing = this.fallback && this.untilVanish <= 0 && d > PHANTOM_AI.groundLeapMax - 0.3;
-    const goal = this.leashed(closing ? target : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
-    if (this.moveTo(ctx, goal, speed, closing ? PHANTOM_AI.groundLeapMax - 1 : 0.35) !== 'moving') this.wantYaw = yawToward(this.pos, target);
+    const fallbackReady = this.fallback && this.untilVanish <= 0;
+    const closing = fallbackReady && d > PHANTOM_AI.groundLeapMax - 0.3;
+    // S2: inside the ground leap's minimum range → walk to a validated take-off point instead of the ring slot
+    const tooClose = fallbackReady && d < PHANTOM_AI.groundLeapMin;
+    if (tooClose) {
+      this.takeoffAge += ctx.dt;
+      // sticky: re-picked only when it is no longer valid (checked every 0.5 s)
+      if (!this.takeoff || (this.takeoffAge >= 0.5 && !this.takeoffOk(ctx, this.takeoff, target))) this.takeoff = this.pickTakeoff(ctx, target);
+      if (this.takeoffAge >= 0.5) this.takeoffAge = 0;
+      this.fallbackStall = this.takeoff ? 0 : this.fallbackStall + ctx.dt;
+    } else {
+      this.takeoff = null;
+      this.fallbackStall = 0;
+    }
+    let goal: Vec3;
+    let arrive = 0.35;
+    if (tooClose && this.takeoff) {
+      goal = this.takeoff;
+      arrive = 0.2;
+    } else if (closing) {
+      goal = this.leashed(target);
+      arrive = PHANTOM_AI.groundLeapMax - 1;
+    } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
+    if (tooClose && this.takeoff) {
+      // the take-off point is a short walk around the player (validated): straight at it, then face him
+      const dx = this.takeoff.x - this.pos.x;
+      const dz = this.takeoff.z - this.pos.z;
+      const l = Math.hypot(dx, dz);
+      if (l > arrive) {
+        const v = Math.min(speed, l / ctx.dt);
+        this.wish = { x: (dx / l) * v, z: (dz / l) * v };
+        this.wantYaw = yawToward(this.pos, this.takeoff);
+      } else this.wantYaw = yawToward(this.pos, target);
+    } else if (this.moveTo(ctx, goal, speed, arrive) !== 'moving') this.wantYaw = yawToward(this.pos, target);
     if (this.untilVanish > 0 || !this.grounded) return;
     // a player beyond its leash is out of its reach: no portal, no ground leap (it holds the edge, facing him)
     if (distXZ(target, this.post) > PHANTOM_AI.leash) return;
     const p = ctx.player!;
-    if (this.nextTry <= 0) {
-      if (!this.claimStrikeWindow(ctx)) return; // another phantom of the squad is sequencing
+    if (this.nextTry <= 0 && this.lockFree()) {
+      if (!takeSearch(ctx, this.id)) return; // S4: deferred to a later step (no seed / counter / cooldown / lock change)
+      this.claimStrikeWindow(ctx);
+      this.searches++;
       const search = searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter());
       this.lastSearch = search;
       if (search.chosen) {
@@ -677,6 +745,46 @@ export class PhantomActor implements EnemyActor {
     if (this.fallback) this.tryGroundLeap(ctx, target);
   }
 
+  /**
+   * S2: a take-off point for the ground leap around the player (deterministic: 16 bearings from its own, radii from the
+   * minimum outward): standable, body-free, in reach of its leash / gate side, a clear line, and the intended leap from
+   * there validated. The nearest to it wins; null when none exists (a room too small).
+   */
+  private takeoffOk(ctx: SimContext, g: Vec3, target: Vec3): boolean {
+    const p = ctx.player;
+    if (!this.spotOk(ctx, g, this.appearFilter())) return false;
+    if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + CHEST, z: g.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return false;
+    return leapClear(ctx, g, landingFor(ctx, g, target), p ? [this, p] : [this]);
+  }
+
+  private pickTakeoff(ctx: SimContext, target: Vec3): Vec3 | null {
+    const base = Math.atan2(this.pos.x - target.x, this.pos.z - target.z);
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const r of [PHANTOM_AI.groundLeapMin + 0.2, PHANTOM_AI.groundLeapMin + 0.8, PHANTOM_AI.groundLeapMin + 1.5]) {
+      for (let i = 0; i < 16; i++) {
+        const a = base + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8;
+        const g = groundAtLanding(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
+        if (!g || !this.takeoffOk(ctx, g, target)) continue;
+        const d = distXZ(this.pos, g);
+        if (d < bestD) {
+          bestD = d;
+          best = g;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** The squad's phantom lock is free for this phantom (nobody else is sequencing). */
+  private lockFree(): boolean {
+    const sq = this.squad!;
+    const holder = seqLock.get(sq);
+    if (holder === undefined || holder === this.id) return true;
+    const other = sq.members.get(holder);
+    return !(other && other instanceof PhantomActor && !other.dead && other.seq !== 'none');
+  }
+
   /** Goals are clamped inside the leash. */
   private leashed(p: Vec3): Vec3 {
     const dx = p.x - this.post.x;
@@ -685,11 +793,23 @@ export class PhantomActor implements EnemyActor {
     if (d <= PHANTOM_AI.leash) return p;
     return { x: this.post.x + (dx / d) * PHANTOM_AI.leash, y: p.y, z: this.post.z + (dz / d) * PHANTOM_AI.leash };
   }
+  /**
+   * Which side of its fort's gate `p` is on: inside the outer bounds AND on the courtyard's side of the gate PLANE (the
+   * outer bounds alone count the strip in front of a closed gate as "inside"). A fort without a gate: the bounds.
+   */
   private insideFort(p: Vec3): boolean {
-    const b = this.fort!.bounds;
-    return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+    const f = this.fort!;
+    const b = f.bounds;
+    const inBounds = p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+    if (!f.gate) return inBounds;
+    const g = f.gate;
+    const c = f.courtyard;
+    const axis: 'x' | 'z' = g.max.z - g.min.z < g.max.x - g.min.x ? 'z' : 'x';
+    const mid = (g.min[axis] + g.max[axis]) / 2;
+    const inner = (c.min[axis] + c.max[axis]) / 2;
+    return inBounds && (p[axis] - mid) * (inner - mid) >= 0;
   }
-  /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from where it stands now. */
+  /** Appear / restore points: inside the leash, and never across its fort's CLOSED gate from `from` (where it vanished). */
   private appearFilter(from: Vec3 = this.pos): AppearFilter {
     const side = this.fort && this.gateClosed ? this.insideFort(from) : null;
     return (q) => distXZ(q, this.post) <= PHANTOM_AI.leash + 1e-6 && (side === null || this.insideFort(q) === side);
@@ -701,10 +821,19 @@ export class PhantomActor implements EnemyActor {
    */
   private tryGroundLeap(ctx: SimContext, target: Vec3): void {
     const d = distXZ(this.pos, target);
-    if (d < PHANTOM_AI.groundLeapMin || d > PHANTOM_AI.groundLeapMax) return;
+    // below the minimum only when no take-off point has existed for fallbackStallTime (a room too small)
+    const minD = this.fallbackStall >= PHANTOM_AI.fallbackStallTime ? 0 : PHANTOM_AI.groundLeapMin;
+    if (d < minD || d > PHANTOM_AI.groundLeapMax) return;
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: target.x, y: target.y + CHEST, z: target.z })) return;
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
+    const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
+    // S3: the slash slot first, then the token — a rejected attempt never keeps a token
+    if (!sq.canSlash(this.id, landAt)) {
+      this.releaseStrikeWindow();
+      this.releaseMelee();
+      return;
+    }
     if (!this.holdsMelee) {
       if (!sq.requestMelee(this.id)) {
         this.releaseStrikeWindow();
@@ -712,10 +841,7 @@ export class PhantomActor implements EnemyActor {
       }
       this.holdsMelee = true;
     }
-    if (!this.reserveStrike(ctx.time + PHANTOM.appearTell + PHANTOM.leapTime)) {
-      this.releaseStrikeWindow();
-      return; // keeps the token and tries again next step
-    }
+    sq.reserveSlash(this.id, landAt);
     sq.leaveRing(this.id);
     this.role = 'sequence';
     this.ground = true;
@@ -818,9 +944,23 @@ export class PhantomActor implements EnemyActor {
         break;
       }
       case 'tell': {
-        this.presence = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
+        const next = this.ground ? 1 : clamp(this.seqT / PHANTOM.appearTell, 0, 1);
+        // B1: the portal turns PHYSICAL at hittablePresence — revalidate it then (a gate may have closed on it, a body
+        // run into it): no longer valid → back near where it vanished
+        if (!this.ground && !this.bodyPresent() && next >= PHANTOM.hittablePresence - 1e-9 && !this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom!))) {
+          this.restoreSafely(ctx, 'blocked');
+          return;
+        }
+        this.presence = next;
         if (target) this.wantYaw = yawToward(this.pos, target);
-        if (this.seqT >= PHANTOM.appearTell - 1e-9) this.startLeap(ctx, target);
+        if (this.seqT >= PHANTOM.appearTell - 1e-9) {
+          // S1: re-check the PERCEIVED target right before launching: gone, or beyond its leash → cancelled
+          if (!target || distXZ(target, this.post) > PHANTOM_AI.leash) {
+            this.cancelSequence(ctx, 'lost');
+            return;
+          }
+          this.startLeap(ctx, target);
+        }
         break;
       }
       case 'leap': {
@@ -851,6 +991,12 @@ export class PhantomActor implements EnemyActor {
     let at = this.appearAt!;
     const p = ctx.player;
     if (!this.spotOk(ctx, at, this.appearFilter())) {
+      if (p && target && !takeSearch(ctx, this.id)) {
+        // S4: no search allowance this step — stay gone (the reservation is released and retried; maxHold bounds it)
+        this.squad?.cancelSlash(this.id);
+        return;
+      }
+      if (p && target) this.searches++;
       const again = p && target ? searchAppearPoint(ctx, this, p, target, this.id * 1000 + this.searchCount++, this.appearFilter()) : null;
       if (again) this.lastSearch = again;
       if (!again?.chosen) {
@@ -891,12 +1037,13 @@ export class PhantomActor implements EnemyActor {
       const g = groundAtLanding(ctx, this.pos.x + ((to.x - this.pos.x) * max) / d, this.pos.z + ((to.z - this.pos.z) * max) / d, Math.max(this.pos.y, to.y) + 0.5);
       to = g ?? { ...this.pos };
     }
-    let ok = leapClear(ctx, this.pos, to, exclude);
+    const filter = this.appearFilter(this.seqFrom ?? this.pos);
+    let ok = leapClear(ctx, this.pos, to, exclude) && filter(to);
     for (let k = 0; k < 10 && !ok; k++) {
       const g = groundAtLanding(ctx, this.pos.x + (to.x - this.pos.x) * 0.8, this.pos.z + (to.z - this.pos.z) * 0.8, Math.max(this.pos.y, to.y) + 0.5);
       if (!g) break;
       to = g;
-      ok = leapClear(ctx, this.pos, to, exclude);
+      ok = leapClear(ctx, this.pos, to, exclude) && filter(to);
     }
     if (!ok) to = { ...this.pos };
     this.leapTo = to;
@@ -986,6 +1133,11 @@ export class PhantomActor implements EnemyActor {
         this.restoreSafely(ctx, reason);
         return;
       case 'tell':
+        // B1: a portal still non-physical whose spot is no longer valid (a gate closed on it) is not restored in place
+        if (!this.ground && !this.bodyPresent() && !this.spotOk(ctx, this.pos, this.appearFilter(this.seqFrom ?? this.pos))) {
+          this.restoreSafely(ctx, reason);
+          return;
+        }
         if (!this.ground) emitTeleportCancelled(ctx, { actorId: this.id, pos: { ...this.pos }, reason });
         break;
       case 'leap':
@@ -1184,6 +1336,8 @@ export class PhantomActor implements EnemyActor {
       ...(this.presence < 1 ? { presence: this.presence } : {}),
       // the announced warning is the whole tell + leap (it ends on the strike)
       ...(this.seq === 'tell' || this.seq === 'leap' ? { telegraph: 'leap' as const } : {}),
+      // commit cue: any hit from hittablePresence interrupts the tell, so the strike is committed only during the leap
+      telegraphCommitted: !this.dead && this.seq === 'leap',
     };
   }
 }
