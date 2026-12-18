@@ -597,15 +597,8 @@ export class PlayerCombat implements PlayerCombatModule {
     // B1 (V2.1): the attack goes where the player LOOKED at the CLICK — the camera yaw and the stick are saved with each
     // accepted light / heavy press and a buffered press executes with that snapshot (a live lock still resolves live)
     // (V2.2 B1: each button's buffer owns its snapshot; the action that wins dispatch consumes ITS look and stick)
-    // (the stick: the motor's resolved wish direction when it publishes one — its key-release grace keeps a diagonal —
-    // turned into the camera's frame; else the raw stick)
-    const stickNow = (): { x: number; y: number } => {
-      const mi = motor.moveIntent;
-      if (!mi) return { ...input.move };
-      const sn = Math.sin(input.cameraYaw);
-      const cs = Math.cos(input.cameraYaw);
-      return { x: -cs * mi.x + sn * mi.z, y: sn * mi.x + cs * mi.z };
-    };
+    // (V2.6 ruling: the RAW stick at the click, always — the motor's moveIntent is its previous step and is NOT read)
+    const stickNow = (): { x: number; y: number } => ({ ...input.move });
     if (input.pressed.attack) this.pressSnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (input.pressed.heavy) this.heavySnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
