@@ -32,7 +32,10 @@ export class Silks {
   private drift = 0;
   private speed = 0;
   private flutter = 0;
-  private retry = false;
+  private settling = false;
+  private slack = 0;
+  private follow = 0;
+  private offering = false;
   private spill = 0;
   private landing = 1;
   private weight = 0;
@@ -78,11 +81,18 @@ export class Silks {
   advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number, clothDt: number) {
     const a = v.anim;
     this.travel(v, dt, clothDt);
-    // A refused touchdown returns the broken cast to a safe column. This
-    // glide alternates zero and positive velocity; it isn't a second charge.
-    this.retry = a === 'levitate' && v.telegraph !== 'fire' && (this.previous === 'fall' || this.retry);
+    this.offering = v.telegraph === 'fire';
+    // Both a refused landing and an airborne stun return to 'levitate'.
+    // Keep the outgoing pose through the glide, whether or not we saw the
+    // stationary first tick. Only a real fire tell can restart the cast.
+    this.settling =
+      a === 'levitate' && !this.offering && (this.previous === 'fall' || this.previous === 'stagger' || this.settling);
+    // The shoulder leads the crumple. Let the arm go slack after the bow,
+    // not on top of it, then ease back as she regains control.
+    if (a !== 'stagger' || v.animTime >= 0.2)
+      this.slack = clamp(this.slack + dt * (a === 'fall' || a === 'stagger' ? 3 : -3), 0, 1);
     // Capture the retracted wrists once per descent, not on every tick.
-    const down = a === 'levitate' && v.vel.y < 0 && !this.retry;
+    const down = a === 'levitate' && v.vel.y < 0 && !this.settling;
     if (a !== this.previous || (down && !this.descending)) {
       this.release = this.sweep;
       this.startLift = this.lift;
@@ -99,10 +109,13 @@ export class Silks {
       this.hoverY = v.pos.y;
       this.lift = 1;
       this.sweep = smoothstep(0, 0.81, v.animProgress);
+      // The offering hand circles back before a possible chained tell.
+      // The other hand and the train can finish their longer sweep.
+      this.follow = 1 - smoothstep(0.45, 0.94, v.animProgress);
       // The wrists describe one ellipse: reach early, open out more slowly.
       const reach = v.animProgress;
       this.arc = smoothstep(0, 0.31, reach) * (1 - smoothstep(0.31, 0.84, reach));
-    } else if (a === 'levitate' && !this.retry) {
+    } else if (a === 'levitate' && !this.settling) {
       // Rise progress is normalized even under a low ceiling. Once stopped,
       // record the actual apex, not an assumed excursion above the floor.
       if (v.vel.y > 0) {
@@ -123,7 +136,7 @@ export class Silks {
     } else {
       // Under a low ceiling the boots can touch before the release arc
       // has settled. Plant now, let the sleeves finish over the stagger.
-      const dropping = a === 'fall' || a === 'stagger' || this.retry ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
+      const dropping = a === 'fall' || a === 'stagger' || this.settling ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
       this.lift = this.startLift * dropping;
       this.sweep = this.release * dropping;
       this.arc = this.startArc * dropping;
@@ -134,7 +147,7 @@ export class Silks {
     this.clock += dt;
     // Let the hover settle through the release instead of cutting the sway
     // on the first cast tick. A recast picks up the same pendulum phase.
-    const hover = a === 'levitate' && v.telegraph === 'fire' ? Math.sin(3.9 * this.clock) * this.lift : 0;
+    const hover = a === 'levitate' && this.offering ? Math.sin(3.9 * this.clock) * this.lift : 0;
     this.float += (hover - this.float) * (1 - Math.exp(-10 * dt));
     this.buckle = a === 'stagger' ? smoothstep(0, 0.2, v.animTime) * (1 - smoothstep(0.45, 0.98, v.animProgress)) : 0;
     const twist = angleDiff(this.yaw ?? r.yaw, r.yaw);
@@ -170,6 +183,7 @@ export class Silks {
   // palm still under the VFX dragon, letting the other arm ride the swell.
   gesture(target: T.Vector3, right: boolean) {
     if (right) {
+      if (this.offering) return;
       target.y -= 0.245 * this.dash + 0.43 * this.buckle + 0.11 * this.impact;
       target.z += 0.13 * this.dash + 0.146 * this.hop;
       target.x -= 0.12 * this.hop - 0.09 * this.stream;
@@ -246,6 +260,14 @@ export class Silks {
     }
   }
   private deltaMatrix = new T.Matrix4();
+  // Keep the palm poised near the mark even before takeoff. The fire
+  // tell starts without a preparatory animation, on the first rising tick.
+  get palmDrop() {
+    return this.offering ? 0 : 0.07 * (1 - this.lift) + 0.93 * smoothstep(0, 1, this.slack);
+  }
+  get palmSweep() {
+    return this.offering ? 0 : this.sweep * this.follow;
+  }
   get wave() {
     return 0.035 * Math.sin(3 * this.clock);
   }

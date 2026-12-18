@@ -3505,7 +3505,8 @@ describe('3D character renderer', () => {
       }
       if (i === 103 && drop === i) expect(silk.arc).toBeGreaterThan(0.95);
       if ((i === 117 && drop > i) || (!broken && i === drop)) expect(silk.sweep).toBe(1);
-      if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+      if (v.telegraph === 'fire')
+        expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368)), `dragon at tick ${i}`).toBeLessThan(0.003);
       palm.copy(nextPalm);
       cuff.copy(nextCuff);
     }
