@@ -23,6 +23,7 @@ import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
 import { model, joints, type Joint } from './model';
 import { Scarf } from './scarf';
+import { Traces } from './traces';
 import { brushTexture, washes } from './paint';
 
 function hero(): CharacterView {
@@ -115,7 +116,9 @@ describe('3D character renderer', () => {
         });
         const c = library.contacts;
         const contacts =
-          anim === 'wallRun' ? [Math.max(support(c.foot_r), support(c.foot_l))] : Object.values(c).map(support);
+          anim === 'wallRun'
+            ? [Math.max(support(c.foot_r), support(c.foot_l)), support(side < 0 ? c.hand_r : c.hand_l)]
+            : Object.values(c).map(support);
         expect(maximum).toBeLessThanOrEqual(BODY_SIZE.player.radius + 0.01);
         for (const reach of contacts)
           expect(Math.abs(BODY_SIZE.player.radius - reach), `${anim} ${side} ${i}: ${reach}`).toBeLessThan(0.01);
@@ -164,6 +167,72 @@ describe('3D character renderer', () => {
     const old = scarf.points.map((p) => p.clone());
     scarf.update(v, neck, 0, 0, 3);
     expect(scarf.points).toEqual(old);
+  });
+  it('shares UAL tracks but isolates mixers, skinning, and progress on concurrent strikes', () => {
+    const a = new Rig(library, 'player'),
+      b = new Rig(library, 'ninja');
+    expect(library.clips.size).toBe(88);
+    expect(a.body.skeleton).not.toBe(b.body.skeleton);
+    expect(a.body.skeleton.bones[0]).not.toBe(b.body.skeleton.bones[0]);
+    expect(a.mixer).not.toBe(b.mixer);
+    const v = hero();
+    v.anim = 'swipe';
+    v.animTime = 500;
+    v.animProgress = 0.38;
+    a.pose(v, 0);
+    const first = a.parts.handR.matrixWorld.clone();
+    for (const [comboIndex, suffix] of ['A', 'B', 'C'].entries()) {
+      b.pose({ ...v, comboIndex, animProgress: 0.92 }, 0);
+      const clip = library.clips.get('Sword_Light_' + suffix)!;
+      expect(b.mixer.existingAction(clip)?.time).toBeCloseTo(0.92 * clip.duration);
+      expect(a.parts.handR.matrixWorld.equals(first)).toBe(true);
+    }
+    a.dispose();
+    b.dispose();
+  });
+  it('scrubs the Shogun phase roar without accumulating or leaking additive bone rotations', () => {
+    const r = new Rig(library, 'shogun');
+    const v = hero();
+    v.kind = 'shogun';
+    v.height = BODY_SIZE.shogun.height;
+    r.pose(v, 0);
+    const rest = r.parts.hood.matrixWorld.clone();
+    v.anim = 'alerted';
+    v.animProgress = 0.58;
+    r.pose(v, 0);
+    const roar = r.parts.hood.matrixWorld.clone();
+    expect(roar.equals(rest)).toBe(false);
+    r.pose(v, 0);
+    expect(r.parts.hood.matrixWorld.equals(roar)).toBe(true);
+    v.anim = 'idle';
+    r.pose(v, 0);
+    expect(r.parts.hood.matrixWorld.equals(rest)).toBe(true);
+    r.dispose();
+  });
+  it('does not bridge adjacent swipes with stale brush history', () => {
+    const brush = brushTexture(),
+      traces = new Traces(brush, false),
+      r = new Rig(library, 'player'),
+      root = new T.Group();
+    const v = hero();
+    v.anim = 'swipe';
+    let t = 0;
+    const sample = (progress: number, combo: number) => {
+      v.animProgress = progress;
+      v.comboIndex = combo;
+      r.pose(v, 1 / 60);
+      traces.update(v, r, root, (t += 1 / 60));
+      const tangent = traces.mesh.geometry.attributes.tangent;
+      return tangent.array.some((x) => Math.abs(x) > 1e-5);
+    };
+    expect(sample(0.27, 0)).toBe(false);
+    expect(sample(0.32, 0)).toBe(true);
+    expect(sample(0.38, 1)).toBe(false);
+    expect(sample(0.42, 1)).toBe(true);
+    expect(sample(0.01, 1)).toBe(false);
+    traces.dispose();
+    brush.dispose();
+    r.dispose();
   });
   it('aligns the climb to the wall and throws along world aim', () => {
     const r = new Rig(library, 'player'),

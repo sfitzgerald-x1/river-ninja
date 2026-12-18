@@ -14,6 +14,8 @@ export const joints = [
   'upperL',
   'shinR',
   'shinL',
+  'bootR',
+  'bootL',
   'thighR',
   'thighL',
   'armR',
@@ -229,7 +231,7 @@ function kabuto(b: Brush) {
 
 function armor(b: Brush) {
   b.joint = 'hips';
-  for (let i = 0; i < 3; i++) lamella(b, 0, -0.35 + i * 0.14, 0, 0.792 - i * 0.064, 0.177, 0.52 - i * 0.045);
+  for (let i = 0; i < 4; i++) lamella(b, 0, -0.456 + i * 0.15, 0, 0.893 - i * 0.059, 0.2, 0.63 - i * 0.044);
   b.joint = 'chest';
   b.oval(ink, 0, 0.34, 0, 0.609, 0.64, 0.41);
   for (let i = 0; i < 3; i++) lamella(b, 0, -0.22 + i * 0.142, 0.004, 0.591, 0.163, 0.425);
@@ -366,6 +368,12 @@ export function model(kind: CharacterKind) {
         0.004,
       );
     }
+    if (boss) {
+      b.joint = `boot${side}`;
+      b.oval(ink, 0, 0.061, 0.009, 0.09, 0.146, 0.072);
+      for (let i = 0; i < 3; i++)
+        b.oval(gold, 0, 0.03 + i * 0.066, -0.049 - i * 0.009, 0.094 - i * 0.006, 0.052, 0.054, 0.006);
+    }
     b.joint = `arm${side}`;
     if (boss)
       for (let i = 0; i < 3; i++)
@@ -375,7 +383,7 @@ export function model(kind: CharacterKind) {
         b.plate(shadow, 0, 0.117 + i * 0.045, 0, 0.063 - i * 0.006, 0.037, 0.064 - i * 0.005, 0.97, 0.002);
     b.joint = `thigh${side}`;
     if (boss) {
-      for (let i = 0; i < 4; i++) lamella(b, 0, 0.04 + i * 0.056, 0, 0.122, 0.073, 0.147);
+      for (let i = 0; i < 4; i++) lamella(b, 0, 0.055 + i * 0.069, 0, 0.147, 0.094, 0.161);
     } else {
       // Broad hakama fold breaking to a fine point behind the knee.
       b.loft(

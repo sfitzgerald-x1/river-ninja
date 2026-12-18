@@ -110,9 +110,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float pressure=1.36-.65*n.y-.45*dot(n,vec3(-.67,.56,.49));
           float tip=smoothstep(0.,.18,min(fract(uv.y),1.-fract(uv.y)));
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
-          // Feather the contour out into an apron. The fragment test leaves
-          // just a handful of isolated flecks in this wider band.
-          p+=norm*(swatch.z*(pressure*(.16+.84*tip)+2.5)+glow*.033)*jitter;
+          // Vary pressure by orientation; split bristles only on trailing edges.
+          float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
+          p+=norm*(swatch.z*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
         #endif
         vec4 mvPosition=modelViewMatrix*vec4(p,1.);
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
@@ -129,8 +129,8 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       void main(){
         #ifdef HULL
           vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
-          if(dye.z<=0. || (charge<.15 && broken.r+.31*broken.a>.346-.082*n.y)) discard;
           float glow=(abs(dye.y-5.5)<.6)?charge:0.;
+          if(dye.z<=0. || (glow<.15 && broken.r+.17*broken.a>.421-.066*n.y)) discard;
           finishInk(mix(vec3(.035,.023,.026),vec3(1.,.55,.08),glow));
         #else
           float k=floor(dye.y+.5);
@@ -140,10 +140,15 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float tooth=texture2D(brush,st*vec2(.97,.5),-1.75).a-.5;
           vec2 drag=vec2(st.x+.028*sin(5.7*st.y+st.x*4.)+.091*st.y,st.y);
           vec4 mark=texture2D(brush,drag*vec2(1.1,.51),-1.35);
-          float stain=texture2D(brush,st*.37).b-.5;
-          float fibre=mark.r-.39;
-          float grain=tooth+.31*(mark.a-.5);
-          float l=.48+.395*dot(N,normalize(vec3(-.56,.78,.42)))+.38*stain+.32*fibre;
+          // Long oblique sweeps across several adjacent muscle groups. The
+          // map is registered to the garment before the skeleton moves it.
+          vec2 paperUV=vec2(rest.y-.24*rest.x,.8*rest.x+.42*rest.z+.31*rest.y);
+          float poolA=texture2D(brush,paperUV*vec2(.127,.42)).b;
+          float poolB=texture2D(brush,vec2(paperUV.y-.24*poolA,paperUV.x)*vec2(.18,.076)).b;
+          float stain=.74*poolA+.51*poolB-.617;
+          float fibre=(mark.r-.39)*.57;
+          float grain=.49*tooth+.13*(mark.a-.5);
+          float l=.414+.264*dot(N,normalize(vec3(-.56,.78,.42)))+.87*stain+.26*fibre;
           float ramp=texture2D(brush,vec2(clamp(l,.02,.98),drag.x),-3.65).g;
           float v=clamp(ramp*.77+.23*l+.49*fibre+.11*grain,0.,1.);
           float pool=1.-smoothstep(.03,.43, grazing+.14*fibre+.073*grain);
@@ -161,12 +166,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           vec3 sharedWash=loadInk(rest*1.52,sRGBTransferEOTF(vec4(col,1.)).rgb,sRGBTransferEOTF(vec4(.32*col,1.)).rgb,l,pool);
           col=mix(col,sRGBTransferOETF(vec4(sharedWash,1.)).rgb,.58);
           col=mix(col,paper,reserve*(.17+.83*v)*(k==0.? .18:.28));
-          if(pool>.7 && grain+.55*fibre>.265) discard;
+          if(pool>.79 && grain+.55*fibre>.24 && n.y<.2) discard;
           col=mix(col,carbon,smoothstep(.215,.48,-fibre-.29*grain)*(.25+.49*dragline));
           col=mix(col,carbon,pool*(k==1.?.63:.85));
           // Larger, irregular flooded regions group individual muscles into
           // one connected ink silhouette instead of a lit mannequin.
-          if(k==0.) col=mix(col,carbon,.43*(1.-smoothstep(.0,.26,stain+fibre*.74)));
+          if(k==0.){
+            float bloom=smoothstep(.02,.25,stain+.27*fibre+.07*grain);
+            col=mix(carbon,col,.28+.63*bloom);
+            col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
+          }
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
           if(k==4.) col=paper;
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);

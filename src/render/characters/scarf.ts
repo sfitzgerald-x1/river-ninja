@@ -4,6 +4,7 @@ import { clamp } from '../../core/math';
 import { common, type Washes } from './paint';
 
 const count = 27;
+const ribbonCount = 2 * count - 1;
 const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 
 /** World-space Verlet chain. Drag toward a travelling gust keeps a readable S
@@ -24,16 +25,16 @@ export class Scarf {
     const g = new T.BufferGeometry();
     const indices: number[] = [],
       uv: number[] = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < ribbonCount; i++) {
       const j = i * 2,
-        f = i / (count - 1);
+        f = i / (ribbonCount - 1);
       uv.push(f, -1, f, 1);
       if (i) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
     }
     g.setIndex(indices);
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     for (const k of ['position', 'along'])
-      g.setAttribute(k, new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
+      g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
       uniforms: { ...u, width: { value: boss ? 0.189 : 0.106 }, red: { value: red ? 1 : 0 } },
@@ -61,15 +62,18 @@ export class Scarf {
         void main(){
           float v=st.y+.124*sin(st.x*13.+st.y*2.);
           float grain=texture2D(brush,vec2(.41*v,st.x*2.4)).r + .23*texture2D(brush,vec2(st.x*4.,v)).r;
-          float edge=abs(st.y)+.2*grain;
+          float wet=texture2D(brush,vec2(.11*v+.055*sin(st.x*10.),st.x*.67)).b;
+          float edge=abs(st.y)+.31*grain+.123*sin(15.*st.x+3.*v)-.06+.22*st.x*wet;
           float torn=smoothstep(.65,1.,st.x);
           if(edge>1.02 || (torn>.03 && grain+torn*.78+.26*edge>1.135)) discard;
           if(st.x>.94 && grain>.32 && abs(st.y+.4)>.087) discard;
-          float fold=.31*step(-.52,v)+.16*step(.51,v)+.17*sin(st.x*17.+v*3.);
+          float fold=.23+.43*wet+.22*sin(st.x*17.+v*3.);
           vec3 ink=vec3(.024,.017,.024)+vec3(.32,.311,.321)*(fold+.58*(grain-.36));
           vec3 vermilion=vec3(.59,.018,.014)+vec3(.65,.133,.085)*(fold+.86*(grain-.31));
           float tooth=texture2D(brush,vec2(v*.17,st.x*.79),-1.).a;
-          finishInk(mix(ink,vermilion,red)+.135*step(.87,st.y)+.12*(tooth-.5));
+          float pool=smoothstep(.29,.78,1.-wet+.22*v+.11*sin(st.x*21.));
+          vermilion=mix(vermilion,vec3(.238,.012,.026),pool*.82);
+          finishInk(mix(ink,vermilion,red)+.082*step(.87,st.y)+.088*(tooth-.5));
         }`,
     });
     this.mesh = new T.Mesh(g, mat);
@@ -109,7 +113,8 @@ export class Scarf {
         const p = pts[i],
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
-        const lateral = (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f + (v.kind === 'shogun' ? -1.48 : 0.42) * f;
+        const lateral =
+          (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f + (v.kind === 'shogun' ? -1.48 : 0.42 + 1.22 * wind) * f;
         const trail = len * f * (0.943 + 0.012 * wind);
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
@@ -137,9 +142,22 @@ export class Scarf {
     }
     this.mesh.position.copy(neck);
     const { position, along } = this.mesh.geometry.attributes;
-    for (let i = 0; i < count; i++) {
-      const p = this.goal.subVectors(pts[i], pts[0]);
-      const t = this.delta.subVectors(pts[Math.min(i + 1, count - 1)], pts[Math.max(0, i - 1)]);
+    // Quadratic spline through the simulated chain; preserve both endpoints.
+    for (let i = 0; i < ribbonCount; i++) {
+      const k = i >> 1;
+      const a = pts[Math.max(0, k - 1)],
+        b = pts[k],
+        c = pts[Math.min(k + 1, count - 1)];
+      const p = this.goal.copy(b),
+        t = this.delta;
+      if (i % 2) {
+        p.lerp(c, 0.5);
+        t.subVectors(c, b);
+      } else {
+        if (k > 0 && k < count - 1) p.multiplyScalar(0.75).addScaledVector(a, 0.125).addScaledVector(c, 0.125);
+        t.subVectors(c, a);
+      }
+      p.sub(pts[0]);
       for (let j = 2 * i; j <= 2 * i + 1; j++) {
         position.setXYZ(j, p.x, p.y, p.z);
         along.setXYZ(j, t.x, t.y, t.z);

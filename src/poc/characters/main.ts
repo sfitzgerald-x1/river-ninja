@@ -79,7 +79,14 @@ const select = document.querySelector('select')!,
   charge = document.querySelector('input')!;
 const runButton = document.querySelector('#run')!,
   pauseButton = document.querySelector('#play')!;
-for (const a of states) select.add(new Option(display(a), a));
+const labels: Partial<Record<AnimState, string>> = {
+  swipe: 'Sword combo',
+  chargeSpin: 'Heavy strike',
+  airSwipe: 'Aerial strike',
+  dodge: 'Roll',
+  alerted: 'Alert / roar',
+};
+for (const a of states) select.add(new Option(labels[a] ?? display(a), a));
 let running = false,
   paused = false,
   focus = -1,
@@ -186,6 +193,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     ![
       'walk',
       'run',
+      'alerted',
       'windup',
       'attack',
       'slam',
@@ -221,6 +229,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const low = ['crouch', 'slide', 'sneak'].includes(anim);
   const at = t % (b ? 1.85 : 1.19);
   const wallNormal = anim === 'wallRun' ? r : { x: -f.x, y: 0, z: -f.z };
+  if (anim === 'airSwipe') pos.y = 0.43 + 0.15 * Math.sin(Math.min(at / 1.02, 1) * Math.PI);
   return {
     id: i + 1,
     kind,
@@ -229,7 +238,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     yaw,
     anim,
     animTime: anim === 'dead' ? at : t,
-    animProgress: Math.min(1, at / (b ? 1.56 : 1.02)),
+    animProgress: Math.min(1, at / (b && anim !== 'alerted' ? 1.56 : 1.02)),
     comboIndex: Math.floor(t / 1.19) % 3,
     charge: charge.valueAsNumber / 100,
     grounded:
@@ -313,7 +322,7 @@ function frame(now: number) {
   const c = stage.beginOverlay();
   c.textAlign = 'center';
   views.forEach((v, i) => {
-    if (selected && selected !== v) return;
+    if (running || (selected && (selected !== v || zoom < 0.93))) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
       y = stage.height * (selected ? 0.825 : 0.797);
@@ -328,9 +337,20 @@ function frame(now: number) {
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
-    c.fillText(display(v.anim).toUpperCase(), x, y + 24);
+    const action =
+      v.anim === 'swipe'
+        ? `Sword · ${v.comboIndex + 1} / 3`
+        : v.anim === 'alerted' && b
+          ? 'Phase roar'
+          : display(v.anim);
+    c.fillText(action.toUpperCase(), x, y + 24);
     c.letterSpacing = '0px';
   });
   requestAnimationFrame(frame);
 }
-cast.ready?.then(() => requestAnimationFrame(frame));
+cast.ready
+  ?.then(() => requestAnimationFrame(frame))
+  .catch((error) => {
+    help.textContent = 'Could not load the UAL character models. Reload to try again.';
+    console.error(error);
+  });

@@ -107,6 +107,20 @@ export class Rig {
   private restore = new Map<T.Object3D, T.Vector3>();
   private shoulder = new T.Quaternion();
   private restoreArm = false;
+  private chestRest = new T.Quaternion();
+  private headRest = new T.Quaternion();
+  private restoreRoar = false;
+  // A preparatory dip, a sharp expansion and a long release over phase change.
+  private roar(p: number) {
+    const { spine_01, Head } = this.nodes;
+    this.chestRest.copy(spine_01.quaternion);
+    this.headRest.copy(Head.quaternion);
+    this.restoreRoar = true;
+    const open = Math.sin(Math.PI * clamp((p - 0.16) / 0.84, 0, 1)) ** 0.63;
+    const dip = Math.sin(Math.PI * clamp(p / 0.24, 0, 1));
+    spine_01.rotateX(0.16 * dip - 0.33 * open);
+    Head.rotateX(0.13 * dip - open * (0.28 + 0.035 * Math.sin(p * 41)));
+  }
   private groundedAim(v: CharacterView) {
     const arm = this.nodes.upperarm_r;
     this.restoreArm = true;
@@ -149,11 +163,13 @@ export class Rig {
     socket('neck', 'neck_01', b ? 0.42 : 0.635, 0.036);
     socket('hips', 'pelvis', b ? 0.425 : 1, b ? 0.001 : 0.019).rotation.x = -0.2;
     socket('chest', 'spine_01', b ? 0.445 : 1, 0, 0.004);
+    if (b) this.parts.chest.scale.set(0.575, 0.507, 0.529);
     socket('sash', 'pelvis').rotation.x = -0.26;
     socket('sword', 'hand_r', b ? 0.52 : 0.716, 0.094, 0.01);
     for (const side of ['R', 'L'] as const) {
       const s = side.toLowerCase();
-      socket(`upper${side}`, `upperarm_${s}`);
+      socket(`upper${side}`, `upperarm_${s}`, b ? 1.12 : 1);
+      socket(`boot${side}`, `foot_${s}`);
       socket(`arm${side}`, `lowerarm_${s}`, b ? 1 : 0.84);
       socket(`thigh${side}`, `thigh_${s}`);
       socket(`shin${side}`, `calf_${s}`);
@@ -161,7 +177,7 @@ export class Rig {
       this.parts[`hand${side}`] = this.nodes['hand_' + s];
       if (b) {
         this.nodes['upperarm_' + s].scale.set(1.1, 0.96, 1.09);
-        this.nodes['thigh_' + s].scale.set(1.14, 1, 1.15);
+        this.nodes['thigh_' + s].scale.set(1.16, 0.871, 1.17);
       }
     }
     if (b) this.nodes.spine_01.scale.set(1.14, 1, 1.17);
@@ -192,7 +208,7 @@ export class Rig {
     const p = clamp(v.animProgress, 0, 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     let seconds = v.animTime * (this.boss ? 0.77 : 1);
-    if (timed.has(a)) {
+    if (timed.has(a) || (a === 'alerted' && this.boss)) {
       let t = p;
       if (a === 'windup') t = p * 0.41;
       if (a === 'attack' || a === 'sweep' || a === 'slam' || a === 'thrust') t = 0.41 + p * 0.315;
@@ -216,7 +232,7 @@ export class Rig {
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
-    this.fade = dt === 0 ? 1 : Math.min(1, this.fade + dt / (timed.has(a) ? 0.058 : 0.115));
+    this.fade = Math.min(1, this.fade + dt / (timed.has(a) ? 0.058 : 0.115));
     if (this.previous) {
       this.previous.setEffectiveWeight(1 - this.fade);
       if (this.fade === 1) {
@@ -226,7 +242,10 @@ export class Rig {
     }
     const act = this.active!;
     act.setEffectiveWeight(this.fade);
-    act.time = name.endsWith('_Loop') ? seconds % clip.duration : Math.min(seconds, clip.duration - 1e-5);
+    act.time =
+      name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
+        ? seconds % clip.duration
+        : Math.min(seconds, clip.duration - 1e-5);
     this.mixer.update(0);
   }
   // Compute the contact support point on the actual skinned digits/soles,
@@ -297,6 +316,11 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
+    if (this.restoreRoar) {
+      this.nodes.spine_01.quaternion.copy(this.chestRest);
+      this.nodes.Head.quaternion.copy(this.headRest);
+      this.restoreRoar = false;
+    }
     if (this.restoreArm) {
       this.nodes.upperarm_r.quaternion.copy(this.shoulder);
       this.restoreArm = false;
@@ -311,10 +335,11 @@ export class Rig {
     if (a === 'throw' && v.aim) this.yaw = yawOf(v.aim);
     this.animate(v, dt, right);
     this.drawn = (armed.has(a) || this.boss) && a !== 'dead' && a !== 'assassinated';
-    this.scene.position.set(0, this.boss ? 0.05 : 0, 0);
+    if (this.boss && a === 'alerted') this.roar(v.animProgress);
+    this.scene.position.set(0, this.boss ? 0.035 : 0, 0);
     this.scene.scale.setScalar(this.scale);
     if (this.boss) {
-      this.scene.scale.x *= 0.852;
+      this.scene.scale.x *= 0.853;
       this.scene.scale.z *= 0.926;
     }
     this.parts.sash.rotation.x = v.height < 1.35 ? 0.62 : -0.26;
