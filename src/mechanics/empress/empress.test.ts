@@ -4,7 +4,7 @@ import { FIXED_DT, type Action } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { box3, distXZ, yawOf } from '../../core/math';
 import { bodyBox } from '../../core/physics';
-import { hazardAt } from '../enemies';
+import { hazardAt, squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { isMajorEnemy } from '../shared/perception';
@@ -342,6 +342,68 @@ describe('area denial rules', () => {
   });
 });
 
+describe('E2: the guards take turns (R1), fire and steel never together (R2), tells for VFX (R6)', () => {
+  it('R1: while engaged she holds one of the squad\'s two melee tokens (so at most one guard winds up at a time); released on reset and defeat', () => {
+    const w = court({ heavies: true, playerAt: P0 });
+    w.run(0.1);
+    w.engage();
+    w.run(0.2);
+    const sq = squadFor(w.sim.physics, 7);
+    expect(sq.melee.has(w.empress.id)).toBe(true);
+    // over 30 s no two guards are ever in a wind-up / strike at once
+    let both = 0;
+    w.run(30, () => w.input(), () => {
+      (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+      const busy = w.heavies.filter((h) => h.alive() && (h.view().anim === 'windup' || h.view().anim === 'attack' || !!h.view().telegraph)).length;
+      if (busy > 1) both++;
+    });
+    expect(both).toBe(0);
+    deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: 'swipe', damage: 9999, knockback: 1 }));
+    w.step();
+    expect(sq.melee.has(w.empress.id)).toBe(false);
+  });
+
+  it('R2: no guard starts a wind-up from her release until her last fire has landed / lit + 0.5 s (40 s fights, 3 seeds)', () => {
+    let starts = 0;
+    let inFire = 0;
+    for (const seed of [0, 1, 2]) {
+      const w = court({ heavies: true, playerAt: { x: -4 + seed * 4, y: 0, z: -2 } });
+      w.run(0.1);
+      w.engage();
+      let busyUntil = -Infinity;
+      w.sim.events.on('enemyTelegraph', (e) => {
+        if (e.enemyId === w.empress.id) return;
+        starts++;
+        if (w.sim.time < busyUntil - 1e-9) inFire++;
+      });
+      w.run(40, () => w.input(Math.floor(w.sim.time) % 3 === 0 ? ['left'] : []), () => {
+        (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+        const act = w.empress.debug().act;
+        if (act === 'cast' || w.empress.effects.length > 0 || w.empress.boltIds().length > 0) busyUntil = w.sim.time + EMPRESS_AI.fireTail;
+      });
+    }
+    console.log(`R2: ${starts} guard wind-ups in 3 × 40 s; inside her fire span: ${inFire}`);
+    expect(starts).toBeGreaterThan(3);
+    expect(inFire).toBe(0);
+  });
+
+  it('R6: the line and ring tells go out as groundTell events (fireLine a→b, halfWidth, 0.5 s; fireRing centre, 8 m, 1.6 s)', () => {
+    const tells: Record<string, unknown>[] = [];
+    for (const pat of ['line', 'ring'] as Pattern[]) {
+      const w = forced(pat);
+      (w.sim.events as unknown as { on(t: string, f: (e: Record<string, unknown>) => void): void }).on('groundTell', (e) => tells.push(e));
+      w.run(4);
+    }
+    const line = tells.find((t) => t.kind === 'fireLine')!;
+    const ring = tells.find((t) => t.kind === 'fireRing')!;
+    expect(line.duration).toBeCloseTo(EMPRESS.line.telegraph, 9);
+    expect(line.halfWidth).toBeCloseTo(EMPRESS.line.halfWidth, 9);
+    expect(line.b).toBeDefined();
+    expect(ring.radius).toBeCloseTo(EMPRESS.ring.outer, 9);
+    expect(ring.duration).toBeCloseTo(EMPRESS.ring.closeTime, 9);
+  });
+});
+
 describe('mobility safety, squad, events, stealth rules', () => {
   it('dashes and hops: never into geometry, hazards, ledges or her own fire (per tick); she keeps the band', () => {
     const w = court({ heavies: false, playerAt: { x: 0, y: 0, z: 4 } });
@@ -364,7 +426,9 @@ describe('mobility safety, squad, events, stealth rules', () => {
       dists.push(distXZ(e.pos, w.player.pos));
     });
     const s = w.empress.stats;
-    console.log(`30 s chased: ${s.dashes} dashes, ${s.hops} hops, mean distance ${(dists.reduce((a, b) => a + b, 0) / dists.length).toFixed(1)} m`);
+    const mean = dists.reduce((a, b) => a + b, 0) / dists.length;
+    console.log(`30 s chased: ${s.dashes} dashes, ${s.hops} hops, mean distance ${mean.toFixed(1)} m`);
+    expect(mean).toBeGreaterThan(4); // was 3.8 m before R4
     expect(bad).toBe(0);
     expect(s.dashes).toBeGreaterThanOrEqual(1);
   });

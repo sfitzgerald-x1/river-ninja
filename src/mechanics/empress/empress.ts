@@ -54,6 +54,7 @@ export const EMPRESS_AI = {
   lostHover: 0.8, // m she hovers at the court centre while the player is phased
   closeDash: 5, // m: the player this close (and she is not in her landing recovery) → she dashes to her band
   hopEvery: 10, // s: a pillar hop about this often (and whenever she is cornered)
+  guardBlock: 1.4, // m round each guard that the always-a-path grid treats as blocked
   guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
   fireLead: 0.6, // s before her release she takes the second token / a heavy strike this close to landing holds the release
   fireTail: 0.5, // s after her last fire has landed / lit she keeps the second token
@@ -964,13 +965,15 @@ export class EmpressActor implements BossActor {
     const cells = new Uint8Array(cols * rows);
     const zones = this.fire!.views().filter((z) => z.faction === 'enemy');
     const floorY = this.post.y;
+    // her guards' bodies block the way out like walls do (they must not box him into her fire)
+    const guards = ctx.actors.filter((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId).map((a) => a.pos);
     for (let r = 0; r < rows; r++)
       for (let c = 0; c < cols; c++) {
         const x = R0.x0 + (c + 0.5) * size;
         const z = R0.z0 + (r + 0.5) * size;
         const g = ctx.physics.groundHeight(x, z, floorY + 1.2);
         const solid = !ctx.physics.isFree(bodyBox({ pos: { x, y: g.y + 0.1, z }, radius: 0.3, height: 1.5 }));
-        if (solid) {
+        if (solid || guards.some((g) => Math.hypot(g.x - x, g.z - z) < EMPRESS_AI.guardBlock)) {
           cells[r * cols + c] = 2;
           continue;
         }

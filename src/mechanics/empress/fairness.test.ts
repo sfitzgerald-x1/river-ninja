@@ -12,15 +12,15 @@ function summary(rs: FightResult[]): string {
   const med = ts.length ? ts[Math.floor(ts.length / 2)] : NaN;
   const agg: Record<string, number> = {};
   for (const r of rs) for (const [k, v] of Object.entries(r.pipsBy)) agg[k] = (agg[k] ?? 0) + v;
-  const winPips = won.map((r) => r.pipsLost);
-  const breaks = rs.reduce((s, r) => s + r.breaks, 0);
-  const casts = rs.reduce((s, r) => s + r.casts, 0);
-  const minutes = rs.reduce((s, r) => s + r.t, 0) / 60;
+  const avg = (f: (r: FightResult) => number) => (rs.reduce((s, r) => s + f(r), 0) / rs.length).toFixed(1);
+  const sum = (f: (r: FightResult) => number) => rs.reduce((s, r) => s + f(r), 0);
   return (
-    `won ${won.length}/${rs.length} (${((100 * won.length) / rs.length).toFixed(0)} %) · win time median ${isNaN(med) ? '—' : med.toFixed(0)} s` +
-    ` [${ts.length ? `${ts[0].toFixed(0)}–${ts[ts.length - 1].toFixed(0)}` : '—'}] · pips lost in wins ≤ 2: ${winPips.filter((p) => p <= 2).length}/${won.length}` +
-    ` · casts ${casts}, broken ${breaks} (${(breaks / Math.max(1e-9, minutes)).toFixed(1)} / min) · damage by ${JSON.stringify(agg)}` +
-    ` · heavies killed ${rs.reduce((s, r) => s + r.heaviesKilled, 0)}`
+    `won ${won.length}/${rs.length} (${((100 * won.length) / rs.length).toFixed(0)} %) · median win ${isNaN(med) ? '—' : med.toFixed(0)} s` +
+    ` [${ts.length ? `${ts[0].toFixed(0)}–${ts[ts.length - 1].toFixed(0)}` : '—'}] · wins losing ≤ 2 pips ${won.filter((r) => r.pipsLost <= 2).length}/${won.length}` +
+    ` · her distance ${avg((r) => r.meanDist)} m, dashes ${avg((r) => r.dashesPerMin)} / min, hops ${avg((r) => r.hopsPerMin)} / min` +
+    ` · casts ${sum((r) => r.casts)}, broken ${sum((r) => r.breaks)}, landings punished ${sum((r) => r.punished)}` +
+    ` · guard tells in her fire ${sum((r) => r.heavyTellsInFire)} · closest gap between attackers ${Math.min(...rs.map((r) => r.closestGap)).toFixed(3)} s` +
+    ` · pips by ${JSON.stringify(agg)} · guards killed ${sum((r) => r.heaviesKilled)}`
   );
 }
 
@@ -33,18 +33,14 @@ describe('fairness (always-on subset)', () => {
   });
 });
 
-describe.skipIf(!MEASURE)('fairness cohorts (MEASURE=1): 20 seeded fights each', () => {
-  it('spam / decent / skilled × alone / with her two heavies, and a stand-in berserk cohort', () => {
+describe.skipIf(!MEASURE)('fairness cohorts (MEASURE=1): 20 seeded fights each, the shared numbers', () => {
+  it('spam / decent / skilled × with her two guards (the real fight) and alone', () => {
     const lines: string[] = [];
-    for (const heavies of [false, true])
+    for (const heavies of [true, false])
       for (const k of ['spam', 'decent', 'skilled'] as BotKind[]) {
         const rs = Array.from({ length: 20 }, (_, s) => fight(k, s, { heavies, maxTime: 180 }));
-        lines.push(`${heavies ? 'with heavies' : 'alone      '} ${k.padEnd(8)} ${summary(rs)}`);
+        lines.push(`${heavies ? 'with guards' : 'alone      '} ${k.padEnd(8)} ${summary(rs)}`);
       }
-    for (const k of ['decent', 'skilled'] as BotKind[]) {
-      const rs = Array.from({ length: 20 }, (_, s) => fight(k, s, { heavies: true, berserk: true, maxTime: 180 }));
-      lines.push(`with heavies + BERSERK ${k.padEnd(8)} ${summary(rs)} · berserks ${rs.reduce((s, r) => s + r.berserks, 0)}, hits deflected ${rs.reduce((s, r) => s + r.deflected, 0)}`);
-    }
     console.log(`EMPRESS FAIRNESS\n${lines.join('\n')}`);
   });
 });

@@ -3,7 +3,7 @@
 // ankle-deep water channel across it (fire never lights there: your refuge), and her two heavy samurai.
 // Scenes (T cycles): 0 the Empress with her two heavies · 1 the Empress alone.
 // URL options (screenshots): ?scene=0|1 · ?engage=1 engage at load · ?force=fan|line|ring her only pattern ·
-// ?freeze=charge|line|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
+// ?freeze=charge|guard|line|ring|fan freeze the sim at that moment · ?chars=grey · ?debug=0 · ?view=side|high.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -50,7 +50,8 @@ function applyScene(): void {
   // scene 1: the heavies leave the court (removed from the sim); scene 0: they are back at their posts
   sim.actors = sim.actors.filter((a) => !heavies.includes(a as EnemyActor));
   if (scene === 0) for (const h of heavies) sim.actors.push(h);
-  player.respawn(level.spawns.player, sim.context(emptyInput(), FIXED_DT));
+  // ?near=1 (screenshots): start beside her guards instead of at the gate
+  player.respawn(params.get('near') === '1' ? { x: 0, y: 0, z: 3.6 } : level.spawns.player, sim.context(emptyInput(), FIXED_DT));
   cam.snap(player.pos, 0);
 }
 
@@ -237,6 +238,8 @@ const loop = new Loop({
     sim.step(i, FIXED_DT * scale);
     const d = empress.debug();
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.6) frozen = true;
+    // levitating with a guard mid-strike (R2 still allows one before her release − 0.6 s)
+    if (freeze === 'guard' && (d.act === 'rise' || d.act === 'charge') && heavies.some((h) => h.alive() && sim.actors.includes(h) && (h.view().anim === 'attack' || (h.view().anim === 'windup' && h.view().animProgress > 0.6)))) frozen = true;
     if (freeze === 'line' && empress.effects.some((e) => e.kind === 'line')) frozen = true;
     if (freeze === 'ring' && empress.effects.some((e) => e.kind === 'ring' && empress.ringRadius(e, sim.time) < 5)) frozen = true;
     if (freeze === 'fan' && empress.boltIds().length > 0 && d.act === 'cast' && d.actT > 0.2) frozen = true;

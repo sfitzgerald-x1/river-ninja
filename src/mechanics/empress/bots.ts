@@ -8,11 +8,12 @@
 //             broken cast) — and the heavies' recoveries when she is out of reach
 //   decent  — skilled with 0.25 s ± 0.04 reactions and 20 % of the tells missed
 import type { Action, Actor, InputState } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, moveDirWorld } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, type Vec3 } from '../../core/math';
 import { isHeavy, type HeavyActor } from '../heavy/heavy';
 import type { Player } from '../player';
+import { Health } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, EMPRESS, HEAVY, MOVE } from '../shared/tuning';
@@ -66,6 +67,11 @@ export interface FightOptions {
   berserk?: boolean;
   /** With heavies: how many fight (1 removes the second guard from the court; a measurement for the design). */
   heavyCount?: number;
+  /** MEASUREMENT ONLY (R5): ESCORT guard stats — hp 120 (a fresh Health), poise 45 at the start (the heavy refills to its
+   *  own HEAVY.poise after a stagger: the module has no per-spawn override yet). */
+  escort?: boolean;
+  /** MEASUREMENT ONLY (R5): the second guard is out of the court until she reaches phase 2. */
+  secondAtPhase2?: boolean;
   trace?: (line: string) => void;
 }
 
@@ -82,6 +88,16 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     w.sim.actors = w.sim.actors.filter((a) => a !== extra);
     w.heavies.splice(1, 1);
     w.enemies.splice(w.enemies.indexOf(extra), 1);
+  }
+  if (o.escort)
+    for (const h of w.heavies) {
+      (h as unknown as { health: Health }).health = new Health(120);
+      (h as unknown as { poise: number }).poise = 45;
+    }
+  let reserve: (typeof w.heavies)[number] | null = null;
+  if ((o.heavies ?? true) && o.secondAtPhase2 && w.heavies.length > 1) {
+    reserve = w.heavies[1];
+    w.sim.actors = w.sim.actors.filter((a) => a !== reserve);
   }
   w.run(0.05);
   w.engage();
@@ -144,10 +160,13 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
-    o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act}`);
+    o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act} mode ${p.motor.mode} last ${lastWhy} safe ${JSON.stringify(safeSpot())} heavyD ${Math.min(...w.heavies.filter((h) => h.alive()).map((h) => distXZ(h.pos, p.pos))).toFixed(1)}`);
   });
   const lastSource = (pos: Vec3): string => {
-    if (w.events('projectileImpact', (q) => q.onEntity === true).some((q) => Math.abs(q.time - w.sim.time) < 1e-9)) return 'bolt';
+    if (E.boltIds().some((id) => {
+      const pr = w.sim.projectiles.find((q) => q.id === id);
+      return !!pr && distXZ(pr.view().pos, p.pos) < 1.5;
+    })) return 'bolt';
     if (E.effects.some((e) => e.kind === 'ring')) return fire.burns(w.ctx(), p.pos, 'player') ? 'burn' : 'ring';
     if (fire.burns(w.ctx(), p.pos, 'player')) return 'burn';
     void pos;
@@ -287,9 +306,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
         const along = (rel.x * v.vel.x + rel.y * v.vel.y + rel.z * v.vel.z) / sp;
         if (along <= 0) continue;
         const miss = Math.hypot(rel.x - (v.vel.x / sp) * along, rel.z - (v.vel.z / sp) * along);
-        if (miss > 1.2) continue;
+        if (miss > 1.6) continue;
         const tti = along / sp;
-        if (tti <= (LEAD + 1) * DT) {
+        // inside the measured window (a sideways roll pressed 3–30 frames before impact clears the fan): roll ≈ 0.15 s out
+        if (tti <= 0.15 && p.motor.mode !== 'dodge') {
           dodgeDir = [n % 2 ? 'left' : 'right'];
           dodgeHold = 22;
           return at(E.pos, dodgeDir, ['dodge']);
@@ -375,6 +395,12 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return at(E.pos, []);
     }
     holdCharge = 0;
+    // her fire is in the air: no swing now (a swing's recovery would eat the roll) — hold, keep the heavies off
+    if (E.boltIds().length > 0 || E.effects.length > 0) {
+      const nh = heavies.filter((h) => h.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+      if (nh && distXZ(nh.pos, p.pos) < 3) return at(nh.pos, ['back']);
+      return at(E.pos, []);
+    }
     // 2c. HEAVIES FIRST (the heavy bench's way): punish an open heavy — a charge spin into a long recovery, else the
     // combo — and otherwise hold 2.4–3.0 m from the nearest one, waiting for its strike to answer and punish
     const liveH = heavies.filter((h) => h.alive());
@@ -432,6 +458,19 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     return at(E.pos, []);
   };
 
+  /** Never walk INTO burning ground (a roll through it is fine: i-frames; standing in it the policy walks out). */
+  let lastWhy = '';
+  const guarded = (i: InputState): InputState => {
+    lastWhy = Object.keys(i.down).filter((k) => i.down[k as Action]).join('+') + '|' + Object.keys(i.pressed).filter((k) => i.pressed[k as Action]).join('+');
+    if (kind === 'spam' || i.pressed.dodge || p.motor.mode === 'dodge' || burningAt(p.pos)) return i;
+    const d = moveDirWorld(i);
+    if (!d.x && !d.z) return i;
+    const ahead = { x: p.pos.x + d.x * 0.9, y: p.pos.y, z: p.pos.z + d.z * 0.9 };
+    if (!burningAt(ahead)) return i;
+    i.move = { x: 0, y: 0 };
+    for (const a of ['forward', 'back', 'left', 'right', 'sprint'] as Action[]) i.down[a] = false;
+    return i;
+  };
   let t = 0;
   let distSum = 0;
   let distN = 0;
@@ -439,7 +478,12 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let lastTrace = '';
   const maxT = o.maxTime ?? 180;
   for (let k = 0; k < Math.round(maxT / DT) && E.alive() && p.alive(); k++) {
-    w.step(policy());
+    if (reserve && E.bossInfo().phase === 2) {
+      w.sim.actors.push(reserve);
+      reserve.notice(w.ctx(), { ...p.pos }, 'boss');
+      reserve = null;
+    }
+    w.step(guarded(policy()));
     t += DT;
     if (E.alive()) {
       distSum += distXZ(E.pos, p.pos);
