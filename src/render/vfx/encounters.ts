@@ -19,7 +19,7 @@ export class Encounters {
   private p = new T.Vector3(); private center = new T.Vector3(); private w = new T.Vector3();
   private scale = new T.Vector3(); private m = new T.Matrix4(); private t = 0;
   private q = new T.Quaternion(); private rot = new T.Quaternion();
-  private spine = Array.from({ length: 24 }, () => new T.Vector3());
+  private spine = Array.from({ length: 16 }, () => new T.Vector3());
   private zones = Array.from({ length: 24 }, () => ({ id: 0, pos: new T.Vector3(), normal: new T.Vector3(),
     radius: 0, remaining: 0, friendly: false, fresh: false }));
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
@@ -122,113 +122,112 @@ export class Encounters {
       this.brush(p, Stamp.Brush, 0.048 + phase * 0.15, 0.052, 1.2 + 0.28 * Math.sin(i), i % 2 ? ember : ink, 1 - phase);
     }
   }
-  /** One flame-dragon stroke set along `spine[0..n)`, tail first, head last: a
-   * scarlet loaded brush with an orange body and a gold core, a mane of tongues
-   * swept back along its spine, then the head, open jaw, horns and whiskers.
-   * Every stamp faces the camera, so the dragon reads as painted, not modelled. */
-  private serpent(n: number, size: number, alpha: number, wake = 0) {
+  /** One flame-dragon stroke set along `spine[0..n)`, tail first, head last.
+   * Budget: two layers per body segment (scarlet brush, gold core), a mane
+   * tongue every third, and a 12-stamp head whose ink-backed muzzle and open
+   * jaw carry the silhouette at combat range. Every stamp faces the camera. */
+  private serpent(n: number, size: number, alpha: number) {
     const spine = this.spine, t = this.t;
     for (let i = 0; i < n - 1; i++) {
       const a = spine[i], b = spine[i + 1], s = (i + 0.5) / (n - 1);
       this.w.subVectors(b, a);
-      const along = this.w.length();
-      if (along < 1e-5) continue;
       const sx = this.w.dot(this.right), sy = this.w.dot(this.up), seen = Math.hypot(sx, sy);
       if (seen < 1e-5) continue;
-      // Tapered at the tail, full behind the head. Overlap generously: the brush tile tapers at both ends.
-      const girth = size * (0.06 + 0.24 * Math.sin(Math.PI * Math.min(1, s * 0.62 + 0.1)) ** 0.8);
-      const angle = Math.atan2(sy, sx), len = seen * 2.3 + girth * 0.8;
+      // Tapered at the tail, full behind the head. Overlap: the brush tile tapers at both ends.
+      const girth = size * (0.05 + 0.22 * Math.sin(Math.PI * Math.min(1, s * 0.62 + 0.1)) ** 0.8);
+      const angle = Math.atan2(sy, sx), len = seen * 2.2 + girth * 0.8;
       const p = this.p.lerpVectors(a, b, 0.5);
-      this.brush(p, Stamp.Brush, len, girth, angle, scarlet, alpha);
-      this.brush(p, Stamp.Brush, len * 0.88, girth * 0.72, angle + 0.04 * Math.sin(t * 9 + i), orange, alpha);
-      this.brush(p, Stamp.Brush, len * 0.72, girth * 0.36, angle, ember, alpha);
-      if (i % 3 === 0 && s > 0.12) {
-        // Mane: a tongue off the back of each second segment, swept towards the tail.
-        const lift = girth * (0.55 + 0.25 * Math.sin(i * 2.3 + t * 7));
+      this.brush(p, Stamp.Brush, len, girth, angle, i % 2 ? scarlet : orange, alpha);
+      this.brush(p, Stamp.Brush, len * 0.8, girth * 0.38, angle + 0.04 * Math.sin(t * 9 + i), ember, alpha);
+      if (i % 3 === 2 && s > 0.15 && s < 0.85) {
+        // Mane: one tongue off the back, swept towards the tail.
         this.side.copy(this.up).multiplyScalar(Math.cos(angle)).addScaledVector(this.right, -Math.sin(angle));
-        this.cross.copy(p).addScaledVector(this.side, lift * 0.62);
-        this.brush(this.cross, Stamp.Rise, girth * 0.62, girth * 1.55, angle + 0.62, scarlet, alpha);
-        this.brush(this.cross, Stamp.Rise, girth * 0.34, girth * 0.95, angle + 0.55, orange, alpha);
+        this.cross.copy(p).addScaledVector(this.side, girth * (0.4 + 0.15 * Math.sin(i * 2.3 + t * 7)));
+        this.brush(this.cross, Stamp.Rise, girth * 0.6, girth * 1.5, angle + 0.62, scarlet, alpha);
       }
-      if (wake && i % 3 === 1) this.brush(p, Stamp.Mist, girth * 4, girth * 3.4, angle, smoke, wake * (1 - s) * alpha);
     }
-    // Head, aimed along the last segment.
+    // Head, aimed along the last segment; `top` stays screen-up so the jaw opens downwards.
     const head = spine[n - 1];
     this.w.subVectors(head, spine[n - 2]);
     const angle = Math.atan2(this.w.dot(this.up), this.w.dot(this.right));
-    const fwd = this.axis.copy(this.right).multiplyScalar(Math.cos(angle)).addScaledVector(this.up, Math.sin(angle));
-    const top = this.side.copy(this.up).multiplyScalar(Math.cos(angle)).addScaledVector(this.right, -Math.sin(angle));
-    // Muzzle upturned like the reference: the head reads facing away from the coil.
     const flip = Math.cos(angle) < 0 ? -1 : 1;
-    const h = size * 0.42, bite = 0.3 + 0.12 * Math.sin(t * 6);
-    const at = (f: number, u: number) => this.cross.copy(head).addScaledVector(fwd, f * h).addScaledVector(top, u * h * flip);
-    this.brush(at(0.05, 0), Stamp.Spill, h * 1.05, h * 0.9, angle, scarlet, alpha);
-    this.brush(at(0.55, 0.18), Stamp.Brush, h * 1.25, h * 0.34, angle + flip * bite * 0.4, scarlet, alpha);
-    this.brush(at(0.5, -0.22), Stamp.Brush, h * 0.95, h * 0.2, angle - flip * bite, orange, alpha);
-    this.brush(at(0.3, 0.05), Stamp.Brush, h * 1.05, h * 0.16, angle, ember, alpha);
-    // Horns and a crest of flame, swept back.
-    for (let k = 0; k < 3; k++) {
-      const back = angle + Math.PI - flip * (0.55 + 0.3 * k);
-      this.brush(at(-0.2 - 0.15 * k, 0.35 + 0.12 * k), Stamp.Rise, h * (0.42 - 0.08 * k), h * (1.35 - 0.2 * k),
+    const fwd = this.axis.copy(this.right).multiplyScalar(Math.cos(angle)).addScaledVector(this.up, Math.sin(angle));
+    const top = this.side.copy(this.up).multiplyScalar(Math.cos(angle)).addScaledVector(this.right, -Math.sin(angle)).multiplyScalar(flip);
+    const h = size * 0.58, gape = 0.42 + 0.1 * Math.sin(t * 6);
+    const at = (f: number, u: number) => this.cross.copy(head).addScaledVector(fwd, f * h).addScaledVector(top, u * h);
+    const upper = angle + flip * 0.16, lower = angle - flip * gape;
+    // Skull, then an ink-backed muzzle and lower jaw: a clear open V, not a glow.
+    this.brush(at(-0.05, 0.04), Stamp.Brush, h * 0.85, h * 0.56, angle, scarlet, alpha);
+    this.brush(at(0.6, 0.12), Stamp.Brush, h * 1.12, h * 0.36, upper, ink, alpha);
+    this.brush(at(0.6, 0.12), Stamp.Brush, h * 1.0, h * 0.24, upper, orange, alpha);
+    this.brush(at(0.42, -0.24), Stamp.Brush, h * 0.86, h * 0.24, lower, ink, alpha);
+    this.brush(at(0.42, -0.24), Stamp.Brush, h * 0.76, h * 0.14, lower, scarlet, alpha);
+    this.brush(at(0.08, 0.2), Stamp.Bead, h * 0.17, h * 0.13, angle, bone, alpha);
+    // Two horns swept back over the skull.
+    for (let k = 0; k < 2; k++) {
+      const back = angle + Math.PI - flip * (0.5 + 0.35 * k);
+      this.brush(at(-0.32 + 0.12 * k, 0.32 + 0.06 * k), Stamp.Rise, h * (0.3 - 0.08 * k), h * (1.05 - 0.25 * k),
         back - Math.PI / 2, k ? orange : scarlet, alpha);
     }
-    // Whiskers: two thin tendrils that trail and curl back from the snout.
+    // Whiskers: one tendril each side, trailing back from the snout and curling.
     for (let side = -1; side <= 1; side += 2) {
-      for (let k = 0; k < 4; k++) {
-        const curl = angle + Math.PI + side * flip * (0.5 + 0.38 * k + 0.2 * Math.sin(t * 5 + k + side));
-        const p = at(0.95 - 0.45 * k, side * (0.12 + 0.2 * k));
-        this.brush(p, Stamp.Brush, h * 0.62, h * 0.05, curl, k > 1 ? scarlet : orange, alpha * (1 - k * 0.16));
+      for (let k = 0; k < 2; k++) {
+        const curl = angle + Math.PI + side * flip * (0.45 + 0.5 * k + 0.15 * Math.sin(t * 5 + k + side));
+        this.brush(at(0.85 - 0.6 * k, side * (0.2 + 0.3 * k) - 0.05), Stamp.Brush, h * 0.7, h * 0.055, curl, k ? scarlet : orange, alpha);
       }
     }
-    this.brush(at(0.18, 0.2), Stamp.Bead, h * 0.2, h * 0.14, angle, bone, alpha);
-    this.brush(at(0.18, 0.2), Stamp.Bead, h * 0.1, h * 0.08, angle, ember, alpha);
   }
   /** Dragon Empress cast: she levitates, a young dragon coils up from her raised
    * palm as the cast charges, embers ride an updraft past her robes and heat
    * shimmers on the ground below her. The dragon follows her live (raised) `pos`.
-   * `power` is the windup progress (0..1). */
+   * `power` is the cast envelope (0..1), continuous across rise and charge. */
   dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number) {
     const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
-    // Right palm in the rig's frame: local x −0.35 (her right), y 1.55, z +0.35 (forward).
+    // Right palm as Characters measured it on the held cast pose, in her frame:
+    // local x −0.407 (her right), y 1.549, z +0.368 (forward).
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
     const palm = this.center.copy(pos);
-    palm.x += -0.35 * c + 0.35 * s; palm.z += 0.35 * s + 0.35 * c;
-    palm.y += Math.min(1.55, height * 0.84);
-    const grow = 0.25 + 0.75 * unit(power * 1.4), n = this.spine.length;
-    // An S rising from the palm, drawn across the view so the coil never
-    // collapses into a column; a slower sway in depth keeps it round.
-    const rise = 0.4 + 1.8 * grow;
+    palm.x += -0.407 * c + 0.368 * s; palm.z += 0.407 * s + 0.368 * c;
+    palm.y += Math.min(1.549, height * 0.84);
+    const grow = 0.25 + 0.75 * unit(power * 1.4), n = 16;
+    // An S rising from the palm and arching over, as in the reference: the body
+    // climbs, then levels out so the head turns side-on and its open jaw reads in
+    // profile. Drawn across the view so the coil never collapses into a column;
+    // a slower sway in depth keeps it round.
+    const rise = 0.35 + 1.3 * grow;
+    // Arch away from her body: towards whichever side of the screen her palm is on.
+    const side = (palm.x - pos.x) * this.right.x + (palm.z - pos.z) * this.right.z < 0 ? -1 : 1;
     for (let i = 0; i < n; i++) {
-      const u = i / (n - 1), wave = 1.75 * Math.PI * u - t * 2.2;
-      const amp = (0.1 + 0.55 * u) * grow;
-      this.spine[i].copy(palm).addScaledVector(this.right, amp * Math.sin(wave))
+      const u = i / (n - 1), wave = 1.5 * Math.PI * u - t * 2.2;
+      const amp = (0.1 + 0.4 * u) * grow;
+      const reach = side * 0.85 * grow * Math.max(0, u - 0.6) / 0.4;
+      this.spine[i].copy(palm).addScaledVector(this.right, amp * Math.sin(wave) * (1 - u * 0.5) + reach)
         .addScaledVector(this.eye, 0.3 * amp * Math.cos(wave * 0.7));
-      this.spine[i].y += rise * u ** 0.85;
+      this.spine[i].y += rise * (1 - (1 - Math.min(1, u * 1.15)) ** 2);
     }
     // Flame licking up out of the palm itself.
-    this.brush(palm, Stamp.Mist, 0.7, 0.7, t, orange, 0.55 * grow);
-    this.flame(palm, 0.32 + 0.2 * grow, 0.1 * Math.sin(t * 7), 0.95);
-    this.serpent(n, 0.95 + 0.6 * grow, unit(power * 6), 0.4);
+    this.brush(palm, Stamp.Mist, 0.6, 0.6, t, orange, 0.45 * grow);
+    this.flame(palm, 0.3 + 0.2 * grow, 0.1 * Math.sin(t * 7), 0.95);
+    this.serpent(n, 1.0 + 0.6 * grow, unit(power * 6));
     // Updraft embers from the ground past her robes, and heat shimmering on the
     // ground below her (she hangs up to 2.5 m above it). `ground` defaults to her feet.
     const floor = Math.min(ground ?? pos.y, pos.y), lift = pos.y - floor, on = unit(power * 3);
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 10; i++) {
       const u = (t * (0.55 + 0.17 * Math.cos(i * 5)) + i * 0.618) % 1, a = i * 2.39996 + t * 0.6;
       const r = 0.45 + 0.22 * Math.sin(i * 3);
       this.p.set(pos.x + r * Math.cos(a), floor + u * (lift + height + 0.6), pos.z + r * Math.sin(a));
-      const fade = Math.sin(Math.PI * u) * on;
-      this.brush(this.p, Stamp.Brush, 0.13 + 0.1 * (1 - u), 0.036, 1.57 + 0.4 * Math.sin(a * 3 + t * 4), i % 3 ? ember : orange, fade);
+      this.brush(this.p, Stamp.Brush, 0.15 + 0.1 * (1 - u), 0.04, 1.57 + 0.4 * Math.sin(a * 3 + t * 4), i % 3 ? ember : orange, Math.sin(Math.PI * u) * on);
     }
-    for (let i = 0; i < 7; i++) {
-      const u = (t * 1.3 + i / 7) % 1, x0 = (i - 3) * 0.13;
-      this.p.copy(pos).addScaledVector(this.right, x0 + 0.05 * Math.sin(t * 9 + i * 2));
+    for (let i = 0; i < 5; i++) {
+      const u = (t * 1.3 + i / 5) % 1;
+      this.p.copy(pos).addScaledVector(this.right, (i - 2) * 0.17 + 0.05 * Math.sin(t * 9 + i * 2));
       this.p.y = floor + 0.08 + u * 0.8;
       this.brush(this.p, Stamp.Brush, 0.34, 0.024, 1.57 + 0.3 * Math.sin(t * 11 + i), i % 2 ? ink : orange, 0.42 * Math.sin(Math.PI * u) * on);
     }
     this.p.copy(pos); this.p.y = floor + 0.3;
     this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
   }
-  /** Enemy fire bolt: a darting dragon head with its flame body streaming behind. */
+  /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {
     const dir = this.axis.copy(vel);
     if (dir.lengthSq() < 1e-8) dir.copy(this.right);
@@ -237,14 +236,13 @@ export class Encounters {
     const seen = Math.hypot(sx, sy) || 1;
     // Undulate across the screen, perpendicular to the flight, travelling to the tail.
     this.side.copy(this.up).multiplyScalar(sx / seen).addScaledVector(this.right, -sy / seen);
-    const n = this.spine.length, t = this.t;
+    const n = 10, t = this.t;
     for (let i = 0; i < n; i++) {
       const back = (n - 1 - i) / (n - 1);
       this.spine[i].copy(pos).addScaledVector(dir, -2.4 * back)
         .addScaledVector(this.side, Math.sin(t * 15 - back * 7.5) * 0.26 * back ** 0.8);
     }
-    this.brush(this.spine[n - 1], Stamp.Mist, 1.2, 1.1, t * 3, orange, 0.8);
-    this.serpent(n, 1.15, 1, 0.75);
+    this.serpent(n, 1.25, 1);
   }
   levitate(pos: Vec3, height: number, power: number) {
     const t = this.t * 4, p = this.center.copy(pos).addScaledVector(this.eye, -0.38);

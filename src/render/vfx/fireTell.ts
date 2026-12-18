@@ -125,23 +125,16 @@ export class FireTell {
         this.p.y += 0.009;
         this.edge(stamps, len, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
       }
-      // Dragon-scale flames: overlapping tongues, alternately tall and short like a
-      // mane, all swept the same way along the boundary. They stand on the exact
-      // edge and face the camera, so they trace it even at a grazing angle.
-      const scale = i % 2 ? 0.62 : 1;
-      const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * scale;
+      // Dragon-scale flames: one tongue per edge, alternately a tall scarlet
+      // tongue and a short gold scale, all swept the same way along the boundary.
+      // They stand on the exact edge and face the camera, so they trace it even
+      // at a grazing angle. One stamp each, as before.
+      const tall = i % 2 === 0;
+      const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
       this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
       this.p.y += h * 0.36;
-      this.m.compose(this.p, this.q, this.scale.set(0.27 * scale + 0.05, h, 1));
-      stamps.add(this.m, red, 0.8 + lit * 0.2, Stamp.Rise);
-      if (lit > 0.2) {
-        this.p.y -= h * 0.08;
-        this.m.compose(this.p, this.q, this.scale.set(0.17 * scale + 0.03, h * 0.7, 1));
-        stamps.add(this.m, orange, lit, Stamp.Rise);
-        this.p.y -= h * 0.08;
-        this.m.compose(this.p, this.q, this.scale.set(0.08 * scale + 0.02, h * 0.42, 1));
-        stamps.add(this.m, heat, lit, Stamp.Rise);
-      }
+      this.m.compose(this.p, this.q, this.scale.set(tall ? 0.3 : 0.2, h, 1));
+      stamps.add(this.m, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise);
     }
   }
 

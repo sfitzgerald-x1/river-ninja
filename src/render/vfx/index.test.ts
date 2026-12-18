@@ -33,6 +33,49 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
 } as CharacterView);
 
 describe('combat variety', () => {
+  const empress = (anim: CharacterView['anim'], animProgress: number) => ({
+    id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
+  } as CharacterView);
+  it('draws the dragon only for the Empress’s own bolts; Shogun, player and unknown bolts keep the comet', () => {
+    const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
+    const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
+    const count = (ownerId: number | null, id: number) => {
+      const { bus, vfx, stamps } = harness(); vfx.update(0, actors, 0);
+      const shot = { id, pos: v3(0, 1.5, -9), vel: v3(6, 0, 0), owner: ownerId === 1 ? 'player' as const : 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };
+      if (ownerId !== null) bus.emit('throw', { ownerId, projectileId: id, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+      vfx.update(0.016, actors, 0.016 * id, [shot]);
+      return stamps.count;
+    };
+    const dragon = count(2, 11), shogunBolt = count(3, 12), playerBolt = count(1, 13), unknown = count(null, 14);
+    expect(shogunBolt).toBe(unknown);
+    expect(playerBolt).toBe(unknown + 15); // the comet plus the player's 15-fleck launch spray
+    expect(dragon).not.toBe(unknown);
+    // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
+    expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
+  });
+  it('grows the casting dragon continuously through the rise → charge switch, then resets for the next cast', () => {
+    const { bus, vfx, stamps } = harness();
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: v3(0, 0, -10), kind: 'fire', duration: 1.6 });
+    const m = new T.Matrix4(), top = () => {
+      let y = -Infinity;
+      for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); y = Math.max(y, m.elements[13]); }
+      return y;
+    };
+    const heights: number[] = [];
+    // Rise: the live wind-up runs to ~1 in 0.4 s; charge restarts it at 0 for 1.2 s.
+    for (let time = 0.05; time < 1.6; time += 0.05) {
+      const rising = time < 0.4;
+      vfx.update(0.05, [empress(rising ? 'windup' : 'windup', rising ? time / 0.4 : (time - 0.4) / 1.2)], time);
+      heights.push(top());
+    }
+    for (let i = 1; i < heights.length; i++) expect(heights[i]).toBeGreaterThan(heights[i - 1] - 0.25);
+    expect(heights.at(-1)! - heights[0]).toBeGreaterThan(0.8);
+    // After release the next cast without a fresh event starts small again.
+    vfx.update(0.05, [{ ...empress('idle', 0), telegraph: undefined }], 1.65);
+    vfx.update(0.05, [empress('windup', 0.05)], 1.7);
+    expect(top()).toBeLessThan(heights[0] + 0.3);
+  });
   const point = v3(0, 1, -6), dir = v3(1, 0, 0);
   const hit = { attackerId: 1, targetId: 2, heavy: true, kind: 'heavy', damage: 22, killed: false, pos: point, dir } as const;
   it('paints a forward thrust, trailing retreat, thin 220° fan and opposing vertical strokes', () => {
@@ -108,6 +151,11 @@ describe('combat variety', () => {
     }
     expect(sample).toHaveBeenCalledTimes(calls);
     vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
+  });
+  it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
+    const { vfx, stamps, bus } = harness();
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
+    vfx.update(0, [], 0); expect(stamps.count).toBe(48 * 4);
   });
   it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
     const { bus, vfx, stamps } = harness();

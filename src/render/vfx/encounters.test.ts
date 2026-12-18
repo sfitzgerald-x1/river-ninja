@@ -97,18 +97,19 @@ it('coils the casting dragon up from the right palm and grows it with the windup
   stamps.list.length = 0; fx.dragonCast(center, yaw, 2.1, 0.5);
   const palm = stamps.list.find(s => s.kind === Stamp.Mist)!.transform.elements;
   const dx = palm[12] - center.x, dz = palm[14] - center.z;
-  expect(dx * -Math.cos(yaw) + dz * Math.sin(yaw)).toBeCloseTo(0.35, 1);
-  expect(dx * Math.sin(yaw) + dz * Math.cos(yaw)).toBeCloseTo(0.35, 1);
-  expect(palm[13] - center.y).toBeCloseTo(1.55, 2);
+  expect(dx * -Math.cos(yaw) + dz * Math.sin(yaw)).toBeCloseTo(0.407, 2);
+  expect(dx * Math.sin(yaw) + dz * Math.cos(yaw)).toBeCloseTo(0.368, 2);
+  expect(palm[13] - center.y).toBeCloseTo(1.549, 3);
 });
 
 it('streams the dragon bolt behind its head, with the head leading the flight', () => {
   const dir = new T.Vector3(1, 0, 0);
   fx.dragonBolt(center, dir);
   const xs = stamps.list.map(s => s.transform.elements[12] - center.x);
-  expect(Math.max(...xs)).toBeLessThan(0.6);
+  expect(Math.max(...xs)).toBeLessThan(0.8); // the muzzle leads by about one head length
   expect(Math.min(...xs)).toBeLessThan(-1.6);
-  expect(stamps.list.length).toBeGreaterThan(40);
+  // A readable head on a budget: 18 body + 2 mane + 12 head stamps.
+  expect(stamps.list.length).toBeGreaterThan(20); expect(stamps.list.length).toBeLessThanOrEqual(40);
 });
 
 it('anchors the dragon to her raised position but the heat shimmer to the ground below', () => {
