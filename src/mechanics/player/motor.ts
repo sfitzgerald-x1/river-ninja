@@ -51,7 +51,7 @@ export const LOCAL = {
   /** R7 standing: the share of the footprint that must be supported, the narrowest contributing top, the terrain grid. */
   standMinArea: 0.15,
   standMinWidth: 0.12,
-  standBlock: 0.05, // m: heightfield cells finer than this are judged in blocks walkable throughout (R8)
+  standBlock: 0.05, // m: heightfield cells finer than this are judged at their own nodes, all in the band (R8c)
   /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
   keyReleaseGrace: 0.07,
   /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
@@ -2195,9 +2195,9 @@ export class Motor implements MotorView {
     }
     if (!back) back = this.safeReturn(ph, approachSide ? startY + 0.05 : Infinity); // validated search — never a rejected pose
     if (!back) {
-      // nothing validates anywhere (pathological): the designer spawn, placed on the ground
-      back = { ...ph.level.spawns.player };
-      placeOnGround(ph, back, BODY_R);
+      // nothing validates anywhere (R8c): FAIL EXPLICITLY — no placement at a rejected pose; the mantle ends in place as
+      // an ordinary fall from the current pose (gravity takes over)
+      back = { ...this.pos };
     }
     this.pos.x = back.x;
     this.pos.y = back.y;
@@ -2325,9 +2325,12 @@ export class Motor implements MotorView {
       const t = ph.terrain;
       const d = t.data;
       const cs = d.cellSize;
-      const blk = cs >= LOCAL.standBlock ? cs : LOCAL.standBlock; // the judged unit
-      const ox = cs >= LOCAL.standBlock ? d.originX : x0;
-      const oz = cs >= LOCAL.standBlock ? d.originZ : z0;
+      // the judged unit is the heightfield CELL itself (R8c: a 5 cm block's five samples could all hit ridge tops while
+      // the cells between them are floor — every cell is judged on its own, and only valid cells join a patch)
+      const fine = cs < LOCAL.standBlock;
+      const blk = cs;
+      const ox = d.originX;
+      const oz = d.originZ;
       const i0 = Math.floor((x0 - ox) / blk), i1 = Math.floor((x1 - ox - 1e-9) / blk);
       const j0 = Math.floor((z0 - oz) / blk), j1 = Math.floor((z1 - oz - 1e-9) / blk);
       const ni = i1 - i0 + 1, nj = j1 - j0 + 1;
@@ -2337,6 +2340,19 @@ export class Motor implements MotorView {
         for (let j = 0; j < nj; j++) {
           const r = clip(ox + (i0 + i) * blk, ox + (i0 + i + 1) * blk, oz + (j0 + j) * blk, oz + (j0 + j + 1) * blk);
           if (!r) continue;
+          if (fine) {
+            // a fine cell is judged at its own four NODES (read straight from the grid) — the whole cell must be support:
+            // every node in the band and the cell's own gradient walkable
+            const ci = Math.min(Math.max(i0 + i, 0), d.cols - 2), cj = Math.min(Math.max(j0 + j, 0), d.rows - 2);
+            const h00 = d.heights[cj * d.cols + ci], h10 = d.heights[cj * d.cols + ci + 1];
+            const h01 = d.heights[(cj + 1) * d.cols + ci], h11 = d.heights[(cj + 1) * d.cols + ci + 1];
+            if (h00 < lo || h00 > hi || h10 < lo || h10 > hi || h01 < lo || h01 > hi || h11 < lo || h11 > hi) continue;
+            const gx = (h10 - h00 + h11 - h01) / (2 * cs), gz = (h01 - h00 + h11 - h10) / (2 * cs);
+            if (1 / Math.sqrt(1 + gx * gx + gz * gz) < STEEP_NY) continue;
+            ok[i * nj + j] = 1;
+            rects[i * nj + j] = r;
+            continue;
+          }
           const pts = [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]], [(r[0] + r[1]) / 2, (r[2] + r[3]) / 2]];
           let mn = Infinity, mx = -Infinity, all = true;
           for (const [x, z] of pts) {
@@ -2346,8 +2362,9 @@ export class Motor implements MotorView {
             if (h < lo || h > hi) all = false;
           }
           const cx = (r[0] + r[1]) / 2, cz = (r[2] + r[3]) / 2;
-          // a whole cell meets the band somewhere (coarse grids: real broad ground); a fine block must be in it throughout
-          const inBand = cs >= LOCAL.standBlock ? mx >= lo && mn <= hi : all;
+          // a coarse cell meets the band somewhere (real broad ground)
+          void all;
+          const inBand = mx >= lo && mn <= hi;
           if (!inBand || t.normal(cx, cz).y < STEEP_NY) continue;
           ok[i * nj + j] = 1;
           rects[i * nj + j] = r;
