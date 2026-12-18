@@ -40,7 +40,18 @@ const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
 /** Ambush groups (by squad) that have sprung: once per group. */
-const sprungGroups = new WeakSet<object>();
+/** A sprung ambush, per squad: the GENERATION that sprang (the member objects), so a late clean-up of an old instance
+ *  never clears a fresh group's mark (K-RESUME.1). */
+const sprungGroups = new WeakMap<object, Set<object>>();
+/** A re-armed ambush (the player died): its trigger springs only after the player has been OUTSIDE it once — a resume
+ *  pose inside the trigger is not an entry (K-RESUME.1). */
+const needExitGroups = new WeakSet<object>();
+/** Clear the group's ambush mark — only if `who` belongs to the generation that sprang it. */
+function clearSprung(sq: object, who: object): boolean {
+  if (!sprungGroups.get(sq)?.has(who)) return false;
+  sprungGroups.delete(sq);
+  return true;
+}
 
 export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
@@ -455,8 +466,11 @@ export class BanditActor implements EnemyActor {
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
     // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
     if (isThrownHit(hit) && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
+    // K-RESUME.1: the player lies dead — a late hit (a shuriken already in flight) deals its damage and nothing else:
+    // no spring, no alert, no reaction
+    const playerDead = !ctx.player || !ctx.player.alive();
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
-    if (this.lurking && hit.kind !== 'assassination') {
+    if (this.lurking && hit.kind !== 'assassination' && !playerDead) {
       this.found = false;
       this.springGroup(ctx, this);
       // its group already sprang (it was found and stayed passive): it springs on its own — no second `ambush` event,
@@ -467,11 +481,12 @@ export class BanditActor implements EnemyActor {
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
-    if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (fromPlayer && r.damage > 0 && !playerDead) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, silent ? null : hit);
       return { applied: true, damage: r.damage, killed: true };
     }
+    if (playerDead) return { applied: true, damage: r.damage, killed: false };
     const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     this.seated = false;
@@ -653,6 +668,10 @@ export class BanditActor implements EnemyActor {
     }
     const p = ctx.player;
     if (!p || !p.alive() || !this.ambush) return;
+    // the trigger's occupancy is sampled FIRST, whatever else this lurker does this tick (K-RESUME.2): after a re-arm,
+    // every tick the player spends outside the trigger counts as the exit an entry needs
+    const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
+    if (!inside && this.squad) needExitGroups.delete(this.squad);
     this.updateFound(p.pos);
     if (this.found) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
@@ -660,7 +679,9 @@ export class BanditActor implements EnemyActor {
       this.spring(ctx, ctx.time);
       return;
     }
-    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand) this.springGroup(ctx);
+    // re-armed after the player's death: an entry counts only once he has been outside the trigger
+    if (this.squad && needExitGroups.has(this.squad)) return;
+    if (inside) this.springGroup(ctx);
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushFoundKeep). */
   updateFound(pp: Vec3): void {
@@ -688,9 +709,9 @@ export class BanditActor implements EnemyActor {
   springGroup(ctx: SimContext, struck: BanditActor | null = null): void {
     if (!this.admit(ctx) || !this.squad) return;
     if (sprungGroups.has(this.squad)) return;
-    sprungGroups.add(this.squad);
     // only ADMITTED members spring (a same-id duplicate added this step is inert: it never rises, never emits)
     const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead && a.admit(ctx));
+    sprungGroups.set(this.squad, new Set<object>([this, ...members]));
     const c = { x: 0, y: 0, z: 0 };
     for (const m of members) {
       c.x += m.ambushHome.x / members.length;
@@ -824,7 +845,7 @@ export class BanditActor implements EnemyActor {
       windupsOf(own).delete(this.id);
       clearContact(own, this);
     }
-    if (this.squad) sprungGroups.delete(this.squad);
+    if (this.squad) clearSprung(this.squad, this);
     releaseId(ctx, this);
     this.retired = true;
     this.left = true;
@@ -851,13 +872,15 @@ export class BanditActor implements EnemyActor {
       own.center = null;
     }
     if (this.fleeTo) return; // a fleeing bandit (its King fell) keeps running for the exit
+    // an ambusher of a sprung group — one that rose, or a SURVIVOR still lying in wait (found, never risen) — clears its
+    // own generation's spring mark and re-arms it with the exit requirement (K-RESUME.2)
+    if (this.ambush && own && clearSprung(own, this)) needExitGroups.add(own);
+    if (this.ambush) this.found = false;
     if (this.ambush && !this.lurking) {
       this.riseFrames = 0;
-      this.found = false;
       this.rearm = true;
       this.seated = false;
       this.post = { ...this.ambushHome };
-      if (own) sprungGroups.delete(own);
     }
     this.becomeUnaware(ctx);
     this.ignoreBodies(ctx);
