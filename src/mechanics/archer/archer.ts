@@ -159,6 +159,30 @@ export interface ArcherDebug {
   sinceSeen: number;
 }
 
+// ---------------------------------------------------------------- A-SLEEP: the group read (one per group per step)
+const GROUP_READ = new WeakMap<object, Map<number, { time: number; rest: boolean }>>();
+/** Is the archer's group wholly at rest — no member stirred (not unaware), no boss in it, no squad token held? Read from
+ *  the step's CONTEXT (never a saved actors array) and cached for that step per group. */
+function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boolean {
+  if (sq && (sq.melee.size !== 0 || (sq as unknown as { throwers?: Set<number> }).throwers?.size)) return false;
+  if (!ctx) return false;
+  let per = GROUP_READ.get(ctx.physics);
+  if (!per) GROUP_READ.set(ctx.physics, (per = new Map()));
+  const c = per.get(self.groupId);
+  if (c && c.time === ctx.time) return c.rest;
+  let rest = true;
+  for (const a of ctx.actors) {
+    if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
+    const any = a as unknown as { kind?: string; bossInfo?: () => unknown; awareness?: () => string };
+    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || (any.awareness && any.awareness() !== 'unaware')) {
+      rest = false;
+      break;
+    }
+  }
+  per.set(self.groupId, { time: ctx.time, rest });
+  return rest;
+}
+
 // ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
 /** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
 const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
@@ -619,6 +643,30 @@ export class ArcherActor implements EnemyActor {
     return this.dead;
   }
   /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */
+  /**
+   * A-SLEEP (Actor.canSleep; the Sim's `activation`): may the Sim thin or skip this archer's updates? Only while skipping
+   * cannot be noticed: admitted and placed, standing still at rest at its post — unaware with a meter of 0, no shot or
+   * reaction, no arrow in flight or landing held, no cool-down / flourish / stand-up / shout / knock-down immunity running,
+   * not returning or holding away, no distraction to dwell on, settled on its heading, grounded and motionless — and its
+   * GROUP wholly at rest (ONE read per step per group, from the step's CONTEXT: no member stirred, no boss in it, no squad
+   * token held). PATROLS and LOOKOUTS (watch points) NEVER sleep: their heading and dwell schedule run on update time, so
+   * a thinned or frozen one would face elsewhere when the player arrives. A corpse ticks until it has expired. A rejected
+   * duplicate or a retired archer never acts (true: never ticked at full rate).
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.admission !== 'admitted' || !this.placed || !this.squad) return false;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (this.route || this.watch.length) return false;
+    if (this.aware !== 'unaware' || this.meter > 0 || this.shot !== 'none' || this.react !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
+    if (this.arrowProj !== null || this.landing !== null || this.cooldown > 0 || this.flourish > 0 || this.standT > 0 || this.downImmune > 0) return false;
+    if (this.shoutIn !== null || this.returning || this.holdingAway || this.distraction !== null || this.stim !== null || this.respawned) return false;
+    if (ctx && ctx.time < this.distractUntil) return false;
+    if (Math.abs(wrapAngle(this.yaw - this.wantYaw)) > 1e-9) return false;
+    return groupAtRest(this, this.squad, ctx);
+  }
+
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
