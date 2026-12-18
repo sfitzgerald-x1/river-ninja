@@ -14,15 +14,18 @@ import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
-import { describeError, guardRun, measureWindow } from '../../perf/window';
+import { describeError, guardRun, invulnerableDuring, measureWindow } from '../../perf/window';
 import { readRunParams, runDeadline } from '../../perf/params';
+import { pickArenaBoss, StandPoint } from '../../perf/engage';
+import { KeyScript } from '../../perf/keyscript';
+import type { Solid } from '../../core/contract';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 // timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
 const { params: runParams, errors: paramErrors } = readRunParams(q);
-const { speed, look, tail, hold, foliage } = runParams;
+const { speed, look, tail, hold, foliage, engage, keys } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
@@ -59,7 +62,7 @@ if (warm) {
       const extra: WarmExtra[] = ponds.map((p) => ({ scene: p.scene, target: p.target }));
       perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)), extra);
       await frames(3); // spawn after the GPU has drained the warm-up draw (everything unculled: ~40 ms of GPU work)
-      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors`);
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors, ${perf.warm.variants} variants`);
     });
   };
 }
@@ -165,7 +168,6 @@ void (async () => {
   // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
   const sections = railSections(rail);
-  cap.invulnerable = true;
   const player = cap.player!;
   // start at the route point nearest the spawn (a debug start puts the player mid-route)
   let s = 0;
@@ -208,8 +210,35 @@ void (async () => {
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
   const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
+  // key presses: one state per game action (aliases merge); their clock starts when gameplay accepts input
+  const script = new KeyScript(keys, (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true })));
+  // set when the window closes (arrival, failure or deadline): the step driver does nothing more from then on
+  let stopped = false;
+  // engage: the INTENDED arena boss (the boss actor nearest the arena start), and a hazard-safe stand point by him
+  const arenaBoss = engage && hold > 0 ? pickArenaBoss(sim.actors, player) : null;
+  if (engage && hold > 0 && !arenaBoss) throw new Error('perf: &engage=1 found no arena boss near the start');
+  const stand = new StandPoint(sim.physics, sim.level);
+  const groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null }; // (reused: the driver allocates nothing per step)
+  const fight = { hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
+  sim.events.on('hit', () => run.active && fight.hits++);
+  sim.events.on('enemyTelegraph', () => run.active && fight.telegraphs++);
+  sim.events.on('groundTell', () => run.active && fight.groundTells++);
+  sim.events.on('abilityUsed', () => run.active && fight.abilitiesUsed++);
+  sim.events.on('fireZone', () => run.active && fight.fireZones++);
+  sim.events.on('bossEngaged', () => run.active && fight.bossEngaged++);
+  // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them, BEFORE the step's
+  // input sample (so each is read by that same step, inside the window); their clock starts once the player has been
+  // out of the spawn-in for a full step (the game ignores input before that). The clock is SIM time (sim.time, which
+  // hit-stop and slow motion scale, as they scale the hold): a press scheduled at T is sent before the first step
+  // that starts at T or later on that clock, never early on the loop's unscaled one.
+  let readySteps = 0;
+  driver.beforeInput = () => {
+    if (stopped || run.finished) return;
+    readySteps = (player as { spawning?: boolean }).spawning ? 0 : readySteps + 1;
+    script.step(sim.time, readySteps >= 2);
+  };
   driver.beforeStep = (sm, dt) => {
-    if (run.finished) return;
+    if (stopped || run.finished) return;
     simT += dt;
     if (arrival?.pending) {
       // arrived: hold the player ON the entry, still, until a rendered frame shows it (beforeFollow below)
@@ -219,10 +248,29 @@ void (async () => {
       player.vel.x = player.vel.y = player.vel.z = 0;
       return;
     }
+    // the attack workload: HP refilled every step (hits land and hazards bite, but the run never ends in a death)
+    if (cap.invulnerable) cap.refill();
     if (hold > 0) {
-      // stand at the spawn and look around; the encounter comes to the player
-      player.pos.x = startPos.x;
-      player.pos.z = startPos.z;
+      // stand at the spawn (or, engaged, 6 m from the arena's boss, following it) and look around
+      if (arenaBoss) {
+        // 6 m in front of him (inside his sight cone; engaged, he turns to face the player, so this follows the fight
+        // round), or the nearest hazard-safe point round him; with none (or him dead), the spawn's own validated pose;
+        // with none of those the workload FAILS before the player is moved. The exact validated pose (x, y, z) is placed
+        // — no second ground query that could pick another floor.
+        let pose = arenaBoss.actor.alive() ? stand.near(arenaBoss.actor.pos, arenaBoss.actor.yaw) : null;
+        if (!pose) {
+          fight.standFallbacks++;
+          pose = stand.at(startPos.x, startPos.z, startPos.y);
+        }
+        if (!pose) throw new Error(`perf: engage: no safe stand point near ${arenaBoss.id} or at the spawn`);
+        player.pos.x = pose.x;
+        player.pos.y = pose.y;
+        player.pos.z = pose.z;
+      } else {
+        player.pos.x = startPos.x;
+        player.pos.z = startPos.z;
+        player.pos.y = sm.physics.groundHeight(startPos.x, startPos.z, player.pos.y + 2.5, groundOut).y;
+      }
       player.vel.x = player.vel.z = 0;
       if (simT >= hold) run.finished = true;
       return;
@@ -282,10 +330,16 @@ void (async () => {
   // run arrives, a driver hook fails (which rejects the run; the outer catch then publishes the error) or the deadline
   // passes
   try {
-    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb), deadlineS * 1000);
+    // invulnerable (the attack workload) only while the window is open: restored on every exit
+    rekeys = await invulnerableDuring(cap, () => measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb), deadlineS * 1000));
   } catch (e) {
     // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
     throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
+  } finally {
+    // stop the step driver FIRST (a deadline leaves run.finished false: without this the next step could press again),
+    // then release every scripted key still held
+    stopped = true;
+    script.stop();
   }
   const end = probe.frame;
   const where = (f: number) => {
@@ -296,6 +350,18 @@ void (async () => {
   const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
   if (target) report.until = { ...target };
+  if (arenaBoss || keys.length) {
+    const eb = arenaBoss?.actor;
+    report.fight = {
+      workload: arenaBoss
+        ? 'INVULNERABLE ATTACK WORKLOAD (not a representative fight): the arena boss attacks a player held at a hazard-safe point; hits land (hurt, knockback, the attacker sees them land) and HP refills every step'
+        : 'scripted keys',
+      ...fight,
+      presses: script.presses,
+      keyClockStart: script.clockStart,
+      boss: eb ? `${arenaBoss!.id} (${eb.kind} #${eb.id}) hp ${eb.hp().toFixed(0)}/${eb.maxHp().toFixed(0)}` : null,
+    };
+  }
   // program re-keys during the run, per frame, named by the objects that use each material
   const users = new Map<unknown, string[]>();
   cap.scene?.traverse((o) => {

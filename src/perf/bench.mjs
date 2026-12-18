@@ -155,6 +155,7 @@ for (let run = 1; run <= runs; run++) {
   const added = growth.reduce((n, e) => n + e.added, 0);
   console.log(`program-cache growth during the run: +${added} programs in ${growth.length} frame(s)`);
   for (const e of r.events.filter((e) => e.kind === 'program').slice(0, 12)) console.log(`  #${e.frame} ${fmt(e.ms ?? 0)} ms frame: ${e.detail.slice(0, 220)}`);
+  if (r.fight) console.log(`fight: ${JSON.stringify(r.fight)}`);
   if (r.until) console.log(`until "${r.until.query}": ${r.until.reached ? `REACHED the entry of ${r.until.section} (${fmt(r.until.entryAt, 0)} m) at frame #${r.until.frame}` : `NOT REACHED (${r.until.section}, entry ${fmt(r.until.entryAt, 0)} m)`}`);
   console.log(`hitches (${r.hitches.length} > 33 ms):`);
   for (const h of r.hitches.slice(0, 40))
