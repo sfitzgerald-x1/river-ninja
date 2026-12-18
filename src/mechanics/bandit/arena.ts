@@ -27,11 +27,10 @@ export const CAMP = {
   groupId: 31,
 } as const;
 
-let ids = 31_000;
-const S = (b: Box3, material: Solid['material'], tag: string, extra: Partial<Solid> = {}): Solid => ({ id: ids++, box: b, material, tag, group: CAMP.fortId, ...extra });
-
-/** The camp's solids (palisade + crate stacks + watch platform). */
+/** The camp's solids (palisade + crate stacks + watch platform). Ids are allocated per call: identical calls, identical ids. */
 export function campSolids(): Solid[] {
+  let ids = 31_000;
+  const S = (b: Box3, material: Solid['material'], tag: string, extra: Partial<Solid> = {}): Solid => ({ id: ids++, box: b, material, tag, group: CAMP.fortId, ...extra });
   const { half: h, wall: t, wallH: wh, gateHalf: g } = CAMP;
   const out: Solid[] = [
     // palisade: south (split by the gate), north, west, east

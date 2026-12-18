@@ -6,8 +6,9 @@
 //   Every swing is admitted by the squad first: a slash slot clear of every squad-mate's landing (TACTICS.slashSpacing),
 //   then a melee token, and at most BANDIT.maxWindups bandit wind-ups per squad at once.
 //   lost sight → searching → unaware (walks back to its post, sits down again if it rests).
-// Reactions: it FLINCHES on every hit (no committed strikes; a flinch interrupts the wind-up, the slot and the token go
-// back); a heavy hit staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
+// Reactions: it FLINCHES on a hit (the wind-up is interrupted, the slot and the token go back) — but after a flinch it is
+// immune to light hits for BANDIT_AI.flinchImmunity (they still damage), and past BANDIT_AI.commitFrac of its tell a light
+// hit no longer stops the swing (it trades; view().telegraphCommitted); a heavy hit or a push always staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
 // the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
 // It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
@@ -24,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, isLegSweep, supportedAt } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, hazardFor, isLegSweep, standable, supportedAt } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 export const H = BODY_SIZE.ninja.height;
@@ -52,7 +53,7 @@ export const BANDIT_AI = {
   swingDy: 1.0, // m: max |Δy| of the feet for a swing
   swingConeDeg: 70, // the player within this of its facing
   engageDistance: 1.5, // m it walks in to while it has (or may take) a token
-  holdDistance: 3.0, // m it crowds at while the tokens are taken (no ring discipline: inside the player's reach)
+  holdDistance: 4.6, // m it waits at while the tokens are taken: just outside the player's reach (G2: one swipe must not catch the pack)
   windupShuffle: 1.6, // m/s it keeps walking in during the wind-up (stops at shuffleStop)
   shuffleStop: 1.3,
   windupTurnRate: 5, // rad/s tracking during the wind-up; locked while active
@@ -63,6 +64,21 @@ export const BANDIT_AI = {
   hitRevealRange: 4,
   respawnJump: 6,
   pushFriction: 20, // m/s² while knocked back (≈ 2 m of travel from a 9 m/s push)
+  // --- G2 balance (review of 27c20c5: "aimed mash is nearly free"); proposed for BANDIT ---
+  flinchImmunity: 0.9, // s after a flinch ends: light hits damage it but neither flinch it nor stop its wind-up
+  commitFrac: 0.6, // past this fraction of its tell a LIGHT hit no longer aborts the swing (it trades)
+  pushFlinch: 8, // m/s: a hit pushing at least this hard (sprint slash, fire burst) always flinches, like a heavy hit
+  spreadDeg: 100, // a second bandit swings only from ≥ this far round the player from a bandit already swinging
+  hp: 50, // (BANDIT.hp 30) a mashed bandit must live through its own wind-up: 3 swipes (≈ 0.35 s) killed it before any tell landed
+  retaliate: true, // a flinch that ends with the player in reach: its next swing may start at once (no cooldown / re-arm wait)
+  // --- S4: stuck detection while chasing ---
+  stuckTime: 1.5, // s without closing 0.5 m on the player (not attacking) → try another approach side
+  stuckProgress: 0.5,
+  detourTime: 1.5, // s spent on one detour
+  detourTries: 3, // then it holds at range and taunts
+  holdRange: 4.5, // m it holds at after giving up
+  holdTime: 4, // s it holds before trying again (or as soon as the player moves holdMoved m)
+  holdMoved: 3,
   bodySightRange: 12,
   bodyFoundRange: 2,
   patrolPause: 1.5,
@@ -91,7 +107,7 @@ export interface BanditDebug {
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
-/** Bandit wind-ups in progress per squad (BANDIT.maxWindups). */
+/** Bandit swings in progress (wind-up or strike) per squad: BANDIT.maxWindups and the spread rule read it. */
 const windups = new WeakMap<Squad, Set<number>>();
 const windupsOf = (sq: Squad): Set<number> => {
   let s = windups.get(sq);
@@ -104,7 +120,7 @@ export class BanditActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  readonly health = new Health(BANDIT.hp);
+  readonly health = new Health(BANDIT_AI.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -162,6 +178,20 @@ export class BanditActor implements EnemyActor {
   private cooldown = 0;
   private rearmAt = -Infinity;
   private kdImmune = 0;
+  private flinchImmune = 0;
+  /** A stand-up's deadline: no swing before it, whatever happens meanwhile (S2). */
+  private standUpUntil = -Infinity;
+  // S4 stuck detection
+  private bestDist = Infinity;
+  private noProgressT = 0;
+  private stuckTries = 0;
+  private detour: Vec3 | null = null;
+  private detourUntil = -Infinity;
+  private holdUntil = -Infinity;
+  private holdAnchor: Vec3 | null = null;
+  private stallT = 0;
+  /** Longest continuous stall (s) seen: pressing toward a goal without moving, not attacking / holding (tests). */
+  maxStall = 0;
   private now = 0;
   // vault (a henchman arriving over the palisade): kinematic arc from → to
   private vaultFrom: Vec3 | null = null;
@@ -277,18 +307,18 @@ export class BanditActor implements EnemyActor {
     this.flourish = busy ? 0 : BANDIT_AI.alertFlourish;
     if (at && distXZ(at, this.pos) > 0.3) this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
-    if (this.seated) this.standUp();
+    if (this.seated) this.standUp(ctx.time);
     if (reason !== 'group' && reason !== 'boss' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
   private becomeSearching(ctx: SimContext): void {
-    this.abortSwing();
+    this.abortSwing(true);
     this.meter = 0.5;
     this.searchT = 0;
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
   private becomeUnaware(ctx: SimContext): void {
-    this.abortSwing();
+    this.abortSwing(true);
     this.meter = 0;
     this.stim = null;
     this.bodyAt = null;
@@ -297,7 +327,15 @@ export class BanditActor implements EnemyActor {
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (this.dead) return;
-    if (reason === 'group' || reason === 'hit' || reason === 'boss') {
+    if (reason === 'group') {
+      // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
+      // never a relay older than what this bandit already knows (S3)
+      const sq = this.squad;
+      if (sq?.center && Math.hypot(sq.center.x - at.x, sq.center.z - at.z) < 0.01) this.relay(ctx, sq.center, sq.centerTime);
+      else this.relay(ctx, at, -Infinity);
+      return;
+    }
+    if (reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
       return;
     }
@@ -311,7 +349,19 @@ export class BanditActor implements EnemyActor {
     this.becomeSuspicious(ctx, at, reason);
   }
 
-  // ---------------------------------------------------------------- hits: flinch on everything
+  /** A relayed observation stamped with when it was OBSERVED: alert, learning it only if it is newer than its own. */
+  relay(ctx: SimContext, at: Vec3, observedAt: number): void {
+    if (this.dead) return;
+    const sq = this.squad;
+    if (sq?.center && sq.centerTime > observedAt) {
+      at = sq.center;
+      observedAt = sq.centerTime;
+    }
+    if (observedAt === -Infinity && this.lastKnown) this.becomeAlert(ctx, 'group', null);
+    else this.becomeAlert(ctx, 'group', at, observedAt === -Infinity ? ctx.time : observedAt);
+  }
+
+  // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead) return NO_HIT;
     if (this.action === 'vault') return NO_HIT; // in the air over the palisade: not there yet
@@ -331,15 +381,22 @@ export class BanditActor implements EnemyActor {
     if (this.action === 'down' || this.action === 'getUp') return { applied: true, damage: r.damage, killed: false };
     // the slide attack's leg cut: knocked down, unless immune (then it only flinches)
     if (isLegSweep(hit) && this.kdImmune <= 0) {
-      this.abortSwing();
+      this.abortSwing(true);
       this.setAction('down', KNOCKDOWN.down);
       this.vel.x = hit.knockback.x;
       this.vel.z = hit.knockback.z;
       this.pushing = true;
       return { applied: true, damage: r.damage, killed: false, staggered: true };
     }
-    // every other hit interrupts: heavy → stagger, light → a flinch (restarted by each hit: no committed strikes)
-    this.abortSwing();
+    // a heavy hit or a hard push (sprint slash, fire burst, finisher, spin, drop) always interrupts: a stagger / flinch
+    const push = Math.hypot(hit.knockback.x, hit.knockback.z) >= BANDIT_AI.pushFlinch;
+    const strong = hit.heavy || push || hit.kind === 'drop';
+    if (!strong) {
+      // light: no flinch while flinching, inside the flinch immunity, or once the swing is committed — damage only
+      const committed = this.committedSwing();
+      if (this.action === 'hurt' || this.action === 'stagger' || this.flinchImmune > 0 || committed) return { applied: true, damage: r.damage, killed: false };
+    }
+    this.abortSwing(true);
     this.flourish = 0;
     this.setAction(hit.heavy ? 'stagger' : 'hurt', hit.heavy ? NINJA.staggerTime : NINJA.hurtTime);
     this.vel = { x: hit.knockback.x, y: Math.max(this.vel.y, Math.min(hit.knockback.y, 4)), z: hit.knockback.z };
@@ -348,7 +405,8 @@ export class BanditActor implements EnemyActor {
   }
 
   private die(silent: boolean, hit: HitInfo | null): void {
-    this.abortSwing();
+    this.abortSwing(true);
+    this.squad?.cancelSlash(this.id);
     this.endAction();
     this.dead = true;
     this.assassinated = silent;
@@ -383,12 +441,19 @@ export class BanditActor implements EnemyActor {
     this.lastKnown = null;
     this.lastKnownTime = -Infinity;
     this.becomeUnaware(ctx);
+    this.ignoreBodies(ctx);
     this.health.reset();
+  }
+  /** Corpses lying around now are old news (a henchman refilled / stood down after a reset): never alarms about them. */
+  ignoreBodies(ctx: SimContext): void {
+    for (const a of ctx.actors) if (!a.alive() && hasCorpse(a)) this.bodiesSeen.add(a.id);
+    this.bodyAt = null;
   }
   /** Leave without a corpse (an extra henchman on an arena reset). */
   despawn(): void {
     if (this.dead) return;
-    this.abortSwing();
+    this.abortSwing(true);
+    this.squad?.cancelSlash(this.id);
     this.endAction();
     this.dead = true;
     this.gone = true;
@@ -423,6 +488,7 @@ export class BanditActor implements EnemyActor {
     }
     this.flourish = Math.max(0, this.flourish - dt);
     this.kdImmune = Math.max(0, this.kdImmune - dt);
+    this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.action !== 'vault') this.perceive(ctx);
     if (this.shoutIn !== null) {
@@ -473,7 +539,7 @@ export class BanditActor implements EnemyActor {
     this.playerId = p ? p.id : null;
     if (!p) {
       this.sinceSeen += dt;
-      if (this.action === 'windup') this.abortSwing(true);
+      if (this.action === 'windup' || this.action === 'active') this.abortSwing(true);
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
@@ -554,13 +620,23 @@ export class BanditActor implements EnemyActor {
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
       if (dist3(a.pos, this.pos) > NINJA.groupAlertRange) continue;
-      if (a instanceof NinjaActor) a.relay(ctx, at, observedAt);
+      if (a instanceof NinjaActor || a instanceof BanditActor) a.relay(ctx, at, observedAt);
       else a.notice(ctx, at, 'group');
     }
   }
 
   // ---------------------------------------------------------------- on foot
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    if (hazardFor(ctx.physics, this.pos, R, H)) {
+      // standing in a hazard (knocked there, spawned there): the steerer refuses every probe — walk straight out
+      const dx = goal.x - this.pos.x;
+      const dz = goal.z - this.pos.z;
+      const l = Math.hypot(dx, dz);
+      if (l <= arrive) return 'arrived';
+      this.wish = { x: (dx / l) * speed, z: (dz / l) * speed };
+      this.wantYaw = Math.atan2(dx, dz);
+      return 'moving';
+    }
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed * this.variance.speed, arrive, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
@@ -612,7 +688,7 @@ export class BanditActor implements EnemyActor {
       this.wantYaw = yawToward(this.pos, stim);
       this.seatedSusp += ctx.dt;
       this.suspTime += ctx.dt;
-      if (this.seatedSusp >= BANDIT_AI.sitStandAfter || this.bodyAt) this.standUp();
+      if (this.seatedSusp >= BANDIT_AI.sitStandAfter || this.bodyAt) this.standUp(ctx.time);
       else if (this.suspTime >= NINJA.suspiciousTime) this.becomeUnaware(ctx);
       return;
     }
@@ -679,12 +755,142 @@ export class BanditActor implements EnemyActor {
       this.wantYaw = want;
       return;
     }
-    if (this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) return;
+    // SPREAD: a second bandit swings only from ≥ spreadDeg round the player from one already swinging; it flanks first
+    const spread = this.flankGoal(ctx, tp);
+    const flank = spread?.goal ?? null;
+    if (spread && !flank) {
+      // no standable flank right now: it waits its turn where it is (no swing, no pressing)
+      this.releaseMelee();
+      this.wantYaw = want;
+      return;
+    }
+    if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
+      this.resetStuck();
+      return;
+    }
     const sq = this.squad!;
     const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
     const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT_AI.holdDistance;
-    if (dxz > stop + 0.15) this.moveTo(ctx, tp, dxz > 5 ? BANDIT.chaseSpeed : Math.min(BANDIT.chaseSpeed, 4.5), stop);
-    this.wantYaw = want;
+    // S4: stuck → detours, then a hold at range
+    if (ctx.time < this.holdUntil && this.holdAnchor && distXZ(this.holdAnchor, tp) < BANDIT_AI.holdMoved) {
+      if (dxz < BANDIT_AI.holdRange - 0.5) this.moveTo(ctx, { x: this.pos.x + (this.pos.x - tp.x), y: this.pos.y, z: this.pos.z + (this.pos.z - tp.z) }, BANDIT.walkSpeed, 0.2);
+      this.wantYaw = want;
+      return;
+    }
+    if (this.holdAnchor) {
+      this.holdAnchor = null;
+      this.resetStuck();
+    }
+    if (this.detour && ctx.time < this.detourUntil) {
+      if (this.moveTo(ctx, this.detour, BANDIT.chaseSpeed, 0.5) !== 'moving') this.detour = null;
+      this.trackStall(ctx);
+      return;
+    }
+    this.detour = null;
+    const goal = flank ?? tp;
+    if (flank || dxz > stop + 0.15) {
+      const r = this.moveTo(ctx, goal, dxz > 5 ? BANDIT.chaseSpeed : Math.min(BANDIT.chaseSpeed, 4.5), flank ? 0.4 : stop);
+      if (r === 'blocked') this.noProgressT += ctx.dt; // a refused path counts double toward the detour
+      this.trackProgress(ctx, flank ?? tp, flank ? distXZ(this.pos, flank) : dxz);
+      this.trackStall(ctx);
+    } else this.resetStuck();
+    this.wantYaw = flank && distXZ(this.pos, flank) > 0.6 ? this.wantYaw : want;
+  }
+
+  /** Bandits of its squad currently winding up or striking (not itself). */
+  private swingingMates(ctx: SimContext): Actor[] {
+    const sq = this.squad!;
+    const out: Actor[] = [];
+    for (const id of windupsOf(sq)) {
+      if (id === this.id) continue;
+      const a = ctx.actors.find((x) => x.id === id);
+      if (a && a.alive()) out.push(a);
+    }
+    return out;
+  }
+
+  /**
+   * SPREAD: while a squad-mate is swinging and this bandit stands within spreadDeg of it round the player, the point to
+   * walk to first (≥ spreadDeg away round the player, at its engage distance, on the nearer side); null when clear.
+   */
+  private flankGoal(ctx: SimContext, tp: Vec3): { goal: Vec3 | null } | null {
+    const mates = this.swingingMates(ctx);
+    if (!mates.length) return null;
+    const mine = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
+    const need = deg(BANDIT_AI.spreadDeg);
+    const clear = (b: number) => mates.every((m) => Math.abs(angleDiff(b, Math.atan2(m.pos.x - tp.x, m.pos.z - tp.z))) >= need - 1e-6);
+    if (clear(mine)) return null;
+    const base = Math.atan2(mates[0].pos.x - tp.x, mates[0].pos.z - tp.z);
+    const r = BANDIT_AI.engageDistance + 0.2;
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const side of [1, -1])
+      for (const extra of [0, 20, 40]) {
+        const b = base + side * (need + deg(extra));
+        if (!clear(b)) continue;
+        const q = standable(ctx.physics, tp.x + Math.sin(b) * r, tp.z + Math.cos(b) * r, this.pos.y, R, H);
+        if (!q || !this.reachable(ctx, q)) continue;
+        const d = Math.abs(angleDiff(mine, b));
+        if (d < bestD) {
+          bestD = d;
+          best = q;
+        }
+      }
+    return { goal: best };
+  }
+
+  /** A side goal it can walk to: on its own level (± 1 m), supported, a clear line at knee height. */
+  private reachable(ctx: SimContext, q: Vec3): boolean {
+    if (Math.abs(q.y - this.pos.y) > 1.0) return false;
+    if (!this.supported(ctx, this.pos, q.x, q.z)) return false;
+    return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.6, z: this.pos.z }, { x: q.x, y: q.y + 0.6, z: q.z });
+  }
+
+  private resetStuck(): void {
+    this.bestDist = Infinity;
+    this.noProgressT = 0;
+    this.stuckTries = 0;
+    this.stallT = 0;
+  }
+  /** No progress toward the player for stuckTime → a detour to another side; after detourTries → hold at range. */
+  private trackProgress(ctx: SimContext, tp: Vec3, d: number): void {
+    if (d < this.bestDist - BANDIT_AI.stuckProgress) {
+      this.bestDist = d;
+      this.noProgressT = 0;
+      return;
+    }
+    this.noProgressT += ctx.dt;
+    if (this.noProgressT < BANDIT_AI.stuckTime) return;
+    this.noProgressT = 0;
+    this.bestDist = d;
+    this.stuckTries++;
+    if (this.stuckTries > BANDIT_AI.detourTries) {
+      this.holdUntil = ctx.time + BANDIT_AI.holdTime;
+      this.holdAnchor = { ...tp };
+      this.detour = null;
+      return;
+    }
+    // a detour: step back and round to the side (alternating), on safe ground
+    const away = Math.atan2(this.pos.x - tp.x, this.pos.z - tp.z);
+    const side = this.stuckTries % 2 ? 1 : -1;
+    for (const a of [70, 110, 40, 150]) {
+      const b = away + side * deg(a);
+      const q = standable(ctx.physics, tp.x + Math.sin(b) * Math.max(3.5, d), tp.z + Math.cos(b) * Math.max(3.5, d), this.pos.y, R, H);
+      if (!q || !this.reachable(ctx, q)) continue;
+      this.detour = q;
+      this.detourUntil = ctx.time + BANDIT_AI.detourTime;
+      this.steer.resetEpisode();
+      return;
+    }
+  }
+  /** Stall metric: pressing toward a goal while barely moving. */
+  private trackStall(ctx: SimContext): void {
+    const want = Math.hypot(this.wish.x, this.wish.z);
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (want > 1 && sp < 0.3 && this.action === 'none') {
+      this.stallT += ctx.dt;
+      this.maxStall = Math.max(this.maxStall, this.stallT);
+    } else this.stallT = 0;
   }
 
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
@@ -692,6 +898,7 @@ export class BanditActor implements EnemyActor {
     const sq = this.squad!;
     const landAt = ctx.time + SWING.telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
+    if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
     if (w.size >= BANDIT.maxWindups) return false;
@@ -723,7 +930,6 @@ export class BanditActor implements EnemyActor {
           }
         }
         if (done) {
-          this.windupDone();
           this.attackYaw = this.yaw;
           this.setAction('active', SWING.active);
           this.strike(ctx, true);
@@ -733,6 +939,10 @@ export class BanditActor implements EnemyActor {
       case 'active':
         if (!done) this.strike(ctx, false);
         else {
+          // the swing is over: its slot (S1), token and place in the squad's swinging set go back
+          // TODO(S5): reserve the swing's whole active interval once Squad.reserveInterval is on main
+          this.windupDone();
+          this.squad?.cancelSlash(this.id);
           this.releaseMelee();
           this.rearmAt = ctx.time + BANDIT_AI.rearm;
           this.setAction('recover', SWING.recover);
@@ -745,6 +955,15 @@ export class BanditActor implements EnemyActor {
         }
         break;
       case 'hurt':
+        if (done) {
+          this.endAction();
+          this.flinchImmune = BANDIT_AI.flinchImmunity;
+          if (BANDIT_AI.retaliate) {
+            this.cooldown = 0;
+            this.rearmAt = -Infinity;
+          }
+        }
+        break;
       case 'stagger':
       case 'standUp':
         if (done) this.endAction();
@@ -821,12 +1040,18 @@ export class BanditActor implements EnemyActor {
   private releaseMelee(): void {
     this.squad?.releaseMelee(this.id);
   }
-  private standUp(): void {
+  private standUp(time: number): void {
     if (!this.seated) return;
     this.seated = false;
     this.seatedSusp = 0;
     this.flourish = 0;
     this.setAction('standUp', BANDIT.sitStandUp);
+    this.standUpUntil = time + BANDIT.sitStandUp;
+  }
+
+  /** Past BANDIT_AI.commitFrac of its tell (or striking): a light hit no longer stops the swing. */
+  committedSwing(): boolean {
+    return (this.action === 'windup' && this.actionT >= BANDIT_AI.commitFrac * SWING.telegraph - 1e-9) || this.action === 'active';
   }
 
   // ---------------------------------------------------------------- body
@@ -860,9 +1085,10 @@ export class BanditActor implements EnemyActor {
       if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
     }
     if (!this.dead) {
+      // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.supported(ctx, before, this.pos.x, this.pos.z) && this.supported(ctx, before, before.x, before.z)) this.pos = before;
+      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before)) this.setPos(before);
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
     if (this.vel.x !== 0 || this.vel.z !== 0) {
@@ -881,7 +1107,24 @@ export class BanditActor implements EnemyActor {
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    const opts = { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown };
+    const before = { ...this.pos };
+    const velBefore = { ...this.vel };
+    let c = ctx.physics.moveAndCollide(body, dt, opts);
+    // B1: validate where collision LEFT the body (a wall can clip one axis and slide it into a hazard): unsafe → back,
+    // and retry with the vertical component only. A body already in such a place is never trapped (safeMove).
+    if (!this.dead && !this.safeMove(ctx, before)) {
+      this.setPos(before);
+      this.vel.x = 0;
+      this.vel.z = 0;
+      this.vel.y = velBefore.y;
+      this.pushing = false;
+      c = ctx.physics.moveAndCollide(body, dt, opts);
+      if (!this.safeMove(ctx, before)) {
+        this.setPos(before);
+        this.vel.y = 0;
+      }
+    }
     this.grounded = c.grounded;
     this.steer.observeWalls(c.walls);
     if (this.dead) return;
@@ -901,6 +1144,26 @@ export class BanditActor implements EnemyActor {
 
   private supported(ctx: SimContext, from: Vec3, x: number, z: number): boolean {
     return supportedAt(ctx.physics, from, x, z, R, H, BANDIT_AI.maxDrop);
+  }
+
+  /** Move the body in place (the motor's Body shares this.pos). */
+  private setPos(p: Vec3): void {
+    this.pos.x = p.x;
+    this.pos.y = p.y;
+    this.pos.z = p.z;
+  }
+
+  /** Is the RESOLVED pose `p` safe coming from `from`: no hazard overlap, and its support at most maxDrop below the support it left? */
+  private safePose(ctx: SimContext, from: Vec3, p: Vec3): boolean {
+    if (hazardFor(ctx.physics, p, R, H)) return false;
+    const gFrom = ctx.physics.groundHeight(from.x, from.z, from.y + MOVE.stepHeight + 0.05).y;
+    const gNew = ctx.physics.groundHeight(p.x, p.z, Math.max(p.y, from.y) + MOVE.stepHeight + 0.05).y;
+    return gFrom - gNew <= BANDIT_AI.maxDrop + 1e-6;
+  }
+  /** The move from `before` to the current pose is acceptable (or `before` itself was already unsafe: never trapped). */
+  private safeMove(ctx: SimContext, before: Vec3): boolean {
+    if (this.safePose(ctx, this.pos, this.pos) && this.safePose(ctx, before, this.pos)) return true;
+    return !this.safePose(ctx, before, before);
   }
 
   // ---------------------------------------------------------------- view
@@ -978,9 +1241,15 @@ export class BanditActor implements EnemyActor {
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.gone ? { presence: 0 } : {}),
-      ...(this.action === 'windup' ? { telegraph: 'slash' as const } : {}),
+      ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };
+  }
+
+  /** Tests: a knockback push of `vel` (m/s) right now, as a hit would give it. */
+  debugPush(vel: Vec3): void {
+    this.vel = { ...vel };
+    this.pushing = true;
   }
 
   /** Tests / POC: alert and start a swing at the player now (squad rules still apply; returns whether it started). */
@@ -994,6 +1263,7 @@ export class BanditActor implements EnemyActor {
     this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
     this.cooldown = 0;
     this.rearmAt = -Infinity;
+    this.standUpUntil = -Infinity;
     if (!this.startSwing(ctx, p.pos)) return false;
     this.actionT = -ctx.dt; // called between steps: the next step's tick is the wind-up's first
     return true;

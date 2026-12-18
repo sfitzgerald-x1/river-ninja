@@ -10,12 +10,13 @@ import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
-import { byClass, spawnEnemies, type ShurikenFactory } from '../shared/enemy';
+import { byClass, spawnEnemies, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import { isBandit, type BanditActor } from './bandit';
 import { hazardFor } from './common';
 import { createBandit } from './index';
+import { GateController } from '../../core/gates';
 
 export interface Logged {
   type: keyof GameEvents;
@@ -23,13 +24,18 @@ export interface Logged {
   time: number;
 }
 
+export interface WorldOptions {
+  /** Per-tick body check (default on). */
+  check?: boolean;
+  /** Factory for `kind: 'shogun'` spawns (the King's specs pass theirs). */
+  shogun?: EnemyFactory;
+}
+
 export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
 export function spawn(id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}, cls: NinjaClass = 'bandit'): EnemySpawn {
   return { id, kind: 'ninja', class: cls, pos, yaw, groupId: 1, ...extra };
 }
 
-/** Extra factories (the King's module registers its shogun factory here so this kit has no import cycle). */
-export const factories: { shogun?: (s: EnemySpawn, l: Level, d: { shuriken: ShurikenFactory }) => import('../shared/enemy').EnemyActor } = {};
 
 /**
  * Per-tick invariant (spec rule): no living bandit-module actor is ever inside solid geometry or in a hazard zone.
@@ -49,20 +55,22 @@ export function checkBodies(sim: Sim): void {
   }
 }
 
-function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory, opts: { check?: boolean } = {}) {
+function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory, opts: WorldOptions = {}) {
   const sim = new Sim(level);
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   sim.add(player); // player FIRST
   level.spawns.enemies = spawns;
   const enemies: Actor[] = [];
-  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), ...(factories.shogun ? { shogun: factories.shogun } : {}) }, { shuriken }, (a) => {
+  const gates = new GateController(sim);
+  spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), ...(opts.shogun ? { shogun: opts.shogun } : {}) }, { shuriken }, (a) => {
     enemies.push(a);
     sim.add(a);
   });
   const check = opts.check ?? true;
   const step = (input: InputState = emptyInput(), dt = FIXED_DT) => {
     sim.step(input, dt);
+    gates.step();
     if (check) checkBodies(sim);
   };
   const run = (seconds: number, input: InputState | ((t: number) => InputState | void) = emptyInput(), each?: () => void) => {
@@ -76,14 +84,14 @@ function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player
   const events = (type: keyof GameEvents, filter: (p: Record<string, unknown>) => boolean = () => true) => log.filter((e) => e.type === type && filter(e.p));
   /** Every bandit in the sim (level-spawned and henchmen the King added). */
   const bandits = () => sim.actors.filter(isBandit) as BanditActor[];
-  return { sim, log, player, enemies, bandits, step, run, ctx, events };
+  return { sim, log, player, enemies, bandits, gates, step, run, ctx, events };
 }
 
-export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatLevel(), playerYaw = 0, opts: { check?: boolean } = {}) {
+export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatLevel(), playerYaw = 0, opts: WorldOptions = {}) {
   return world(spawns, level, new StubPlayer({ spawn: playerAt, yaw: playerYaw }), stubShuriken, opts);
 }
 /** The REAL player (createPlayer) wired to the REAL combat kit; projectiles from the kit's factory. */
-export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatLevel(), playerYaw = 0, opts: { check?: boolean } = {}) {
+export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatLevel(), playerYaw = 0, opts: WorldOptions = {}) {
   const kit = createCombatKit();
   return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat }), kit.shuriken, opts);
 }

@@ -11,7 +11,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { hasCorpse } from '../shared/enemy';
 import { findAssassinationTarget, type StealthProfile } from '../shared/perception';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
-import { BANDIT, KNOCKDOWN, NINJA } from '../shared/tuning';
+import { BANDIT, COMBAT, KNOCKDOWN, NINJA } from '../shared/tuning';
 import { BANDIT_AI, type BanditActor } from './bandit';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN } from './common';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone, type World } from './testkit';
@@ -40,12 +40,12 @@ function countWhile(w: World, pred: () => boolean, input?: () => ReturnType<type
 }
 
 describe('bandit grunt: identity', () => {
-  it("is a 'ninja' of class 'bandit' with BANDIT.hp, leaves a corpse that expires after NINJA.corpseTime", () => {
+  it("is a 'ninja' of class 'bandit' with BANDIT_AI.hp (proposed for BANDIT.hp), leaves a corpse that expires after NINJA.corpseTime", () => {
     const { w, b } = duel(5);
     const v = b.view();
     expect(v.kind).toBe('ninja');
     expect(v.ninjaClass).toBe('bandit');
-    expect(b.maxHp()).toBe(BANDIT.hp);
+    expect(b.maxHp()).toBe(BANDIT_AI.hp);
     expect(hasCorpse(b)).toBe(true);
     hitBandit(w, b, 'swipe', 100);
     expect(b.alive()).toBe(false);
@@ -57,7 +57,7 @@ describe('bandit grunt: identity', () => {
 });
 
 describe('bandit grunt: the swing', () => {
-  it(`telegraph 'slash' of ${S.telegraph} s, view.telegraph only in the wind-up, never telegraphCommitted; a standing player loses ${S.damage} pip; recovery ${S.recover} s`, () => {
+  it(`telegraph 'slash' of ${S.telegraph} s, view.telegraph only in the wind-up, telegraphCommitted from ${BANDIT_AI.commitFrac * 100} % of it; a standing player loses ${S.damage} pip; recovery ${S.recover} s`, () => {
     const { w, b } = duel(1.8);
     expect(b.debugStartSwing(w.ctx())).toBe(true);
     const tele = w.events('enemyTelegraph', (p) => p.enemyId === b.id).at(-1)!;
@@ -67,7 +67,7 @@ describe('bandit grunt: the swing', () => {
     while (b.debug().action === 'windup') {
       const v = b.view();
       expect(v.telegraph).toBe('slash');
-      expect(v.telegraphCommitted).toBeUndefined();
+      expect(v.telegraphCommitted).toBe(b.committedSwing() ? true : undefined);
       expect(v.attackPhase).toBe('startup');
       w.step();
       wind++;
@@ -138,10 +138,10 @@ describe('bandit grunt: the swing', () => {
 });
 
 describe('bandit grunt: reactions', () => {
-  it('FLINCHES on every light hit — even late in the wind-up: no strike, the slash slot and the token go back', () => {
+  it('FLINCHES on a light hit before its commit point: no strike, the slash slot and the token go back', () => {
     const { w, b } = duel(1.8);
     b.debugStartSwing(w.ctx());
-    w.run(S.telegraph * 0.9);
+    w.run(S.telegraph * 0.4);
     const sq = squadFor(w.sim.physics, 1);
     expect(sq.melee.has(b.id)).toBe(true);
     hitBandit(w, b, 'swipe', 5);
@@ -150,7 +150,10 @@ describe('bandit grunt: reactions', () => {
     expect(sq.canSlash(999, w.sim.time + S.telegraph * 0.1)).toBe(true);
     w.run(0.5);
     expect(banditHits(w, b)).toHaveLength(0);
-    // a second light hit after the flinch flinches it again (no immunity)
+    // a light hit inside the flinch immunity damages but does not flinch it; after it, it flinches again
+    hitBandit(w, b, 'swipe', 5);
+    expect(b.debug().action).not.toBe('hurt');
+    w.run(BANDIT_AI.flinchImmunity);
     hitBandit(w, b, 'swipe', 5);
     expect(b.debug().action).toBe('hurt');
   });
@@ -392,8 +395,8 @@ describe('bandit grunt: footing, chase, determinism, cost', () => {
     if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RN_BENCH === '1') expect(ms).toBeLessThan(0.5);
   });
 
-  it('BANDIT_AI keeps the hold distance inside the player reach (no ring discipline) and the swing start inside its range', () => {
+  it('BANDIT_AI: waiting bandits hold just outside the player reach (G2: one swipe must not catch the pack); the swing starts inside its range', () => {
     expect(BANDIT_AI.swingStart).toBeLessThanOrEqual(S.range);
-    expect(BANDIT_AI.holdDistance).toBeLessThan(4.5);
+    expect(BANDIT_AI.holdDistance).toBeGreaterThan(COMBAT.swipes[0].radius + 2 * 0.35);
   });
 });

@@ -41,12 +41,13 @@ export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height
  */
 export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number, radius: number, height: number, maxDrop: number): boolean {
   const g = phys.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
-  if (!Number.isFinite(g.y) || from.y - g.y > maxDrop) return false;
+  const tol = 0.02; // the feet rest a hair above their support: a drop of exactly maxDrop stays allowed
+  if (!Number.isFinite(g.y) || from.y - g.y > maxDrop + tol) return false;
   // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
     const bottom = steepDescentBottom(phys, x, z, { x: (x - from.x) / l, y: 0, z: (z - from.z) / l }, from.y + MOVE.stepHeight + 0.05);
-    if (from.y - bottom > maxDrop) return false;
+    if (from.y - bottom > maxDrop + tol) return false;
   }
   return !hazardFor(phys, { x, y: g.y, z }, radius, height);
 }
