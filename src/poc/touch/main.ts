@@ -8,6 +8,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
+import { createHeavy } from '../../mechanics/heavy';
 import { createPlayer } from '../../mechanics/player';
 import { buildHudView } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
@@ -45,7 +46,9 @@ const kit = createCombatKit();
 const player = createPlayer({ spawn: level.spawns.player, yaw: 0, combat: kit.combat });
 sim.add(player);
 const params = new URLSearchParams(location.search);
-if (params.has('target')) {
+if (params.has('heavy')) {
+  sim.add(createHeavy({ id: 901, kind: 'ninja', class: 'heavy', groupId: 1, pos: { x: -2.3, y: 0, z: 38 }, yaw: 0 }, level, kit));
+} else if (params.has('target')) {
   sim.add(createNinja({ id: 900, kind: 'ninja', groupId: 1, pos: { x: -1.6, y: 0, z: 35.3 }, yaw: 0 }, level, kit));
 }
 const camera = new ThirdPersonCamera();
@@ -69,12 +72,13 @@ const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
   'Left: drag to move. Push to the rim or push twice to sprint.',
   'Right: drag to look, tap to slash or hold and release to spin.',
+  'Move to aim a light strike. Tap the sword for Heavy. Light, light, Heavy launches.',
   'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
   'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
   'Gold seals: Berserk protects for 5 s. Tap Fire for a blast (3 charges).',
   'Phase: push the stick to teleport (½), or stay still for invisibility (1). Preview shows timers only.',
 ]);
-help.querySelector('.hint')!.innerHTML = '<a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
+help.querySelector('.hint')!.innerHTML = '<a href="?heavy&abilities">Samurai</a> · <a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
 help.id = 'help';
 help.classList.toggle('hidden', touch.active);
 const syncGuide = () => guide.setAttribute('aria-expanded', String(!help.classList.contains('hidden')));
