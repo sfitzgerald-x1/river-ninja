@@ -773,8 +773,9 @@ export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
   /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …). */
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>): void;
-  /** Per frame: animate water/foliage, stream detail near the camera. */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
+  /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
+   *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
   /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
   setGateClosed?(fortId: number, closed: boolean): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
@@ -799,6 +800,10 @@ export interface CharacterRenderer {
   /** Create/update/remove one model per view id; advance secondary motion (scarf cloth). Called once per rendered frame. */
   sync(views: readonly CharacterView[], dt: number, time: number): void;
   syncProjectiles(projectiles: readonly ProjectileView[], dt: number, time: number): void;
+  /** Optional: the local ground (terrain or a solid top) under a point, so poses that lie on the ground (knockdown,
+   *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
+   *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
+  setGroundSampler?(sample: GroundSampler): void;
   dispose(): void;
 }
 
