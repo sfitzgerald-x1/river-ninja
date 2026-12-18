@@ -1304,23 +1304,32 @@ export class PhantomActor implements EnemyActor {
     if (!this.dead && !reacting) this.yaw = wrapAngle(dampAngle(this.yaw, this.wantYaw, NINJA.turnRate, dt));
     this.vel.y = applyGravity(this.vel.y, dt);
     const pre = { ...this.pos };
+    const preVy = this.vel.y; // post-gravity: the vertical-only retry starts from it, not from the rejected pass
     const wasGrounded = this.grounded;
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     let c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    let rejected: { x: number; z: number } | null = null;
     // FORCED-DISPLACEMENT GUARD on the COLLISION-RESOLVED position (knockback, sprint push, fire push, a stopped leap,
     // walking): a step that would leave its support more than FORCED_DROP_MAX below where it stood, or put its support or
     // body in deep water / a kill volume, is undone and retried with vertical motion only (a low step is fine; a perch
     // or a riverbank is not)
     if (!this.dead && (this.pos.x !== pre.x || this.pos.z !== pre.z) && !this.displacementOk(ctx, pre)) {
+      const mx = this.pos.x - pre.x;
+      const mz = this.pos.z - pre.z;
+      const ml = Math.hypot(mx, mz) || 1;
+      rejected = { x: mx / ml, z: mz / ml };
       this.pos.x = pre.x;
       this.pos.y = pre.y;
       this.pos.z = pre.z;
       this.vel.x = 0;
+      this.vel.y = preVy;
       this.vel.z = 0;
       c = ctx.physics.moveAndCollide(body, dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     }
     this.grounded = c.grounded;
-    this.steer.observeWalls(c.walls);
+    // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
+    // on an unreachable waypoint — instead of pushing at the drop forever
+    this.steer.observeWalls(rejected ? [...c.walls, { normal: { x: -rejected.x, y: 0, z: -rejected.z }, solid: null }] : c.walls);
     if (this.dead) return;
     if (ctx.physics.inZone(this.bounds(), 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2) {
       this.health.damage(this.health.hp);
