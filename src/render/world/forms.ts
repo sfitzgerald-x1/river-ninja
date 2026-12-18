@@ -171,10 +171,43 @@ export class Forms extends Architecture {
     }
   }
 
-  solid(s: Solid) {
+  private footing(r:number,bottom:number,ground?:Heightfield) {
+    // Cell corners and the boundary of the bounding square bound all
+    // bilinear heights across the footprint, even on a grid crease.
+    const {x,z}=this.origin;
+    if(ground) {
+      const {originX,originZ,cellSize}=ground.data;
+      const cuts=(c:number,o:number)=>{
+        const values=[c-r,c+r];
+        for(let i=Math.ceil((c-r-o)/cellSize);o+i*cellSize<c+r;i++) values.push(o+i*cellSize);
+        return values;
+      };
+      const zs=cuts(z,originZ);
+      for(const px of cuts(x,originX)) for(const pz of zs) bottom=Math.min(bottom,ground.height(px,pz)-.075);
+    }
+    return bottom;
+  }
+
+  private lanternFoot(seed:number,ground?:Heightfield) {
+    const y=this.origin.y;
+    const bottom=this.footing(.49*this.scale,y-.21*this.scale,ground);
+    this.toro(seed,(bottom-y)/this.scale);
+  }
+
+  solid(s: Solid, ground?:Heightfield) {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    // Draw the complete lantern from the shaft. The rim and cap only
+    // supply the two landing heights of the same carved stone.
+    if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
+    if(s.tag==='toro' && s.shape==='cylinder') {
+      this.scale=Math.min(w,d)/.44;
+      // The swept rim blocks from 2 m up, above the uphill approach.
+      this.origin.y=b.y-2*this.scale;
+      this.lanternFoot(s.id,ground);
+      return;
+    }
     if (this.landmark(s,w,h,d)) return;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
@@ -620,6 +653,15 @@ export class Forms extends Architecture {
       }
     }
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
+    if(d.kind==='stoneLantern' && d.tag==='toro') {
+      // The cylinder owns the full-height lantern. Legacy decor can only
+      // suggest a low wayside light, never an uncollidable pillar.
+      if(posts.some(({tag,shape,box:{min,max}})=>tag==='toro' && shape==='cylinder' && Math.abs((min.x+max.x)/2-d.pos.x)<.002 &&
+        Math.abs((min.z+max.z)/2-d.pos.z)<.002)) return;
+      this.scale=Math.min(.36,d.scale);
+      if(this.scale>0) this.lanternFoot(d.seed,ground);
+      return;
+    }
     if (this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
@@ -646,6 +688,7 @@ export class Forms extends Architecture {
         let sink=0;
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
+        if(edging && r.chance(.25)) sink+=this.scale*r.range(.06,.14);
         const start=this.points.length;
         this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
         for(let i=start;i<this.points.length;i+=3) {

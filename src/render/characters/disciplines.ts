@@ -12,6 +12,11 @@ const sides = [-1, 1];
 // bosses' pose language. Only move bones and props here: never the motor,
 // actor root, portal position or levitation height.
 export class Disciplines {
+  // Last displayed draw coordinates, frozen at recovery entry. A wall
+  // can end a dash anywhere along its arc, including before contact.
+  private stowed = 0;
+  private extended = 0;
+  private follow = 0;
   private point = new T.Vector3();
   private pole = new T.Vector3();
   private dir = new T.Vector3();
@@ -128,7 +133,7 @@ export class Disciplines {
     const a = v.anim,
       p = v.animProgress;
     const king = v.boss === 'banditKing',
-      fan = v.boss === 'dragonEmpress';
+      empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
@@ -148,6 +153,45 @@ export class Disciplines {
       // Solving the arms refreshed both child prop matrices.
       sword.matrixWorld.makeScale(0, 0, 0);
       offhand.matrixWorld.makeScale(0, 0, 0);
+      return;
+    }
+    if (empress) {
+      const air = !v.grounded;
+      const { lift, sweep, arc } = rig.silks!;
+      const cut = a === 'attack' ? Math.sin(10 * v.animTime) * (1 - smoothstep(0.6, 1, p)) : 0;
+      const wave = rig.silks!.wave;
+      for (const s of sides) {
+        const right = s < 0,
+          hand = right ? handR : handL;
+        if (a !== 'dead') {
+          this.point.set(
+            s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
+            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
+            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+          );
+          contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
+        }
+        if (air) {
+          const ankle = (right ? footR : footL).parent!;
+          this.point.set(s * 0.099, 0.11 + (right ? 0.132 : 0.357) * lift, (right ? -0.34 : 0.04) * lift);
+          contacts.solve(
+            ankle,
+            this.point,
+            false,
+            this.pole.set(0.21 * s, 0, 1),
+            this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
+          );
+        }
+        this.hold(
+          hand,
+          right ? sword : offhand,
+          k,
+          s * (0.78 - 0.48 * arc),
+          right ? 0.035 + 0.17 * (1 - lift) : -0.19 - 0.26 * (1 - lift),
+          0.66 + 0.31 * arc - (right ? 0 : 1.04 * (1 - lift)),
+        );
+      }
+      rig.silks!.dress(rig, v);
       return;
     }
     if (!rig.drawn && a !== 'levitate' && a !== 'cast') {
@@ -263,10 +307,46 @@ export class Disciplines {
           this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
         );
       }
-      if (fan) {
-        this.hold(handR, sword, k * 0.813, -0.747, 0.55 - 0.47 * release, 0.35, 0.76);
-        this.hold(handL, offhand, k * 0.813, 0.747, 0.55 - 0.47 * release, 0.35, -0.76);
-      } else sword.matrixWorld.makeScale(0, 0, 0);
+      sword.matrixWorld.makeScale(0, 0, 0);
+    } else if (v.boss === 'hollowRonin' && a !== 'dead' && a !== 'stagger') {
+      // Portal *tell* (not vanish) winds the blade towards the target.
+      // The swipe fires on attack tick zero, already in recovery time.
+      // Sweep a bearing instead of lerping opposite direction vectors:
+      // keep the blade outside the right sleeve, then in front of the haori.
+      const portal = a === 'portal' && v.telegraph === 'leap';
+      const load = preparing ? smoothstep(0, 0.66, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
+      const draw = portal ? smoothstep(0.56, 1, p) : a === 'thrust' ? smoothstep(0, 0.65, p) : 0;
+      if (a !== 'recover') {
+        this.extended = a === 'attack' ? 1 : draw;
+        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : a === 'thrust' ? smoothstep(0.65, 1, p) : 0;
+        this.stowed = load * (1 - draw);
+      }
+      const keep = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : 1;
+      const reach = this.extended * keep,
+        through = this.follow * keep,
+        stow = this.stowed * keep;
+      const angle = -0.93 - 0.64 * stow + 1.18 * reach + 0.91 * through;
+      this.point.set(
+        -0.435 - 0.065 * stow + 0.245 * reach + 0.28 * through,
+        0.536 + 0.14 * stow + 0.34 * reach - 0.095 * through,
+        0.449 - 0.052 * stow + 0.234 * reach - 0.102 * through,
+      );
+      contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
+      this.hold(
+        handR,
+        sword,
+        k * 0.981,
+        Math.sin(angle),
+        -0.435 + 0.57 * stow + 0.456 * reach - 0.17 * through,
+        Math.cos(angle),
+        0.32 - 1.71 * reach,
+      );
+      contacts.solve(
+        handL,
+        this.point.set(0.252 + 0.18 * reach, 0.65 + 0.19 * reach, 0.179 - 0.45 * reach),
+        false,
+        this.pole.set(1, -0.13, -0.86),
+      );
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;
@@ -295,18 +375,6 @@ export class Disciplines {
         -0.86 + 1.99 * draw,
         0.83,
       );
-    } else if (fan) {
-      if (a === 'idle') {
-        contacts.solve(
-          handR,
-          this.point.set(-0.36, 1.145, 0.273).multiplyScalar(k),
-          false,
-          this.pole.set(-1, -1, -0.3),
-        );
-        contacts.solve(handL, this.point.set(0.37, 1.016, 0.24).multiplyScalar(k), false, this.pole.set(1, -1, -0.3));
-      }
-      this.hold(handR, sword, k * 0.772, -0.84, 0.66, 0.094, 0.33);
-      this.hold(handL, offhand, k * 0.772, 0.84, 0.37, 0.15, -0.77);
     } else if (a === 'idle') {
       // A narrow, low guard, with a hand at the hip instead of a roar.
       const ronin = v.boss === 'hollowRonin';
