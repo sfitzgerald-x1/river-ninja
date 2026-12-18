@@ -14,6 +14,7 @@ import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
+import { describeError, guardRun, measureWindow } from '../../perf/window';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -82,10 +83,13 @@ const driver: Driver = {
   },
 };
 cap.driver = driver;
-cap.onDriverError = (e) => {
-  perf.error = String((e as Error)?.stack ?? e);
-  perf.done = true;
-};
+// A driver hook threw (instrument detaches the driver). Inside the scripted run the run's promise rejects on it, so its
+// `finally` cleanup (restoring the re-key counter) runs before completion is published by the outer catch; outside a
+// run there is nothing to clean up.
+const run = guardRun(cap, (e, inRun) => {
+  perf.error = `driver hook failed: ${describeError(e)}`;
+  if (!inRun) perf.done = true;
+});
 
 pocOverlay('River Ninja — performance probe', [
   'The real game, instrumented: frame time + CPU per system (sim/player, AI, physics, characters, world, VFX, HUD, scene render, post) and GPU time per pass',
@@ -146,17 +150,16 @@ void (async () => {
   cap.invulnerable = true;
   const player = cap.player!;
   const startFrame = probe.frame;
-  cap.rekeys.clear();
+  let rekeys = new Map<unknown, number>();
   const allocStart = probe.allocMB;
   const whereByFrame: { frame: number; where: string }[] = [];
   let s = 0;
   let y = player.pos.y;
   let lastSeg = -1;
   let held = 0;
-  let finished = false;
   let simT = 0;
   driver.beforeStep = (sm, dt) => {
-    if (finished) return;
+    if (run.finished) return;
     simT += dt;
     s = Math.min(rail.length, s + speed * dt);
     if (s >= rail.length) held += dt;
@@ -181,7 +184,7 @@ void (async () => {
     // the real player exposes yaw as a getter over its motor body
     const body = (player as unknown as { body?: { yaw?: number } }).body;
     if (body && typeof body.yaw === 'number') body.yaw = p.yaw;
-    if (held >= tail) finished = true;
+    if (s >= rail.length && held >= tail) run.finished = true; // tail=0: stop on arrival, not at the start
   };
   driver.beforeFollow = (cam) => {
     const p = rail.sample(s);
@@ -190,10 +193,14 @@ void (async () => {
     cam.pitch = l.pitch;
     return { autoYaw: null };
   };
-  await new Promise<void>((res) => {
-    const check = () => (finished ? res() : requestAnimationFrame(check));
-    check();
-  });
+  // program re-keys are counted only for the scripted run's window: installed here, removed in `finally` whether the
+  // run arrives or a driver hook fails (which rejects the run; the outer catch then publishes the error)
+  try {
+    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb));
+  } catch (e) {
+    // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
+    throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
+  }
   const end = probe.frame;
   const where = (f: number) => {
     let w = 'start';
@@ -213,15 +220,19 @@ void (async () => {
     }
   });
   const frameCount = Math.max(1, end - startFrame);
-  perf.rekeys = [...cap.rekeys]
+  perf.rekeys = [...rekeys]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 15)
-    .map(([m, n]) => ({ material: `${m.type}${m.name ? ':' + m.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount }));
+    .map(([m, n]) => {
+      const mat = m as { type: string; name: string };
+      return { material: `${mat.type}${mat.name ? ':' + mat.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount };
+    });
+  rekeys.clear(); // drop the material references
   perf.report = report;
   perf.csv = () => framesCsv(probe, startFrame, end);
   perf.done = true;
 })().catch((e) => {
-  perf.error = String(e?.stack ?? e);
+  perf.error = describeError(e);
   perf.done = true;
   console.error(e);
 });
