@@ -3620,6 +3620,37 @@ export class Motor implements MotorView {
     return b;
   }
 
+  /**
+   * P-ANCHORS: the nearest VALID return pose to the body — the current pose itself when it validates (placedSafe: the
+   * RETURN_POSE rules, and above the kill cutoff), else the nearest of the rings around it (0.5 m steps out to
+   * MOVE.safeReturnRadius), never more than LOCAL.returnMaxRise above the feet — and puts the motor's own anchors there:
+   * `shore` and `lastSafe` (the Player sets its checkpoint anchor from the result). Null — and nothing changes — when
+   * nothing near validates (the previous anchors stay, so the next hazard is never made lethal by this call).
+   */
+  resetReturnAnchors(ph: SimContext['physics']): Vec3 | null {
+    const floor = ph.level.bounds.min.y + 2;
+    const maxY = this.pos.y + LOCAL.returnMaxRise;
+    const ok = (c: Vec3) => {
+      const p = this.placedSafe(c, ph);
+      return p && p.y > floor && p.y <= maxY + 1e-9 ? p : null;
+    };
+    let pose = ok({ ...this.pos });
+    for (let r = 0.5; !pose && r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n && !pose; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const x = this.pos.x + Math.cos(a) * r;
+        const z = this.pos.z + Math.sin(a) * r;
+        pose = ok({ x, y: ph.groundHeight(x, z, this.pos.y + 1.5).y, z });
+      }
+    }
+    if (!pose) return null;
+    this.shore = { ...pose };
+    this.lastSafe = { ...pose };
+    this.checkpoint = { ...pose };
+    return pose;
+  }
+
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = this.placeBounded(c, ph);
