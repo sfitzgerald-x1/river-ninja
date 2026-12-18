@@ -667,6 +667,7 @@ export class PlayerCombat implements PlayerCombatModule {
           setVelXZ: { x: vx, z: vz },
           setVelY: -COMBAT.assassinPlungeSpeed,
           invulnerable: true,
+          quiet: true, // assassinations are silent: no run noise stepping off a ledge, no landing noise
           anim: { anim: 'assassinate', time: a.t, progress: STRIKE_PROGRESS * Math.min(1, a.t / a.est) },
         };
         if (a.first) d.snapYaw = a.yaw;
@@ -677,6 +678,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...ROOTED,
           targetId: lock.targetId,
           invulnerable: true,
+          quiet: true,
           anim: { anim: 'assassinate', time: a.lead + a.t, progress: STRIKE_PROGRESS + (1 - STRIKE_PROGRESS) * clamp(a.t / COMBAT.assassinTime, 0, 1) },
         };
         if (a.first) {

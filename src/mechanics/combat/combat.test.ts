@@ -1362,3 +1362,66 @@ describe('swim hardening (v2.1)', () => {
     }
   });
 });
+
+describe('silent assassinations (MotorDirective.quiet)', () => {
+  it('behind kill: quiet on every assassinate step and the player emits no noise', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.settle();
+    w.step(w.input(['sneak']), 10);
+    w.clear();
+    w.step(w.input(['sneak'], ['interact']));
+    const noise: number[] = [w.p.stealth().noiseRadius];
+    while (w.kit.combat.phase() !== 'idle') {
+      w.step(w.input(['sneak']));
+      noise.push(w.p.stealth().noiseRadius);
+    }
+    expect(w.events('assassinate')).toHaveLength(1);
+    const steps = w.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(steps.length).toBe(stepAt(COMBAT.assassinTime));
+    expect(steps.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
+    expect(noise.every((n) => n === 0)).toBe(true);
+  });
+
+  it('a plunge started while RUNNING at the ledge is silent from the E press through the strike pose', () => {
+    // run across the 6.4 m cliff ledge (z 79–80) toward its edge, above the unaware dummy; E when the prompt shows
+    const w = arena(AT(0, 79.6, 6.45), Math.PI, [dummy(50, AT(0, 77.5), { awareness: 'unaware', hp: 30 })]);
+    w.settle();
+    let n = 0;
+    while (w.kit.combat.hud().prompt === null && n++ < 120) w.step(w.input(['forward']));
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running: audible right up to the press
+    w.clear();
+    w.step(w.input(['forward'], ['interact']));
+    const noise: number[] = [w.p.stealth().noiseRadius];
+    n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 120) {
+      w.step(w.input(['forward']));
+      if (w.kit.combat.phase() !== 'idle') noise.push(w.p.stealth().noiseRadius);
+    }
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.ds[0].alive()).toBe(false);
+    const steps = w.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(steps.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
+    expect(noise.every((x) => x === 0)).toBe(true);
+  });
+
+  it('an aborted plunge is quiet until the abort step, then normal noise returns', () => {
+    const w = arena(AT(-20, 0, 5), 0, [dummy(50, AT(-18.6, 0), { awareness: 'unaware', hp: 30 })]);
+    w.step();
+    w.clear();
+    w.step(w.input([], ['attack']));
+    expect(w.kit.combat.phase()).toBe('plunge');
+    w.ds[0].pos.x += 14; // out of reach: the plunge will abort at contact
+    let n = 0;
+    while (w.kit.combat.phase() === 'plunge' && n++ < 60) w.step();
+    const k = w.directives.findIndex((d) => d.anim?.anim !== 'assassinate');
+    expect(k).toBeGreaterThan(0);
+    expect(w.directives.slice(0, k).every((d) => d.quiet === true)).toBe(true);
+    expect(w.directives.slice(k).every((d) => d.quiet === undefined)).toBe(true);
+    expect(w.events('assassinate')).toHaveLength(0);
+    n = 0;
+    while (!w.m.grounded && n++ < 60) w.step();
+    w.step(w.input(['forward']), 20);
+    expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running again: audible
+  });
+});
