@@ -214,6 +214,12 @@ describe('K8b.7: the clearance box has his real head height; wallContact is wher
     expect(c!.z).toBeCloseTo(0, 1); // the beam's near face
     expect(c!.y).toBeGreaterThanOrEqual(2.59 - 1e-6); // on the beam, not at his feet
   });
+  it('K8b.8: a doorway at EXACTLY 2.600 m (his height): it resolves as a WALL — a wall contact, 0 overlap ticks (the check and the published pose agree: feet at support + the 1 mm ground skin)', () => {
+    const r = charge(2.6, false);
+    console.log(`[k8b.8] 2.600 m: overlap ${r.overlap}, contacts ${r.contacts.length}, travelled ${r.travelled.toFixed(2)} m`);
+    expect(r.overlap).toBe(0);
+    expect(r.contacts).toHaveLength(1);
+  });
   it('a doorway with its underside at 2.61 m: he passes under — the full charge, no contact, 0 overlap ticks', () => {
     const r = charge(2.61, false);
     console.log(`[k8b.7] 2.61 m: overlap ${r.overlap}, contacts ${r.contacts.length}, travelled ${r.travelled.toFixed(2)} m`);
