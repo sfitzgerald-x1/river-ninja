@@ -387,22 +387,24 @@ export class Disciplines {
         } else {
           this.extended = a === 'attack' ? 1 : draw;
           this.stowed = load * (1 - draw);
-          // Centre the leading edge before the sweep, then fan into the
-          // existing long-range contact and follow-through.
-          this.line = preparing ? draw : a === 'thrust' ? 1 - smoothstep(0.42, 0.648, p) : 0;
+          this.line = portal ? 0 : draw;
         }
-        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : a === 'thrust' ? smoothstep(0.65, 1, p) : 0;
+        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : 0;
       }
+      const ronin = rig.ronin!;
+      // Even the final fractional tick can hit. Fan out only once travel
+      // has stopped; a dash cut short by a wall has less momentum to spend.
+      const sweep = a === 'recover' ? smoothstep(0.25, 0.75, ronin.travel) * smoothstep(0, 0.16, p) : 0;
       const keep = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : 1;
       const reach = this.extended * keep,
-        through = this.follow * keep,
+        through = (this.follow + sweep) * keep,
         stow = this.stowed * keep;
-      const ronin = rig.ronin!;
       const spent = ronin.spent * through;
       const open = ronin.open;
       const seat = smoothstep(0.32, 1, stow);
       ronin.sheathed = stow;
-      const angle = -0.93 + 2.71 * stow + 1.18 * reach + 0.91 * through - 0.65 * open - 0.17 * this.line * keep;
+      const angle =
+        -0.93 + 2.71 * stow + 1.18 * reach + 0.91 * through - 0.65 * open - 0.171 * this.line * (1 - sweep) * keep;
       const lift = -0.435 - 0.19 * stow + 0.456 * reach - 0.17 * through - 0.235 * spent + 0.17 * open;
       this.point.set(
         -0.435 + 0.33 * stow + 0.245 * reach + 0.28 * through - 0.21 * open,

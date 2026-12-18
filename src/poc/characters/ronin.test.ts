@@ -192,6 +192,53 @@ it.each([0, 7, 14])('centres the actual enemyRush hit against a player advancing
   rig.dispose();
 });
 
+// A full dash can deal damage even on the last, fractional travel tick.
+// Check the entire active interval, not just the first frame that hit.
+it.each([6, 8, 9, 9.6])(
+  'holds the iai line through a real stationary hit at z = -%s and sweeps only in recovery',
+  (distance) => {
+    const w = setupReal(roninSpawns(), at(0, 0, -distance));
+    w.run(0.05);
+    engage(w);
+    expect(w.ronin.debugStartAttack('dash', w.ctx())).toBe(true);
+    const rig = new Rig(library, 'shogun', 'hollowRonin');
+    let hitAt = 0,
+      lastTravel = 0,
+      swept = false;
+    const previous = new Vector3();
+    for (let i = 0; i < 75; i++) {
+      w.step();
+      const v = w.ronin.view();
+      rig.pose(v, FIXED_DT);
+      const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+      if (!hitAt && w.events('hit', (h) => h.kind === 'enemyRush' && h.targetId === w.player.id).length) {
+        expect(v.anim).toBe('thrust');
+        hitAt = v.animProgress;
+        expect(tip.z).toBeGreaterThanOrEqual(Math.hypot(w.player.pos.x - v.pos.x, w.player.pos.z - v.pos.z));
+      }
+      if (v.anim === 'thrust') {
+        planted(rig);
+        expect(Math.abs(tip.x)).toBeLessThan(0.01);
+        expect(tip.z).toBeGreaterThan(1.5);
+        expect(tip.y).toBeGreaterThan(0.85);
+        lastTravel = v.animProgress;
+      } else if (v.anim === 'recover') {
+        expect(tip.distanceTo(previous)).toBeLessThan(v.animProgress === 0 ? 0.01 : 0.3);
+        if (tip.x > 0.9 && tip.y < 0.55) {
+          swept = true;
+          break;
+        }
+      }
+      previous.copy(tip);
+    }
+    expect(hitAt).toBeGreaterThan(distance >= 8 ? 0.8 : 0.6);
+    if (distance === 9.6) expect(hitAt).toBe(1);
+    expect(lastTravel).toBe(1);
+    expect(swept).toBe(true);
+    rig.dispose();
+  },
+);
+
 it('keeps the support toe in place while steering after a live evade', () => {
   const w = setupReal(roninSpawns(), at(0, 0, -6));
   w.run(0.05);

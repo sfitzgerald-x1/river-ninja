@@ -25,6 +25,7 @@ export class Ronin {
   private turn = new T.Matrix4();
   private point = new T.Vector3();
   private scale = new T.Vector3();
+  travel = 0;
   sheathed = 0;
   spent = 0;
   open = 0;
@@ -45,7 +46,10 @@ export class Ronin {
       load = Math.max(smoothstep(0, 0.85, dissolve), p <= 0.43 ? this.lastLoad : 0);
     } else if (a === 'thrust' || a === 'attack') load = 1 - smoothstep(0, 0.83, p);
     else if (a === 'recover') load = this.lastLoad * (1 - smoothstep(0.24, 0.83, p));
-    if (a !== 'recover') this.lastLoad = load;
+    if (a !== 'recover') {
+      this.lastLoad = load;
+      this.travel = a === 'thrust' ? p : 0;
+    }
 
     // An evade often goes directly into a counter, *not* recover. Show the
     // open shoulder there too. Never anticipate the step-strike's tick-zero hit.
@@ -69,7 +73,11 @@ export class Ronin {
     if (v.grounded) {
       scene.position.y -= 0.336 + 0.082 * load + 0.046 * breath + 0.041 * this.spent * (1 - load);
       scene.position.x += 0.049 * sway + 0.098 * bow;
-      scene.position.z += 0.024 * breath + 0.014 * this.spent;
+      // Gather over the rear foot, then drive the shoulder through the
+      // last metre. Carry the actual stop into recovery, even at a grave.
+      const drive = -0.048 * smoothstep(0.4, 0.64, this.travel) + 0.134 * smoothstep(0.65, 0.95, this.travel);
+      scene.position.z +=
+        0.024 * breath + 0.014 * this.spent + drive * (a === 'recover' ? 1 - smoothstep(0, 0.18, p) : 1);
     }
     spine.rotateX(0.39 + 0.09 * load + 0.061 * breath + 0.116 * this.spent - 0.12 * this.open);
     spine.rotateZ(0.052 * sway - 0.32 * bow);
