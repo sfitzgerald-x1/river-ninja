@@ -4,6 +4,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Actor, Awareness, Checkpoint, Level } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
+import { Shogun } from '../boss/shogun';
 import { createCombatKit } from '../combat/kit';
 import { PLAYER } from '../shared/tuning';
 import { flatLevel } from './kickkit';
@@ -174,4 +176,54 @@ describe('HEALTH: the change is exactly the keys', () => {
       expect(ticks).toEqual(ref);
     }
   });
+});
+
+describe('HEALTH.1: a boss counts by its fight state, not by its awareness (review B4)', () => {
+  for (const how of ['dormant', 'escaped'] as const)
+    it(`the real Shogun, ${how}: regeneration runs (full from 1 pip) — also while it waits 'alert' at its post`, () => {
+      const r = rig({ x: 0, y: 0, z: how === 'dormant' ? 300 : 9 }, {
+        settle: 1,
+        level: (l: Level) => {
+          flatLevel([])(l);
+          l.bounds = box3(-40, -10, -30, 40, 50, 360);
+          l.terrain = terrainFromFn(-40, -30, 2, 41, 196, () => 0);
+        },
+      } as never);
+      const b = new Shogun({ id: 50, kind: 'shogun', groupId: 10, pos: { x: 0, y: 0, z: 0 }, yaw: 0 } as never, null);
+      r.sim.add(b as unknown as Actor);
+      r.step({});
+      const ctx = r.sim.context(inp({}), 1 / 60);
+      if (how === 'escaped') {
+        b.notice(ctx, r.p.pos, 'group');
+        expect(b.bossInfo().engaged).toBe(true);
+        r.p.teleport({ x: 0, y: 0, z: 300 }, ctx);
+      }
+      const h = (r.p as unknown as { health: { hp: number; sinceHit: number } }).health;
+      h.hp = 1;
+      h.sinceHit = 0;
+      let disengagedAt = how === 'dormant' ? 0 : -1;
+      let full = -1;
+      for (let t = 1; t <= 22_000 && full < 0; t++) {
+        r.step({});
+        if (disengagedAt < 0 && !b.bossInfo().engaged) disengagedAt = t;
+        if (r.p.hp() >= PLAYER.maxHp) full = t;
+      }
+      expect(disengagedAt, 'the boss stood down').toBeGreaterThanOrEqual(0);
+      expect(full, 'full again').toBeGreaterThan(0);
+      // (15 s unengaged + 4 pips × 60 s after it stood down — one tick early, as every regen trace)
+      expect(full - disengagedAt).toBeLessThanOrEqual(T(15 + 4 * 60) + 1);
+      if (how === 'escaped') expect(b.awareness()).not.toBe('unaware'); // (it does wait 'alert' — and no longer counts)
+    }, 120_000);
+});
+
+describe('HEALTH.1: an ordinary hostile counts only within REWARD.regen.engageRadius (60 m)', () => {
+  for (const [d, runs] of [[61, true], [59, false]] as const)
+    it(`an 'alert' hostile ${d} m away: regeneration ${runs ? 'runs' : 'does not run'}`, () => {
+      const { r, w } = setup(1, { watcher: true });
+      w.aware = 'alert';
+      w.pos = { x: 0, y: 0, z: d };
+      const t = tickOf(r, 2, T(90));
+      if (runs) expect(t).toBe(P(75));
+      else expect(t).toBe(-1);
+    });
 });

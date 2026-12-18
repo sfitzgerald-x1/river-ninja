@@ -7,6 +7,7 @@ import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
+import { isBossActor } from '../shared/enemy';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
@@ -19,21 +20,35 @@ import { Motor } from './motor';
  * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, read with
  * these defaults until the REWARD block is on main. Tests may override (the regression against main's numbers).
  */
-const REWARD_KEYS = (TUNING as { REWARD?: { regenOnlyUnengaged?: boolean; regen?: { delay?: number; interval?: number }; checkpointHeals?: boolean } }).REWARD;
+const REWARD_KEYS = (TUNING as { REWARD?: { regenOnlyUnengaged?: boolean; regen?: { delay?: number; interval?: number; engageRadius?: number }; checkpointHeals?: boolean } }).REWARD;
 export const HEALTH_RULES = {
   regenOnlyUnengaged: REWARD_KEYS?.regenOnlyUnengaged ?? true,
   regenDelay: REWARD_KEYS?.regen?.delay ?? 15,
   regenInterval: REWARD_KEYS?.regen?.interval ?? 60,
+  /** m, in plan: an ordinary hostile counts as engaged only within this of the player (bosses: at any distance). */
+  engageRadius: REWARD_KEYS?.regen?.engageRadius ?? 60,
   checkpointHeals: REWARD_KEYS?.checkpointHeals ?? false,
 };
 /**
- * Is any living hostile ENGAGED with the player — it publishes `awareness()` and that is anything but 'unaware'
- * (suspicious, searching, alert, a boss in its fight — also one that has LOST an invisible player)? The same rule as
- * shared `anyEngaged` (engagement.ts); switch to that import once it is on main.
+ * Is any living hostile ENGAGED with the player? The SAME rule as shared `anyEngaged` (engagement.ts @ 6770d55 — not on
+ * main yet; switch to that import once it is): a BOSS counts by its own fight state, `bossInfo().engaged`, at any
+ * distance, and by nothing else (a boss reports 'alert' while it waits at its post after a disengage or a stand-down,
+ * which must not stop regeneration for the rest of the run; one that has LOST an invisible player is still engaged);
+ * every other hostile counts while it publishes `awareness()` other than 'unaware' AND stands within
+ * REWARD.regen.engageRadius (in plan) of the player. Actors without `awareness()` never count; a dummy that reports one
+ * does.
  */
-function engaged(ctx: SimContext, player: { faction: string }): boolean {
+function engaged(ctx: SimContext, player: { faction: string; pos: Vec3 }): boolean {
+  const r2 = HEALTH_RULES.engageRadius * HEALTH_RULES.engageRadius;
   for (const a of ctx.actors) {
     if ((a as unknown) === player || a.faction === player.faction || !a.alive()) continue;
+    if (isBossActor(a)) {
+      if (a.bossInfo().engaged) return true;
+      continue;
+    }
+    const dx = a.pos.x - player.pos.x;
+    const dz = a.pos.z - player.pos.z;
+    if (dx * dx + dz * dz > r2) continue;
     const aw = (a as { awareness?: () => string }).awareness;
     if (typeof aw === 'function' && aw.call(a) !== 'unaware') return true;
   }
