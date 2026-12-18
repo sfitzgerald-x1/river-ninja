@@ -6,7 +6,7 @@ import { Loop } from '../../core/loop';
 import { clamp, norm, type Vec2 } from '../../core/math';
 import { InkVfx } from '../../render/vfx';
 import { InkHud, shuriken } from '../../ui';
-import { dummy, paintStudy } from './study';
+import { dummy, paintStudy, reflection } from './study';
 
 const canvas = createCanvas(), c = canvas.ctx;
 const cam = new Camera();
@@ -20,7 +20,7 @@ pocOverlay('Ink & shadow', [
   '<b>X</b> Hit · Z deflect', '<b>D</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Telegraph',
   '<b>C</b> Hide · Q finish', '<b>B</b> Shogun',
-  '<b>P</b> Pause', '<b>R</b> Respawn',
+  '<b>P</b> Pause · R reset', '<b>L</b> Wall contact',
 ]);
 
 function actor(id: number, x: number): CharacterView {
@@ -30,7 +30,7 @@ function actor(id: number, x: number): CharacterView {
     height: 46, hp: 5, maxHp: 5, invulnerable: false, hitFlash: 0, awareness: 'unaware', hidden: false, aim: null,
   };
 }
-const player = actor(0, -56), enemy = actor(1, 36), guard = actor(2, 158);
+const player = actor(0, -56), enemy = actor(1, 46), guard = actor(2, 168);
 const cast = [player, enemy, guard];
 const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
@@ -40,9 +40,9 @@ const center = (a: CharacterView) => ({ x: a.pos.x, y: a.pos.y - a.height * 0.5 
 let paper: HTMLCanvasElement;
 canvas.onResize((w, h) => {
   cam.resize(w, h);
-  cam.zoomMul = Math.min(2.54, w / h * 1.56);
-  cam.pos.y = -0.195 * h / cam.zoom;
-  paper = paintStudy(w, h, h * 0.695);
+  cam.zoomMul = Math.min(2.24, w / h * 1.43);
+  cam.pos.y = -0.136 * h / cam.zoom;
+  paper = paintStudy(w + 40, h + 40, h * 0.636 + 20);
 });
 
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
@@ -116,6 +116,7 @@ window.addEventListener('keydown', e => {
     case 'KeyK': launch(); break;
     case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
     case 'KeyF': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
+    case 'KeyL': events.emit('wallContact', { id, pos: { x: pos.x + 24, y: pos.y - 25 }, side: 1 }); break;
     case 'KeyZ': events.emit('deflect', { targetId: target.id, attackerId: id, pos: center(target) }); break;
     case 'KeyV':
     case 'ShiftLeft':
@@ -191,8 +192,9 @@ function render(alpha: number, dt: number) {
   document.body.classList.toggle('interlude', view.paused || view.dead);
   cam.shake = vfx.shakeOffset();
   screenSpace(c, canvas.dpr);
-  c.drawImage(paper, 0, 0);
+  c.drawImage(paper, -20 - cam.shake.x * cam.zoom, -20 - cam.shake.y * cam.zoom);
   cam.apply(c, canvas.dpr);
+  for (const a of cast) reflection(c, a, time);
   vfx.drawUnder(c, time);
   for (const a of cast) dummy(c, a, time);
   c.fillStyle = '#101012';

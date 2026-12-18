@@ -2,7 +2,7 @@ import type { CharacterView, GameEvents, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, type Vec2 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
-import { crescent, glint, mark, streak } from './brush';
+import { crescent, finisher, glint, mark, streak } from './brush';
 import { Flecks } from './flecks';
 
 const TAU = Math.PI * 2;
@@ -109,9 +109,15 @@ export class InkVfx implements VfxSystem {
         const s = this.create('swipe', e.pos, e.air ? 0.29 : 0.25, e.ownerId);
         s.angle = e.arcStart; s.sweep = e.arcEnd - e.arcStart; s.radius = e.radius;
         s.power = e.comboIndex % 3; s.air = e.air;
-        const a = s.angle + s.sweep * 0.52;
-        this.particles.scatter(s.x + e.radius * 0.78 * Math.cos(a), s.y + e.radius * 0.78 * Math.sin(a),
-          a + Math.sign(s.sweep) * Math.PI / 2, 0.92, 125, 1.65, 14, P.ink);
+        // Some emitters specify sector bounds rather than reversing them on the upstroke.
+        if (e.comboIndex % 2 && s.sweep * e.facing > 0) {
+          s.angle = e.arcEnd; s.sweep = -s.sweep;
+        }
+        for (let i = 1; i <= 5; i++) {
+          const a = s.angle + s.sweep * i * 0.13;
+          this.particles.scatter(s.x + e.radius * 0.85 * Math.cos(a), s.y + e.radius * 0.85 * Math.sin(a),
+            a + Math.sign(s.sweep) * 1.26, 0.76, 167, 1.89, 5, P.ink);
+        }
       }),
       bus.on('chargeStart', e => {
         this.cancel('charge', e.ownerId);
@@ -121,7 +127,7 @@ export class InkVfx implements VfxSystem {
         this.cancel('charge', e.ownerId);
         const s = this.create('spin', e.pos, 0.34 + e.charge * 0.12);
         s.radius = e.radius; s.power = unit(e.charge);
-        this.particles.scatter(s.x, s.y, 0, Math.PI, e.radius * 6, 2.8, 30 + 35 * s.power, P.ink);
+        this.particles.scatter(s.x, s.y, 0, Math.PI, e.radius * 2.5, 2.4, 25 + 35 * s.power, P.ink, 'drop', s.radius * 0.8);
         this.shake(0.34 + 0.27 * s.power);
       }),
       bus.on('hit', e => this.hit(e)),
@@ -238,7 +244,7 @@ export class InkVfx implements VfxSystem {
     const r = s.radius;
     switch (s.type) {
       case 'swipe': {
-        const head = Math.min(1, 0.4 + 2.8 * t);
+        const head = Math.min(1, 0.71 + 1.75 * t);
         const tail = unit((t - 0.33) * 1.45);
         const start = s.angle + tail * s.sweep;
         const sweep = (head - tail) * s.sweep;
@@ -276,8 +282,8 @@ export class InkVfx implements VfxSystem {
           crescent(c, radius, a, 3.76, width, P.ink, s.seed + 19 * j);
           crescent(c, radius * 0.79, a + 0.67, 2.54, width * 0.19, P.scarfRed, s.seed + 37 * j);
         }
-        c.globalAlpha *= 0.62;
-        crescent(c, radius * (1.03 + t * 0.26), turn, TAU, width * 0.15, P.inkSoft, s.seed);
+        c.globalAlpha *= 0.53;
+        crescent(c, radius * (1.03 + t * 0.23), turn, TAU, width * 0.11, P.inkSoft, s.seed);
         break;
       }
       case 'trail': {
@@ -294,7 +300,7 @@ export class InkVfx implements VfxSystem {
           c.globalAlpha = fade * (0.12 + 0.1 * i);
           c.translate(12, 0);
           c.fillStyle = P.ink;
-          c.beginPath(); c.ellipse(-5, 0, 19, 8, -0.39, 0, TAU); c.ellipse(6, -7, 8, 8, 0, 0, TAU); c.fill();
+          c.beginPath(); c.ellipse(-5, 0, 19, 8, -0.39, 0, TAU); c.moveTo(14, -7); c.ellipse(6, -7, 8, 8, 0, 0, TAU); c.fill();
         }
         c.translate(-84, s.air ? 0 : 4);
         c.globalAlpha = fade * 0.85;
@@ -345,20 +351,18 @@ export class InkVfx implements VfxSystem {
       c.fillStyle = this.perfect ? this.vignette : this.redVignette!;
       c.fillRect(-1, -1, 2, 2);
       if (this.perfect) {
-        c.globalAlpha *= 0.85;
-        crescent(c, 1.23, 0.5 - this.perfect * 0.7, TAU, 0.31 * this.perfect, P.ink, 120);
+        c.globalAlpha *= 0.85; c.scale(0.01, 0.01);
+        crescent(c, 123, 0.5 - this.perfect * 0.7, TAU, 31 * this.perfect, P.ink, 120);
       }
       c.restore();
     }
     if (this.finish) {
       const f = this.finish;
       c.scale(this.facing, 1); c.rotate(-Math.atan2(h * 0.61, w));
-      c.translate(-w * 0.74, 0);
+      const span = Math.hypot(w, h * 0.61);
+      c.translate(-span * 0.69, 0);
       c.globalAlpha = unit(f * 1.6);
-      const length = w * 1.5 * unit(0.6 + (1 - f) * 2.5);
-      streak(c, length, h * 0.126 * f, P.ink, 91);
-      c.translate(0, h * 0.047 * f); streak(c, length, h * 0.072 * f, P.scarfRed, 154);
-      c.translate(0, -h * 0.02 * f); streak(c, length, h * 0.004 * f, P.paper, 72);
+      finisher(c, span * 1.4 * unit(0.6 + (1 - f) * 2.5), h * 0.115 * f);
     }
     c.restore();
   }

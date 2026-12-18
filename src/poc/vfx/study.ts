@@ -37,9 +37,12 @@ export function paintStudy(w: number, h: number, floorY: number) {
       const d = edge - (edge > front ? front : edge > middle ? middle : back);
       const wash = 0.78 + 0.24 * m + 0.27 * cloud(i / 95, j / 95) + (d < 0.004 ? 0.27 : 0);
       opacity *= wash * clamp((horizon - edge) * 5 + m * 0.12, 0, 1) * (0.82 - 0.16 * Math.sin(7 * d));
-      if (y > horizon) opacity += (0.26 + 0.15 * cloud(i * 0.007, j * 0.36) + m * 0.05) * Math.min(1, (y - horizon) * 13);
+      if (y > horizon) {
+        const reflection = 0.24 + 0.13 * cloud(i * 0.007, j * 0.36) + m * 0.04;
+        opacity += reflection * Math.min(1, (y - horizon) * 13) * (1 - (y - horizon) * 1.22);
+      }
       const grain = m * 2.55 + f * 11;
-      const sun = Math.hypot((i - 0.354 * w) / h, y - 0.236) + (m + f) * 0.0019;
+      const sun = Math.hypot((i - 0.301 * w) / h, y - 0.219) + (m + f) * 0.0019;
       const red = sun < 0.061 ? clamp(0.8 + m * 0.08 - (y - 0.2) * 5, 0, 1) : 0;
       const k = (j * w + i) * 4;
       img.data[k] = 250 + grain - opacity * 194;
@@ -51,7 +54,7 @@ export function paintStudy(w: number, h: number, floorY: number) {
   c.putImageData(img, 0, 0);
   c.fillStyle = P.washDeep;
   for (let i = 0; i < 8; i++) {
-    const x = w * (0.13 + i * 0.022), y = h * (0.33 - i * 0.008 + rand.range(-0.045, 0.045));
+    const x = w * (0.13 + i * 0.018), y = h * (0.26 - i * 0.005 + rand.range(-0.041, 0.041));
     const d = rand.range(3, 10) * h / 720;
     c.beginPath(); c.moveTo(x - d, y - d * 0.54); c.quadraticCurveTo(x, y - d * 0.24, x, y);
     c.quadraticCurveTo(x + d * 0.3, y - d * 0.6, x + d, y - d * 0.69);
@@ -82,10 +85,24 @@ export function paintStudy(w: number, h: number, floorY: number) {
   return sheet;
 }
 
+/** The water breaks a reflection into trembling horizontal slivers. */
+export function reflection(c: Ctx, v: CharacterView, time: number) {
+  c.save(); c.translate(v.pos.x, 15 - v.pos.y * 0.47);
+  c.fillStyle = v.kind === 'player' ? P.ink : v.kind === 'ninja' ? P.enemyRedDark : P.goldDark;
+  const scale = v.kind === 'shogun' ? 1.56 : 1;
+  for (let i = 0; i < 30; i++) {
+    const y = i * scale, d = Math.sin(i * 31.12), x = Math.sin(i * 5.1 + time * 2.1) * 8;
+    c.globalAlpha = (0.14 + d * 0.066) * (1 - i / 31);
+    c.beginPath(); c.ellipse(x, y, (15 + 10 * d) * scale, 0.92, 0, 0, tau); c.fill();
+  }
+  c.restore();
+}
+
 // Ink cutouts for scale and contrast. The integrated game uses the character renderer.
-const legs = new Path2D('M-7 -20Q-12 -11 -21 -3L-29 1L-16 0L-4 -7L1 -13L9 -10L8 -2L6 0L20 0L14 -3L17 -14L6 -21Z');
-const jacket = new Path2D('M-13 -14Q-10 -17 -9 -24L-21 -19Q-28 -17 -24 -22L-10 -32Q-1 -38 8 -30L13 -24L22 -28Q26 -33 27 -27L15 -18L6 -22L8 -14Q-4 -18 -13 -14Z');
-const hood = new Path2D('M-9 -36Q-16 -46 -3 -47C11 -57 22 -44 16 -36Q12 -28 4 -30Q-4 -31 -5 -39Z');
+const legs = new Path2D('M-7 -20Q-13 -11 -22 -4Q-22 -6 -30 2L-20 0Q-13 -3 -8 -6Q-11 -3 -14 -2Q-6 -4 1 -13L11 -11Q6 -7 8 1L20 0Q17 -3 13 -3Q15 -7 18 -11Q20 -16 6 -21Z');
+const jacket = new Path2D('M-14 -13Q-10 -17 -9 -24Q-16 -23 -20 -19C-28 -14 -29 -23 -23 -22L-14 -30Q-8 -35 8 -30L14 -23L20 -26C21 -33 30 -28 25 -24Q18 -19 12 -18L6 -23Q4 -19 8 -15Q-5 -17 -14 -13Z');
+const hood = new Path2D('M-10 -37Q-8 -42 -4 -43L-14 -42Q-9 -51 0 -50C10 -54 19 -48 17 -39Q14 -29 5 -30Q-4 -29 -8 -40Z');
+const fold = new Path2D('M-11 -43Q4 -55 15 -46Q10 -48 1 -45L8 -48Q-3 -45 -6 -42ZM-10 -19L0 -28L-6 -20L-3 -21L-9 -17ZM-6 -31Q-13 -30 -18 -25L-5 -30Z');
 const visor = new Path2D('M-1 -32Q1 -40 17 -42Q18 -35 11 -31L4 -30Z');
 const eye = new Path2D('M6 -39Q10 -36 15 -36Q9 -32 6 -39Z');
 
@@ -94,13 +111,19 @@ export function dummy(c: Ctx, v: CharacterView, time: number) {
   const ink = player ? '#101012' : gold ? P.goldDark : P.enemyRed;
   c.save(); c.translate(v.pos.x, v.pos.y);
   c.scale(v.facing, 1);
-  if (gold) c.scale(1.7, 1.7);
+  if (gold) c.scale(1.53, 1.53);
   if (v.hidden) c.globalAlpha = 0.55;
   if (v.anim === 'dodge') c.transform(1, 0, -0.4, 0.62, 0, 0);
   if (v.anim === 'swipe' || v.anim === 'chargeSpin') c.transform(1, 0, -0.24, 0.88, 0, 0);
   c.fillStyle = player || gold ? P.ink : P.enemyRedDark; c.fill(legs);
   c.translate(0, Math.sin(time * 3 + v.id) * 0.84);
   c.fillStyle = ink; c.fill(jacket); c.fill(hood);
+  c.fillStyle = player ? '#303036' : gold ? '#f4cb51' : '#ee3825'; c.fill(fold);
+  c.save(); c.translate(-22, -42); c.rotate(-0.37); streak(c, 23, 1.9, ink, 32); c.restore();
+  c.fillStyle = ink;
+  for (let i = 0; i < 14; i++) {
+    c.beginPath(); c.arc(-11 - i * 1.5, -26 - 7 * Math.sin(4.9 * i), 0.12 + (i % 5) * 0.11, 0, tau); c.fill();
+  }
   c.fillStyle = player || gold ? '#060607' : P.enemyRedDark; c.fill(visor);
   c.fillStyle = P.eyeWhite; c.fill(eye);
   const wind = Math.sin(time * 4 + v.id) * 4;
@@ -111,6 +134,9 @@ export function dummy(c: Ctx, v: CharacterView, time: number) {
   c.bezierCurveTo(-56, -54 - wind, -47, -44, -34, -44);
   c.bezierCurveTo(-9, -52 + wind, -10, -32, 10, -31); c.fill();
   c.save(); c.translate(-78, -38 - wind); c.rotate(-0.13); streak(c, 34, 2.9, c.fillStyle, 109); c.restore();
+  c.fillStyle = player ? P.enemyRedDark : '#030307';
+  c.beginPath(); c.moveTo(9, -31); c.bezierCurveTo(-14, -25, -9, -45 + wind, -33, -39);
+  c.bezierCurveTo(-12, -50 + wind, -13, -26, 9, -31); c.fill();
   if (gold) {
     c.fillStyle = P.gold; c.beginPath(); c.moveTo(-12, -60); c.quadraticCurveTo(4, -32, 25, -60);
     c.bezierCurveTo(17, -35, -7, -35, -12, -60); c.fill();

@@ -52,9 +52,10 @@ function vitality(c: Ctx, hp: number, flash: number) {
     c.globalAlpha = 0.51; c.fillStyle = P.enemyRedDark;
     c.fillRect(i * 24 + 1, 1, remaining * 21, 2);
   }
-  c.globalAlpha = 0.92; c.translate(0, -5);
-  streak(c, 135, 1.9, P.ink, 195);
-  c.translate(0, 11); streak(c, 138, 2.45, P.ink, 211);
+  c.globalAlpha = 0.92; c.translate(-6, -5);
+  streak(c, 147, 2.9, P.ink, 195);
+  c.translate(0, 11); streak(c, 131, 2.45, P.ink, 211);
+  c.translate(6, 0);
   if (flash > 0) {
     c.globalAlpha = flash; c.fillStyle = P.eyeWhite; c.fillRect(0, -12, 119, 12);
   }
@@ -63,6 +64,8 @@ function vitality(c: Ctx, hp: number, flash: number) {
 
 function stealth(c: Ctx) {
   c.save(); c.translate(24, 71);
+  c.save(); c.translate(-42, 5); c.globalAlpha = 0.82;
+  streak(c, 149, 18, P.paper, 42); c.restore();
   c.fillStyle = P.ink;
   c.beginPath(); c.moveTo(-12, -4); c.quadraticCurveTo(0, 6, 12, -4);
   c.quadraticCurveTo(0, 12, -12, -4); c.fill();
@@ -151,9 +154,10 @@ export class InkHud implements Hud {
     c.restore();
     if (v.boss) bossBar(c, width, height, v.boss);
     if (v.prompt) {
-      const span = Math.min(width * 0.49, 280);
+      const span = Math.min(width * 0.49, 172);
       c.translate(width / 2, height - (v.boss ? 124 : 60));
-      c.save(); c.translate(-span * 0.75, 6); streak(c, span * 1.6, 37, P.ink, 490); c.restore();
+      c.save(); c.translate(-span * 0.75, 6); streak(c, span * 1.6, 31, P.ink, 490);
+      c.translate(span * 1.5, -2); c.scale(-1, 1); streak(c, span * 1.6, 29, P.ink, 724); c.restore();
       c.textAlign = 'center'; c.font = smallFace; c.fillStyle = P.paper;
       c.fillText(v.prompt, 0, 5, span * 0.79);
     }
