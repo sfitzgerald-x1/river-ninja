@@ -6,7 +6,8 @@ const DEAD_ZONE = 6;
 const DOUBLE_PUSH_MS = 280;
 const HOLD_MS = 200;
 const DRAG_PX = 10;
-export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', 'interact'] as const;
+export const abilityButtons = ['ability1', 'ability2', 'ability3'] as const;
+export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', 'interact', ...abilityButtons] as const;
 export type Button = (typeof buttons)[number];
 type Contacts = ArrayLike<{ identifier: number }>;
 
@@ -22,7 +23,7 @@ export class Gestures {
   readonly move = { x: 0, y: 0 };
   readonly stick = { id: null as number | null, x: 0, y: 0, dx: 0, dy: 0 };
   private readonly owners = new Map<Button, number>();
-  private readonly look = { id: null as number | null, x: 0, y: 0, dragging: false };
+  private readonly look = { id: null as number | null, x: 0, y: 0, dragging: false, restart: false };
   private hold?: ReturnType<typeof setTimeout>;
   private rim = false;
   private pushed = false;
@@ -31,7 +32,7 @@ export class Gestures {
 
   constructor(private input: Pick<Input, 'setVirtual' | 'addLook'>, private sensitivity: number) {}
 
-  start(id: number, x: number, y: number, role: 'stick' | 'look' | Button) {
+  start(id: number, x: number, y: number, role: 'stick' | 'look' | 'restart' | Button) {
     if (role === 'stick') {
       const s = this.stick;
       if (s.id !== null) return;
@@ -39,13 +40,16 @@ export class Gestures {
       s.x = x;
       s.y = y;
       s.dx = s.dy = 0;
-    } else if (role === 'look') {
+    } else if (role === 'look' || role === 'restart') {
       const l = this.look;
       if (l.id !== null) return;
       l.id = id;
       l.x = x;
       l.y = y;
       l.dragging = false;
+      // The end screen accepts a tap from either half, never a charge or camera drag.
+      l.restart = role === 'restart';
+      if (l.restart) return;
       this.hold = setTimeout(() => {
         this.down.attack = true;
         this.publish();
@@ -88,7 +92,7 @@ export class Gestures {
       l.dragging = true;
       l.x = x;
       l.y = y;
-      if (dx || dy) this.input.addLook(dx * this.sensitivity, dy * this.sensitivity);
+      if (!l.restart && (dx || dy)) this.input.addLook(dx * this.sensitivity, dy * this.sensitivity);
     }
   }
 
@@ -119,6 +123,11 @@ export class Gestures {
         this.publish();
       }
     }
+  }
+
+  cancelButton(button: Button) {
+    const id = this.owners.get(button);
+    if (id !== undefined) this.end(id, 0, 0, true);
   }
 
   /** Recover from dropped ends. An ID in a new start belongs to a different contact,
