@@ -1221,6 +1221,9 @@ describe('3D character renderer', () => {
     const feet = [r.parts.footR, r.parts.footL];
     const support = new T.Vector3(),
       point = new T.Vector3();
+    const soles = [library.contacts.foot_r, library.contacts.foot_l].map((foot) =>
+      library.sole.filter((j) => foot.includes(j)),
+    );
     r.pose(v, 1 / 15);
     for (let i = 0; i < 13; i++) {
       const t = i / 15,
@@ -1245,6 +1248,10 @@ describe('3D character renderer', () => {
           expect(point.distanceTo(support)).toBeLessThan(0.001);
           expect(feet[1].matrixWorld.elements[13]).toBeGreaterThan(0.03);
         }
+        const heights = soles.map((indices) => Math.min(...indices.map((j) => r.body.getVertexPosition(j, point).y)));
+        expect(Math.min(...heights), `skinned floor frame ${i}`).toBeGreaterThanOrEqual(-0.001);
+        // The left shoe takes the weight at frame 10, not one sample later.
+        expect(heights[i < 10 ? 0 : 1], `planted sole frame ${i}`).toBeLessThan(0.003);
         if (i >= 10) expect(feet[1].matrixWorld.elements[13]).toBeLessThan(0.03);
       }
     }

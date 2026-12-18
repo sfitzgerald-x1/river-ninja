@@ -28,8 +28,9 @@ export class Contacts {
   private push = 0;
   private target = new T.Vector3();
   private grip = new T.Vector3();
-  private saved = Array.from({ length: 12 }, () => new T.Quaternion());
-  private applied = new Array<T.Object3D>(12);
+  // Four three-joint limbs plus the two toe curls carried out of combat.
+  private saved = Array.from({ length: 14 }, () => new T.Quaternion());
+  private applied = new Array<T.Object3D>(14);
   private count = 0;
   restore() {
     for (let i = 0; i < this.count; i++) this.applied[i].quaternion.copy(this.saved[i]);
@@ -39,10 +40,15 @@ export class Contacts {
     this.applied[this.count] = bone;
     this.saved[this.count++].copy(bone.quaternion);
   }
-  private readonly stance = [
-    { lock: false, point: new T.Vector3(), step: 0, braking: false, outgoing: false },
-    { lock: false, point: new T.Vector3(), step: 0, braking: false, outgoing: false },
-  ];
+  private readonly stance = Array.from({ length: 2 }, () => ({
+    lock: false,
+    point: new T.Vector3(),
+    rotation: new T.Quaternion(),
+    curl: new T.Quaternion(),
+    step: 0,
+    braking: false,
+    outgoing: false,
+  }));
   private readonly origin = new T.Vector3();
   private readonly ankle = new T.Vector3();
   private moving = false;
@@ -65,7 +71,10 @@ export class Contacts {
         const state = this.stance[i];
         state.step = 0;
         state.braking = false;
-        state.point.setFromMatrixPosition((i ? nodes.ball_r : nodes.ball_l).matrixWorld);
+        const toe = i ? nodes.ball_r : nodes.ball_l;
+        state.point.setFromMatrixPosition(toe.matrixWorld);
+        toe.parent!.getWorldQuaternion(state.rotation).premultiply(this.q.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw));
+        state.curl.copy(toe.quaternion);
         // Keep *both* rendered shoes. The rear toe can already be lifting
         // off an extended support when the lead toe finishes its arc.
         state.lock = state.point.y < 0.03;
@@ -188,11 +197,24 @@ export class Contacts {
         }
       } else if (foot.y < 0.016) dy = 0.016 - foot.y;
       this.target.set((dx * cos - dz * sin) * w, dy, (dx * sin + dz * cos) * w);
-      this.solve(
-        ankle,
-        this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)),
-        (i === support || state.braking || v.anim === 'throw' || v.anim === 'cast') && w === 1,
-      );
+      if (state.outgoing && v.anim === 'walk') {
+        // Keep the whole shoe, not just its marker. A mid-swing clip can
+        // otherwise pitch the heel through the ground around the pinned toe.
+        const hold = 1 - smoothstep(0, 1, state.step);
+        const plant = this.parent.setFromAxisAngle(T.Object3D.DEFAULT_UP, -yaw).multiply(state.rotation);
+        const rotation = ankle.getWorldQuaternion(this.q).slerp(plant, hold);
+        this.save(toe);
+        toe.quaternion.slerp(state.curl, hold);
+        const scale = this.ankle.setFromMatrixColumn(ankle.matrixWorld, 1).length();
+        this.target.add(foot).sub(this.ankle.copy(toe.position).multiplyScalar(scale).applyQuaternion(rotation));
+        this.solve(ankle, this.target, i === support, undefined, rotation);
+      } else {
+        this.solve(
+          ankle,
+          this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)),
+          (state.braking || v.anim === 'throw' || v.anim === 'cast') && w === 1,
+        );
+      }
     }
   }
   update(v: CharacterView, yaw: number) {

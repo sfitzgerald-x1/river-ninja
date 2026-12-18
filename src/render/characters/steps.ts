@@ -312,7 +312,8 @@ export class CombatSteps {
     // A low guard provides lateral reach. Dip on loading, rise in transit;
     // the next pose consumes this before solving the planted ankles.
     const lift = Math.sin(Math.PI * grounded);
-    const sink = stalking ? 0.038 * (1 - lift) : locked ? 0.17 - 0.03 * lift : 0;
+    const walkLanding = this.settling && a === 'walk';
+    const sink = walkLanding ? 0.038 : stalking ? 0.038 * (1 - lift) : locked ? 0.17 - 0.03 * lift : 0;
     this.sink += (sink - this.sink) * Math.min(1, dt * 18);
     this.ready = this.active = true;
     return true;
@@ -507,7 +508,8 @@ export class CombatSteps {
     const facing = angleDiff(yaw, shoe.yaw);
     // UAL's ankle → ball axis is +Y. Roll the heel up on push-off, rather
     // than stretching the planted leg or letting the toe slip backwards.
-    const roll = smoothstep(0.15, 0.54, -this.ankle.z) * 0.91;
+    // A skipped landing settles both soles flat before the next toe-off.
+    const roll = this.settling && v.anim === 'walk' ? 0 : smoothstep(0.15, 0.54, -this.ankle.z) * 0.91;
     this.rotation
       .setFromAxisAngle(T.Object3D.DEFAULT_UP, facing)
       .multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
