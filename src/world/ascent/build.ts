@@ -540,7 +540,8 @@ const POSTS: Record<number, Post[]> = {
     { x: -38.2, z: -81.5, yaw: Math.PI },
   ],
   4: [
-    { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -100, 1.2], [-38, -106, 1.2], [-38, -112, 1.2]] },
+    // (the alley's south end, below the wall-top post's edge: from −106 down the alley)
+    { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -106, 1.2], [-38, -112, 1.2]] },
     { x: -35.7, z: -79.2, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
   ],
   11: [
@@ -684,12 +685,12 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
-    if (inCorridor(x, z, 5) || rd(x, z) < 7 || inPond(x, z, 1) || b.hf.slopeDeg(x, z) > 42) return;
+    if (inCorridor(x, z, 5) || onAnyPath(x, z, 0.5) || rd(x, z) < 7 || inPond(x, z, 1) || b.hf.slopeDeg(x, z) > 42) return;
     if (nearSolid(b, x, z, 0.6)) return;
     b.decorAt('grass', x, z, { scale: rng.range(0.8, 1.4), yaw: rng.range(0, Math.PI * 2), tag: rng.next() < 0.55 ? 'fern' : 'shrub' });
   });
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 4, rng, (x, z) => {
-    if (!inCorridor(x, z, 3.5) || inCorridor(x, z, 0.6) || rd(x, z) < 6.5 || inPond(x, z, 0.5) || b.hf.slopeDeg(x, z) > 30) return;
+    if (!inCorridor(x, z, 3.5) || inCorridor(x, z, 0.6) || onAnyPath(x, z, 0.5) || rd(x, z) < 6.5 || inPond(x, z, 0.5) || b.hf.slopeDeg(x, z) > 30) return;
     if (nearSolid(b, x, z, 0.5)) return;
     b.decorAt('grass', x, z, { scale: rng.range(0.6, 1.1), yaw: rng.range(0, Math.PI * 2) });
   });

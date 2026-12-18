@@ -480,7 +480,9 @@ export function legProblems(level: Level): { problems: string[]; table: Record<s
     (table[leg.id] ??= {})[key] = (table[leg.id][key] ?? 0) + 1;
     // (the slide band's slope forest, tag 'slope…', is the terrain coder's: its kind must still be the leg's)
     const slope = d.tag?.startsWith('slope');
-    if (!leg.trees.some((t) => t.kind === d.kind && (slope || (t.tag ?? undefined) === (d.tag ?? undefined))) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
+    // (a slope tree within 1.5 m of a leg's end may be either leg's: the planter jitters its point after choosing)
+    const okSlope = slope && [-1.5, 0, 1.5].some((dz) => legByZ(d.pos.z + dz).trees.some((t) => t.kind === d.kind));
+    if (!okSlope && !leg.trees.some((t) => t.kind === d.kind && (slope || (t.tag ?? undefined) === (d.tag ?? undefined))) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
   }
   if (bad > 8) out.push(`… ${bad - 8} more trees out of season`);
   for (const sd of level.solids) {
