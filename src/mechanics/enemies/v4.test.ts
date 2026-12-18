@@ -1430,6 +1430,30 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
     expect(n.alive()).toBe(false);
     expect(w.events('ambush')).toHaveLength(0);
   });
+  it('7b (v5.3): a launch drifting off a NARROW static post (0.2 m, held by full-footprint support) never enters the hazard below — 20 bearings, kill volume and deep water', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      let entered = 0;
+      for (let b = 0; b < 20; b++) {
+        const a = (b / 20) * Math.PI * 2;
+        const w = setup([spawn(900, at(0.39, 3, 0), PI)], at(-3, 0, -3), flatLevel([solid(box3(-0.1, 0, -0.1, 0.1, 3, 0.1))], [zone(k, box3(0, -1, -5, 5, 0.5, 5))]));
+        w.run(0.05);
+        const n = w.ninjas[0];
+        expect(n['grounded'], `bearing ${b}`).toBe(true);
+        const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+        h.launch = LAUNCH.vy;
+        h.knockback = { x: Math.cos(a) * 2, y: 0, z: Math.sin(a) * 2 };
+        deliverHit(w.ctx(), n, h);
+        let inZone = false;
+        w.run(3, emptyInput(), () => {
+          w.player.health.invuln = 5;
+          if (n.alive()) inZone ||= w.sim.physics.inZone(n.bounds(), k);
+        });
+        if (inZone || !n.alive()) entered++;
+      }
+      if (LOG) console.log(`[v5.3 post] ${k}: ${entered} of 20 bearings entered`);
+      expect(entered, k).toBe(0);
+    }
+  });
   it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
     const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
       const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };

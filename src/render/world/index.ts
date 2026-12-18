@@ -79,7 +79,7 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
     }
-    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids), 80)) {
+    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
       for(const pond of this.ponds) pond.shore(tile,true);
@@ -109,6 +109,11 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const d of level.decor) {
       if (bellMarker(d)) continue;
+      if(d.kind==='rock' && d.tag==='path-edge' && pathMap) {
+        const stone=paths.edging(d,terrain);
+        if(stone) batch(stone.pos,f=>f.decor(stone,terrain),true);
+        continue;
+      }
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
