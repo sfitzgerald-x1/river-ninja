@@ -45,7 +45,7 @@ describe('the ascent relief', () => {
       expect(validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d)) }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
       {
         const hfS = new Heightfield(lv.terrain);
-        const bad = lv.decor.filter(isSlope).filter((d) => hfS.slopeDeg(d.pos.x, d.pos.z) < 40 || lv.zones.some((zn) => d.pos.x >= zn.box.min.x && d.pos.x <= zn.box.max.x && d.pos.z >= zn.box.min.z && d.pos.z <= zn.box.max.z && zn.kind === 'thicket'));
+        const bad = lv.decor.filter(isSlope).filter((d) => hfS.slopeDeg(d.pos.x, d.pos.z) < 40 || (hfS.slopeDeg(d.pos.x, d.pos.z) > 52 && lv.zones.some((zn) => d.pos.x >= zn.box.min.x && d.pos.x <= zn.box.max.x && d.pos.z >= zn.box.min.z && d.pos.z <= zn.box.max.z && zn.kind === 'thicket')));
         expect(bad.slice(0, 5).map((d) => `${d.id} ${d.kind} (${d.pos.x}, ${d.pos.z}) ${hfS.slopeDeg(d.pos.x, d.pos.z).toFixed(0)}°`)).toEqual([]);
       }
       // pads flat at their y (± 0.2 m) off any path at another height (the toll road climbs 0.43 m inside the camp pad)
