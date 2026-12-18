@@ -1,10 +1,12 @@
 // C4 — THROW AUTO-TARGET (plan §11.9) wired into the throw path, real player + kit: the shared pickThrowTarget /
 // throwAim choose (their own tests cover the pure functions); these cover the wiring, the HUD mark and the keys.
 import { describe, expect, it } from 'vitest';
-import type { InputState } from '../../core/contract';
+import type { EnemySpawn, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Rng, type Vec3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
+import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
@@ -217,5 +219,66 @@ describe('C4: keys — assassinate on attack only (E is the shuriken; interact i
       expect(w.events('assassinate').length, key).toBe(key === 'attack' ? 1 : 0);
     }
     void emptyInput;
+  });
+});
+
+describe('R3: stealth throws — an enemy that has not noticed you is auto-targeted only under the crosshair (COMBAT.throwAutoUnawareDeg)', () => {
+  useDepth(ALL_ON);
+  // the enemies' distraction fixture: a wall at z 20 (x −10…10), an unaware blade patrolling x −6…6 at z 14, the player
+  // at the origin (here offset to an open, flat arena)
+  const O = { x: 0, z: 0 };
+  const flatWorld = (l: Parameters<NonNullable<Parameters<typeof makeArena>[4]>>[0]) => {
+    l.solids = [wall(9900, O.x - 10, 0, O.z + 20, O.x + 10, 4, O.z + 21)] as never;
+    l.zones = [];
+    l.rivers = [];
+    l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => 0);
+  };
+  const setup = () => {
+    const w = makeArena(real, { x: O.x, y: 0, z: O.z }, 0, [], flatWorld);
+    const n = createNinja({ id: 900, kind: 'ninja', pos: { x: O.x - 6, y: 0, z: O.z + 14 }, yaw: Math.PI / 2, groupId: 9, patrol: [{ x: O.x - 6, y: 0, z: O.z + 14 }, { x: O.x + 6, y: 0, z: O.z + 14 }] } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    w.sim.add(n);
+    w.step(emptyInput(), 6);
+    return { w, n };
+  };
+  /** Input with the camera ray from the chest through `to`. */
+  const aimAt = (w: Arena, to: Vec3, pressed: string[] = []): InputState => {
+    const i = w.input([], pressed as never);
+    const c = chestOf(w.p);
+    const d = { x: to.x - c.x, y: to.y - c.y, z: to.z - c.z };
+    const l = Math.hypot(d.x, d.y, d.z);
+    i.aimDir = { x: d.x / l, y: d.y / l, z: d.z / l };
+    i.cameraPos = { x: c.x - (d.x / l) * 0.5, y: c.y - (d.y / l) * 0.5, z: c.z - (d.z / l) * 0.5 };
+    i.cameraYaw = Math.atan2(d.x, d.z);
+    return i;
+  };
+  const wallPoint = { x: O.x - 2, y: 1.5, z: O.z + 20 };
+
+  it('aimed past the unaware blade at the wall: no mark, the shuriken hits the WALL (a distraction throw)', () => {
+    const { w, n } = setup();
+    expect(['unaware', 'suspicious']).toContain(n.awareness());
+    w.step(aimAt(w, wallPoint));
+    expect(throwTarget(w)).toBeNull();
+    w.clear();
+    w.step(aimAt(w, wallPoint, ['throw']));
+    w.step(aimAt(w, wallPoint), 70);
+    expect(w.events('hit').filter((h) => h.targetId === 900)).toHaveLength(0);
+    expect(w.events('projectileImpact').filter((e) => e.onEntity === false)).toHaveLength(1);
+  });
+
+  it('the crosshair on the unaware blade: it is marked and the (led) shuriken hits it', () => {
+    const { w, n } = setup();
+    w.step(aimAt(w, chestOf(n)));
+    expect(whoAt({ ds: [n] } as never, throwTarget(w))?.id).toBe(900);
+    w.step(aimAt(w, chestOf(n), ['throw']));
+    w.step(aimAt(w, chestOf(n)), 70);
+    expect(w.events('hit').filter((h) => h.targetId === 900)).toHaveLength(1);
+  });
+
+  it('the same blade once ALERT is auto-targeted from 17° off (the full cone)', () => {
+    const { w, n } = setup();
+    (n as unknown as { notice(ctx: unknown, at: Vec3, reason: string): void }).notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+    w.step(aimAt(w, wallPoint));
+    expect(n.awareness()).toBe('alert');
+    expect(whoAt({ ds: [n] } as never, throwTarget(w))?.id).toBe(900);
   });
 });

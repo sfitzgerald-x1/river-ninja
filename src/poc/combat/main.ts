@@ -560,6 +560,28 @@ function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof build
   ctx.moveTo(stage.width / 2, stage.height / 2 - 6);
   ctx.lineTo(stage.width / 2, stage.height / 2 + 6);
   ctx.stroke();
+  // C4 throw auto-target: who a throw would hit now (hud.throwTarget) — a small diamond, its data in the F1 status line
+  const tt = (W.kit.combat.hud() as { throwTarget?: Vec3 | null }).throwTarget ?? null;
+  if (tt) {
+    const s = stage.project(tt);
+    if (s.visible) {
+      ctx.strokeStyle = '#d8a63a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y - 9);
+      ctx.lineTo(s.x + 9, s.y);
+      ctx.lineTo(s.x, s.y + 9);
+      ctx.lineTo(s.x - 9, s.y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  if (debug) {
+    const pick = W.kit.combat.autoAim.target;
+    ctx.fillStyle = '#d8a63a';
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.fillText(`throwTarget ${tt ? fmt(tt) : 'null'} · auto pick ${pick ? `#${pick.id} ${pick.awareness?.() ?? ''}` : '—'} · lock ${W.kit.combat.lock.target?.id ?? '—'}`, 12, stage.height - 70);
+  }
   if (hud.lockOn) {
     const s = stage.project(hud.lockOn);
     if (s.visible) {

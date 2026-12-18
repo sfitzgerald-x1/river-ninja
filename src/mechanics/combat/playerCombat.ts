@@ -33,10 +33,10 @@ import { isCuttable } from './shuriken';
  * SPRINT / SLIDE ATTACK names the contract is adding (AnimState, HitKind, ControlCue): one typed constant each until
  * they land (plan §11.7).
  */
-export const SPRINT_ANIM = 'sprintAttack' as AnimState;
-export const SLIDE_ANIM = 'slideAttack' as AnimState;
-export const SPRINT_HIT = 'sprintSlash' as HitKind;
-export const SLIDE_HIT = 'legSweep' as HitKind;
+export const SPRINT_ANIM: AnimState = 'sprintAttack';
+export const SLIDE_ANIM: AnimState = 'slideAttack';
+export const SPRINT_HIT: HitKind = 'sprintSlash';
+export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
 /** A base special move riding the swipe machinery (wedge, whiff cost, progress, footwork). */
@@ -939,10 +939,13 @@ export class PlayerCombat implements PlayerCombatModule {
   private dropReady(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const attached = ATTACHED_MODES.includes(motor.mode);
     if (!attached && motor.mode !== 'air') return false;
-    if (!attached && motor.vel.y > APEX_VY) return false;
     const g = airUnder(ctx, self, motor.pos);
-    const sinceKick = motor.sinceWallKick ?? this.clock - this.kickAt;
+    // the kick window (plan §10.4: "jump into a wall, kick up, come down with a drop"): any time within kickWindow of a
+    // wall kick — rising off the kick included — with kickMinHeight of air below
+    // the motor's own clock (every real wall kick) or, on a motor that does not publish it, the 'wall' jump event
+    const sinceKick = Math.min(motor.sinceWallKick ?? Infinity, this.clock - this.kickAt);
     if (sinceKick <= DROP.kickWindow + EPS && g.height >= DROP.kickMinHeight - EPS) return true;
+    if (!attached && motor.vel.y > APEX_VY) return false;
     if (g.height < DROP.minHeight - EPS) return false;
     // D1: a real height advantage — the airtime began from a surface ≥ LAUNCH_RISE above the landing surface (a plain
     // or double jump from the same level never dives); attached, the wall / climb point itself is the launch

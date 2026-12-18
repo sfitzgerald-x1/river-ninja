@@ -102,8 +102,39 @@ describe('drop attack — trigger and priority', () => {
     expect(starts(empty)).toHaveLength(1);
   });
 
+  it('D1: a REAL wall kick (jump, double jump into the shaft wall, kick) opens the kick window: attack → a drop attack', () => {
+    // the test range's shaft: its +X wall east of (−42.5, 74); the same sequence as the movement tests use. Works on a
+    // motor that publishes MotorView.sinceWallKick (combat trusts it) and on one that does not (the 'wall' jump event).
+    const w = makeArena(real, AT(-42.5, 74), Math.PI / 2);
+    w.settle();
+    const E = Math.PI / 2;
+    const go = (down: string[], pressed: string[] = []) => {
+      const i = w.input(down as never, pressed as never);
+      i.cameraYaw = E;
+      w.step(i);
+    };
+    go(['forward', 'jump'], ['jump']);
+    for (let k = 0; k < 4; k++) go(['forward', 'jump']);
+    go(['forward', 'jump'], ['jump']); // the double jump
+    let n = 0;
+    while (w.m.wallNormal === null && n++ < 60) go(['forward']);
+    w.clear();
+    go(['forward', 'jump'], ['jump']); // the kick
+    expect(w.events('jump').at(-1)?.kind).toBe('wall');
+    if (w.m.sinceWallKick !== undefined) expect(w.m.sinceWallKick).toBeLessThan(DROP.kickWindow);
+    // attack inside the kick window, once at least kickMinHeight is under the feet
+    n = 0;
+    while (w.p.pos.y < DROP.kickMinHeight + 0.05 && n++ < 20) go([]);
+    expect(w.p.pos.y).toBeGreaterThanOrEqual(DROP.kickMinHeight);
+    w.clear();
+    go([], ['attack']);
+    expect(starts(w).length).toBe(1);
+  });
+
   it('D1: a plain or DOUBLE jump from the ground never dives (sneak + attack included); a wall kick opens the kick window', () => {
     for (const kick of [false, true]) {
+      // (the fake kick below is a 'wall' jump event: it only stands in on a motor that does not publish sinceWallKick)
+      if (kick && real({ spawn: AT(0, 0), yaw: 0, combat: { update: () => ({}) as never, interrupt: () => {}, hud: () => ({}) as never } }).motor.sinceWallKick !== undefined) continue;
       const w = makeArena(real, AT(-20, 0), 0);
       w.settle();
       w.step(w.input(['jump'], ['jump']));
