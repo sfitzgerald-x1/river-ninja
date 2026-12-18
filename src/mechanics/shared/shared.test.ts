@@ -14,7 +14,7 @@ import { canStartAttack, FREE, isPlayerActor, ROOTED, type MotorDirective, type 
 import { separationPush } from './separation';
 import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
 import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
-import { ARCHER, CLASS_VARIANCE, COMBAT, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
+import { ARCHER, CLASS_VARIANCE, COMBAT, HEAVY, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
 
 // Flat meadow of the test range near the spawn (terrain ≈ 0 there).
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -740,6 +740,24 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
     expect(PHANTOM.appearTell).toBeGreaterThanOrEqual(0.4);
     expect(PHANTOM.leapSpeedMax * PHANTOM.leapTime + PHANTOM.strikeRadius).toBeGreaterThanOrEqual(PHANTOM.appearDistMax);
     expect(PHANTOM.appearDistMin).toBeGreaterThan(PHANTOM.strikeRadius + 1);
+  });
+  it('the heavy samurai numbers hold together: slow and readable, armour breaks to a charge spin, spam is answered', () => {
+    const swipes = COMBAT.swipes;
+    const combo = swipes.reduce((t, w) => t + w.damage, 0);
+    const comboPoise = swipes.reduce((t, w) => t + w.poise, 0);
+    expect(comboPoise).toBeLessThan(HEAVY.poise); // one combo never breaks it…
+    expect(comboPoise + COMBAT.spin.poiseMax).toBeGreaterThanOrEqual(HEAVY.poise); // …a combo then a full spin does
+    expect(COMBAT.spin.poiseMax + COMBAT.spin.poiseMin).toBeGreaterThanOrEqual(HEAVY.poise); // or two spins
+    expect(combo * HEAVY.damageTaken * 3).toBeLessThan(HEAVY.hp); // three armoured combos do not kill: spam is slow
+    expect(Math.ceil(HEAVY.hp / (combo * HEAVY.damageTaken * HEAVY.staggeredTaken))).toBeLessThanOrEqual(3); // three staggered combos do
+    for (const a of [HEAVY.cleave, HEAVY.sweep, HEAVY.thrust]) {
+      expect(a.telegraph).toBeGreaterThanOrEqual(0.6); // every 2-pip attack is readable
+      expect(a.recover).toBeGreaterThanOrEqual(swipes[0].startup + swipes[0].active + swipes[1].startup + swipes[1].active); // a whiff is punishable by two swipes
+    }
+    expect(HEAVY.damage).toBe(2);
+    expect(HEAVY.shove.damage).toBe(0);
+    expect(HEAVY.walkSpeed).toBeLessThan(MOVE.walkSpeed + 0.01);
+    expect(HEAVY.turnRate).toBeLessThan(NINJA.turnRate / 2);
   });
   it('inPlayerView: a point in front of the camera is in view, one behind it or behind a wall is not', () => {
     const { sim, settle, ctx } = world();

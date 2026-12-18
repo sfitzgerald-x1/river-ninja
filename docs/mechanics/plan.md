@@ -685,3 +685,68 @@ Chained moves keep speed; nothing new needs a key (left hand + mouse rule).
 - **Thickets.** Every bamboo grove ≥ 6 × 6 m is a 'thicket' zone sized to what is drawn.
 - **Spawns.** Squads of 3+ carry 1 archer (2 in squads of 5+) on their high ground; a few phantoms in groves, on
   village roofs and near the forts.
+
+## 10. Design pass 4 — a designed level, the heavy samurai, combat with risk
+
+User: "We should have a more inspired designed level. You start in a bamboo forrest that is within the valley, with a
+winding path that is filled with enemies. You have to travel a bit more to approach the fort, and there is a parkour
+stepping stone path that helps you over the wall. Or you have to fight through the front. The front will be guarded by
+heavy soldiers, which wear samurai armor and are blue. They hold a large two handed katana and have heavy attacks that
+do 2 hearts if they hit. When you spawn in, you spawn in via an ink swipe." — and — "making the combat system feel
+more dynamic and nuanced. Right now its just spam clicks with no risk and kill everyone. I dont feel any challenge."
+Also: "The bamboo forrest is too thick and clustered, it should be possible to walk within and more naturally spaced
+out."
+
+### 10.1 The critical path (world structures; terrain around it)
+
+One deliberate route, readable from the first step; the rest of the valley stays explorable around it.
+
+| Beat | Place | What happens |
+|---|---|---|
+| 0 Spawn | a clearing inside a large, open bamboo grove ('thicket': it hides you) | the player arrives in an ink swipe (`playerSpawn` 'start'; presence 0 → 1, input locked for its duration) |
+| 1 Grove path | a winding footpath between the canes, ≈ 60–80 m | first squad: 3 blades patrolling the path in two groups — the thicket lets you slip past or assassinate; the path lets you fight |
+| 2 Valley descent | the path leaves the grove and drops beside the river; an open stretch | 2 archers on high ground (rock shelf, watch platform) over 2 blades below: learn arrows (dodge, cut), flank up the rocks to the archers, or use the grass / rocks as cover |
+| 3 Ambush | a narrow place — ruined shrine / torii / maples | a phantom with 2 blades: the portal opens behind you |
+| 4 Approach | the fort on its rise, seen across open ground and water for ≥ 80 m before you reach it; the path forks at a marker | LEFT, the road: FRONT ASSAULT — the gate, 2–3 heavy samurai and 2 blades. RIGHT, the river / moat: STEALTH — stepping stones → rock ledges → a vine up the wall's blind corner → the wall-walk; 2 archers cover it and can each be reached and silenced, or timed and avoided |
+| 5 Fort | courtyard | the shogun; the gate closes behind an assault, the wall-walk and beams give the ambush plunge to a stealth entry |
+
+Length ≈ 300–400 m from spawn to the gate (40–60 s at a sprint with no enemies). Every squad on the path has a
+stealth answer (cover within reach, an assassination opening) and a fight answer. The POC draws the route map from
+above: beats, squads by class, cover, the two ways in.
+
+### 10.2 The heavy samurai (`HEAVY`; `src/mechanics/heavy`)
+
+A gate guard: slow (walks 3.2 m/s, turns 3.5 rad/s, leashed 14 m), armoured (× 0.6 damage, × 0.3 from shurikens),
+poise 60 instead of flinching — a 3-hit combo (32 poise) never breaks it, a combo then a charge spin, or two spins, do;
+broken = 1.6 s stagger at × 1.5 damage. Three attacks, 2 pips each: cleave ('slam', 0.8 s tell, a narrow 3.4 m line,
+1.3 s recovery — sidestep and punish), sweep ('sweep', 0.7 s, 170° at waist height — roll through or jump), thrust
+('thrust', 0.6 s, a 5 m lunge at a player who keeps away — sidestep). Three light hits inside 1.6 s without a poise
+break draw a shove (0.28 s tell, no damage, knockback 12): mashing into its armour throws you out and into its next
+attack. No blocking. Dies to an assassination or a plunge while unaware; cannot follow onto roofs.
+
+### 10.3 Combat with risk (combat + enemies; measured with scripted bots)
+
+Diagnosis (measured on main): a bot that clicks attack every 7 frames and never dodges clears a 4-squad in ≈ 6.5–7.3 s
+for 1–2 pips — as fast as careful play. Light hits interrupt wind-ups, swipes can be dodge-cancelled at any time and a
+whiff costs nothing, so there is no reason to read a telegraph.
+
+Changes, in the order they are tried; each is kept only if the bots say so and the sword still feels fast:
+
+1. **Committed strikes** (enemies): once a blade's wind-up passes its midpoint, light hits no longer interrupt it (they
+   still damage). Mashing into a telegraphed slash trades — you get hit. Finishers, spins and ripostes still interrupt.
+2. **Whiffs cost** (combat): a swipe that hits nothing has a longer recovery (+ 0.12 s) and cannot be dodge-cancelled
+   for its first 0.15 s; a swipe that connects keeps today's cancels. Swinging at air next to a squad is punishable.
+3. **Rhythm over mashing** (combat): the next swipe pressed inside a timing window late in the current one (≈ 0.10–0.22 s
+   after its active frames) is a timed swipe — faster start-up, + 25 % damage, and only a TIMED third swipe is the heavy
+   finisher that staggers. A press buffered earlier still comes out, slower and without the bonus. A glint marks the
+   window.
+4. **Perfect-dodge riposte** (combat): after a perfect dodge the next swipe within 0.6 s is a riposte — instant, × 2
+   damage, heavy. Reading a telegraph is the fastest way to kill.
+5. **Enemies punish recovery** (enemies): the token holder starts its wind-up when it sees the player in whiff or
+   finisher recovery (as the pincer already does on commitment); attackers rotate faster.
+6. **Ammo matters** (combat): shurikens do not interrupt committed strikes; regeneration slows in combat.
+
+No stamina bar: rhythm gives mashing its cost without a second resource to watch. Targets (4-squad, 15 layouts, real
+kit): spam bot loses ≥ 60 % of fights or ends on ≤ 1 pip; a masher who panic-rolls loses ≥ 3 pips; a skilled bot (timed
+swipes, dodges on telegraphs, ripostes) wins ≥ 90 % losing ≤ 1 pip in 6–10 s; a decent bot (0.25 s reactions, 20 %
+missed dodges) wins ≥ 70 % with 2–3 pips left. Before / after tables decide.
