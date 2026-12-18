@@ -15,6 +15,16 @@ export class Stem {
   active = true;
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
 
+  get batch() { return this.bamboo ? (this.legacyBox ? 2 : 1) : this.forked ? 3 : 0; }
+  forked=false;
+
+  // Low scions pivot independently in Forest. Rotate the flutes, not the
+  // collision envelope: old valley boles continue up through the low fork.
+  fork(yaw:number) {
+    this.forked=true;
+    this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
+  }
+
   constructor(s: Solid) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
@@ -37,18 +47,23 @@ export const SHADOW_LAYER = 30;
 // A bark sleeve grafts the artist's crooked forks to the climbable envelope.
 // Flutes rotate up the bole. Through the perch its radius stays in [.91, 1]
 // times the supplied half width; only the leader above the perch bends freely.
-export function bole() {
+export function bole(forked=false) {
   const xyz: number[] = [], tint: number[] = [], indices: number[] = [];
   const n = 24;
-  const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1,1.035,1.065,1.1,1.14];
+  const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1];
+  if (!forked) rings.push(1.035,1.065,1.1,1.14);
   for (const [j,y] of rings.entries()) {
     const t = Math.min(1,y), tip = (y-t)/.14;
     for (let i=0; i<n; i++) {
       const a = 2*Math.PI*i/n + .28*Math.sin(t*5);
       const groove = Math.sin(6*a+5*t) * .5 + Math.cos(9*a-11*t) * .5;
       const ridge = .019*groove + .018*Math.sin(a + 9*t);
-      const radius = Math.min(1,.99 - .038*t + ridge) * (1 - .98*tip);
-      const x = radius*Math.cos(a) + tip*.18, z = radius*Math.sin(a) + tip*tip*.15;
+      // Flute the flare *inside* the cylinder, including on sloping ground.
+      const roots=(1-T.MathUtils.smoothstep(t,.1,.45))*.041*Math.max(0,Math.sin(6*a+2*t))**4;
+      const profile=forked ? T.MathUtils.clamp(.99-.042*t+ridge+roots,.945,1) : Math.min(1,.99-.038*t+ridge);
+      const radius=profile*(1-.98*tip);
+      const x=radius*Math.cos(a)+tip*.18;
+      const z=radius*Math.sin(a)+tip*tip*.15;
       xyz.push(x*.5, y, z*.5);
       const normal = a + .12*Math.sin(6*a+5*t);
       tint.push(Math.round(127.5*(1+Math.cos(normal))), Math.round(127.5*(1+Math.sin(normal))), 72, 6);
@@ -85,18 +100,17 @@ export class StemBatches {
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
-  private readonly offset = new T.Vector3();
 
   constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
     this.direction = sun.clone().normalize();
-    for (const slot of [0,1,2]) {
-      const bamboo=slot!==0;
-      const capacity=stems.filter(s => Number(s.bamboo)+Number(s.legacyBox)===slot).length;
+    for (const slot of [0,1,2,3]) {
+      const bamboo=slot===1||slot===2;
+      const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
-      const geometry = bamboo ? caneTemplate(slot===2) : bole();
+      const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
-        mesh.name = `${bamboo ? 'canes' : 'bark'}-${near ? 'near' : 'far'}`;
+        mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
@@ -123,25 +137,37 @@ export class StemBatches {
   }
 
   update(eye: T.Vector3) {
-    for (const mesh of this.meshes) mesh.count = 0;
-    for (const stem of this.stems) {
+    const meshes = this.meshes, stems = this.stems, sun = this.direction;
+    const ex = eye.x, ey = eye.y, ez = eye.z;
+    for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
+    for (let i=0; i<stems.length; i++) {
+      const stem = stems[i];
       if (!stem.active) continue;
-      const near = stem.box.distanceToPoint(eye) <= 28;
-      const slot=Number(stem.bamboo)+Number(stem.legacyBox);
+      const slot = stem.batch;
       if (stem.visible) {
-        const target = this.bark[slot * 2 + Number(!near)];
+        // Squared distance to the box, not its centre. Stay scalar here:
+        // Three's shared vector call sites box numbers in the full game.
+        const min = stem.box.min, max = stem.box.max;
+        const dx = Math.max(0, min.x-ex, ex-max.x);
+        const dy = Math.max(0, min.y-ey, ey-max.y);
+        const dz = Math.max(0, min.z-ez, ez-max.z);
+        const near = dx*dx + dy*dy + dz*dz <= 28*28;
+        const target = this.bark[slot * 2 + (near ? 0 : 1)];
         target.instanceColor?.setX(target.count,stem.bark);
         target.setMatrixAt(target.count++, stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
-      const v = this.offset.subVectors(stem.bounds.center, eye), along = v.dot(this.direction);
-      if (Math.abs(along) <= 105 + stem.bounds.radius && v.lengthSq() - along * along <= (49 + stem.bounds.radius) ** 2) {
+      const c = stem.bounds.center, r = stem.bounds.radius;
+      const x = c.x-ex, y = c.y-ey, z = c.z-ez;
+      const along = x*sun.x + y*sun.y + z*sun.z;
+      if (Math.abs(along) <= 105+r && x*x + y*y + z*z - along*along <= (49+r)*(49+r)) {
         const proxy = this.proxies[slot];
         proxy.setMatrixAt(proxy.count++, stem.transform);
       }
     }
-    for (const mesh of this.meshes) {
+    for (let i=0; i<meshes.length; i++) {
+      const mesh = meshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) {
         mesh.instanceMatrix.needsUpdate = true;

@@ -242,12 +242,13 @@ export class FortRites {
   private readonly shrines: ShrineBell[] = [];
   private off: Array<() => void> = [];
 
-  constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>) {
+  constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>, charmMaterial = () => material) {
     const markers = level.decor.filter(bellMarker);
     for (const { id, seal, shrine } of level.forts) {
       if (seal?.length) this.seals.set(id, seal.map(box => {
         // Echo the camp palisade, vermilion court and indigo shrine.
         const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red);
+        exit.charms.material = charmMaterial();
         this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;
       }));
