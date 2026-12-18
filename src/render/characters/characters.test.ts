@@ -290,6 +290,74 @@ describe('3D character renderer', () => {
     }
   });
 
+  it.each([1, 4])('grounds each sweep recovery step (sampling every %i sim ticks)', (interval) => {
+    // Replay the CharacterViews from the flat courtyard, player (3, 0, 0.5).
+    // Tick 145 is idle: 60 Hz sees it, 15 Hz goes directly into walk at 148.
+    for (const boss of [undefined, 'shogun', 'banditKing', 'dragonEmpress', 'hollowRonin'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+        yaw: 2.5214518821826575,
+      };
+      const toes = [r.parts.footL, r.parts.footR];
+      const prev = [new T.Vector3(), new T.Vector3()];
+      const p = new T.Vector3();
+      const lifted = [false, false],
+        landed = [false, false];
+      const soles = [library.contacts.foot_l, library.contacts.foot_r].map((indices) =>
+        library.sole.filter((j) => indices.includes(j)),
+      );
+      let peak = 0,
+        lowest = Infinity,
+        highest = -Infinity,
+        drift = 0;
+      for (let tick = 84; tick <= 200; tick += interval) {
+        v.anim = tick < 91 ? 'sweep' : tick < 145 ? 'recover' : tick === 145 ? 'idle' : 'walk';
+        v.animTime = (tick < 91 ? tick - 81 : tick < 145 ? tick - 91 : tick - 145) * FIXED_DT;
+        v.animProgress = tick < 91 ? v.animTime / 0.16 : tick < 145 ? v.animTime / 0.9 : 0;
+        const speed = tick > 145 ? 2.6 : 0;
+        v.vel.x = speed * Math.sin(v.yaw);
+        v.vel.z = speed * Math.cos(v.yaw);
+        v.pos.x = 0.7951676338379384 + v.vel.x * v.animTime;
+        v.pos.y = 0.001;
+        v.pos.z = 3.5874749249818016 + v.vel.z * v.animTime;
+        r.pose(v, interval * FIXED_DT);
+        let floor = Infinity,
+          supportMotion = Infinity;
+        for (let i = 0; i < 2; i++) {
+          let sole = Infinity;
+          for (const j of soles[i]) sole = Math.min(sole, r.body.getVertexPosition(j, p).y);
+          floor = Math.min(floor, sole);
+          p.setFromMatrixPosition(toes[i].matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw).add(v.pos);
+          const jump = p.distanceTo(prev[i]);
+          if (tick > 144 && tick <= 144 + interval) expect(jump).toBeLessThan(0.003);
+          if (tick >= 145) {
+            if (sole < 0.01) supportMotion = Math.min(supportMotion, jump);
+            if (sole > 0.06) lifted[i] = true;
+            if (lifted[i] && sole < 0.01) landed[i] = true;
+          }
+          if (tick >= 108) peak = Math.max(peak, jump);
+          prev[i].copy(p);
+        }
+        if (tick >= 145) drift = Math.max(drift, supportMotion);
+        if (tick >= 108) {
+          lowest = Math.min(lowest, floor);
+          highest = Math.max(highest, floor);
+        }
+      }
+      expect(landed).toEqual([true, true]);
+      const limit = interval === 4 ? (boss ? 0.45 : 0.4) : 0.15;
+      expect(peak, `${boss} peak step`).toBeLessThan(limit);
+      expect(lowest, `${boss} sole clearance`).toBeGreaterThan(0);
+      expect(highest, `${boss} sole height`).toBeLessThan(0.01);
+      expect(drift, `${boss} planted drift`).toBeLessThan(0.003);
+      r.dispose();
+    }
+  });
+
   it('breathes in guard and leads a turn with the head, then shoulders and hips', () => {
     const rig = new Rig(library, 'shogun', 'shogun');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2 };

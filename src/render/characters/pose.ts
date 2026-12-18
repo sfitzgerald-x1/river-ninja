@@ -896,8 +896,7 @@ export class Rig {
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
-    if (this.guard?.active || this.guard?.exiting)
-      this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
+    if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {

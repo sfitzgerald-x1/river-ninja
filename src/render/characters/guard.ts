@@ -5,6 +5,17 @@ import type { Contacts } from './contacts';
 
 const up = new T.Vector3(0, 1, 0),
   right = new T.Vector3(1, 0, 0);
+
+// Hold while the sole rolls off/on the floor. Between those holds, ramp
+// speed over the first/last 5% and keep the middle of the stride linear.
+function swingTravel(phase: number) {
+  const u = clamp((phase - 0.155) / 0.69, 0, 1);
+  const ramp = 0.05;
+  if (u < ramp) return (u * u) / (2 * ramp * (1 - ramp));
+  if (u > 1 - ramp) return 1 - ((1 - u) * (1 - u)) / (2 * ramp * (1 - ramp));
+  return (u - ramp / 2) / (1 - ramp);
+}
+
 class Plant {
   toe = new T.Vector3();
   from = new T.Vector3();
@@ -13,6 +24,7 @@ class Plant {
   angle = 0;
   start = 0;
   duration = 0;
+  coarse = false;
   takeoff = 0;
   landing = new T.Vector3();
   displayed = new T.Vector3();
@@ -42,7 +54,11 @@ export class Guard {
   private exitStart = 0;
   private exit = 1;
   private support = 0;
-  get exiting() {
+  private recovery = 0;
+  get planting() {
+    return this.active || this.exiting || this.recovery > 0;
+  }
+  private get exiting() {
     return this.exit < 1;
   }
   get footFit() {
@@ -105,12 +121,16 @@ export class Guard {
       const clip = (v.animProgress - this.exitStart) / Math.max(0.001, 1 - this.exitStart);
       this.exit = Math.min(1, Math.max(this.exit + dt / 0.46, clip));
     } else this.exit = 1;
+    // The attack finishes in a wide, sideways lunge. Get a foot under the
+    // hips while the motor is still stationary, not after it starts walking.
+    const gathered = this.recovery >= 0.92;
+    this.recovery = v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
     this.prior = v.anim;
     this.active = active;
     if (!active) return;
     if (reset) {
       this.vx = this.vz = this.driftX = this.driftZ = this.rate = this.step = this.turn = this.weight = this.cloth = 0;
-      this.next = returning ? 1 - this.support : 0;
+      this.next = returning && !gathered ? 1 - this.support : 0;
     }
     const yaw = v.yaw,
       sin = Math.sin(yaw),
@@ -174,12 +194,14 @@ export class Guard {
         if (!b.returning) b.toe.y = v.pos.y;
         continue;
       }
-      const h = (b.phase = Math.min(1, (this.time - b.takeoff) / b.duration));
-      // A short ease at either end keeps most of the stride at constant
-      // speed. At low sample rates the whole arc can be just three frames.
-      const u = clamp((h - 0.155) / 0.69, 0, 1);
-      const s = u < 0.1 ? (u * u) / 0.18 : u > 0.9 ? 1 - ((1 - u) * (1 - u)) / 0.18 : (u - 0.05) / 0.9;
-      const ahead = (1 - h) * b.duration + Math.min(0.48 * b.duration, 0.115);
+      const elapsed = this.time - b.takeoff;
+      // Roundoff at a sample boundary must not add a frame to support.
+      const h = (b.phase = elapsed + 1e-8 >= b.duration ? 1 : elapsed / b.duration);
+      // At six samples or fewer the first and last interior samples are
+      // already off the floor. Use the whole arc rather than compressing
+      // horizontal travel into its middle sample.
+      const s = b.coarse ? h : swingTravel(h);
+      const ahead = (1 - h) * b.duration + Math.min(0.38 * b.duration, 0.09);
       if (h < 0.845 || b.toe.y - v.pos.y > 0.046) {
         b.landing.copy(b.goal);
         b.landing.x += this.vx * ahead;
@@ -213,7 +235,7 @@ export class Guard {
         const lag = (pivot.toe.x - support.toe.x) * this.vx + (pivot.toe.z - support.toe.z) * this.vz;
         // With both soles low after a deep lunge, collect the overextended
         // leg first instead of keeping the hip over a distant rear boot.
-        const collect = returning && support.toe.y - v.pos.y < 0.05 && b > a + 0.18;
+        const collect = returning && !gathered && support.toe.y - v.pos.y < 0.05 && b > a + 0.18;
         if (collect || (!pivot.returning && (speed > 0.16 ? lag > 0.15 * speed * scale : b > a + 0.105)))
           this.next = 1 - this.next;
         const boot = this.boots[this.next];
@@ -222,9 +244,13 @@ export class Guard {
         boot.start = boot.angle;
         boot.phase = 0;
         boot.takeoff = this.time;
-        boot.duration = boot.returning
-          ? Math.min(0.18 + 0.14 * boot.from.distanceTo(boot.goal), duration)
-          : Math.max(0.133, duration);
+        // Re-entry can be a single idle sample before full travel resumes.
+        // Limit the first step by leg length, even with no velocity yet.
+        const seconds = boot.returning ? Math.min(0.135 * scale, duration) : duration;
+        // Budget whole samples at takeoff so we don't try to cover almost
+        // the entire stride in the middle sample of a three-frame step.
+        boot.duration = Math.ceil(Math.max(0.13, seconds) / dt - 1e-8) * dt;
+        boot.coarse = boot.duration <= 6 * dt;
         this.step = 0;
       }
     }
@@ -322,9 +348,15 @@ export class Guard {
       const b = this.boots[i],
         foot = i ? nodes.foot_r : nodes.foot_l,
         ball = i ? nodes.ball_r : nodes.ball_l;
-      const target = b.target
-        .set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z)
-        .applyAxisAngle(up, -v.yaw);
+      const target = b.target;
+      if (this.recovery) {
+        // Set down the leading right boot before gathering the trailing
+        // left. Keep the split stance until the next actual step.
+        target.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale);
+        b.angle = v.yaw + (i ? -0.12 : 0.12);
+      } else {
+        target.set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z).applyAxisAngle(up, -v.yaw);
+      }
       target.sub(scene.position).applyAxisAngle(up, -twist);
       target.x /= sx;
       target.z /= sz;
@@ -342,7 +374,16 @@ export class Guard {
         this.blendFoot(b, ball, contacts, v.yaw, 1 - phase);
       } else {
         b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
-        if (b.returning) this.blendFoot(b, ball, contacts, v.yaw, b.phase === 1 ? 1 : 1 - smoothstep(0, 1, b.phase));
+        if (this.recovery) {
+          const phase = i ? smoothstep(0.24, 0.54, this.recovery) : smoothstep(0.54, 0.92, this.recovery);
+          target.lerp(this.temp.setFromMatrixPosition(ball.matrixWorld), 1 - phase);
+          // Seat the armoured sole out of the clip's 20 mm brace margin
+          // while the other foot steps. Fade the offset out with the clip.
+          target.y -= 0.016 * (1 - phase) * smoothstep(0.24, 0.31, this.recovery);
+          target.y += 0.081 * scale * Math.sin(Math.PI * phase);
+          b.rotation.slerp(foot.getWorldQuaternion(this.rotation), 1 - phase);
+        } else if (b.returning)
+          this.blendFoot(b, ball, contacts, v.yaw, b.phase === 1 ? 1 : 1 - smoothstep(0, 1, b.phase));
       }
       const k = this.temp.setFromMatrixColumn(foot.matrixWorld, 1).length();
       target.sub(this.temp.copy(ball.position).multiplyScalar(k).applyQuaternion(b.rotation));
@@ -364,12 +405,15 @@ export class Guard {
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
       this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, 0, 1);
       const foot = i ? nodes.foot_r : nodes.foot_l;
-      if (this.exiting) {
+      if (this.exiting || this.recovery) {
         const calf = foot.parent!;
         const authored = this.temp
           .setFromMatrixPosition(calf.matrixWorld)
           .sub(this.ankle.setFromMatrixPosition(calf.parent!.matrixWorld));
-        this.pole.lerp(authored.normalize(), smoothstep(0, 1, this.exit));
+        this.pole.lerp(
+          authored.normalize(),
+          this.recovery ? 1 - smoothstep(0.24, 0.92, this.recovery) : smoothstep(0, 1, this.exit),
+        );
       }
       contacts.solve(foot, b.target, true, this.pole, b.rotation);
     }
