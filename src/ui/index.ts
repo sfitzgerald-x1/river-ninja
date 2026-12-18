@@ -115,22 +115,25 @@ export class InkHud implements Hud {
   private view: HudView | null = null;
   private flash = 0;
   private focus = 0;
+  private conceal = 0;
+  private wash?: CanvasGradient;
   private prompt: string | null = null;
   private label = '';
   private off: (() => void)[] = [];
 
   attach(bus: EventBus<GameEvents>) {
     for (const unsubscribe of this.off) unsubscribe();
-    this.view = null; this.flash = this.focus = 0;
+    this.view = null; this.flash = this.focus = this.conceal = 0;
     this.off = [
       bus.on('playerDamaged', () => { this.flash = 1; }),
       bus.on('lockOn', e => { this.focus = e.targetId === null ? 0 : 1; }),
-      bus.on('playerRespawn', () => { this.flash = this.focus = 0; }),
+      bus.on('playerRespawn', () => { this.flash = this.focus = this.conceal = 0; }),
     ];
   }
 
   update(dt: number, hud: HudView) {
     this.view = hud;
+    this.conceal += (Number(hud.hidden) - this.conceal) * (1 - Math.exp(-dt * 8));
     this.flash = Math.max(0, this.flash - dt * 4);
     this.focus = Math.max(0, this.focus - dt * 4);
     if (hud.prompt !== this.prompt) {
@@ -144,6 +147,18 @@ export class InkHud implements Hud {
     if (!v) return;
     if (v.dead || v.paused) { interlude(c, width, height, v.dead); return; }
     c.save();
+    if (this.conceal > 0.01) {
+      // Paint under the HUD. A cool, diffuse wash rather than the red hit flash.
+      c.save(); c.translate(width * 0.5, height * 0.5); c.scale(width * 0.5, height * 0.5);
+      if (!this.wash) {
+        this.wash = c.createRadialGradient(0, 0, 0.6, 0, 0, 1.37);
+        this.wash.addColorStop(0, 'transparent');
+        this.wash.addColorStop(0.54, 'rgba(24,42,52,0.43)');
+        this.wash.addColorStop(1, P.ink);
+      }
+      c.globalAlpha = 0.4 * this.conceal; c.fillStyle = this.wash;
+      c.fillRect(-1, -1, 2, 2); c.restore();
+    }
     c.save(); c.translate(17, 17);
     const scale = clamp(Math.min(height / 660, width / 480), 0.78, 1.3);
     c.scale(scale, scale);

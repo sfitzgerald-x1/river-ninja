@@ -169,6 +169,64 @@ describe('motion ink', () => {
   });
 });
 
+describe('phantoms and archers', () => {
+  const from = v3(-2, 0, -4), to = v3(2, 0, -5);
+  it('anchors the slash at the phase endpoint, freezes the tell with simulation time and bursts on exit', () => {
+    const { vfx, bus, stamps, ribbons, drops } = harness();
+    const m = new T.Matrix4();
+    for (const phase of ['vanish', 'appear'] as const) {
+      bus.emit('playerRespawn', { pos });
+      bus.emit('teleport', { actorId: 2, phase, from, to, duration: 0.5 });
+      vfx.update(0.2, [], 0.2);
+      stamps.getMatrixAt(1, m);
+      const point = phase === 'appear' ? to : from;
+      expect(m.elements[12]).toBeCloseTo(point.x); expect(m.elements[14]).toBeCloseTo(point.z);
+      vfx.update(0.6, [], 0.2); expect(ribbons.count).toBe(2);
+      vfx.update(0.01, [], 0.51); expect(ribbons.count).toBe(0); expect(drops.count).toBeGreaterThan(20);
+      vfx.update(0.6, [], 1.11); expect(drops.count + stamps.count).toBe(0);
+    }
+  });
+
+  it.each([-1, 1])('points behind the camera without mirroring side %s, then clears on kill', side => {
+    const { vfx, bus, ctx } = harness();
+    const translate = vi.fn(); ctx.translate = translate;
+    bus.emit('teleport', { actorId: 2, phase: 'appear', from, to: v3(side, 0, 8), duration: 0.5 });
+    vfx.update(0.1, [], 0.1); vfx.drawScreen(ctx, 1280, 720, 0.1, vi.fn());
+    const [x, y] = translate.mock.calls[0];
+    expect(Math.sign(x - 640)).toBe(side); expect(y).toBeGreaterThan(660); expect(y).toBeLessThan(720);
+    translate.mockClear();
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, kind: 'swipe', dir: up, heavy: false, killed: true, damage: 1 });
+    vfx.drawScreen(ctx, 1280, 720, 0.1, vi.fn()); expect(translate).not.toHaveBeenCalled();
+  });
+
+  it('attaches a drawn bow glint to the archer until release', () => {
+    const { vfx, bus, stamps } = harness();
+    const actor = windup(); actor.ninjaClass = 'archer'; actor.anim = 'bowDraw';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'throw', duration: 0.9 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(3);
+    actor.anim = 'bowRelease'; vfx.update(0, [actor], 0.1); expect(stamps.count).toBe(0);
+  });
+
+  it.each(['stick', 'cut', 'despawn'])('tracks the actual falling arrow and removes its trail on %s', end => {
+    const { bus, vfx, stamps, drops } = harness();
+    const arrow = { kind: 'arrow', owner: 'enemy', pos: to, vel: v3(24, -7, -19), id: 31, spin: 0, stuck: false } as const;
+    bus.emit('throw', { kind: 'arrow', projectileId: 31, ownerId: 3, pos: from, vel: v3(24, 0, -19) });
+    vfx.update(0.01, [], 0, [arrow]); vfx.update(0.01, [], 1, [arrow]); expect(stamps.count).toBe(1);
+    const m = new T.Matrix4(); stamps.getMatrixAt(0, m);
+    expect(m.elements[13] + m.elements[1] / 2).toBeCloseTo(to.y);
+    expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(to.x);
+    if (end === 'cut') bus.emit('deflect', { attackerId: 1, targetId: 31, pos: to });
+    if (end === 'stick') bus.emit('projectileImpact', { projectileId: 31, normal: up, pos: to, onEntity: false });
+    vfx.update(0.02, [], 1.02, []);
+    const tiles = stamps.geometry.getAttribute('params');
+    const types = Array.from({ length: stamps.count }, (_, i) => tiles.getY(i));
+    if (end === 'cut') { expect(types).toContain(Stamp.Star); expect(types).toContain(Stamp.Brush); }
+    if (end === 'stick') { expect(types).toContain(Stamp.Mist); expect(types).not.toContain(Stamp.Star); }
+    if (end === 'despawn') expect(stamps.count + drops.count).toBe(0);
+    vfx.update(0.7, [], 1.72, []); expect(stamps.count + drops.count).toBe(0);
+  });
+});
+
 describe('InkVfx', () => {
   it('aligns ribbons to the attack plane and reverses consecutive sweeps', () => {
     const { bus, vfx, ribbons } = harness();
