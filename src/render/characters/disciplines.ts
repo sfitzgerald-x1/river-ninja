@@ -268,34 +268,37 @@ export class Disciplines {
         this.hold(handL, offhand, k * 0.813, 0.747, 0.55 - 0.47 * release, 0.35, -0.76);
       } else sword.matrixWorld.makeScale(0, 0, 0);
     } else if (v.boss === 'hollowRonin' && a !== 'dead' && a !== 'stagger') {
-      // Iai reports thrust; step-strike already reports recovery progress
-      // during its opening cut, so time that one from the animation edge.
-      const draw =
-        a === 'thrust'
-          ? smoothstep(0, 0.74, p)
-          : a === 'attack'
-            ? smoothstep(0, 0.11, v.animTime)
+      // Portal *tell* (not vanish) winds the blade towards the target.
+      // The swipe fires on attack tick zero, already in recovery time.
+      // Sweep a bearing instead of lerping opposite direction vectors:
+      // keep the blade outside the right sleeve, then in front of the haori.
+      const portal = a === 'portal' && v.telegraph === 'leap';
+      const load = preparing ? smoothstep(0, 0.66, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
+      const draw = portal ? smoothstep(0.56, 1, p) : a === 'thrust' ? smoothstep(0, 0.65, p) : 0;
+      const reach = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : a === 'attack' ? 1 : draw;
+      const through =
+        a === 'attack'
+          ? smoothstep(0, 0.13, v.animTime)
+          : a === 'thrust'
+            ? smoothstep(0.65, 1, p)
             : a === 'recover'
-              ? 1
+              ? reach
               : 0;
-      const load = preparing ? smoothstep(0, 0.66, p) : a === 'portal' || a === 'thrust' || a === 'attack' ? 1 : 0;
-      const settle = a === 'recover' ? smoothstep(0.17, 0.83, p) : 0;
-      const arc = Math.sin(draw * Math.PI);
-      const reach = draw * (1 - settle);
       const stow = load * (1 - draw);
+      const angle = -0.93 - 0.64 * stow + 1.18 * reach + 0.91 * through;
       this.point.set(
-        -0.435 + 0.52 * stow - 0.078 * reach,
-        0.536 + 0.14 * stow + 0.27 * reach,
-        0.449 - 0.12 * stow + 0.24 * arc,
+        -0.435 - 0.065 * stow + 0.245 * reach + 0.28 * through,
+        0.536 + 0.14 * stow + 0.34 * reach - 0.095 * through,
+        0.449 - 0.052 * stow + 0.234 * reach - 0.102 * through,
       );
       contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
       this.hold(
         handR,
         sword,
         k * 0.981,
-        -0.98 + 1.21 * stow - 0.13 * reach,
-        -0.53 + 0.46 * stow + 0.68 * reach,
-        0.73 - 1.72 * stow + 0.42 * arc - 0.49 * reach,
+        Math.sin(angle),
+        -0.435 + 0.57 * stow + 0.456 * reach - 0.17 * through,
+        Math.cos(angle),
         0.32 - 1.71 * reach,
       );
       contacts.solve(

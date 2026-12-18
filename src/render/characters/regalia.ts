@@ -516,8 +516,8 @@ export function ronin(b: Brush) {
       h = 0.068 * cos(i * 4.3),
       length = 1.24 + 0.49 * sin(i * 1.9);
     const path: Ring[] = [];
-    for (let j = 0; j <= 16; j++) {
-      const t = j / 16,
+    for (let j = 0; j <= 12; j++) {
+      const t = j / 12,
         w = (0.062 + 0.03 * cos(i * 3)) * (1 - t ** 2) + 0.001;
       path.push([
         x * (1 + 1.65 * t) + 0.22 * t,
@@ -527,7 +527,7 @@ export function ronin(b: Brush) {
         0.42 * w,
       ]);
     }
-    b.loft(spectre, path, 7, 0.002, [0, 1, 0]);
+    b.loft(spectre, path, 5, 0.002, [0, 1, 0]);
   }
   for (const s of sides) {
     b.joint = s < 0 ? 'thighR' : 'thighL';
@@ -594,11 +594,11 @@ export function ronin(b: Brush) {
       z = [-0.21, -0.5, -0.36][i],
       k = i === 1 ? 1 : 0.71;
     const stroke: Ring[] = [];
-    for (let j = 0; j <= 22; j++) {
-      const u = j / 22,
+    for (let j = 0; j <= 13; j++) {
+      const u = j / 13,
         r = 0.079 * k * (1 - u) ** 2 * Math.min(1, Math.sqrt(7 * u)) + 0.0008;
       stroke.push([x + 0.214 * u * u + 0.04 * u * sin(9 * u), y + k * (0.367 * u - 0.075), z - 0.271 * u * u, r]);
     }
-    b.loft(spirit + i, stroke, 9, 0);
+    b.loft(spirit + i, stroke, 6, 0);
   }
 }
