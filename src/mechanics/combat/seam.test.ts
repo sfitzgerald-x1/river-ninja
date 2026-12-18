@@ -12,7 +12,8 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { StubPlayer } from '../shared/testing/stubs';
 import { COMBAT, MOVE } from '../shared/tuning';
 import { STRIKE_PROGRESS } from './playerCombat';
-import { AT, dummy, makeArena, stepAt } from './testing';
+import { AT, dummy, makeArena, stepAt, useDepth } from './testing';
+import { DEPTH_OFF } from './depth';
 
 const PLAYERS: [string, (o: PlayerOptions) => PlayerActor][] = [
   ['stub', (o) => new StubPlayer(o)],
@@ -217,7 +218,8 @@ describe('combat on the real parkour player', () => {
     const w = makeArena(real, AT(15, 78.4), 0); // the climbable cliff face is at z 80
     w.settle();
     w.step(w.input([], ['attack']));
-    w.step(w.input(['attack']), 25);
+    let k = 0;
+    while (w.kit.combat.phase() !== 'windup' && k++ < 60) w.step(w.input(['attack'])); // the swipe (a whiff: longer) ends, the hold winds up
     expect(w.kit.combat.phase()).toBe('windup');
     w.clear();
     w.step(w.input(['attack', 'forward', 'jump'], ['jump']));
@@ -487,6 +489,9 @@ describe('silent assassinations on the real player (directive side; the motor-si
 });
 
 describe('buffered jump-cancel on the real player (the motor keeps a press for MOVE.jumpBuffer)', () => {
+  // pins the cancel / buffer ORDERING on plain swipes chained at their cancel points (swinging at air): the depth rules
+  // (a whiff's lock, mash start-up) would move every tick here; they are pinned on the real player in depth.test.ts
+  useDepth(DEPTH_OFF);
   const real = (o: PlayerOptions) => createPlayer(o);
   const total = (k: number) => COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery;
   const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
@@ -548,6 +553,8 @@ describe('buffered jump-cancel on the real player (the motor keeps a press for M
 });
 
 describe('a queued attack never eats the jump-cancel (real player)', () => {
+  // the same ordering rules on plain swipes; see the note on the block above
+  useDepth(DEPTH_OFF);
   const real = (o: PlayerOptions) => createPlayer(o);
   const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
   const total = (k: number) => stepAt(COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery);

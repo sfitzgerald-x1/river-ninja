@@ -21,6 +21,7 @@ import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT, PLAYER } from '../shared/tuning';
+import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
 // ------------------------------------------------------------------------------------------------ world
@@ -120,12 +121,26 @@ export const panicBot: BotMaker = (rng) => {
  * rhythm window (when the combat module has one) opens `start`…`end` after that. Set by the depth bench per variant.
  */
 export interface RhythmHint {
-  /** Seconds after a swipe's start at which a timed press lands (window middle), or null: no window, chain as soon as it is open. */
-  pressAfter: (comboIndex: number) => number | null;
+  /**
+   * Seconds after a swipe's start (its `swipe` event: comboIndex, rhythm) at which the next press lands in the middle of
+   * the timed window, or null: no window — chain as soon as it is open.
+   */
+  pressAfter: (swipe: { comboIndex: number; rhythm?: SwipeRhythm }) => number | null;
   /** Riposte window after a perfect dodge (s), or 0: none. */
   riposte: number;
 }
 export const NO_RHYTHM: RhythmHint = { pressAfter: () => null, riposte: 0 };
+/** What a player learns from the depth rules on (the blade's timing is visible; the window glints). */
+export function hintFor(cfg: DepthConfig = DEPTH): RhythmHint {
+  return {
+    pressAfter: (sw) => {
+      if (!cfg.rhythm || sw.comboIndex >= 2) return null;
+      const t = swipeTiming(COMBAT.swipes[sw.comboIndex], sw.rhythm ?? 'normal', cfg);
+      return t.startup + t.active + (cfg.timedWindowStart + cfg.timedWindowEnd) / 2;
+    },
+    riposte: cfg.riposte ? cfg.riposteWindow : 0,
+  };
+}
 
 /**
  * DECENT: reacts 0.25 s after a close (≤ 3.2 m) telegraph STARTS and misses 20 % of those dodges (the enemies'
@@ -138,10 +153,10 @@ export const decentBot =
     const prev = new Map<number, string>();
     const planned: number[] = [];
     let swingAt = -Infinity;
-    let lastSwipe: { t: number; idx: number } | null = null;
+    let lastSwipe: { t: number; idx: number; rhythm?: SwipeRhythm } | null = null;
     let timedAt = -1;
     return (s) => {
-      for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number };
+      for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number, rhythm: e.p.rhythm as SwipeRhythm | undefined };
       for (const n of s.enemies) {
         if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25);
         prev.set(n.id, n.anim);
@@ -157,7 +172,7 @@ export const decentBot =
       if (prey) {
         // in a combo with a rhythm window: wait for it (± 60 ms)
         if (lastSwipe && lastSwipe.idx < 2) {
-          const after = hint.pressAfter(lastSwipe.idx);
+          const after = hint.pressAfter({ comboIndex: lastSwipe.idx, rhythm: lastSwipe.rhythm });
           if (after !== null) {
             if (timedAt < lastSwipe.t) timedAt = lastSwipe.t + after + (rng.next() * 2 - 1) * 0.06;
             if (s.t < timedAt - 1e-9 && s.t - lastSwipe.t < after + 0.3) return s.aim(s.chest(prey));
@@ -185,12 +200,12 @@ export const skilledBot =
     let dodgedAt = -Infinity;
     let perfectAt = -Infinity;
     let swingAt = -Infinity;
-    let lastSwipe: { t: number; idx: number } | null = null;
+    let lastSwipe: { t: number; idx: number; rhythm?: SwipeRhythm } | null = null;
     let charging = false;
     let chargeAt = 0;
     return (s) => {
       for (const e of s.events) {
-        if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number };
+        if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number, rhythm: e.p.rhythm as SwipeRhythm | undefined };
         if (e.type === 'perfectDodge') perfectAt = e.time;
       }
       const near = nearest(s);
@@ -238,7 +253,7 @@ export const skilledBot =
       }
       if (open) {
         if (lastSwipe && lastSwipe.idx < 2) {
-          const after = hint.pressAfter(lastSwipe.idx);
+          const after = hint.pressAfter({ comboIndex: lastSwipe.idx, rhythm: lastSwipe.rhythm });
           if (after !== null && s.t - lastSwipe.t < after - 1e-9) return s.aim(s.chest(open));
         }
         if (s.t - swingAt > 0.12) {

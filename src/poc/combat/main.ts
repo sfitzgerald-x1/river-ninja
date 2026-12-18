@@ -19,7 +19,9 @@ import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createCombatKit, type CombatKitEx } from '../../mechanics/combat';
-import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
+import { DEPTH, DEPTH_OFF } from '../../mechanics/combat/depth';
+import { createNinja } from '../../mechanics/enemies';
+import { buildHudView, throwShuriken, type EnemyActor } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
@@ -60,7 +62,13 @@ const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   // on the top crate, toward its +X side: the overhead prompt shows from x ≈ 10.2 (head sight line, shared perception)
   crates: { x: 10.2, y: 5.01, z: 28 },
   ledge: { x: 0, y: 6.45, z: 79.1 },
+  // the centre of a ring of four real, alerted blades (createNinja): the depth bench's 4-squad, to feel the rhythm
+  squad: { x: -12, y: 0, z: -5 },
 };
+const SQUAD = new URLSearchParams(location.search).get('at') === 'squad';
+// the POC plays with every combat-depth rule on (rhythm is still off by default in the game until a cross-team test
+// moves); `?depth=off` plays today's sword for comparison
+Object.assign(DEPTH, new URLSearchParams(location.search).get('depth') === 'off' ? DEPTH_OFF : { whiffCost: true, rhythm: true, riposte: true });
 const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
 /** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
 const SENTRY_ID = 70;
@@ -78,6 +86,8 @@ interface World {
   kit: CombatKitEx;
   player: Player;
   dummies: TrainingDummy[];
+  /** `?at=squad`: four real blades around the player (alerted at once). */
+  ninjas: EnemyActor[];
 }
 
 let W: World;
@@ -119,8 +129,19 @@ function build(): World {
     new TrainingDummy({ id: TURRET_ID, pos: { x: -16, y: 0, z: 11 }, yaw: Math.PI, hp: ARCHER.hp, reviveAfter: 5 }),
   ];
   for (const d of dummies) sim.add(d);
+  const ninjas: EnemyActor[] = [];
+  if (SQUAD) {
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const n = createNinja({ id: 900 + k, kind: 'ninja', pos: { x: SPAWN.x + Math.sin(a) * 4, y: 0, z: SPAWN.z + Math.cos(a) * 4 }, yaw: a + Math.PI, groupId: 10 }, level, { shuriken: kit.shuriken });
+      ninjas.push(n);
+      sim.add(n);
+    }
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    for (const n of ninjas) n.notice(ctx, player.pos, 'group');
+  }
   sim.events.onAny((t, p) => onEvent(t, p as never));
-  return { sim, kit, player, dummies };
+  return { sim, kit, player, dummies, ninjas };
 }
 
 function makeVfx(): InkVfx {
@@ -466,7 +487,45 @@ function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof build
   }
 }
 
+/** F1: the rhythm bar (the timed window against the combat clock) and the last swipe's label above the player. */
+function drawRhythm(ctx: CanvasRenderingContext2D): void {
+  const r = W.kit.combat.rhythmDebug();
+  const span = 0.6; // s shown: from 0.1 s ago to 0.5 s ahead
+  const w = 360;
+  const x0 = (stage.width - w) / 2;
+  const y0 = stage.height - 64;
+  const px = (t: number) => x0 + ((t - r.clock + 0.1) / span) * w;
+  ctx.fillStyle = 'rgba(242,238,228,0.85)';
+  ctx.fillRect(x0 - 10, y0 - 22, w + 20, 46);
+  ctx.strokeStyle = P.ink;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0, y0, w, 12);
+  if (r.window && r.window.closes > r.clock - 0.1) {
+    const a = Math.max(x0, px(r.window.opens));
+    const b = Math.min(x0 + w, px(r.window.closes));
+    const open = r.clock >= r.window.opens && r.clock <= r.window.closes;
+    ctx.fillStyle = open ? P.sun : 'rgba(240,138,75,0.45)';
+    if (b > a) ctx.fillRect(a, y0 + 1, b - a, 10);
+  }
+  ctx.fillStyle = P.scarfRed;
+  ctx.fillRect(px(r.clock) - 1, y0 - 4, 2, 20); // now
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.ink;
+  const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
+  ctx.fillText(`timing window (orange) · now (red)   ${lab}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
+  if (r.last) {
+    const s = stage.project({ x: W.player.pos.x, y: W.player.pos.y + 2.3, z: W.player.pos.z });
+    if (s.visible) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = r.last.whiffed ? P.inkSoft : r.last.rhythm === 'timed' || r.last.rhythm === 'riposte' ? P.scarfRed : P.ink;
+      ctx.fillText(r.last.whiffed ? 'whiff' : r.last.rhythm === 'normal' ? '' : r.last.rhythm, s.x, s.y);
+    }
+  }
+}
+
 function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
+  if (debug) drawRhythm(ctx);
   // floating damage numbers
   ctx.textAlign = 'center';
   for (let i = floaters.length - 1; i >= 0; i--) {
@@ -558,6 +617,7 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
 // ---------------------------------------------------------------------------------------------- main loop
 pocOverlay('Combat & Weapons', [
   'Click the view to capture the mouse (look around); Esc releases it',
+  'Swing in rhythm: press as the blade finishes for a timed strike · a perfect dodge opens a riposte · swinging at air leaves you open',
   'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift or X: sprint · hold Ctrl or toggle C: sneak',
   'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
@@ -568,7 +628,7 @@ pocOverlay('Combat & Weapons', [
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
   'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
-  'F1: hit volumes + body boxes · G: reset · page ?at=arena / behind / crates / ledge: start near the dummies / an assassination',
+  'F1: hit volumes + body boxes + the timing bar (timed / mash / late / riposte / whiff) · G: reset · page ?at=squad: inside a ring of four real blades · ?depth=off: today’s sword · ?at=arena / behind / crates / ledge: near the dummies / an assassination',
 ]);
 
 window.addEventListener('keydown', (e) => {

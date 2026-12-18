@@ -4,27 +4,54 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { decentBot, fight, HEADER, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { decentBot, fight, HEADER, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = env.MEASURE === '1';
 const player = (o: PlayerOptions) => createPlayer(o);
 const base = { player, enemy: createNinja } satisfies Partial<FightOpts>;
 
-const BOTS: [string, BotMaker][] = [
+const DEFAULTS = { ...DEPTH };
+/** The four bots, told what a player would learn from the switches that are on. */
+const bots = (): [string, BotMaker][] => [
   ['SPAM', spamBot],
   ['PANIC', panicBot],
-  ['DECENT', decentBot()],
-  ['SKILLED', skilledBot()],
+  ['DECENT', decentBot(hintFor())],
+  ['SKILLED', skilledBot(hintFor())],
 ];
 
-function table(title: string, size: number, bots: [string, BotMaker][] = BOTS): string {
+function table(title: string, size: number, cfg: Partial<DepthConfig>, only?: [string, BotMaker][]): string {
+  Object.assign(DEPTH, DEFAULTS, cfg);
   const lines = [`── ${title} · ${size === 1 ? 'lone ninja' : `${size}-squad`} · 15 layouts`, HEADER];
-  for (const [name, bot] of bots) lines.push(row(name, runCohort({ ...base, bot, size })));
+  for (const [name, bot] of only ?? bots()) lines.push(row(name, runCohort({ ...base, bot, size })));
+  Object.assign(DEPTH, DEFAULTS);
   return lines.join('\n');
 }
+/** Extra variants from the environment: VARIANTS='name:key=v,key=v;name2:…' (numbers, true / false), on top of ALL ON. */
+const extra: [string, Partial<DepthConfig>][] = (env.VARIANTS ?? '')
+  .split(';')
+  .filter((v) => v.trim())
+  .map((v) => {
+    const [name, kvs] = v.split(':');
+    const o: Record<string, number | boolean> = { whiffCost: true, rhythm: true, riposte: true };
+    for (const kv of (kvs ?? '').split(',').filter((x) => x)) {
+      const [key, val] = kv.split('=');
+      o[key] = val === 'true' ? true : val === 'false' ? false : Number(val);
+    }
+    return [name, o as Partial<DepthConfig>];
+  });
+const VARIANTS: [string, Partial<DepthConfig>][] = [
+  ['BASELINE (all off)', DEPTH_OFF],
+  ['A whiffs cost', { ...DEPTH_OFF, whiffCost: true }],
+  ['B rhythm', { ...DEPTH_OFF, rhythm: true }],
+  ['C riposte', { ...DEPTH_OFF, riposte: true }],
+  ['ALL ON (A+B+C)', { whiffCost: true, rhythm: true, riposte: true }],
+  ...extra,
+];
 
 describe('depth bench — smoke (always on)', () => {
+  // the depth switches as shipped
   it('a lone ninja: SKILLED wins quickly; SPAM fights to an end; the bench reports consistent numbers', () => {
     const s = fight({ ...base, bot: skilledBot(), size: 1, radius: 4 });
     expect(s.won).toBe(true);
@@ -37,17 +64,19 @@ describe('depth bench — smoke (always on)', () => {
   }, 60_000);
 });
 
-describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1)', () => {
-  it('BASELINE: 4-squad, the four bots', () => {
-    console.log(table('BASELINE', 4));
+describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant name prefix> to run one)', () => {
+  it('variants: 4-squad, the four bots', () => {
+    for (const [name, cfg] of VARIANTS) if (!env.ONLY || name.startsWith(env.ONLY)) console.log(table(name, 4, cfg));
     expect(true).toBe(true);
-  }, 900_000);
-  it('BASELINE: 3- and 6-squads and a lone ninja', () => {
-    for (const size of [3, 6, 1]) console.log(table('BASELINE', size));
+  }, 3_600_000);
+  it('ALL ON: 3- and 6-squads and a lone ninja', () => {
+    if (env.ONLY && !'ALL ON'.startsWith(env.ONLY)) return;
+    for (const size of [3, 6, 1]) console.log(table('ALL ON (A+B+C)', size, { whiffCost: true, rhythm: true, riposte: true }));
     expect(true).toBe(true);
-  }, 900_000);
-  it('BASELINE: kiting (back away + throw)', () => {
-    console.log(table('BASELINE kite', 4, [['KITE', kiteBot]]));
+  }, 3_600_000);
+  it('kiting (back away + throw), baseline', () => {
+    if (env.ONLY && !'KITE'.startsWith(env.ONLY)) return;
+    console.log(table('BASELINE kite', 4, DEPTH_OFF, [['KITE', kiteBot]]));
     expect(true).toBe(true);
   }, 900_000);
 });

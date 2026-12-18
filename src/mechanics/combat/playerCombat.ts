@@ -12,7 +12,7 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { Actor, AnimState, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, AnimState, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, moveDirWorld } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
@@ -21,8 +21,9 @@ import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
-import { chestOf, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
+import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
+import { DEPTH, swipeTiming, type SwipeEventExtra, type SwipeRhythm, type SwipeWindowEvent } from './depth';
 import { LockOn } from './lockOn';
 import { isCuttable } from './shuriken';
 
@@ -82,6 +83,14 @@ interface SwipeAction {
   struck: boolean;
   once: HitOnce;
   pogo: boolean;
+  /** How it was pressed (DEPTH.rhythm / riposte). */
+  rhythm: SwipeRhythm;
+  /** Combat clock at its start. */
+  startT: number;
+  /** It damaged a hostile or cut a projectile during its active frames. */
+  connected: boolean;
+  /** It hit nothing (DEPTH.whiffCost): its recovery is longer and it cannot be dodge / jump-cancelled at first. */
+  whiffed: boolean;
 }
 interface WindupAction {
   kind: 'windup';
@@ -128,9 +137,30 @@ export interface PlayerCombatDeps {
 }
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
+/** A whiffed swipe inside its dodge / jump lock (DEPTH A). */
+const whiffLocked = (a: SwipeAction) => a.whiffed && a.t - (a.spec.startup + a.spec.active) < DEPTH.whiffDodgeLock - EPS;
+/**
+ * The swipe's timings / damage for how it was pressed (DEPTH B / C). Rhythm off: the table as is. With rhythm on only a
+ * TIMED third swipe keeps the finisher's heavy / poise / knockback; a mashed or late third hits like a light swipe.
+ */
+function shapeSwipe(base: SwipeSpec, index: number, air: boolean, rhythm: SwipeRhythm): SwipeSpec {
+  if (air || rhythm === 'normal') return base;
+  const t = swipeTiming(base, rhythm);
+  const light = COMBAT.swipes[0];
+  if (rhythm === 'riposte') {
+    const fin = COMBAT.swipes[2];
+    return { ...base, startup: t.startup, damage: base.damage * DEPTH.riposteDamageMul, heavy: true, poise: fin.poise, knockback: fin.knockback };
+  }
+  if (rhythm === 'timed') return { ...base, startup: t.startup, damage: base.damage * DEPTH.timedDamageMul };
+  // mash / late: the plain swipe (mash slower, optionally weaker); a third one is not the heavy finisher
+  const s = { ...base, startup: t.startup, damage: rhythm === 'mash' ? base.damage * DEPTH.mashDamageMul : base.damage };
+  return index === 2 ? { ...s, heavy: false, poise: light.poise, knockback: light.knockback } : s;
+}
 /** A ground swipe may be cancelled by a jump from the combo chain point (never inside its active frames). */
 /** The cut sweep stops this fraction of a step short of the projectile's first impact (never at / past the surface). */
 const CUT_T_EPS = 1e-4;
+/** CONTROL CUE 'cutArrow': lead time (s) — a projectile reaching the blade's reach within this, a swing now cuts it. */
+const CUT_LEAD = 0.42;
 const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
@@ -187,12 +217,31 @@ export class PlayerCombat implements PlayerCombatModule {
   private drive: { x: number; z: number } | null = null;
   /** The attack press that started the current hold was released THIS step (its time is already in holdT). */
   private releasedNow = false;
+  // combat depth (see depth.ts)
+  /** Combat's own clock (sum of the step dts). */
+  private clock = 0;
+  /** Clock of the last attack press. */
+  private pressAt = -Infinity;
+  /** Clock at which the last ground swipe's active frames end (the rhythm window is measured from it). */
+  private prevActiveEnd = -Infinity;
+  /** The rhythm window of the current combo: [opens, closes] on the combat clock, or null. */
+  private window: { opens: number; closes: number; announced: boolean } | null = null;
+  /** Clock of the last perfect dodge (riposte), whether it was used, and a press waiting for the roll to allow it. */
+  private perfectAt = -Infinity;
+  private riposteUsed = true;
+  private ripostePending = false;
+  private bus: SimContext['events'] | null = null;
+  /** Kind of the last swipe and whether it whiffed (POC debug / HUD). */
+  private last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number } | null = null;
+  /** CONTROL CUES computed at the end of the last update (empty when dead / interrupted). */
+  private cues: ControlCue[] = [];
 
   constructor(private deps: PlayerCombatDeps) {}
 
   // ------------------------------------------------------------------------------------------ PlayerCombatModule
-  hud(): CombatHud {
+  hud(): CombatHud & { affordances: ControlCue[] } {
     return {
+      affordances: this.cues,
       shuriken: this.ammo,
       shurikenMax: COMBAT.shurikenMax,
       charge: this.chargeNow,
@@ -203,6 +252,7 @@ export class PlayerCombat implements PlayerCombatModule {
 
   interrupt(reason: InterruptReason): void {
     this.action = null;
+    if (reason === 'dead') this.cues = [];
     this.chargeNow = 0;
     this.chargeArmed = false;
     this.holding = false;
@@ -227,6 +277,27 @@ export class PlayerCombat implements PlayerCombatModule {
     const input = ctx.input;
     const dt = ctx.dt;
     this.deps.prune?.();
+    this.clock += dt;
+    if (this.bus !== ctx.events) {
+      // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
+      this.bus = ctx.events;
+      const id = self.id;
+      ctx.events.on('perfectDodge', (e) => {
+        if (e.id !== id) return;
+        this.perfectAt = this.clock;
+        this.riposteUsed = false;
+        this.ripostePending = false;
+      });
+    }
+    if (input.pressed.attack) {
+      this.pressAt = this.clock;
+      if (this.riposteOpen()) this.ripostePending = true;
+    }
+    if (!this.riposteOpen()) this.ripostePending = false;
+    if (this.window && !this.window.announced && this.clock >= this.window.opens - EPS) {
+      this.window.announced = true;
+      (ctx.events as unknown as { emit(t: string, p: SwipeWindowEvent): void }).emit('swipeWindow', { ownerId: self.id, duration: this.window.closes - this.window.opens });
+    }
     // ---- timers
     if (this.ammo < COMBAT.shurikenMax) {
       this.regenT += dt;
@@ -287,7 +358,75 @@ export class PlayerCombat implements PlayerCombatModule {
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     this.handleThrow(ctx, self, motor);
-    return this.directive(motor, pogo);
+    const d = this.directive(motor, pogo);
+    this.cues = this.affordances(ctx, self, motor, d);
+    return d;
+  }
+
+  /**
+   * CONTROL CUES: what the player can do RIGHT NOW (the HUD decides what to show). Cheap: one pass over the actors
+   * (distance first, a line-of-sight ray only for the few candidates in range), ≤ 3 projectiles, pickLockTarget once.
+   */
+  private affordances(ctx: SimContext, self: PlayerActor, motor: MotorView, d: MotorDirective): ControlCue[] {
+    const out: ControlCue[] = [];
+    const a = this.action;
+    const me = chestOf(self);
+    const free = canStartAttack(motor) && (!a || (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS));
+    const windowOpen = !!this.window && this.clock >= this.window.opens - EPS && this.clock <= this.window.closes + EPS;
+    let inReach = false;
+    let fight = false;
+    let throwable = false;
+    let telegraph = false;
+    let lockable = 0;
+    for (const o of ctx.actors) {
+      if (o === self || !o.alive() || o.faction === self.faction) continue;
+      const c = chestOf(o);
+      const dx = c.x - me.x;
+      const dz = c.z - me.z;
+      const h = Math.hypot(dx, dz);
+      const d3 = Math.hypot(dx, c.y - me.y, dz);
+      if (h <= 6 && o.awareness() === 'alert') fight = true;
+      if (h <= 5 && o.view().telegraph) telegraph = true;
+      if (d3 > Math.max(COMBAT.lockRange, 25)) continue;
+      const seen = ctx.physics.lineOfSight(me, c);
+      if (!seen) continue;
+      if (h <= COMBAT.softRange) inReach = true;
+      if (d3 <= COMBAT.lockRange) lockable++;
+      if (d3 <= 25 && angleTo(ctx.input.cameraPos, ctx.input.aimDir, c) <= COMBAT.aimAssistAngle) throwable = true;
+    }
+    if ((inReach && free) || windowOpen) out.push('attack');
+    if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
+    if (this.ammo > 0 && canThrowIn(motor.mode) && (throwable || (this.lock.target?.alive() ?? false))) out.push('throw');
+    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
+    if (this.lock.target && lockable >= 2) out.push('switchTarget');
+    if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
+    if (this.arrowIncoming(self)) out.push('cutArrow');
+    if (telegraph && d.allowDodge !== false && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'slide')) out.push('dodge');
+    return out;
+  }
+
+  /** A hostile projectile will pass within the swipe's reach of the chest within the cut lead time (≤ 3 considered). */
+  private arrowIncoming(self: PlayerActor): boolean {
+    const list = this.deps.projectiles?.();
+    if (!list) return false;
+    const c = chestOf(self);
+    let n = 0;
+    for (const p of list) {
+      if (!p.alive()) continue;
+      const v = p.view();
+      if (v.stuck || v.owner === self.faction) continue;
+      if (n++ >= 3) break;
+      const sp2 = v.vel.x * v.vel.x + v.vel.y * v.vel.y + v.vel.z * v.vel.z;
+      if (sp2 < 1e-6) continue;
+      const rx = c.x - v.pos.x;
+      const ry = c.y - v.pos.y;
+      const rz = c.z - v.pos.z;
+      const tClose = (rx * v.vel.x + ry * v.vel.y + rz * v.vel.z) / sp2; // time of closest approach
+      if (tClose <= 0 || tClose > CUT_LEAD) continue;
+      const miss = Math.hypot(rx - v.vel.x * tClose, ry - v.vel.y * tClose, rz - v.vel.z * tClose);
+      if (miss <= COMBAT.swipes[0].radius) return true;
+    }
+    return false;
   }
 
   /**
@@ -310,13 +449,19 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!a) return false;
     switch (a.kind) {
       case 'swipe':
+        if (!a.connected && !a.whiffed && DEPTH.whiffCost && a.t >= a.spec.startup + a.spec.active - EPS) {
+          // A. it hit nothing: a longer recovery, no dodge / jump cancel for the first whiffDodgeLock of it
+          a.whiffed = true;
+          a.spec = { ...a.spec, recovery: a.spec.recovery + DEPTH.whiffRecoverExtra };
+        }
+        if (this.last && this.action === a) this.last.whiffed = a.whiffed;
         if (a.t >= swipeTotal(a.spec) - EPS) {
           if (!a.air) {
             this.lastIndex = a.index;
             this.sinceSwipe = 0;
           }
           this.action = null;
-        } else if (!a.air && motor.grounded && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
+        } else if (!a.air && motor.grounded && !whiffLocked(a) && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
           // jump-cancel (like the dodge): from the chain point a jump — pressed now or still buffered by the motor —
           // ends a ground swipe on the step the motor jumps; the combo index survives
           this.lastIndex = a.index;
@@ -402,6 +547,15 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     if (!canStartAttack(motor)) return;
+    // C. a riposte: the first swipe pressed within riposteWindow of a perfect dodge (a press made during the roll waits
+    // for the roll to allow it); the combo then continues from step 2
+    if (DEPTH.riposte && this.ripostePending && this.riposteOpen() && (!a || (a.kind === 'swipe' && a.t >= a.spec.startup + a.spec.active - EPS))) {
+      this.ripostePending = false;
+      this.riposteUsed = true;
+      this.buffer = 0;
+      this.startSwipe(ctx, self, motor, 0, false, 'riposte');
+      return;
+    }
     // charge: the swipe finished and the press that started it is still held (or was released on this very step
     // having reached the threshold: windup + release in one step)
     if (!a && this.chargeArmed && (this.holding || this.releasedNow) && this.holdT >= COMBAT.chargeHold - EPS) {
@@ -415,7 +569,10 @@ export class PlayerCombat implements PlayerCombatModule {
       this.buffer = 0;
       // SWIM RULE: in the water an attack is the ground chain (no air-swipe budget, no pogo); the lunge is never forced
       // there (swipeDrive stops forcing whenever the motor is not grounded), the motor caps drives at swim speed anyway
-      if (motor.grounded || motor.mode === 'swim') this.startSwipe(ctx, self, motor, this.nextIndex(), false);
+      if (motor.grounded || motor.mode === 'swim') {
+        const index = this.nextIndex();
+        this.startSwipe(ctx, self, motor, index, false, index > 0 ? this.rhythmOfPress() : 'normal');
+      }
       else if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
         this.startSwipe(ctx, self, motor, this.airSwipes, true);
         this.airSwipes++;
@@ -425,8 +582,21 @@ export class PlayerCombat implements PlayerCombatModule {
     // buffered chain into the next combo step (cancels recovery; never cuts the active frames short)
     if (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
       this.buffer = 0;
-      this.startSwipe(ctx, self, motor, a.index + 1, false);
+      this.startSwipe(ctx, self, motor, a.index + 1, false, this.rhythmOfPress());
     }
+  }
+
+  /** B. How the press that is starting the next combo step was timed against the previous swipe's active frames. */
+  private rhythmOfPress(): SwipeRhythm {
+    if (!DEPTH.rhythm) return 'normal';
+    const d = this.pressAt - this.prevActiveEnd;
+    if (d < DEPTH.timedWindowStart - EPS) return 'mash';
+    if (d > DEPTH.timedWindowEnd + EPS) return 'late';
+    return 'timed';
+  }
+
+  private riposteOpen(): boolean {
+    return DEPTH.riposte && !this.riposteUsed && this.clock - this.perfectAt <= DEPTH.riposteWindow + EPS;
   }
 
   private nextIndex(): number {
@@ -452,15 +622,23 @@ export class PlayerCombat implements PlayerCombatModule {
     return pickSoftTarget(ctx, self, want);
   }
 
-  private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean): void {
-    const spec: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[index];
+  private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean, rhythm: SwipeRhythm = 'normal'): void {
+    const base: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[index];
+    const spec = shapeSwipe(base, index, air, rhythm);
     const want = this.wantDir(ctx);
-    const target = this.meleeTarget(ctx, self, want);
+    const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? this.meleeTarget(ctx, self, want)) : this.meleeTarget(ctx, self, want);
     const yaw = target ? yawToward(motor.pos, target.pos) : yawOf(want);
-    const step = air ? 0 : COMBAT.swipes[index].step;
+    const step = air ? 0 : rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step;
     this.chargeArmed = this.holding;
-    this.action = { kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, target, struck: false, once: new HitOnce(), pogo: false };
+    this.action = { kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false };
+    this.last = { rhythm, whiffed: false, air, index };
+    if (!air) {
+      this.prevActiveEnd = this.clock + spec.startup + spec.active;
+      // the window for the NEXT combo step (none after the finisher)
+      this.window = DEPTH.rhythm && index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
+    }
     const dir = forwardFromYaw(yaw);
+    const extra: SwipeEventExtra = { rhythm, timed: rhythm === 'timed', riposte: rhythm === 'riposte' };
     ctx.events.emit('swipe', {
       ownerId: self.id,
       pos: motor.center(),
@@ -470,7 +648,25 @@ export class PlayerCombat implements PlayerCombatModule {
       arc: deg(spec.arcDeg),
       comboIndex: index,
       air,
-    });
+      ...extra,
+    } as never);
+  }
+
+  /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule). */
+  private riposteTarget(ctx: SimContext, self: PlayerActor): Actor | null {
+    const o = chestOf(self);
+    let best: Actor | null = null;
+    let bestD = DEPTH.riposteRange;
+    for (const a of ctx.actors) {
+      if (a === self || !a.alive() || a.faction === self.faction) continue;
+      const c = chestOf(a);
+      const d = Math.hypot(c.x - o.x, c.z - o.z);
+      if (d <= bestD && ctx.physics.lineOfSight(o, c)) {
+        bestD = d;
+        best = a;
+      }
+    }
+    return best;
   }
 
   private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
@@ -544,9 +740,10 @@ export class PlayerCombat implements PlayerCombatModule {
           makeHit(self, t, { kind: 'swipe', damage: a.spec.damage, knockback: a.spec.knockback, heavy: !!a.spec.heavy, poiseDamage: a.spec.poise, from: motor.pos }),
         );
         landed = landed || res.applied;
+        if (res.applied) a.connected = true;
         if (t === a.target) a.struck = true;
       }
-      this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w));
+      if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;
       if (a.air && landed && !a.pogo && motor.mode !== 'swim') {
         a.pogo = true;
         return true;
@@ -577,9 +774,10 @@ export class PlayerCombat implements PlayerCombatModule {
    * covers the path the projectile is about to fly this step ([pos, pos + vel·dt], sampled at ≤ its radius) — a fast
    * arrow (34 m/s, 0.57 m per step) cannot slip between two frames of a correctly timed swipe.
    */
-  private cutShurikens(ctx: SimContext, self: PlayerActor, origin: Vec3, inside: (p: Vec3, r: number) => boolean): void {
+  private cutShurikens(ctx: SimContext, self: PlayerActor, origin: Vec3, inside: (p: Vec3, r: number) => boolean): boolean {
     const list = this.deps.projectiles?.();
-    if (!list) return;
+    if (!list) return false;
+    let cut = false;
     for (const p of list) {
       if (!p.alive() || !isCuttable(p)) continue;
       const v = p.view();
@@ -596,9 +794,11 @@ export class PlayerCombat implements PlayerCombatModule {
         if (!inside(q, p.radius) || !ctx.physics.lineOfSight(origin, q)) continue;
         p.cut();
         ctx.events.emit('deflect', { attackerId: self.id, targetId: p.id, pos: q });
+        cut = true;
         break;
       }
     }
+    return cut;
   }
 
 
@@ -658,8 +858,8 @@ export class PlayerCombat implements PlayerCombatModule {
           moveScale: a.air ? 1 : COMBAT.swipeMoveScale,
           gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
-          allowDodge: true,
-          allowJump: a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS, // ground: the jump-cancel point; air: double jump in recovery
+          allowDodge: !whiffLocked(a), // a whiff cannot be dodge-cancelled at first (DEPTH A)
+          allowJump: !whiffLocked(a) && (a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS), // ground: the jump-cancel point; air: double jump in recovery
           allowParkour: recovering,
           anim: { anim: (a.air ? 'airSwipe' : 'swipe') as AnimState, time: a.t, progress: clamp(a.t / swipeTotal(s), 0, 1), comboIndex: a.index },
         };
@@ -773,6 +973,15 @@ export class PlayerCombat implements PlayerCombatModule {
     if (a?.kind === 'swipe' && inActive(a.t, a.spec)) return { wedge: this.wedgeOf(a, motor) };
     if (a?.kind === 'spin' && a.t < COMBAT.spin.active - EPS) return { sphere: { center: motor.center(), radius: spinFor(a.charge).radius, halfHeight: COMBAT.spin.halfHeight } };
     return null;
+  }
+  /** Rhythm / riposte state for the POC debug bar: the combat clock, the open window, the last swipe, riposte time left. */
+  rhythmDebug(): { clock: number; window: { opens: number; closes: number } | null; last: { rhythm: SwipeRhythm; whiffed: boolean; air: boolean; index: number } | null; riposteLeft: number } {
+    return {
+      clock: this.clock,
+      window: this.window ? { opens: this.window.opens, closes: this.window.closes } : null,
+      last: this.last,
+      riposteLeft: this.riposteOpen() ? Math.max(0, DEPTH.riposteWindow - (this.clock - this.perfectAt)) : 0,
+    };
   }
   /** Combo index of the running swipe, else the one the next press would start. */
   comboIndex(): number {

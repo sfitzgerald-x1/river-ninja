@@ -14,7 +14,8 @@ import { createCombatKit } from './kit';
 import { STRIKE_PROGRESS } from './playerCombat';
 import { canThrowIn, type MotorDirective, type MotorView } from '../shared/player';
 import { LOCK_SWITCH_MARGIN } from './lockOn';
-import { AT, dummy, makeArena, stepAt, wall } from './testing';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
+import { DEPTH, swipeTiming, type SwipeRhythm } from './depth';
 import { createShuriken } from './shuriken';
 
 /** Flat meadow arena with the StubPlayer (pure combat-logic tests; seam tests run both players in seam.test.ts). */
@@ -48,23 +49,6 @@ describe('shadow swipe', () => {
     expect(poiseOf(w.ds[0].log[0])).toBe(COMBAT.swipes[0].poise);
   });
 
-  it('three presses: comboIndex 0,1,2 and 34 applied; the finisher is heavy; a 4th press starts a new combo', () => {
-    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
-    w.settle();
-    w.clear();
-    for (let i = 0; i < 3; i++) {
-      w.tap('attack');
-      w.step(emptyInput(), 8);
-    }
-    w.step(emptyInput(), 40);
-    w.tap('attack');
-    w.step(emptyInput(), 20);
-    expect(w.events('swipe').map((s) => s.comboIndex)).toEqual([0, 1, 2, 0]);
-    const hits = w.events('hit');
-    expect(hits.slice(0, 3).reduce((s, h) => s + h.damage, 0)).toBe(34);
-    expect(hits.slice(0, 3).map((h) => h.heavy)).toEqual([false, false, true]);
-    expect(poiseOf(w.ds[0].log[2])).toBe(COMBAT.swipes[2].poise);
-  });
 
   it('a 30 HP dummy dies on the third hit with 30 applied; an armoured dummy takes half', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { hp: 30 }), dummy(51, AT(-14, 1.8), { kind: 'shogun', hp: 320, damageTakenMul: 0.5 })]);
@@ -165,17 +149,19 @@ describe('shadow swipe', () => {
     expect(w.events('hit')).toHaveLength(1);
   });
 
-  it('directive per phase: one-shots only on the first step, rooting, turn lock, noise while active', () => {
+  it('directive per phase (a swipe at AIR — a whiff): one-shots only on the first step, rooting, turn lock, noise while active, the whiff lock', () => {
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
     w.tap('attack');
-    w.step(emptyInput(), 30);
+    w.step(emptyInput(), 40);
     const d = w.directives;
     const s0 = COMBAT.swipes[0];
     const act = stepAt(s0.startup);
     const rec = stepAt(s0.startup + s0.active);
-    const end = stepAt(s0.startup + s0.active + s0.recovery);
+    const lockEnd = stepAt(s0.startup + s0.active + DEPTH.whiffDodgeLock);
+    const total = s0.startup + s0.active + s0.recovery + DEPTH.whiffRecoverExtra; // nothing hit: the longer recovery
+    const end = stepAt(total);
     expect(d[0]).toMatchObject({ snapYaw: 0, moveScale: COMBAT.swipeMoveScale, allowTurn: false, allowDodge: true, allowJump: false });
     expect(d[0].anim).toMatchObject({ anim: 'swipe', comboIndex: 0 });
     for (const x of d.slice(1)) expect(x.snapYaw).toBeUndefined();
@@ -186,20 +172,25 @@ describe('shadow swipe', () => {
     expect(d[act].noise).toBe(STEALTH.noiseAttack);
     expect(d[rec].noise).toBeUndefined();
     expect(d[rec]).toMatchObject({ allowParkour: true }); // recovery
-    // a jump may cancel the ground swipe from the chain point on (like the dodge), never inside the active frames
-    const jumpFrom = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
+    // a whiff: no dodge and no jump for the first whiffDodgeLock of its recovery; dodge allowed before and after
+    expect(d.slice(0, rec).every((x) => x.allowDodge === true)).toBe(true);
+    expect(d.slice(rec, lockEnd).every((x) => x.allowDodge === false && x.allowJump === false)).toBe(true);
+    expect(d[lockEnd].allowDodge).toBe(true);
+    // a jump may cancel the ground swipe from the chain point on (like the dodge), never inside the active frames —
+    // and, on a whiff, not inside its lock
+    const jumpFrom = Math.max(stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active)), lockEnd);
     expect(d.slice(0, jumpFrom).every((x) => x.allowJump === false)).toBe(true);
     expect(d[jumpFrom].allowJump).toBe(true);
-    // progress spans startup + active + recovery
+    // progress spans startup + active + recovery (the whiff's longer recovery included)
     expect(d[0].anim!.progress).toBe(0);
-    expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / (s0.startup + s0.active + s0.recovery), 5);
+    expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / total, 5);
     expect(d[end - 1].anim!.progress).toBeGreaterThan(0.9);
     expect(d[end].anim).toBeUndefined(); // done
     expect(d[end].moveScale).toBe(1);
   });
 
-  it('a dodge during recovery interrupts the swipe', () => {
-    const w = arena(AT(-20, 0), 0);
+  it('a dodge during the recovery of a swipe that CONNECTED interrupts it (a hit keeps today\'s cancels)', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
     w.settle();
     w.tap('attack');
     w.step(emptyInput(), stepAt(COMBAT.swipes[0].startup + COMBAT.swipes[0].active) + 1); // recovery
@@ -228,8 +219,9 @@ describe('shadow swipe', () => {
     const airTotal = COMBAT.airSwipe.startup + COMBAT.airSwipe.active + COMBAT.airSwipe.recovery;
     expect(w.directives[6].anim!.progress).toBeCloseTo((6 * FIXED_DT) / airTotal, 5);
 
-    // two per airtime: finish both air swipes, then a third press while still airborne and idle does nothing
-    const v = arena(AT(-20, 0, 16), 0);
+    // two per airtime: finish both air swipes (whiffs: their longer recovery), then a third press while still airborne
+    // and idle does nothing
+    const v = arena(AT(-20, 0, 24), 0);
     v.step();
     for (let k = 0; k < 2; k++) {
       v.tap('attack');
@@ -1246,6 +1238,35 @@ describe('lock switching ranks strictly by screen-centre angle (three candidates
   }
 });
 
+describe('the combo in rhythm (DEPTH.rhythm)', () => {
+  useDepth({ rhythm: true });
+  it('three presses IN RHYTHM (each in the timed window): comboIndex 0,1,2, 10 + 12.5 + 17.5 = 40 applied; the timed finisher is heavy; a 4th press starts a new combo', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
+    w.settle();
+    w.clear();
+    // press 0 now, then each next press in the middle of the timed window of the swipe before it
+    let rhythm: SwipeRhythm = 'normal';
+    for (let i = 0; i < 3; i++) {
+      w.tap('attack');
+      if (i < 2) {
+        const t = swipeTiming(COMBAT.swipes[i], rhythm);
+        w.step(emptyInput(), Math.round((t.startup + t.active + (DEPTH.timedWindowStart + DEPTH.timedWindowEnd) / 2) / FIXED_DT) - 2);
+        rhythm = 'timed';
+      }
+    }
+    w.step(emptyInput(), 60);
+    w.tap('attack');
+    w.step(emptyInput(), 20);
+    expect(w.events('swipe').map((s) => s.comboIndex)).toEqual([0, 1, 2, 0]);
+    expect(w.events('swipe').map((s) => (s as { rhythm?: string }).rhythm)).toEqual(['normal', 'timed', 'timed', 'normal']);
+    const hits = w.events('hit');
+    const m = DEPTH.timedDamageMul;
+    expect(hits.slice(0, 3).reduce((s, h) => s + h.damage, 0)).toBeCloseTo(COMBAT.swipes[0].damage + COMBAT.swipes[1].damage * m + COMBAT.swipes[2].damage * m, 9);
+    expect(hits.slice(0, 3).map((h) => h.heavy)).toEqual([false, false, true]);
+    expect(poiseOf(w.ds[0].log[2])).toBe(COMBAT.swipes[2].poise);
+  });
+});
+
 describe('swim rule', () => {
   it("swimming: four attacks chain swipe 0, 1, 2, 0 — never 'airSwipe', no setVelY, no setVelXZ", () => {
     const w = arena(AT(-20, -10), 0);
@@ -1271,7 +1292,8 @@ describe('swim rule', () => {
       const i = w.input([], pressed ? ['attack'] : []);
       ds.push(w.kit.combat.update(w.sim.context(i, FIXED_DT), w.p, motor));
     };
-    const total2 = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery;
+    // swinging at air: the finisher whiffs (its longer recovery) before the 4th press may start a new combo
+    const total2 = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery + DEPTH.whiffRecoverExtra + DEPTH.mashStartupExtra;
     for (let k = 0; k < 4; k++) {
       step(true);
       // chain points for 0 → 1 → 2; after the finisher let it run out before the 4th press
@@ -1433,6 +1455,8 @@ describe('silent assassinations (MotorDirective.quiet)', () => {
 const swipeTotalOf = (sp: { startup: number; active: number; recovery: number }) => sp.startup + sp.active + sp.recovery;
 
 describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only on the press step)', () => {
+  // these swing at air and pin the cancel point of a plain swipe; a whiff's lock moves it (pinned in depth.test.ts)
+  useDepth({ whiffCost: false });
   const s0 = COMBAT.swipes[0];
   const from = stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active));
   /** Swipe 0 from rest; a jump press on tick `pressAt` after the attack press (tick 0), then `rest` empty steps. */
@@ -1479,6 +1503,8 @@ describe('jump-cancel of a ground swipe (unbuffered: the StubPlayer jumps only o
 });
 
 describe('jump-cancel step: no assassination prompt (the jump keeps priority)', () => {
+  // the swipe swings away from the dummy (a whiff); the cancel point of a plain swipe is what this pins
+  useDepth({ whiffCost: false });
   it('E + jump on the cancel step with a behind opening: one jump, no assassination, no prompt on that step, E not replayed', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
     w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]); // keeps the lunge within reach of its back
