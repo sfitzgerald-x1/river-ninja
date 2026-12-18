@@ -10,7 +10,7 @@ import { ascentOf } from './memo';
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
+import { ascentClosure, ascentOrder, ascentSealProblems, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = ascentOf(1);
@@ -216,6 +216,14 @@ describe('the ascent (buildAscent)', () => {
         by.set(g!, (by.get(g!) ?? 0) + 1);
       }
       console.log(`arenaEdges (seed ${seed}): ${e.length / 2} pairs — ${[...by].map(([g, n], k) => `A${k + 1} (shelf group ${g}) ${n}`).join(', ')}`);
+    }
+  });
+
+  it('THE WHOLE-MAP ORDER (containment re-review): the closure over the whole level, every seal closed, from the spawn / past seal 1 / past seal 2 reaches nothing past the next seal (seeds 1, 2, 3, 7, 42)', { timeout: 900_000 }, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
+      const r = ascentOrder(ascentOf(seed));
+      console.log(`order (seed ${seed}): ${r.stages.map((st) => `from ${st.from} → past seal ${st.past}: ${st.reached ? `REACHED ${st.reached}` : 'not reached'} (${st.surfaces} surfaces, ${st.seconds.toFixed(1)} s)`).join(' | ')}`);
+      expect(r.problems, `seed ${seed}`).toEqual([]);
     }
   });
 

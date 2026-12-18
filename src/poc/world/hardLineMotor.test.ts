@@ -10,7 +10,7 @@ import type { Level } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
-import { longJump } from '../../mechanics/player/jumpkit';
+import { highJump, longJump } from '../../mechanics/player/jumpkit';
 import { inp } from '../../mechanics/player/testkit';
 import { arenasOf } from '../../world/ascent/arenas';
 import { ascentOf } from '../../world/ascent/memo';
@@ -117,4 +117,65 @@ describe('the hard lines against the real motor (seed 1, longJump)', () => {
     console.log(`hard line A3 (the wall pair → the gate): 540 long jumps, ${r.bad} on or past the line; best landing ${r.best.toFixed(2)} (gate top ${r.top.toFixed(2)})`);
     expect(r.bad).toBe(0);
   });
+});
+
+// THE RIMS BESIDE THE GATE POSTS (containment re-review, `a3rim`): from the cut floor in the inside corner of each post and
+// the cut wall, standing long jumps and high jumps (12 jittered each) at the rim beside the post never end standing up
+// there (≥ the leaves' foot + 5.5 m): the rim holds only while it is out of a body's reach (terrain is never grabbed).
+describe('the rims beside the gate posts (seed 1, standing longJump / highJump)', () => {
+  const L = ascentOf(1);
+  const lv = closedLevel(L);
+  const sealed = L.forts.filter((f) => f.seal?.length);
+  const rimRuns = (name: string, launch: P3, targets: [number, number][], high: number) => {
+    let stands = 0;
+    let best = -Infinity;
+    let tried = 0;
+    for (const [tx, tz] of targets)
+      for (let k = 0; k < 12; k++)
+        for (const mode of ['long', 'high'] as const) {
+          const sim = new Sim(lv);
+          // set down on the ground at the launch and settled (the motor's own stand there)
+          const gy = sim.physics.groundHeight(launch.x, launch.z, launch.y + 3).y;
+          const p = createPlayer({ spawn: { x: launch.x, y: gy + 0.3, z: launch.z }, yaw: Math.atan2(tx - launch.x, tz - launch.z) });
+          sim.add(p);
+          for (let i = 0; i < 40; i++) sim.step(inp({}), 1 / 60);
+          if (!p.motor.grounded) continue;
+          tried++;
+          const jit = { ticks: k ? 3 : 0, yaw: k ? 0.08 : 0, seed: k };
+          if (mode === 'long') longJump(sim, p, { target: { x: tx, z: tz }, rise: 4, onto: 'solid', standing: true, jitter: jit });
+          else highJump(sim, p, { toward: { x: tx, z: tz }, jitter: jit });
+          for (let i = 0; i < 60 && !p.motor.grounded; i++) sim.step(inp({ down: ['forward'] }), 1 / 60);
+          best = Math.max(best, p.pos.y);
+          if (p.motor.grounded && p.pos.y >= high) stands++;
+        }
+    console.log(`rim ${name}: ${tried} of ${targets.length * 24} jumps launched, ${stands} standing ≥ ${high.toFixed(2)}; highest ${best.toFixed(2)}`);
+    expect(tried, `rim ${name}: the launch is standable`).toBeGreaterThan(targets.length * 12);
+    return stands;
+  };
+  it("A3: the review's launch (41.0, 46.40, 152.0) at the west post's inside corner, at its five targets", T, () => {
+    const seal = sealed[2].seal![0];
+    expect(rimRuns('A3 (the review)', { x: 41, y: 46.4, z: 152 }, [[37.25, 160.25], [43.25, 159.75], [38.5, 155], [37, 153.5], [36, 152]], seal.min.y + 5.5)).toBe(0);
+  });
+  for (let k = 0; k < sealed.length; k++)
+    it(`gate ${k + 1}: both posts' inside corners at the rim beside them`, T, () => {
+      const seal = sealed[k].seal![0];
+      const wide = seal.max.x - seal.min.x >= seal.max.z - seal.min.z;
+      const posts = L.solids.filter((s) => s.tag === 'seal-post' && Math.max(seal.min.x - s.box.max.x, 0, s.box.min.x - seal.max.x) <= 0.01 && Math.max(seal.min.z - s.box.max.z, 0, s.box.min.z - seal.max.z) <= 0.01);
+      expect(posts.length).toBe(2);
+      // the arena's side of the gate: toward the fort's courtyard
+      const c = sealed[k].courtyard;
+      const mid = wide ? (seal.min.z + seal.max.z) / 2 : (seal.min.x + seal.max.x) / 2;
+      const side = Math.sign((wide ? (c.min.z + c.max.z) / 2 : (c.min.x + c.max.x) / 2) - mid) || -1;
+      let stands = 0;
+      for (const post of posts) {
+        const pc = { x: (post.box.min.x + post.box.max.x) / 2, z: (post.box.min.z + post.box.max.z) / 2 };
+        const half = wide ? (seal.max.z - seal.min.z) / 2 : (seal.max.x - seal.min.x) / 2;
+        const out = Math.sign(wide ? pc.x - (seal.min.x + seal.max.x) / 2 : pc.z - (seal.min.z + seal.max.z) / 2);
+        // the launch: 0.8 m in front of the gate on the arena side, just inside the post's inner face
+        const launch = wide ? { x: pc.x - out * 1.0, y: seal.min.y, z: mid + side * (half + 0.8) } : { x: mid + side * (half + 0.8), y: seal.min.y, z: pc.z - out * 1.0 };
+        const targets: [number, number][] = [1, 2.5].flatMap((d) => (wide ? [[pc.x + out * d, mid], [pc.x + out * d, mid - side * 1.5]] : [[mid, pc.z + out * d], [mid - side * 1.5, pc.z + out * d]]) as [number, number][]);
+        stands += rimRuns(`gate ${k + 1} post (${pc.x.toFixed(1)}, ${pc.z.toFixed(1)})`, launch, targets, seal.min.y + 5.5);
+      }
+      expect(stands).toBe(0);
+    });
 });

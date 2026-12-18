@@ -736,13 +736,51 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 }
 
 /** Every ascent rule (empty = valid). */
+/** One stage of the whole-map order check: from `from`, with every seal closed, is anything past seal `past` reached? */
+export interface OrderStage { from: string; past: number; reached: string | null; seconds: number; surfaces: number }
+const ORDER_CACHE = new WeakMap<Level, { problems: string[]; stages: OrderStage[] }>();
+/**
+ * THE WHOLE-MAP ORDER CHECK (containment re-review, CONTAIN 2): the reach closure over the WHOLE level, every seal
+ * closed, from the spawn and from just past each seal in turn (`beyondSeal`'s points 2…11 on the path); nothing past the
+ * NEXT seal may be reached. Cached per level (it takes seconds; never on the page-load path).
+ */
+export function ascentOrder(level: Level): { problems: string[]; stages: OrderStage[] } {
+  const hit = ORDER_CACHE.get(level);
+  if (hit) return hit;
+  const sealed = level.forts.filter((f) => f.seal?.length);
+  const seals = sealed.flatMap((f) => f.seal!);
+  const B = ASCENT.bounds;
+  const dom = { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z1 };
+  const problems: string[] = [];
+  const stages: OrderStage[] = [];
+  for (let k = 0; k < sealed.length; k++) {
+    const t0 = performance.now();
+    const from = k === 0 ? 'the spawn' : `past seal ${k}`;
+    const starts = k === 0 ? [level.spawns.player] : beyondSeal(sealed[k - 1].seal![sealed[k - 1].seal!.length - 1]).slice(2, 12);
+    const cl = reachClosure(level, dom, starts.map((p) => ({ x: p.x, z: p.z, y: p.y })), seals);
+    let reached: string | null = null;
+    for (const p of beyondSeal(sealed[k].seal![sealed[k].seal!.length - 1])) {
+      const n = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((q) => q.y >= p.y - 2);
+      if (n) {
+        reached = `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) via ${cl.chain(cl.nodes.indexOf(n)).slice(-10).join(' → ')}`;
+        break;
+      }
+    }
+    stages.push({ from, past: k + 1, reached, seconds: (performance.now() - t0) / 1000, surfaces: cl.reached.reduce((a, v) => a + v, 0) });
+    if (reached) problems.push(`the whole-map order: from ${from}, every seal closed, the reach closure reaches past seal ${k + 1} at ${reached}`);
+  }
+  const out = { problems, stages };
+  ORDER_CACHE.set(level, out);
+  return out;
+}
+
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
   // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
   const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...ascentOrder(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
