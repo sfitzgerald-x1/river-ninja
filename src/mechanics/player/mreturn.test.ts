@@ -7,7 +7,7 @@ import type { Level, Solid, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { flatLevel } from './kickkit';
-import { rig } from './testkit';
+import { rig, type Rig } from './testkit';
 
 const POOL = 2; // the hazard pool: x, z ∈ [−2, 2]
 const pool = (): Zone => ({ id: 991, kind: 'deepWater', box: box3(-POOL, -2, -POOL, POOL, 0.3, POOL) }) as Zone;
@@ -113,5 +113,196 @@ describe('M-RETURN 2: the last-resort reset never lifts the player', () => {
     expect(r.p.pos.y).toBeLessThan(0.1);
     expect(maxY, 'never lifted onto the shelf').toBeLessThan(0.5);
     expect(Math.hypot(r.p.pos.x - spawn.x, r.p.pos.z - spawn.z)).toBeLessThan(0.5);
+  });
+});
+
+/** The motor's safe-return search count (M-RETURN 5: a failed return searches ONCE). */
+const searches = (r: Rig) => (r.p as unknown as { body: { returnSearches: number } }).body.returnSearches;
+
+describe('M-RETURN 3: a return pose physics accepts', () => {
+  it('the walled pool with the spawn 0.30 m from the last high node (its standing corners on the shelf): returned near the spawn on the floor, and NO idle step lifts it — 0 frames in the shelf hazard, never above 0.5 m', () => {
+    const cell = 0.035;
+    const xc = -15 + 144 * cell;
+    const spawn = { x: xc + 0.3, y: 0.01, z: -7 };
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-15, -15, cell, 858, 858, (x, z) => {
+        if (Math.abs(x) <= POOL + 0.2 && Math.abs(z) <= POOL + 0.2) return 0;
+        if (x > xc + 1e-6 && x <= -5 && z >= -10 && z <= -4) return 0;
+        return 10;
+      });
+      l.zones = [pool(), { id: 994, kind: 'killVolume', box: box3(-15, 9.9, -10, xc + 0.1, 12, -4) } as Zone];
+      l.spawns.player = { ...spawn };
+      l.checkpoints = [];
+      l.bounds = { min: { x: -15, y: -10, z: -15 }, max: { x: 15, y: 40, z: 15 } };
+    };
+    const r = rig({ x: 0, y: 0.01, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    let returns = 0;
+    let after = 0;
+    let maxY = -Infinity;
+    let prev = { ...r.p.pos };
+    for (let i = 0; i < 100; i++) {
+      r.step({});
+      if (Math.hypot(r.p.pos.x - prev.x, r.p.pos.y - prev.y, r.p.pos.z - prev.z) > 1) returns++;
+      const b = r.p.bounds();
+      if (returns > 0 && (r.sim.physics.inZone(b, 'killVolume') || r.sim.physics.inZone(b, 'deepWater'))) after++;
+      if (returns > 0) maxY = Math.max(maxY, r.p.pos.y);
+      prev = { ...r.p.pos };
+    }
+    expect(returns).toBe(1);
+    expect(after).toBe(0);
+    expect(maxY).toBeLessThan(0.5);
+    expect(Math.hypot(r.p.pos.x - spawn.x, r.p.pos.z - spawn.z)).toBeLessThan(3.5);
+    expect(r.events('playerDied')).toHaveLength(0);
+  });
+});
+
+describe('M-RETURN 4: normalised authored bases; the return pose is not placed twice', () => {
+  it('the designer spawn (−14, 0, 0) on broad 6 m terrain, the player starting inside a kill volume, no other anchor: returned to (−14, 6.0, 0), and walking back in, the volume acts again', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-40, -40, 0.5, 161, 161, (x) => (x <= -10 ? 6 : 0));
+      l.zones = [{ id: 997, kind: 'killVolume', box: box3(-4, -1, -4, 4, 4, 6) } as Zone];
+      l.spawns.player = { x: -14, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    r.step({});
+    expect(r.p.pos.x).toBeCloseTo(-14, 0);
+    expect(r.p.pos.y).toBeGreaterThan(5.9);
+    expect(r.p.pos.y).toBeLessThan(6.1);
+    r.run(90, {});
+    const hp = r.p.hud().hp;
+    let acted = false;
+    let inside = 0;
+    for (let i = 0; i < 240 && !acted; i++) {
+      r.step({ yaw: Math.PI / 2, down: ['forward'] });
+      if (r.p.hud().hp < hp) acted = true; // (the volume acted again: a pip and a return)
+      if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inside++;
+    }
+    expect(acted).toBe(true);
+    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+    expect(inside).toBeLessThanOrEqual(1);
+    expect(r.events('playerDied')).toHaveLength(0);
+  });
+  for (const [name, solids, terrain] of [
+    ['a 0.3 m kerb', [{ id: 9981, box: box3(-10, -1, -10, 10, 0.3, 2), material: 'stone' } as Solid], null],
+    ['stairs (0.2 m risers)', Array.from({ length: 6 }, (_, k) => ({ id: 9982 + k, box: box3(-10, -1, -10 + 2 * k, 10, 0.2 * (6 - k), 2), material: 'stone' }) as Solid), null],
+    ['the toe of a 49° slope', [], (_x: number, z: number) => (z < -2 ? (-2 - z) * Math.tan((49 * Math.PI) / 180) : 0)],
+  ] as const)
+    it(`${name}: the first idle tick after a return moves the feet ≤ 3 mm`, () => {
+      const lvl = (l: Level) => {
+        flatLevel(solids as unknown as Solid[])(l);
+        if (terrain) l.terrain = terrainFromFn(-20, -20, 0.25, 161, 161, terrain);
+        l.zones = [{ id: 9990, kind: 'killVolume', box: box3(-10, -1, 3.5, 10, 3, 10) } as Zone];
+      };
+      const r = rig({ x: 0, y: 2, z: 1 }, { yaw: 0, level: lvl });
+      r.run(30, {});
+      const hp = r.p.hud().hp;
+      let after: number | null = null;
+      for (let i = 0; i < 120 && after === null; i++) {
+        r.step({ yaw: 0, down: ['forward'] });
+        if (r.p.hud().hp < hp) {
+          const at = { ...r.p.pos };
+          r.step({});
+          after = Math.hypot(r.p.pos.x - at.x, r.p.pos.y - at.y, r.p.pos.z - at.z);
+        }
+      }
+      expect(after, 'a return happened').not.toBe(null);
+      expect(after!).toBeLessThanOrEqual(0.003);
+    });
+});
+
+describe('M-RETURN 5: no valid return pose anywhere → one search, then the ordinary death; no hazard is switched off', () => {
+  /** Run `n` idle ticks; the motor's searches, playerDied events and the ticks spent alive inside a hazard. */
+  const watch = (r: Rig, n: number, input: Parameters<Rig['step']>[0] = {}) => {
+    let aliveInHazard = 0;
+    for (let i = 0; i < n; i++) {
+      r.step(input);
+      const b = r.p.bounds();
+      if (r.p.alive() && r.sim.physics.inZone(b, 'killVolume')) aliveInHazard++;
+    }
+    return { searches: searches(r), died: r.events('playerDied').length, aliveInHazard };
+  };
+  const fourVolumes = (cx: number, cz: number, half: number) => {
+    // four kill volumes leaving exactly a (2·half)-wide square of VALID body centres round (cx, cz)
+    const H = 0.35 + 0.5 + half; // body radius + hazardMarginXZ + half
+    return [
+      { id: 9971, kind: 'killVolume', box: box3(-10, -1, -10, cx - H, 3, 10) },
+      { id: 9972, kind: 'killVolume', box: box3(cx + H, -1, -10, 10, 3, 10) },
+      { id: 9973, kind: 'killVolume', box: box3(cx - H, -1, cz + H, cx + H, 3, 10) },
+      { id: 9974, kind: 'killVolume', box: box3(cx - H, -1, -10, cx + H, 3, cz - H) },
+    ] as Zone[];
+  };
+  it('the reviewer\'s 0.10 m square of valid centres at (1.1875, 0.0625) between four kill volumes, spawn inside one: exactly ONE search, then playerDied; no hazard suppressed; no further searches while dead', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.1875, 0.0625, 0.05);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(r.p.alive()).toBe(false);
+    expect(w.aliveInHazard).toBe(0);
+    expect((r.p as unknown as { suppressed?: Set<number> }).suppressed, 'no suppression exists any more').toBeUndefined();
+  });
+  it('a pad of valid centres only ± 0.04 m wide at (1.145, 0) (the M-RETURN 4 pad: the rings miss it; the spawn is inside a volume) → now ONE search and death (was: found by the 0.125 m grid)', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.145, 0, 0.04);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(w.aliveInHazard).toBe(0);
+  });
+  it('the same pad, but a VALID checkpoint elsewhere: returned to the checkpoint, alive', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.145, 0, 0.04).map((z) => (z.id === 9974 ? { ...z, box: box3(z.box.min.x, -1, -10, z.box.max.x, 3, -0.89) } : z)) as Zone[];
+      l.zones.push({ id: 9975, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, -12) } as Zone);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    // (the body's own respawn point stands in for a touched checkpoint)
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 0, y: 0, z: -11 };
+    r.step({});
+    expect(r.p.alive()).toBe(true);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z + 11)).toBeLessThan(3.1);
+    expect(searches(r)).toBe(1);
+  });
+  it('the only spawn inside a flat kill volume 20 m across: one search, death — never a suppressed volume he can sprint through', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 995, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, 10) } as Zone];
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60, { yaw: 0, down: ['forward', 'sprint'] });
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(r.p.pos.z, 'never sprinted out').toBeLessThan(10);
+  });
+  it('below the kill floor with no volume (terrain at y −9 under a cutoff of −8, spawn there too): no pose under the cutoff is accepted — one search, death (was: a reset to −9 on every tick)', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => -9);
+      l.zones = [];
+      l.spawns.player = { x: 0, y: -9, z: 0 };
+      l.checkpoints = [];
+      l.bounds = { min: { x: -40, y: -10, z: -40 }, max: { x: 40, y: 40, z: 40 } };
+    };
+    const r = rig({ x: 0, y: -9, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 24);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
   });
 });

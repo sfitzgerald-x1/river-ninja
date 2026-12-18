@@ -50,8 +50,6 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
-  /** s: hazards are not processed (M-RETURN 2: after a return to an unvalidated spawn — no chain-hits). */
-  private hazardPauseT = 0;
   private warnedUnsafeSpawn = false;
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
@@ -271,8 +269,7 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    this.hazardPauseT = Math.max(0, this.hazardPauseT - dt);
-    if (this.hazardPauseT <= 0 && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
       if (this.health.invuln <= 0) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
@@ -282,7 +279,7 @@ export class Player implements PlayerActor {
           return;
         }
       }
-      this.returnToSafeGround(ctx);
+      if (!this.returnToSafeGround(ctx)) return; // (M-RETURN 5: no valid return pose anywhere → he died)
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
@@ -357,20 +354,34 @@ export class Player implements PlayerActor {
     return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   }
 
-  /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
-  private returnToSafeGround(ctx: SimContext): void {
+  /**
+   * Hazard return (review B1): Motor.safeReturn's validated search, ONCE. Returns false when the player died instead.
+   * M-RETURN 5: when no pose validates anywhere (shore, last safe ground, checkpoint, spawn — a level whose anchors are
+   * not valid standing poses) the hazard is LETHAL: the ordinary death path (`playerDied`), whatever Berserk says (it
+   * is not a hit); no hazard is ever switched off and nothing is searched again while dead.
+   */
+  private returnToSafeGround(ctx: SimContext): boolean {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     const safe = m.safeReturn(ctx.physics);
-    if (safe) return m.reset(safe, ctx.physics);
-    // nothing validates anywhere — a level bug (an unsafe spawn): the authored spawn AS AUTHORED (reset's placement is
-    // bounded: never lifted up a wall), a mercy window so a hazard there cannot chain-hit, and one dev warning
-    m.reset(ctx.level.spawns.player, ctx.physics);
-    this.hazardPauseT = PLAYER.hurtInvuln;
+    if (safe) {
+      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      return true;
+    }
     if (!this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
-      console.warn('[player] no safe return validates anywhere (shore, last safe ground, checkpoint, spawn): the level spawn is unsafe');
+      const sp = ctx.level.spawns.player;
+      const cp = this.respawnPoint;
+      console.error(
+        `[player] no valid return pose: the level's spawn / checkpoints are invalid (spawn ${sp.x.toFixed(2)}, ${sp.y.toFixed(2)}, ${sp.z.toFixed(2)}; ` +
+          `checkpoint ${cp.x.toFixed(2)}, ${cp.y.toFixed(2)}, ${cp.z.toFixed(2)})`,
+      );
     }
+    const r = this.health.damage(this.health.hp);
+    this.regenT = 0;
+    ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+    this.die(ctx);
+    return false;
   }
 
   private moveNoise(landImpact: number): number {
