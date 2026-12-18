@@ -234,6 +234,9 @@ export interface Decor {
 export interface EnemySpawn {
   id: number; // also the actor id; unique, > PLAYER id 1, < 10000
   kind: 'ninja' | 'shogun';
+  /** Which run boss this spawn is (AI factory selection, character look). `kind: 'shogun'` without `boss` = the legacy
+   *  shogun. */
+  boss?: BossId;
   pos: Vec3; // feet
   yaw: number;
   /** Enemies sharing a groupId alert together and coordinate. */
@@ -369,6 +372,9 @@ export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
+  /** Which run boss this actor is (copied from its EnemySpawn.boss), so its look is right before engagement. Absent = not
+   *  a run boss (or the legacy shogun). */
+  boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
@@ -516,6 +522,7 @@ export interface RunView {
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
    *  Restart: R, Space or click (the game listens). */
   result?: RunResult;
+  /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
   leaderboard?: readonly RunResult[];
 }
@@ -629,8 +636,10 @@ export interface GameEvents {
   /** A fire zone is removed (expired, quenched by water, arena reset). */
   fireZoneEnd: { id: number };
   /** A run starts (game start or restart). */
+  /** `at` = wall-clock ms since epoch (like RunResult.at); elapsed run time is simulation seconds, pauses excluded. */
   runStart: { at: number };
   /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
+  /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
   runEnd: { result: RunResult; rank: number | null };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
