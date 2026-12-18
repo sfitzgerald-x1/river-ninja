@@ -179,6 +179,14 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   };
   // (e) no terrain feature smaller than a footprint: heightfield cells ≥ 0.5 m
   if (level.terrain.cellSize < 0.5) out.push(`terrain: cell size ${level.terrain.cellSize} m (≥ 0.5: no sub-footprint terrain features under a return pose)`);
+  // the kill cutoff (bounds.min.y + 2) can never reach a floor: bounds.min.y lies ≥ 3 m under the lowest ground of the
+  // level (every terrain cell — riverbeds and pools the player can wade included — and every solid's top)
+  {
+    let lowest = Infinity;
+    for (const h of level.terrain.heights) lowest = Math.min(lowest, h);
+    for (const sd of level.solids) lowest = Math.min(lowest, sd.box.max.y);
+    if (B.min.y > lowest - 3) out.push(`bounds: min.y ${B.min.y.toFixed(2)} is within 3 m of the lowest ground (${lowest.toFixed(2)}) — the kill cutoff (bounds.min.y + 2) must lie well under every floor`);
+  }
   onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance, true);
   for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance, true);
   // debug starts (`Level.sections`, `?at=<id>`): standing poses like a checkpoint, unique ids, a finite yaw

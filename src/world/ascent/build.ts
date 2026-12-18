@@ -457,6 +457,24 @@ function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
   return { x: pts[0][0], z: pts[0][2], yaw: 0 };
 }
 
+/** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
+function roadDistXZ(x: number, z: number): number {
+  let best = Infinity;
+  for (const id of ['grove', 'toll-road']) {
+    const pts = ASCENT.paths.find((p) => p.id === id)!.points;
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, , az] = pts[k - 1];
+      const [bx, , bz] = pts[k];
+      if (Math.min(Math.abs(ax - x), Math.abs(bx - x)) > best + 3 || Math.min(Math.abs(az - z), Math.abs(bz - z)) > best + 3) continue;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+    }
+  }
+  return best;
+}
+
 /** True within `m` metres of any layout path's edge (its half width + m from the centre line). */
 function onAnyPath(x: number, z: number, m: number): boolean {
   for (const p of ASCENT.paths)
@@ -1008,7 +1026,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       road: true,
       // floor canes 8–12 m (the valley sides show above them), shorter under the opening sight lines
       heights: [8, 12],
-      heightCap: (x, z) => sightCap(b, x, z),
+      // … and the canes step up away from the road (≤ 6.5 m on the verge, then + 0.9 m per metre: the 12 m band starts
+      // ≈ 12 m out), so the canopy never closes over the road and, looking up from it to either side, the valley's
+      // sides show above the bamboo (the user: "I want to see the valley walls as I look up")
+      heightCap: (x, z) => Math.min(sightCap(b, x, z), 6.5 + Math.max(0, roadDistXZ(x, z) - 6) * 0.9),
       thin: viewGaps(),
     },
     rng,

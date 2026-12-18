@@ -9,7 +9,7 @@ import { CLASS_COLOUR } from './ascentMap';
 import { classOfSpawn } from '../../world/ascent/arenas';
 
 /** The opening stretch's extent (x0, z0, x1, z1). */
-export const OPENING_BOX = { x0: -25, z0: -315, x1: 95, z1: -115 } as const;
+export const OPENING_BOX = { x0: -25, z0: -445, x1: 105, z1: -115 } as const; // (layout v0.8: the gate at z −435)
 
 export function drawOpeningMap(canvas: HTMLCanvasElement, w: number, h: number, level: Level): void {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -155,6 +155,17 @@ export function drawOpeningMap(canvas: HTMLCanvasElement, w: number, h: number, 
   if (gate) label((gate.box.min.x + gate.box.max.x) / 2, gate.box.min.z - 2, 'closed gate');
   const fire = level.decor.find((d) => d.kind === 'campfire' && d.pos.z < -200);
   if (fire) label(fire.pos.x, fire.pos.z, 'the sakura glade');
+  // the road's three river crossings (cut 1A-2)
+  const crossing = (tag: string, n: string) => {
+    const ss = level.solids.filter((sd) => sd.group === 1320 && sd.tag === tag);
+    if (!ss.length) return;
+    const cx = ss.reduce((a, sd) => a + (sd.box.min.x + sd.box.max.x) / 2, 0) / ss.length;
+    const cz = ss.reduce((a, sd) => a + (sd.box.min.z + sd.box.max.z) / 2, 0) / ss.length;
+    label(cx + 3, cz, n, '#1d4f7a');
+  };
+  crossing('bridge', '(i) plank bridge');
+  crossing('stepping-stone', '(ii) stepping stones');
+  crossing('ford-paving', '(iii) the ford');
   const f1 = (level.forts ?? []).find((f) => f.id === 1);
   if (f1) label((f1.courtyard.min.x + f1.courtyard.max.x) / 2, (f1.courtyard.min.z + f1.courtyard.max.z) / 2, "the Bandit King's toll camp", '#7a5a00');
   // scale bar + legend
@@ -187,7 +198,29 @@ export function drawOpeningMap(canvas: HTMLCanvasElement, w: number, h: number, 
   row(CLASS_COLOUR.boss, 'boss / fort courtyard');
   row('#c0392b', 'ambush trigger (dashed)');
   row('rgba(110, 150, 195, 0.85)', 'river');
+  // the road's lengths: gate → the glade's fire → the reveal (the bamboo's end) → the toll bridge
+  const road = (level.paths ?? []).find((p) => p.id === 'grove');
+  const toll = (level.paths ?? []).find((p) => p.id === 'toll-road');
+  const len = (pts: { x: number; z: number }[], upTo?: (q: { x: number; z: number }) => boolean) => {
+    let a = 0;
+    for (let k = 1; k < pts.length; k++) {
+      if (upTo && upTo(pts[k])) break;
+      a += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].z - pts[k - 1].z);
+    }
+    return a;
+  };
   ly += 26;
+  g.fillStyle = '#222';
+  if (road && fire) {
+    let best = 0;
+    for (let k = 1; k < road.points.length; k++) if (Math.hypot(road.points[k].x - fire.pos.x, road.points[k].z - fire.pos.z) < Math.hypot(road.points[best].x - fire.pos.x, road.points[best].z - fire.pos.z)) best = k;
+    const toFire = len(road.points.slice(0, best + 1));
+    const all = len(road.points);
+    g.fillText(`road: gate → glade ${toFire.toFixed(0)} m · glade → reveal ${(all - toFire).toFixed(0)} m`, lx, ly);
+    ly += 18;
+    if (toll) g.fillText(`toll road → the camp's bridge ${len(toll.points).toFixed(0)} m`, lx, ly);
+    ly += 18;
+  }
   g.fillStyle = '#444';
   g.fillText('north up · east (−X) to the right', lx, ly);
 }
