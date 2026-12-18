@@ -143,9 +143,10 @@ export class Forms extends Architecture {
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
     const sides = cane ? 16 : 12, base = this.points.length / 3;
-    // The 6 m cane template has a ring at the soil (0.6 m) and seven
-    // more along its arc. The leader translates as a single section.
-    const rings = cane ? [0, .1*h, .14*h, .19*h, .25*h, .31*h, .38*h, .45*h, .51*h, h] : [0, Math.min(1.16, .48 * h), h];
+    // caneProfile maps .10 to soil and .51 to the first fork. Sample more
+    // densely as the shaft straightens into the overlapping crown.
+    const rings = cane ? [0,.10,.14,.19,.25,.31,.36,.41,.45,.48,.51,.75,1].map(t => h*t)
+      : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
@@ -387,7 +388,10 @@ export class Forms extends Architecture {
         // Non-solid stones never create a knee-high obstacle. Fit a low
         // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        this.scale=Math.min(.4,d.scale*.29);
+        // Path-edge scale is the long diameter in metres. Ordinary scatter
+        // retains its historical scale and footprint.
+        const edging=d.tag==='path-edge';
+        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -404,10 +408,10 @@ export class Forms extends Architecture {
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),1.18,d.seed,false),shale,0,-.29,0,1,1,1);
+        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,false),shale,0,-.29,0,1,1,1);
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
         }
         break;
       }

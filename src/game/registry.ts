@@ -45,7 +45,8 @@ export const components = {
   buildLevel: (): Level => (new URLSearchParams(location.search).has('test') ? makeTestLevel() : buildRiverValley()),
   createPlayer(sim: Sim, level: Level): Actor {
     kit = createCombatKit();
-    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
+    // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)
+    const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false });
     sim.add(p); // player first: enemies see this step's player state
     // subscribe the player to game events now, so a playerSpawn emitted before the first fixed step is not lost
     (p as { bindEvents?: (events: Sim['events']) => void }).bindEvents?.(sim.events);

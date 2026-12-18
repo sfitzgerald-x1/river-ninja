@@ -14,6 +14,8 @@ import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
+/** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
+export type PlayerOptionsEx = PlayerOptions & { autoRespawn?: boolean };
 const SPAWN_CLEAR_RADIUS = 1.5;
 
 export class Player implements PlayerActor {
@@ -53,8 +55,13 @@ export class Player implements PlayerActor {
   respawnPoint: Vec3;
   checkpointId: number | null = null;
 
-  constructor(opts: PlayerOptions) {
+  /** Respawn by itself PLAYER.respawnDelay after death (default). False: the game owns the death beat — the dead body
+   *  stays dead (stepped: knockback, gravity, collision, settling), until the game calls respawn(). */
+  readonly autoRespawn: boolean;
+
+  constructor(opts: PlayerOptionsEx) {
     this.id = opts.id ?? PLAYER_ID;
+    this.autoRespawn = opts.autoRespawn ?? true;
     this.body = new Motor(this.id, opts.spawn, opts.yaw ?? 0);
     // bodies are solid to each other (shared/separation.ts): applied inside every free-moving collision move, with the
     // velocity the mode has just set, so running at a body stops at it; a dodge passes through
@@ -146,6 +153,11 @@ export class Player implements PlayerActor {
     this.clearCombatState();
   }
 
+  /** Seconds since death (0 while alive) — the game's death beat / HUD can time the 'Fallen' card on it. */
+  get timeDead(): number {
+    return this.alive() ? 0 : this.deadTime;
+  }
+
   private die(ctx: SimContext, knockback?: Vec3): void {
     this.body.die(knockback);
     this.deadTime = 0;
@@ -230,7 +242,8 @@ export class Player implements PlayerActor {
       this.hidden = false;
       this.noise = 0;
       this.deadTime += dt;
-      if (this.deadTime >= PLAYER.respawnDelay - 1e-9) this.respawn(this.respawnPoint, ctx);
+      // (no hazard processing while dead: a body that dies in / falls into deep water or a kill volume just sinks / stays)
+      if (this.autoRespawn && this.deadTime >= PLAYER.respawnDelay - 1e-9) this.respawn(this.respawnPoint, ctx);
       else m.step(ctx, ctx.input, FREE);
       return;
     }
