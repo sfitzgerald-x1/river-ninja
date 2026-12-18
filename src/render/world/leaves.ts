@@ -2,11 +2,12 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
+import { WalkingPaths } from './paths';
 
 // Each spray has a fixed number of slots and no JS simulation. Six lobes,
 // a folded centre and a short petiole keep the silhouette as the leaf tumbles.
 const spray = 84, capacity = 32;
-export function mapleLeaves(level: Level) {
+export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths)) {
   const ground = new Heightfield(level.terrain);
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];
   for (const { kind, pos, scale, seed } of level.decor) {
@@ -18,6 +19,7 @@ export function mapleLeaves(level: Level) {
     const buf = new Float32Array(16 * count);
     const m = new T.Matrix4();
     const drifts = [r.range(-1.8,1.8),r.range(-1.8,1.8)];
+    let used = 0;
     for (let j = 0; j < count; j++) {
       const air = j < (sakura ? 180 : 28);
       const a = r.range(0, 6.28), radius = scale * r.range(.42, 2.95);
@@ -31,10 +33,12 @@ export function mapleLeaves(level: Level) {
       m.set(sakura ? r.range(.026,.068) : r.range(.063,.14), r.next(), r.next(), x,
         height, n.x, n.y, y,
         n.z, sakura ? r.range(.075,.128) : r.range(.11,.21), r.next(), z,
-        sakura ? 1 : 0,0,0,1).toArray(buf, 16*j);
+        sakura ? 1 : 0,0,0,1);
+      if (air || !paths.overlaps(x,z,m.elements[0])) m.toArray(buf, 16*used++);
     }
-    if(sakura) clusters.unshift({pos,buf});
-    else clusters.push({pos,buf});
+    const cluster = {pos,buf:buf.subarray(0,16*used)};
+    if(sakura) clusters.unshift(cluster);
+    else clusters.push(cluster);
   }
   const blade = new T.BufferGeometry();
   const points = [0,.14,0], triangles = [];

@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { FlyCamera, ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { DecorKind } from '../../core/contract';
+import type { CharacterView, DecorKind, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { Rng, dirFromYawPitch } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
@@ -15,12 +16,14 @@ import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
+import { walkStudy } from './walk';
 
 const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
-const stage = createStage(document.body, signal), level = kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const walk = valley==='walk';
+const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -136,6 +139,17 @@ if (valley === 'autumn') {
     id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: i === 5 ? 428 : 422+i,
   }));
 }
+// Repeatable chase-distance run across three clumps of the authored bench
+// grove. Strip only the old collision fixtures until World drops them.
+const sprint = valley === 'sprint';
+if (sprint) level.solids = level.solids.filter(s => s.material !== 'bamboo' || s.tag !== 'trunk');
+const runner: CharacterView = {
+  id:1,kind:'player',pos:{x:129.05,y:20,z:25},vel:{x:0,y:0,z:6.5},yaw:0,anim:'sprint',animTime:0,
+  animProgress:0,comboIndex:0,charge:0,grounded:true,wallNormal:null,climbDir:null,height:1.7,
+  hp:100,maxHp:100,invulnerable:false,hitFlash:0,awareness:'unaware',hidden:false,aim:null,targetId:null,
+};
+const runners = [runner];
+let bend = !query.has('rigid');
 const fixtureGrove=query.get('fixture')==='1';
 if (fixtureGrove && (valley === 'thicket' || valley === 'canopy' || valley === 'path')) {
   // Isolated World spacing study. Scatter around a winding aisle, leaving
@@ -174,16 +188,17 @@ if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= f
 const sim = kit ? new Sim(level) : undefined;
 const doors = sim && new GateController(sim);
 const vfx = sim && new InkVfx();
-world.init(level, stage.scene, stage.renderer, sim?.events);
+const events=walk ? new EventBus<GameEvents>() : sim?.events;
+world.init(level, stage.scene, stage.renderer, events);
 if (sim && vfx) {
   sim.events.on('gate', ({fortId, closed, seal}) => seal ? world.setSealOpen(fortId) : world.setGateClosed(fortId, closed));
   vfx.init(stage.scene, stage.camera); vfx.attach(sim.events);
 }
-let claimed = false;
+let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(kit ? ['G / V previous / next landmark · Q summit · R reset', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · B ambush · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -226,7 +241,8 @@ function showSample(view: number) {
   void loadRig();
 }
 async function loadRig() {
-  preview = true; overlay.classList.add('hidden');
+  preview = true;
+  if (!sprint) overlay.classList.add('hidden');
   if (sample || loading) return;
   loading = true;
   try {
@@ -253,7 +269,7 @@ const stops: Record<string, [number, number, number, number]> = {
 const physics = sim?.physics ?? (valley ? new PhysicsWorld(level) : null);
 let stop = 0;
 function visit(name: string) {
-  overlay.classList.add('hidden');
+  if (!kit || !['route','cloth','jump','cache'].includes(name)) overlay.classList.add('hidden');
   if (kit) {
     const names=Object.keys(ascentViews);
     stop=names.indexOf(name);
@@ -314,7 +330,16 @@ function visit(name: string) {
   frame(eye.x, eye.y, eye.z, yaw, pitch, chase.fov);
   void loadRig();
 }
+function walkView(z:number,pitch:number) {
+  frame(0,terrain.height(0,z)+1.62,z,0,pitch,63);
+}
 function reset() {
+  if (walk) return walkView(0,-.135);
+  if (sprint) {
+    runner.animTime = 0;
+    frame(127.64,22.15,21.6,.36,-.26,59);
+    void loadRig(); return;
+  }
   if (valley) return visit(valley);
   frame(-10.7, 3.32, 40.9, 1.012, .016, 61); overlay.classList.remove('hidden');
 }
@@ -322,10 +347,32 @@ reset();
 window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
-  if (valley) {
+  if (walk) {
+    if (e.code==='KeyB') {
+      const x=3.55,z=8;
+      events?.emit('ambush',{groupId:1,pos:{x,y:terrain.height(x,z),z},duration:.6});
+      return;
+    }
+    if (e.code==='Digit1') return walkView(58,-.19);
+    if (e.code==='Digit2') return walkView(15,.055);
+    if (e.code==='Digit3') return walkView(-15,.055);
+    if (e.code==='Digit4') return frame(-5.8,7.4,101.2,.54,-.63,63);
+    if (e.code==='Digit5') return frame(0,1.62,-9,Math.PI,.271,64);
+    if (e.code==='Digit6') return frame(-2.7,3.23,66,-.51,-.08,64);
+    if (e.code==='Digit7') return frame(0,1.62,-8,-2.12,.32,70);
+    if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
+  }
+  if (sprint && e.code === 'KeyB') { bend = !bend; return; }
+  if (sprint && !['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
+  if (valley && !sprint) {
     const names = Object.keys(kit ? ascentViews : stops);
     if (sim && doors) {
       const { id: fortId, bossSpawnId: enemyId, name, shrine } = level.forts[0];
+      if (e.code === 'KeyK') {
+        const pip=level.pickups?.[0];
+        if (pip && !collected) { collected=true; sim.events.emit('pickup', pip); }
+        return;
+      }
       if (e.code === 'KeyF') {
         if (doors.isSealed(fortId)) sim.events.emit('bossDefeated', { fortId, enemyId, boss:'banditKing' });
         closed = false;
@@ -391,7 +438,17 @@ stage.renderer.setAnimationLoop(t => {
   if (walking) cam.position.y = terrain.height(cam.position.x, cam.position.z) + 1.62;
   if (sample) {
     sample.rig.visible = preview;
-    if (preview) {
+    if (sprint && preview) {
+      runner.animTime = (runner.animTime + dt) % 2.6;
+      const p = runner.pos;
+      p.z = 25 + runner.animTime * runner.vel.z;
+      p.y = terrain.height(p.x,p.z);
+      sample.rig.position.copy(p); sample.rig.rotation.y = 0;
+      sample.advance(dt);
+      const eyeZ = p.z - 3.4, eyeY = p.y + 2.15;
+      cam.target.z += eyeZ - cam.position.z; cam.target.y += eyeY - cam.position.y;
+      cam.position.z = eyeZ; cam.position.y = eyeY;
+    } else if (preview) {
       sample.rig.position.copy(pose);
       sample.rig.rotation.y = pose.yaw;
       if (keys.has('KeyB')) sample.advance(dt * .5);
@@ -406,7 +463,7 @@ stage.renderer.setAnimationLoop(t => {
     const { x, y, z } = cam.position;
     box.visible = x >= min.x - 34 && x <= max.x + 34 && y >= min.y - 34 && y <= max.y + 34 && z >= min.z - 34 && z <= max.z + 34;
   });
-  world.update(stage.camera, t / 1000, dt);
+  world.update(stage.camera, t / 1000, dt, sprint && bend && preview && sample ? runners : emptyViews);
   vfx?.update(dt, emptyViews, t / 1000);
   if (ink) post.render(stage.renderer, stage.scene, stage.camera, t / 1000);
   else stage.renderer.render(stage.scene, stage.camera);

@@ -1,4 +1,41 @@
-import type { AnimState } from '../../core/contract';
+import type { AnimState, CharacterView } from '../../core/contract';
+import { clamp, smoothstep } from '../../core/math';
+
+export function stroke(a: AnimState) {
+  return a === 'heavyAttack' || a === 'launcher' || a === 'lunge' || a === 'backSlash' || a === 'wideSlash';
+}
+
+// The blade and torso share a clock. Keep an abbreviated heavy (link or
+// counter) centred on its own active window, not the neutral wind-up.
+export function swing(v: CharacterView) {
+  const p = v.animProgress;
+  switch (v.anim) {
+    case 'heavyAttack': {
+      const duration = p > 0 ? clamp(v.animTime / p, 0.6, 0.8) : 0.8;
+      return smoothstep(1 - 0.61 / duration, 1 - 0.4 / duration, p);
+    }
+    case 'launcher':
+      return smoothstep(0.13, 0.49, p);
+    case 'lunge':
+      return smoothstep(0.04, 0.35, p);
+    case 'backSlash':
+      return smoothstep(0.03, 0.47, p);
+    default:
+      return smoothstep(0.065, 0.63, p);
+  }
+}
+
+// Keep both outer bearings visible for one 15 Hz sample. The edge is
+// already moving on the first damage tick; the hands wind up before it.
+export function sweepBearing(p: number) {
+  return (smoothstep(0.145, 0.6, p) - 0.5) * ((220 * Math.PI) / 180) - 0.89 * smoothstep(0.75, 1, p);
+}
+
+export function hop(v: CharacterView) {
+  const end = v.plantAt ?? 0.34 / 0.36;
+  if (end <= 0) return 1;
+  return clamp((v.animProgress - Math.max(0, end - 0.2 / 0.36)) / Math.min(end, 0.2 / 0.36), 0, 1);
+}
 
 // Normalized CharacterView windows (COMBAT startup / total, active end / total)
 // and the corresponding UAL frames. Measure at the actual socket tip: the

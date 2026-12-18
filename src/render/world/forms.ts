@@ -7,12 +7,22 @@ import { portalPosts } from './portal';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
+/** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
+export function stoneLedge(height: number, tag: Solid['tag']) {
+  return {
+    cap: Math.min(height * .45, tag === 'fort-wall' ? .45 : .07),
+    halfTrim: .05,
+    end: { cap: .04, trim: .08 },
+    broad: { cap: .06, trim: .09 },
+  };
+}
+
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390';
+const shale = '#718390', moss = '#7b8b46';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -41,8 +51,8 @@ export class Forms extends Architecture {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
-  private origin = new T.Vector3();
-  private scale = 1;
+  protected origin = new T.Vector3();
+  protected scale = 1;
 
   protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
@@ -133,7 +143,10 @@ export class Forms extends Architecture {
   // into B. Only the two bark finishes use these channels instead of tint.
   private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
     const sides = cane ? 16 : 12, base = this.points.length / 3;
-    const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
+    // caneProfile maps .10 to soil and .51 to the first fork. Sample more
+    // densely as the shaft straightens into the overlapping crown.
+    const rings = cane ? [0,.10,.14,.19,.25,.31,.36,.41,.45,.48,.51,.75,1].map(t => h*t)
+      : [0, Math.min(1.16, .48 * h), h];
     for (let j = 0; j < rings.length; j++) {
       // A subtle flare at the root, easing into rounded shoulders. Keep
       // the four cardinal points on the box; even at the crown the corner
@@ -171,9 +184,11 @@ export class Forms extends Architecture {
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
-    else if (s.material === 'rock' && s.tag === 'rock') {
-      this.add(boulder(w, h, d, s.id, true), shale, 0, 0, 0, 1, 1, 1);
-    } else if (s.material === 'rock' || s.material === 'earth') {
+    else if (s.material === 'rock') {
+      // A high outcrop can still be reached from a neighbouring ledge.
+      // Every solid supports feet across the entire box; only decor can bevel.
+      this.add(boulder(w,h,d,s.id,'landing'),shale,0,0,0,1,1,1);
+    } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) {
@@ -188,34 +203,10 @@ export class Forms extends Architecture {
         const lift = Math.abs(corner) < .01 && y < h * .49 ? noise * rim * .28 : 0;
         p.setXYZ(i, x + Math.sign(x) * relief, Math.min(y + lift, h / 2 - inset), z + Math.sign(z) * relief);
       }
-      this.add(g, s.material === 'earth' ? '#b1aa95' : '#77889b', 0, h / 2, 0, 1, 1, 1);
+      this.add(g, '#b1aa95', 0, h / 2, 0, 1, 1, 1);
       this.box('#d4d3c6', 0, h - .03, 0, w, .06, d);
-      // Project each rotated accent onto X/Y before placing it. Shorten it for
-      // small blocks, then inset the centre so neither tip sticks out at the ends.
-      const vein = (color: string, x: number, y: number, side: number, width: number, height: number, thickness: number, angle: number) => {
-        const c = Math.abs(Math.cos(angle)), sn = Math.abs(Math.sin(angle));
-        const ex = width * c + height * sn, ey = height * c + width * sn;
-        const k = Math.min(1, w / ex, h / ey);
-        const limit = (w - k * ex) * .5, ry = ey * k * .5;
-        const depth = Math.min(thickness, d * .5);
-        this.add(stone, color, T.MathUtils.clamp(x, -limit, limit), T.MathUtils.clamp(y, ry, h - ry),
-          side * (d / 2 - depth * .5 + .092), width * k, height * k, depth, angle);
-      };
-      // Mineral splinters on rock only. On low earth shelves their clipped
-      // profiles repeat like a row of teeth; let the slope wash carry the edge.
-      if (s.material === 'rock') for (const side of [-1, 1]) {
-        for (let i = -w / 2; i < w / 2; i += r.range(.42, 1.24)) {
-          const size = Math.min(h, r.range(.85, 3.7));
-          vein(r.pick(['#141e25', '#283949', '#7590a0']), i, h - size * .51, side, .37, size, .22, r.range(-.16, .16));
-          if (h > 4 && r.chance(.6)) {
-            const length = r.range(1.4, 4.1), angle = r.range(.08, .59);
-            vein('#182328', i, h - length, side, .59, length * 1.71, .24, angle);
-            vein('#c5cbd0', i + .11, h - length, side, .19, length * 1.58, .12, angle);
-          }
-        }
-      }
     } else if (s.material === 'stone') {
-      const cap = Math.min(h * .45, s.tag === 'fort-wall' ? .45 : .07);
+      const { cap, halfTrim, end, broad } = stoneLedge(h, s.tag);
       this.box('#87909b', 0, (h-cap) * .5, 0, w, h-cap, d);
       if (w < d) this.yaw = Math.PI / 2;
       const width = Math.max(w, d), depth = Math.min(w, d);
@@ -226,8 +217,8 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.box(tile, 0, h - cap / 2, 0, width + .08, cap, depth + .12);
-      this.box(ink, 0, h - cap, 0, width + .16, .10, depth + .18);
+      this.box(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
+      this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
@@ -277,6 +268,57 @@ export class Forms extends Architecture {
     }
   }
 
+  /** Soft growth, not extra stone. Wrap little pads over the shoulders,
+   * leaving the centre, chalked ledges and pond crossings entirely free. */
+  moss(s: Solid) {
+    const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
+    if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    const r=new Rng(s.id*313+11);
+    this.origin.set((min.x+max.x)*.5,max.y,(min.z+max.z)*.5); this.scale=1;
+    for(let j=0;j<4;j++) {
+      this.yaw=j*Math.PI*.5;
+      const span=(j%2?d:w), edge=(j%2?w:d)*.5;
+      const reach=r.range(.22,.65)*Math.min(4,span), depth=r.range(.14,.36);
+      // A tuft of bent blades at the wet end, not a level green border.
+      // Blades are attached to the stone and grow away from the landing.
+      const fronds=new Strokes(false,r);
+      const end=s.tag==='runnable' && span<2*edge;
+      // Long run-ups are seen end-on from camp. Drape the short ends
+      // only; the two broad faces carry their own banners and grips.
+      const clumps=end ? 5 : 1;
+      for(let k=0;k<clumps;k++) {
+        const size=end ? r.range(1.1,2.2) : 1;
+        const root=new T.Vector3(span*(.5-k/clumps)-.13,0,edge-.016);
+        for(let i=0;i<9;i++) {
+          const side=r.range(-.88,.88), len=r.range(.18,.52)*size;
+          const tip=root.clone().add(new T.Vector3(side*len,r.range(-.16,.37)*size,len*(1-Math.abs(side)*.75)));
+          fronds.blade(root,tip,Math.atan2(tip.z-root.z,tip.x-root.x),size*r.range(.025,.062),moss);
+        }
+        if(end) {
+          const drop=Math.min((max.y-min.y)*.65,r.range(.4,2.1));
+          for(let y=0;y<drop;y+=.17) {
+            const at=root.clone().add(new T.Vector3(.11*Math.sin(4*y),-y,.057));
+            const radius=.34*(1-.68*y/drop);
+            fronds.pad(at,radius,.23,radius,moss,6);
+          }
+        }
+      }
+      const blades=fronds.finish();
+      this.add(blades,moss,0,0,0,1,1,1); blades.dispose();
+      for(let u=0;u<reach;u+=r.range(.075,.16)) {
+        const x=span*.5-.09-u, radius=r.range(.18,.45)*(1-.46*u/reach);
+        const pad=depth*(1-.8*u/reach)*r.range(.38,1.14);
+        this.add(stone,moss,x,-.015,edge-.064,radius,pad,.25,r.range(-.38,.38));
+        this.add(stone,moss,x,-pad*.58,edge-.014,radius*.72,pad*1.88,.21,r.range(-.4,.4));
+        if(u<reach*.44 && r.chance(.72)) {
+          const trail=Math.min(max.y-min.y-.14,r.range(.17,.91));
+          this.add(stone,moss,x,-trail*.48,edge+.006,radius*.61,trail*1.23,.22,r.range(-.2,.2));
+        }
+      }
+    }
+    this.yaw=0;
+  }
+
   /** A low fan of broken slate in the ground wash. Every shard intersects
    * terrain, even on steep banks; no false steps above ankle height. */
   scree(s: Solid, field: Heightfield) {
@@ -286,12 +328,12 @@ export class Forms extends Architecture {
     // No tall spalls in physics-clear space. Follow the actual grade at
     // every vertex (the downhill edge can be well below its centre).
     const start = this.points.length;
-    if (s.tag==='rock') {
+    if (s.tag==='rock' || s.tag==='outcrop') {
       for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
         const y=field.height(x,z);
         if (y>max.y-.2 || y<min.y-.12) continue;
         this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
-        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),false),shale,0,-.08,0,1,1,1);
+        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),'loose'),shale,0,-.08,0,1,1,1);
       }
       this.origin.set(0,0,0); this.yaw=0;
       for(let i=start;i<this.points.length;i+=3) {
@@ -375,7 +417,10 @@ export class Forms extends Architecture {
         // Non-solid stones never create a knee-high obstacle. Fit a low
         // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        this.scale=Math.min(.4,d.scale*.29);
+        // Path-edge scale is the long diameter in metres. Ordinary scatter
+        // retains its historical scale and footprint.
+        const edging=d.tag==='path-edge';
+        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -392,10 +437,10 @@ export class Forms extends Architecture {
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),1.18,d.seed,false),shale,0,-.29,0,1,1,1);
+        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
         }
         break;
       }

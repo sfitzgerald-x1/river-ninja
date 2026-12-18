@@ -229,11 +229,12 @@ export type DecorKind =
   | 'bridge'
   | 'mist'
   | 'stoneLantern'
-  | 'fence';
+  | 'fence'
+  | 'routeMarker'; // a platforming line's ink marker (tag 'banner' on a runnable wall, 'flags' across a gap, 'chalk' on a ledge lip); not collidable
 export interface Decor {
   id: number;
   kind: DecorKind;
-  pos: Vec3; // base point on the ground
+  pos: Vec3; // base point on the ground; a 'routeMarker' may have an ELEVATED anchor (flags strung across a gap, a banner on a wall)
   yaw: number;
   scale: number;
   seed: number;
@@ -262,6 +263,17 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
+   *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
+   *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
+   *    group being hit.
+   *  - Squad scope: the first trigger springs every ambush-marked member of the same `groupId` at once, even with
+   *    different `at` values; it springs once. Ordinary squadmates behave normally.
+   *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
+   *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
+   *    joins the ambush only if the player attacks something else or moves away.
+   *  Absent = a normal spawn. */
+  ambush?: { at: Vec3; radius: number };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -299,6 +311,22 @@ export interface Backdrop {
   /** Exponential fog density (mist), e.g. 0.006. */
   fog: number;
   seed: number;
+  /** Optional snow by altitude: world heights (m) where snow begins (`line`) and reaches full intensity (`full`), ramping
+   *  linearly between (full > line). Purely visual: World Art accumulates snow on up-facing surfaces and VFX draws falling
+   *  flakes, both reading `snowAt(level, y)` from core so they agree. Absent = no snow anywhere. */
+  snow?: { line: number; full: number };
+}
+
+/** A waterfall. `lip` = world point at the centre of the lip, at the upper water surface; `foot` = world point at the
+ *  plunge pool's water surface. `dir` = unit XZ direction of the incoming flow; `halfWidth` = half the sheet's width (m),
+ *  measured perpendicular to `dir`. `drop` (m) is redundant and kept for compatibility: it must equal `lip.y - foot.y`
+ *  and be > 0. */
+export interface Fall {
+  lip: Vec3;
+  foot: Vec3;
+  dir: { x: number; z: number };
+  halfWidth: number;
+  drop: number;
 }
 
 export interface Level {
@@ -308,11 +336,86 @@ export interface Level {
   solids: Solid[];
   zones: Zone[];
   rivers: River[];
+  /** Optional waterfalls between river reaches. `Level.rivers` holds separate surface reaches that never interpolate across
+   *  a fall: an upper reach's last point is pulled back short of the lip (so its rounded cap stays behind it) and the lower
+   *  reach starts somewhere in the plunge pool, not necessarily at `foot`. `falls` supplies the ribbon + validator data the
+   *  reaches alone do not: renderers draw a near-vertical falling-water ribbon from `lip` to `foot` (foot may sit
+   *  downstream of lip in XZ) plus foam / mist; validators check reaches against it. Absent = none. */
+  falls?: Fall[];
   decor: Decor[];
   spawns: { player: Vec3; playerYaw: number; enemies: EnemySpawn[] };
   forts: Fort[];
   checkpoints: Checkpoint[];
   backdrop: Backdrop;
+  /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
+   *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
+  routes?: ParkourRoute[];
+  /** Optional pickups (ink caches). Rule (same as GameEvents.pickup): on touch the game heals a living player by up to one
+   *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
+   *  emitted. Absent = none. */
+  pickups?: Pickup[];
+  /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
+   *  physics, AI and validators never read these. Absent = none drawn. */
+  paths?: LevelPath[];
+}
+
+export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
+/** A walking path's centre line. `earth` and `stone` are painted as a terrain wash from the polyline and width; `stairs`
+ *  and `boards` are already solids (stair treads, bridge decks): existing solids stay the source of geometry and collision,
+ *  so renderers blend the wash into their ends and never paint across them. */
+export interface LevelPath {
+  id: string; // e.g. 'grove', 'toll-road', 'gate-stairs'
+  /** World-space XYZ points on the walkable surface, in walking order (≥ 2): the terrain for earth / stone, the treads or
+   *  deck (not the terrain below) for stairs / boards. */
+  points: Vec3[];
+  /** Full width in metres (width / 2 either side of the centre line), typically 3–4. */
+  width: number;
+  surface: PathSurface;
+  /** The critical path through the level: painted stronger than side paths and readable from ~30 m. */
+  main?: boolean;
+}
+
+export type ParkourMove = 'wallRun' | 'wallKick' | 'gap' | 'ledge' | 'mantle' | 'vine' | 'runUp' | 'shimmy' | 'drop';
+/** One move of a line. `at` is the move's world-space FEET ENDPOINT (where the player's feet are when the move is done);
+ *  its start is the previous move's `at` (or `route.start` for the first), and the last move's `at` equals `route.end`.
+ *  Validators and the route bot read these; wall / ledge roles are derived from the referenced ids — authors never
+ *  overwrite `Solid.tag` (roof graphs and other systems read it). */
+export type ParkourStep =
+  | {
+      move: 'gap';
+      at: Vec3;
+      /** Which reach limit the gap is authored against (MOTOR_REACH): a plain jump, a double jump, or an air dash. */
+      mode: 'jump' | 'doubleJump' | 'airDash';
+    }
+  | {
+      move: Exclude<ParkourMove, 'gap'>;
+      at: Vec3;
+      /** The solid the move uses (a runnable wall, an intended ledge, a vine solid). */
+      solidId?: number;
+      /** A climb Zone the move uses instead (a vine / climbable zone that is not a solid). */
+      zoneId?: number;
+    };
+export interface ParkourRoute {
+  id: number;
+  /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
+   *  shortcut (must beat the walked path's par) · cache (ends at a pickup). */
+  kind: 'lesson' | 'entry' | 'opener' | 'flank' | 'shortcut' | 'cache';
+  start: Vec3;
+  end: Vec3;
+  /** The intended moves in order (see ParkourStep for the endpoint convention). */
+  moves: ParkourStep[];
+  /** Expected completion time (s) for a competent player. */
+  par: number;
+  /** True: the only way forward (validators demand 5 / 5 jittered bot passes). Absent = optional. */
+  mandatory?: boolean;
+  /** Fort.id of the arena this line enters, if any. */
+  arena?: number;
+}
+export interface Pickup {
+  id: number;
+  pos: Vec3;
+  /** 'pip': restores one health pip (never above max). */
+  kind: 'pip';
 }
 
 // ---------------------------------------------------------------------------
@@ -412,6 +515,9 @@ export interface CharacterView {
   ninjaClass?: NinjaClass;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
+   *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
+  deathDir?: Vec3;
   /** Feet position, world (already interpolated for rendering by the game). */
   pos: Vec3;
   vel: Vec3;
@@ -442,6 +548,17 @@ export interface CharacterView {
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
+  /** Optional body-language hints (the Shogun's fluid footwork; any actor may set them). MECHANICS set them; CHARACTERS
+   *  read them for posing. Absent = derive from yaw / velocity.
+   *  lookYaw: absolute world yaw (radians) the head and shoulders face — they lead the hips into a turn.
+   *  turnDir: an intended turn in progress, actor-relative (-1 left / 0 none / 1 right).
+   *  feint: a half-step that will not commit. While feinting, mechanics leave `telegraph` / `telegraphCommitted` unset and
+   *  emit no `enemyTelegraph`, so VFX shows no attack tell for it.
+   *  stance: 'guard' (light, breathing, ready) or 'planted' (weight set before a commitment). */
+  lookYaw?: number;
+  turnDir?: -1 | 0 | 1;
+  feint?: boolean;
+  stance?: 'guard' | 'planted';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -614,6 +731,8 @@ export type ControlCue =
   | 'waterRun'
   | 'swim'
   | 'attack'
+  | 'heavy'
+  | 'launcher'
   | 'charge'
   | 'throw'
   | 'lockOn'
@@ -661,7 +780,9 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number };
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
+    startTime?: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
@@ -686,11 +807,19 @@ export interface GameEvents {
   gate: { fortId: number; closed: boolean; seal?: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
+  /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
+   *  their spawn positions, in the bamboo, not the road trigger point); renderers shake the cover there. `duration` is the
+   *  tell length in simulation seconds (≥ 0.6): ambushers emerge when it ends, and none may START a strike before 0.8 s
+   *  after this event. One event = one cover patch. */
+  ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
+  /** A pickup (Level.pickups) took effect: a living player touched it and HP increased (by up to one pip); it is now spent.
+   *  Emitted once, for HUD / VFX. At full HP nothing happens: no heal, no event, the pickup stays available. */
+  pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
   /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };

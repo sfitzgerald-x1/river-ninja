@@ -91,6 +91,12 @@ export class StubPlayer implements PlayerActor, MotorView {
   maxHp(): number {
     return this.health.max;
   }
+  heal(pips: number): number {
+    if (!this.alive() || pips <= 0) return 0;
+    const before = this.health.hp;
+    this.health.hp = Math.min(this.health.max, before + Math.floor(pips));
+    return this.health.hp - before;
+  }
   awareness(): Awareness {
     return 'unaware';
   }

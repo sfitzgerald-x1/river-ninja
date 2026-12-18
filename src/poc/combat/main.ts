@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterRenderer, CharacterView, GameEvents, Level } from '../../core/contract';
+import type { CharacterRenderer, CharacterView, GameEvents, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
@@ -19,17 +19,30 @@ import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createCombatKit, type CombatKitEx } from '../../mechanics/combat';
-import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
+import { DEPTH, DEPTH_OFF } from '../../mechanics/combat/depth';
+import { airUnder, APEX_VY, diveTarget, dropNumbers } from '../../mechanics/combat/drop';
+import { createNinja } from '../../mechanics/enemies';
+import { buildHudView, throwShuriken, type EnemyActor } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { KnockdownDummy } from './knockdown';
 import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
+/** The controls as the game teaches them (main's key map, captain PR #37). */
+const KEYS_LINE = 'left click: sword (hold: charge) · Shift: dodge (hold: sprint) · E: shuriken · left click when prompted: assassinate · X Berserk · R Fire · F Phase (when unlocked)';
 const stage = createStage();
 const level: Level = makeTestLevel();
+/** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */
+const PLATFORMS = [
+  { h: 4, x: -24, z: -8, dummy: { x: -24, z: -5.3 } },
+  { h: 8, x: -14, z: -9, dummy: { x: -14, z: -6.3 } },
+];
+for (const [k, p] of PLATFORMS.entries()) level.solids.push({ id: 9800 + k, box: { min: { x: p.x - 1, y: 0, z: p.z - 1 }, max: { x: p.x + 1, y: p.h, z: p.z + 1 } }, material: 'wood', tag: 'crate' });
+let platformAt = -1;
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
 const greyChars = new GreyboxCharacters();
 greyChars.init(stage.scene);
@@ -60,7 +73,18 @@ const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   // on the top crate, toward its +X side: the overhead prompt shows from x ≈ 10.2 (head sight line, shared perception)
   crates: { x: 10.2, y: 5.01, z: 28 },
   ledge: { x: 0, y: 6.45, z: 79.1 },
+  // on the drop platforms (facing their dummy: walk off the edge and attack while falling)
+  drop4: { x: -24, y: 4.01, z: -8.3 },
+  drop8: { x: -14, y: 8.01, z: -9.3 },
+  // the centre of a ring of four real, alerted blades (createNinja): the depth bench's 4-squad, to feel the rhythm
+  squad: { x: -12, y: 0, z: -5 },
+  // 17.5 m south of the middle arena dummy: a run-up for the sprint attack / slide cut (?demo=sprint / slide)
+  lane: { x: -16, y: 0, z: -14 },
 };
+const SQUAD = new URLSearchParams(location.search).get('at') === 'squad';
+// the POC plays with every combat-depth rule on (rhythm is still off by default in the game until a cross-team test
+// moves); `?depth=off` plays today's sword for comparison
+Object.assign(DEPTH, new URLSearchParams(location.search).get('depth') === 'off' ? DEPTH_OFF : { whiffCost: true, rhythm: true, riposte: true });
 const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
 /** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
 const SENTRY_ID = 70;
@@ -78,6 +102,8 @@ interface World {
   kit: CombatKitEx;
   player: Player;
   dummies: TrainingDummy[];
+  /** `?at=squad`: four real blades around the player (alerted at once). */
+  ninjas: EnemyActor[];
 }
 
 let W: World;
@@ -101,26 +127,40 @@ function build(): World {
   const kit = createCombatKit();
   const player = createPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
   sim.add(player); // the player first: enemies see this step's state
-  const ninja = (id: number, x: number, z: number) => new TrainingDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
+  // light dummies get the KNOCKDOWN reaction (a slide attack's leg cut puts them down); the gold shogun does not
+  const ninja = (id: number, x: number, z: number) => new KnockdownDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
   const dummies = [
     ninja(50, -20, 2),
     ninja(51, -16, 3.5),
     ninja(52, -12, 2),
     new TrainingDummy({ id: 60, kind: 'shogun', pos: { x: -25, y: 0, z: 9 }, yaw: Math.PI, hp: 320, damageTakenMul: 0.5, reviveAfter: 5 }),
-    // unaware, back turned to the spawn: sneak up behind it (C) and press E
+    // unaware, back turned to the spawn: sneak up behind it (C) and left click
     new TrainingDummy({ id: 61, pos: { x: -27, y: 0, z: -3 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // unaware at the foot of the crate stack (3 m + 2 m, climbable, at x 10, z 28): jump onto each crate, then drop on it
     new TrainingDummy({ id: 62, pos: { x: 12.4, y: 0, z: 28 }, yaw: Math.PI / 2, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
-    // unaware below the 6.4 m cliff ledge (z 79–80): jump onto the cliff and climb, hang under the ledge or stand on it, E plunges
+    // unaware below the 6.4 m cliff ledge (z 79–80): jump onto the cliff and climb, hang under the ledge or stand on it, left click plunges
     new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
+    // below the drop platforms
+    ...PLATFORMS.map((p, k) => new TrainingDummy({ id: 64 + k, pos: { x: p.dummy.x, y: 0, z: p.dummy.z }, yaw: Math.PI, hp: 40, reviveAfter: 3 })),
     // the arrow turret (an archer stand-in: telegraphed arrows every 3 s, archer hp)
     new TrainingDummy({ id: TURRET_ID, pos: { x: -16, y: 0, z: 11 }, yaw: Math.PI, hp: ARCHER.hp, reviveAfter: 5 }),
   ];
   for (const d of dummies) sim.add(d);
+  const ninjas: EnemyActor[] = [];
+  if (SQUAD) {
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2;
+      const n = createNinja({ id: 900 + k, kind: 'ninja', pos: { x: SPAWN.x + Math.sin(a) * 4, y: 0, z: SPAWN.z + Math.cos(a) * 4 }, yaw: a + Math.PI, groupId: 10 }, level, { shuriken: kit.shuriken });
+      ninjas.push(n);
+      sim.add(n);
+    }
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    for (const n of ninjas) n.notice(ctx, player.pos, 'group');
+  }
   sim.events.onAny((t, p) => onEvent(t, p as never));
-  return { sim, kit, player, dummies };
+  return { sim, kit, player, dummies, ninjas };
 }
 
 function makeVfx(): InkVfx {
@@ -167,8 +207,80 @@ function reset(): void {
 
 // ---------------------------------------------------------------------------------------------- events → POC feedback
 const fmt = (v: Vec3) => `${v.x.toFixed(1)},${v.y.toFixed(1)},${v.z.toFixed(1)}`;
+let dropRing: { to: Vec3; radius: number; until: number } | null = null;
+/**
+ * `?demo=dive` (with ?at=drop4 / drop8): after 1.5 s the POC walks the player off the platform toward its dummy, dives
+ * as soon as he falls and switches to ¼× slow motion — a hands-free look at the drop attack (headless screenshots).
+ */
+const DEMO = new URLSearchParams(location.search).get('demo');
+const DEMO_DIVE = DEMO === 'dive';
+let demoPhase: 'wait' | 'walk' | 'fall' | 'done' = DEMO_DIVE ? 'wait' : 'done';
+/**
+ * `?demo=sprint` / `?demo=slide` (with ?at=lane): after 1 s the POC sprints the player at the middle dummy; at 4.5 m it
+ * sprint-attacks (sprint) — or at 6.5 m it slides and cuts its legs once the slide has lasted minSlideTime (slide) — and
+ * switches to ¼× slow motion with F1 on (headless screenshots of the C3 moves).
+ */
+let specialPhase: 'wait' | 'run' | 'slide' | 'done' = DEMO === 'sprint' || DEMO === 'slide' ? 'wait' : 'done';
+function demoSpecial(i: InputState): void {
+  if (specialPhase === 'done') return;
+  if (specialPhase === 'wait') {
+    if (W.sim.time >= 1) specialPhase = 'run';
+    return;
+  }
+  const target = W.dummies.find((d) => d.id === 51)!;
+  const dist = Math.hypot(target.pos.x - W.player.pos.x, target.pos.z - W.player.pos.z);
+  i.move = { x: 0, y: 1 };
+  i.cameraYaw = 0;
+  if (specialPhase === 'run') {
+    i.down.sprint = true;
+    if (DEMO === 'sprint' && dist <= 4.5) {
+      i.pressed.attack = true;
+      i.down.attack = true;
+      slowmo = 0.25;
+      debug = true;
+      specialPhase = 'done';
+    } else if (DEMO === 'slide' && dist <= 4.5) {
+      i.pressed.sneak = true;
+      i.down.sneak = true;
+      specialPhase = 'slide';
+    }
+    return;
+  }
+  i.down.sneak = true;
+  if (W.player.motor.mode === 'slide' && W.player.motor.modeTime >= 0.12) {
+    i.pressed.attack = true;
+    i.down.attack = true;
+    slowmo = 0.25;
+    debug = true;
+    specialPhase = 'done';
+  }
+}
+function demoDive(i: InputState): void {
+  if (demoPhase === 'done') return;
+  if (demoPhase === 'wait') {
+    if (W.sim.time >= 1.5) demoPhase = 'walk';
+    return;
+  }
+  if (demoPhase === 'walk') {
+    i.move = { x: 0, y: 1 };
+    i.cameraYaw = 0;
+    if (!W.player.motor.grounded) demoPhase = 'fall';
+    return;
+  }
+  if (W.player.vel.y < 0) {
+    i.pressed.attack = true;
+    i.down.attack = true;
+    slowmo = 0.25;
+    debug = true;
+    demoPhase = 'done';
+  }
+}
 function onEvent<K extends keyof GameEvents>(type: K, e: GameEvents[K]): void {
   const any = e as Record<string, unknown>;
+  if (type === 'dropStart') {
+    const d = e as GameEvents['dropStart'];
+    dropRing = { to: d.to, radius: d.radius, until: W.sim.time + d.duration + 0.6 };
+  }
   switch (type) {
     case 'timeScale': {
       const ts = e as GameEvents['timeScale'];
@@ -394,11 +506,38 @@ function drawOverlay(dt: number, realDt: number): void {
 }
 
 /** INK mode keeps a one-line status (combo / phase / toggles) above the event log. */
+/** C4: the throw-target mark (hud.throwTarget) and, with F1, its data — drawn in both modes. */
+function drawThrowMark(ctx: CanvasRenderingContext2D): void {
+  // C4 throw auto-target: who a throw would hit now (hud.throwTarget) — a small diamond, its data in the F1 status line
+  const tt = (W.kit.combat.hud() as { throwTarget?: Vec3 | null }).throwTarget ?? null;
+  if (tt) {
+    const s = stage.project(tt);
+    if (s.visible) {
+      ctx.strokeStyle = '#d8a63a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y - 9);
+      ctx.lineTo(s.x + 9, s.y);
+      ctx.lineTo(s.x, s.y + 9);
+      ctx.lineTo(s.x - 9, s.y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+  if (debug) {
+    const pick = W.kit.combat.autoAim.target;
+    ctx.fillStyle = '#d8a63a';
+    ctx.font = '12px ui-monospace, monospace';
+    ctx.fillText(`throwTarget ${tt ? fmt(tt) : 'null'} · auto pick ${pick ? `#${pick.id} ${pick.awareness?.() ?? ''}` : '—'} · lock ${W.kit.combat.lock.target?.id ?? '—'}`, 12, stage.height - 70);
+  }
+}
+
 function drawStatus(ctx: CanvasRenderingContext2D): void {
+  drawThrowMark(ctx);
   const c = W.kit.combat;
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
-  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T) · turret ${turretOn ? 'on' : 'off'} (5)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
+  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (Z) · turret ${turretOn ? 'on' : 'off'} (5)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
   const w = ctx.measureText(text).width;
   const x = (stage.width - w) / 2;
   ctx.fillStyle = 'rgba(242,238,228,0.78)';
@@ -466,7 +605,79 @@ function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof build
   }
 }
 
+/** F1: the rhythm bar (the timed window against the combat clock) and the last swipe's label above the player. */
+function drawRhythm(ctx: CanvasRenderingContext2D): void {
+  const r = W.kit.combat.rhythmDebug();
+  const span = 0.6; // s shown: from 0.1 s ago to 0.5 s ahead
+  const w = 360;
+  const x0 = (stage.width - w) / 2;
+  const y0 = stage.height - 64;
+  const px = (t: number) => x0 + ((t - r.clock + 0.1) / span) * w;
+  ctx.fillStyle = 'rgba(242,238,228,0.85)';
+  ctx.fillRect(x0 - 10, y0 - 22, w + 20, 46);
+  ctx.strokeStyle = P.ink;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x0, y0, w, 12);
+  if (r.window && r.window.closes > r.clock - 0.1) {
+    const a = Math.max(x0, px(r.window.opens));
+    const b = Math.min(x0 + w, px(r.window.closes));
+    const open = r.clock >= r.window.opens && r.clock <= r.window.closes;
+    ctx.fillStyle = open ? P.sun : 'rgba(240,138,75,0.45)';
+    if (b > a) ctx.fillRect(a, y0 + 1, b - a, 10);
+  }
+  ctx.fillStyle = P.scarfRed;
+  ctx.fillRect(px(r.clock) - 1, y0 - 4, 2, 20); // now
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = P.ink;
+  const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
+  const charging = W.kit.combat.phase() === 'windup' ? '   hold attack: charge — you can step slowly while holding it' : '';
+  ctx.fillText(`timing window (orange) · now (red)   ${lab}${charging}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
+  if (r.last) {
+    const s = stage.project({ x: W.player.pos.x, y: W.player.pos.y + 2.3, z: W.player.pos.z });
+    if (s.visible) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = r.last.whiffed ? P.inkSoft : r.last.rhythm === 'timed' || r.last.rhythm === 'riposte' ? P.scarfRed : P.ink;
+      ctx.fillText(r.last.whiffed ? 'whiff' : r.last.rhythm === 'normal' ? '' : r.last.rhythm, s.x, s.y);
+    }
+  }
+}
+
+/** F1: the drop attack's predicted landing ring (while it is available, and during a dive) and the height factor. */
+function drawDrop(ctx: CanvasRenderingContext2D): void {
+  const p = W.player;
+  let ring: { to: Vec3; radius: number; label: string } | null = null;
+  if (dropRing && W.sim.time <= dropRing.until) ring = { to: dropRing.to, radius: dropRing.radius, label: 'DIVE' };
+  else if (!p.motor.grounded && p.vel.y <= APEX_VY && (W.kit.combat.hud().affordances ?? []).includes('dropAttack')) {
+    // the dive is available (combat's own rule: height advantage over the landing surface, or a wall kick)
+    const g = airUnder(W.sim.context(emptyInput(), FIXED_DT), p, p.pos);
+    const { to, surfaceY } = diveTarget(W.sim.context(emptyInput(), FIXED_DT), p, p.pos, g.below, W.kit.combat.lock.target);
+    const n = dropNumbers(p.pos.y - surfaceY);
+    ring = { to, radius: n.waveRadius, label: `drop ${(p.pos.y - surfaceY).toFixed(1)} m → ×${n.factor.toFixed(2)} (direct ${n.directDamage.toFixed(0)})` };
+  }
+  if (!ring) return;
+  ctx.strokeStyle = P.scarfRed;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let k = 0; k <= 40; k++) {
+    const a = (k / 40) * Math.PI * 2;
+    const s = stage.project({ x: ring.to.x + Math.sin(a) * ring.radius, y: ring.to.y + 0.05, z: ring.to.z + Math.cos(a) * ring.radius });
+    if (k === 0) ctx.moveTo(s.x, s.y);
+    else ctx.lineTo(s.x, s.y);
+  }
+  ctx.stroke();
+  const c = stage.project({ x: ring.to.x, y: ring.to.y + 0.05, z: ring.to.z });
+  ctx.fillStyle = P.scarfRed;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  if (c.visible) ctx.fillText(ring.label, c.x, c.y - 8);
+}
+
 function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
+  if (debug) {
+    drawRhythm(ctx);
+    drawDrop(ctx);
+  }
   // floating damage numbers
   ctx.textAlign = 'center';
   for (let i = floaters.length - 1; i >= 0; i--) {
@@ -557,24 +768,33 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
 
 // ---------------------------------------------------------------------------------------------- main loop
 pocOverlay('Combat & Weapons', [
+  KEYS_LINE,
   'Click the view to capture the mouse (look around); Esc releases it',
-  'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift or X: sprint · hold Ctrl or toggle C: sneak',
-  'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
-  'Right click or R: shuriken at the screen centre (lock target if locked)',
+  'Swing in rhythm: press as the blade finishes for a timed strike · a perfect dodge opens a riposte · swinging at air leaves you open',
+  'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift: sprint · hold Ctrl or toggle C: sneak',
+  'Left click: shadow swipe (tap ×3 = combo); hold: charge — you can step slowly while holding it; release = charge spin',
+  'E: shuriken (the lock target if locked, else at the screen centre)',
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
-  'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
-  'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
+  'Left click when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, left click lets go and plunges',
+  'Swipes cut the sentry\'s red shurikens out of the air · Z: sentry on / off',
+  'Sprint (hold Shift) + left click: a rush slash that pushes the enemy back · slide (Ctrl / C while sprinting) + left click: a leg cut that knocks light enemies down (?at=lane&demo=sprint / slide)',
+  'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open. It needs a real height advantage (a roof, ledge, wall or a wall kick — never a jump from the same ground) · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
   'V: sticky sneak on / off (same as C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
-  'F1: hit volumes + body boxes · G: reset · page ?at=arena / behind / crates / ledge: start near the dummies / an assassination',
+  'F1: hit volumes + body boxes + the timing bar (timed / mash / late / riposte / whiff) · G: reset · page ?at=squad: inside a ring of four real blades · ?depth=off: today’s sword · ?at=drop4 / drop8: on a drop platform · ?at=arena / behind / crates / ledge: near the dummies / an assassination',
 ]);
 
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return; // held B / V / T / G must not re-toggle
   if (e.code === 'KeyG') reset();
-  if (e.code === 'KeyT') sentryOn = !sentryOn;
+  if (e.code === 'KeyZ') sentryOn = !sentryOn;
+  if (e.code === 'KeyT') {
+    platformAt = (platformAt + 1) % PLATFORMS.length;
+    const pl = PLATFORMS[platformAt];
+    W.player.teleport({ x: pl.x, y: pl.h + 0.01, z: pl.z - 0.3 }, W.sim.context(emptyInput(), FIXED_DT), 0);
+  }
   if (e.code === 'Digit5') turretOn = !turretOn;
   if (e.code === 'KeyB') setInkMode(!inkMode);
   if (e.code === 'KeyV') stickySneak = !stickySneak;
@@ -594,6 +814,8 @@ const loop = new Loop({
     if (i.pressed.debug) debug = !debug;
     if (i.pressed.pause) paused = !paused;
     if (paused) return;
+    demoDive(i);
+    demoSpecial(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;

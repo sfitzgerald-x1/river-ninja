@@ -6,7 +6,7 @@ import type { Rig } from './pose';
 import type { Bow } from './bow';
 
 const up = new T.Vector3(0, 1, 0);
-const supports = new Map<Costume, Float32Array[]>();
+const supports = new Map<Costume | 'player', Float32Array[]>();
 const hip = joints.indexOf('hips'),
   chest = joints.indexOf('chest'),
   hood = joints.indexOf('hood');
@@ -14,10 +14,10 @@ const hip = joints.indexOf('hips'),
 // Keep the exact silhouette in socket-local coordinates. The hip panels,
 // hat brim and bow can all extend much further than the skin. Group once
 // per costume so projecting a plane only takes one dot product per point.
-function points(role: Costume, geometry?: T.BufferGeometry) {
+export function costumePoints(role: Costume | 'player', geometry?: T.BufferGeometry) {
   const cached = supports.get(role);
   if (cached) return cached;
-  const g = geometry ?? model('ninja', role);
+  const g = geometry ?? (role === 'player' ? model('player') : model('ninja', role));
   const groups: number[][] = joints.map(() => []);
   const { position, swatch } = g.attributes;
   for (let i = 0; i < position.count; i++) {
@@ -27,6 +27,18 @@ function points(role: Costume, geometry?: T.BufferGeometry) {
   if (!geometry) g.dispose();
   supports.set(role, packed);
   return packed;
+}
+
+export function panelFloor(matrix: T.Matrix4, pts: Float32Array, n: T.Vector3) {
+  const m = matrix.elements;
+  if (!(m[0] || m[1] || m[2])) return Infinity;
+  const x = n.x * m[0] + n.y * m[1] + n.z * m[2];
+  const y = n.x * m[4] + n.y * m[5] + n.z * m[6];
+  const z = n.x * m[8] + n.y * m[9] + n.z * m[10];
+  const d = n.x * m[12] + n.y * m[13] + n.z * m[14];
+  let min = Infinity;
+  for (let i = 0; i < pts.length; i += 3) min = Math.min(min, d + x * pts[i] + y * pts[i + 1] + z * pts[i + 2]);
+  return min;
 }
 
 export class GroundFit {
@@ -41,24 +53,40 @@ export class GroundFit {
   private panels = [hip, chest, hood].map((index) => ({ index, folded: new T.Matrix4() }));
 
   constructor(role: Costume, geometry?: T.BufferGeometry) {
-    this.support = points(role, geometry);
+    this.support = costumePoints(role, geometry);
   }
 
   reset() {
     this.state = '';
   }
 
-  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow) {
-    const down = v.anim === 'knockdown';
+  private cachePlane(v: CharacterView, sample?: GroundSampler) {
     if (this.state !== v.anim) {
-      // One sample on landing and one on rising, including any knockback.
+      // One sample on launch (or knockdown), then refresh at get-up.
       const { x, y, z } = v.pos;
       const ground = sample?.(x, z, y);
       this.origin.set(x, ground?.y ?? 0, z);
       this.normal.copy(ground?.normal ?? up).normalize();
       this.state = v.anim;
     }
-    const w = down ? smoothstep(0.09, 0.31, v.animProgress) : 1 - smoothstep(0.61, 0.88, v.animProgress);
+  }
+
+  // Vertical closing speed relative to the slope under the moving root.
+  // Uphill the body can approach the plane before its world-space apex.
+  approach(v: CharacterView, sample?: GroundSampler) {
+    this.cachePlane(v, sample);
+    return -this.normal.dot(v.vel) / Math.max(0.1, this.normal.y);
+  }
+
+  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow, landing = 0) {
+    const down = v.anim === 'knockdown',
+      descending = v.anim === 'launched';
+    this.cachePlane(v, sample);
+    const w = descending
+      ? landing
+      : down
+        ? smoothstep(0.09, 0.31, v.animProgress)
+        : 1 - smoothstep(0.61, 0.88, v.animProgress);
     const delta = this.local.subVectors(v.pos, this.origin).dot(this.normal);
     const n = this.local.copy(this.normal).applyAxisAngle(up, -rig.yaw);
     this.turn.setFromUnitVectors(up, n).slerp(this.inverse.identity(), 1 - w);
@@ -66,10 +94,14 @@ export class GroundFit {
     // needs this plane after the torso has returned to vertical.
     n.applyQuaternion(this.inverse.copy(this.turn).invert());
     bow?.pose(v, rig.parts, n, delta);
-    if (!w) return;
+    if (!w && down) return;
     // Cloth compresses against the back, rather than propping up the
     // whole body by the length of the hanging tunic or the hat brim.
-    const fold = down ? smoothstep(0.24, 0.36, v.animProgress) : 1 - smoothstep(0.43, 0.64, v.animProgress);
+    const fold = descending
+      ? landing
+      : down
+        ? smoothstep(0.24, 0.36, v.animProgress)
+        : 1 - smoothstep(0.43, 0.64, v.animProgress);
     for (const panel of this.panels) {
       const i = panel.index;
       const k = i === hip ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
@@ -78,21 +110,18 @@ export class GroundFit {
       panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);
       m.copy(panel.folded);
     }
-    // Test only visible sockets, after IK and the bow/string transforms.
-    let min = Math.min(rig.parts.hood.matrixWorld.elements[13] - 0.2, rig.parts.hips.matrixWorld.elements[13] - 0.115);
-    for (let j = 0; j < this.support.length; j++) {
-      const m = rig.matrices[j].elements,
-        pts = this.support[j];
-      if (!pts.length || !(m[0] || m[1] || m[2])) continue;
-      const x = n.x * m[0] + n.y * m[1] + n.z * m[2];
-      const y = n.x * m[4] + n.y * m[5] + n.z * m[6];
-      const z = n.x * m[8] + n.y * m[9] + n.z * m[10];
-      const d = n.x * m[12] + n.y * m[13] + n.z * m[14] + delta;
-      for (let i = 0; i < pts.length; i += 3) min = Math.min(min, d + x * pts[i] + y * pts[i + 1] + z * pts[i + 2]);
-    }
-    // Preserve airborne frames. Tilt the skeleton and its rigid sockets
-    // together; bow/string sockets are detached from the skeleton.
-    const lift = (w * Math.max(0, 0.004 - min)) / Math.max(0.1, this.normal.y);
+    // The rigid boot socket stops short of the skinned toes. Test the
+    // articulated extremities against the same plane as the visible costume.
+    let min = Math.min(
+      rig.parts.hood.matrixWorld.elements[13] - 0.2,
+      rig.parts.hips.matrixWorld.elements[13] - 0.115,
+      delta + rig.skinFloor(n),
+    );
+    for (let j = 0; j < this.support.length; j++)
+      min = Math.min(min, delta + panelFloor(rig.matrices[j], this.support[j], n));
+    // Clearance is a constraint, not an animation weight. Even a barely
+    // tilted costume must clear the uphill edge at its displayed position.
+    const lift = Math.max(0, 0.004 - min) / Math.max(0.1, this.normal.y);
     this.shift.makeRotationFromQuaternion(this.turn).setPosition(0, lift, 0);
     const { scene, parts } = rig;
     scene.position.applyMatrix4(this.shift);

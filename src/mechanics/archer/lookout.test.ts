@@ -285,9 +285,11 @@ describe('lookout: the stealth answers stay possible', () => {
     console.log(`STEALTH (b, c)\n${lines.join('\n')}`);
   });
 
-  it('(b) REAL throw: from a spot 2 m off the wall-base wait point the player throws (E) at the ground beside the post (away from the route, in front of the archer) — impact on geometry, the guard turns, the bypass succeeds; off-route window per route', () => {
+  it('(b) REAL throw: from a spot 2 m off the wall-base wait point the player throws (E) at the ground beside the post (FAR side from the route) — the guard looks at it ≥ 5.8 s without walking, the bypass opens ≥ 2 of 3 routes; a ROUTE-side throw opens none', () => {
     const lines: string[] = [];
     let bypass = 0;
+    let routeSideOpened = 0;
+    const windows: number[] = [];
     const results: { imp: boolean; geometry: boolean; turned: boolean }[] = [];
     for (const g of GUARDED_VINES) {
       const r = route(g);
@@ -297,7 +299,7 @@ describe('lookout: the stealth answers stay possible', () => {
         return { ...p, y: probe.sim.physics.groundHeight(p.x, p.z, r.wallStart.y + 3).y };
       })();
       /** One trial: wait until the archer WATCHES this route (the hard case), throw, then (bypass) sneak in and climb. */
-      const trial = (sneakIn: boolean) => {
+      const trial = (sneakIn: boolean, side = 1) => {
         const v = rig(r, 0, true, true, spot);
         const vineYaw = yawOf({ x: r.foot.x - v.a.pos.x, y: 0, z: r.foot.z - v.a.pos.z });
         const facing = () => Math.abs(angleDiff(v.a.yaw, vineYaw)) < deg(55);
@@ -313,8 +315,8 @@ describe('lookout: the stealth answers stay possible', () => {
         // front of it, with a clear line from the thrower and not near the archer's body
         let target: Vec3 | null = null;
         for (const [k, f] of [[5, 5], [4, 4], [3, 3], [5, 2], [3, 1.5], [2, 3], [5, 0]]) {
-          const tx = v.a.pos.x + au.x * k + pf.x * f;
-          const tz = v.a.pos.z + au.z * k + pf.z * f;
+          const tx = v.a.pos.x + au.x * k * side + pf.x * f;
+          const tz = v.a.pos.z + au.z * k * side + pf.z * f;
           const ty = v.w.sim.physics.groundHeight(tx, tz, v.a.pos.y + 3).y;
           if (Math.abs(ty - v.a.pos.y) > 1.5) continue;
           const t = { x: tx, y: ty, z: tz };
@@ -322,7 +324,7 @@ describe('lookout: the stealth answers stay possible', () => {
           target = t;
           break;
         }
-        target ??= { x: v.a.pos.x + au.x * 5 + pf.x * 5, y: v.a.pos.y, z: v.a.pos.z + au.z * 5 + pf.z * 5 };
+        target ??= { x: v.a.pos.x + au.x * 5 * side + pf.x * 5, y: v.a.pos.y, z: v.a.pos.z + au.z * 5 * side + pf.z * 5 };
         // aim above the mark by the shuriken's drop (flat COMBAT.shurikenFlatTime, then COMBAT.shurikenGravity)
         const flatDist = Math.hypot(target.x - chest.x, target.z - chest.z);
         const tFly = flatDist / COMBAT.shurikenSpeed;
@@ -381,9 +383,15 @@ describe('lookout: the stealth answers stay possible', () => {
       const by = trial(true);
       const ok = by.topped && !by.alerted && by.hits === 0;
       if (ok) bypass++;
+      // the same throw on the ROUTE's side of the post must not open the route
+      const lookR = trial(false, -1);
+      const byR = trial(true, -1);
+      const okR = byR.topped && !byR.alerted && byR.hits === 0;
+      if (okR) routeSideOpened++;
+      if (look.impact) windows.push(look.window);
       const imp = look.impact;
       lines.push(
-        `route (${g.at.x}, ${g.at.z}) archer ${g.archerId}: impact ${imp ? `on ${imp.onEntity ? 'a BODY' : 'geometry'} ${dist3(imp.pos, look.a.pos).toFixed(1)} m from the archer` : 'NONE'} · guard turned (suspicious) ${look.suspicious} · route unwatched ${look.window.toFixed(1)} s in a row · bypass (sneak back to the wall, in, climb) ${ok ? 'SUCCEEDS' : `fails (topped ${by.topped}, alerted ${by.alerted}, hits ${by.hits})`}`,
+        `route (${g.at.x}, ${g.at.z}) archer ${g.archerId}: impact ${imp ? `on ${imp.onEntity ? 'a BODY' : 'geometry'} ${dist3(imp.pos, look.a.pos).toFixed(1)} m from the archer` : 'NONE'} · guard turned (suspicious) ${look.suspicious} · route unwatched ${look.window.toFixed(1)} s in a row · bypass (sneak back to the wall, in, climb) ${ok ? 'SUCCEEDS' : `fails (topped ${by.topped}, alerted ${by.alerted}, hits ${by.hits})`} · ROUTE-SIDE throw: ${lookR.impact ? 'impact' : 'no impact'}, unwatched ${lookR.window.toFixed(1)} s, bypass ${okR ? 'OPENED (bad)' : 'stays shut'}`,
       );
       results.push({ imp: !!imp, geometry: !!imp && !imp.onEntity, turned: look.suspicious });
     }
@@ -393,9 +401,12 @@ describe('lookout: the stealth answers stay possible', () => {
     for (const r of results) if (r.imp) expect(r.geometry).toBe(true);
     expect(results.filter((r) => r.imp && r.turned).length).toBeGreaterThanOrEqual(2);
     console.log(`bypass after a real throw: ${bypass}/${GUARDED_VINES.length}`);
-    // printed, not asserted (since 0cd3a0f a POSTED lookout stays within postRadius of its anchor: it no longer walks
-    // toward the impact, so the route is unwatched ≈ 4.2–4.4 s instead of 5.0–5.4 s — short of the 4.5–5.8 s bypass)
-    void bypass;
+    // a POSTED lookout looks at a distraction for ARCHER.distractDwell without walking: the route is unwatched ≥ 5.8 s
+    // and the far-side throw opens ≥ 2 of 3 routes (the Kurokawa gatehouse roof has no throw surface from this spot); a
+    // route-side throw keeps the route watched
+    for (const wdw of windows) expect(wdw).toBeGreaterThanOrEqual(5.8);
+    expect(bypass).toBeGreaterThanOrEqual(2);
+    expect(routeSideOpened).toBe(0);
   });
 });
 

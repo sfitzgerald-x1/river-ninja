@@ -1045,3 +1045,71 @@ say). Numbers: `STROKES`, `LAUNCH` (shared tuning); `MechanicsHitInfo.pierce` / 
 - **Order.** Combat: V1 = heavy + pierce + L / H mixes + launcher + counter-heavy; V2 = directional lights; then the
   abilities (§11.3). Receivers (blade, archer, bandit, phantom: launched; heavy samurai, King: pierce) follow V1 as
   small commits per module.
+
+### 11.2a Arena boundaries: a hard line and a soft line
+
+A review walked over every 8 m arena wall by relaying deck → kick-pair top → cap, so the rule is restated.
+- **Hard line = the way on:** the terrain step with its stair cut and the `Fort.seal` doors. While the seal is closed
+  no route of the real motor reaches the next stretch from ANY standable surface on the lower side, relays included.
+  The validator proves it with a reach closure (a surface is reachable from a stood one if it is ≤ 7.5 m higher and
+  ≤ 18 m away; every reached top relays); the level-health test proves it with the real player started from every
+  deck and wall top.
+- **Soft line = the rest of an arena's perimeter.** Leaving over it is allowed: the player is back on the shelf he
+  came from, the boss's leash makes him disengage and reset, the gate reopens. So perimeters are believable and low
+  (3–4 m palisades and court walls, a river bank, banks and rock), not 8 m boxes.
+- **Perches inside an arena:** every reachable surface is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m, ≥ 2 × 2 m,
+  3 m headroom) or a perimeter wall top. A kick pair is the gap between two deck blocks (faces ≥ 1.2 m wide,
+  2.5–4 m apart, 4–4.5 m tall): the ladder ends on the deck. Anything taller is out of reach of the tallest deck.
+- Decks keep 18 m from the hard line unless the cut's rim stands ≥ 8 m above them.
+
+### 11.10a Attack where you look
+
+User: "You should attack in the direction you are looking/clicking" (with the steering movement — W runs the way the
+body faces, A / D steer, S pivots — the body's facing no longer follows the camera).
+- COMBAT owns the rule, for every input scheme: with no lock held, an attack's BEARING is the camera's look yaw
+  (`input.cameraYaw`) at the press — light swipes, the heavy, the launcher, sprint and slide attacks, the charge spin's
+  facing and the drop attack's facing. The body snaps to that bearing on the attack's first frame (`faceYaw`), then
+  plants. The move input no longer picks the bearing.
+- Soft targeting stays as an assist around that bearing only: the best enemy within `softHalfAngle` (45°) and
+  `softRange` of the look direction; a live lock still owns the bearing.
+- Directional lights (§11.10) read the STICK in the camera's frame at the press: W = forward = thrust, S = back =
+  retreating slash, A / D = sideways = wide arc; no stick = the plain combo. With a lock, in the lock's frame.
+- Throws are unchanged (lock → auto-target around the camera heading → along the aim).
+
+### 11.11 Platforming challenges in the ascent (world + terrain; movement supplies the numbers)
+
+User: "We should add some platforming challenges to the game to get into certain boss areas or get advantageous
+postions. I find the wall running and jumping to be very nice, I want to feel inclined to try it".
+
+- **Lines.** A LINE is a designed chain of 2–6 parkour moves (wall run, wall kick, ledge grab / shimmy, mantle, gap
+  jump, vine) with a start, an end and a payoff. Every line is level data (`Level.routes`: id, kind, start, end, the
+  move list with its surfaces, par time) so the validator, the map and the tests read the same thing.
+- **Kinds and payoffs** — the payoff is always real and visible from the main path:
+  ENTRY (the way into an arena) · OPENER (a perch above a squad: drop attack or plunge on an unaware guard) · FLANK
+  (comes out behind or above an archer post) · SHORTCUT (skips a fight or a long stair: run time is the score) · CACHE
+  (ends at an ink cache: restores ONE pip, never above the maximum — `PlayerActor.heal(1)`; at full HP the cache stays
+  and nothing is emitted; one per stretch between arenas, four in the run).
+- **Where.** A lesson line before the first squad (one wall run over a shallow stream by the spawn grove: failing is
+  wet feet). Every squad on the path has at least one OPENER or FLANK line; every stretch has one SHORTCUT and one
+  CACHE. Arenas: the Bandit King and the Empress keep their walk-in gates and each gets an optional high ENTRY that
+  drops in from above (a free opening hit: the ambush); the Hollow Ronin's sunken shrine is ENTERED by a line — a
+  short, easy one (three moves) that everyone can do, and a longer, faster one beside the waterfall; the temple gate
+  keeps the earlier choice: fight the two heavies at the front, or take the roof-and-eave line over them.
+- **One-way.** A high entry ends in a drop of ≥ 8 m (or onto the arena's central platform): no line can be climbed
+  back out of a sealed arena, and none crosses a closed seal.
+- **Forgiving.** No kill volume or deep-water hazard under or within 3 m of any line; a fall lands on walkable ground
+  or shallow water, at most 15 s of walking from the line's start. Mandatory lines use every move at ≤ 65 % of the
+  motor's measured limit, optional ones at ≤ 85 %.
+- **Readable.** Each move names the surface it uses (`ParkourStep.solidId` / `zoneId`); wall and ledge roles are
+  DERIVED from those ids — authors never overwrite `Solid.tag` (a roof's tag feeds the roof graph). A move's `at` is its
+  feet endpoint (it starts at the previous `at`, or `route.start`; the last equals `route.end`); a `gap` says which reach
+  it needs (`mode: 'jump' | 'doubleJump' | 'airDash'`). The renderer marks lines with decor kind `routeMarker` (ink-stroke
+  banners on walls, prayer-flag lines over gaps — which may hang in the air — worn chalk on ledges).
+  The start of every line is visible from the path, and its end from its start.
+- **Numbers.** `MOTOR_REACH` (shared; measured by the movement suite on the budgeted motor, with a test that fails if
+  the motor drifts): wall-run length and height change at run and sprint speed, gap widths for jump / double jump /
+  dash at 0, ± 1 and ± 2 m of height, kick-ladder rise per pair of walls 2.5–4 m apart, ledge-grab reach, eave
+  reach, vine climb speed. Lines are built from it, never from guesses.
+- **Proof.** Per line: a reach-model check in `validateLevel`, and the real player driven by the route bot with
+  input jitter (mandatory lines 5 of 5 at ± 3 ticks; optional 4 of 5 at ± 2 ticks), plus the fall test (drop out at
+  each move: lands safe, walks back). Par times are measured, and each SHORTCUT must beat the path it skips.

@@ -42,8 +42,9 @@ export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && type
 // Projectiles: combat owns the shuriken implementation; ninjas receive it as a dependency.
 // ---------------------------------------------------------------------------
 export interface ShurikenSpec {
-  /** What flies: a shuriken (default) or an archer's arrow — same rules (dodgeable, cut by a sword swipe), other look. */
-  kind?: Extract<ProjectileView['kind'], 'shuriken' | 'arrow'>;
+  /** What flies: a shuriken (default), an archer's arrow, the Bandit King's cleaver or a fire bolt — same rules
+   *  (dodgeable, cut by a sword swipe, sticks in solids), other look; the thrower passes radius, speed and hit kind. */
+  kind?: ProjectileView['kind'];
   /** Collision radius; defaults from COMBAT (shuriken) — archers pass ARCHER.arrowRadius. */
   radius?: number;
   ownerId: number;
