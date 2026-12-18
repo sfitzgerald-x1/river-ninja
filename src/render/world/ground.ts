@@ -8,7 +8,9 @@ import type { TerrainData } from '../../core/contract';
 export function ground(data: TerrainData, material: T.Material) {
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
-  const tones = ['#e3dacf', '#ede9dc', '#adb7bf', '#f7f5ee', '#d9cfbd'].map(c => new T.Color(c));
+  // Linear-light mixing: pale clay paths stand out against sage fields;
+  // low shores are saturated with cool ink even on a flat bank.
+  const tones = ['#dbcdb7', '#b6bba1', '#84919c', '#788a8b', '#f6dfbb'].map(c => new T.Color(c));
   const steps = new Uint16Array(heights.length);
   let finest = 1;
   for (let i = 0; i < heights.length; i++) {
