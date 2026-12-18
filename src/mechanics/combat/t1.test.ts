@@ -12,7 +12,7 @@ import { createPlayer } from '../player';
 import { createHollowRonin } from '../ronin';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { ABILITY, COMBAT } from '../shared/tuning';
+import { COMBAT } from '../shared/tuning';
 import { AT, dummy, makeArena, useDepth, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -122,22 +122,32 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
       expect(fire(w, weapon, 0)).toBe(51);
     });
   }
-  it(`Fire reaches a target at 24 m that the shuriken's pick ignores (ranges ${COMBAT.throwAutoRange} m vs ${ABILITY.fire.range} m)`, () => {
-    const w = arena([dummy(50, AT(-20, 24), ALERT)]);
-    w.step(view(w), 2);
-    expect(mark(w)).toBeNull(); // the shuriken is the ready weapon: nobody in its range
-    arm(w, 'fire');
-    w.step(view(w), 2);
-    expect(marked(w)).toBe(50);
-    expect(fire(w, 'fire')).toBe(50);
+  it("T1.1 (the reviewer's fixture): ONE pick for both weapons — R alone hits the marked enemy, and E + R on one step hit the same one", () => {
+    // #50 on the crosshair at 24 m (AIM tier, angle first), #51 at 10 m but 37° off
+    const lay = () => arena([dummy(50, AT(-20, 24), ALERT), dummy(51, AT(-14, 8), ALERT)]);
+    const r = lay();
+    r.step(view(r), 2);
+    const m = marked(r);
+    expect(m).toBe(50);
+    arm(r, 'fire');
+    r.step(view(r), 2);
+    expect(marked(r)).toBe(m); // the same pick whichever weapon would act
+    expect(fire(r, 'fire')).toBe(m);
+    const both = lay();
+    both.step(view(both), 2);
+    both.clear();
+    both.step(view(both, 0, ['throw', R]));
+    both.step(view(both), 90);
+    const ids = new Set(both.events('hit').filter((h) => h.kind === 'shuriken' || h.kind === 'fire').map((h) => h.targetId));
+    expect([...ids]).toEqual([m]);
   });
-  it('property: over 200 random layouts × both weapons, whoever the mark names on the press tick is who is hit — with no mark, nobody within the weapon\'s range is hit', () => {
+  it('property: over 200 random layouts × both weapons (Fire with and without shurikens in hand), whoever the mark names on the press tick is who is hit — with no mark, nobody within the weapon\'s range is hit', () => {
     const rng = new Rng(20261218);
     let named = 0;
     let unnamed = 0;
     for (let k = 0; k < 200; k++) {
-      for (const weapon of ['shuriken', 'fire'] as const) {
-        const range = weapon === 'fire' ? ABILITY.fire.range : COMBAT.throwAutoRange;
+      for (const weapon of ['shuriken', 'fire', 'fireWithAmmo'] as const) {
+        const range = COMBAT.throwAutoRange; // (T1.1: one auto-target range for both weapons)
         const r = new Rng(1000 + k); // (the same layout for both weapons)
         const n = 1 + Math.floor(r.next() * 4);
         const ds = Array.from({ length: n }, (_, i) => {
@@ -149,12 +159,12 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         const wz = 3 + r.next() * 8;
         const wx = -20 + (r.next() * 2 - 1) * 6;
         const w = arena(ds, walled ? (l) => l.solids.push(wall(9992, wx - 1.5, 0, wz, wx + 1.5, 3, wz + 0.4) as never) : undefined);
-        arm(w, weapon);
+        if (weapon === 'fire') arm(w, 'fire'); // ('fireWithAmmo': R pressed with shurikens in hand — the mark is the shuriken's)
         const yaw = (rng.next() * 2 - 1) * 0.3;
         w.step(view(w, yaw), 2);
         const m = marked(w);
         expect(m).not.toBe(-1); // (the mark is always some dummy's chest)
-        const hit = fire(w, weapon, yaw);
+        const hit = fire(w, weapon === 'shuriken' ? 'shuriken' : 'fire', yaw);
         if (m !== null) {
           named++;
           expect(hit, `layout ${k} · ${weapon}`).toBe(m);
@@ -167,7 +177,7 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         }
       }
     }
-    expect(named).toBeGreaterThan(200); // (the property is exercised: most layouts have a mark)
+    expect(named).toBeGreaterThan(300); // (the property is exercised: most layouts have a mark)
     expect(unnamed).toBeGreaterThan(0);
   }, 300_000);
 });

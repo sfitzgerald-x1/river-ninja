@@ -137,6 +137,10 @@ export class Scarf {
     });
     this.mesh = new T.Mesh(g, mat);
   }
+  // Even a shortened blink is a cut, never a tug on the departing tail.
+  detach() {
+    this.fresh = true;
+  }
   // The boss can bow below head height on impact. Ramp the cloth up from
   // the collar, leaving room for the camera-facing strip before body contact.
   private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
@@ -282,13 +286,13 @@ export class Scarf {
       const drag = Math.exp(-h * 14);
       // Integrate rather than multiplying global time by a changing speed.
       if (berserk) this.rage = damp(this.rage, 1, 15, h);
-      this.gustPhase += (wind * 4.8 + this.rage * 10) * h;
+      this.gustPhase += (wind * 4.8 + this.rage * 14) * h;
       for (let i = 1; i < count; i++) {
         const p = pts[i],
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
-          this.rage * 0.44 * f * Math.cos(wave) +
+          this.rage * 0.89 * f * Math.cos(wave) +
           (0.136 + 0.33 * wind) * (1 - 0.68 * settle) * Math.sin(wave * 0.71) * f +
           (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
@@ -296,7 +300,7 @@ export class Scarf {
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            ((0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) + 0.41 * this.rage) *
+            ((0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) + 0.74 * this.rage) *
               Math.sin(wave) *
               Math.min(f * 3, 1) +
             f *
@@ -326,9 +330,9 @@ export class Scarf {
         if (stream) {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
-          const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 1.15 * this.rage);
+          const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 2.2 * this.rage);
           const trailing = len * f * (player ? 0.91 : 0.972);
-          const side = f * (player ? this.sweep * (1.19 + 0.14 * flap) : 0.24 + 0.14 * flap);
+          const side = f * (player ? this.sweep * (1.19 + 0.35 * this.rage + 0.14 * flap) : 0.24 + 0.14 * flap);
           this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * side - this.goal.x);
           this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);

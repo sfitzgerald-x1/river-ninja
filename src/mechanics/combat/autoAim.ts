@@ -1,8 +1,9 @@
 // THROW AUTO-TARGET (plan §11.9; T1, user: "shuriken and fireball should auto lock on the enemy in your line of sight
 // with some margin of error, if no good candidate is found, it should then auto lock on the nearest valid enemy
-// instead"): the shared two-tier pickThrowTarget, one sticky pick per WEAPON (each with its own range: the shuriken's
-// COMBAT.throwAutoRange, Fire's ABILITY.fire.range), kept every step the weapon could fire. Allocation-free per step:
-// the eligibility filter fills a reused actor list inside a reused context object.
+// instead"): the shared two-tier pickThrowTarget — ONE sticky pick and ONE range (COMBAT.throwAutoRange) for the
+// shuriken AND Fire (T1.1 ruling: E and R on one step go to the same enemy, and the mark is that enemy), kept every
+// step either weapon could fire. Allocation-free per step: the eligibility filter fills a reused actor list inside a
+// reused context object.
 import type { Actor, InputState, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { chestOf, pickThrowTarget, throwAim } from '../shared/targeting';
@@ -33,8 +34,9 @@ export class AutoAim {
     }
     const prev = this.target && this.target.alive() && scan.actors.includes(this.target) ? this.target : null;
     const pick = pickThrowTarget(scan, player, origin, view, prev, this.range);
-    // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked
-    this.target = pick && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
+    // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked —
+    // with an eligibility filter the prefilter already guarantees it (no second check, no view() call)
+    this.target = pick && !eligible && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
     return this.target;
   }
 

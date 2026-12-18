@@ -295,13 +295,16 @@ export const COMBAT = {
   // AUTO-TARGET (user: "shuriken and fireball should auto lock on the enemy in your line of sight with some margin of
   // error, if no good candidate is found, it should then auto lock on the nearest valid enemy instead"): with no
   // lock-on, a throw / Fire bolt goes (1) to the valid hostile closest to the aim ray within the AIM cone, else (2) to
-  // the NEAREST valid hostile on screen (within throwAutoConeDeg of the camera's heading: never someone behind the
-  // camera). Valid = alive, visible from the chest, in range. Sticky inside a tier (throwAutoSwitch). See
-  // shared/targeting.ts pickThrowTarget.
+  // the NEAREST valid hostile ON SCREEN (in the camera's frame: throwAutoScreenDegX / Y; never someone behind the
+  // camera). Valid = alive, visible from the chest, in range. ONE pick and ONE range for both weapons, so the HUD
+  // mark is who E and R hit. Sticky inside a tier (throwAutoSwitch). See shared/targeting.ts pickThrowTarget.
   throwAimConeDeg: 9, // tier 1: half-angle around the aim ray (3D, from the camera)…
   throwAimMargin: 1.2, // …plus this many metres of margin at the target's distance (atan(margin / distance)): near enemies need no pixel aim
   throwAimMaxDeg: 25, // …capped here
-  throwAutoRange: 20, // m
+  throwAimStickyDeg: 1.2, // tier 1 stickiness deadband: added to both angles before the throwAutoSwitch ratio, so two enemies a degree apart do not trade the pick every frame
+  throwAutoScreenDegX: 48, // tier 2 "on screen": within this of the aim horizontally, in the camera's own frame (the HUD projector accepts ≈ 51° at 16:9 and a 60° vertical FOV)…
+  throwAutoScreenDegY: 30, // …and this vertically (the screen's top / bottom edge at a 60° vertical FOV)
+  throwAutoRange: 24, // m — ONE range for the shuriken and Fire (was 20 for the shuriken and Fire's 26 m flight range for Fire: two picks meant the HUD mark could name one enemy while R hit another). A shuriken flies 60 m; Fire bursts at 26 m, so a led target at 24 m is still reached
   throwAutoConeDeg: 65, // tier 2: half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
   throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate
