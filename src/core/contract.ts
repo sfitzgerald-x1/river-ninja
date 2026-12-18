@@ -69,7 +69,8 @@ export const CROUCH_HEIGHT = 1.05;
  *  jump:     Space            (gamepad A)
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
- *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *            (F is the Warp ability; X Berserk; R Fire — user design 2026-12-18.)
  *  throw:    E (also R; right mouse untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range
  *            (a lock-on target wins). User: "Maybe e is shuriken".
  *  ASSASSINATE = attack (F / left click) when the assassination prompt shows — no separate key (user: "assassinate is
@@ -95,8 +96,8 @@ export type Action =
   | 'lock'
   | 'pause'
   | 'debug'
-  /** Boss abilities, unlocked one per mini-boss (see AbilityId): ability1 = Rush (V), ability2 = Ink Fire (G, hold to
-   *  charge / release to throw), ability3 = Shadow Step (Z). Left hand. */
+  /** Boss abilities, unlocked one per mini-boss (see AbilityId; user design 2026-12-18): ability1 = Berserk (X),
+   *  ability2 = Fire (R), ability3 = Warp (F). Left hand. */
   | 'ability1'
   | 'ability2'
   | 'ability3';
@@ -498,16 +499,27 @@ export const BOSS_NAMES: Record<BossId, string> = {
   shogun: 'The Shogun',
 };
 
-/** One ability per mini-boss: Bandit King → rush, Dragon Empress → inkFire, Hollow Ronin → shadowStep. */
-export type AbilityId = 'rush' | 'inkFire' | 'shadowStep';
-export const ABILITY_ORDER: readonly AbilityId[] = ['rush', 'inkFire', 'shadowStep'];
+/**
+ * One ability per mini-boss (user design, 2026-12-18):
+ *  - berserk (X, from the Bandit King): an ink-spray aura shows you are enraged; invincible for 5 s; 30 s cooldown.
+ *  - fire (R, from the Dragon Empress): a secondary ranged attack with area damage and push-back; 3 charges that refill
+ *    more slowly than shurikens.
+ *  - warp (F, from the Hollow Ronin): warp in the direction you push the stick; up to 2 warps, then a 10 s cooldown.
+ */
+export type AbilityId = 'berserk' | 'fire' | 'warp';
+export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'warp'];
 export interface AbilityView {
   id: AbilityId;
   unlocked: boolean;
-  /** Seconds of cooldown left (0 = ready). */
+  /** Seconds of cooldown left (0 = ready); for charge-based abilities, time until the next charge. */
   cooldown: number;
   cooldownMax: number;
-  /** 0..1 while holding Ink Fire to charge; absent otherwise. */
+  /** Charge-based abilities (fire: 3, warp: 2): charges available now / at most. Absent = a single-use ability. */
+  charges?: number;
+  chargesMax?: number;
+  /** Seconds left of an active effect (berserk's invincibility); absent when not active. */
+  active?: number;
+  /** 0..1 while holding to charge (if an ability charges); absent otherwise. */
   charging?: number;
 }
 
