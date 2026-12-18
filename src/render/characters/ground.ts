@@ -8,6 +8,7 @@ import type { Bow } from './bow';
 const up = new T.Vector3(0, 1, 0);
 const supports = new Map<Costume | 'player', Float32Array[]>();
 const hip = joints.indexOf('hips'),
+  sash = joints.indexOf('sash'),
   chest = joints.indexOf('chest'),
   hood = joints.indexOf('hood');
 
@@ -54,6 +55,8 @@ export class GroundFit {
 
   constructor(role: Costume, geometry?: T.BufferGeometry) {
     this.support = costumePoints(role, geometry);
+    // Only the grunt uses this socket for a belt rather than loose gear.
+    if (role === 'bandit') this.panels.push({ index: sash, folded: new T.Matrix4() });
   }
 
   reset() {
@@ -104,7 +107,7 @@ export class GroundFit {
         : 1 - smoothstep(0.43, 0.64, v.animProgress);
     for (const panel of this.panels) {
       const i = panel.index;
-      const k = i === hip ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
+      const k = i === hip || i === sash ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;
       const m = rig.matrices[i];
       // Scale the vertical basis about the panel's own pivot.
       panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);
@@ -128,7 +131,7 @@ export class GroundFit {
     scene.quaternion.copy(this.turn);
     scene.updateMatrixWorld(true);
     for (const panel of this.panels) rig.matrices[panel.index].multiplyMatrices(this.shift, panel.folded);
-    parts.sash.matrixWorld.makeScale(0, 0, 0);
+    if (v.ninjaClass !== 'bandit') parts.sash.matrixWorld.makeScale(0, 0, 0);
     parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (v.ninjaClass === 'archer') {
       parts.bow.matrixWorld.premultiply(this.shift);

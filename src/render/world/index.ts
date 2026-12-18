@@ -5,6 +5,8 @@ import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
+import { naturalRock, outcrops } from './forms';
+import { escarpments } from './escarpment';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -17,6 +19,7 @@ import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
+import { fordShingle, litter, verge } from './verge';
 import { campfires } from './campfire';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
@@ -83,7 +86,9 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
     }
-    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined), 80)) {
+    const scarps = escarpments(level, paths);
+    const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
       for(const pond of this.ponds) pond.shore(tile,true);
@@ -101,8 +106,15 @@ export class InkWorldRenderer implements WorldRenderer {
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
+    for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
+      if(s.tag==='ford-paving') {
+        const chips=fordShingle(s,level.rivers,paths);
+        if(chips.length) batch(s.box.min,f=>f.shingle(chips,terrain),true);
+      }
+      if(naturalRock(s)) continue;
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
@@ -146,6 +158,10 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
+    for(const patch of verge(level,paths,terrain)) batch(patch,f=>{
+      f.litter(litter(patch,paths,terrain));
+      if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
+    },true);
     this.grove = new Grove(level, paths);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
@@ -169,7 +185,7 @@ export class InkWorldRenderer implements WorldRenderer {
     };
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events);
-    const forms = new Waymarks();
+    const forms = new Waymarks(!!formMaterial?.defines.FROST);
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
       this.gates.set(id, door);
@@ -200,7 +216,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls));
+    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
@@ -216,7 +233,7 @@ export class InkWorldRenderer implements WorldRenderer {
     });
     // GLTFLoader may still deliver a decoded kit after the deadline. Never
     // attach it to the fallback scene or to a subsequent level.
-    const installed = readForest(signal).then(kit => {
+    const installed = readForest(signal,b).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };

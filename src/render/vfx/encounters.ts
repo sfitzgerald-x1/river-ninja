@@ -6,9 +6,14 @@ import { Batch, Stamp } from './ink';
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
 const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember = new T.Color('#ffce59');
+const crimson = new T.Color('#8e0f1c');
+export interface Support { y: number; nx: number; ny: number; nz: number }
+const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
+// The charge clock's brush layers: width (m), lift along the normal (m), colour.
+const RING_LAYERS = [[0.46, 0.05, new T.Color('#1b1315')], [0.28, 0.055, new T.Color('#d21e0a')], [0.1, 0.06, new T.Color('#ffce59')]] as const;
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
 const bronze = new T.Color('#e48b40');
-const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1);
+const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Reuse the four VFX streams. A tell never competes with fading cosmetic particles
@@ -20,6 +25,10 @@ export class Encounters {
   private scale = new T.Vector3(); private m = new T.Matrix4(); private t = 0;
   private q = new T.Quaternion(); private rot = new T.Quaternion();
   private spine = Array.from({ length: 16 }, () => new T.Vector3());
+  /** Optional: the support surface (top of terrain, solids or water) at (x, z) below nearY. */
+  support?: (x: number, z: number, nearY: number, out: Support) => void;
+  private supportSample: Support = { y: 0, nx: 0, ny: 1, nz: 0 };
+  private ground = { x: NaN, y: NaN, z: NaN, nx: 0, ny: 1, nz: 0, heights: new Float32Array(1 + MARK_SPOKES * MARK_RADII.length) };
   private zones = Array.from({ length: 24 }, () => ({ id: 0, pos: new T.Vector3(), normal: new T.Vector3(),
     radius: 0, remaining: 0, friendly: false, fresh: false }));
   constructor(private camera: T.PerspectiveCamera, private stamps: Batch, private ribbons: Batch, private decals: Batch) {}
@@ -229,7 +238,77 @@ export class Encounters {
     }
     this.p.copy(pos); this.p.y = floor + 0.3;
     this.brush(this.p, Stamp.Mist, 1.5, 0.9, 0, orange, 0.28 * on);
+    this.chargeMark(pos.x, pos.y, pos.z, floor, power);
     return side;
+  }
+  /** The ground tell under her charge: a crimson ink pool soaking out under her, an ember
+   * heart, and one loaded brush stroke drawn round it as the charge fills (a full circle at
+   * release). It lies on the support surface (terrain, solids or water, whichever is on top),
+   * sampled on spokes once per hover position, so it reads from behind her and from 20 m
+   * on slopes and over water. All of it is in the ground-decal pass, under every tell. */
+  private chargeMark(x: number, y0: number, z: number, floor: number, power: number) {
+    const on = unit(power * 4), r = MARK_INNER + (MARK_OUTER - MARK_INNER) * unit(power), t = this.t;
+    const g = this.ground;
+    if (!(Math.abs(g.x - x) + Math.abs(g.z - z) < 0.2 && Math.abs(g.y - y0) < 0.5)) this.sampleGround(x, y0, z, floor);
+    // The pool and heart: oriented to the average support normal, centred on the sample under her.
+    const n = this.axis.set(g.nx, g.ny, g.nz), a = this.side.copy(x_axis).projectOnPlane(n).normalize();
+    const b = this.cross.crossVectors(n, a);
+    const c = this.center.set(x, g.heights[0], z).addScaledVector(n, 0.05);
+    this.m.makeBasis(a, b, n).scale(this.scale.set(2.2 * r, 2.2 * r, 1)).setPosition(c);
+    this.decals.add(this.m, crimson, 0.62 * on, Stamp.Spill);
+    this.m.makeBasis(a, b, n).scale(this.scale.set(1.1 * r, 1.1 * r, 1)).setPosition(c);
+    this.decals.add(this.m, ember, (0.4 + 0.15 * Math.sin(t * 7)) * on, Stamp.Mist);
+    // The charge clock: brush segments on the sampled surface, closing the circle at release.
+    const span = Math.max(0.05, unit(power)) * MARK_SPOKES;
+    for (let k = 0; k < Math.ceil(span); k++) {
+      const part = Math.min(1, span - k);
+      this.markPoint(k, r, this.p); this.markPoint(k + 1, r, this.w);
+      this.w.lerpVectors(this.p, this.w, part);
+      const along = this.up.copy(this.w).sub(this.p), len = along.length();
+      if (len < 1e-5) continue;
+      along.divideScalar(len);
+      const normal = this.axis.set(g.nx, g.ny, g.nz);
+      const across = this.side.crossVectors(normal, along).normalize();
+      normal.crossVectors(along, across);
+      const mid = this.center.lerpVectors(this.p, this.w, 0.5);
+      for (let l = 0; l < RING_LAYERS.length; l++) {
+        const [width, lift, color] = RING_LAYERS[l];
+        this.m.makeBasis(along, across, normal).scale(this.scale.set(len * (part < 1 ? 1.05 : 1.35), width, 1));
+        this.m.setPosition(mid.x + normal.x * lift, mid.y + normal.y * lift, mid.z + normal.z * lift);
+        this.decals.add(this.m, color, on, Stamp.Brush);
+      }
+    }
+    // `up` was scratch: restore the camera basis for anything drawn after.
+    this.up.copy(y).applyQuaternion(this.camera.quaternion);
+  }
+  /** Spoke k's surface point at ring radius r, interpolated between the sampled radii. */
+  private markPoint(k: number, r: number, out: T.Vector3) {
+    const g = this.ground, spoke = ((k % MARK_SPOKES) + MARK_SPOKES) % MARK_SPOKES, angle = spoke * tau / MARK_SPOKES;
+    const f = Math.max(0, Math.min(MARK_RADII.length - 1.0001, (r - MARK_RADII[0]) / (MARK_RADII[1] - MARK_RADII[0])));
+    const i = Math.floor(f), mix = f - i, h = g.heights;
+    const y = h[1 + spoke * MARK_RADII.length + i] * (1 - mix) + h[1 + spoke * MARK_RADII.length + i + 1] * mix;
+    return out.set(g.x + r * Math.cos(angle), y, g.z + r * Math.sin(angle));
+  }
+  /** Once per hover position: the support height at her foot point and on 24 spokes at three radii. */
+  private sampleGround(x: number, y0: number, z: number, floor: number) {
+    const g = this.ground, s = this.supportSample;
+    g.x = x; g.y = y0; g.z = z;
+    let nx = 0, ny = 0, nz = 0;
+    const take = (px: number, pz: number) => {
+      if (this.support) this.support(px, pz, y0, s);
+      else { s.y = floor; s.nx = 0; s.ny = 1; s.nz = 0; }
+      nx += s.nx; ny += s.ny; nz += s.nz;
+      return s.y;
+    };
+    g.heights[0] = take(x, z);
+    for (let k = 0; k < MARK_SPOKES; k++) {
+      const angle = k * tau / MARK_SPOKES;
+      for (let i = 0; i < MARK_RADII.length; i++) {
+        g.heights[1 + k * MARK_RADII.length + i] = take(x + MARK_RADII[i] * Math.cos(angle), z + MARK_RADII[i] * Math.sin(angle));
+      }
+    }
+    const len = Math.hypot(nx, ny, nz) || 1;
+    g.nx = nx / len; g.ny = ny / len; g.nz = nz / len;
   }
   /** Empress fire bolt: a darting dragon head leading a streaming flame body. */
   dragonBolt(pos: Vec3, vel: Vec3) {
