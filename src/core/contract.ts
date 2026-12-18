@@ -165,12 +165,26 @@ export const MAX_WALK_SLOPE_DEG = 50;
 
 export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster' | 'vine';
 
+/** A leg of the journey: 1 = spawn → first boss, 2 = first → second boss, … Arenas belong to the leg they end. */
+export type LegId = number;
+
+/** A streamable piece of a level: one leg, or part of one (a village, a gorge). Bounds may overlap other chunks'
+ *  (switchbacks). Everything tagged with this chunk's leg and lying inside `bounds` is its content. */
+export interface LevelChunk {
+  id: string; // e.g. 'leg2', 'leg2-hamlet'
+  leg: LegId;
+  bounds: Box3;
+}
+
 /**
  * A collidable axis-aligned box. Physics is box + heightfield only, for speed and predictability.
  * Renderers draw organic ink shapes for it (cliff, fort wall, house, bridge deck, rock, crate …) guided by
  * `material` + `tag`; the box is the gameplay truth and the rendered silhouette must match its faces closely.
  */
 export interface Solid {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   box: Box3;
   material: SolidMaterial;
@@ -199,6 +213,9 @@ export type ZoneKind =
   | 'killVolume' // out of the world
   | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   kind: ZoneKind;
   box: Box3;
@@ -211,6 +228,9 @@ export interface Zone {
  * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
  */
 export interface River {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   points: Vec2[]; // x, z (Vec2.y holds world Z)
   widths: number[];
   surfaceY: number[];
@@ -240,6 +260,9 @@ export type DecorKind =
   | 'fence'
   | 'routeMarker'; // a platforming line's ink marker (tag 'banner' on a runnable wall, 'flags' across a gap, 'chalk' on a ledge lip); not collidable
 export interface Decor {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   kind: DecorKind;
   pos: Vec3; // base point on the ground; a 'routeMarker' may have an ELEVATED anchor (flags strung across a gap, a banner on a wall)
@@ -250,6 +273,9 @@ export interface Decor {
 }
 
 export interface EnemySpawn {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number; // also the actor id; unique, > PLAYER id 1, < 10000
   kind: 'ninja' | 'shogun';
   /** Which run boss this spawn is (AI factory selection, character look). `kind: 'shogun'` without `boss` = the legacy
@@ -304,6 +330,17 @@ export interface Fort {
 }
 
 export interface Checkpoint {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
+  /** A RESUME POINT (a village shrine, or the shrine at an arena's approach): once the player has reached it (within
+   *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
+   *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
+  shrine?: boolean;
+  /** Facing on resume (radians). Absent = toward the next point of the main path. */
+  yaw?: number;
+  /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
+  name?: string;
   id: number;
   pos: Vec3;
 }
@@ -330,6 +367,9 @@ export interface Backdrop {
  *  measured perpendicular to `dir`. `drop` (m) is redundant and kept for compatibility: it must equal `lip.y - foot.y`
  *  and be > 0. */
 export interface Fall {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   lip: Vec3;
   foot: Vec3;
   dir: { x: number; z: number };
@@ -340,6 +380,11 @@ export interface Fall {
 export interface Level {
   name: string;
   bounds: Box3; // playable volume (camera & physics clamp)
+  /** Optional journey structure for budgets, culling and per-leg builds. When present, every decor item, solid, zone,
+   *  enemy spawn, river, fall, path, pickup, checkpoint and parkour route carries `leg`, and lies inside at least one
+   *  chunk of its leg. Physics, AI and gameplay validators never read `leg`; containment keeps using seals and forts,
+   *  so a wrong tag can cost frames but never opens a route. Absent = one piece. */
+  chunks?: LevelChunk[];
   terrain: TerrainData;
   solids: Solid[];
   zones: Zone[];
@@ -376,6 +421,9 @@ export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
  *  and `boards` are already solids (stair treads, bridge decks): existing solids stay the source of geometry and collision,
  *  so renderers blend the wash into their ends and never paint across them. */
 export interface LevelPath {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: string; // e.g. 'grove', 'toll-road', 'gate-stairs'
   /** World-space XYZ points on the walkable surface, in walking order (≥ 2): the terrain for earth / stone, the treads or
    *  deck (not the terrain below) for stairs / boards. */
@@ -408,6 +456,9 @@ export type ParkourStep =
       zoneId?: number;
     };
 export interface ParkourRoute {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
    *  shortcut (must beat the walked path's par) · cache (ends at a pickup). */
@@ -424,6 +475,9 @@ export interface ParkourRoute {
   arena?: number;
 }
 export interface Pickup {
+  /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
+   *  gameplay validators. */
+  leg?: LegId;
   id: number;
   pos: Vec3;
   /** 'pip': restores one health pip (never above max). */
@@ -1032,7 +1086,11 @@ export type GroundSampler = (x: number, z: number, nearY: number) => { y: number
 
 /** VFX (src/render/vfx/**): subscribes to GameEvents; 3D ink effects in the scene + screen-space overlay effects. */
 export interface VfxSystem {
-  attach(events: EventBus<GameEvents>): void;
+  /** `eventTime` (optional): the simulation time at the END of the step that is emitting the current event (the same
+   *  clock CharacterRenderer.attach gets), so an effect keyed to an event (the Berserk eruption, a Fire release) can age
+   *  from the event's own sim time instead of the render frame's — in step with the character's pose even when a render
+   *  frame runs several sim steps. Valid only while an event is being dispatched. */
+  attach(events: EventBus<GameEvents>, eventTime?: () => number): void;
   init(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void;
   /** Optional: the game supplies a ground sampler so decals / spin rings can lie on sloped terrain. */
   setGroundSampler?(sample: GroundSampler): void;
