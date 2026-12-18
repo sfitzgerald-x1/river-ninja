@@ -1,5 +1,7 @@
 // Bandit module (plan §11.4 boss 1): the bandit grunt (NinjaClass 'bandit') and THE BANDIT KING.
-// Wiring: spawnEnemies(level, { ninja: byClass({ …, bandit: createBandit }), shogun: withBanditKing(createShogun) }, …)
+// Wiring (src/game/registry.ts): ninja: byClass({ …, bandit: createBandit }),
+//   shogun: byBoss({ …, banditKing: createBanditKing }, createShogun) — `withBanditKing(fallback)` is the same routing
+//   for callers without byBoss (the POC and the tests use it).
 import type { EnemyFactory } from '../shared/enemy';
 import { createBanditActor } from './bandit';
 

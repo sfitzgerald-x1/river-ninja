@@ -5,7 +5,6 @@ import type { Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
 import { steepDescentBottom } from '../enemies/steer';
-import type { ShurikenSpec } from '../shared/enemy';
 import { MOVE } from '../shared/tuning';
 
 // ------------------------------------------------------------------ contract seams
@@ -16,12 +15,6 @@ export const isLegSweep = (hit: HitInfo): boolean => hit.kind === 'legSweep';
 export const ANIM_KNOCKDOWN: AnimState = 'knockdown';
 export const ANIM_GET_UP: AnimState = 'getUp';
 
-/**
- * The cleaver: contract ProjectileView.kind has 'cleaver', but shared ShurikenSpec.kind is still
- * Extract<…, 'shuriken' | 'arrow'> (requested diff in the report). The combat kit's projectile passes the kind
- * through to its view untouched, so the cast is the only seam.
- */
-export const CLEAVER_KIND = 'cleaver' as unknown as NonNullable<ShurikenSpec['kind']>;
 
 // ------------------------------------------------------------------ footing
 const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];

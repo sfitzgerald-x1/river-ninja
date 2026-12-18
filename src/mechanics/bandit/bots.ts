@@ -25,6 +25,13 @@ import { aimedAt as aimed, alongYaw as along } from './botkit';
 
 /** camper: a DECENT player who starts on the watch platform and stays up there throwing shurikens at the King while he
  *  is below (dodging his cleavers like a decent player); knocked off, or with the King on the perch, it fights as decent. */
+/**
+ * The sword's RHYTHM (combat depth, DEPTH.rhythm): a press 0.10–0.26 s after the current swipe's active frames is TIMED
+ * (faster, harder; only a timed third swipe is the heavy finisher); earlier is a slower MASH. The reading players
+ * (skilled, decent, camper) press in rhythm — every 18 frames (0.30 s) — the spammer mashes every 7.
+ */
+const RHYTHM = 18;
+
 export type BotKind = 'spam' | 'panic' | 'skilled' | 'decent' | 'camper';
 
 export interface FightResult {
@@ -59,7 +66,7 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
   const start = kind === 'camper' ? at((PLATFORM.min.x + PLATFORM.max.x) / 2 + rng.range(-0.4, 0.4), PLATFORM.top + 0.001, (PLATFORM.min.z + PLATFORM.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
   const w = setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
@@ -84,7 +91,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   let lastBlow: { src: string; henchAlive: number; phase: number; t: number } | null = null;
   w.sim.events.on('hit', (e) => {
     if (e.targetId === p.id) {
-      const atk = king && e.attackerId === king.id ? (e.kind === 'enemyRush' ? 'charge' : e.kind === 'enemyShuriken' ? 'cleaver' : e.heavy ? 'chop' : 'flurry') : null;
+      const atk = king && e.attackerId === king.id ? (e.kind === 'enemyRush' ? 'charge' : e.kind === 'enemyShuriken' ? 'cleaver' : e.heavy ? 'chop' : `flurry#${king.debugInfo().swing + 1}`) : null;
       lastBlow = { src: atk ? `king/${atk}` : 'bandit', henchAlive: living().filter(isBandit).length, phase: king ? king.bossInfo().phase : 0, t: w.sim.time };
       playerHits.push(w.sim.time);
       let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
@@ -152,6 +159,9 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   const awayYaw = (q: { x: number; z: number }) => Math.atan2(p.pos.x - q.x, p.pos.z - q.z);
   const D90 = Math.PI / 2;
   const D45 = Math.PI / 4;
+  /** Escape directions from `away`, in preference order: straight back, the diagonals, the sides — and, last, the
+   *  back diagonals (± 135°: out of a corner along a wall, past his flank), so a bot backed into a corner gets out. */
+  const ESCAPE = [0, D45, -D45, D90, -D90, 3 * D45, -3 * D45];
   const mash = (): InputState => {
     const t = nearest();
     if (!t) return scriptedInput([]);
@@ -206,7 +216,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const d = distXZ(p.pos, ring.to);
       const left = ring.dur - (now - ring.t);
       if (d < ring.radius + 1.0) {
-        const yaw = freest(awayYaw(ring.to), [0, D45, -D45, D90, -D90]);
+        const yaw = freest(awayYaw(ring.to), ESCAPE);
         if (left <= LEAD * DT + DT && d < ring.radius + 0.5 && canRoll()) return roll(yaw, k);
         return along(p, yaw, k);
       }
@@ -236,7 +246,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
         }
         if (urgent.kind === 'slash') {
           if (d < 4.6) {
-            const yaw = freest(away, [0, D45, -D45, D90, -D90]);
+            const yaw = freest(away, ESCAPE);
             if (left <= LEAD * DT && left > -DT && canRoll()) return roll(yaw, owner);
             return along(p, yaw, owner);
           }
@@ -255,11 +265,11 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const owner = w.sim.actors.find((x) => x.id === threat.enemy)!;
       const left = threat.dur - (now - threat.t);
       const d = distXZ(p.pos, owner.pos);
-      if (d <= 2.3 && left > 0.12 && n - lastAtk >= 5) {
+      if (d <= 2.3 && left > 0.12 && n - lastAtk >= RHYTHM) {
         lastAtk = n;
         return aimed(p, owner, [], ['attack']);
       }
-      if (left <= LEAD * DT && canRoll()) return roll(freest(awayYaw(owner.pos), [0, D45, -D45, D90, -D90]), owner);
+      if (left <= LEAD * DT && canRoll()) return roll(freest(awayYaw(owner.pos), ESCAPE), owner);
       if (d > 2.3 && left > 0.2) return aimed(p, owner, ['forward']);
     }
     // 3. punish: the King stunned / staggered / recovering (a charge spin into a long opening)
@@ -268,7 +278,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const open = v.anim === 'stagger' || ((v.anim === 'recover' || v.anim === 'throw') && v.animProgress < 0.6);
       if (open) {
         if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
-        if (n - lastAtk >= 9) {
+        if (n - lastAtk >= RHYTHM) {
           lastAtk = n;
           return aimed(p, k, [], ['attack']);
         }
@@ -282,7 +292,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     if (bandit && distXZ(bandit.pos, p.pos) < 5 && kd > 4.5) {
       const bd = distXZ(bandit.pos, p.pos);
       if (bd > 1.8) return aimed(p, bandit, ['forward']);
-      if (n - lastAtk >= 9) {
+      if (n - lastAtk >= RHYTHM) {
         lastAtk = n;
         return aimed(p, bandit, [], ['attack']);
       }
@@ -290,14 +300,14 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     }
     // 5. kite the King at 6–8 m (backing off into free ground; walls behind make his charges stun him)
     if (k) {
-      if (kd < 6) return along(p, freest(awayYaw(k.pos), [0, D45, -D45, D90, -D90]), k);
+      if (kd < 6) return along(p, freest(awayYaw(k.pos), ESCAPE), k);
       if (kd > 8.5) return aimed(p, k, ['forward']);
       return aimed(p, k, []);
     }
     const t = nearest();
     if (!t) return scriptedInput([]);
     if (distXZ(t.pos, p.pos) > 1.8) return aimed(p, t, ['forward']);
-    if (n - lastAtk >= 9) {
+    if (n - lastAtk >= RHYTHM) {
       lastAtk = n;
       return aimed(p, t, [], ['attack']);
     }
@@ -314,7 +324,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (a === 'stagger' && prevKingAnim !== 'stagger') wallStuns++;
       prevKingAnim = a;
     }
-    if (opts.trace && (i % 15 === 0)) {
+    if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
       const kk = king as BanditKing | null;
       const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
       const pr = (Object.keys(inp.pressed) as Action[]).filter((x) => inp.pressed[x]).join('+');

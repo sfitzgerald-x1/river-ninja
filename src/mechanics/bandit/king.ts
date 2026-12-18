@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, CLEAVER_KIND, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -1217,7 +1217,7 @@ export class BanditKing implements BossActor {
       const sq = this.squad;
       const factory: ShurikenFactory = sq ? (c2, spec) => gateProjectile(this.deps.shuriken(c2, spec), sq, this.id) : this.deps.shuriken;
       const c = throwShuriken(ctx, factory, {
-        kind: CLEAVER_KIND,
+        kind: 'cleaver',
         radius: KING_AI.cleaverRadius,
         ownerId: this.id,
         faction: 'enemy',
