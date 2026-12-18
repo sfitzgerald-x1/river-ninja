@@ -98,7 +98,7 @@ export class Scarf {
     const rise = smoothstep(0, reach, radius);
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
-  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
+  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
     const pts = this.points,
       prev = this.old;
     const len =
@@ -115,7 +115,11 @@ export class Scarf {
               : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
-    const settle = v.anim === 'chargeWindup' ? smoothstep(0.15, 0.93, v.charge) : 0;
+    const settle = floor
+      ? smoothstep(0.44, 1.52, v.animTime)
+      : v.anim === 'chargeWindup'
+        ? smoothstep(0.15, 0.93, v.charge)
+        : 0;
     const wind = clamp(speed / 8, 0, 1) * (1 - 0.74 * settle);
     const surface = v.anim === 'swim' ? v.pos.y + 0.45 : null;
     const stream = v.kind !== 'shogun' && surface === null ? smoothstep(4, v.kind === 'player' ? 11 : 7.5, speed) : 0;
@@ -151,6 +155,13 @@ export class Scarf {
         prev[i].copy(pts[i]);
       }
       this.fresh = false;
+    }
+    if (floor && reset) {
+      pts[0].copy(neck);
+      for (let i = 1; i < count; i++) {
+        pts[i].addScaledVector(floor.normal, Math.max(0, halfWidth - floor.distanceToPoint(pts[i])));
+        prev[i].addScaledVector(floor.normal, Math.max(0, halfWidth - floor.distanceToPoint(prev[i])));
+      }
     }
     this.start.copy(pts[0]);
     const step = clamp(dt, 0, 0.067),
@@ -223,6 +234,11 @@ export class Scarf {
           if (surface !== null) {
             b.y = Math.max(b.y, surface + 0.04);
             if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
+          } else if (floor) {
+            // Match the strip's taper so its narrow end can lie on the dirt.
+            const edge = halfWidth * (1 - 0.73 * smoothstep(0.6, 1, i / (count - 1)));
+            b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
+            if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
           } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
           if (n) {
             b.addScaledVector(n, Math.max(0, plane - b.dot(n)));

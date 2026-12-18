@@ -144,11 +144,57 @@ export class RunInk {
   }
 }
 
+const ease = (t: number) => { t = clamp(t, 0, 1); return 1 - (1 - t) ** 3; };
+const span = (age: number, from: number, to: number) => ease((age - from) / (to - from));
+/** Seconds after runEnd until the death screen is complete. */
+export const FALLEN_IN = 1;
+
+/** Death: a light wash over the fallen body, not a page. The block sits in the
+ * upper half so the body (screen centre / lower centre) stays clear, and the
+ * title is brushed in left to right as the veil arrives. */
+function fallen(c: Ctx, w: number, h: number, room: number, score: { time: number; kills: number; bosses: number }, age: number) {
+  const veil = span(age, 0, 0.9);
+  const s = Math.min(1.4, w / 385, room * 0.55 / 170), cy = room * 0.36;
+  c.save();
+  c.globalAlpha = 0.28 * veil; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
+  // A soft band of paper behind the text only.
+  const top = cy - 105 * s, bottom = cy + 140 * s, band = c.createLinearGradient(0, top, 0, bottom);
+  band.addColorStop(0, `${P.paper}00`); band.addColorStop(0.32, `${P.paper}6b`);
+  band.addColorStop(0.72, `${P.paper}6b`); band.addColorStop(1, `${P.paper}00`);
+  c.globalAlpha = veil; c.fillStyle = band; c.fillRect(0, top, w, bottom - top);
+  c.textAlign = 'center'; c.translate(w / 2, cy); c.scale(s, s);
+  // Paper halo keeps ink legible over dark scenery under a light veil.
+  c.shadowColor = P.paper; c.shadowBlur = 14 * s;
+  const brush = span(age, 0.12, 0.72);
+  if (brush > 0) {
+    c.save(); c.beginPath(); c.rect(-200, -90, 400 * brush, 120); c.clip();
+    c.globalAlpha = Math.min(1, brush * 2.2); c.translate(-8 * (1 - brush), 0);
+    c.fillStyle = P.ink; c.font = `italic bold 76px ${script}`; c.fillText('Fallen', 0, 0);
+    c.restore();
+  }
+  const stroke = span(age, 0.45, 0.9);
+  if (stroke > 0) {
+    c.save(); c.beginPath(); c.rect(-125, 0, 250 * stroke, 30); c.clip();
+    c.shadowBlur = 0; pull(c, -118, 13, 236, 3.4, P.scarfRed); c.restore();
+  }
+  const text = span(age, 0.55, 1);
+  if (text > 0) {
+    c.globalAlpha = text; c.translate(0, 8 * (1 - text)); c.fillStyle = P.ink;
+    c.font = `bold 40px ${type}`; c.fillText(clock(score.time, true), 0, 66, 335);
+    c.font = `bold 20px ${type}`;
+    c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 100, 350);
+  }
+  c.restore();
+  return span(age, 0.6, 1);
+}
+
 /** Single run above the game's DOM share link. Its bottom is at 84% of the
- * viewport; leave room for the label to wrap on narrow portrait displays. */
-export function results(c: Ctx, w: number, h: number, run: RunView) {
+ * viewport; leave room for the label to wrap on narrow portrait displays.
+ * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
+export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity) {
   const score = run.result ?? run, won = run.state === 'won';
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
+  if (!won) return hint(c, w, h, fallen(c, w, h, room, score, age));
   const scale = Math.min(1.55, w / 385, room / 446);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
@@ -165,11 +211,18 @@ export function results(c: Ctx, w: number, h: number, run: RunView) {
     c.fillText('No deaths', 0, 185);
     pull(c, -93, 177, 34, 2.7, P.scarfRed); pull(c, 62, 177, 34, 2.7, P.scarfRed);
   }
-  c.restore();
-  // Below the share link, independent of the height of the printed score.
+  c.restore(); c.restore();
+  hint(c, w, h, 1);
+}
+
+/** Below the share link, independent of the height of the printed score. */
+function hint(c: Ctx, w: number, h: number, alpha: number) {
+  if (alpha <= 0) return;
+  c.save(); c.globalAlpha = alpha; c.textAlign = 'center';
   c.translate(w / 2, h * 0.92);
-  const hint = Math.min(1.25, w / 325, h / 370); c.scale(hint, hint);
+  const s = Math.min(1.25, w / 325, h / 370); c.scale(s, s);
+  c.shadowColor = P.paper; c.shadowBlur = 10 * s;
   c.fillStyle = P.ink; c.font = `bold 18px ${type}`;
   c.fillText('R   /   Space   /   Click    ·    New run', 0, 3, 300);
-  pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
+  c.shadowBlur = 0; pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
 }
