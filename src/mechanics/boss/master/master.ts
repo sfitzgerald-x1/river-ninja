@@ -286,6 +286,9 @@ export class ShogunMaster implements BossActor {
   private lastSwingKey = '';
   private hopDue = false;
   private bladeLanded = false;
+  /** (B) the velocity his VIEW publishes during a glide move (footwork, counter sidestep, bolt dodge): the displacement
+   *  actually applied this tick ÷ dt — never fed back into physics (his `vel` stays 0 there); null: publish `vel`. */
+  private pubVel: Vec3 | null = null;
   /** (B-RESUME.2) the player's alive → dead transition, seen on his own update: only a DEATH ends in a blink home */
   private playerWasAlive = true;
   private deathHome = false;
@@ -872,6 +875,8 @@ export class ShogunMaster implements BossActor {
     const dt = ctx.dt;
     this.lastCtx = ctx;
     this.clock = ctx.time;
+    const tickFrom = { ...this.pos };
+    const glideTick = this.glideState();
     {
       // (B-RESUME.2) a DEATH (not a living leash-out) sends him home in full — a walk home blocked short of his post then
       // ends in a blink; a death after he had already leashed out and stopped short re-runs the walk home
@@ -952,6 +957,12 @@ export class ShogunMaster implements BossActor {
     this.guardBolts(ctx);
     this.integrate(ctx);
     this.updateAnim(dt);
+    // (B) a tick that BEGAN in a glide move publishes its resolved displacement ÷ dt (the move's last tick included)
+    this.pubVel = glideTick && dt > 0 ? { x: (this.pos.x - tickFrom.x) / dt, y: (this.pos.y - tickFrom.y) / dt, z: (this.pos.z - tickFrom.z) / dt } : null;
+  }
+  /** A move that places him kinematically (eased glide) rather than through `vel`. */
+  private glideState(): boolean {
+    return this.state === 'counterStep' || this.state === 'dodge' || (this.state === 'foot' && !!this.foot && this.foot.kind !== 'dashTell');
   }
 
   private perceive(ctx: SimContext): void {
@@ -2525,7 +2536,7 @@ export class ShogunMaster implements BossActor {
       kind: 'shogun',
       boss: 'shogun',
       pos: { ...this.pos },
-      vel: { ...this.vel },
+      vel: this.pubVel ? { ...this.pubVel } : { ...this.vel },
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,
