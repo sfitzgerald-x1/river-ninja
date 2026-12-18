@@ -198,11 +198,14 @@ describe('player entrance and heavy samurai', () => {
     bus.emit('enemyTelegraph', { enemyId: 2, pos: actor.pos, kind, duration: 1 });
     vfx.update(0, [actor], 0); vfx.update(0.1, [actor], 0.75);
     stamps.getMatrixAt(0, m); const ordinary = m.elements[0];
-    actor.ninjaClass = 'heavy'; vfx.update(0, [actor], 0.75);
-    stamps.getMatrixAt(0, m); expect(m.elements[0]).toBeGreaterThan(ordinary * 1.3);
+    // A heavy starts a new attack, not a continuation of the blade's tell.
+    actor.ninjaClass = 'heavy';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos: actor.pos, kind, duration: 1 });
+    vfx.update(0.1, [actor], 1.5);
     expect(stamps.count).toBe(5);
+    stamps.getMatrixAt(0, m); expect(m.elements[0]).toBeGreaterThan(ordinary * 1.3);
     actor.anim = 'hurt'; actor.telegraph = undefined;
-    vfx.update(0, [actor], 0.75); expect(stamps.count).toBe(0);
+    vfx.update(0, [actor], 1.5); expect(stamps.count).toBe(0);
   });
 
   it('reserves the impact splash for the heavy attacker, not an ordinary heavy flag', () => {
@@ -608,18 +611,32 @@ describe('InkVfx', () => {
     vfx.update(0.01, [actor], 0.31); expect(stamps.count).toBe(0);
   });
 
-  it.each(['interrupted', 'killed'] as const)('immediately clears the %s ninja’s tell amid hit particles', outcome => {
+  it.each(['interrupted', 'shuriken-interrupted', 'killed'] as const)('immediately clears the %s ninja’s tell amid hit particles', outcome => {
     const { bus, vfx, stamps } = harness();
     const actor = windup(); actor.telegraph = 'slash'; actor.animProgress = 0.24;
     bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
     vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
     const killed = outcome === 'killed';
-    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: killed ? 4 : 1, kind: 'swipe', dir: up, killed, heavy: false });
+    const kind = outcome === 'shuriken-interrupted' ? 'shuriken' : 'swipe';
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: killed ? 4 : 1, kind, dir: up, killed, heavy: false });
+    // Projectiles resolve after actors: the action clears before the cached windup pose.
     // A lethal event must win even before the last view updates.
-    if (!killed) { actor.telegraph = undefined; actor.anim = 'hurt'; }
+    if (!killed) actor.telegraph = undefined;
+    if (outcome === 'interrupted') actor.anim = 'hurt';
     vfx.update(0, [actor], 0.1);
     const args = stamps.geometry.getAttribute('params');
     for (let i = 0; i < stamps.count; i++) expect([Stamp.Star, Stamp.Seal]).not.toContain(args.getY(i));
+  });
+
+  it('keeps legacy animation-only warnings when reusing a blade tell slot', () => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(); actor.telegraph = 'slash';
+    const tell = { enemyId: actor.id, pos, kind: 'slash' as const, duration: 1 };
+    bus.emit('enemyTelegraph', tell); vfx.update(0, [actor], 0);
+    actor.telegraph = undefined;
+    // Cycle through the 80 pooled strokes and reuse the first one for a new warning.
+    for (let i = 0; i < 80; i++) bus.emit('enemyTelegraph', tell);
+    vfx.update(0, [actor], 0); expect(stamps.count).toBe(2);
   });
 
   it('honours the explicit throw telegraph outside the windup pose', () => {

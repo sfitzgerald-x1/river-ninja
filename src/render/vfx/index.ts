@@ -23,6 +23,7 @@ const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
 type Type = 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
+  sawBladeSlash = false;
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
@@ -125,6 +126,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
+    s.sawBladeSlash = false;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -907,8 +909,14 @@ export class InkVfx implements VfxSystem {
       // A render can span several sim ticks including the start event. Don't end the tell
       // a frame before the actual strike, or advance the seal during hit-stop.
       const liveBlade = s.type === 'tell' && actor && bladeWindup(actor);
-      if (liveBlade) s.age = unit(actor.animProgress) * s.life;
-      else s.age += timed ? simDt : dt;
+      if (liveBlade) {
+        s.sawBladeSlash = true;
+        s.age = unit(actor.animProgress) * s.life;
+      } else if (s.sawBladeSlash) {
+        // A projectile can clear the slash one tick before the cached windup pose.
+        // Only animation-only tells should fall back to that pose.
+        s.life = 0; continue;
+      } else s.age += timed ? simDt : dt;
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
       if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
