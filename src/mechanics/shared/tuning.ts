@@ -299,6 +299,7 @@ export const COMBAT = {
   throwAutoRange: 20, // m
   throwAutoConeDeg: 65, // half-angle around the camera heading (horizontal)
   throwAutoSwitch: 0.75, // a new candidate must score below this fraction of the current pick's score to replace it
+  throwAutoUnawareDeg: 8, // an enemy that has not noticed the player is auto-targeted only within this angle of the crosshair: a throw aimed past a patrol flies where it is aimed (distraction), and the first stealth shot is deliberate
   throwLeadSpeedCap: 9, // m/s of the target's velocity that the throw leads (a sprinting target can out-run it)
   aimAssistAngle: 4 * D, // an enemy within this angle of the camera ray is aimed at directly (chest)
   // --- assassination (E, or attack, when the prompt shows) ---
@@ -716,7 +717,12 @@ export const FIRE = {
 
 /** The bandit grunt: NinjaClass 'bandit' (src/mechanics/bandit). A loud cleaver brawler; flinches on every hit. */
 export const BANDIT = {
-  hp: 30,
+  hp: 50, // measured (real player + kit): at 30 an aimed masher killed each bandit in three swipes (≈ 0.35 s) before any tell could land
+  flinchImmunity: 0.9, // s after a flinch ends: light hits damage it but do not flinch it or abort its wind-up (heavy hits, pushes and drops still do)
+  commitFrac: 0.6, // past this fraction of the swing's tell a LIGHT hit no longer aborts it (view.telegraphCommitted from there)
+  pushFlinch: 8, // m/s of knockback at or above which a hit always flinches
+  spreadDeg: 100, // a mate within this arc of an attacking bandit flanks or waits before swinging
+  holdDistance: 4.6, // m: where waiting bandits stand (outside sword reach)
   walkSpeed: 3.0,
   chaseSpeed: 7.0, // slower than a blade (8.5+): a runner out-paces them
   visionRange: 18,
@@ -774,7 +780,7 @@ export const EMPRESS = {
 export const RONIN = {
   radius: 0.4,
   height: 1.85,
-  hp: 300,
+  hp: 360, // measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
   poise: 60,
   staggerTime: 1.4,
   evade: { time: 0.3, distanceMin: 4.5, distanceMax: 8 }, // POISED: any hit that would land → he teleports away untouched
