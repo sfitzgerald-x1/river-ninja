@@ -65,7 +65,6 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
     const my = (Y(az) + Y(bz)) / 2;
     g.fillStyle = '#2d5d8a';
     for (let k = -2; k <= 2; k++) g.fillRect(mx - 7 + k * 3, my - 1, 1.5, 6);
-    g.fillText(`falls ${f.drop} m`, mx + 8, my + 4);
   }
   g.fillStyle = '#2d5d8a';
   g.fillText('spring', X(L.river.points[0][0]) + 8, Y(L.river.points[0][2]));
@@ -165,6 +164,7 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
       const k = `${Math.round(x)},${Math.round(z)}`;
       if (labelled.has(k)) continue;
       labelled.add(k);
+      if (L.river.falls.some((f) => Math.hypot(X(L.river.points[f.at][0]) - X(x), Y(L.river.points[f.at][2]) - Y(z)) < 40)) continue;
       g.fillText(`${Math.round(y)} m`, X(x) - 26, Y(z) - 4);
     }
   // planned groups by class
@@ -223,7 +223,8 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
     g.lineTo(x - 2, ly - 4);
     g.stroke();
     const ALIAS: Record<string, string> = { stairs: 'gate stairs · shrine alley', gate: 'great stair · temple gate' };
-    const label = st.boss ? `★ ${SHORT[st.boss]} (${st.y} m)` : `${ALIAS[st.id] ?? st.name.replace(/^The /, '')} (${st.y} m)`;
+    const h = st.kind === 'pond' ? `${st.y} m, water ${L.pond.surfaceY}` : `${st.y} m`;
+    const label = st.boss ? `★ ${SHORT[st.boss]} (${h})` : `${ALIAS[st.id] ?? st.name.replace(/^The /, '')} (${h})`;
     g.font = 'bold 12px sans-serif';
     const tw = g.measureText(label).width;
     g.fillStyle = 'rgba(255,255,255,0.85)';
@@ -238,6 +239,17 @@ export function drawAscentMap(canvas: HTMLCanvasElement, w: number, h: number, L
     g.font = 'bold 12px sans-serif';
     g.fillStyle = st.boss ? '#7a5500' : '#2b2118';
     g.fillText(label, x + 20, ly);
+  }
+  // falls labels last (over the paths), on the river's far side from the path
+  g.font = '11px sans-serif';
+  for (const f of L.river.falls) {
+    const [ax, , az] = L.river.points[f.at];
+    const mx = X(ax);
+    const my = Y(az);
+    g.fillStyle = 'rgba(239,233,220,0.9)';
+    g.fillRect(mx - 62, my - 6, 50, 13);
+    g.fillStyle = '#2d5d8a';
+    g.fillText(`falls ${f.drop} m`, mx - 60, my + 4);
   }
   // compass + scale bar
   g.fillStyle = '#111';
