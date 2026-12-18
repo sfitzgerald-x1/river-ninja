@@ -13,6 +13,7 @@ export class Stem {
   readonly legacyBox: boolean;
   visible = true;
   active = true;
+  bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
 
   constructor(s: Solid) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
@@ -96,6 +97,7 @@ export class StemBatches {
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : 'bark'}-${near ? 'near' : 'far'}`;
+        if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
@@ -128,6 +130,7 @@ export class StemBatches {
       const slot=Number(stem.bamboo)+Number(stem.legacyBox);
       if (stem.visible) {
         const target = this.bark[slot * 2 + Number(!near)];
+        target.instanceColor?.setX(target.count,stem.bark);
         target.setMatrixAt(target.count++, stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
@@ -140,7 +143,10 @@ export class StemBatches {
     }
     for (const mesh of this.meshes) {
       mesh.visible = mesh.count > 0;
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.visible) {
+        mesh.instanceMatrix.needsUpdate = true;
+        if(mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
+      }
     }
   }
 }

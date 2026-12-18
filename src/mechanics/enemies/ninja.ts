@@ -140,6 +140,22 @@ const warnMixedAmbush = (ctx: SimContext, groupId: number): void => {
 };
 /** s a launched blade's descent may be held above a hazard before the guard lets it fall (v5.2). */
 const LAUNCH_HOLD_MAX = 0.3;
+/**
+ * How much of a body's footprint square (centred at `pos`) rests on solid tops at height `topY` (m²; overlapping tops
+ * may count twice — only compared with itself). The measure of INWARD motion from a lip (v5.6): a move that keeps or
+ * grows it is moving onto the support, not off it.
+ */
+const supportOverlap = (phys: SimContext['physics'], pos: Vec3, topY: number): number => {
+  const q: Box3 = { min: { x: pos.x - R, y: topY - 0.02, z: pos.z - R }, max: { x: pos.x + R, y: topY + 0.02, z: pos.z + R } };
+  let a = 0;
+  for (const sd of phys.querySolids(q)) {
+    if (Math.abs(sd.box.max.y - topY) > 0.02) continue;
+    const w = Math.min(q.max.x, sd.box.max.x) - Math.max(q.min.x, sd.box.min.x);
+    const d = Math.min(q.max.z, sd.box.max.z) - Math.max(q.min.z, sd.box.min.z);
+    if (w > 0 && d > 0) a += w * d;
+  }
+  return a;
+};
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
   min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
@@ -443,8 +459,25 @@ export class NinjaActor implements EnemyActor {
    * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
    */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+    // An IMMUTABLE snapshot (v5.4): the same object may be returned while the actor has not moved. Callers keep a box
+    // for the length of a function (often two actors' at once, a `before` and an `after`), so it is never mutated in
+    // place — a moved / re-posed actor gets a NEW box; the old one stays valid. Frozen, so a caller that writes to it
+    // throws (strict mode) instead of corrupting later readers.
+    const h = this.lowPose() ? NINJA_AI.seatedHeight : H;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === this.pos.x && k.y === this.pos.y && k.z === this.pos.z && k.h === h) return this.boundsBox;
+    const b = bodyBox({ pos: this.pos, radius: R, height: h });
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = this.pos.x;
+    k.y = this.pos.y;
+    k.z = this.pos.z;
+    k.h = h;
+    return this.boundsBox;
   }
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: NaN, y: NaN, z: NaN, h: NaN };
   private lowPose(): boolean {
     return !this.dead && (this.seated || this.action === 'down' || ((this.action === 'standUp' || this.action === 'getUp') && this.actionT < (this.action === 'getUp' ? KNOCKDOWN.getUp : NINJA_AI.standUpTime) / 2));
   }
@@ -2137,11 +2170,33 @@ export class NinjaActor implements EnemyActor {
     // collide with solids, stop at an edge into a hazard or a drop deeper than pushMaxDrop, never through a body
     // (v4.2 S1: support and body clearance only — HAZARDS are judged per step on the resolved body at its actual
     // height, with the per-zone exit rule, so a push may carry a blade out of water or through clear air over it)
+    // (v5.6: on a lip the inner-half preflight sees no support under the body at all; an INWARD push — onto the top
+    // its footprint rests on — is planned by the full-footprint rule instead; outward keeps the drop limit)
     const len = this.grounded
-      ? Math.min(want, surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true, false), this.bodyClearance(ctx, dir))
+      ? Math.min(want, Math.max(surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true, false), this.inwardTravel(ctx, dir, want)), this.bodyClearance(ctx, dir))
       : Math.min(want, this.bodyClearance(ctx, dir));
     const support = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
     this.push = { dir, from: { ...this.pos }, len, t: 0, support, stuck: 0 };
+  }
+
+  /** How far a grounded body may move along `dir` (≤ want) while staying on the top its footprint rests on and keeping
+   *  or growing its overlap with it — the INWARD part of a move from a lip (v5.6). 0 when that is not inward. */
+  private inwardTravel(ctx: SimContext, dir: Vec3, want: number): number {
+    const phys = ctx.physics;
+    const base = footprintGround(phys, this.pos);
+    if (!Number.isFinite(base)) return 0;
+    let prev = supportOverlap(phys, this.pos, base);
+    let ok = 0;
+    for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
+      const p = { x: this.pos.x + dir.x * s, y: this.pos.y, z: this.pos.z + dir.z * s };
+      if (footprintGround(phys, p) < base - 1e-6) break;
+      const ov = supportOverlap(phys, p, base);
+      if (ov < prev - 1e-9) break;
+      if (!phys.isFree(bodyBox({ pos: { x: p.x, y: Math.max(base, p.y) + 0.02, z: p.z }, radius: R * 0.95, height: H - 0.05 }))) break;
+      prev = ov;
+      ok = s;
+    }
+    return ok;
   }
 
   /** Drive the push (decelerating to rest over TACTICS.pushTime), revalidating each step's support; then brake. */
@@ -2163,7 +2218,7 @@ export class NinjaActor implements EnemyActor {
     if (step > 0) {
       const rx = pu.dir.x * step;
       const rz = pu.dir.z * step;
-      const r = this.resolvedMove(ctx, rx, rz, TACTICS.pushMaxDrop, pu.support);
+      const r = this.resolvedMove(ctx, rx, rz, TACTICS.pushMaxDrop, pu.support, 0, true);
       if (r) {
         const moved = Math.hypot(r.pos.x - this.pos.x, r.pos.z - this.pos.z);
         this.pos.x = r.pos.x;
@@ -2201,14 +2256,16 @@ export class NinjaActor implements EnemyActor {
    * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
    */
   /** (Returns the accepted displacement too: dx, dz — the whole step or one axis of it.) */
-  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
+  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0, inwardFromLip = false): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
     const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
     // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
     // part of the footprint on a top: the body is held up there), the END conservatively (support under the inner half
     // only: a body whose centre hangs over the edge will fall), so a forced move never ends hanging over a new hazard
     const columnOf = (b: Box3, groundY: number): Box3 => ({ min: { x: b.min.x, y: groundY, z: b.min.z }, max: b.max });
-    const startCol = columnOf(startBox, groundTop(phys, this.pos.x, this.pos.z, this.pos.y + 0.05).y);
+    // (v5.3: both fall columns from the FULL-FOOTPRINT ground — the engine's own support rule — not point samples:
+    // a narrow post under part of the body is support; drift that leaves it over a NEW hazard is rejected)
+    const startCol = columnOf(startBox, footprintGround(phys, this.pos));
     const tryMove = (mx: number, mz: number): { pos: Vec3; dx: number; dz: number } | null => {
       if (mx === 0 && mz === 0) return null;
       const tmp: Body = { pos: { ...this.pos }, vel: { x: mx / ctx.dt, y: vy, z: mz / ctx.dt }, radius: R, height: H };
@@ -2219,7 +2276,7 @@ export class NinjaActor implements EnemyActor {
       // only movement that makes progress toward leaving it. An UNSUPPORTED end pose also checks the fall column below
       // it: a forced move never carries the body over a hazard it was not already above (a ledge over deep water / a
       // kill volume: stopped at the edge; a push through clear air above water it was already over: allowed)
-      const column = !c.grounded ? columnOf(end, innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + 0.05)) : null;
+      const column = !c.grounded ? columnOf(end, footprintGround(phys, tmp.pos)) : null;
       // candidates through the physics broad-phase every time (v4.3 B-b: no cache of our own — a zone array replaced
       // with one of the same length is seen at once)
       const probe = unionBoxes(unionBoxes(swept, startCol), column ?? swept);
@@ -2236,7 +2293,17 @@ export class NinjaActor implements EnemyActor {
       // inside zones it already touches: only progress toward an exit from their UNION (v4.3 S-a: overlapping water)
       if (touched.length && touched.some((z) => boxesOverlap(end, z)) && exitUnion(end, touched) >= exitUnion(startBox, touched) - 1e-6) return null;
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
-      if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
+      if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) {
+        // INWARD from a lip (v5.6; lip 2: OPT-IN — only the sprint push asks for it, and only from GROUNDED support;
+        // the back-step and every other caller keep the plain rule): a body held on a ledge by its footprint (its
+        // centre past the lip) may move onto the support — the full-footprint ground is kept and its overlap with that
+        // top is kept or grown; any other move past the drop limit (outward, off the edge) is still refused
+        if (!inwardFromLip || !this.grounded) return null;
+        const top0 = footprintGround(phys, this.pos);
+        const top1 = footprintGround(phys, tmp.pos);
+        const inward = Number.isFinite(top0) && support0 - top0 <= maxDrop && top1 >= top0 - 1e-6 && supportOverlap(phys, tmp.pos, top0) >= supportOverlap(phys, this.pos, top0) - 1e-9;
+        if (!inward) return null;
+      }
       return { pos: tmp.pos, dx: mx, dz: mz };
     };
     return tryMove(dx, dz) ?? (dx !== 0 && dz !== 0 ? (tryMove(dx, 0) ?? tryMove(0, dz)) : null);
@@ -2995,6 +3062,7 @@ export class NinjaActor implements EnemyActor {
     // included); a push may never shove the ninja into a hazard
     if (!this.dead) {
       const before = { ...this.pos };
+      const airborneBefore = !this.grounded;
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       // a squad-mate in a kinematic manoeuvre (hop, face, hang, mantle, drop-out) cannot yield its half: the walker
       // takes the whole correction, so nobody ends inside a pursuer's validated pose
@@ -3028,6 +3096,23 @@ export class NinjaActor implements EnemyActor {
             this.vel.x += ux * into;
             this.vel.z += uz * into;
           }
+        }
+      }
+      // …and an AIRBORNE body (a launched blade) never into a hazard, or over one (its full-footprint fall column), that
+      // it was not already in or above — judged against the pose from BEFORE separation (v5.5 / v5.5b; the phantom's
+      // fix). Only for a body that was airborne before separation (a grounded one keeps the path below exactly): on a
+      // rejection the FULL pre-separation position is restored (x, y AND z — a separation step-up never survives the
+      // rollback); the vertical velocity is left alone
+      if (airborneBefore && (this.pos.x !== before.x || this.pos.y !== before.y || this.pos.z !== before.z)) {
+        const prevBox = bodyBox({ pos: before, radius: R, height: H });
+        const prevCol: Box3 = { min: { x: prevBox.min.x, y: footprintGround(ctx.physics, before), z: prevBox.min.z }, max: prevBox.max };
+        const nowBox = bodyBox({ pos: this.pos, radius: R, height: H });
+        const nowCol: Box3 = { min: { x: nowBox.min.x, y: footprintGround(ctx.physics, this.pos), z: nowBox.min.z }, max: nowBox.max };
+        const bad = ctx.physics.zonesAt(nowCol).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevCol));
+        if (bad) {
+          this.pos.x = before.x;
+          this.pos.y = before.y;
+          this.pos.z = before.z;
         }
       }
       // …nor over the edge of the surface it stands on (a squad-mate pressing it toward a terrace edge)

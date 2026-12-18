@@ -31,6 +31,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM } from '../shared/tuning';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
+import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 /** Phantom timings not in the tuning table. */
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
@@ -330,9 +331,11 @@ export class PhantomActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return this.boundsMemo.get(this.pos, R, H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   /** False while dead, or while its presence is below PHANTOM.hittablePresence (no body to hit, push or lock on). */
   alive(): boolean {
     return !this.dead && this.bodyPresent();
@@ -1444,7 +1447,12 @@ export class PhantomActor implements EnemyActor {
     if (!this.dead) {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) this.pos = before;
+      const pushed = this.pos.x !== before.x || this.pos.z !== before.z;
+      if (pushed && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) this.pos = before;
+      // job 3.4: an AIRBORNE body's separation push is judged like any airborne travel, against the PRE-separation pose:
+      // it may not put the body into a kill volume / deep water, nor its landing column over one, that it was not in /
+      // above before — only the unsafe push is rejected (the vertical motion stays; nothing is restored from a saved column)
+      else if (pushed && !this.grounded && (this.hazardEntered(ctx, before) || (this.columnHazard(ctx, this.pos) && !this.columnHazard(ctx, before)))) this.pos = before;
     }
     if (!this.dead && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
