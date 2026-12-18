@@ -27,7 +27,7 @@ export class Pond {
     this.mirror.position.y=2*this.y;
     this.scene.add(this.mirror);
     this.scene.background=new T.Color('#dae3e0');
-    const geometry=riverGeometry(r)[0].geo;
+    const geometry=riverGeometry(r);
     this.bounds=geometry.boundingBox!;
     this.mesh=new T.Mesh(geometry,new T.ShaderMaterial({
       fog:true, side:T.DoubleSide,
