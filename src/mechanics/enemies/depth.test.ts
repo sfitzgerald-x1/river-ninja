@@ -342,13 +342,13 @@ describe('slash reservations are authoritative (phantoms, heavy attackers)', () 
 // ---------------------------------------------------------------------------------------------- resting
 describe('resting ninjas (EnemySpawn.rest sit)', () => {
   const sitter = (id: number, pos: Vec3, yaw: number, groupId = 1) => spawn(id, pos, yaw, { rest: 'sit', groupId });
-  it('sits at its post facing its yaw (anim sit), standing box kept', () => {
+  it('sits at its post facing its yaw (anim sit); the hit box is the seated height (S45)', () => {
     const w = setup([sitter(900, at(0, 0, 0), 0)], at(40, 0, 40), flatLevel());
     w.run(0.5);
     const n = w.ninjas[0];
     expect(n.isSeated()).toBe(true);
     expect(n.view().anim).toBe('sit');
-    expect(n.bounds().max.y - n.bounds().min.y).toBeCloseTo(1.7, 1);
+    expect(n.bounds().max.y - n.bounds().min.y).toBeCloseTo(NINJA_AI.seatedHeight, 5);
   });
   it('relaxed cone: a player 10 m in front is seen by a standing guard but not by a sitter (16 × 0.6 = 9.6 m); 5 m is seen seated', () => {
     const far = at(0, 0, 10);
@@ -417,7 +417,7 @@ describe('resting ninjas (EnemySpawn.rest sit)', () => {
     w.player['sneaking'] = true;
     w.step(scriptedInput(['sneak']));
     expect(n.canBeAssassinatedBy(w.player)).toBe(true);
-    // a plunge: the attacker's feet above the sitter's head (the standing box is kept, so the same heights apply)
+    // a plunge: the attacker's feet above the sitter's (seated) head
     const p = setup([sitter(900, at(0, 0, 0), 0)], at(30, 0, 30), flatLevel());
     p.run(0.1);
     const s = p.ninjas[0];
@@ -446,7 +446,7 @@ describe('resting ninjas (EnemySpawn.rest sit)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------- drop attack
-describe('drop attack (plan §10.4) — hand-built hits until the contract has kind drop', () => {
+describe('drop attack (plan §10.4) — hand-built kind drop hits', () => {
   /** One alerted ninja on flat ground (stub player far away). */
   const one = (extra: Parameters<typeof flatLevel>[1] = []) => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, -8), flatLevel([], extra));
@@ -457,9 +457,9 @@ describe('drop attack (plan §10.4) — hand-built hits until the contract has k
     return { w, n };
   };
   const direct = (w: W, n: NinjaActor, damage: number) =>
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage, knockback: 4, heavy: true }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'drop', damage, knockback: 4, heavy: true }));
   const shock = (w: W, n: NinjaActor, kb: { x: number; z: number } = { x: 0, z: 7 }) => {
-    const h = makeHit(w.player, n, { kind: 'swipe', damage: 8, knockback: 0 });
+    const h = makeHit(w.player, n, { kind: 'drop', damage: 8, knockback: 0 });
     h.knockback = { x: kb.x, y: 2, z: kb.z };
     return deliverHit(w.ctx(), n, h);
   };
@@ -491,7 +491,7 @@ describe('drop attack (plan §10.4) — hand-built hits until the contract has k
   it('a blow from straight above leaves a sane facing (no snap to an arbitrary yaw, no NaN)', () => {
     const { w, n } = one();
     const yaw0 = n.yaw;
-    const h = makeHit({ id: 77, pos: { x: n.pos.x, y: n.pos.y + 3, z: n.pos.z } }, n, { kind: 'swipe', damage: 1, knockback: 0, heavy: true });
+    const h = makeHit({ id: 77, pos: { x: n.pos.x, y: n.pos.y + 3, z: n.pos.z } }, n, { kind: 'drop', damage: 1, knockback: 0, heavy: true });
     h.knockback = { x: 0, y: -2, z: 0 };
     h.pos = { x: n.pos.x, y: n.pos.y + 1.7, z: n.pos.z };
     deliverHit(w.ctx(), n, h);

@@ -20,6 +20,7 @@ export const TACTICS = {
   ringFailCache: 0.25,
   /** S36: at most this many full repair searches per assignment pass (the others hold until a later pass). */
   ringRepairBudget: 2,
+  ringCheckBudget: 3000, // candidate CHECKS per squad per step (≈ one full search); members past it hold this step
   /** Two ring destinations (or a destination and an attacker) are never closer than this (S32). */
   slotMinDist: 0.7,
   /** 2. PINCER: the second melee token attacks from the opposite side, timed to the player's commitment. */
@@ -56,7 +57,7 @@ export const TACTICS = {
    * and animProgress ≥ commitFrac is the committed (unstoppable) part.
    */
   committed: true,
-  commitFrac: 0.25, // measured (plan §10.3 bots): 0.25 vs 0.5 — same for good / decent, mashers lose more (see the report)
+  commitFrac: 0.25, // measured (plan §10.3 bots): 0.25 vs 0.5 — win rates unchanged for good / decent (pips lost 1 vs 0 and 2 vs 1), mashers lose more
   /**
    * 6. PUNISH RECOVERY: a melee-token holder within its slash reach that SEES the player in a swipe's / air swipe's
    * recovery (animTime past that step's startup + active) or a charge spin's recovery starts its wind-up at once
