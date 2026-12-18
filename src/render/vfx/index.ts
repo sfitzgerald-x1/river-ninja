@@ -7,6 +7,16 @@ import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
 import { SpeedLines, rush } from './rush';
 import { Encounters } from './encounters';
+import { PortalWarnings } from './portals';
+import { FireTell } from './fireTell';
+
+// InkHud draws later. Keep the warning's full footprint above the centre
+// prompt and the wider boss bar, without changing its horizontal bearing.
+function warningY(w: number, h: number, x: number, y: number, halfWidth: number, below: number) {
+  const offset = Math.abs(x - w / 2) - halfWidth;
+  const reserve = offset < Math.min(w * 0.49, 172) ? 160 : offset < Math.min(365, w * 0.43) ? 90 : 0;
+  return reserve ? Math.min(y, h - Math.min(0.46 * h, reserve + below)) : y;
+}
 
 function inFrame(p: ReturnType<ScreenProjector>, w: number, h: number) {
   return p.visible && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h;
@@ -31,9 +41,11 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
-type Type = 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
+  portalId = 0;
+  cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
   pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
@@ -55,6 +67,8 @@ class Fleck {
 /** Four bounded instance streams; solid pigment and translucent edges have separate passes. */
 export class InkVfx implements VfxSystem {
   private encounters?: Encounters;
+  private warnings = Array.from({ length: 4 }, () => new FireTell());
+  private launched = new Set<number>();
   private boss?: BossId;
   private bossActor = -1;
   private exposedAt?: number;
@@ -85,6 +99,8 @@ export class InkVfx implements VfxSystem {
   private camera?: T.PerspectiveCamera;
   private towardEye = new T.Vector3();
   private portalZoom = 1;
+  private portals = new PortalWarnings();
+  private feintOpen = false;
   private views: readonly CharacterView[] = [];
   private projectiles?: readonly ProjectileView[];
   private off: (() => void)[] = [];
@@ -120,8 +136,10 @@ export class InkVfx implements VfxSystem {
   }
   private clear() {
     this.encounters?.clear();
+    this.launched.clear();
+    for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = -1; this.exposedAt = undefined;
-    this.fireBolts.clear(); this.rushing = false;
+    this.fireBolts.clear(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -134,8 +152,13 @@ export class InkVfx implements VfxSystem {
   private actor(id: number) {
     for (let i = 0; i < this.views.length; i++) if (this.views[i].id === id) return this.views[i];
   }
-  private cancel(type: Type, id: number) {
-    for (const s of this.strokes) if (s.type === type && s.id === id) s.life = 0;
+  private cancel(type: Type, id: number, portalId?: number) {
+    for (const s of this.strokes) {
+      if (s.type === type && s.id === id && (portalId === undefined || s.portalId === portalId)) s.life = 0;
+    }
+  }
+  private closePortal(id: number, portalId = 0) {
+    this.cancel('appear', id, portalId); this.cancel('vanish', id, portalId);
   }
   private stroke(type: Type, pos: Vec3, life: number, id = -1) {
     // A fresh attack warning outranks an awareness mark, but prefer cosmetics first.
@@ -151,7 +174,7 @@ export class InkVfx implements VfxSystem {
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
-    s.slash = undefined;
+    s.slash = s.cut = undefined; s.portalId = 0;
     s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
     return s;
   }
@@ -201,6 +224,7 @@ export class InkVfx implements VfxSystem {
   private hit(e: GameEvents['hit']) {
     const actor = this.actor(e.targetId);
     if (e.killed) {
+      this.clearWarnings(e.targetId);
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
       this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
@@ -214,10 +238,30 @@ export class InkVfx implements VfxSystem {
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
     this.v.copy(e.dir).normalize();
+    const juggle = this.launched.has(e.targetId) || (e.kind !== 'launcher' && actor?.anim === 'launched');
+    if (e.kind === 'heavy' || e.kind === 'launcher' || juggle) {
+      const mark = this.stroke('cutHit', e.pos, juggle ? 0.19 : 0.32, e.targetId);
+      mark.power = juggle ? 0.52 : e.kind === 'heavy' ? 1.36 : 0.89;
+      mark.cut = e.kind === 'heavy' ? 'heavy' : undefined;
+      if (juggle) {
+        // Keep the body legible rather than stacking a full ground splash per hit.
+        this.scatter(e.pos, up, 17, 2.6, 0.09, color, Stamp.Bead, true);
+        this.scatter(e.pos, this.v, 6, 3.4, 0.12, ink, Stamp.Brush, true);
+        this.shake(0.23); return;
+      }
+    }
     this.scatter(e.pos, this.v, 78 * power, 6 * power, 0.103 * power, color);
     this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
     this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
     this.scatter(e.pos, this.v, 9, 2.9, 0.62, color, Stamp.Mist);
+    if (e.kind === 'sprintSlash') {
+      // Low fan thrown forwards along the shove, not back at the attacker.
+      this.v.set(-e.dir.x, 0, -e.dir.z).normalize();
+      this.kick(actor?.pos ?? e.pos, this.v, 1.46);
+    } else if (e.kind === 'legSweep' && !e.killed) {
+      // Hits precede the new view: wait for a real fall, not a heavy's stagger.
+      this.stroke('fallDust', e.pos, 0.16, e.targetId);
+    }
     if (this.actor(e.attackerId)?.ninjaClass === 'heavy') {
       const splash = this.stroke('crush', e.pos, 0.32);
       splash.arc = this.horizontal.dot(this.v) < 0 ? 0.55 : -0.55;
@@ -395,9 +439,12 @@ export class InkVfx implements VfxSystem {
     }
     this.scatter(s.pos, s.normal, 12, 0.53 + 0.49 * s.power, 0.85, ink, Stamp.Mist, true);
   }
-  private swipe(e: GameEvents['swipe']) {
+  private swipe(e: GameEvents['swipe'] & { kind?: string }) {
     this.cancel('window', e.ownerId);
-    const s = this.stroke('swipe', e.pos, e.air || e.comboIndex === 2 ? 0.39 : 0.33, e.ownerId);
+    const life = e.style === 'heavy' ? 0.46 : e.air || e.comboIndex === 2 ? 0.39 : 0.33;
+    const s = this.stroke('swipe', e.pos, life, e.ownerId);
+    s.from.copy(e.pos);
+    s.cut = e.style ?? (e.kind === 'slide' || e.kind === 'sprint' ? e.kind : undefined);
     s.normal.copy(e.planeNormal).normalize();
     if (s.normal.lengthSq() < 0.01) s.normal.copy(up);
     s.dir.copy(e.dir).projectOnPlane(s.normal);
@@ -405,6 +452,16 @@ export class InkVfx implements VfxSystem {
     s.dir.normalize(); s.arc = e.arc * (e.comboIndex % 2 ? -1 : 1); s.radius = e.radius;
     s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
     if (e.timed) { s.color = gold; s.power *= 1.16; }
+    if (s.cut === 'wide') s.power = 0.61;
+    if (s.cut === 'heavy' || s.cut === 'launcher') {
+      const rising = s.cut === 'launcher';
+      s.power = rising ? 1.1 : 1.84;
+      // The event defines the plane. A launcher always sweeps upwards,
+      // a heavy downwards, regardless of which combo slot it replaces.
+      if (Math.abs(s.normal.y) > 0.95) s.normal.crossVectors(s.dir, up).normalize();
+      const vertical = this.tangent.crossVectors(s.normal, s.dir).y;
+      if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
+    }
   }
   // Throws and impacts may share a render tick, and producers reuse snapshot
   // arrays. Store only the faction bit by projectile id, not a borrowed view.
@@ -424,13 +481,21 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
+      bus.on('groundTell', e => {
+        let slot = this.warnings[0];
+        for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
+        slot.start(e, this.sample);
+      }),
       bus.on('fireZone', e => {
         this.encounters?.ignite(e.id, e.pos, e.radius, e.duration, e.faction === 'player', this.sample);
         this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('abilityUnlocked', e => {
-        this.scatter(e.pos, up, 54, 3.4, 0.14, e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember, Stamp.Brush, true);
+        const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
+        const bell = this.stroke('wave', e.pos, 0.92);
+        this.ground(bell, 0.07); bell.radius = 3.45; bell.power = 1; bell.color = dye;
+        this.scatter(e.pos, up, 54, 3.4, 0.14, dye, Stamp.Brush, true);
         this.scatter(e.pos, up, 34, 2.7, 0.057, ink, Stamp.Bead, true);
       }),
       bus.on('abilityUsed', e => {
@@ -447,9 +512,11 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(forwardFromYaw(e.yaw));
       }),
       bus.on('teleport', e => {
+        if (!this.portals.teleport(e)) return;
+        if (e.phase === 'vanish') this.cancel('appear', e.actorId);
         this.cancel('mark', e.actorId);
-        if (e.phase === 'vanish') this.cancel('tell', e.actorId);
-        this.cancel('appear', e.actorId); this.cancel('vanish', e.actorId);
+        if (e.phase === 'vanish' || e.portalId !== undefined) this.cancel('tell', e.actorId);
+        this.closePortal(e.actorId, e.portalId);
         const pos = e.phase === 'appear' ? e.to : e.from;
         const actor = this.actor(e.actorId);
         if (actor?.kind === 'player' || e.actorId === this.stepper) {
@@ -459,11 +526,15 @@ export class InkVfx implements VfxSystem {
           this.scatter(pos, this.v, 35, 2.8, 0.09, ink, Stamp.Brush, true); return;
         }
         const s = this.stroke(e.phase, pos, Math.max(0.01, e.duration), e.actorId);
+        s.portalId = e.portalId ?? 0;
         if (actor?.kind === 'shogun' || e.actorId === this.bossActor) s.color = spectral;
         s.pos.y += 1.05;
       }),
       bus.on('teleportCancelled', e => {
-        this.cancel('appear', e.actorId); this.cancel('vanish', e.actorId); this.cancel('tell', e.actorId);
+        this.portals.cancel(e);
+        this.closePortal(e.actorId, e.portalId);
+        if (e.reason === 'feint') return;
+        this.cancel('tell', e.actorId);
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
       }),
       bus.on('dropStart', e => {
@@ -712,7 +783,9 @@ export class InkVfx implements VfxSystem {
     // and dark outline inside the viewport, not just the text's centre.
     const size = clamp(h / 41, 14, 24), span = Math.min(size * 6, Math.max(1, w - 16));
     const margin = Math.min(w / 2, span / 2 + 8);
-    x = clamp(x, margin, w - margin); y = clamp(y, size + 6, h - size * 0.4 - 4);
+    x = clamp(x, margin, w - margin);
+    const below = size * 0.4 + 5;
+    y = clamp(warningY(w, h, x, y, margin, below), size + 6, h - below);
     c.save(); c.textAlign = 'center'; c.font = `italic bold ${size}px Georgia, serif`;
     c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = '#162446'; c.fillStyle = '#b6f4ff';
     c.strokeText('Strike now', x, y, span); c.fillText('Strike now', x, y, span); c.restore();
@@ -727,7 +800,9 @@ export class InkVfx implements VfxSystem {
     if (mode !== 'strike' && p.z < -camera.near && Math.abs(x) < -p.z * 0.96 && Math.abs(y) < -p.z * 0.94) {
       // The small eye shines even through occluding foliage. The cut itself is depth-tested.
       const eye = scale * (11 + 11 * t * t + 9 * unit((3 + p.z) / 2));
-      glint(c, w * (1 - x / p.z) * 0.5, h * (1 - y / p.z) * 0.5, eye, mode === 'spectral' ? '#69dafa' : P.scarfRed);
+      const px = w * (1 - x / p.z) * 0.5, py = h * (1 - y / p.z) * 0.5;
+      const radius = eye * 1.12 + 4;
+      glint(c, px, warningY(w, h, px, py, radius, radius), eye, mode === 'spectral' ? '#69dafa' : P.scarfRed);
       return;
     }
     // Preserve elevation across the camera plane. Only turn down once the
@@ -741,11 +816,7 @@ export class InkVfx implements VfxSystem {
     const px = w / 2 + dx / d;
     let py = h / 2 + dy / d;
     if (px < 290 * scale) py = Math.max(111 * scale, py);
-    // InkHud draws after us. Reserve the boss + prompt stack and the rotated
-    // flick's wings without changing the bearing or taking a HUD dependency.
-    const offset = Math.abs(px - w / 2) - 70 * scale;
-    const reserve = offset < Math.min(w * 0.49, 172) ? 160 : offset < Math.min(365, w * 0.43) ? 90 : 0;
-    if (reserve) py = Math.min(py, h - Math.min(0.46 * h, reserve + 12 * scale));
+    py = warningY(w, h, px, py, 70 * scale, 12 * scale);
     if (mode === 'strike') {
       // Keep the arrow and its caption together below the ability dials / timer.
       if (px < 295 * scale) py = Math.max(py, Math.min(h * 0.48, 185 * scale + 26));
@@ -824,6 +895,65 @@ export class InkVfx implements VfxSystem {
     this.p.copy(s.pos).sub(actor.pos).clampLength(0, 4.8).add(actor.pos);
     this.encounters!.rush(this.p, actor.pos, unit(fade * 2), true);
   }
+  /** The spear and retreat smear have a physical axis, not a projected
+   * heading. Turn only the flat of the brush toward the camera. */
+  private straightCut(s: Stroke, t: number) {
+    const back = s.cut === 'back';
+    const reach = 1 - (1 - unit(t * (back ? 1.7 : 3.8))) ** 3;
+    const end = back ? -1.85 * reach : s.radius * reach;
+    const root = back ? -0.06 : s.radius * (0.08 + 0.69 * t * t);
+    const span = Math.abs(end - root), fade = unit(2 - t * 2);
+    const p = this.p.copy(s.pos).addScaledVector(s.dir, (root + end) * 0.5);
+    this.tangent.crossVectors(this.towardEye, s.dir);
+    if (this.tangent.lengthSq() < 0.001) this.tangent.copy(s.normal);
+    this.tangent.normalize(); this.v.crossVectors(s.dir, this.tangent);
+    this.m.makeBasis(s.dir, this.tangent, this.v).scale(this.scale.set(span * 1.09, back ? 0.71 : 0.36, 1)).setPosition(p);
+    this.stamps!.add(this.m, ink, fade * (back ? 0.75 : 1), Stamp.Brush);
+    this.m.scale(this.scale.set(1.01, 0.27, 1));
+    this.stamps!.add(this.m, back ? red : paper, fade, Stamp.Brush);
+    if (!back) {
+      p.copy(s.pos).addScaledVector(s.dir, end);
+      const flash = Math.min(0.47 * fade, Math.max(0, this.depth(p) * 0.4));
+      this.billboard(p, Stamp.Star, flash, flash, t, gold, fade);
+      while (s.count < reach * 16) {
+        p.copy(s.pos).addScaledVector(s.dir, s.radius * ++s.count / 16);
+        const f = this.particle(p, Stamp.Bead, ink, 0.046, 0.16);
+        f.vel.copy(s.dir).multiplyScalar(0.74).addScaledVector(this.tangent, this.rand.range(-0.65, 0.65));
+      }
+    }
+  }
+
+  private cutHit(s: Stroke, t: number) {
+    const target = this.actor(s.id), fade = 1 - t;
+    // Impact is at the chest centre; bring the short-lived seal out of the armour.
+    const p = s.from.copy(s.pos).addScaledVector(this.towardEye, Math.min(0.64, Math.max(0, this.depth(s.pos) * 0.16)));
+    const r = Math.min(0.56 * s.power * (1 - fade ** 5), Math.max(0, this.depth(p) * 0.32 / this.portalZoom));
+    if (r <= 0) return;
+    this.billboard(p, Stamp.Spill, r * 3.4, r * 2.82, 0.28, ink, fade);
+    this.billboard(p, Stamp.Spill, r * 1.84, r * 1.53, -0.28, red, fade);
+    if (s.cut !== 'heavy') return;
+    if (!s.count) {
+      s.count = 1;
+      s.arc = Number(target?.ninjaClass === 'heavy' || target?.boss === 'banditKing' ||
+        (s.id === this.bossActor && this.boss === 'banditKing'));
+      if (s.arc) this.scatter(p, up, 15, 3.8, 0.141, gold, Stamp.Shard, true);
+    }
+    if (!s.arc) return;
+    // The pierced seal flies apart at the diagonal fracture. Keep it facing
+    // the viewer even if the armour itself has already turned away.
+    const width = r * 0.84;
+    this.v.copy(up).applyQuaternion(this.camera!.quaternion);
+    for (let side = -1; side <= 1; side += 2) {
+      this.p.copy(p).addScaledVector(this.horizontal, side * t * r).addScaledVector(this.v, -side * t * r * 0.35);
+      const start = (side === 1 ? -1.0 : Math.PI - 1.0) + t * side * 0.36;
+      this.m.makeBasis(this.horizontal, this.v, this.towardEye).scale(this.scale.set(width, width, 0.1)).setPosition(this.p);
+      this.ribbons!.add(this.m, ink, unit(fade * 2), start, 2.85, -0.52);
+      this.m.scale(this.scale.set(0.94, 0.94, 1));
+      this.ribbons!.add(this.m, gold, unit(fade * 2), start, 2.85, -0.27);
+    }
+    this.billboard(p, Stamp.Rift, r * 0.61, r * 2.83, 0.48, paper, fade);
+  }
+
   private drawStroke(s: Stroke, time: number, dt: number, tell?: CharacterView) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
@@ -862,22 +992,67 @@ export class InkVfx implements VfxSystem {
         this.billboard(s.pos, Stamp.Brush, size * 0.85, 0.19 * fade, s.arc, paper, fade);
         break;
       }
+      case 'fallDust': {
+        const victim = this.actor(s.id);
+        if (victim?.anim === 'knockdown') {
+          this.dust(victim.pos, 1.34);
+          this.scatter(victim.pos, up, 14, 2.35, 0.16, ink, Stamp.Brush);
+          s.life = 0;
+        }
+        break;
+      }
+      case 'cutHit': this.cutHit(s, t); break;
       case 'swipe': {
-        const reach = 1 - 0.5 * (1 - unit(s.age / 0.087)) ** 3;
+        if (s.cut === 'thrust') { this.straightCut(s, t); break; }
+        if (s.cut === 'back') this.straightCut(s, t);
+        const owner = this.actor(s.id);
+        // Resolve against the incoming animation, never the event-time cached pose.
+        s.cut ??= owner?.anim === 'slideAttack' ? 'slide' : owner?.anim === 'sprintAttack' ? 'sprint' : 'ordinary';
+        const low = s.cut === 'slide';
+        if (owner && (low || s.cut === 'sprint')) {
+          if (s.count === 0) {
+            s.from.y = owner.pos.y;
+            if (low) {
+              const skid = this.stroke('skid', owner.pos, 0.49);
+              this.ground(skid, 0.04); skid.radius = 2.3;
+              skid.dir.copy(s.dir).projectOnPlane(skid.normal).normalize();
+              // Both brushes start on the same slope. Only their origins diverge.
+              s.normal.copy(skid.normal); s.dir.copy(skid.dir);
+              this.kick(owner.pos, skid.dir, 1.03);
+            }
+          }
+          if (owner.anim === (low ? 'slideAttack' : 'sprintAttack')) {
+            s.pos.copy(owner.pos);
+            if (low) s.pos.addScaledVector(s.normal, 0.21);
+            else s.pos.y += 0.85;
+          }
+          if (!low) {
+            p.copy(s.pos); p.y -= 0.85;
+            this.v.copy(s.from).addScaledVector(s.dir, -0.91);
+            this.encounters!.rush(this.v, p, unit(1.8 * fade), false);
+          }
+        }
+        const heavy = s.cut === 'heavy';
+        const reach = 1 - 0.5 * (1 - unit(s.age / (heavy ? 0.145 : 0.087))) ** 3;
         const tail = unit((t - 0.4) / 0.62) ** 2;
         const start = s.arc * (tail - 0.5), span = s.arc * (reach - tail);
         const radius = s.radius * (0.9 + 0.13 * reach);
-        const a = unit(2.12 * fade), lift = 0.8 * s.power;
+        const a = unit(2.12 * fade), lift = low ? 0.16 : 0.8 * s.power;
         // One saturated crescent, a split dry tail, and a hair of paper against dark foliage.
         this.arc(s, radius, start, span, 0.4 * s.power, lift, a, ink, 0, s.normal, s.dir, true);
+        if (heavy) {
+          this.arc(s, radius * 0.84, start, span, 0.59, 0.82, a, ink, 0.024, s.normal, s.dir, true);
+          this.arc(s, radius * 1.04, start + span * 0.06, span * 0.93, 0.095, 0.16, a, red, 0, s.normal, s.dir, true);
+        }
         const timed = s.color === gold;
-        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : 0.058, 0.11, a, s.color, -0.08);
+        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : 0.058, 0.11, a, low ? red : s.color, -0.08);
         if (timed) this.arc(s, radius * 1.045, start + span * 0.16, span * 0.95, 0.055, 0.1, a, gold, 0.18);
         this.arc(s, radius * 1.01, start + span * 0.07, span * 0.9, 0.058, 0.09, a, paper, -0.14);
         this.arc(s, radius * 0.86, start - span * 0.12, span, 0.34, lift * 1.29, fade * 0.57, ink, 0.07);
         // Emit along the newly traversed portion, independent of frame rate.
-        while (s.count < 42 * reach) {
-          const angle = s.arc * (s.count / 42 - 0.5);
+        const beads = heavy ? 64 : 42;
+        while (s.count < beads * reach) {
+          const angle = s.arc * (s.count / beads - 0.5);
           p.copy(s.dir).applyAxisAngle(s.normal, angle);
           this.v.copy(s.pos).addScaledVector(p, s.radius * this.rand.range(0.72, 1.02));
           const fog = s.count++ % 4 === 0;
@@ -951,6 +1126,8 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'tell': {
+        // No actor-anchored telegraph can single out the real exit mid-feint.
+        if (s.id === this.bossActor && this.feintOpen) break;
         const kind = tell?.ninjaClass;
         if (tell && (tell.telegraph === 'rush' || tell.telegraph === 'fire')) {
           const span = 0.9 + t * t * 1.2;
@@ -1043,7 +1220,12 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  private clearWarnings(id: number) {
+    for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
+  }
   private endEncounter(id: number) {
+    this.clearWarnings(id);
+    this.portals.end(id);
     if (id !== this.bossActor) return;
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
@@ -1052,7 +1234,9 @@ export class InkVfx implements VfxSystem {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
     const a = this.actor(this.bossActor);
-    if (!a || a.hp <= 0 || !a.exposed) this.exposedAt = undefined;
+    this.feintOpen = this.portals.multiple(this.bossActor);
+    if (this.feintOpen || !a || a.hp <= 0 || !a.exposed) this.exposedAt = undefined;
+    if (this.feintOpen) return;
     if (!a || a.hp <= 0) return;
     if (a.anim === 'rush' && !this.rushing) {
       const from = Number.isFinite(this.bossFoot.x) ? this.bossFoot : a.pos;
@@ -1084,6 +1268,20 @@ export class InkVfx implements VfxSystem {
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
     this.encounters!.begin(time);
+    for (const w of this.warnings) {
+      if (!w.remaining) continue;
+      const caster = this.actor(w.owner);
+      if (caster && caster.hp <= 0) w.remaining = 0;
+      else w.draw(time, simDt, this.camera, this.stamps);
+    }
+    // Remember ids, not mutable snapshots: launch happens after hit dispatch.
+    for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
+    for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
+      this.launched.add(a.id);
+      this.p.copy(a.pos); this.p.y += 0.36;
+      this.scatter(this.p, up, 34, 7.4, 0.115, ink, Stamp.Brush, true);
+      this.scatter(this.p, up, 27, 6.4, 0.074, red, Stamp.Bead, true);
+    }
     const player = this.player;
     if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height);
     if (player?.phased) this.encounters!.veil(player.pos, player.height);
@@ -1109,7 +1307,7 @@ export class InkVfx implements VfxSystem {
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
       const timed = s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
-        || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut';
+        || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
       // a frame before the actual strike, or advance the seal during hit-stop.
@@ -1130,6 +1328,7 @@ export class InkVfx implements VfxSystem {
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
       if (s.age >= s.life && !liveBlade && !(s.type === 'trail' && projectiles)) {
+        if (s.type === 'appear') this.portals.close(s.id, s.portalId);
         if (portal) this.portalBurst(s);
         if (s.type === 'spawn') this.entrance(s, 1); // emit the last flecks even on a long frame
         s.life = 0; continue;
@@ -1198,7 +1397,7 @@ export class InkVfx implements VfxSystem {
       if (s.type === 'appear' && this.camera && (s.id !== this.bossActor || this.exposedAt === undefined)) {
         this.portalCue(c, w, h, s.pos, s.age / s.life, s.color === spectral ? 'spectral' : 'portal');
       }
-      if (s.type !== 'mark') continue;
+      if (s.type !== 'mark' || (s.id === this.bossActor && this.feintOpen)) continue;
       const p = project(s.pos); if (!p.visible) continue;
       const scale = 1.22 + 0.48 * Math.sin(Math.PI * unit(s.age * 4.5));
       c.save(); c.translate(p.x, p.y - 16); c.scale(scale, scale);

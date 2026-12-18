@@ -8,6 +8,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { FREE, ROOTED, type MotorDirective, type MotorView, type PlayerCombatModule } from '../shared/player';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
+import { LOCAL } from './motor';
 import { rig, type InputSpec, type Rig, jumpOnto } from './testkit';
 
 const DT = FIXED_DT;
@@ -159,7 +160,7 @@ describe('S-ascent (R1) and S-coyote/dash (R2)', () => {
     expect(r.events('jump').filter((e) => e.kind === 'wall').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('a fresh wall refills the double jump on a wall jump; a stale wall grants nothing but a slide', () => {
+  it('(v3.1, plan §10.4) a wall kick never refills the double jump (nor the air dash)', () => {
     const r = rig({ x: -42.5, y: 0, z: 74 });
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: Math.PI / 2 });
     r.run(4, { down: ['forward', 'jump'], yaw: Math.PI / 2 });
@@ -168,7 +169,7 @@ describe('S-ascent (R1) and S-coyote/dash (R2)', () => {
     r.until(() => r.p.motor.wallNormal !== null || r.p.motor.mode === 'air' && (r.p.body as unknown as { walls: unknown[] }).walls.length > 0, { down: ['forward'], yaw: Math.PI / 2 }, 60);
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: Math.PI / 2 });
     expect(r.events('jump').at(-1)?.kind).toBe('wall');
-    expect(r.p.body.airJumpAvailable).toBe(true); // refilled by a fresh wall
+    expect(r.p.body.airJumpAvailable).toBe(false); // spent, and no wall refills it
     expect(r.p.body.airDashAvailable).toBe(true); // never used this airtime
   });
 
@@ -209,15 +210,15 @@ describe('S-ascent (R1) and S-coyote/dash (R2)', () => {
     expect(r.events('jump').map((e) => e.kind)).toEqual(['double']);
     // natural detach: within wallCoyote a jump is a wall jump; one frame after it expired it is not
     const k = (n: number) => {
-      const q = rig({ x: 34.6, y: 2.5, z: 90 }, { settle: 0 });
+      const q = rig({ x: 34.6, y: 2.8, z: 90 }, { settle: 0 }); // (high enough to still be airborne after kickCoyote)
       q.run(10, { down: ['forward'], yaw: EAST });
       q.until(() => q.p.motor.mode === 'air', { down: ['back'], yaw: EAST }, 30); // pull away: wall stick runs out
       q.run(n, { down: ['back'], yaw: EAST });
       q.step({ down: ['jump'], pressed: ['jump'] });
       return q.events('jump').map((e) => e.kind)[0];
     };
-    expect(k(Math.round(MOVE.wallCoyote / DT) - 2)).toBe('wall');
-    expect(k(Math.round(MOVE.wallCoyote / DT) + 1)).toBe('double');
+    expect(k(Math.round(LOCAL.kickCoyote / DT) - 2)).toBe('wall');
+    expect(k(Math.round(LOCAL.kickCoyote / DT) + 1)).toBe('double');
   });
 });
 
@@ -402,7 +403,9 @@ describe('S-sneak, S-latch, S-reset', () => {
     expect(r.p.body.sprintHeld).toBe(true);
     r.until(() => r.p.motor.grounded, { down: ['forward', 'sprint'] }, 120);
     r.run(30, { down: ['forward', 'sprint'] });
-    expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
+    // (≥ sprint speed: the long jump's slide boost is kept for the flow window — a chain keeps its speed)
+    expect(r.p.vel.z).toBeGreaterThanOrEqual(MOVE.sprintSpeed - 0.05);
+    expect(r.p.vel.z).toBeLessThanOrEqual(MOVE.slideMaxSpeed);
     // slide → back to sprint (X held)
     r.step({ down: ['forward', 'sprint', 'sneak'], pressed: ['sneak'] });
     r.until(() => r.p.motor.mode === 'ground', { down: ['forward', 'sprint'] }, 120);

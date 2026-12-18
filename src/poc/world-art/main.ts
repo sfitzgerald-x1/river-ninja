@@ -1,10 +1,13 @@
 import * as T from 'three';
 import { FlyCamera, ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { DecorKind } from '../../core/contract';
+import type { CharacterView, DecorKind } from '../../core/contract';
 import { Rng, dirFromYawPitch } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { GateController } from '../../core/gates';
+import { InkVfx } from '../../render/vfx';
 import { buildRiverValley } from '../../world';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
@@ -13,6 +16,7 @@ import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
 
+const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
@@ -132,6 +136,17 @@ if (valley === 'autumn') {
     id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: i === 5 ? 428 : 422+i,
   }));
 }
+// Repeatable chase-distance run across three clumps of the authored bench
+// grove. Strip only the old collision fixtures until World drops them.
+const sprint = valley === 'sprint';
+if (sprint) level.solids = level.solids.filter(s => s.material !== 'bamboo' || s.tag !== 'trunk');
+const runner: CharacterView = {
+  id:1,kind:'player',pos:{x:129.05,y:20,z:25},vel:{x:0,y:0,z:6.5},yaw:0,anim:'sprint',animTime:0,
+  animProgress:0,comboIndex:0,charge:0,grounded:true,wallNormal:null,climbDir:null,height:1.7,
+  hp:100,maxHp:100,invulnerable:false,hitFlash:0,awareness:'unaware',hidden:false,aim:null,targetId:null,
+};
+const runners = [runner];
+let bend = !query.has('rigid');
 const fixtureGrove=query.get('fixture')==='1';
 if (fixtureGrove && (valley === 'thicket' || valley === 'canopy' || valley === 'path')) {
   // Isolated World spacing study. Scatter around a winding aisle, leaving
@@ -167,11 +182,19 @@ if ((valley === 'ivy' || valley==='vine-route') && !vine && ivyZone) {
 }
 // Optional fixture for pre-gate valley revisions, where entrance 0 is the throat.
 if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= fort.entrances[0];
-world.init(level, stage.scene, stage.renderer);
+const sim = kit ? new Sim(level) : undefined;
+const doors = sim && new GateController(sim);
+const vfx = sim && new InkVfx();
+world.init(level, stage.scene, stage.renderer, sim?.events);
+if (sim && vfx) {
+  sim.events.on('gate', ({fortId, closed, seal}) => seal ? world.setSealOpen(fortId) : world.setGateClosed(fortId, closed));
+  vfx.init(stage.scene, stage.camera); vfx.attach(sim.events);
+}
+let claimed = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(kit ? ['G / V previous / next landmark · Q summit · R reset'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -183,6 +206,8 @@ const cube = new T.EdgesGeometry(unit), lines = new T.LineBasicMaterial({ color:
 unit.dispose();
 const boxes = level.solids.map(s => s.box);
 for (const fort of level.forts) if (fort.gate) boxes.push(fort.gate);
+const sealStart = boxes.length;
+for (const fort of level.forts) if (fort.seal) boxes.push(...fort.seal);
 for (const { min, max } of boxes) {
   const box = new T.LineSegments(cube, lines);
   box.position.addVectors(min, max).multiplyScalar(.5);
@@ -212,7 +237,8 @@ function showSample(view: number) {
   void loadRig();
 }
 async function loadRig() {
-  preview = true; overlay.classList.add('hidden');
+  preview = true;
+  if (!sprint) overlay.classList.add('hidden');
   if (sample || loading) return;
   loading = true;
   try {
@@ -236,7 +262,7 @@ const stops: Record<string, [number, number, number, number]> = {
   fort: [120, 72, .10, -.015], gate: [122, 85, 0, .02],
   gorge: [9, 175, -.32, .08], falls: [6.5, 195, -.25, .26], plateau: [8, 237, -2.85, -.15],
 };
-const physics = valley ? new PhysicsWorld(level) : null;
+const physics = sim?.physics ?? (valley ? new PhysicsWorld(level) : null);
 let stop = 0;
 function visit(name: string) {
   overlay.classList.add('hidden');
@@ -301,6 +327,11 @@ function visit(name: string) {
   void loadRig();
 }
 function reset() {
+  if (sprint) {
+    runner.animTime = 0;
+    frame(127.64,22.15,21.6,.36,-.26,59);
+    void loadRig(); return;
+  }
   if (valley) return visit(valley);
   frame(-10.7, 3.32, 40.9, 1.012, .016, 61); overlay.classList.remove('hidden');
 }
@@ -308,8 +339,32 @@ reset();
 window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
-  if (valley) {
+  if (sprint && e.code === 'KeyB') { bend = !bend; return; }
+  if (sprint && !['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
+  if (valley && !sprint) {
     const names = Object.keys(kit ? ascentViews : stops);
+    if (sim && doors) {
+      const { id: fortId, bossSpawnId: enemyId, name, shrine } = level.forts[0];
+      if (e.code === 'KeyF') {
+        if (doors.isSealed(fortId)) sim.events.emit('bossDefeated', { fortId, enemyId, boss:'banditKing' });
+        closed = false;
+        return;
+      }
+      if (e.code === 'KeyB') {
+        if (shrine && !doors.isSealed(fortId) && !claimed) {
+          sim.events.emit('abilityUnlocked', { id:'berserk', pos:shrine }); claimed = true;
+        }
+        return;
+      }
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        if (!doors.isSealed(fortId)) return;
+        if (closed) sim.events.emit('bossDisengaged', { fortId, enemyId });
+        else sim.events.emit('bossEngaged', { fortId, enemyId, name });
+        doors.step(); closed = doors.isClosed(fortId);
+        return;
+      }
+    }
     switch (e.code) {
       case 'Tab':
         e.preventDefault(); closed = !closed;
@@ -355,7 +410,17 @@ stage.renderer.setAnimationLoop(t => {
   if (walking) cam.position.y = terrain.height(cam.position.x, cam.position.z) + 1.62;
   if (sample) {
     sample.rig.visible = preview;
-    if (preview) {
+    if (sprint && preview) {
+      runner.animTime = (runner.animTime + dt) % 2.6;
+      const p = runner.pos;
+      p.z = 25 + runner.animTime * runner.vel.z;
+      p.y = terrain.height(p.x,p.z);
+      sample.rig.position.copy(p); sample.rig.rotation.y = 0;
+      sample.advance(dt);
+      const eyeZ = p.z - 3.4, eyeY = p.y + 2.15;
+      cam.target.z += eyeZ - cam.position.z; cam.target.y += eyeY - cam.position.y;
+      cam.position.z = eyeZ; cam.position.y = eyeY;
+    } else if (preview) {
       sample.rig.position.copy(pose);
       sample.rig.rotation.y = pose.yaw;
       if (keys.has('KeyB')) sample.advance(dt * .5);
@@ -364,13 +429,14 @@ stage.renderer.setAnimationLoop(t => {
   stage.applyCamera(cam);
   // Suppress distant, through-mountain boxes in the much larger real valley.
   if (edges.visible) edges.children.forEach((box, i) => {
-    if (i >= level.solids.length && !closed) { box.visible = false; return; }
+    if (i >= level.solids.length && !(i >= sealStart ? doors?.isSealed(level.forts[0].id) : closed)) { box.visible = false; return; }
     if (!valley) return;
     const { min, max } = boxes[i];
     const { x, y, z } = cam.position;
     box.visible = x >= min.x - 34 && x <= max.x + 34 && y >= min.y - 34 && y <= max.y + 34 && z >= min.z - 34 && z <= max.z + 34;
   });
-  world.update(stage.camera, t / 1000, dt);
+  world.update(stage.camera, t / 1000, dt, sprint && bend && preview && sample ? runners : emptyViews);
+  vfx?.update(dt, emptyViews, t / 1000);
   if (ink) post.render(stage.renderer, stage.scene, stage.camera, t / 1000);
   else stage.renderer.render(stage.scene, stage.camera);
   if (stats) {
@@ -390,7 +456,7 @@ if (import.meta.hot) {
     stage.renderer.setAnimationLoop(null);
     if (document.pointerLockElement === stage.canvas) document.exitPointerLock();
     controller.abort();
-    sample?.dispose();
+    sample?.dispose(); vfx?.dispose(); sim?.events.clear();
     edges.removeFromParent(); cube.dispose(); lines.dispose();
     world.dispose(); post.dispose(); stage.renderer.dispose();
   });

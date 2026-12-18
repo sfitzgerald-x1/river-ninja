@@ -834,6 +834,21 @@ describe('separation', () => {
     expect(separationPush(c, boss)).toEqual({ x: 0, y: 0, z: 0 });
     expect(separationPush(c, nearBoss).z).toBeCloseTo(14, 5); // it takes nearly the whole 0.4 m correction: capped at maxSpeed
   });
+  it('a vanished actor (noBodyContact) pushes nobody and is pushed by nobody; contact returns with its body', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const boss = new TrainingDummy({ id: 60, pos: AT(-15, 0.05), kind: 'shogun', hp: 320 }); // 5 cm from the player
+    sim.add(boss);
+    settle(5);
+    p.pos.y = boss.pos.y;
+    const c = { ...ctx(), actors: [p, boss] };
+    expect(Math.hypot(separationPush(c, p).x, separationPush(c, p).z)).toBeGreaterThan(1);
+    Object.defineProperty(boss, 'noBodyContact', { value: true, configurable: true });
+    expect(separationPush(c, p)).toEqual({ x: 0, y: 0, z: 0 });
+    expect(separationPush(c, boss)).toEqual({ x: 0, y: 0, z: 0 });
+    Object.defineProperty(boss, 'noBodyContact', { value: false, configurable: true });
+    expect(Math.hypot(separationPush(c, p).x, separationPush(c, p).z)).toBeGreaterThan(1);
+  });
   it('nobody runs through a body: a sprinting player is stopped by a ninja and by the shogun; a roll passes through', () => {
     const { sim, settle } = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });
@@ -858,5 +873,18 @@ describe('separation', () => {
     sim.step(scriptedInput(['forward'], ['dodge']), FIXED_DT);
     for (let i = 0; i < 16; i++) sim.step(scriptedInput(['forward']), FIXED_DT);
     expect(p.pos.z).toBeGreaterThan(bz - 0.6); // inside / past his body during the i-frames
+  });
+});
+
+describe('ink caches: PlayerActor.heal', () => {
+  it('heals a living player by up to the pips asked, never above the maximum, and says how much', () => {
+    const p = new StubPlayer({ spawn: { x: 0, y: 0, z: 0 } });
+    expect(p.heal(1)).toBe(0); // full HP: nothing healed, so the game keeps the cache
+    p.health.hp = p.health.max - 2;
+    expect(p.heal(1)).toBe(1);
+    expect(p.heal(3)).toBe(1); // only one pip was missing
+    expect(p.hp()).toBe(p.maxHp());
+    p.health.hp = 0;
+    expect(p.heal(1)).toBe(0); // a dead player is not healed
   });
 });

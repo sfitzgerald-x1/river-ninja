@@ -20,8 +20,9 @@
 // HAZARDS: 'deepWater' and 'killVolume' cost PLAYER.hazardDamage pips and return the player to the last safe ground
 // (dead only at 0 HP) — they are not an instant kill.
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
-// ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS (still held ≥ MOVE.sprintHold → sprint), sprint = X,
-// sneak / slide = C or Ctrl, attack = LMB / F, throw = RMB / R, interact (assassinate) = E, lock = Q / MMB.
+// ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS / gamepad B (Shift still held ≥ MOVE.sprintHold →
+// sprint), sneak / slide = C or Ctrl, attack = LMB (assassinate when the prompt shows), heavy = RMB / gamepad RB,
+// throw = E, lock = Q / MMB, abilities = X (Berserk) / R (Fire) / F (Phase). `interact` is gamepad-only and unused.
 import type { AbilityId, AbilityView, Actor, AnimState, ControlCue, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
@@ -310,6 +311,12 @@ export interface PlayerActor extends Actor {
   grantAbility?(id: AbilityId): void;
   clearAbilities?(): void;
   restore?(ctx: SimContext): void;
+  /**
+   * Optional (ink caches, plan §11.11): heal a LIVING player by up to `pips`, never above the maximum. Returns the
+   * pips actually healed (0 at full HP or when dead), so the game spends the pickup and emits `pickup` only when
+   * the return value is > 0. No event is emitted by the player.
+   */
+  heal?(pips: number): number;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>

@@ -3,20 +3,29 @@ import type { CharacterView, HudView } from '../../core/contract';
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
   'shuriken' | 'boss' | 'player' | 'affordances'>;
 
-type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence'>;
+type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
+type Lesson = 'heavy' | 'throw';
 
 // Proximity is only a teaching cue. Combat decides eligibility, line of sight and aim.
-export function encounter(hud: Pick<TouchHud, 'boss' | 'lockOn' | 'affordances'> & { player?: Contact }, views?: readonly Contact[]) {
-  if (hud.boss || hud.lockOn || hud.affordances?.includes('throw')) return true;
+export function encounter(
+  hud: Pick<TouchHud, 'boss' | 'lockOn' | 'affordances'> & { player?: Contact },
+  views?: readonly Contact[],
+  allowHeavy = true,
+): Lesson | null {
+  let lesson: Lesson | null = hud.boss || hud.lockOn || hud.affordances?.includes('throw') ? 'throw' : null;
   const player = hud.player;
-  if (!views || !player || (player.presence ?? 1) < 0.95) return false;
+  if (!views || !player || (player.presence ?? 1) < 0.95) return lesson;
   const p = player.pos;
   for (const v of views) {
     if (v.kind === 'player' || v.hp <= 0 || v.presence === 0) continue;
     const dx = v.pos.x - p.x, dy = v.pos.y - p.y, dz = v.pos.z - p.z;
-    if (dx * dx + dy * dy + dz * dz <= 18 * 18) return true;
+    if (dx * dx + dy * dy + dz * dz > 18 * 18) continue;
+    // Once Heavy has been taught, the same guard can teach the general throw lesson.
+    if (!allowHeavy) return 'throw';
+    if (v.kind === 'ninja' && v.ninjaClass === 'heavy') return 'heavy';
+    lesson = 'throw';
   }
-  return false;
+  return lesson;
 }
 
 /** Only one cue at a time. Neither owns a touch; the strike wash is part of the look area. */
@@ -24,7 +33,8 @@ export class CombatHints {
   private readonly count = document.createElement('span');
   private readonly hint = document.createElement('span');
   private ammo = -1;
-  private taught = false;
+  private taught = { heavy: false, throw: false };
+  private lesson: Lesson | null = null;
   private until = 0;
   private prompt: string | null = null;
 
@@ -36,13 +46,14 @@ export class CombatHints {
     button.after(this.hint);
   }
 
-  thrown() {
-    this.taught = true;
-    if (this.until) this.hideThrow();
+  used(action: Lesson) {
+    if (action === 'throw') this.taught.throw = true;
+    if (this.lesson === action) this.hideLesson();
   }
 
-  private hideThrow() {
-    this.until = 0;
+  private hideLesson() {
+    this.lesson = null;
+    this.hint.classList.remove('heavy');
     this.hint.hidden = true;
   }
 
@@ -56,18 +67,21 @@ export class CombatHints {
     if (this.prompt !== hud.prompt) {
       this.prompt = hud.prompt;
       const strike = !!this.prompt && /assassinate|plunge/i.test(this.prompt);
-      this.until = 0;
+      this.hideLesson();
       this.hint.classList.toggle('strike', strike);
       this.hint.hidden = !strike;
       if (strike) this.hint.textContent = 'Tap — Assassinate';
     }
     if (this.prompt) return;
-    if (this.until && (!this.ammo || performance.now() >= this.until)) this.hideThrow();
-    if (!this.taught && this.ammo > 0 && encounter(hud, views)) {
-      this.taught = true;
-      this.until = performance.now() + 5000;
-      this.hint.textContent = 'Tap to throw (auto-aims)';
-      this.hint.hidden = false;
-    }
+    if (this.lesson && (performance.now() >= this.until || (this.lesson === 'throw' && !this.ammo))) this.hideLesson();
+    if (this.lesson === 'heavy' || (this.taught.heavy && (this.taught.throw || !this.ammo))) return;
+    const next = encounter(hud, views, !this.taught.heavy);
+    if (!next || this.taught[next] || (next === 'throw' && !this.ammo)) return;
+    this.taught[next] = true;
+    this.lesson = next;
+    this.until = performance.now() + 5000;
+    this.hint.classList.toggle('heavy', next === 'heavy');
+    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto-aims)';
+    this.hint.hidden = false;
   }
 }

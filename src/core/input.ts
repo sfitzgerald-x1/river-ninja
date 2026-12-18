@@ -40,7 +40,7 @@ const PADMAP: Partial<Record<number, Action>> = {
   2: 'interact',
   3: 'throw',
   4: 'sneak',
-  5: 'dodge',
+  5: 'heavy', // RB: the heavy stroke (B still dodges)
   6: 'sneak',
   7: 'attack',
   9: 'pause',
@@ -157,14 +157,14 @@ export class Input {
           // unsupported, headless): then clicks still fight, so the mouse never feels dead.
           if (now() - this.lockFailedAt > 1500) return;
         }
-        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
+        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'heavy' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         e.preventDefault();
         this.mouseHeld[a] = true;
         this.refresh(a);
       });
       on(window, 'mouseup', (e) => {
-        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;
+        const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'heavy' : e.button === 1 ? 'lock' : null;
         if (!a) return;
         this.mouseHeld[a] = false;
         this.refresh(a);
