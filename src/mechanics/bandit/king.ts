@@ -153,6 +153,8 @@ export interface KingOptions {
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
+/** The physics' ground skin: a grounded body's feet rest this far above its support (core physics EPS). */
+const GROUND_SKIN = 0.001;
 
 export class BanditKing implements BossActor {
   readonly id: number;
@@ -1142,7 +1144,9 @@ export class BanditKing implements BossActor {
    * by a small tolerance, so the ground he stands on never counts (K8b.7).
    */
   private clearanceBox(x: number, feetY: number, z: number): Box3 {
-    const b = bodyBox({ pos: { x, y: feetY, z }, radius: KING_R, height: KING_H });
+    // at the height that will be PUBLISHED: the support plus the physics' ground skin (core EPS, 1 mm) the grounding
+    // step adds — so an exact fit is a wall, never a 1 mm overlap (K8b.8)
+    const b = bodyBox({ pos: { x, y: feetY + GROUND_SKIN, z }, radius: KING_R, height: KING_H });
     return { min: { x: b.min.x, y: b.min.y + 0.02, z: b.min.z }, max: { ...b.max } };
   }
   /** Where the obstacle that stopped him is: its nearest point at his chest / head height (or the riser's top edge). */
