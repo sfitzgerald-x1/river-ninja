@@ -39,7 +39,8 @@ scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
-  'G climb · B archer · P phantom',
+  'G climb · J wall kick + dive · B archer · P phantom',
+  'H heavy · I ink entry · K camp',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
 stage.onResize((w, h, dpr) => {
@@ -63,7 +64,10 @@ const states: AnimState[] = [
   'wallRun',
   'wallRunUp',
   'wallSlide',
+  'wallCling',
   'wallJump',
+  'dropAttack',
+  'dropLand',
   'climb',
   'ledgeHang',
   'mantle',
@@ -148,6 +152,22 @@ document.querySelector('#prev')!.addEventListener('click', () => change(select.s
 window.addEventListener('keydown', (e) => {
   if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
   switch (e.code) {
+    case 'KeyJ':
+      change(0);
+      study = 'kick';
+      focus = 0;
+      orbit = 1.18;
+      zoom = 1;
+      break;
+    case 'KeyH':
+    case 'KeyI':
+    case 'KeyK':
+      change(0);
+      study = e.code === 'KeyH' ? 'heavy' : e.code === 'KeyI' ? 'spawn' : 'camp';
+      focus = study === 'spawn' ? 0 : 1;
+      orbit = 0;
+      zoom = 1;
+      break;
     case 'KeyG':
     case 'KeyB':
     case 'KeyP':
@@ -243,12 +263,21 @@ function view(kind: CharacterKind, i: number): CharacterView {
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
   const yaw =
-    study === 'archer'
-      ? 1.21 + flip
-      : study === 'phantom'
-        ? 0.8 + flip
-        : (running ? theta + Math.PI / 2 : atContact ? (b ? -Math.PI / 2 : Math.PI / 2) : [0.609, -0.39, -0.221][i]) +
-          flip;
+    study === 'heavy'
+      ? 0.71 + flip
+      : study === 'camp'
+        ? -0.45 + flip
+        : study === 'archer'
+          ? 1.21 + flip
+          : study === 'phantom'
+            ? 0.8 + flip
+            : (running
+                ? theta + Math.PI / 2
+                : atContact
+                  ? b
+                    ? -Math.PI / 2
+                    : Math.PI / 2
+                  : [0.609, -0.39, -0.221][i]) + flip;
   const f = forwardFromYaw(yaw),
     r = rightFromYaw(yaw);
   const speed =
@@ -271,7 +300,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const wallNormal =
     anim === 'wallRun'
       ? r
-      : ['wallRunUp', 'wallSlide', 'wallJump', 'climb', 'ledgeHang'].includes(anim)
+      : ['wallRunUp', 'wallSlide', 'wallCling', 'wallJump', 'climb', 'ledgeHang'].includes(anim)
         ? { x: -f.x, y: 0, z: -f.z }
         : null;
   const tells = b ? (['sweep', 'slam', 'thrust', 'slash'] as const) : (['slash', 'throw'] as const);
@@ -290,7 +319,10 @@ function view(kind: CharacterKind, i: number): CharacterView {
     comboIndex: Math.floor(t / 1.19) % 3,
     charge: charge.valueAsNumber / 100,
     grounded:
-      pos.y === 0 && !['jump', 'doubleJump', 'fall', 'climb', 'wallRun', 'wallRunUp', 'wallJump'].includes(anim),
+      pos.y === 0 &&
+      !['jump', 'doubleJump', 'fall', 'climb', 'wallRun', 'wallRunUp', 'wallCling', 'wallJump', 'dropAttack'].includes(
+        anim,
+      ),
     wallNormal,
     climbDir: { x: 0.35, y: 0.93 },
     height: low ? CROUCH_HEIGHT : BODY_SIZE[kind].height,
@@ -311,7 +343,63 @@ function view(kind: CharacterKind, i: number): CharacterView {
     v.vel.y = direction * 1.42;
     v.climbDir = { x: 0, y: direction };
   }
-  if (study === 'archer') {
+  if (study === 'kick') {
+    // Half speed: alternate the quick hit recovery and the longer miss.
+    const u = (t * 0.5) % 2;
+    const recovery = Math.floor(t / 4) % 2 ? 0.55 : 0.25;
+    const leg = clamp(u - 0.35, 0, 0.4);
+    const dive = clamp((u - 0.75) / 0.36, 0, 1);
+    const phases = [
+      ['wallCling', 0.35],
+      ['wallJump', 0.75],
+      ['dropAttack', 1.11],
+      ['dropLand', 1.11 + recovery],
+      ['idle', 2],
+    ] as const;
+    let from = 0;
+    for (const [action, until] of phases) {
+      if (u < until) {
+        v.anim = action;
+        v.animTime = u - from;
+        v.animProgress = v.animTime / (until - from);
+        break;
+      }
+      from = until;
+    }
+    v.wallNormal = u < 0.35 ? { x: 0, y: 0, z: 1 } : null;
+    v.yaw = u < 0.35 ? Math.PI : 0;
+    v.grounded = u >= 1.11;
+    v.pos.y = (1.2 + 8 * leg - 10 * leg * leg) * (1 - dive);
+    v.pos.z = 5 * leg + dive * 0.45;
+    v.vel.z = v.anim === 'wallJump' ? 5 : v.anim === 'dropAttack' ? 1.25 : 0;
+    v.vel.y = v.anim === 'wallJump' ? 8 - 20 * leg : v.anim === 'dropAttack' ? -2.8 / 0.36 : 0;
+  } else if (study === 'heavy') {
+    v.ninjaClass = 'heavy';
+    v.height = 2.05;
+    // Slow the strikes in this in-place study to show the two-hand grip.
+    const cycle = t % 18;
+    const k = (['slam', 'sweep', 'thrust', 'slash'] as const)[Math.floor(cycle / 3.6)];
+    const u = cycle % 3.6;
+    if (cycle >= 14.4) {
+      v.anim = u < 1.6 ? 'walk' : u < 2 ? 'alerted' : 'stagger';
+      v.animTime = u < 1.6 ? u : u < 2 ? u - 1.6 : u - 2;
+      v.animProgress = v.animTime / (v.anim === 'alerted' ? 0.4 : 1.6);
+      if (v.anim === 'walk') v.vel = { x: 3.2 * f.x, y: 0, z: 3.2 * f.z };
+    } else {
+      v.anim = u < 0.85 ? 'idle' : u < 1.85 ? 'windup' : u < 2.32 ? (k === 'slash' ? 'shove' : k) : 'recover';
+      v.telegraph = v.anim === 'windup' ? k : undefined;
+      v.animTime = u < 0.85 ? u : u < 1.85 ? u - 0.85 : u < 2.32 ? u - 1.85 : u - 2.32;
+      v.animProgress = v.animTime / (u < 0.85 ? 0.85 : u < 1.85 ? 1 : u < 2.32 ? 0.47 : 1.28);
+      v.comboIndex = 0;
+    }
+  } else if (study === 'spawn') {
+    v.presence = clamp(((t % 2.35) - 0.23) / 1.15, 0, 1);
+  } else if (study === 'camp') {
+    const u = t % 4;
+    v.anim = u < 2.45 ? 'sit' : u < 3.15 ? 'standUp' : 'alerted';
+    v.animTime = u < 2.45 ? u : u < 3.15 ? u - 2.45 : u - 3.15;
+    v.animProgress = v.animTime / (u < 2.45 ? 2.45 : u < 3.15 ? 0.7 : 0.85);
+  } else if (study === 'archer') {
     const u = t % 2;
     const aim = [0, 0.38, -0.36][Math.floor(t / 2) % 3];
     v.ninjaClass = 'archer';
@@ -347,9 +435,15 @@ function frame(now: number) {
   const selected = indices.length === 1 ? views[0] : undefined;
   for (const ring of rings) ring.visible = paired;
   const contact =
-    selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
-  wall.visible = !!contact;
-  if (contact) {
+    study !== 'kick' &&
+    selected &&
+    ['wallRun', 'wallRunUp', 'wallSlide', 'wallCling', 'climb'].includes(selected.anim) &&
+    selected.wallNormal;
+  wall.visible = !!contact || study === 'kick';
+  if (study === 'kick') {
+    wall.position.set(views[0].pos.x, 1.94, -BODY_SIZE.player.radius);
+    wall.rotation.y = 0;
+  } else if (contact) {
     wall.position.copy(selected.pos).addScaledVector(contact, -BODY_SIZE[selected.kind].radius);
     wall.position.y = selected?.anim === 'climb' ? 1.94 : 0.83;
     wall.rotation.y = yawOf(contact);
@@ -357,7 +451,7 @@ function frame(now: number) {
   for (const s of shade) s.visible = false;
   for (const v of views) {
     const s = shade[v.id - 1];
-    s.visible = !contact && (v.presence ?? 1) === 1;
+    s.visible = !contact && (v.presence ?? 1) === 1 && (study !== 'kick' || v.pos.y < 0.4);
     s.position.set(v.pos.x, 0, v.pos.z);
   }
   cast.sync(views, dt, time);
@@ -385,16 +479,29 @@ function frame(now: number) {
     running
       ? 1.08 + views[0].pos.y * 0.52
       : selected
-        ? (b ? 1.32 : 0.796) + (selected.anim === 'climb' ? selected.pos.y : 0)
+        ? (study === 'heavy' ? 1.55 : b ? 1.32 : 0.796) + (selected.anim === 'climb' ? selected.pos.y : 0)
         : 1.241,
     selected?.pos.z ?? 0,
   );
+  if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : paired ? 7.38 : 8.78) *
+    (running
+      ? 5.97
+      : selected
+        ? study === 'heavy'
+          ? 8.53
+          : study === 'kick'
+            ? 7.44
+            : b
+              ? 8.27
+              : 5.42
+        : paired
+          ? 7.38
+          : 8.78) *
     zoom *
-    Math.max(1, (selected || paired ? 1.04 : 1.72) / camera.aspect);
+    Math.max(1, (study === 'spawn' ? 1.5 : selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
     orbit +
     (running
@@ -430,24 +537,30 @@ function frame(now: number) {
       return;
     c.fillStyle = '#201e21';
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
-    c.fillText(v.ninjaClass ? display(v.ninjaClass) : names[indices[i]], x, y);
+    c.fillText(study === 'heavy' ? 'Gate Samurai' : v.ninjaClass ? display(v.ninjaClass) : names[indices[i]], x, y);
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
     const action =
-      (v.presence ?? 1) < 1
-        ? v.anim === 'idle'
-          ? 'Vanish'
-          : 'Appear'
-        : v.ninjaClass === 'archer' && v.anim === 'bowDraw'
-          ? v.animProgress < 0.48
-            ? 'Draw'
-            : 'Aim'
-          : v.anim === 'swipe'
-            ? `Sword · ${v.comboIndex + 1} / 3`
-            : v.anim === 'alerted' && b
-              ? 'Phase roar'
-              : display(v.anim);
+      study === 'spawn'
+        ? 'Ink entry'
+        : study === 'heavy' && v.telegraph
+          ? `Windup · ${v.telegraph === 'slash' ? 'shove' : v.telegraph}`
+          : study === 'kick' && v.anim === 'dropLand'
+            ? `Drop land · ${Math.floor((time - start) / 4) % 2 ? 'miss' : 'hit'}`
+            : (v.presence ?? 1) < 1
+              ? v.anim === 'idle'
+                ? 'Vanish'
+                : 'Appear'
+              : v.ninjaClass === 'archer' && v.anim === 'bowDraw'
+                ? v.animProgress < 0.48
+                  ? 'Draw'
+                  : 'Aim'
+                : v.anim === 'swipe'
+                  ? `Sword · ${v.comboIndex + 1} / 3`
+                  : v.anim === 'alerted' && b
+                    ? 'Phase roar'
+                    : display(v.anim);
     c.fillText(action.toUpperCase(), x, y + 24);
     c.letterSpacing = '0px';
   });

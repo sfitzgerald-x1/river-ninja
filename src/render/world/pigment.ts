@@ -66,7 +66,12 @@ const cast = `
   // Welded solids have fragment normals only. Offset the shadow lookup
   // toward the light and above the cap, without moving the visible geometry.
   #ifdef WELDED
-    worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
+    if (abs(finish-8.)<.5) {
+      // Contact under the bridge rail needs a different depth offset from
+      // vertical masonry. Keep the deck's ordinary, unglazed wash.
+      worldPosition.xyz+=vec3(0.,.047,0.)-sun*.073;
+      finish=0.;
+    } else worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
   #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
@@ -74,7 +79,7 @@ const shadowFragment = `
   #include <common>
   #include <packing>
   #include <shadowmap_pars_fragment>
-  uniform bool receiveShadow;
+  #include <lights_pars_begin>
   #include <shadowmask_pars_fragment>
   vec3 shadowTint() {
     float range=distance(cameraPosition,p);
@@ -166,6 +171,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float marks=fine.b*(.68+edge*.53)+max(.0,.5-f.g)*.98;
           col=mix(col,vec3(.035,.045,.045),min(.92,marks));
           col=mix(col,vec3(.83,.21,.18),petals*smoothstep(.42,.68,fine.b));
+          // Keep the route pale. In the hollows the moss pools in broad,
+          // torn islands, breaking into ochre scree at the base of a slope.
+          float bank=smoothstep(.018,.19,1.-N.y);
+          float lichen=smoothstep(.014,.224,pool-.67*grain+.17*bank+.27*(fine.g-.5));
+          float shale=smoothstep(.36,.69,fine.b+.32*f.r);
+          col=mix(col,vec3(.084,.156,.086),lichen*(.43+.26*bank)*(1.-road));
+          col=mix(col,vec3(.43,.325,.202),bank*shale*.64*(1.-road));
           col=mix(col,vec3(.15,.215,.257),slope);
           col*=ground.r;
         #endif
@@ -174,6 +186,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
         #else
+          if (finish>8.5) col.r=.165;
           float grey=dot(col,vec3(.27,.63,.10));
           if(col.r < col.g*3. || col.r < .18) col=mix(vec3(grey)*vec3(.94,.98,1.),col,.21);
           vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
@@ -204,6 +217,54 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>8.5) {
+            // Split slate: tilted bedding planes, pale fracture lips and a
+            // broken edge of celadon where the cap collects moisture.
+            vec2 bed=vec2(across*.42,p.y*1.43+p.x*.32-p.z*.23+grain*.55);
+            vec3 seams=texture2D(field,bed).rgb;
+            float split=smoothstep(.38,.68,seams.b+.19*seams.g);
+            float moss=smoothstep(.45,.72,seams.r+.57*pool+.17*N.y);
+            paperInk=vec3(.21,.26,.285)*(.66+.51*seams.g-.53*split);
+            paperInk+=vec3(.31,.29,.24)*smoothstep(.61,.78,seams.g);
+            paperInk=mix(paperInk,vec3(.115,.173,.104)*(.61+seams.g),moss*.57);
+            paperInk*=.38+smoothstep(-.34,.51,N.y+.62*dot(N,sun));
+            // Ink the rim as a succession of angled facets. Their mineral
+            // highlights break over the shoulder, even on a flat landing.
+            float value=tint.r+.22*(seams.g-.5)+.27*grain;
+            float crown=smoothstep(.21,.47,value);
+            float fissure=smoothstep(.042,.19,value);
+            paperInk*=.56+.61*crown;
+            paperInk+=vec3(.14,.17,.16)*smoothstep(.61,.99,N.y)*crown*(1.-split);
+            paperInk+=vec3(.12,.14,.11)*smoothstep(.47,.77,value)*(1.-split);
+            paperInk*=.19+.81*fissure;
+            float verdigris=smoothstep(.49,.81,seams.g+.32*pool+.17*grain);
+            paperInk=mix(paperInk,vec3(.13,.19,.084)*(.5+grain),verdigris*.83);
+            // Bedding runs diagonally across the crown and down the outer
+            // plates, with a soft elliptical shoulder cut by darker shelves.
+            vec2 local=abs(tint.gb*2.-1.);
+            vec2 slate=vec2(.62*p.x-.45*p.z,.37*p.x+.59*p.z+.44*p.y);
+            vec3 fault=texture2D(field,slate*vec2(.12,.41)).rgb;
+            float band=fract(slate.y+.48*fault.r+.23*grain);
+            float shelf=smoothstep(.36,.52,band)*(1.-smoothstep(.52,.86,band));
+            float shoulder=smoothstep(.55,1.22,length(local)+.25*(fault.g-.5)-.16*shelf);
+            // Split the bedding along a second, steeper fault. Angled lips
+            // cross the corners independently of the collider's four edges.
+            vec2 cut=vec2(slate.x*1.36+.41*slate.y,slate.y*2.91)-.32*p.y;
+            cut+=.14*abs(fract(cut.yx*.81)-.5)+.2*fault.gr+.06*grain;
+            float ledge=fract(cut.y+.54*abs(fract(cut.x)-.5));
+            float vein=abs(ledge-.52);
+            float splitEdge=smoothstep(.003,.02+fwidth(cut.y),vein);
+            float chip=step(.52,ledge)*(1.-smoothstep(.52,.75,ledge));
+            vec3 mineral=mix(vec3(.066,.084,.104),vec3(.27,.285,.25),fault.g);
+            mineral*=.52+.32*seams.r+.48*shelf+.32*ledge;
+            mineral*=1.-.78*shoulder;
+            mineral+=vec3(.11,.105,.079)*smoothstep(.84,.97,band)*fault.g;
+            paperInk=mix(paperInk,mineral,smoothstep(.15,.73,N.y)*.83);
+            paperInk*=.56+.34*shelf+.29*fault.g;
+            paperInk+=vec3(.31,.295,.23)*chip*(.39+.7*shoulder)*seams.g;
+            paperInk*=.27+.73*splitEdge;
+            float crack=abs(fract(p.y*1.6+across*.46+grain*.41+seams.g*.081)-.5);
+            paperInk*=.44+.56*smoothstep(.004,.028+fwidth(crack),crack);
           } else if(finish>5.5) {
             // RG encodes the continuous radial normal, B a per-stem seed.
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
@@ -216,7 +277,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               float line=fract(node)-.5, aa=min(.19,fwidth(node)*.6);
               float band=1.-smoothstep(.018,.052+aa,abs(line));
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
-              paperInk=vec3(.072,.10,.071)*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
+              vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
+              paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
             } else {
               float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
               vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
@@ -236,12 +298,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float striation=texture2D(field,axis.yx*vec2(.055,.154)).b;
           float deep=smoothstep(.47,.72,runoff)+.6*striation;
           paperInk*=1.-slope*min(.85,deep*.73);
+          float damp=smoothstep(.51,.72,vein.r+.41*pool+.38*grain);
+          paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),slope*damp*.51*smoothstep(.10,.22,tint.b));
           paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
         }
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
+        #if NUM_POINT_LIGHTS > 0
+          vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
+          float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));
+          gl_FragColor.rgb+=pointLights[0].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+        #endif
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,

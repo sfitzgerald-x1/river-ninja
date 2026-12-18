@@ -168,41 +168,117 @@ describe('3D character renderer', () => {
     scarf.dispose();
     brush.dispose();
   });
-  it.each(['wallRun', 'climb', 'wallRunUp'] as const)('plants %s contact surfaces on both wall sides', (anim) => {
+  it.each(['wallRun', 'climb', 'wallRunUp', 'wallCling'] as const)(
+    'plants %s contact surfaces on both wall sides',
+    (anim) => {
+      const v = hero(),
+        r = new Rig(library, 'player'),
+        g = model('player');
+      v.anim = anim;
+      v.grounded = false;
+      v.vel.z = 10;
+      for (const side of [-1, 1])
+        for (let i = 0; i < 12; i++) {
+          v.yaw = side * 1.3;
+          v.animTime = i / 15;
+          v.climbDir = { x: 0.6 * side, y: 0.8 };
+          const normal = new T.Vector3().copy(rightFromYaw(v.yaw + 0.032)).multiplyScalar(side);
+          v.wallNormal = normal;
+          r.pose(v, 1 / 30);
+          let maximum = -Infinity;
+          const axis = normal.clone().applyAxisAngle(T.Object3D.DEFAULT_UP, -r.yaw).negate();
+          const p = new T.Vector3();
+          const support = (indices: number[]) => {
+            let m = -Infinity;
+            for (const index of indices) m = Math.max(m, r.body.getVertexPosition(index, p).dot(axis));
+            return m;
+          };
+          samples(r, g, (p, j) => {
+            if (j !== 'sash') maximum = Math.max(maximum, -p.dot(normal));
+          });
+          const c = library.contacts;
+          const contacts =
+            anim === 'wallRun'
+              ? [Math.max(support(c.foot_r), support(c.foot_l)), support(side < 0 ? c.hand_r : c.hand_l)]
+              : anim === 'wallCling'
+                ? [support(c.foot_l), support(c.foot_r), support(c.hand_r)]
+                : Object.values(c).map(support);
+          if (anim === 'wallCling') expect(support(c.hand_l)).toBeLessThan(0.15);
+          expect(maximum).toBeLessThanOrEqual(BODY_SIZE.player.radius + 0.01);
+          for (const reach of contacts)
+            expect(Math.abs(BODY_SIZE.player.radius - reach), `${anim} ${side} ${i}: ${reach}`).toBeLessThan(0.01);
+        }
+    },
+  );
+  it('loads on the wall, kicks the low foot out and turns away after wallNormal clears', () => {
+    const v = hero(),
+      r = new Rig(library, 'player');
+    v.anim = 'wallCling';
+    v.wallNormal = { x: 0, y: 0, z: 1 };
+    v.grounded = false;
+    r.pose(v, FIXED_DT);
+    const height = r.parts.hips.matrixWorld.elements[13];
+    v.animTime = 0.35;
+    r.pose(v, FIXED_DT);
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(height - 0.08);
+    v.wallNormal = null;
+    v.anim = 'wallJump';
+    for (let i = 0; i <= 15; i++) {
+      v.animTime = i * FIXED_DT;
+      v.yaw = i <= 6 ? -0.001 : 0.001;
+      const previous = r.yaw;
+      r.pose(v, FIXED_DT);
+      expect(Math.abs(r.yaw - previous)).toBeLessThan(0.5);
+      if (i === 0) expect(Math.cos(r.yaw)).toBeCloseTo(-1);
+      if (i === 3) expect(r.parts.footR.matrixWorld.elements[14]).toBeGreaterThan(0.46);
+    }
+    expect(Math.cos(r.yaw)).toBeCloseTo(1);
+    r.dispose();
+  });
+  it.each([
+    [0.15, 0.25],
+    [0.6, 0.55],
+  ])('leads a %s s dive with the blade and recovers in %s s', (dive, recovery) => {
     const v = hero(),
       r = new Rig(library, 'player'),
       g = model('player');
-    v.anim = anim;
+    const point = new T.Vector3(),
+      impact = new T.Vector3();
+    v.anim = 'fall';
     v.grounded = false;
-    v.vel.z = 10;
-    for (const side of [-1, 1])
-      for (let i = 0; i < 12; i++) {
-        v.yaw = side * 1.3;
-        v.animTime = i / 15;
-        v.climbDir = { x: 0.6 * side, y: 0.8 };
-        const normal = new T.Vector3().copy(rightFromYaw(v.yaw + 0.032)).multiplyScalar(side);
-        v.wallNormal = normal;
-        r.pose(v, 1 / 30);
-        let maximum = -Infinity;
-        const axis = normal.clone().applyAxisAngle(T.Object3D.DEFAULT_UP, -r.yaw).negate();
-        const p = new T.Vector3();
-        const support = (indices: number[]) => {
-          let m = -Infinity;
-          for (const index of indices) m = Math.max(m, r.body.getVertexPosition(index, p).dot(axis));
-          return m;
-        };
-        samples(r, g, (p, j) => {
-          if (j !== 'sash') maximum = Math.max(maximum, -p.dot(normal));
-        });
-        const c = library.contacts;
-        const contacts =
-          anim === 'wallRun'
-            ? [Math.max(support(c.foot_r), support(c.foot_l)), support(side < 0 ? c.hand_r : c.hand_l)]
-            : Object.values(c).map(support);
-        expect(maximum).toBeLessThanOrEqual(BODY_SIZE.player.radius + 0.01);
-        for (const reach of contacts)
-          expect(Math.abs(BODY_SIZE.player.radius - reach), `${anim} ${side} ${i}: ${reach}`).toBeLessThan(0.01);
+    r.pose(v, FIXED_DT);
+    for (const anim of ['dropAttack', 'dropLand'] as const) {
+      v.anim = anim;
+      v.grounded = anim === 'dropLand';
+      const frames = Math.round((v.grounded ? recovery : dive) / FIXED_DT);
+      for (let i = 0; i <= frames; i++) {
+        v.animTime = i * FIXED_DT;
+        v.animProgress = i / frames;
+        r.pose(v, FIXED_DT);
+        const blade = r.parts.sword.matrixWorld;
+        point.set(0, 0.122, 1.059).applyMatrix4(blade);
+        expect(r.drawn).toBe(true);
+        if (!v.grounded) {
+          expect(blade.elements[13] - point.y).toBeGreaterThan(0.65);
+          if (i === frames) impact.copy(point);
+        } else {
+          let minimum = Infinity;
+          samples(r, g, (p, j) => {
+            if (j === 'sword') minimum = Math.min(minimum, p.y);
+          });
+          expect(minimum).toBeGreaterThan(0);
+          if (i === 0) {
+            expect(point.distanceTo(impact)).toBeLessThan(0.001);
+            expect(point.y).toBeLessThan(0.035);
+            expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(0.5);
+          }
+        }
       }
+    }
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.75);
+    expect(point.y).toBeGreaterThan(0.74);
+    g.dispose();
+    r.dispose();
   });
   it('keeps every blade vertex above the floor throughout recovery, slam, and all swipes', () => {
     const v = hero();
@@ -251,7 +327,9 @@ describe('3D character renderer', () => {
   it('shares UAL tracks but isolates mixers, skinning, and progress on concurrent strikes', () => {
     const a = new Rig(library, 'player'),
       b = new Rig(library, 'ninja');
-    expect(library.clips.size).toBe(94);
+    expect(library.clips.size).toBe(96);
+    expect(library.clips.has('GroundSit_Idle_Loop')).toBe(true);
+    expect(library.clips.has('GroundSit_Exit')).toBe(true);
     expect(a.body.skeleton).not.toBe(b.body.skeleton);
     expect(a.body.skeleton.bones[0]).not.toBe(b.body.skeleton.bones[0]);
     expect(a.mixer).not.toBe(b.mixer);
@@ -491,6 +569,30 @@ describe('3D character renderer', () => {
       rig.dispose();
     },
   );
+  it.each([0.35, 1])('preserves toe XZ on the current W + Shift → S pivot at render alpha %s', (alpha) => {
+    // Current flat-ground motor trace (f0c9784). Same 90 tick input as below,
+    // now accelerating into sprint at 18 m/s² and turning at a faster rate.
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    const toe = new T.Vector3(),
+      previous = new T.Vector3();
+    let z = 0;
+    for (let i = 0; i <= 106; i++) {
+      const start = i < 4 ? 0 : i < 11 ? 4 : i < 90 ? 11 : i < 103 ? 90 : i < 106 ? 103 : 106;
+      v.anim = start === 90 ? 'skid' : start === 11 ? 'sprint' : start === 4 || start === 106 ? 'run' : 'walk';
+      v.animTime = (i - start) * FIXED_DT;
+      v.vel.z = i < 11 ? Math.min(8.5, i + 1) : i < 90 ? Math.min(12.5, 8.5 + 0.3 * (i - 10)) : 11.5 - (i - 90);
+      v.pos.z = z + alpha * v.vel.z * FIXED_DT;
+      z += v.vel.z * FIXED_DT;
+      v.yaw = [-0.73535781, -1.2985892, -1.72998408, -2.06040165][i - 103] ?? 0;
+      rig.pose(v, FIXED_DT);
+      previous.copy(toe);
+      toe.setFromMatrixPosition(rig.parts.footL.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, v.yaw).add(v.pos);
+      if (i >= 97 && i <= 103) expect(Math.hypot(toe.x - previous.x, toe.z - previous.z)).toBeLessThan(0.001);
+      if (i >= 103) expect(toe.y).toBeLessThan(0.17);
+    }
+    rig.dispose();
+  });
   it('keeps the rear toe planted through the W + Shift → S motor reversal, then steps into run', () => {
     // Recorded from player/testkit.rig({ x: -15, y: 0, z: 0 }) at 60 Hz.
     // 90 ticks forward + held dodge, then back with dodge released. Store
@@ -996,6 +1098,147 @@ describe('3D character renderer', () => {
       r.pose(v, 1 / 60);
     }
     r.dispose();
+  });
+  it.each(['slam', 'sweep', 'thrust', 'slash'] as const)(
+    'locks both fists to the heavy %s, holds the tell, then recoils',
+    (telegraph) => {
+      const r = new Rig(library, 'ninja', 'heavy');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 };
+      const sword = r.parts.sword.matrixWorld;
+      const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword);
+      const checkGrip = () => {
+        const root = new T.Vector3(0, 0, 0.154).applyMatrix4(sword);
+        expect(root.distanceTo(tip())).toBeCloseTo(1.5, 2);
+        for (const [hand, z] of [
+          [r.parts.handR, 0.045],
+          [r.parts.handL, -0.098],
+        ] as const) {
+          const palm = new T.Vector3(0, 0.074, 0).applyMatrix4(hand.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0, 0, z).applyMatrix4(sword))).toBeLessThan(0.008);
+        }
+        expect(tip().y).toBeGreaterThan(0);
+      };
+      r.pose(v, 0);
+      checkGrip();
+      const neutral = tip();
+      expect(r.parts.footL.matrixWorld.elements[12] - r.parts.footR.matrixWorld.elements[12]).toBeGreaterThan(0.5);
+      v.anim = 'windup';
+      v.telegraph = telegraph;
+      v.animProgress = 0.53;
+      r.pose(v, FIXED_DT);
+      const held = tip();
+      for (let i = 0; i <= 12; i++) {
+        v.animTime += FIXED_DT;
+        v.animProgress = 0.53 + (0.34 * i) / 12;
+        r.pose(v, FIXED_DT);
+        checkGrip();
+        expect(held.distanceTo(tip())).toBeLessThan(0.001);
+      }
+      for (let i = 1; i <= 13; i++) {
+        v.animProgress = 0.87 + 0.01 * i;
+        r.pose(v, FIXED_DT);
+        checkGrip();
+      }
+      const contact = tip();
+      if (telegraph === 'sweep' || telegraph === 'slam') {
+        expect(Math.abs(contact.x)).toBeLessThan(0.25);
+        expect(contact.z).toBeGreaterThan(2);
+        expect(contact.y).toBeLessThan(1.65);
+      }
+      v.anim = telegraph === 'slash' ? 'shove' : telegraph;
+      v.telegraph = undefined;
+      for (let i = 0; i <= 20; i++) {
+        v.animProgress = i / 20;
+        r.pose(v, FIXED_DT);
+        checkGrip();
+        if (!i) expect(contact.distanceTo(tip())).toBeLessThan(0.001);
+      }
+      const end = tip();
+      if (telegraph === 'slam') {
+        expect(held.y).toBeGreaterThan(3);
+        expect(end.y).toBeLessThan(0.18);
+      } else if (telegraph === 'sweep') {
+        expect(held.x).toBeLessThan(-1.6);
+        expect(end.x).toBeGreaterThan(1.6);
+        expect(end.y).toBeCloseTo(1.2, 0);
+      } else if (telegraph === 'thrust') {
+        expect(end.z - held.z).toBeGreaterThan(0.45);
+        expect(Math.abs(end.x)).toBeLessThan(0.1);
+      } else expect(held.distanceTo(end)).toBeGreaterThan(0.25);
+      v.anim = 'recover';
+      v.animProgress = 0;
+      r.pose(v, FIXED_DT);
+      expect(end.distanceTo(tip())).toBeLessThan(0.001);
+      v.animProgress = 1;
+      r.pose(v, FIXED_DT);
+      expect(neutral.distanceTo(tip())).toBeLessThan(0.001);
+      for (const anim of ['walk', 'alerted', 'stagger'] as const) {
+        v.anim = anim;
+        v.vel.z = anim === 'walk' ? 3.2 : 0;
+        for (let i = 0; i <= 45; i++) {
+          v.animProgress = i / 45;
+          v.animTime = i / 60;
+          r.pose(v, FIXED_DT);
+          checkGrip();
+        }
+      }
+      v.anim = 'dead';
+      r.pose(v, FIXED_DT);
+      expect(sword.determinant()).toBe(0);
+      r.dispose();
+    },
+  );
+  it('rests with ankles crossed and katana beside the hip, then takes it up as the seat lifts', () => {
+    const r = new Rig(library, 'ninja'),
+      v: CharacterView = { ...hero(), kind: 'ninja', anim: 'sit' };
+    r.pose(v, 0);
+    const resting = r.parts.sword.matrixWorld.clone(),
+      hood = r.parts.hood.matrixWorld;
+    expect(hood.elements[13]).toBeLessThan(0.82);
+    expect(r.parts.footL.matrixWorld.elements[12]).toBeLessThan(r.parts.footR.matrixWorld.elements[12]);
+    expect(resting.elements[13]).toBeLessThan(0.09);
+    v.animTime = 0.72;
+    r.pose(v, FIXED_DT);
+    expect(resting.elements[12]).toBeCloseTo(r.parts.sword.matrixWorld.elements[12], 5);
+    v.anim = 'standUp';
+    for (let i = 0; i <= 42; i++) {
+      v.animProgress = i / 42;
+      r.pose(v, FIXED_DT);
+      const blade = r.parts.sword.matrixWorld;
+      expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(blade).y).toBeGreaterThan(0.03);
+      if (i >= 12)
+        expect(
+          new T.Vector3()
+            .setFromMatrixPosition(blade)
+            .distanceTo(new T.Vector3().setFromMatrixPosition(r.parts.handR.matrixWorld)),
+        ).toBeLessThan(0.11);
+    }
+    expect(hood.elements[13]).toBeGreaterThan(1.4);
+    expect(r.parts.sword.matrixWorld.elements[13]).toBeGreaterThan(0.67);
+    r.dispose();
+  });
+  it('dissolves the player before revealing the scarf from knot to tip on start and respawn', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    for (const p of [0, 0.45, 0.62, 0.8, 0.92, 1, 0, 0.81, undefined]) {
+      v.presence = p;
+      renderer.sync([v], FIXED_DT, 0);
+      const root = scene.getObjectByName('player')!,
+        silk = scene.children.find((o) => o !== root) as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      expect(root.visible).toBe(p !== 0);
+      expect(silk.visible).toBe((p ?? 1) > 0.62);
+      const { presence, unfurl } = silk.material.uniforms;
+      expect(presence.value).toBe(Math.min(1, (p ?? 1) / 0.8));
+      if ((p ?? 1) === 1) expect(unfurl.value).toBe(1);
+      else if (p! > 0.62) {
+        expect(unfurl.value).toBeGreaterThan(0);
+        expect(unfurl.value).toBeLessThan(1);
+      } else expect(unfurl.value).toBe(0);
+    }
+    renderer.dispose();
   });
   it('crouches in the portal before lunging with the sword', () => {
     const v = hero(),
