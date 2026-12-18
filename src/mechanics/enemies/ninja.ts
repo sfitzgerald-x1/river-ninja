@@ -116,6 +116,21 @@ const footprintGround = (phys: SimContext['physics'], pos: Vec3): number => {
   for (const sd of phys.querySolids(col)) if (sd.box.max.y <= pos.y + 0.05 && sd.box.max.y > g) g = sd.box.max.y;
   return g;
 };
+/** One counter for the ambush's evidence order (a discovery vs. the player's hits on others), across all blades. */
+let ambushSeq = 0;
+const mixedWarned = new WeakMap<object, Set<number>>();
+/** One dev warning per (sim, group) when a blade ambush group also holds ambush-marked members of another class. */
+const warnMixedAmbush = (ctx: SimContext, groupId: number): void => {
+  const other = ctx.actors.some((a) => !(a instanceof NinjaActor) && (a as { groupId?: number }).groupId === groupId && (!!(a as { ambush?: unknown }).ambush || typeof (a as { isLurking?: unknown }).isLurking === 'function'));
+  if (!other) return;
+  let seen = mixedWarned.get(ctx.physics);
+  if (!seen) mixedWarned.set(ctx.physics, (seen = new Set()));
+  if (seen.has(groupId)) return;
+  seen.add(groupId);
+  console.warn(`[enemies] ambush group ${groupId} mixes blades with another class: not supported — the blades spring as their own group`);
+};
+/** s a launched blade's descent may be held above a hazard before it lands on safe footing (v5.1). */
+const LAUNCH_HOLD_MAX = 0.3;
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
   min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
@@ -225,15 +240,15 @@ export class NinjaActor implements EnemyActor {
   private lurking: boolean;
   /** The player FOUND it (within ambushFound; kept while within ambushKeep): passive, and the opening. */
   private found = false;
-  private foundAt = -Infinity;
+  /** Order of discovery vs. the player's hits on others (one counter, see ambushSeq): a hit AFTER discovery releases it. */
+  private foundSeq = 0;
+  private playerHitOtherSeq = 0;
   /** Frames of the rise (the tell) left — ONE counted transition, never a time comparison (bandit reference). */
   private riseFrames = 0;
   /** Sim time of the tick it sprang on (its rise counts from the NEXT tick). */
   private springTime = -Infinity;
   /** No strike may START before this sim time (the spring + NINJA_AI.ambushNoStrike). */
   private ambushStrikeAt = -Infinity;
-  /** Sim time of the player's last hit on someone else (a found ambusher also joins when he attacks something else). */
-  private playerHitOtherAt = -Infinity;
   /** Still lying in wait (hidden, found, or in the tell): blind to sight, ordinary noise and shouts. */
   inAmbush(): boolean {
     return !this.dead && (this.lurking || this.riseFrames > 0);
@@ -297,6 +312,35 @@ export class NinjaActor implements EnemyActor {
   private downImmunity = 0;
   /** The current get-up's length: KNOCKDOWN.getUp after a leg cut, LAUNCH.landGetUp after landing from a launch. */
   private getUpTime: number = KNOCKDOWN.getUp;
+  /** Where the launch took off (the first safe landing candidate), how long its descent has been held above a
+   *  hazard, and whether the hazard guard gave up (no safe footing: it falls). */
+  private launchFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  private launchHeld = 0;
+  private launchGuardOff = false;
+  /** The nearest validated safe footing for a launch whose descent is blocked: the take-off point, else the nearest
+   *  standable point within 2 m (rings of 0.5 m, 16 bearings) — supported under the inner half, body free, no hazard. */
+  private safeLanding(ctx: SimContext): Vec3 | null {
+    const phys = ctx.physics;
+    const ok = (x: number, z: number): Vec3 | null => {
+      const g = footprintGround(phys, { x, y: this.pos.y + 0.05, z });
+      if (!Number.isFinite(g) || g > this.pos.y + 0.05) return null;
+      if (Math.abs(innerSupport(phys, x, z, g + 0.05) - g) > 0.05) return null;
+      const box = bodyBox({ pos: { x, y: g + 0.02, z }, radius: R, height: H });
+      if (!phys.isFree(box)) return null;
+      const col: Box3 = { min: { x: box.min.x, y: g - 0.05, z: box.min.z }, max: box.max };
+      if (phys.zonesAt(col).some((zn) => isHazardKind(zn.kind))) return null;
+      return { x, y: g + 0.001, z };
+    };
+    const first = ok(this.launchFrom.x, this.launchFrom.z);
+    if (first) return first;
+    for (let r = 0.5; r <= 2 + 1e-9; r += 0.5)
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const q = ok(this.pos.x + Math.sin(a) * r, this.pos.z + Math.cos(a) * r);
+        if (q) return q;
+      }
+    return null;
+  }
   /** Air hits taken during the current launch (LAUNCH.juggleMax of them still lift it). */
   private juggles = 0;
   private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number; stuck: number } | null = null;
@@ -612,7 +656,10 @@ export class NinjaActor implements EnemyActor {
     const fromPlayer = !!ctx.player && hit.attackerId === ctx.player.id;
     if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time); // anti-turtle: any applied damage, lethal too (S29)
     if (r.killed) {
+      const wasLurking = this.lurking;
       this.die(hit, silent, ctx.time);
+      // only the ASSASSINATION is silent: any other lethal blow on a lurker springs the surviving group (v5.1)
+      if (wasLurking && !silent) this.springGroup(ctx, this);
       return { applied: true, damage: r.damage, killed: true };
     }
     // a lurker struck (and surviving) springs its group — or, the group already sprung (it was found and stayed
@@ -791,7 +838,7 @@ export class NinjaActor implements EnemyActor {
       const offRespawn = ctx.events.on('playerRespawn', () => (this.respawned = true));
       if (this.ambush) {
         const offHit = ctx.events.on('hit', (h) => {
-          if (ctx.player && h.attackerId === ctx.player.id && h.targetId !== this.id) this.playerHitOtherAt = ctx.time;
+          if (ctx.player && h.attackerId === ctx.player.id && h.targetId !== this.id) this.playerHitOtherSeq = ++ambushSeq;
         });
         this.unlisten = () => {
           offRespawn();
@@ -2069,6 +2116,9 @@ export class NinjaActor implements EnemyActor {
    *  the blow's horizontal knockback (hazards judged on the resolved airborne body every step). */
   private launch(vy: number, hit: HitInfo): void {
     this.interruptAction();
+    this.launchFrom = { ...this.pos };
+    this.launchHeld = 0;
+    this.launchGuardOff = false;
     this.action = 'launched';
     this.actionT = 0;
     this.juggles = 0;
@@ -2321,6 +2371,9 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- ambush (EnemySpawn.ambush; bandit reference)
+  // SINGLE-CLASS GROUPS (ruling, v5.1): an ambush group is one class. Blades coordinate only with blades — their own
+  // latch (Squad.ambushAt) and their own 'ambush' event; a group that also holds ambush-marked members of another class
+  // (bandits) is not supported: one dev warning, and the blades behave as their own group. No cross-module coordinator.
   /** Lying in wait / rising: true while it stays passive this tick. */
   private ambushTick(ctx: SimContext): boolean {
     this.vel.x = 0;
@@ -2336,31 +2389,35 @@ export class NinjaActor implements EnemyActor {
       }
       return true;
     }
-    const p = ctx.player && ctx.player.alive() && !stealthOf(ctx.player).untargetable ? ctx.player : null;
+    // the trigger and discovery are POSITIONAL (v5.1): his feet, whatever his stealth / Phase — stealth applies to
+    // perception after the rise (an unseen player is searched for at ambush.at)
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || !this.ambush) return true;
     this.updateFound(p.pos, ctx.time);
+    // the ROAD TRIGGER first: a found blade never vetoes its group's trigger — discovery only exempts IT from rising
+    if (this.squad!.ambushAt === null && distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= NINJA_AI.ambushDy) this.springGroup(ctx, null);
     const sprung = this.squad!.ambushAt !== null;
     if (this.found) {
-      // found: passive (the opening) while he stays close — unless the ambush is on and he attacks something else
-      if (sprung && this.playerHitOtherAt > this.foundAt) {
+      // found: passive (the opening) while he stays close — unless the ambush is on and he has hit something else
+      // AFTER finding it (ordered by sequence numbers, not by a time captured in a listener)
+      if (sprung && this.playerHitOtherSeq > this.foundSeq) {
         this.found = false;
         this.spring(ctx, ctx.time);
       }
       return true;
     }
-    if (sprung) {
+    if (sprung && this.lurking) {
       // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
       this.spring(ctx, ctx.time);
       return true;
     }
-    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= NINJA_AI.ambushDy) this.springGroup(ctx, null);
     return this.inAmbush();
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushKeep). */
-  private updateFound(pp: Vec3, now: number): void {
+  private updateFound(pp: Vec3, _now: number): void {
     const near = (q: Vec3, r: number) => distXZ(pp, q) <= r && Math.abs(pp.y - q.y) <= NINJA_AI.ambushDy;
     if (near(this.pos, NINJA_AI.ambushFound)) {
-      if (!this.found) this.foundAt = now;
+      if (!this.found) this.foundSeq = ++ambushSeq;
       this.found = true;
     } else if (this.found && !near(this.pos, NINJA_AI.ambushKeep)) this.found = false;
   }
@@ -2386,17 +2443,22 @@ export class NinjaActor implements EnemyActor {
     const sq = this.squad ?? (this.squad = squadFor(ctx.physics, this.groupId));
     if (sq.ambushAt !== null) return;
     sq.ambushAt = ctx.time;
-    const members = [...sq.members.values()].filter((m): m is NinjaActor => m instanceof NinjaActor && !!m.ambush && !m.dead);
+    // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
+    // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
+    const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush);
+    warnMixedAmbush(ctx, this.groupId);
     const c = { x: 0, y: 0, z: 0 };
-    for (const m of members) {
-      c.x += m.spawnPos.x / members.length;
-      c.y += m.spawnPos.y / members.length;
-      c.z += m.spawnPos.z / members.length;
+    for (const m of roster) {
+      c.x += m.spawnPos.x / roster.length;
+      c.y += m.spawnPos.y / roster.length;
+      c.z += m.spawnPos.z / roster.length;
     }
+    const living = roster.filter((m) => !m.dead);
+    // ONE group-level discovery pass against his pose NOW, before anyone springs (order-independent)
     const p = ctx.player;
-    if (p && p.alive()) for (const m of members) if (m.lurking && m !== struck) m.updateFound(p.pos, ctx.time);
+    if (p && p.alive()) for (const m of living) if (m.lurking && m !== struck) m.updateFound(p.pos, ctx.time);
     ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: NINJA_AI.ambushTell });
-    for (const m of members) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
+    for (const m of living) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
   }
   /** This ambusher rises (the tell); its first strike starts no sooner than ambushNoStrike after `eventAt`. */
   private spring(ctx: SimContext, eventAt: number): void {
@@ -3069,7 +3131,7 @@ export class NinjaActor implements EnemyActor {
     // LAUNCHED: the airborne body is checked on EVERY resolved step — pure vertical motion included (a straight-up
     // launch under a kill volume): a step that enters a hazard zone the body was not in is undone and resolved again
     // without its rise (and without horizontal drift)
-    if (!this.dead && this.action === 'launched' && launchPrev) {
+    if (!this.dead && this.action === 'launched' && launchPrev && !this.launchGuardOff) {
       const prevBox = bodyBox({ pos: launchPrev, radius: R, height: H });
       const entered = ctx.physics.zonesAt(this.bounds()).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevBox));
       if (entered) {
@@ -3082,11 +3144,27 @@ export class NinjaActor implements EnemyActor {
         c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
         this.grounded = c.grounded;
         if (ctx.physics.zonesAt(this.bounds()).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevBox))) {
-          // falling straight into it (no way round): hold the pose this step
+          // falling straight into it (no way round): hold the pose this step — but never for long (v5.1): after
+          // LAUNCH_HOLD_MAX it lands on the nearest VALIDATED safe footing (the take-off support, else the nearest
+          // standable point within 2 m outside every hazard) into a get-up; with none, it falls (the geometry that
+          // held it up vanished: not the launcher's doing)
           this.pos.x = launchPrev.x;
           this.pos.y = launchPrev.y;
           this.pos.z = launchPrev.z;
           this.vel.y = 0;
+          this.launchHeld += dt;
+          if (this.launchHeld > LAUNCH_HOLD_MAX) {
+            const safe = this.safeLanding(ctx);
+            if (safe) {
+              this.pos.x = safe.x;
+              this.pos.y = safe.y;
+              this.pos.z = safe.z;
+              this.grounded = true;
+              this.action = 'getUp';
+              this.actionT = 0;
+              this.getUpTime = LAUNCH.landGetUp;
+            } else this.launchGuardOff = true;
+          }
         }
       }
     }

@@ -1,7 +1,7 @@
 // Enemies v4 (plan §11.3): reactions to the player's new base moves — the SLIDE ATTACK's leg cut ('legSweep': a blade is
 // knocked down per shared KNOCKDOWN) and the SPRINT ATTACK ('sprintSlash': a push along the attacker's heading) — and
 // PHASE (an untargetable, phased player: lost like a broken line of sight; a phased attacker may assassinate).
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -11,6 +11,8 @@ import { KNOCKDOWN, LAUNCH, NINJA } from '../shared/tuning';
 import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
 import { slashReach, TACTICS } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone } from './testkit';
+import { createBandit } from '../bandit';
+import { stubShuriken } from '../shared/testing/stubs';
 import type { Action } from '../../core/contract';
 
 const PI = Math.PI;
@@ -1321,5 +1323,118 @@ describe('launched — launchable(), the juggle rule, the airborne hazard guard'
     });
     expect(inZone).toBe(false);
     expect(n.alive()).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------------ v5.1 review fixes
+describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roster, single-class groups, launch landing', () => {
+  const road = (x: number, z: number) => ({ at: at(x, 0, z), radius: 3 });
+  const amb = (id: number, x: number, z: number, r = road(0, 0), extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), PI, { groupId: 40, ambush: r, ...extra });
+  it('1: the trigger is POSITIONAL — a PHASED player crossing the road at 12.5 m/s springs the group', () => {
+    const w = setup([amb(900, -4, 6), amb(901, 4, 6)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+    for (let z = -10; z <= 10; z += 12.5 / 60) {
+      w.player.pos = at(0, 0, z);
+      w.step();
+    }
+    expect(w.events('ambush')).toHaveLength(1);
+    for (const n of w.ninjas) expect(n.ambushPhase()).not.toBe('hidden');
+  });
+  it('2: one FOUND blade never vetoes its group: it stays passive, the squad-mate with another road point rises, one event', () => {
+    const w = setup([amb(900, 1, 0), amb(901, 20, 8, road(20, 0))], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    w.player.pos = at(0, 0, 0.3); // inside 900's road radius, 1 m from it
+    w.step();
+    w.step();
+    expect(w.events('ambush')).toHaveLength(1);
+    expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase()).toBe('found');
+    expect(w.ninjas.find((n) => n.id === 901)!.ambushPhase()).toBe('rise');
+  });
+  it('3: a hit on a squad-mate AFTER discovery releases the found blade (ordered by sequence, not by a captured time)', () => {
+    const w = setup([amb(900, 1, 0), amb(901, 6, 3)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    w.player.pos = at(0, 0, 0.3);
+    w.run(0.233, emptyInput(), () => (w.player.health.invuln = 5));
+    const a = w.ninjas.find((n) => n.id === 900)!;
+    const b = w.ninjas.find((n) => n.id === 901)!;
+    expect(a.ambushPhase()).toBe('found');
+    b['health'].hp = 999;
+    deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    w.step();
+    expect(a.ambushPhase()).toBe('rise');
+  });
+  it('4: a LETHAL ordinary hit on a lurker springs the surviving group; an assassination stays silent', () => {
+    for (const kind of ['swipe', 'assassination'] as const) {
+      const w = setup([amb(900, -4, 6), amb(901, 4, 6)], at(0, 0, -20), flatLevel());
+      w.run(0.05);
+      const v = w.ninjas.find((n) => n.id === 900)!;
+      deliverHit(w.ctx(), v, makeHit(w.player, v, { kind, damage: 999, knockback: 0 }));
+      w.step();
+      expect(v.alive()).toBe(false);
+      const other = w.ninjas.find((n) => n.id === 901)!;
+      if (kind === 'swipe') {
+        expect(w.events('ambush'), kind).toHaveLength(1);
+        expect(other.ambushPhase(), kind).toBe('rise');
+      } else {
+        expect(w.events('ambush'), kind).toHaveLength(0);
+        expect(other.ambushPhase(), kind).toBe('hidden');
+      }
+    }
+  });
+  it('5: the cover centroid is of ALL the group ambush spawns, whatever the actor order (player spawned inside the trigger)', () => {
+    for (const order of [0, 1]) {
+      const s = [amb(900, -4, 6), amb(901, 4, 6), amb(902, 0, 6)];
+      const w = setup(order ? [...s].reverse() : s, at(0, 0, 0), flatLevel());
+      w.step();
+      const ev = w.events('ambush');
+      expect(ev, `order ${order}`).toHaveLength(1);
+      const p = ev[0].p.pos as Vec3;
+      expect(p.x, `order ${order}`).toBeCloseTo(0, 6);
+      expect(p.z, `order ${order}`).toBeCloseTo(6, 6);
+    }
+  });
+  it('6: a mixed blade / bandit group is not supported — one dev warning; the blades spring as their own group', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    // a bandit of the same group, ambush-marked (its own module; main's bandit does not read `ambush` yet, so the
+    // field rn/bandit's BanditActor carries is set here — only its presence matters to the blades)
+    const bandit = createBandit(spawn(910, at(4, 0, 6), PI, { groupId: 40, ambush: road(0, 0), class: 'bandit' }), w.sim.physics.level, { shuriken: stubShuriken });
+    (bandit as unknown as { ambush: unknown }).ambush ??= road(0, 0);
+    w.sim.add(bandit);
+    w.run(0.05);
+    w.player.pos = at(0, 0, -2);
+    w.step();
+    w.player.pos = at(0, 0, -1);
+    w.step();
+    expect(w.events('ambush').length).toBeGreaterThanOrEqual(1); // the blades' own event (the bandit may emit its own)
+    expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase()).not.toBe('hidden');
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('mixes blades')).length).toBe(1);
+    warn.mockRestore();
+  });
+  it('7: a launch whose descent is blocked by a hazard (the lift removed under it) never freezes: it lands on safe footing within 2 m, or falls', () => {
+    const run = (zoneHalf: number) => {
+      const w = setup([spawn(900, at(0, 3, 0), PI)], at(0, 3, -1.6), flatLevel([], [zone('killVolume', box3(-zoneHalf, -1, -zoneHalf, zoneHalf, 1, zoneHalf))]));
+      w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, -3, 3, 3, 3), 'wood'), tag: 'lift' }]);
+      w.run(0.05);
+      const n = w.ninjas[0];
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      deliverHit(w.ctx(), n, h);
+      w.sim.physics.setDynamicSolids([]); // the lift vanishes
+      let inZone = false;
+      w.run(4, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        if (n.alive()) inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
+      });
+      return { n, inZone };
+    };
+    const near = run(1.2); // safe ground 1.2 m out
+    expect(near.n.alive()).toBe(true);
+    expect(near.inZone).toBe(false);
+    expect(near.n.debug().action).not.toBe('launched');
+    const none = run(20); // nowhere safe: it falls (not the launcher's doing)
+    expect(none.n.debug().action).not.toBe('launched');
   });
 });
