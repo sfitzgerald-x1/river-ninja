@@ -21,10 +21,18 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { FLOW_START, flowLevel, flowScript } from '../../mechanics/player/flowline';
+import { KICK_DEMO_START, kickDemoLevel, kickDemoScript } from '../../mechanics/player/kickkit';
 import { FEEL, MOVE, PLAYER } from '../../mechanics/shared/tuning';
 
 const stage = createStage();
 const level = makeTestLevel();
+// ?demo=flow runs the FLOW LINE (fence → shed roof → alley wall-run chain → 6 m building → roof gap) on its own level
+const flowDemo = new URLSearchParams(location.search).get('demo') === 'flow';
+if (flowDemo) flowLevel(level);
+// ?demo=kick: a 3 m alley of 6 m walls and a 4 m-walled courtyard (wall kicks: two close walls make a ladder)
+const kickDemo = new URLSearchParams(location.search).get('demo') === 'kick';
+if (kickDemo) kickDemoLevel(level);
 const sim = new Sim(level);
 const kit = createCombatKit();
 const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
@@ -129,15 +137,17 @@ const telegraphs: { id: number; until: number }[] = [];
 pocOverlay('Movement & Parkour', [
   'Click the view to capture the mouse (look around); Esc releases it',
   'W A S D: move (camera-relative)',
-  'Sword: left click or F (hold to charge the spin) · shuriken: right click or R · assassinate: E · lock-on: Q',
+  'Sword: left click (hold: charge the spin) · assassinate: left click when the prompt shows · shuriken: E · lock-on: Q (or middle click) · abilities when unlocked: X Berserk · R Fire · F Phase',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
-  'Shift: dodge roll / air dash at once (i-frames) · keep holding and you sprint out of the roll · X: sprint without a roll (only while held)',
-  'Hold Left Ctrl or tap C to toggle sneak · press while running to slide · release a wall / ledge',
+  'Shift: tap = dodge roll / air dash (i-frames) · hold = sprint (out of the roll; only while held)',
+  'Sneak: hold Left Ctrl or tap C to toggle · press while running to slide · release a wall / ledge',
   'Jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall) · running into a climbable face just stops you · run into plain walls to wall-run (along or up; along climbable ones only at an angle; never on trees)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Flow: vault fences and low walls at speed without slowing · run at a ledge with W held to pull straight over it · jump head-on into a plain wall to run up it · vines climb faster · chained moves keep their speed',
+  'Jump into a wall and press Space again to kick off it — two close walls make a ladder; tall sheer walls need a vine',
+  'Scripted demos: add ?demo=flow, kick, sprint, wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -186,7 +196,34 @@ const hold = (i: InputState, ...as: Action[]) => {
 };
 let demoJumped = false;
 let demoRan = false;
+const flowDrive = flowScript();
+const kickDrive = kickDemoScript();
 const DEMOS: Record<string, Demo> = {
+  kick: {
+    // the wall-kick ladder: jump at the west wall, Space on every wall contact, up onto the 6 m roof
+    start: { pos: { ...KICK_DEMO_START }, yaw: 0 },
+    drive(i) {
+      const m = player.motor;
+      const s = kickDrive({ pos: player.pos, grounded: m.grounded, mode: m.mode, modeTime: m.modeTime });
+      i.move = s.move;
+      i.down.jump = s.press || (!m.grounded && player.motor.vel.y > 0);
+      i.pressed.jump = s.press;
+      i.cameraYaw = 0;
+    },
+  },
+  flow: {
+    // the flow line with sprint held (the same script as the flow-line unit test)
+    start: { pos: { ...FLOW_START }, yaw: 0 },
+    drive(i) {
+      const m = player.motor;
+      const s = flowDrive({ pos: player.pos, grounded: m.grounded, mode: m.mode, modeTime: m.modeTime });
+      Object.assign(i.down, s.down);
+      Object.assign(i.pressed, s.pressed);
+      i.held.sprint = s.held.sprint;
+      i.move = { ...s.move };
+      i.cameraYaw = s.cameraYaw;
+    },
+  },
   sprint: {
     // a slalom on the meadow: X held, the stick swinging ± 45° every 0.3 s (carved turns keep the speed)
     start: { pos: { x: -20, y: 0, z: -8 }, yaw: 0 },
@@ -279,7 +316,7 @@ const loop = new Loop({
     if (demo) {
       demo.drive(i);
       // wallrun / water: the camera swings out to watch from the side
-      const side = demoName === 'wallrun' ? -0.9 : demoName === 'water' || demoName === 'swim' ? 0.9 : i.cameraYaw;
+      const side = demoName === 'wallrun' || demoName === 'flow' ? -0.9 : demoName === 'water' || demoName === 'swim' ? 0.9 : i.cameraYaw;
       cam.yaw = dampAngle(cam.yaw, side, 3, FIXED_DT);
     }
     if (i.pressed.debug) debug = !debug;
@@ -393,7 +430,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, pv: CharacterView) {
   const lines = [
     `mode ${m.mode}  anim ${pv.anim}  t ${pv.animTime.toFixed(2)}  progress ${pv.animProgress.toFixed(2)}`,
     `speed ${m.speedXZ().toFixed(1)} m/s  vy ${m.vel.y.toFixed(1)}  ${m.grounded ? 'grounded' : 'airborne'}  height ${m.height.toFixed(2)}`,
-    `sprint ${m.sprinting ? 'ON' : 'off'}  held ${m.sprintHeld ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
+    `flow ${m.flowT > 0 ? m.flowT.toFixed(2) + ' s' : '—'}  sprint ${m.sprinting ? 'ON' : 'off'}  held ${m.sprintHeld ? 'yes' : 'no'}  air jump ${m.airJumpAvailable ? '1' : '0'}  air dash ${m.airDashAvailable ? '1' : '0'}`,
     `coyote ${(m.coyoteLeft() * 1000).toFixed(0)} ms  buffer ${(m.bufferLeft() * 1000).toFixed(0)} ms  dodge cd ${(m.dodgeCd * 1000).toFixed(0)} ms`,
     `i-frames ${m.dodgeInvulnerable ? 'YES' : 'no'}  wall n ${n ? fmt(n) : '—'}  climbDir ${pv.climbDir ? `${pv.climbDir.x.toFixed(1)},${pv.climbDir.y.toFixed(1)}` : '—'}`,
     `HP ${player.hp()}/${player.maxHp()}  pos ${fmt(m.pos)}  next T: ${FEATURES[(featureIdx + 1) % FEATURES.length].name}`,
