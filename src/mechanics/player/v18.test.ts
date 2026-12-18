@@ -45,6 +45,40 @@ function plantingCombat(plantAt = 0.45, dur = 0.4): PlayerCombatModule & { activ
   };
 }
 
+describe('attackPhase (M-SEAM b)', () => {
+  it('the view carries combat\'s attackPhase during an attack and not otherwise', () => {
+    let t = -1;
+    const combat: PlayerCombatModule = {
+      update: (ctx): MotorDirective => {
+        if (t < 0 && ctx.input.pressed.attack) t = 0;
+        if (t < 0 || t >= 0.3) {
+          t = -1;
+          return FREE;
+        }
+        const phase = t < 0.1 ? 'startup' : t < 0.2 ? 'active' : 'recovery';
+        t += ctx.dt;
+        return { ...FREE, moveScale: 0, anim: { anim: 'swipe', time: t, progress: t / 0.3, attackPhase: phase } as never };
+      },
+      interrupt: () => {
+        t = -1;
+      },
+      hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { combat, level: slopeLevel(0) });
+    r.step({});
+    expect(r.p.view().attackPhase).toBeUndefined();
+    r.step({ down: ['attack'], pressed: ['attack'] });
+    const seen: string[] = [];
+    for (let i = 0; i < 24; i++) {
+      const ph = r.p.view().attackPhase;
+      if (ph && seen.at(-1) !== ph) seen.push(ph);
+      r.step({});
+    }
+    expect(seen).toEqual(['startup', 'active', 'recovery']);
+    expect(r.p.view().attackPhase).toBeUndefined();
+  });
+});
+
 describe('foot planting', () => {
   it('the view carries plantAt during the attack and not otherwise', () => {
     const combat = plantingCombat(0.45);

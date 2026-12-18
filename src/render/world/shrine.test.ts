@@ -32,6 +32,20 @@ describe('exit seals and shrine bells', () => {
       expect(barrier.geometry.index!.count).toBeLessThan(18000);
     });
 
+  it('shows the tiles, brass edges and binding from above the exit cut',()=>{
+    const {barrier, charms}=new ExitSeal(box3(-5,0,-.3,5,10,.3),material);
+    const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+    const colors=barrier.geometry.attributes.color, finishes=new Set<number>();
+    for(const [x,z] of [[0,.02],[2.1,.04],[2.1,.231]]) {
+      ray.ray.origin.set(x,11,z);
+      const hit=ray.intersectObject(barrier)[0];
+      expect(hit.distance).toBeCloseTo(1,2);
+      finishes.add(Math.round(colors.getW(hit.face!.a)*255));
+    }
+    expect(finishes).toEqual(new Set([0,4,5]));
+    barrier.geometry.dispose(); charms.dispose(); charms.geometry.dispose();
+  });
+
   it.each([false, true])('backs every slat gap with opaque wood on both faces (rotated: %s)', rotated => {
     const panels = camp.seal!.map(({min, max}) => rotated ?
       box3(min.z,min.y,-max.x,max.z,max.y,-min.x) : {min,max});

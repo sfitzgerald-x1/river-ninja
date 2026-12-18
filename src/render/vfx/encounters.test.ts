@@ -56,6 +56,10 @@ it('renders both cleavers with opposite inclinations and suppresses near-camera 
   expect(ribbons.list[0].arc).toBeCloseTo(-ribbons.list[3].arc);
   fx.fireball(camera.position, up); fx.spectral(camera.position, 0, true);
   expect(stamps.list).toHaveLength(0);
+  // A dragon bolt through the lens: its 2 m tail is still visible further down, but nothing paints near the eye.
+  fx.dragonBolt(camera.position, up);
+  const p = new T.Vector3();
+  for (const s of stamps.list) expect(p.setFromMatrixPosition(s.transform).distanceTo(camera.position)).toBeGreaterThan(0.35);
 });
 
 it.each([-1, 1])('leans both Phase swipes along direction %i and trails behind the arrival', sign => {
@@ -74,8 +78,44 @@ it('keeps all study transforms finite even along the view axis', () => {
   fx.levitate(center, 2.1, 0.86); fx.rush(center, camera.position, 0.95, false);
   fx.burst(center, 1.4, 0.56); fx.step(center, center, 0.12, true);
   fx.fireball(center, up); fx.spectral(center, 1, false);
+  fx.dragonCast(center, 0.7, 2.1, 0.6); fx.dragonBolt(center, up); fx.dragonBolt(center, camera.position.clone().sub(center));
   for (const list of [stamps.list, ribbons.list]) {
     expect(list.length).toBeGreaterThan(0);
     for (const { transform } of list) expect(transform.elements.every(Number.isFinite)).toBe(true);
   }
+});
+
+it('coils the casting dragon up from the right palm and grows it with the windup', () => {
+  const yaw = 0.7, at = (power: number) => {
+    stamps.list.length = 0; fx.dragonCast(center, yaw, 2.1, power);
+    const ys = stamps.list.map(s => s.transform.elements[13]);
+    return { n: stamps.list.length, top: Math.max(...ys) };
+  };
+  const early = at(0.1), late = at(1);
+  expect(late.top - early.top).toBeGreaterThan(0.8);
+  // The palm flame sits at her right hand: rightFromYaw(yaw) is (−cos, 0, sin).
+  stamps.list.length = 0; fx.dragonCast(center, yaw, 2.1, 0.5);
+  const palm = stamps.list.find(s => s.kind === Stamp.Mist)!.transform.elements;
+  const dx = palm[12] - center.x, dz = palm[14] - center.z;
+  expect(dx * -Math.cos(yaw) + dz * Math.sin(yaw)).toBeCloseTo(0.407, 2);
+  expect(dx * Math.sin(yaw) + dz * Math.cos(yaw)).toBeCloseTo(0.368, 2);
+  expect(palm[13] - center.y).toBeCloseTo(1.549, 3);
+});
+
+it('streams the dragon bolt behind its head, with the head leading the flight', () => {
+  const dir = new T.Vector3(1, 0, 0);
+  fx.dragonBolt(center, dir);
+  const xs = stamps.list.map(s => s.transform.elements[12] - center.x);
+  expect(Math.max(...xs)).toBeLessThan(0.8); // the muzzle leads by about one head length
+  expect(Math.min(...xs)).toBeLessThan(-1.6);
+  // A readable head on a budget: 18 body + 2 mane + 12 head stamps.
+  expect(stamps.list.length).toBeGreaterThan(20); expect(stamps.list.length).toBeLessThanOrEqual(40);
+});
+
+it('anchors the dragon to her raised position but the heat shimmer to the ground below', () => {
+  const raised = center.clone().setY(2.5);
+  fx.dragonCast(raised, 0, 2.1, 0.8, 0);
+  const mists = stamps.list.filter(s => s.kind === Stamp.Mist).map(s => s.transform.elements[13]);
+  expect(Math.max(...mists)).toBeGreaterThan(2.5 + 1.5); // the palm flame
+  expect(Math.min(...mists)).toBeLessThan(0.5); // the shimmer
 });

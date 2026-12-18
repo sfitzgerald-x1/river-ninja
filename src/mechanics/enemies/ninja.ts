@@ -80,15 +80,38 @@ const OVERHEAD = JUMP_CLEARANCE + 0.3;
 type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'hang' | 'mantle' | 'hop' | 'dropOut' | 'fall' | 'standUp' | 'kick' | 'down' | 'getUp';
 
 const HAZARD_ZONES = ['deepWater', 'killVolume'] as const;
-const zoneCache = new WeakMap<Level, { n: number; list: { box: Box3 }[] }>();
-/** The level's hazard zones (deep water, kill volumes), cached per level (re-read if the zone list grows). */
-const hazardZones = (level: Level): { box: Box3 }[] => {
-  let c = zoneCache.get(level);
-  if (!c || c.n !== level.zones.length) zoneCache.set(level, (c = { n: level.zones.length, list: level.zones.filter((z) => (HAZARD_ZONES as readonly string[]).includes(z.kind)) }));
-  return c.list;
+/**
+ * How far a body box must still move horizontally (along one axis) to leave the UNION of the zone boxes `zs` (v4.3
+ * S-a): per axis direction, the translation that clears every zone ahead of it whose cross-range the body overlaps
+ * (conservative: gaps between zones are ignored); the shortest of the four. 0 when it overlaps none of them.
+ */
+const exitUnion = (b: Box3, zs: readonly Box3[]): number => {
+  if (!zs.some((z) => boxesOverlap(b, z))) return 0;
+  const along = (lo: 'x' | 'z', other: 'x' | 'z', sign: 1 | -1): number => {
+    let need = 0;
+    for (const z of zs) {
+      if (b.max[other] <= z.min[other] || b.min[other] >= z.max[other]) continue; // not in the way along this axis
+      const t = sign > 0 ? z.max[lo] - b.min[lo] : b.max[lo] - z.min[lo];
+      if (t > need) need = t;
+    }
+    return need;
+  };
+  return Math.min(along('x', 'z', 1), along('x', 'z', -1), along('z', 'x', 1), along('z', 'x', -1));
 };
-/** How far a body box must still move horizontally to leave zone box `z` (0 when outside). */
-const exitDepth = (b: Box3, z: Box3): number => Math.max(0, Math.min(b.max.x - z.min.x, z.max.x - b.min.x, b.max.z - z.min.z, z.max.z - b.min.z));
+/**
+ * The ground under a body's WHOLE footprint, as the engine grounds a body (v4.3 ruling): the highest solid top the
+ * footprint AABB overlaps below the feet, or the terrain under its centre / corners — no point samples for solids
+ * (a 0.2 m beam under a body standing off its centre still counts). -Infinity when there is none.
+ */
+const footprintGround = (phys: SimContext['physics'], pos: Vec3): number => {
+  const eps = 1e-6;
+  let g = -Infinity;
+  for (const [sx, sz] of [[0, 0], [-R, -R], [R, -R], [-R, R], [R, R]]) g = Math.max(g, phys.terrainHeight(pos.x + sx, pos.z + sz));
+  const col: Box3 = { min: { x: pos.x - R + eps, y: pos.y - 100, z: pos.z - R + eps }, max: { x: pos.x + R - eps, y: pos.y + 0.05, z: pos.z + R - eps } };
+  for (const sd of phys.querySolids(col)) if (sd.box.max.y <= pos.y + 0.05 && sd.box.max.y > g) g = sd.box.max.y;
+  return g;
+};
+const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
   min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
   max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
@@ -310,6 +333,7 @@ export class NinjaActor implements EnemyActor {
   private lungeDir: Vec3 = { x: 0, y: 0, z: 1 };
   private lungeSpeed = 0;
   private lungeLeft = 0;
+  private lungeSupport = 0;
   private meleeRearm = 0;
   private throwCooldown: number;
   private throwHold = 0;
@@ -905,14 +929,15 @@ export class NinjaActor implements EnemyActor {
     this.discoverBodies(ctx);
     const lostBefore = this.sinceSeen >= NINJA.trackGrace; // he was out of perception (phased, hidden, behind cover)
     const alertish = this.aware === 'alert' || this.aware === 'searching';
-    const s = canSee(ctx, this, p, {
+    const vision = {
       range: this.visionRangeNow(alertish),
       halfAngleDeg: this.halfAngleNow(),
       // an ALERT / searching blade looks up (a player on a roof edge above it is a fight, not a plunge opening)
       upDeg: alertish ? NINJA_AI.alertUpDeg : NINJA.visionUpDeg,
       downDeg: NINJA.visionDownDeg,
       eyeHeight: NINJA.eyeHeight,
-    });
+    };
+    const s = canSee(ctx, this, p, vision);
     this.sighting = s;
     this.heard = canHear(this.pos, p);
     // the teleport fallback (no event): only across CONSECUTIVE PERCEIVED samples — an unperceived player's movement
@@ -944,8 +969,13 @@ export class NinjaActor implements EnemyActor {
       }
     } else {
       this.sinceSeen += dt;
+      // a stealth loss only when the profile actually VETOED the sighting (v4.3 S-b): the same look at an unhidden
+      // stand-in of him would have seen him — not merely a hidden flag while cover blocked the view anyway
       const st = stealthOf(p);
-      if (st.hidden || st.phased || st.untargetable) this.lostToStealth = true;
+      if (st.hidden || st.phased || st.untargetable) {
+        const bare = Object.create(p, { stealth: { value: () => ({ ...st, hidden: false, phased: false, untargetable: false }) } }) as Actor;
+        if (canSee(ctx, this, bare, vision).seen) this.lostToStealth = true;
+      }
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     }
     switch (this.aware) {
@@ -2025,12 +2055,11 @@ export class NinjaActor implements EnemyActor {
   private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
     const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
-    const zones = hazardZones(ctx.level);
     // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
     // part of the footprint on a top: the body is held up there), the END conservatively (support under the inner half
     // only: a body whose centre hangs over the edge will fall), so a forced move never ends hanging over a new hazard
     const columnOf = (b: Box3, groundY: number): Box3 => ({ min: { x: b.min.x, y: groundY, z: b.min.z }, max: b.max });
-    const startCol = zones.length ? columnOf(startBox, groundTop(phys, this.pos.x, this.pos.z, this.pos.y + 0.05).y) : startBox;
+    const startCol = columnOf(startBox, groundTop(phys, this.pos.x, this.pos.z, this.pos.y + 0.05).y);
     const tryMove = (mx: number, mz: number): { pos: Vec3; dx: number; dz: number } | null => {
       if (mx === 0 && mz === 0) return null;
       const tmp: Body = { pos: { ...this.pos }, vel: { x: mx / ctx.dt, y: vy, z: mz / ctx.dt }, radius: R, height: H };
@@ -2041,14 +2070,22 @@ export class NinjaActor implements EnemyActor {
       // only movement that makes progress toward leaving it. An UNSUPPORTED end pose also checks the fall column below
       // it: a forced move never carries the body over a hazard it was not already above (a ledge over deep water / a
       // kill volume: stopped at the edge; a push through clear air above water it was already over: allowed)
-      const column = zones.length && !c.grounded ? columnOf(end, innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + 0.05)) : null;
+      const column = !c.grounded ? columnOf(end, innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + 0.05)) : null;
+      // candidates through the physics broad-phase every time (v4.3 B-b: no cache of our own — a zone array replaced
+      // with one of the same length is seen at once)
+      const probe = unionBoxes(unionBoxes(swept, startCol), column ?? swept);
+      const zones = phys.zonesAt(probe).filter((z) => isHazardKind(z.kind));
+      const touched: Box3[] = [];
       for (const z of zones) {
-        const was = boxesOverlap(startBox, z.box);
-        if (!was) {
-          if (boxesOverlap(swept, z.box)) return null;
-          if (column && boxesOverlap(column, z.box) && !boxesOverlap(startCol, z.box)) return null;
-        } else if (boxesOverlap(end, z.box) && exitDepth(end, z.box) >= exitDepth(startBox, z.box) - 1e-6) return null;
+        if (boxesOverlap(startBox, z.box)) {
+          touched.push(z.box);
+          continue;
+        }
+        if (boxesOverlap(swept, z.box)) return null; // never ENTER a new zone
+        if (column && boxesOverlap(column, z.box) && !boxesOverlap(startCol, z.box)) return null;
       }
+      // inside zones it already touches: only progress toward an exit from their UNION (v4.3 S-a: overlapping water)
+      if (touched.length && touched.some((z) => boxesOverlap(end, z)) && exitUnion(end, touched) >= exitUnion(startBox, touched) - 1e-6) return null;
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
       if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
       return { pos: tmp.pos, dx: mx, dz: mz };
@@ -2094,7 +2131,7 @@ export class NinjaActor implements EnemyActor {
    * TACTICS.defensiveMaxDrop relative to the take-off support, never into a hazard or a solid; clipped before an edge.
    */
   private backstepTravel(ctx: SimContext, dir: Vec3, want: number): number {
-    return surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.defensiveMaxDrop, true);
+    return surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.defensiveMaxDrop, true, false); // (hazards: the per-zone rule on the resolved body, v4.3 S-a)
   }
 
   private postSurf = { x: NaN, y: NaN, z: NaN, id: GROUND };
@@ -2243,7 +2280,8 @@ export class NinjaActor implements EnemyActor {
           const nx = this.pos.x + this.backstepDir.x * step;
           const nz = this.pos.z + this.backstepDir.z * step;
           const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
-          if (this.backstepSupport - g.y > TACTICS.defensiveMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
+          // support only: hazards are judged on the resolved body by the per-zone rule (v4.3 S-a)
+          if (this.backstepSupport - g.y > TACTICS.defensiveMaxDrop) step = 0;
         }
         // the final tick's displacement is applied too (the configured distance is the real one), then it BRAKES
         this.forceVel = { x: (this.backstepDir.x * step) / ctx.dt, y: 0, z: (this.backstepDir.z * step) / ctx.dt };
@@ -2586,6 +2624,12 @@ export class NinjaActor implements EnemyActor {
     this.lungeDir = forwardFromYaw(this.yaw);
     const want = clamp(flat - NINJA_AI.lungeStop, 0, NINJA.slashLunge * NINJA.slashLungeTime);
     // truncated before hazards / deep drops, and at body contact with any living actor in the path (B7)
+    // v4.3 B-a: the lunge never drops more than TACTICS.pushMaxDrop below the support it starts from (planning here,
+    // the resolved movement in integrate() against the same support)
+    // PLANNED exactly as before v4.3 (reach identical wherever the ground continues); the 1.5 m drop limit is ENFORCED
+    // in the resolved movement with the engine's own grounding (integrate(): a substep that loses ground deeper than
+    // TACTICS.pushMaxDrop below this START support is rolled back and the travel ends there)
+    this.lungeSupport = footprintGround(ctx.physics, this.pos);
     this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.bodyClearance(ctx, this.lungeDir));
     this.lungeSpeed = this.lungeLeft / NINJA.slashLungeTime;
     const w = this.slashWedge();
@@ -2764,8 +2808,11 @@ export class NinjaActor implements EnemyActor {
     // the axis that would carry the body into a hazard / over its drop limit is dropped; the post-gravity vel.y is
     // kept (an airborne body still falls); a refused direction is reported to steering as a blocking contact
     if (!this.dead && (this.forceVel !== null || reacting) && (this.vel.x !== 0 || this.vel.z !== 0)) {
-      const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : this.action === 'strike' ? STEER.maxDrop : Infinity;
-      const support0 = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+      // drop limits relative to the support the move BEGAN on: the hop-back defensiveMaxDrop; heavy knockback (stagger /
+      // hurt) Infinity — off any ledge onto ground, never into a hazard. The LUNGE's 1.5 m limit is enforced below,
+      // after the engine has resolved the step (no sampling here: Infinity, hazards still per zone)
+      const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : Infinity;
+      const support0 = this.action === 'backstep' ? this.backstepSupport : groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
       const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
       this.noteRefused(this.vel.x, this.vel.z, r ? r.dx : 0, r ? r.dz : 0);
       this.vel.x = r ? r.dx / dt : 0;
@@ -2774,8 +2821,33 @@ export class NinjaActor implements EnemyActor {
     }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const was = this.grounded;
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    // the LUNGE's drop limit (v4.3 ruling, part 5): on EVERY strike / recovery frame — grounded before or not — a step
+    // the engine resolves to an UNSUPPORTED pose is tested against the lunge's ORIGINAL take-off support: if the ground
+    // under the whole resolved footprint is more than TACTICS.pushMaxDrop below it (or there is none, or a hazard the
+    // body was not in lies in that column), the HORIZONTAL component is rejected and the step RESOLVED AGAIN without it
+    // — gravity, the resulting Y and the ground contact come from that second resolution (never a stale grounded
+    // flag). A step that stays grounded (continuous stair descent) is never tested.
+    const lunging = !this.dead && (this.action === 'strike' || this.action === 'recover');
+    const before = lunging ? { x: this.pos.x, y: this.pos.y, z: this.pos.z, vy: this.vel.y } : null;
+    let c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    if (before && !c.grounded && (Math.abs(this.pos.x - before.x) > 1e-9 || Math.abs(this.pos.z - before.z) > 1e-9)) {
+      const g = footprintGround(ctx.physics, this.pos);
+      const col: Box3 = { min: { x: this.pos.x - R, y: g, z: this.pos.z - R }, max: { x: this.pos.x + R, y: this.pos.y + H, z: this.pos.z + R } };
+      const hazard = Number.isFinite(g) && ctx.physics.zonesAt(col).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, bodyBox({ pos: before, radius: R, height: H })));
+      if (!Number.isFinite(g) || this.lungeSupport - g > TACTICS.pushMaxDrop || hazard) {
+        this.pos.x = before.x;
+        this.pos.y = before.y;
+        this.pos.z = before.z;
+        this.vel.x = 0;
+        this.vel.z = 0;
+        this.vel.y = before.vy;
+        c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        this.grounded = c.grounded;
+        this.lungeLeft = 0;
+        this.noteRefused(this.lungeDir.x, this.lungeDir.z, 0, 0);
+      }
+    }
     // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
     if (this.refusedDir) {
       this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
