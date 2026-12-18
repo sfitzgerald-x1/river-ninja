@@ -570,7 +570,7 @@ export class Guard {
 
   // The clip mixer cannot see a procedurally aimed weapon. Transfer the
   // last displayed grip and its blade offset together, never the tip alone.
-  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean) {
+  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean) {
     const blade = sword.matrixWorld;
     if (this.switching && this.valid) {
       this.grip.copy(this.lastWrist);
@@ -579,7 +579,9 @@ export class Guard {
       this.offset.sub(this.grip);
     }
     if (this.transfer < 1 && this.size.x) {
-      const t = smoothstep(0, 1, this.transfer);
+      // With the lower pommel the rising cut has farther to travel. Lead
+      // with the grip instead of accelerating twice at mid-windup.
+      const t = lifting ? 1 - (1 - this.transfer) ** 2 : smoothstep(0, 1, this.transfer);
       const wrist = this.ankle.setFromMatrixPosition(hand.matrixWorld);
       blade.decompose(this.temp, this.rotation, this.pole);
       this.temp.sub(wrist).lerp(this.offset, 1 - t);
@@ -683,7 +685,10 @@ export class Guard {
         0.23 * pivot +
         ready * (0.23 - 0.39 * this.side - 0.205 * this.weight),
     );
-    const pitch = ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch);
+    // Incline slightly over the lower pommel without lowering his pelvis.
+    const bow = this.agile ? (this.salute * (scale - 0.975)) / 3 : 0;
+    const pitch =
+      ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch) + bow;
     nodes.spine_01.rotateX(
       0.05 * this.forward + this.lean + (this.agile ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
     );

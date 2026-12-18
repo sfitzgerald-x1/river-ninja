@@ -16,7 +16,7 @@ import {
 } from '../../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
-import { Disciplines } from './disciplines';
+import { Disciplines, masterBlade } from './disciplines';
 import { Silks } from './silks';
 import { Ronin } from './ronin';
 import { KingStep } from './kingStep';
@@ -961,8 +961,7 @@ export class Rig {
     const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
-    // Armour, IK, weapon and reach envelope share the collision body's
-    // ratio to the original two-metre master, never the legacy boss.
+    // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * (v.height / 2);
     this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
@@ -1184,6 +1183,7 @@ export class Rig {
         this.parts.sword,
         this.contacts,
         this.guard.active || this.variant === 'shogun' || (a === 'windup' && v.telegraph === 'slam'),
+        v.height > 2 && !!this.disciplines?.rising,
       );
       this.fitReach();
       // The intro is a planted sword, not a low cut. Keep the actual point
@@ -1191,13 +1191,18 @@ export class Rig {
       if (this.guard.guarding && this.guard.salute) {
         const blade = this.parts.sword.matrixWorld;
         this.point.setFromMatrixPosition(blade);
-        this.diff.set(0, 1.059 * 1.85 * 0.552, 0.346).multiplyScalar(this.scale);
+        this.diff.set(0, masterBlade, 0.346).multiplyScalar(this.variant === 'shogun' ? 0.975 : this.scale);
         blade.setPosition(this.point.lerp(this.diff, this.guard.salute));
       }
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
-    if (this.variant === 'shogun')
-      this.disciplines!.inkEdge(this.parts.sword.matrixWorld, this.parts.offhand.matrixWorld, v, this.yaw);
+    if (this.variant === 'shogun') {
+      // Keep the transfer cache in body units. Shorten along the blade
+      // exactly once, after every carry/interrupt and before joining ink.
+      const steel = this.parts.sword.matrixWorld;
+      if (v.height !== 2) steel.scale(this.diff.set(1, 1, 2 / v.height));
+      this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
+    }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {

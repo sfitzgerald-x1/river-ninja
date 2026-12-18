@@ -8,6 +8,10 @@ import { stroke, sweepBearing, swing } from './strikes';
 const axis = new T.Vector3(0, 0, 1);
 const sides = [-1, 1];
 const inkDuration = 0.3;
+// The master grows around the same katana. Its local +Z runs from the
+// grip to the point; leave the cross-section fitted to his gauntlets.
+const pointZ = 1.059 * 1.85;
+export const masterBlade = pointZ * 0.552;
 
 // Shared vocabulary: the player's three learned techniques inherit the
 // bosses' pose language. Only move bones and props here: never the motor,
@@ -28,7 +32,7 @@ export class Disciplines {
   private fireRecovery = false;
   private slashProgress = -1;
   private slashTime = 0;
-  private rising = false;
+  rising = false;
   private horizontal = false;
   extension = 0;
   private lastCut = -1;
@@ -42,9 +46,10 @@ export class Disciplines {
   // The first displayed animTime is zero even when progress is already
   // nonzero. Differences also work with skipped ticks and repeated poses.
   readSlash(v: CharacterView, dt: number, agile: boolean, swipe?: GameEvents['swipe']) {
-    // A later tick can break poise before the swipe is drawn. Keep the
-    // horizontal contact for the ink only, not the attack pose or lunge.
-    const interrupted = this.horizontal && !!swipe && v.anim === 'stagger';
+    // The emitted wedge also covers the shadow-step cut (no slash tell)
+    // and a strike interrupted before presentation. Never extend the
+    // vertical anti-air stroke out to a horizontal radius.
+    const wedge = swipe && Math.abs(swipe.planeNormal.y) > 0.5;
     if (v.anim === 'windup' && v.telegraph === 'slash') {
       const advance = v.animProgress - this.slashProgress;
       if (this.slashProgress < 0 || advance < 0) this.rising = false;
@@ -62,17 +67,17 @@ export class Disciplines {
     // Start at full reach even if the first displayed sample is a tick late,
     // then let the ink dry on the render clock across repeated views.
     const cut = this.horizontal && v.anim === 'attack' ? v.comboIndex : -1;
-    if (interrupted || cut > this.lastCut) {
+    if (wedge || (!swipe && cut > this.lastCut)) {
       this.inkAge = 0;
       // The wedge fires BEFORE the step moves him. For view-only studies
       // without the bus, use the last planted root before the swipe.
       if (swipe) this.inkCentre.copy(swipe.pos);
-      this.inkRadius = swipe?.radius ?? 1.3 * v.height;
+      this.inkRadius = swipe?.radius ?? 2.6;
     } else if (v.anim === 'stagger') {
       // Without the lunge the ink covers more of the arc. Give that
       // longer stroke another 14 ms to retract on a poise break.
       this.inkAge += (agile ? 1.5 : 1.4) * dt;
-    } else if (cut >= 0 || v.anim === 'recover') this.inkAge += dt;
+    } else if (v.anim === 'attack' || v.anim === 'recover') this.inkAge += dt;
     else this.inkAge = Infinity;
     if (this.inkAge >= inkDuration) this.inkCentre.copy(v.pos);
     this.lastCut = cut;
@@ -106,7 +111,7 @@ export class Disciplines {
     const brake = 0.08;
     const remaining = inkDuration - this.inkAge;
     if (remaining <= 0) return edge.makeScale(0, 0, 0);
-    const tip = this.point.set(0, 0, 1.059 * 1.85).applyMatrix4(steel);
+    const tip = this.point.set(0, 0, pointZ).applyMatrix4(steel);
     // Express the steel tip relative to the fixed swipe centre in the
     // actor's current frame. Intersect its ray with the horizontal hit disk.
     const p = this.pole.subVectors(v.pos, this.inkCentre).applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw).add(tip);
@@ -265,6 +270,9 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
+    // Lost blade span in IK units: lower the planted grip by this amount
+    // and lift the upward cut with the wrist instead of stretching steel.
+    const shorter = v.boss === 'shogun' ? masterBlade * (1 - 2 / v.height) : 0;
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
       const gather = smoothstep(0, 0.23, p),
@@ -552,9 +560,9 @@ export class Disciplines {
         // Lead the edge with the wrist through the full tell, rather than
         // punching the arm upwards in the last few ticks of blade rotation.
         const rise = a === 'windup' ? p : 1;
-        wristHeight = 1.07 + 0.631 * rise;
         lift = smoothstep(0.43, 1, rise);
         const follow = a === 'attack' ? smoothstep(0, 0.12, v.animTime) : 0;
+        wristHeight = 1.07 + 0.631 * rise + shorter * rise ** 4 * (1 - follow);
         arc = -1.08 + 1.27 * lift + 0.38 * follow;
         raise = Math.tan(-0.31 + 1.42 * lift + 0.22 * follow);
         reach = lift;
@@ -696,14 +704,14 @@ export class Disciplines {
       // Turn the free palm out for balance and trail the grip into a cut.
       const carry = ready * (1 - salute);
       const lift = Math.sin(Math.PI * salute);
-      const h = 1.133 + 0.004 * breath;
+      const h = 1.133 + 0.004 * breath - 0.88 * shorter;
       contacts.solve(
         handL,
         this.point
           .set(
             0.265 - 0.222 * salute + 0.057 * carry,
             0.928 + salute * (h - 0.862) + 0.115 * lift + carry * (0.094 - 0.059 * drawBack),
-            0.114 + 0.258 * salute - carry * (0.154 + 0.126 * forward + 0.082 * weight),
+            0.114 + (0.258 - 0.43 * shorter) * salute - carry * (0.154 + 0.126 * forward + 0.082 * weight),
           )
           .multiplyScalar(k),
         false,
@@ -717,14 +725,14 @@ export class Disciplines {
             1.033 +
               0.018 * breath -
               0.031 * forward +
-              (0.1 - 0.014 * breath) * salute +
+              (0.1 - 0.014 * breath - shorter) * salute +
               0.14 * lift -
               carry * (0.119 - 0.067 * intent) -
               0.28 * broken,
             0.248 +
               0.021 * forward +
               0.025 * weight +
-              0.114 * salute +
+              (0.114 - 0.43 * shorter) * salute +
               carry * (0.083 - 0.108 * drawBack + 0.112 * intent),
           )
           .multiplyScalar(k),

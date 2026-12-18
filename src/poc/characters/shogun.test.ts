@@ -372,27 +372,28 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
     prior.copy(tip);
     const count = w.events('swipe').length;
-    if (kind !== 'step') {
-      const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
-      expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
-      inkVisible = visible;
-      if (visible) {
-        // Measure from where the wedge fired, not his advancing feet.
-        const edge = r.parts.offhand.matrixWorld;
-        const end = new Vector3(0, 0, 1)
-          .applyMatrix4(edge)
-          .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
-          .add(v.pos)
-          .sub(swipe!.pos);
-        const range = Math.hypot(end.x, end.z);
-        expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
-        expect(range).toBeLessThanOrEqual(swipe!.radius + 1e-6);
-        if (count > hits) {
-          expect(range).toBeCloseTo(swipe!.radius, 3);
-          expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
-          // The original two-metre master reaches the same wedge with ink
-          // alone; only the footwork producer adds a physical lunge.
-          if (size !== 1 || 'foot' in MASTER_AI) expect(tip.z).toBeGreaterThan(1.77 * size);
+    const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
+    expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
+    inkVisible = visible;
+    if (visible) {
+      // Measure from where the wedge fired, not his advancing feet.
+      const edge = r.parts.offhand.matrixWorld;
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
+        .add(v.pos)
+        .sub(swipe!.pos);
+      const range = Math.hypot(end.x, end.z);
+      expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
+      expect(range).toBeLessThanOrEqual(swipe!.radius + 1e-6);
+      if (count > hits) {
+        expect(range).toBeCloseTo(swipe!.radius, 3);
+        expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
+        // The original two-metre master reaches the same wedge with ink
+        // alone; only the footwork producer adds a physical lunge.
+        if (kind !== 'step' && (size !== 1 || 'foot' in MASTER_AI)) {
+          // Only the wrist's contribution scales; the steel still adds 1.05 m.
+          expect(tip.z).toBeGreaterThan(1.05 + 0.72 * size);
         }
       }
     }
@@ -407,6 +408,82 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   expect(max).toBeLessThan(0.48 * size);
   expect(hits).toBe(kind === 'chain' ? 3 : 1);
   r.dispose();
+});
+
+it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 m wedge at %i Hz', (hz) => {
+  for (const kind of ['chain', 'counter', 'step'] as const) {
+    // At 30 Hz cut two lands between renders. Sample near the end of
+    // the following tick, after the advancing root has moved under it.
+    const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'chain' ? 0 : 4));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    let cue: GameEvents['swipe'] | undefined;
+    let contacts = 0,
+      shown = 0,
+      tick = 0;
+    w.sim.events.on('swipe', (e) => {
+      cue = { ...e, radius: 2.6 };
+      rig.swipe(cue);
+      contacts++;
+    });
+    expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+    let previous = w.master.view();
+    for (let frame = 1; frame <= hz * 1.85; frame++) {
+      const t = (frame * 60) / hz + 0.99;
+      while (tick < Math.floor(t)) {
+        previous = w.master.view();
+        w.step();
+        tick++;
+      }
+      const v = w.master.view();
+      v.height = 2.5;
+      v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+      rig.pose(v, 1 / hz);
+      const steel = rig.parts.sword.matrixWorld;
+      const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(steel);
+      expect(Math.hypot(tip.x, tip.z)).toBeLessThanOrEqual(2.6);
+      const edge = rig.parts.offhand.matrixWorld;
+      const first = contacts > shown;
+      if (first) {
+        expect(tip.distanceTo(new Vector3().setFromMatrixPosition(steel))).toBeCloseTo(1.054415, 5);
+        expect(edge.determinant()).not.toBe(0);
+        shown++;
+      }
+      if (!edge.determinant()) continue;
+      expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(1e-6);
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw)
+        .add(v.pos)
+        .sub(cue!.pos);
+      const range = Math.hypot(end.x, end.z);
+      if (first) expect(range).toBeCloseTo(2.6, 6);
+      expect(range).toBeLessThanOrEqual(2.6 + 1e-6);
+    }
+    expect(shown).toBe(kind === 'chain' ? 3 : 1);
+    rig.dispose();
+  }
+});
+
+it('uses the emitted radius, or an unscaled 2.6 m in view-only studies', () => {
+  const w = setup(at(0, 0, 4));
+  const bus = new Rig(library, 'shogun', 'shogun');
+  const study = new Rig(library, 'shogun', 'shogun');
+  w.sim.events.on('swipe', (e) => bus.swipe({ ...e, radius: 2.8 }));
+  w.master.debugStartAttack('counter', w.ctx());
+  for (let tick = 0; tick < 60 && !w.events('swipe').length; tick++) {
+    w.step();
+    const v = { ...w.master.view(), height: 2.5 };
+    bus.pose(v, FIXED_DT);
+    study.pose(v, FIXED_DT);
+  }
+  const range = (rig: Rig) => {
+    const end = new Vector3(0, 0, 1).applyMatrix4(rig.parts.offhand.matrixWorld);
+    return Math.hypot(end.x, end.z);
+  };
+  expect(range(bus)).toBeCloseTo(2.8, 6);
+  expect(range(study)).toBeCloseTo(2.6, 6);
+  bus.dispose();
+  study.dispose();
 });
 
 it.each([30, 60, 144])('clips a moving cut to its emitted wedge and fades through poise break at %i Hz', (hz) => {
@@ -554,6 +631,7 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
   const tip = new Vector3(),
     prev = new Vector3();
   const wrists = checkWrists(rig);
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
   let strikes = 0,
     recovered = false;
   for (let tick = -60; tick < 70; tick++) {
@@ -575,6 +653,7 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
     const swipe = w.events('swipe')[strikes];
     if (swipe) {
       strikes++;
+      expect(rig.parts.offhand.matrixWorld.determinant()).toBe(0);
       const centre = swipe.p.pos as { y: number };
       expect(w.events('hit', (p) => p.kind === 'enemySlash' && Number(p.damage) > 0)).toHaveLength(1);
       expect(w.player.pos.y).toBeGreaterThan(2);
@@ -600,7 +679,7 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
   const wrists = checkWrists(rig);
   const onLine = (p: Vector3) => {
     expect(Math.abs(p.x)).toBeLessThan(0.1);
-    expect(p.z).toBeGreaterThan(1.3 * size);
+    expect(p.z).toBeGreaterThan(1 + 0.3 * size);
     expect(p.y).toBeGreaterThan(0.8 * size);
     expect(p.y).toBeLessThan(1.3 * size);
   };
