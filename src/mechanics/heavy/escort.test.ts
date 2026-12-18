@@ -14,7 +14,7 @@ import { NO_HIT } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { HEAVY } from '../shared/tuning';
 import { gateFightHash } from './gatehash';
-import { alertOn, at, flatLevel, setup, solid, spawn, type World } from './testkit';
+import { alertOn, at, flatLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 import { box3 } from '../../core/math';
 
 const E = HEAVY.escort;
@@ -251,9 +251,13 @@ describe('H-ESCORT: heavies beside a boss', () => {
 
   it('B1: fire lit under the token holder: the token goes back (the other guard can ask)', () => {
     const { w, sq } = escortWorld();
-    w.run(2);
-    const holder = w.heavies.find((h) => sq.melee.has(h.id) && h.view().anim !== 'windup' && h.view().anim !== 'recover');
-    if (!holder) return; // (both mid-action at this instant: nothing to test this seed)
+    let holder = undefined as (typeof w.heavies)[number] | undefined;
+    for (let i = 0; i < 600 && !holder; i++) {
+      w.step();
+      holder = w.heavies.find((h) => sq.melee.has(h.id) && (h.debug() as unknown as { action: string }).action === 'none');
+    }
+    expect(holder).toBeDefined(); // an uncommitted token holder was found
+    if (!holder) return;
     fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: { ...holder.pos }, radius: 2.2, duration: 30, hitKind: 'enemyFire' });
     w.run(0.5);
     expect(sq.melee.has(holder.id) && holder.view().anim !== 'windup').toBe(false);
@@ -275,6 +279,85 @@ describe('H-ESCORT: heavies beside a boss', () => {
     const thrustHits = w.events('hit', (p) => p.targetId === w.player.id && (p.kind as string) === 'enemySlash');
     console.log(`[escort] thrust vs fire: frames in fire ${inFire}, slashes landed ${thrustHits.length}`);
     expect(inFire).toBe(0);
+  });
+
+  it('B2\' (H-ESCORT 3): fire lit under an ACTIVE lunge stops it at once — no further travel in fire, no hit beyond its reach', () => {
+    const w = setupReal([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(8, 0, 8));
+    w.sim.add(boss);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const h = w.heavies[0];
+    expect((h as unknown as { debugStartAttack(k: string, c: SimContext): boolean }).debugStartAttack('thrust', w.ctx())).toBe(true);
+    const act = () => (h.debug() as unknown as { action: string }).action;
+    for (let i = 0; i < 120 && act() !== 'active'; i++) w.step();
+    w.step(); // the first active step
+    const zIgnite = h.pos.z;
+    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, zIgnite - 1.95), radius: 2.2, duration: 30, hitKind: 'enemyFire' });
+    const tIgnite = w.sim.time;
+    let travelInFire = 0;
+    let last = { ...h.pos };
+    w.run(1.0, undefined, () => {
+      if (fireField(w.sim.physics).burns(w.ctx(), last, 'player') && act() === 'active') travelInFire += distXZ(last, h.pos);
+      last = { ...h.pos };
+    });
+    const hits = w.events('hit', (p) => p.attackerId === 301 && p.targetId === w.player.id).filter((e) => e.time >= tIgnite);
+    console.log(`[escort] lunge ignition at z ${zIgnite.toFixed(2)}: travel in fire after it ${travelInFire.toFixed(3)} m, hits ${hits.length}`);
+    expect(travelInFire).toBeLessThan(1e-6);
+    expect(hits.length).toBe(0); // the player (4.5 m away) is beyond the stopped blade's reach
+  });
+
+  it('S-B1: in range with the token but every strike denied (a squad reservation), it gives the token back within 0.6 s', () => {
+    const w = setup([spawn(301, at(0, 0, 2.4), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    const boss = new StubBoss(900, at(6, 0, 6));
+    const other = new StubBoss(901, at(-14, 0, 14));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    sq.join(boss as never);
+    sq.join(other as never);
+    sq.requestMelee(other.id); // one token held elsewhere: the guard can take only the other
+    let held = 0;
+    w.run(12, undefined, () => {
+      sq.reserveSlash(boss.id, w.sim.time + 0.7); // the boss's landing keeps every strike of the guard denied
+      if (sq.melee.has(301)) held++;
+    });
+    console.log(`[escort] denied strikes: token held ${held} of 720 frames, wind-ups ${w.events('enemyTelegraph').length}`);
+    expect(held).toBeLessThan(720 * 0.5);
+  });
+
+  it('S-S2: a 1.7 m corridor ending at z 3.60, a token-less guard 2.35 m from a stationary player: it retreats to ≥ crowdMin', () => {
+    const solids = [solid(box3(-1.85, 0, -20, -0.85, 3, 4.6)), solid(box3(0.85, 0, -20, 1.85, 3, 4.6)), solid(box3(-0.85, 0, 3.6, 0.85, 3, 4.6))];
+    const w = setup([spawn(302, at(0, 0, 2.35), Math.PI)], at(0, 0, 0), flatLevel(solids), 0);
+    const boss = new StubBoss(900, at(0, 0, -12));
+    const other = new StubBoss(901, at(0, 0, -15));
+    w.sim.add(boss);
+    w.sim.add(other);
+    (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => NO_HIT;
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const sq = squadFor(w.sim.physics, 1);
+    for (const b of [boss, other]) {
+      sq.join(b as never);
+      sq.requestMelee(b.id);
+    }
+    w.run(10);
+    const d = distXZ(w.heavies[0].pos, w.player.pos);
+    console.log(`[escort] short corridor: ${d.toFixed(2)} m after 10 s`);
+    expect(d).toBeGreaterThanOrEqual(E.crowdMin - 0.06);
+  });
+
+  it('S-S4: a wall at x ≥ 1 and a kill volume at x ≤ 0, z ≥ 1.51: walking along the wall, its resolved footprint never enters the volume', () => {
+    const level = flatLevel([solid(box3(1, 0, -6, 2, 3, 12))]);
+    level.zones.push({ id: 7002, kind: 'killVolume', box: box3(-6, -1, 1.51, 0, 3, 12) });
+    const w = setup([spawn(301, at(0.5, 0.001, 1), 0)], at(0.5, 0, 7), level, 0);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    w.run(6);
+    expect(w.heavies[0].alive()).toBe(true);
   });
 
   it('S1: a heavy in ANOTHER group of the same fort is not an escort', () => {
