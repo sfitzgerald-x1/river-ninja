@@ -23,7 +23,13 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
 }
 
 type Part = { geometry: T.BufferGeometry; material: T.Material };
-type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean };
+// Keep the old cherry and its two low forks together at the overlook.
+// The proxy pass must switch on the very same frame as the detailed kit.
+export function crownRange(kind:string, matrix:T.Matrix4, horizon:number) {
+  return kind==='blossom' && matrix.getMaxScaleOnAxis()>=1.65 ? Math.max(horizon,190) : horizon;
+}
+
+type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean; kind:Sapling['kind'] };
 type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[] };
 
 /** One file shares the bark and cutout textures across all variants.
@@ -116,7 +122,7 @@ export class Forest {
       const spread = ancient ? 13.4 : 8.6;
       const transform = matrix.clone().scale(new T.Vector3(spread, 8.6 * reach, spread));
       transform.elements[13] -= height * (reach - 1);
-      groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, scenery });
+      groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, scenery, kind });
       if(ancient) {
         // Old cherries fork low. Rotate two smaller scions so the weight
         // falls on opposite sides, retaining the one physical trunk.
@@ -126,7 +132,7 @@ export class Forest {
           const lean = side*.72;
           scion.elements[4]+=scion.elements[5]*lean;
           scion.elements[12]-=scion.elements[5]*lean*.42;
-          groups.get(key)!.push({matrix:scion,anchor:matrix,stem,scenery});
+          groups.get(key)!.push({matrix:scion,anchor:matrix,stem,scenery,kind});
         }
       }
     }
@@ -161,12 +167,13 @@ export class Forest {
   update(eye: T.Vector3, horizon: number) {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { rows, near, mid } of this.batches) {
-      for (const { matrix, anchor, stem, scenery } of rows) {
+      for (const { matrix, anchor, stem, scenery, kind } of rows) {
+        const range=crownRange(kind,anchor,horizon);
         const e = anchor.elements;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         // Unpaired scenery has no silhouette batch past the horizon.
-        if (scenery) stem.active = d <= horizon*horizon;
-        if (d > horizon*horizon || (!stem.visible && d > 42*42)) continue;
+        if (scenery) stem.active = d <= range*range;
+        if (d > range*range || (!stem.visible && d > 42*42)) continue;
         for (const mesh of d <= 42*42 ? near : mid) mesh.setMatrixAt(mesh.count++, matrix);
       }
     }
