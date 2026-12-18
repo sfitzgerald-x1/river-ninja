@@ -1,5 +1,6 @@
-// BENCH HONESTY (the audit after the Shogun's): the bots answer every view cue through ONE reaction rule (botkit Cues)
-// — one roll per occurrence on its first visible frame, cleared when it ends. Three always-on probes.
+// BENCH HONESTY (the bench standard): a TELL or any unpredictable cue is REACTED to (botkit Cues: one roll per
+// occurrence on its first visible frame, cleared when it ends); what follows an attack the bot RECOGNISED is ANTICIPATED
+// at the predictable moment with a timing error (decent ± 0.08 s, skilled 0–3 frames late), never after a missed tell.
 import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { Cues } from './botkit';
@@ -12,37 +13,46 @@ vi.setConfig({ testTimeout: 30_000 });
 const DT = FIXED_DT;
 
 describe('bench honesty: every cue goes through the reaction rule', () => {
-  it("a DECENT bot's first input after an opening's first frame (a wall stun, a teeter, a recovery) is no earlier than its reaction time; a missed opening is never answered", () => {
-    let answered = 0;
+  it("a DECENT bot ANTICIPATES what follows an attack it recognised: it acts at the predictable moment ± 0.08 s, never on an attack whose tell it missed; an unpredictable opening (a poise break) waits its reaction", () => {
+    let acted = 0;
     let missed = 0;
+    let poise = 0;
     for (const seed of [1, 2]) {
       const r = fight('decent', seed, { camp: 'ascent', maxTime: 60, cueLog: true });
-      for (const c of r.cues ?? []) {
-        if (c.key !== 'open') continue;
-        expect(c.react).toBeGreaterThanOrEqual(0.21 - 1e-9);
-        if (c.miss) {
+      for (const a of r.anticipations ?? []) {
+        expect(Math.abs(a.err)).toBeLessThanOrEqual(0.08 + 1e-9);
+        if (a.miss) {
           missed++;
-          expect(c.answeredAt, `a missed opening at ${c.start.toFixed(2)} s was answered`).toBeNull();
-        } else if (c.answeredAt !== null) {
-          answered++;
-          expect(c.answeredAt - c.start).toBeGreaterThanOrEqual(c.react - 1e-9);
+          expect(a.actedAt, `a missed ${a.kind} was punished`).toBeNull();
+        } else if (a.actedAt !== null) {
+          acted++;
+          expect(a.predicted).not.toBeNull();
+          expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! + a.err - 1e-9);
+          expect(a.actedAt - (a.predicted! + a.err)).toBeLessThan(DT + 1e-9);
         }
       }
+      for (const c of r.cues ?? []) {
+        if (c.key !== 'open') continue;
+        poise++;
+        expect(c.react).toBeGreaterThanOrEqual(0.21 - 1e-9);
+        if (c.miss) expect(c.answeredAt).toBeNull();
+        else if (c.answeredAt !== null) expect(c.answeredAt - c.start).toBeGreaterThanOrEqual(c.react - 1e-9);
+      }
     }
-    console.log(`[honesty] decent openings: ${answered} answered (each ≥ its reaction after the first frame), ${missed} missed (never answered)`);
-    expect(answered).toBeGreaterThan(0);
+    console.log(`[honesty] decent: ${acted} anticipated punishes (each at its moment + error), ${missed} attacks missed (never punished), ${poise} poise breaks (reaction)`);
+    expect(acted).toBeGreaterThan(0);
   });
 
-  it('a SKILLED bot waits its seeded 0–3 frames on every opening', () => {
+  it('a SKILLED bot anticipates 0–3 frames late and never misses', () => {
     const r = fight('skilled', 1, { camp: 'ascent', maxTime: 60, cueLog: true });
-    const open = (r.cues ?? []).filter((c) => c.key === 'open');
-    expect(open.length).toBeGreaterThan(0);
-    for (const c of open) {
-      expect(c.miss).toBe(false);
-      expect(Math.round(c.react / DT)).toBeGreaterThanOrEqual(0);
-      expect(Math.round(c.react / DT)).toBeLessThanOrEqual(3);
-      if (c.answeredAt !== null) expect(c.answeredAt - c.start).toBeGreaterThanOrEqual(c.react - 1e-9);
+    const acted = (r.anticipations ?? []).filter((a) => a.actedAt !== null);
+    expect(acted.length).toBeGreaterThan(0);
+    for (const a of r.anticipations ?? []) {
+      expect(a.miss).toBe(false);
+      expect(Math.round(a.err / DT)).toBeGreaterThanOrEqual(0);
+      expect(Math.round(a.err / DT)).toBeLessThanOrEqual(3);
     }
+    for (const a of acted) expect(a.actedAt!).toBeGreaterThanOrEqual(a.predicted! + a.err - 1e-9);
   });
 
   it('one roll per occurrence: a cue seen again after a gap starts a NEW wait; a missed occurrence stays unanswerable while it lasts', () => {

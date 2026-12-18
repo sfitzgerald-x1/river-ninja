@@ -74,6 +74,10 @@ export class Cues {
     const c = this.live.get(key);
     return !!c && !c.miss && now - c.start >= c.react - 1e-9;
   }
+  /** The live occurrence of `key` (its first frame, roll), or null. */
+  current(key: string): Readonly<CueRecord> | null {
+    return this.live.get(key) ?? null;
+  }
   /** The bot acts on `key` this frame (records the first answer). */
   answer(key: string, now: number): void {
     const c = this.live.get(key);

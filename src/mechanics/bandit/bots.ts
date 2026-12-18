@@ -1,7 +1,8 @@
 // Scripted player bots for the Bandit King fight (test-only; imported by *.test.ts). REAL player + REAL combat kit in
 // the toll camp; the bots read only what a player sees: CharacterViews (anim, telegraph, attackPhase, animProgress),
 // projectile views, and GameEvents (enemyTelegraph, dropStart = the landing ring).
-//   spam    — attacks the nearest living enemy every 7 frames, walks in, never dodges
+//   spam    — attacks the nearest living enemy every 7 frames, walks in, never dodges (the AIMED masher)
+//   facing  — the FACING masher: faces the King's start once, clicks every 7 frames, never moves or dodges
 //   panic   — rolls (seeded direction) the instant ANY tell appears; otherwise mashes like spam
 //   skilled — answers every tell: CHARGE → sidestep out of the lane (and keeps its back to walls so he stuns himself);
 //             FLURRY → roll back before the first swing; LEAP → run out of the ring; THROW → strafe; a bandit's swing →
@@ -18,12 +19,12 @@ import { scriptedInput } from '../../core/input';
 import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
 import { DEPTH } from '../combat/depth';
-import { MOVE } from '../shared/tuning';
+import { BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
 import { ROAD, roadAmbushers, roadLevel } from './road';
 import { isBandit } from './bandit';
-import { isKing, type BanditKing } from './king';
+import { isKing, KING_AI, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
@@ -39,7 +40,7 @@ import { aimedAt as aimed, alongYaw as along, Cues, gruntRollReach, type CueReco
  */
 const RHYTHM = 18;
 
-export type BotKind = 'spam' | 'panic' | 'skilled' | 'decent' | 'camper';
+export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper';
 
 export interface FightResult {
   won: boolean;
@@ -65,8 +66,28 @@ export interface FightResult {
   kingSwingHits: number;
   /** Charges that ended teetering at a ledge (the river bank). */
   teeters: number;
-  /** The view cues (openings, ripostes) with their rolls and first answers — when opts.cueLog. */
+  /** The view cues (poise breaks, ripostes) with their rolls and first answers — when opts.cueLog. */
   cues?: CueRecord[];
+  /** The anticipated openings (RULE 2) — when opts.cueLog. */
+  anticipations?: Anticipation[];
+}
+
+/** RULE 2: an attack of the King the bot recognised (its first tell), and when what follows it is predictable. */
+export interface Anticipation {
+  kind: string;
+  /** The attack's tell was missed: what follows is unseen too (no punish). */
+  miss: boolean;
+  /** The bot's timing error on the predictable moment (decent ± 0.08 s, skilled 0–3 frames late). */
+  err: number;
+  count: number;
+  /** The predictable moment (the opening's start), once known: the third swing's active end, the leap's landing,
+   *  the cleaver's release, the charge's end (predicted from his line and what stands in it). */
+  predicted: number | null;
+  hitWall: boolean;
+  from: { x: number; z: number } | null;
+  decided: boolean;
+  go: boolean;
+  actedAt: number | null;
 }
 
 interface Tell {
@@ -82,26 +103,46 @@ interface Tell {
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
 export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
-  // the reaction rolls of the honest bench (their own stream: the tell rolls above keep their seeds)
-  const crng = new Rng(0xc0e5 + seed * 131);
-  /** Skilled: a seeded 0–3 frame delay on every cue. */
-  const frames03 = () => Math.floor(crng.next() * 4) * DT;
   const ascent = (opts.camp ?? 'toll') === 'ascent';
+  const alone = opts.henchmen === false;
   const deck = ascent ? ASCENT.deck : PLATFORM;
   const start = kind === 'camper' ? at((deck.min.x + deck.max.x) / 2 + rng.range(-0.4, 0.4), deck.top + 0.001, (deck.min.z + deck.max.z) / 2 + rng.range(-0.4, 0.4)) : at(rng.range(-5, 5), 0, rng.range(-10, -7));
   const road = !!opts.ambush;
   const w = road
     ? setupReal(roadAmbushers(opts.ambush!), { x: rng.range(-0.8, 0.8), y: 0, z: ROAD.start.z + rng.range(-1, 1) }, roadLevel(), 0, { check: true })
     : ascent
-    ? setupReal(ascentSpawns(), start, ascentCampLevel(), 0, { henchmen: opts.henchmen ?? true, check: true })
+    ? setupReal(alone ? [kingSpawn()] : ascentSpawns(), start, ascentCampLevel(), 0, { henchmen: opts.henchmen ?? true, check: true })
     : setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
   const p = w.player as unknown as Player;
   const decent = kind === 'decent' || kind === 'camper';
   const tells: Tell[] = [];
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : frames03(), answered: false }));
+  // the reaction / timing rolls of the honest bench (their own stream: the tell rolls keep their seeds)
+  const crng = new Rng(0xc0e5 + seed * 131);
+  /** Skilled: a seeded 0–3 frame delay on every cue. */
+  const frames03 = () => Math.floor(crng.next() * 4) * DT;
+  /** The King's current attack as the bot recognised it (RULE 2), and every one of them for the probes. */
+  let ant: Anticipation | null = null;
+  const antLog: Anticipation[] = [];
+  w.sim.events.on('enemyTelegraph', (e) => {
+    const tell: Tell = { t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) + frames03() : frames03(), answered: false };
+    tells.push(tell);
+    if (!king || e.enemyId !== king.id) return;
+    // RULE 2 — what follows an attack the bot RECOGNISED is ANTICIPATED: a flurry's re-tell continues it (its third
+    // swing's active frames end at the re-tell's end + flurryActive); any other tell starts a new attack
+    const retell = e.kind === 'slash' && ant?.kind === 'slash' && ant.count < BANDIT_KING.flurry.swings && Math.abs(e.duration - (BANDIT_KING.flurry.gap - KING_AI.flurryActive)) < 0.02;
+    if (retell) {
+      ant!.count++;
+      if (ant!.count >= BANDIT_KING.flurry.swings) ant!.predicted = w.sim.time + e.duration + KING_AI.flurryActive;
+      return;
+    }
+    ant = { kind: e.kind, miss: tell.miss, err: decent ? crng.range(-0.08, 0.08) : frames03(), count: 1, predicted: e.kind === 'throw' ? w.sim.time + e.duration : null, hitWall: false, from: null, decided: false, go: false, actedAt: null };
+    antLog.push(ant);
+  });
   const rings: { t: number; to: { x: number; y: number; z: number }; dur: number; radius: number; miss: boolean; react: number }[] = [];
   w.sim.events.on('dropStart', (e) => {
-    if (e.ownerId !== p.id) rings.push({ t: w.sim.time, to: { ...e.to }, dur: e.duration, radius: e.radius, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) : frames03() });
+    if (e.ownerId !== p.id) rings.push({ t: w.sim.time, to: { ...e.to }, dur: e.duration, radius: e.radius, miss: decent && rng.next() < 0.2, react: decent ? 0.25 + rng.range(-0.04, 0.04) + frames03() : frames03() });
+    // a leap the bot saw: its landing is the predictable moment (his recovery follows it)
+    if (king && e.ownerId === king.id && ant?.kind === 'slam') ant.predicted = w.sim.time + e.duration;
   });
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
@@ -132,11 +173,22 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       pipsBy[src] = (pipsBy[src] ?? 0) + e.damage;
     }
     if (king && e.targetId === king.id) {
-      const key = `${king.currentState()}/${e.kind}`;
+      // a 'stun' is a wall stun when a wall contact started it, else a teeter at a ledge
+      const st = king.currentState();
+      const key = `${st === 'stun' ? (w.sim.time - wallAt <= BANDIT_KING.charge.wallStun + 0.05 ? 'stun' : 'teeter') : st}/${e.kind}`;
       dmgByState[key] = (dmgByState[key] ?? 0) + e.damage;
     }
   });
   let king: BanditKing | null = null;
+  // what the player learns of his openings: which attack just ended (his last tell) and whether a charge hit a wall
+  let kingTell = '';
+  let wallAt = -99;
+  w.sim.events.on('enemyTelegraph', (e) => {
+    if (king && e.enemyId === king.id) kingTell = e.kind;
+  });
+  w.sim.events.on('wallContact', (e) => {
+    if (king && e.id === king.id) wallAt = w.sim.time;
+  });
   w.sim.events.on('land', (e) => {
     if (king && e.id === king.id) strikes.push({ t: w.sim.time, owner: e.id, what: 'land' });
   });
@@ -148,6 +200,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   let sideYaw = 0;
   // the camper's deck step: a short sneak that never leaves the deck
   let deckStep: { from: { x: number; z: number }; yaw: number; len: number; until: number } | null = null;
+  let facingYaw: number | null = null;
   let panicUntil = -1;
   let panicDir: Action = 'left';
   let lastRoll = -99;
@@ -176,7 +229,24 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     riposted = false;
   });
   // the view cues: decent / camper react in 0.25 s ± 0.04 and miss 20 % of occurrences; skilled 0–3 frames
-  const cues = new Cues(() => (decent ? { react: 0.25 + crng.range(-0.04, 0.04), miss: crng.next() < 0.2 } : { react: frames03(), miss: false }), !!opts.cueLog);
+  const cues = new Cues(() => (decent ? { react: 0.25 + crng.range(-0.04, 0.04) + frames03(), miss: crng.next() < 0.2 } : { react: frames03(), miss: false }), !!opts.cueLog);
+  /**
+   * BENCH REALISM (A): an opening's nominal length, as a player learns it (read from the tuning, so a variant moves it):
+   * a stun after a charge that hit a wall → wallStun; after a charge that hit nothing solid → the teeter; any other
+   * stagger → a poise break; a recovery → that of the attack whose tell came last.
+   */
+  const openingLength = (anim: string): number => {
+    const K = BANDIT_KING;
+    if (anim === 'stagger') return kingTell === 'rush' ? (w.sim.time - wallAt < 0.2 ? K.charge.wallStun : KING_AI.ledgeTeeter) : K.staggerTime;
+    if (anim === 'throw' || kingTell === 'throw') return KING_AI.throwRecover;
+    if (kingTell === 'rush') return K.charge.recover;
+    if (kingTell === 'slam') return K.chop.recover;
+    return K.flurry.recover;
+  };
+  /** Per occurrence (its first frame): go in only if reaction + closing at sprint + one swipe's start-up fits the window
+   *  with ≥ 0.1 s to spare; otherwise hold the spacing (decided once, when the bot reacts). */
+  const punishGo = new Map<number, boolean>();
+  let openLen = 0;
   const yard = w.sim.level.forts[0]?.courtyard ?? null;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
   const space = (yaw: number): number => {
@@ -230,10 +300,35 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const go: Action[] = distXZ(p.pos, t.pos) > (isKing(t) ? 2.6 : 1.9) ? ['forward'] : [];
     return n % 7 === 0 ? aimed(p, t, go, ['attack']) : aimed(p, t, go);
   };
+  /** RULE 2 + 3: act on the anticipated opening at (predicted moment + timing error), only if the tell was seen and
+   *  the bot can reach him in time (decided once); while it lasts, close and strike in rhythm. */
+  const anticipated = (now: number, k: BanditKing | null, kd: number): InputState | null => {
+    if (!ant || ant.miss || ant.predicted === null || !k) return null;
+    if (now < ant.predicted + ant.err - 1e-9) return null;
+    const K = BANDIT_KING;
+    const nominal = ant.kind === 'slash' ? K.flurry.recover : ant.kind === 'slam' ? K.chop.recover : ant.kind === 'throw' ? KING_AI.throwRecover : ant.hitWall ? K.charge.wallStun : K.charge.recover;
+    if (!ant.decided) {
+      ant.decided = true;
+      const close = Math.max(0, kd - 2.6) / MOVE.sprintSpeed;
+      ant.go = close + COMBAT.swipes[0].startup + 0.1 <= ant.predicted + nominal - now;
+    }
+    if (!ant.go || now > ant.predicted + nominal) return null;
+    if (ant.actedAt === null) ant.actedAt = now;
+    if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
+    if (n - lastAtk >= RHYTHM) {
+      lastAtk = n;
+      return aimed(p, k, [], ['attack']);
+    }
+    return aimed(p, k, []);
+  };
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
     if (kind === 'spam') return mash();
+    if (kind === 'facing') {
+      const yaw = facingYaw ?? (facingYaw = Math.atan2(kingSpawn().pos.x - p.pos.x, kingSpawn().pos.z - p.pos.z));
+      return n % 7 === 0 ? along(p, yaw, null, [], ['attack']) : along(p, yaw, null, []);
+    }
     if (kind === 'panic') {
       const fresh = tells.find((t) => !t.answered && now - t.t < t.dur);
       if (fresh) {
@@ -254,10 +349,26 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const kd = k ? distXZ(p.pos, k.pos) : Infinity;
     // every view cue is updated on every frame, before any branch may return (first frame seen, cleared when it ends)
     const kv = k ? k.view() : null;
-    const kingOpen = !!kv && (kv.anim === 'stagger' || ((kv.anim === 'recover' || kv.anim === 'throw') && kv.animProgress < 0.6));
-    cues.update('open', kingOpen, now);
+    // RULE 1: an opening nobody could predict (a poise break, not the end of a charge) is a cue: reaction + miss
+    const poiseBreak = !!kv && kv.anim === 'stagger' && kingTell !== 'rush';
+    if (poiseBreak && !cues.current('open') && kv) openLen = openingLength(kv.anim);
+    cues.update('open', poiseBreak, now);
     cues.update('riposte', kind === 'skilled' && !riposted && now - perfectAt <= DEPTH.riposteWindow - DT, now);
-    if (now < sideUntil) return along(p, sideYaw, k ?? nearest() ?? null);
+    // RULE 2: the charge's end, predicted from his line while he runs (what stands in it, what is left of 14 m)
+    if (k && kv && ant && ant.kind === 'rush' && kv.anim === 'rush' && !ant.decided) {
+      if (!ant.from) ant.from = { x: k.pos.x, z: k.pos.z };
+      const sp = Math.hypot(kv.vel.x, kv.vel.z);
+      if (sp > 1) {
+        const left = Math.max(0, BANDIT_KING.charge.maxDistance - Math.hypot(k.pos.x - ant.from.x, k.pos.z - ant.from.z));
+        const a = { x: k.pos.x, y: k.pos.y + 1.2, z: k.pos.z };
+        const hit = w.sim.physics.raycast(a, { x: a.x + (kv.vel.x / sp) * left, y: a.y, z: a.z + (kv.vel.z / sp) * left });
+        const toWall = hit && hit.solid ? Math.max(0, hit.t * left - 0.8) : Infinity;
+        ant.hitWall = toWall < left;
+        ant.predicted = now + Math.min(left, toWall) / BANDIT_KING.charge.speed;
+      }
+    }
+    const antPunish = anticipated(now, k, kd);
+    if (now < sideUntil && !antPunish) return along(p, sideYaw, k ?? nearest() ?? null);
     // THE ROAD: walk it until the ambush springs (nobody fights a bamboo grove it has not seen)
     if (road && living().every((a) => isBandit(a) && a.isLurking())) return along(p, 0, null, ['forward']);
     // knocked down the river bank (the ascent camp's east side): back to the bank and up its climbable face
@@ -332,6 +443,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
         return along(p, yaw, k);
       }
     }
+    // RULE 2: the anticipated punish of a recognised attack (it leaves the back-off as the attack's last active frames end)
+    if (antPunish) return antPunish;
     // 2. the most urgent noticed tell of a living enemy
     const urgent = tells
       .filter((t) => {
@@ -406,7 +519,12 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (d > 2.3 && left > 0.2) return aimed(p, owner, ['forward']);
     }
     // 3. punish: the King stunned / staggered / recovering (a charge spin into a long opening)
-    if (k && cues.ready('open', now)) {
+    const occ = cues.current('open');
+    if (k && occ && cues.ready('open', now) && !punishGo.has(occ.start)) {
+      const close = Math.max(0, kd - 2.6) / MOVE.sprintSpeed;
+      punishGo.set(occ.start, now - occ.start + close + COMBAT.swipes[0].startup + 0.1 <= openLen);
+    }
+    if (k && occ && cues.ready('open', now) && punishGo.get(occ.start)) {
       cues.answer('open', now);
       if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
       if (n - lastAtk >= RHYTHM) {
@@ -492,6 +610,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     kingSwingHits,
     teeters,
     cues: opts.cueLog ? cues.log : undefined,
+    anticipations: opts.cueLog ? antLog : undefined,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
   };
 }
