@@ -53,6 +53,7 @@ export const EMPRESS_AI = {
   pathCell: 1, // m cells of the always-a-path check
   lostHover: 0.8, // m she hovers at the court centre while the player is phased
   closeDash: 5, // m: the player this close (and she is not in her landing recovery) → she dashes to her band
+  hopMaxRise: 4.5, // m: the highest pillar top she hops onto
   hopEvery: 10, // s: a pillar hop about this often (and whenever she is cornered)
   guardBlock: 1.4, // m round each guard that the always-a-path grid treats as blocked
   guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
@@ -812,6 +813,8 @@ export class EmpressActor implements BossActor {
     let bestScore = -Infinity;
     for (const b of this.pillars(ctx)) {
       const top = { x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 };
+      // optional: only tops ≤ hopMaxRise above her with room to stand (the arena's 8 m kick-pair pillars never qualify)
+      if (top.y - this.pos.y > EMPRESS_AI.hopMaxRise || b.max.x - b.min.x < 1.0 || b.max.z - b.min.z < 1.0) continue;
       const d = distXZ(top, this.pos);
       if (d > EMPRESS_AI.hopRange || d < 1.5) continue;
       const dp = distXZ(top, P);
@@ -1362,7 +1365,8 @@ export class EmpressActor implements BossActor {
 
   /** R6: the line / ring ground tell for VFX (GameEvents.groundTell lands with the captain's contract PR; one typed helper). */
   private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number }): void {
-    (ctx.events.emit as unknown as (t: string, p: unknown) => void)('groundTell', { ownerId: this.id, ...e });
+    // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
+    (ctx.events.emit as unknown as (t: string, p: unknown) => void)('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)

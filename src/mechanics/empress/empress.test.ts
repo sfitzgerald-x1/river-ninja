@@ -401,6 +401,8 @@ describe('E2: the guards take turns (R1), fire and steel never together (R2), te
     expect(line.b).toBeDefined();
     expect(ring.radius).toBeCloseTo(EMPRESS.ring.outer, 9);
     expect(ring.duration).toBeCloseTo(EMPRESS.ring.closeTime, 9);
+    expect(typeof line.startTime).toBe('number');
+    expect(typeof ring.startTime).toBe('number');
   });
 });
 
