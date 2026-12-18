@@ -20,9 +20,9 @@ export function stoneLedge(height: number, tag: Solid['tag']) {
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390', moss = '#7b8b46';
+const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -184,7 +184,11 @@ export class Forms extends Architecture {
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
-    else if (s.material === 'rock') {
+    else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
+      // World sinks the back into the slope. Keep flat kick planes, even
+      // at the arrises: bedding and joints continue in world-space ink.
+      this.box(strata,0,h*.5,0,w,h,d);
+    } else if (s.material === 'rock') {
       // A high outcrop can still be reached from a neighbouring ledge.
       // Bevel only below the contact plane, never the landing itself.
       const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
@@ -258,7 +262,7 @@ export class Forms extends Architecture {
         if (s.tag === 'crate') for (const side of [-1, 1]) this.box(timber, 0, h / 2, side * d / 2, Math.hypot(w, h) * .9, .18, .1, Math.atan2(h, w));
       }
     }
-    if (s.climbable) {
+    if (s.climbable && s.shape!=='cylinder') {
       this.yaw = 0;
       for (const side of [-1, 1]) {
         for (let y = .62; y < h - .17; y += .89) {
@@ -286,7 +290,7 @@ export class Forms extends Architecture {
       // A tuft of bent blades at the wet end, not a level green border.
       // Blades are attached to the stone and grow away from the landing.
       const fronds=new Strokes(false,r);
-      const end=s.tag==='runnable' && span<2*edge;
+      const end=(s.tag==='runnable'||s.tag==='grab') && span<2*edge;
       // Long run-ups are seen end-on from camp. Drape the short ends
       // only; the two broad faces carry their own banners and grips.
       const clumps=end ? 5 : bank ? r.int(1,3) : 1;

@@ -274,6 +274,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>10.5) {
+            // A flat kick or grab face cut through the surrounding cliff.
+            vec3 rock=mix(vec3(.21,.245,.236),vec3(.15,.215,.257),slope);
+            paperInk=loadInk(p*.155,rock,rock*vec3(.52,.60,.74),level,(1.-facing)*slope);
           } else if(finish>9.5) {
             float velvet=texture2D(field,p.xz*.48+.17*p.y).g;
             paperInk=mix(vec3(.021,.041,.017),vec3(.34,.42,.123),
@@ -362,7 +366,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           } else if(finish>4.5) paperInk=tint*(.93+grain);
         #endif
         // Broken vertical mineral washes on steep terrain and built cliff faces.
-        if(slope>.0 && finish<.5) {
+        if(slope>.0 && (finish<.5 || finish>10.5)) {
           vec2 axis=vec2(p.x+p.z,p.y);
           vec3 vein=texture2D(field,axis*vec2(.043,.008)+.017*grain).rgb;
           float runoff=vein.r+.18*(f.g-.5)+.23*(vein.g-.5)+grain*.19;
@@ -372,10 +376,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float damp=smoothstep(.51,.72,vein.r+.41*pool+.38*grain);
           paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),slope*damp*.51*smoothstep(.10,.22,tint.b));
           paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
-          #ifdef TERRAIN
+          #ifndef TERRAIN
+          if(finish>10.5) {
+          #endif
             // Dark clefts fork along near-vertical bedding. Break the
             // repeated 2 m terrain grid with much wider, skewed plates.
-            float sheer=1.-smoothstep(.29,.7,plane.y);
+            #ifdef TERRAIN
+              float sheer=1.-smoothstep(.29,.7,plane.y);
+            #else
+              float sheer=1.;
+            #endif
             // Use a second diagonal so oblique banks never collapse
             // into identical horizontal courses along x + z = constant.
             vec2 ledges=vec2(.181*p.x+.138*p.z+.043*p.y,.181*p.y-.059*p.x+.052*p.z);
@@ -392,6 +402,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float growth=smoothstep(.57,.77,damp*.23+cleft.r+.34*grain+.16*lip);
             face=mix(face,vec3(.077,.13,.058)*(.44+ledge+.37*gap),growth*.64);
             paperInk=mix(paperInk,face,sheer*.89);
+          #ifndef TERRAIN
+            // Broken, dipping laminations instead of stacked block courses.
+            float layer=p.y*1.27+.18*p.x-.15*p.z+.26*cleft.r+.08*grain;
+            float aa=min(.5,fwidth(layer));
+            float joint=fract(layer);
+            paperInk*=.54+.46*smoothstep(.0,.09+aa,joint);
+            paperInk+=vec3(.105,.098,.067)*smoothstep(.8,.98,joint)*cleft.g*(1.-aa*2.);
+          }
           #endif
         }
         col=paperInk*(1.+grain*.5+pool*.36);

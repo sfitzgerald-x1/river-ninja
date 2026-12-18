@@ -102,7 +102,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
       // launch clear. No loose stones on the approach or in cut corridors.
-      if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
+      if (rubble || (s.material==='rock' && (s.tag==='runnable'||s.tag==='grab'))) batch(s.box.min, f => {
         if(rubble) f.scree(s, terrain);
         if(s.material==='rock') f.moss(s,terrain);
       }, true);
