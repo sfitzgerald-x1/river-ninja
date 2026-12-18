@@ -434,6 +434,8 @@ export class Player implements PlayerActor {
       targetId: this.directive.targetId ?? null,
       // foot planting: combat's plant point of the attack (CharacterView.plantAt — contract PR #21; typed cast until then)
       ...(o?.plantAt !== undefined ? ({ plantAt: o.plantAt } as object) : {}),
+      // the attack's phase ('startup' | 'active' | 'recovery'), as combat sends it on its AnimOverride (absent = no attack)
+      ...((o as { attackPhase?: CharacterView['attackPhase'] } | null | undefined)?.attackPhase !== undefined ? { attackPhase: (o as { attackPhase?: CharacterView['attackPhase'] }).attackPhase } : {}),
       ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : {}),
     };
   }
