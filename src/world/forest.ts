@@ -1,5 +1,5 @@
 // Forest & set-dressing helpers: trees (decor + trunk collider), jittered-grid scatter.
-import type { DecorKind } from '../core/contract';
+import type { DecorKind, Level } from '../core/contract';
 import { box3, type Rng } from '../core/math';
 import type { LevelBuilder } from './builder';
 import { BAMBOO, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
@@ -9,7 +9,7 @@ export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple
 
 /**
  * A tree: its decor entry plus its trunk collider (metrics.ts TREE: square, centred on the decor, sunk into the terrain,
- * top at the crown base / perch / clump top). Saplings (h < 3 m) get no collider. Returns false and adds NOTHING when
+ * top at the crown base / perch). Saplings (h < 3 m) and bamboo (soft: decor only) get no collider. Returns false and adds NOTHING when
  * the trunk would come within TREE.minGap of another solid — the caller re-rolls another spot.
  */
 export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number): boolean {
@@ -18,13 +18,13 @@ export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scal
   z = Math.round(z * 1000) / 1000;
   const h = treeHeight(kind, scale);
   const y = b.th(x, z);
-  if (h >= TREE.saplingH) {
+  if (h >= TREE.saplingH && kind !== 'bamboo') {
     const hw = trunkHalfWidth(kind, scale);
     const rect = { x0: x - hw, z0: z - hw, x1: x + hw, z1: z + hw };
     const top = y + trunkRise(kind, scale);
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, TREE.minGap)) return false;
-    b.grounded(rect, top, kind === 'bamboo' ? 'bamboo' : 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale), shape: 'cylinder' });
+    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale), shape: 'cylinder' });
   }
   b.decorAt(kind, x, z, { scale, yaw, y });
   return true;
@@ -59,6 +59,8 @@ export interface Cane {
   r: number;
   scale: number;
 }
+/** Every built level's groves (generator data: paths, clearings, clumps) — read by the validator's bamboo rules. */
+export const GROVE_DATA = new WeakMap<Level, BambooGrove[]>();
 export interface BambooGrove {
   spec: GroveSpec;
   /** The carved meandering paths (x/z polylines): [0] along the grove's long axis, [1] across it. */
@@ -101,12 +103,13 @@ const segDistXZ = (poly: [number, number][], x: number, z: number): number => {
 };
 
 /**
- * Grow a walkable bamboo grove (metrics BAMBOO): Poisson-disk style dart throwing of clumps of 1–3 thin canes, spacing
- * from 1.2 m in the dense knots of a noise field to 2.5 m in the fringes, a ≥ 1 m clear gap between neighbouring
- * clumps, two meandering ≥ 1.4 m paths carved along and across the grove, clearings in big groves. `allowed(x, z, R)`
- * is the caller's site rule for a clump of radius R (slope, water, keep-outs, lanes, routes). Every clump is checked
- * against the solids already placed (TREE.minGap) before anything is emitted. Each cane = one 'bamboo' decor entry
- * (tag 'cane') + one round 'trunk' collider (material 'bamboo', `group` = the clump) at the same x/z.
+ * Grow a walkable bamboo grove (metrics BAMBOO; bamboo is SOFT — decor only, no solids): Poisson-disk style dart
+ * throwing of clumps of 1–3 thin canes, clump centres 1.4 m apart in the dense knots of a noise field to 2.6 m in the
+ * fringes, canes of two clumps ≥ 0.9 m apart, never more than 0.7 canes per m² over any 4 × 4 m square (any position),
+ * two meandering 1.6 m cane-free paths along and across the grove, at least one clearing ≥ 4 m across. `allowed(x, z,
+ * R)` is the caller's site rule for a clump of radius R (slope, water, keep-outs, lanes, routes); every clump also keeps
+ * TREE.minGap from the solids already placed. Each cane = one 'bamboo' decor entry (tag 'cane'): its width is the
+ * metrics formula `trunkHalfWidth('bamboo', scale)`, its height 6.8 m × scale.
  */
 export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed: (x: number, z: number, R: number) => boolean, firstGroup: number): BambooGrove {
   const B = BAMBOO;
@@ -129,7 +132,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   // --- clearings
   const clearings: { x: number; z: number; r: number }[] = [];
   const area = Math.PI * L * S;
-  const nClear = area > B.clearingArea * 2 ? 2 : area > B.clearingArea ? 1 : 0;
+  const nClear = area > B.clearingArea * 2 ? 2 : 1;
   for (let k = 0; k < nClear; k++) {
     const [x, z] = toWorld(rng.range(-0.55, 0.55) * L, rng.range(-0.45, 0.45) * S);
     clearings.push({ x, z, r: rng.range(B.clearingR[0], B.clearingR[1]) });
@@ -138,20 +141,51 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   const clumps: BambooGrove['clumps'] = [];
   const hash = new Map<string, number[]>();
   const key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
-  const tries = Math.round(area * 3);
+  const tries = Math.round(area * 8);
+  // the density rule (≤ maxDensity over EVERY window × window square, at any position): checked exactly against the
+  // canes placed so far — the densest windows are those with a cane on their min-x edge and one on their min-z edge
+  const W = B.window;
+  const maxIn = Math.floor(B.maxDensity * W * W + 1e-9);
+  const placed: { x: number; z: number }[] = [];
+  const cellOf = new Map<string, number[]>();
+  const ck = (x: number, z: number) => `${Math.floor(x / W)},${Math.floor(z / W)}`;
+  /** Would adding these canes push any W × W window over maxIn canes? */
+  const crowded = (cs: Cane[]): boolean => {
+    const near: { x: number; z: number }[] = [...cs];
+    const seen = new Set<number>();
+    for (const c of cs)
+      for (let a = -1; a <= 1; a++)
+        for (let d = -1; d <= 1; d++)
+          for (const k of cellOf.get(`${Math.floor(c.x / W) + a},${Math.floor(c.z / W) + d}`) ?? [])
+            if (!seen.has(k)) {
+              seen.add(k);
+              near.push(placed[k]);
+            }
+    for (const c of cs) {
+      const xs = near.filter((p) => p.x <= c.x && p.x >= c.x - W).map((p) => p.x);
+      const zs = near.filter((p) => p.z <= c.z && p.z >= c.z - W).map((p) => p.z);
+      for (const wx of xs)
+        for (const wz of zs) {
+          let n = 0;
+          for (const p of near) if (p.x >= wx && p.x <= wx + W && p.z >= wz && p.z <= wz + W) n++;
+          if (n > maxIn) return true;
+        }
+    }
+    return false;
+  };
   for (let t = 0; t < tries; t++) {
     const x = spec.cx + rng.range(-spec.rx, spec.rx);
     const z = spec.cz + rng.range(-spec.rz, spec.rz);
     const { u, v } = toLocal(x, z);
     const rr = Math.hypot(u / L, v / S);
     const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
-    const dens = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    const dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
     // draw the clump's composition even when rejected (keeps the stream independent of the rules' outcome)
-    const n = dens > 0.55 ? rng.int(2, 3) : dens > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
+    const n = dn > 0.55 ? rng.int(2, 3) : dn > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
     const ang = rng.range(0, 6.28);
-    const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dens) * 1000) / 1000);
-    if (edge <= 0 || dens < 0.04) continue;
-    const spacing = B.spacing[1] - (B.spacing[1] - B.spacing[0]) * dens;
+    const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dn) * 1000) / 1000);
+    if (edge <= 0 || dn < 0.04) continue;
+    const spacing = B.spacing[1] - (B.spacing[1] - B.spacing[0]) * dn;
     const offs: [number, number][] = n === 1 ? [[0, 0]] : n === 2 ? [[-0.16, 0], [0.16, 0]] : [[0.19, 0], [-0.095, 0.165], [-0.095, -0.165]];
     const canes: Cane[] = offs.map(([ox, oz], i) => {
       const cx = x + ox * Math.cos(ang) - oz * Math.sin(ang);
@@ -159,33 +193,62 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
       return { x: Math.round(cx * 1000) / 1000, z: Math.round(cz * 1000) / 1000, r: trunkHalfWidth('bamboo', scales[i]), scale: scales[i] };
     });
     const R = Math.max(...canes.map((c) => Math.hypot(c.x - x, c.z - z) + c.r));
-    if (segDistXZ(along, x, z) < B.pathWidth / 2 + R + 0.05 || segDistXZ(across, x, z) < B.pathWidth / 2 + R + 0.05) continue;
-    if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + R)) continue;
+    // the footpaths stay cane-free (every cane's surface ≥ half the path width + 10 cm from the line), the clearings open
+    const half = (c: Cane) => B.pathWidth / 2 + c.r + 0.1;
+    if (canes.some((c) => segDistXZ(along, c.x, c.z) < half(c) || segDistXZ(across, c.x, c.z) < half(c))) continue;
+    if (canes.some((c) => clearings.some((cl) => Math.hypot(c.x - cl.x, c.z - cl.z) < cl.r + 0.05))) continue;
     let ok = true;
     for (let i = -1; i <= 1 && ok; i++)
       for (let j = -1; j <= 1 && ok; j++)
         for (const ci of hash.get(`${Math.floor(x / 3) + i},${Math.floor(z / 3) + j}`) ?? []) {
           const o = clumps[ci];
           const d = Math.hypot(o.x - x, o.z - z);
-          if (d < Math.max(spacing, B.clumpGap + R + o.R)) {
+          if (d < Math.max(spacing, B.spacing[0]) || canes.some((c) => o.canes.some((oc) => Math.hypot(oc.x - c.x, oc.z - c.z) < B.caneGap + 0.02))) {
             ok = false;
             break;
           }
         }
-    if (!ok || !allowed(x, z, R)) continue;
+    if (!ok || !allowed(x, z, R) || crowded(canes)) continue;
     // clear of every solid already placed (other trees, structures): TREE.minGap
     const probe = box3(x - R, -1e4, z - R, x + R, 1e4, z + R);
     if (!b.clearOf(probe, TREE.minGap)) continue;
     hash.set(key(x, z), [...(hash.get(key(x, z)) ?? []), clumps.length]);
+    for (const c of canes) {
+      cellOf.set(ck(c.x, c.z), [...(cellOf.get(ck(c.x, c.z)) ?? []), placed.length]);
+      placed.push({ x: c.x, z: c.z });
+    }
     clumps.push({ x, z, R, group: firstGroup + clumps.length, canes });
   }
-  // --- emit: one decor + one round collider per cane (the clump's canes share `group`)
+  // --- emit: one decor entry per cane (soft: no collider)
   for (const c of clumps)
     for (const cane of c.canes) {
       const y = b.th(cane.x, cane.z);
-      const rect = { x0: cane.x - cane.r, z0: cane.z - cane.r, x1: cane.x + cane.r, z1: cane.z + cane.r };
-      b.grounded(rect, y + trunkRise('bamboo', cane.scale), 'bamboo', { tag: 'trunk', climbable: false, shape: 'cylinder', group: c.group });
       b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
     }
   return { spec, paths: [along, across], clearings, clumps };
+}
+
+/**
+ * The densest `w` × `w` square over a set of points (closed edges, any position): the maximum is reached by a square
+ * with a point on its min-x edge and a point on its min-z edge, so only those are tested. Returns its count and corner.
+ */
+export function densestWindow(pts: { x: number; z: number }[], w: number): { n: number; x: number; z: number } {
+  let best = { n: 0, x: 0, z: 0 };
+  if (!pts.length) return best;
+  const cell = new Map<string, number[]>();
+  const k = (x: number, z: number) => `${Math.floor(x / w)},${Math.floor(z / w)}`;
+  pts.forEach((p, i) => cell.set(k(p.x, p.z), [...(cell.get(k(p.x, p.z)) ?? []), i]));
+  for (const p of pts) {
+    // squares whose min-x edge is p.x: their points lie in p's cell column and the next
+    const near: { x: number; z: number }[] = [];
+    for (let a = 0; a <= 1; a++) for (let d = -1; d <= 1; d++) for (const i of cell.get(`${Math.floor(p.x / w) + a},${Math.floor(p.z / w) + d}`) ?? []) near.push(pts[i]);
+    const inX = near.filter((q) => q.x >= p.x && q.x <= p.x + w);
+    for (const q of inX) {
+      if (q.z > p.z || q.z < p.z - w) continue; // the min-z edge on a point at or below p (p must be inside)
+      let n = 0;
+      for (const r of inX) if (r.z >= q.z && r.z <= q.z + w) n++;
+      if (n > best.n) best = { n, x: p.x, z: q.z };
+    }
+  }
+  return best;
 }
