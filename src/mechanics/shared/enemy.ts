@@ -20,6 +20,16 @@ export interface EnemyActor extends Actor {
 
 export const isEnemyActor = (a: Actor): a is EnemyActor => a.faction === 'enemy' && typeof (a as Partial<EnemyActor>).notice === 'function';
 
+/**
+ * An enemy that leaves a corpse other guards can discover (every ninja class: blade, archer, phantom, heavy): dead,
+ * and `corpseExpired()` still false (NINJA.corpseTime). Body discovery uses `hasCorpse`, never `instanceof`.
+ */
+export interface CorpseActor extends EnemyActor {
+  corpseExpired(): boolean;
+}
+export const hasCorpse = (a: Actor): a is CorpseActor =>
+  isEnemyActor(a) && typeof (a as Partial<CorpseActor>).corpseExpired === 'function';
+
 /** Implemented by the shogun. */
 export interface BossActor extends EnemyActor {
   bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3 };
