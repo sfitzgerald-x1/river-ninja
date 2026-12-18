@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
+import { crestWash } from './falls';
 import { caneCurve } from './bamboo';
 import { inkUniforms, inkWash } from '../ink/material';
-import type { Backdrop, River } from '../../core/contract';
+import type { Backdrop, Fall, River } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { brush, dab, pigment, sheet, wash } from '../ink/brush';
 
@@ -413,17 +414,33 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop) {
-  return riverGeometry(r).map(({ geo, cascade }) => new T.Mesh(geo, new T.ShaderMaterial({
-    defines: cascade ? { CASCADE: 1 } : {},
-    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow } }, fog: true, lights: true, side: T.DoubleSide,
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = []) {
+  const geo=riverGeometry(r);
+  if(!geo.index!.count) return [];
+  // Foam belongs to the wet pool surface. Never project a plane through the bank.
+  const f=falls.find(({foot,halfWidth})=>Math.abs(foot.y-r.surfaceY[0])<1 &&
+    Math.hypot(foot.x-r.points[0].x,foot.z-r.points[0].y)<=halfWidth+2.5);
+  const pool=f ? new T.Vector4(f.foot.x,f.foot.z,f.dir.x,f.dir.z) : null;
+  const end=r.points.at(-1)!;
+  const upper=falls.find(({lip,halfWidth})=>Math.abs(lip.y-r.surfaceY.at(-1)!)<.5 &&
+    Math.hypot(lip.x-end.x,lip.z-end.y)<=halfWidth+1);
+  const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
+  return [new T.Mesh(geo, new T.ShaderMaterial({
+    // Still ponds own their reflection over a same-height outlet. Bias
+    // only raster depth, never move the sampled swim plane.
+    polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
+    defines:{PLUNGE:!!f,CREST:!!upper},
+    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
+      pool:{value:pool}, span:{value:f?.halfWidth??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0} },
+    fog: true, lights: true, side: T.DoubleSide,
     vertexShader: `
       #include <fog_pars_vertex>
       ${shadowVertex}
+      attribute float run;
       varying vec2 river;
       varying vec3 p;
       void main(){
-        river=uv; p=position;
+        river=vec2(uv.x,run); p=position;
         vec4 mvPosition=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -436,6 +453,15 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop) {
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      #ifdef CREST
+        uniform float width;
+        uniform vec4 lip;
+        ${crestWash}
+      #endif
+      #ifdef PLUNGE
+      uniform vec4 pool;
+      uniform float span;
+      #endif
       // A broad translucent wash, a loaded edge and one stray bristle. Travel
       // downstream, but let the brush lift independently on each strand.
       float current(float center, float width, float phase, float period, float drift) {
@@ -467,19 +493,25 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop) {
         ink+=.61*eddy+.22*(1.-smoothstep(0.,.58,r));
         ink+=.53*(1.-smoothstep(0.,.012+fwidth(x),abs(abs(x)-.966+.038*tooth)));
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
-        #ifdef CASCADE
-        // On steep reaches stretch the loaded brush in the gravity direction.
-        // Keep the split jets fixed at the lip but animate foam within them.
-        vec3 face=normalize(cross(dFdx(p),dFdy(p)));
-        float cascade=1.-smoothstep(.28,.74,abs(face.y));
-        vec3 jet=texture2D(field,vec2((p.y+time*8.)*.035,x*1.74)).rgb;
-        float ribbon=texture2D(field,vec2(x*.88,.013*p.y+.011*jet.r)).r;
-        float white=smoothstep(.24,.56,ribbon+.47*(jet.r-.5)+.53*jet.b-.29*abs(x));
-        col=mix(col,mix(vec3(.125,.24,.32),vec3(.98,.98,.94),white),cascade);
+        #ifdef PLUNGE
+          vec2 delta=p.xz-pool.xy;
+          vec2 hit=vec2(dot(delta,pool.wz*vec2(-1.,1.))/span,dot(delta,pool.zw)*.42);
+          vec3 fleck=texture2D(field,p.xz*.27+time*.19).rgb;
+          float radial=length(hit)+.24*tooth+.14*(fleck.r-.5);
+          float lace=smoothstep(.54,.98,sin(21.*radial-time*4.7))*smoothstep(.19,.71,fleck.g);
+          float foam=1.-smoothstep(.42,1.22,radial-.15*lace);
+          col=mix(col,vec3(.045,.197,.23),.73*(1.-smoothstep(.7,2.6,radial)));
+          col=mix(col,vec3(.96,.98,.92),clamp(foam*(.84+tooth)+.64*lace*(1.-smoothstep(.78,2.31,radial)),0.,1.));
         #endif
-        gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
+        col*=shadowTint();
+        #ifdef CREST
+          float rim=length(p.xz-lip.xy+lip.zw*(width+.3))/width;
+          float head=smoothstep(.53,.93,rim)*smoothstep(-width-.3,-width*.66,dot(p.xz-lip.xy,lip.zw));
+          col=mix(col,crestWash(p.xz,lip,time,field),head);
+        #endif
+        gl_FragColor=vec4(max(col,vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
-  })));
+  }))];
 }

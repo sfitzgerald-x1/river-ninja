@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { Decor, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder } from './boulder';
 import { Architecture } from './architecture';
@@ -360,6 +360,32 @@ export class Forms extends Architecture {
       }
     }
     this.yaw=0;
+  }
+
+  /** Slate flakes, moss and wind-blown reeds on the shoulders of a spill.
+   * Follow the bank instead of constructing a false ledge over the plunge. */
+  spillBanks({lip,dir,halfWidth}:Fall,field:Heightfield) {
+    const r=new Rng(Math.floor(lip.x*971+lip.z*173));
+    this.origin.set(0,0,0); this.scale=1;this.yaw=0;
+    const blades=new Strokes(false,r);
+    for(const sign of [-1,1]) for(let i=0;i<36;i++) {
+      const s=r.range(-halfWidth,1.1),u=sign*halfWidth*r.range(.73,1.21);
+      const x=lip.x+s*dir.x-u*dir.z,z=lip.z+s*dir.z+u*dir.x;
+      const y=field.height(x,z);
+      if(y<lip.y-.18 || y>lip.y+1.3 || field.normal(x,z).y<.81) continue;
+      const size=r.range(.24,.88);
+      const start=this.points.length;
+      this.add(stone,i%3 ? shale : moss,x,y,z,size,.31,size*.83);
+      for(let j=start;j<this.points.length;j+=3) {
+        this.points[j+1]=field.height(this.points[j],this.points[j+2])+Math.min(.13,this.points[j+1]-y);
+      }
+      const at=new T.Vector3(x,y,z);
+      for(let k=0;k<6;k++) {
+        const a=r.range(-1,1);
+        blades.blade(at,new T.Vector3(x+.41*a,y+r.range(.14,.81),z+.43*r.next()),a,.052,moss);
+      }
+    }
+    const g=blades.finish(); this.add(g,moss,0,0,0,1,1,1);g.dispose();
   }
 
   /** Soft growth breaks the hard stone outline. Root and fern sprays are

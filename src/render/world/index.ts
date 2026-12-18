@@ -6,6 +6,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
 import { Pond, stillWater } from './pond';
+import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
@@ -95,6 +96,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost);
+    for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
@@ -177,7 +179,9 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...this.stems.meshes);
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    for (const m of [...level.rivers.flatMap(r => stillWater(r) ? [] : riverMeshes(r, field, b)), mist(level, field)]) {
+    const falls=level.falls??[];
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls));
+    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
