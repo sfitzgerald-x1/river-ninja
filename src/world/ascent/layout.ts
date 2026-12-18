@@ -102,7 +102,7 @@ const r = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x
 export const SPAWN_AXIS = { from: [62, -425] as [number, number], to: [52, -262] as [number, number] };
 /** The closed gate behind the spawn, 8 m back: it spans the valley mouth (x 56…68) with the river's grated water arch
  *  beside it (x 68…71) — a level boundary, not a fort gate; the road starts at its doors. */
-export const SPAWN_GATE = { x0: 56, x1: 68, z0: -435, z1: -433, top: 10.6, arch: { x0: 68, x1: 71 } } as const;
+export const SPAWN_GATE = { x0: 56, x1: 68, z0: -435, z1: -433, top: 12.1, arch: { x0: 68, x1: 71 } } as const; // (top: 22.1 m — 1.5 m over the reach rule's margin from the toe)
 /** The road's three river crossings (cut 1A-2), by road distance from the spawn: a plank bridge, stepping stones just
  *  before the glade, a paved ford (ambush 2). */
 export const CROSSINGS = {
@@ -152,7 +152,16 @@ export const PATH_FIXED: Record<string, [number, number][]> = {};
  *  on every seed, so the terrain benches one centreline), faded to zero over 6 m before every fixed feature (the ends,
  *  `fixed` arc intervals: a bridge deck, a crossing), damped where it would bend tighter than `minR`, then resampled
  *  ≤ 2 m. */
-export function meander(id: string, pts: [number, number, number][], minR: number, fixed: [number, number][] = []): [number, number, number][] {
+export function meander(id: string, pts: [number, number, number][], minR: number, fixed: [number, number][] = [], densify = false): [number, number, number][] {
+  // (sampled ≤ 1.6 m before the wander, so the wandered line keeps ≤ 2 m between points)
+  const dense0: [number, number, number][] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [a, c] = [pts[i - 1], pts[i]];
+    const n = densify ? Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[2] - a[2]) / 1.6)) : 1;
+    for (let j = 1; j < n; j++) dense0.push([Math.round((a[0] + ((c[0] - a[0]) * j) / n) * 100) / 100, Math.round((a[1] + ((c[1] - a[1]) * j) / n) * 100) / 100, Math.round((a[2] + ((c[2] - a[2]) * j) / n) * 100) / 100]);
+    dense0.push(c);
+  }
+  pts = dense0;
   PATH_BASE[id] = pts;
   if (pts.length < 3) return pts;
   let h = 2166136261;
@@ -262,7 +271,7 @@ export interface Leg {
   trees: LegTree[];
 }
 export const LEGS: Leg[] = [
-  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
+  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'bamboo', tag: 'young' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
   { id: 'leg 2: sakura into summer', season: 'spring-summer', paths: ['gate-stairs', 'alley', 'pond-stairs', 'pond-crossing', 'court-stairs', 'A2-floor'], trees: [{ kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }, { kind: 'maple', tag: 'summer' }, { kind: 'pine', tag: 'cedar' }] },
   { id: 'leg 3: the turning maples', season: 'autumn', paths: ['thousand-gates', 'ravine', 'shrine-stairs', 'A3-floor'], trees: [{ kind: 'maple' }] },
   { id: 'leg 4: bamboo in the snow', season: 'winter', paths: ['great-stair', 'temple-gate', 'upper-stair', 'A4-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }] },
@@ -366,12 +375,14 @@ export const ASCENT: AscentLayout = {
       ],
     },
     { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -15.5], [-30, 24, -2]] },
-    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: [[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]] },
+    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: spline([[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]], undefined, [-6, 26, 45]) /* (rounded, no wander: it threads the court's pillars) */ },
     {
       id: 'thousand-gates',
       name: 'the thousand gates',
       width: 2.6,
       torii: 3.5,
+      // (not respline'd yet: the avenue's ramps, the A2 exit's seal and the terrain's stair cut follow these points —
+      // it snakes with the next cut, agreed with the terrain coder)
       points: [
         [-11, 24, 30],
         [-6, 26, 45],
@@ -382,7 +393,7 @@ export const ASCENT: AscentLayout = {
     },
     { id: 'ravine', name: 'the slot ravine', width: 3, points: [[41, 36, 86], [41, 36, 95.5]] },
     { id: 'shrine-stairs', name: 'the shrine stairs (out of the cut)', width: 3, stairs: true, torii: 0, points: [[41, 36, 95.5], [41, 46, 117]] },
-    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: [[41, 46, 117], [46, 46, 133], [46, 46, 149]] },
+    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: meander('A3-floor', spline([[41, 46, 117], [46, 46, 133], [46, 46, 149]]), 5, [], true) },
     {
       id: 'great-stair',
       name: 'the great stair',
@@ -395,9 +406,9 @@ export const ASCENT: AscentLayout = {
         [40, 62, 205],
       ],
     },
-    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[40, 62, 205], [40, 62, 214], [48, 62, 224], [48, 62, 230]] },
+    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: meander('temple-gate', spline([[40, 62, 205], [40, 62, 209], [41, 62, 213.5], [43.4, 62, 218], [46.4, 62, 222.4], [47.8, 62, 226.6], [48, 62, 230]]), 8, [], true) },
     { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[48, 62, 230], [26, 72, 230]] },
-    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[26, 72, 230], [0, 72, 230], [0, 72, 246], [0, 72, 258]] },
+    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: meander('A4-floor', spline([[26, 72, 230], [12, 72, 230], [5.9, 72, 231.6], [1.6, 72, 235.9], [0, 72, 242], [0, 72, 258]]), 8, [], true) },
   ],
   river: {
     width: 10,
@@ -430,9 +441,9 @@ export const ASCENT: AscentLayout = {
       [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], // +X of the road, outside the glade
       [69, 2.9, -275], [62, 2.8, -282],
       [53.35, 2.7, -277.8], // (ii) the stepping stones
-      [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
+      [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5], // (1A-2b, the terrain coder's course: it crosses the road square, west → east)
       [58.23, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
-      [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+      [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
       [69.5, 0.6, -434], // the gate's grated water arch (x 68…71)
       [69.5, 0.4, -447], [69.5, 0.3, -460], // a closed culvert to the level's edge
     ],
@@ -447,7 +458,8 @@ export const ASCENT: AscentLayout = {
   pond: { centre: [-30, -38], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -38], r: 9, topY: 22 }, spill: 16 },
   groups: [
     // the grove's lone scouts: unaware, looking down the path (the first one is in the opening frame, 24 m ahead)
-    { id: 14, stop: 'spawn', name: 'the first scout and the first ambush', at: [66, -370], members: ['bandit', 'bandit', 'bandit'] },
+    { id: 14, stop: 'spawn', name: 'the first scout', at: [60, -400], members: ['bandit'] },
+    { id: 15, stop: 'spawn', name: 'the first ambush', at: [66, -343], members: ['bandit', 'bandit'] },
     { id: 16, stop: 'spawn', name: 'the road patrol', at: [50, -310], members: ['bandit', 'bandit'] },
     { id: 1, stop: 'camp', name: 'round the fire', at: [52, -262], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
     { id: 17, stop: 'camp', name: 'the ford ambush', at: [54, -218], members: ['bandit', 'bandit', 'bandit'] },

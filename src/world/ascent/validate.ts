@@ -12,7 +12,8 @@ import { GROVES, RELIEF_OF } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, stop } from './layout';
 import { inCorridor } from './relief';
 import { reliefFeatures, sheerFaces } from '../relief';
-import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
+import { LINE_TOP_MARGIN, lipReach } from '../airReach';
+import { AIR_REACH_MAX, beyondSeal, edgeSlack, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
 import { validateWater, withFalls } from '../water';
 import { validateRocks } from '../landforms';
@@ -375,8 +376,9 @@ export function riverProblems(level: Level): string[] {
   return out;
 }
 
-/** The paths already rounded and meandered (cut 1A-2: leg 1); the rest follow cut by cut. */
-export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor'];
+/** The paths rounded and meandered: every walked path but the stairs (axis-aligned treads), the shrine alley and the
+ *  slot ravine (straight between their walls), the pond's hops and — until the next cut — the thousand gates. */
+export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor', 'A2-floor', 'A3-floor', 'temple-gate', 'A4-floor'];
 /** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
  *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
  *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */
@@ -459,6 +461,23 @@ export function reliefShapeProblems(level: Level): string[] {
   const B = level.bounds;
   const faces = sheerFaces(level, reliefFeatures(info).inFeature).filter((f) => f.x > B.min.x + 4 && f.x < B.max.x - 4 && f.z > B.min.z + 4 && f.z < B.max.z - 4);
   return faces.slice(0, 6).map((f) => `relief: a sheer face ${f.h.toFixed(1)} m tall at (${f.x.toFixed(1)}, ${f.z.toFixed(1)}) outside the declared cliffs (> 70°, > 4 m)`).concat(faces.length > 6 ? [`relief: … ${faces.length - 6} more sheer faces`] : []);
+}
+
+/** NO ROAD UNDER WATER: every `Level.paths` point stands on ground (or a deck / stone) at least 0.1 m over any river
+ *  surface there — except inside a declared ford (the paved crossing's ± 4 m) and still shallow water (A2's channel). */
+export function pathWaterProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const ford = level.solids.filter((s) => s.tag === 'ford-paving');
+  const inFord = (x: number, z: number) => ford.some((s) => x > s.box.min.x - 4 && x < s.box.max.x + 4 && z > s.box.min.z - 4 && z < s.box.max.z + 4);
+  for (const p of level.paths ?? [])
+    for (const q of p.points) {
+      const w = phys.waterAt(q.x, q.z);
+      // (flowing water: the Empress's still, ankle-deep reflecting channel is crossed on purpose)
+      if (!w || !(w.river.flow > 0) || inFord(q.x, q.z)) continue;
+      const g = phys.groundHeight(q.x, q.z, q.y + 1).y;
+      if (g < w.surfaceY + 0.1 && out.length < 8) out.push(`path '${p.id}' at (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): ground ${g.toFixed(2)} under the river's surface ${w.surfaceY.toFixed(2)} (+ 0.1; only a declared ford is wet)`);
+    }
+  return out;
 }
 
 /** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
@@ -589,9 +608,13 @@ function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
  * and a row per arena: the highest reached top on the pad (m over the floor) and the hard line's margin (the seal's top
  * over the highest surface reached within 18 m of it).
  */
-export function ascentClosure(level: Level): { problems: string[]; table: { arena: string; highestOnPad: number; hardMargin: number; reached: number }[] } {
+/** The tightest top of a hard line's solids over a surface reached on the arena's side (cut 1A-2b). */
+export interface LineMargin { solid: string; top: number; surface: string; rise: number; dist: number; /** T.y − (S.y + lipReach(d) + LINE_TOP_MARGIN): > 0 holds */ slack: number; from: { x: number; y: number; z: number }; box: Box3 }
+/** The tightest air edge onto the far side of a hard line: slack across and in rise (m; both ≤ 0 = a crossing). */
+export interface LineSlack { h: number; rise: number; from: string; to: string; a: { x: number; y: number; z: number }; b: { x: number; y: number; z: number }; onto: 'solid' | 'terrain' }
+export function ascentClosure(level: Level): { problems: string[]; table: { arena: string; highestOnPad: number; hardMargin: number; reached: number; line: LineMargin | null; slack: LineSlack | null }[] } {
   const problems: string[] = [];
-  const table: { arena: string; highestOnPad: number; hardMargin: number; reached: number }[] = [];
+  const table: { arena: string; highestOnPad: number; hardMargin: number; reached: number; line: LineMargin | null; slack: LineSlack | null }[] = [];
   for (const A of arenas(level)) {
     const f = level.forts.find((ff) => ff.id === A.fortId);
     if (!f || A.roofed || !f.seal?.length) continue;
@@ -656,29 +679,70 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
         if (sd.climbable) problems.push(`${at}: climbable solid ${sd.id} (${sd.tag}) ${d.toFixed(1)} m from the hard line (none within 18 m)`);
         const lower = Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - ac.x, (sd.box.min.z + sd.box.max.z) / 2 - ac.z) < dSeal;
         const w = Math.min(sd.box.max.x - sd.box.min.x, sd.box.max.z - sd.box.min.z);
-        if (lower && w >= 0.12 && sd.box.max.y > seal.min.y + 0.6 + 1e-6 && sd.box.max.y < seal.max.y && sd.tag !== 'temple-step' && (A.decks.includes(sd.id) || sd.group === 100 + A.fortId))
+        // (a top the closure reaches: an unreachable roof — the pavilion's, ruling P — is no launch)
+        const reachedTop = cl.nodes.some((n, i) => cl.reached[i] && n.solid?.id === sd.id);
+        if (lower && reachedTop && w >= 0.12 && sd.box.max.y > seal.min.y + 0.6 + 1e-6 && sd.box.max.y < seal.max.y && sd.tag !== 'temple-step' && (A.decks.includes(sd.id) || sd.group === 100 + A.fortId))
           problems.push(`${at}: solid ${sd.id} (${sd.tag}) stands ${(sd.box.max.y - seal.min.y).toFixed(1)} m ${d.toFixed(1)} m from the hard line (nothing > 0.6 m within 18 m)`);
       }
     }
-    // the hard line's margin: the seal's top over the highest surface reached within 18 m of it (lower side)
-    const sx = (seal.min.x + seal.max.x) / 2;
-    const sz = (seal.min.z + seal.max.z) / 2;
-    let hiNear = -Infinity;
-    cl.nodes.forEach((n, i) => {
-      if (cl.reached[i] && Math.hypot(n.x - sx, n.z - sz) <= 18) hiNear = Math.max(hiNear, n.y);
+    // THE LINE'S SOLIDS (cut 1A-2b, the measured final form): every solid top T on the hard line — the gate's lintel and
+    // posts, the door leaves, a cut wall beside it — is either no landing (no body fits on it: the leaves under their
+    // lintel) or stands higher than every surface S the closure reaches on the arena's side by the motor's measured lip
+    // reach at that distance (S to T's face) + LINE_TOP_MARGIN: T.y > S.y + lipReach(d) + 0.8.
+    const lineR = AIR_REACH_MAX + 2;
+    const onLine = (bx: Box3) => Math.max(seal.min.x - bx.max.x, 0, bx.min.x - seal.max.x) <= 1 + 1e-6 && Math.max(seal.min.z - bx.max.z, 0, bx.min.z - seal.max.z) <= 1 + 1e-6 && bx.max.y > seal.min.y + 1;
+    const landings = new Map<number, CNode[]>();
+    cl.nodes.forEach((n) => {
+      if (n.solid && n.solid.tag !== 'temple-step' && onLine(n.solid.box)) landings.set(n.solid.id, [...(landings.get(n.solid.id) ?? []), n]);
     });
-    table.push({ arena: A.stop, highestOnPad, hardMargin: seal.max.y - hiNear, reached: cl.reached.reduce((a, v) => a + v, 0) });
+    let tight: LineMargin | null = null;
+    for (const [, tops] of landings) {
+      const L = tops[0].solid!;
+      for (const i of cl.near((L.box.min.x + L.box.max.x) / 2, (L.box.min.z + L.box.max.z) / 2, lineR + Math.hypot(L.box.max.x - L.box.min.x, L.box.max.z - L.box.min.z) / 2)) {
+        if (!cl.reached[i]) continue;
+        const S = cl.nodes[i];
+        if (S.solid && S.solid.id === L.id) continue;
+        const d = Math.hypot(Math.max(L.box.min.x - S.x, 0, S.x - L.box.max.x), Math.max(L.box.min.z - S.z, 0, S.z - L.box.max.z));
+        const need = lipReach(d) + LINE_TOP_MARGIN;
+        if (!Number.isFinite(need)) continue;
+        const slackV = L.box.max.y - (S.y + need);
+        if (!tight || slackV < tight.slack) tight = { solid: `${L.tag ?? 'solid'} ${L.id}`, top: L.box.max.y, surface: `(${S.x.toFixed(1)}, ${S.y.toFixed(1)}, ${S.z.toFixed(1)}) ${S.solid ? `${S.solid.tag} ${S.solid.id}` : 'ground'}`, rise: L.box.max.y - S.y, dist: d, slack: slackV, from: { x: S.x, y: S.y, z: S.z }, box: L.box };
+      }
+    }
+    if (tight && tight.slack <= 0) problems.push(`${at}: the hard line's ${tight.solid} (top ${tight.top.toFixed(2)}) stands ${tight.rise.toFixed(2)} m over ${tight.surface}, ${tight.dist.toFixed(1)} m away — within the motor's lip reach + ${LINE_TOP_MARGIN} m (slack ${tight.slack.toFixed(2)} m)`);
+    // the direct form: the tightest air edge from a reached surface onto the far side (the way on and the ground a walk
+    // reaches from it) whose arc clears every obstacle, as horizontal and rise slack (m; a crossing needs both ≤ 0)
+    let slack: LineSlack | null = null;
+    const far = cl.walkFrom(probes).filter((i) => !cl.reached[i]);
+    for (const ti of far) {
+      const T = cl.nodes[ti];
+      for (const si of cl.near(T.x, T.z, lineR)) {
+        if (!cl.reached[si]) continue;
+        const e = edgeSlack(cl, si, ti);
+        const m = Math.max(e.h, e.rise);
+        if (slack && m >= Math.max(slack.h, slack.rise)) continue;
+        // (only arcs the closure would fly: a jump through the gate is no edge)
+        if (!cl.arcClear(si, ti)) continue;
+        {
+          const S = cl.nodes[si];
+          slack = { h: e.h, rise: e.rise, from: `(${S.x.toFixed(1)}, ${S.y.toFixed(1)}, ${S.z.toFixed(1)})${S.solid ? ` ${S.solid.tag}` : ''}`, to: `(${T.x.toFixed(1)}, ${T.y.toFixed(1)}, ${T.z.toFixed(1)})${T.solid ? ` ${T.solid.tag}` : ''}`, a: { x: S.x, y: S.y, z: S.z }, b: { x: T.x, y: T.y, z: T.z }, onto: T.solid ? 'solid' : 'terrain' };
+        }
+      }
+    }
+    if (slack && slack.h <= 0 && slack.rise <= 0) problems.push(`${at}: the far side is within the motor's air reach: ${slack.from} → ${slack.to} (slack ${slack.h.toFixed(2)} m across, ${slack.rise.toFixed(2)} m of rise)`);
+    table.push({ arena: A.stop, highestOnPad, hardMargin: tight ? tight.slack : Infinity, reached: cl.reached.reduce((a, v) => a + v, 0), line: tight, slack });
   }
   return { problems, table };
 }
 
 /** Every ascent rule (empty = valid). */
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
-  const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
+  // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
+  const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

@@ -552,6 +552,9 @@ export interface CharacterView {
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
+  /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
+   *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
+  exposedLeft?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;

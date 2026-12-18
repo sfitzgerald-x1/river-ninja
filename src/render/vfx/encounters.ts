@@ -11,13 +11,26 @@ const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember =
  * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
 const shockInk = 0.34, shockRim = 0.07;
 export const swell = (w: number) => 1 + Math.abs(w) * 1.44 * 0.038;
+/** The Dragon Empress's right palm on her held cast pose, as Characters measured it in her frame: local x −0.407
+ * (her right), y 1.549, z +0.368 (forward); local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for her yaw. */
+export function empressPalm(pos: Vec3, yaw: number, out: T.Vector3) {
+  const s = Math.sin(yaw), c = Math.cos(yaw);
+  out.set(pos.x - 0.407 * c + 0.368 * s, pos.y + 1.549, pos.z + 0.407 * s + 0.368 * c);
+  return out;
+}
 const crimson = new T.Color('#8e0f1c'), vermilion = new T.Color('#ff3d12');
 export interface Support { y: number; nx: number; ny: number; nz: number }
 const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
 // The charge clock's brush layers: width (m), lift along the normal (m), colour.
 const RING_LAYERS = [[0.46, 0.05, new T.Color('#1b1315')], [0.28, 0.055, new T.Color('#d21e0a')], [0.1, 0.06, new T.Color('#ffce59')]] as const;
 const blue = new T.Color('#285cbc'), ice = new T.Color('#62e4ff'), steel = new T.Color('#19304c');
+/** The Hollow Ronin's spirit body: slate-grey ink with a cold indigo depth, under his blue wisps. */
+const slate = new T.Color('#4a5a70'), wraith = new T.Color('#1a2233'), frost = new T.Color('#b8e6f2');
 const bronze = new T.Color('#e48b40');
+/** The Shogun's palette: black lacquer and restrained gold leaf. */
+const lacquer = new T.Color('#0b0a0c'), leaf = new T.Color('#e2b24c'), paleLeaf = new T.Color('#fff0c2');
+/** The hot heart of his fire, and the bright gold of his countdowns. */
+const heart = new T.Color('#ffc23d'), brightLeaf = new T.Color('#ffc94a');
 const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -198,13 +211,11 @@ export class Encounters {
    * `arch` latches the side the dragon arches to (±1) for the whole cast; pass 0
    * to choose one. Returns the side used. */
   dragonCast(pos: Vec3, yaw: number, height: number, power: number, ground?: number, arch = 0) {
-    const t = this.t, s = Math.sin(yaw), c = Math.cos(yaw);
+    const t = this.t;
     // Right palm as Characters measured it on the held cast pose, in her frame:
     // local x −0.407 (her right), y 1.549, z +0.368 (forward).
     // Local +x is (cos, 0, −sin) and +z is (sin, 0, cos) for this yaw.
-    const palm = this.center.copy(pos);
-    palm.x += -0.407 * c + 0.368 * s; palm.z += 0.407 * s + 0.368 * c;
-    palm.y += 1.549; // the measured palm, whatever her collision height
+    const palm = empressPalm(pos, yaw, this.center);
     const grow = 0.25 + 0.75 * unit(power * 1.4), n = 16;
     // An S rising from the palm and arching over, as in the reference: the body
     // climbs, then levels out so the head turns side-on and its open jaw reads in
@@ -400,18 +411,41 @@ export class Encounters {
     this.brush(this.p, Stamp.Spill, 0.69, 0.69, this.t * 5, orange);
     this.brush(this.p, Stamp.Star, 0.91, 0.71, angle, bone);
   }
-  exposed(pos: Vec3, height: number, fraction: number) {
+  /** A boss's opening right after a teleport: the seal over his head with a countdown arc. For the Hollow Ronin
+   * (`floor` given: the floor under him and its normal) also a heavy dark brush ring laid on that floor, with a
+   * frost countdown on it, and a frost flash racing out across it as the window opens (`opened` s ago), so the
+   * window reads at a glance from chase-camera distance. `fraction` is the share of the window left; pass 1 when
+   * the producer publishes no time left (a steady ring, never a guessed countdown). */
+  exposed(pos: Vec3, height: number, fraction: number, floor?: { y: number; normal: Vec3 }, opened = Infinity, master = false) {
     const p = this.p.copy(pos); p.y += height + 0.35;
     const remaining = unit(fraction);
-    this.brush(p, Stamp.Mist, 1.42, 1.1, 0, steel, 0.84);
-    this.brush(p, Stamp.Seal, 0.85, 0.85, -this.t * 2, steel);
-    this.brush(p, Stamp.Seal, 0.72, 0.72, this.t, ice);
+    // The Shogun's in lacquer and gold leaf; the Ronin's in his cold spirit colours.
+    const wash = master ? lacquer : steel, seal = master ? leaf : ice;
+    const dark = master ? lacquer : wraith, count = master ? leaf : ice, hair = master ? paleLeaf : frost;
+    this.brush(p, Stamp.Mist, 1.42, 1.1, 0, wash, 0.84);
+    this.brush(p, Stamp.Seal, 0.85, 0.85, -this.t * 2, wash);
+    this.brush(p, Stamp.Seal, 0.72, 0.72, this.t, seal);
     for (let i = -1; i <= 1; i += 2) {
       this.brush(p, Stamp.Brush, 0.54, 0.11, i * 0.79, bone);
     }
     this.ring(p, 0.38, this.eye, this.right, 1.57, -tau * remaining, 0.088, bone);
+    if (!floor) return;
+    // On the floor's own plane: normal from the sampler, axis = +X laid onto it.
+    const n = this.axis.copy(floor.normal as T.Vector3).normalize();
+    const a = this.side.copy(x).projectOnPlane(n).normalize();
+    const g = this.center.set(pos.x, floor.y, pos.z);
+    const pulse = 0.85 + 0.15 * Math.sin(this.t * 10);
+    this.ring(g, 1.3, n, a, 0, tau, 0.42, dark, 0.95, 0.05);
+    // His gold countdown: a broad, fully opaque band of bright leaf on the lacquer, with a pale gold hairline.
+    this.ring(g, 1.24, n, a, this.t * 0.6, tau * remaining, master ? 0.24 : 0.2, master ? brightLeaf : count, master ? 1 : pulse, 0.06);
+    this.ring(g, 1.3, n, a, this.t * 0.6, tau * remaining, master ? 0.06 : 0.05, hair, 1, 0.065);
+    if (opened < 0.35) {
+      // The window opening: a frost (gold leaf) ring racing out from the dark one and fading.
+      const k = opened / 0.35;
+      this.ring(g, 1.3 + 0.8 * k, n, a, 0, tau, 0.12 * (1 - k) + 0.03, hair, 1 - k, 0.07);
+    }
   }
-  /** A disappearing boss pulls cold trailing curls inwards. Arrival reverses them. */
+  /** The Shogun's teleport: a cold steel wash and blue flame curls, pulled inwards as he goes; arrival reverses them. */
   spectral(pos: Vec3, strength: number, arriving: boolean) {
     const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
     this.brush(p, Stamp.Mist, 2.78, 3.87, 0, steel, strength);
@@ -422,6 +456,107 @@ export class Encounters {
       this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
       this.p.y += 0.42 + i * 0.114;
       this.brush(this.p, Stamp.Rise, 0.5, 1.26, -0.18 + 0.44 * Math.sin(angle), i % 3 ? blue : ice, 0.83 * strength);
+    }
+  }
+  /** The Shogun's shadow step: a black-lacquer rift with a thin gold-leaf seam, ink strands pulled into it as he
+   * goes (thrown back out as he arrives) and a few gold flecks rising. The same portal as the Ronin's, mastered:
+   * his colours, not the Ronin's. Drawn exactly where the mechanics open it. */
+  masterPortal(pos: Vec3, strength: number, arriving: boolean) {
+    const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
+    this.brush(p, Stamp.Mist, 2.2, 3.6, 0, lacquer, 0.85 * strength);
+    this.brush(p, Stamp.Rift, 1.3, 3.5, 0.27, lacquer, strength);
+    this.brush(p, Stamp.Rift, 0.16, 3.1, 0.25, leaf, strength);
+    this.brush(p, Stamp.Brush, 2.4, 0.08, 1.84, leaf, 0.8 * strength);
+    for (let i = 0; i < 8; i++) {
+      const u = i / 8, angle = i * 2.4 + t * 0.6;
+      const radius = strength * (0.3 + 0.55 * u);
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.3 + 2.2 * u;
+      this.brush(this.p, Stamp.Brush, 1.0 - 0.4 * u, 0.1 + 0.05 * (i % 2), 1.2 + 0.5 * Math.sin(angle), lacquer, strength);
+    }
+    for (let i = 0; i < 4; i++) {
+      const u = ((this.t * 0.8 + i * 0.27) % 1), angle = i * 1.9;
+      this.p.copy(pos); this.p.x += Math.sin(angle) * 0.45; this.p.z += Math.cos(angle) * 0.45;
+      this.p.y += 0.4 + 2.4 * u;
+      this.brush(this.p, Stamp.Bead, 0.09, 0.09, 0, leaf, strength * unit(3 * (1 - u)));
+    }
+  }
+  /** The Shogun's fire cast while he levitates: no blazing wreath, a master's restraint. A dark ink ring with a
+   * gold-leaf hairline closing round his chest as the charge fills, and a few short gold flames licking off it. */
+  masterCast(pos: Vec3, height: number, power: number) {
+    const p = this.center.copy(pos).addScaledVector(this.eye, -0.3); p.y += height * 0.58;
+    if (this.depth(p) < 0.6) return;
+    const heat = unit(power), r = 0.75 + heat * 0.45, close = tau * (0.25 + 0.75 * heat);
+    this.brush(p, Stamp.Mist, r * 2.6, r * 2.4, 0, lacquer, 0.5);
+    this.ring(p, r, this.eye, this.right, 1.57, close, 0.2, lacquer, 1, 0.04);
+    this.ring(p, r * 1.01, this.eye, this.right, 1.57, close, 0.035, leaf, 1, 0.05);
+    for (let i = 0; i < 6; i++) {
+      const a = 1.57 + close * (i + 0.5) / 6;
+      this.p.copy(p).addScaledVector(this.right, Math.cos(a) * r).addScaledVector(this.up, Math.sin(a) * r);
+      const h = 0.3 + 0.25 * heat + 0.08 * Math.sin(this.t * 13 + i * 2);
+      this.brush(this.p, Stamp.Rise, h * 0.6, h, a - 1.57, i % 2 ? leaf : ember, 0.9);
+    }
+    // Fire incoming: a hot core held at his chest, in FRONT of him, gold at its heart and vermilion around it,
+    // already plain early in the charge and swelling and flaring toward release. Heat on his body only: nothing
+    // is painted on the ground, where there is no damage.
+    const c = this.w.copy(pos).addScaledVector(this.eye, 0.45); c.y += height * 0.58; // +eye: towards the camera
+    const size = 0.45 + 0.9 * heat, flicker = 0.9 + 0.1 * Math.sin(this.t * 23);
+    this.brush(c, Stamp.Mist, size * 1.9, size * 1.7, 0, vermilion, (0.55 + 0.35 * heat) * flicker);
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI / 2 + (i - 2) * 0.45, h = size * (0.7 + 0.5 * heat) * (i === 2 ? 1.3 : 1) + 0.05 * Math.sin(this.t * 17 + i * 3);
+      this.p.copy(c).addScaledVector(this.right, (i - 2) * size * 0.16); this.p.y += h * 0.25;
+      this.brush(this.p, Stamp.Rise, h * 0.55, h, a - Math.PI / 2, i % 2 ? vermilion : orange, 0.95);
+    }
+    this.brush(c, Stamp.Mist, size * 0.95, size * 0.85, 0, heart, 0.95 * flicker);
+    this.brush(c, Stamp.Star, size * (0.6 + 0.5 * heat), size * (0.5 + 0.4 * heat), this.t * 2, paleLeaf, 0.6 + 0.4 * heat);
+  }
+  /** A fire bolt the Shogun cast: a black ink comet with a gold-leaf flame at its head, not the common orange one. */
+  masterBolt(pos: Vec3, vel: Vec3) {
+    const dir = this.axis.copy(vel).normalize();
+    const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
+    for (let i = 5; i >= 0; i--) {
+      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.2);
+      const s = Math.sin(14 * this.t + i * 1.15); p.y += s * i * 0.015;
+      this.brush(p, Stamp.Mist, 0.6, 0.6, i, lacquer, 0.9 - i * 0.12);
+      this.brush(p, Stamp.Rise, 0.62 - i * 0.08, 0.95 - i * 0.1, angle + Math.PI + 0.3 * s, i > 2 ? lacquer : leaf, 1 - i * 0.12);
+    }
+    this.brush(this.p, Stamp.Star, 0.7, 0.55, angle, paleLeaf);
+  }
+  /** A phase change of the Shogun's: a single ensō brushed round him on the floor (`t` 0..1 of its life), ink with
+   * a gold-leaf hairline, and one vertical gold stroke rising behind him. Dignified, not an explosion. */
+  flourish(pos: Vec3, normal: Vec3, along: Vec3, height: number, t: number) {
+    const draw = unit(t * 2.2), fade = unit(2.5 * (1 - t));
+    const n = normal as T.Vector3, a = along as T.Vector3;
+    this.center.copy(pos);
+    this.ring(this.center, 1.7, n, a, 1.2, tau * 0.94 * draw, 0.36, lacquer, fade, 0.05);
+    this.ring(this.center, 1.74, n, a, 1.2, tau * 0.94 * draw, 0.035, leaf, fade, 0.06);
+    // Beside him (on the camera's right), not hidden behind his body.
+    const p = this.p.copy(pos).addScaledVector(this.eye, -0.2).addScaledVector(this.right, 0.75); p.y += height * (0.2 + 0.45 * draw);
+    this.brush(p, Stamp.Brush, height * 0.9 * draw, 0.17, Math.PI / 2, leaf, 0.85 * fade);
+    this.brush(p, Stamp.Brush, height * 0.8 * draw, 0.06, Math.PI / 2, paleLeaf, 0.85 * fade);
+  }
+  /** The Hollow Ronin's teleport: he comes apart into the same spirit ink as his body. Slate is the pigment: a
+   * dark indigo wash, a broad slate rift and slate / indigo strands unravelling up and out as he goes (winding
+   * back in as he arrives); cold colour is only a narrow frost seam down the rift and four small wisps. Drawn
+   * exactly where the mechanics put the portal; every portal of his (feints included) takes this same path. */
+  roninPortal(pos: Vec3, strength: number, arriving: boolean) {
+    const t = this.t * 5 * (arriving ? -1 : 1), p = this.center.copy(pos); p.y += 1.18;
+    this.brush(p, Stamp.Mist, 2.6, 3.8, 0, wraith, strength);
+    this.brush(p, Stamp.Rift, 1.5, 3.6, 0.27, slate, strength);
+    this.brush(p, Stamp.Rift, 0.22, 3.0, 0.25, frost, strength);
+    this.brush(p, Stamp.Brush, 2.6, 0.12, 1.84, bone, 0.7 * strength);
+    for (let i = 0; i < 12; i++) {
+      const u = i / 12, angle = i * 2.4 + t * 0.6;
+      const radius = strength * (0.35 + 0.6 * u);
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.3 + 2.3 * u;
+      this.brush(this.p, Stamp.Brush, 1.15 - 0.45 * u, 0.12 + 0.06 * (i % 2), 1.2 + 0.5 * Math.sin(angle), i % 3 ? slate : wraith, strength);
+    }
+    for (let i = 0; i < 4; i++) {
+      const angle = i * 2.4 + t, radius = strength * (0.5 + 0.15 * Math.cos(i));
+      this.p.copy(pos); this.p.x += Math.sin(angle) * radius; this.p.z += Math.cos(angle) * radius;
+      this.p.y += 0.8 + i * 0.4;
+      this.brush(this.p, Stamp.Rise, 0.28, 0.75, -0.18 + 0.44 * Math.sin(angle), ice, 0.6 * strength);
     }
   }
   /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
@@ -513,6 +648,30 @@ export class Encounters {
       this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
     }
   }
+  /** The Empress's release: a short flame-ink flick from her palm to where her bolts actually start, drawn out
+   * from the palm over the first quarter of its life and then drying. Purely visual: the bolts' own origin and
+   * hit volumes are untouched. */
+  handoff(from: Vec3, to: Vec3, t: number) {
+    const reach = unit(t * 4), fade = unit(1.6 * (1 - t));
+    // The drawn-out tip, then both ends on screen. The stroke is a camera-facing quad, so it is sized and placed
+    // from the PROJECTED segment: centred where the two projected ends meet halfway, at the segment's middle
+    // depth, and exactly as long on screen as the segment is: never past either end at an oblique angle.
+    const tip = this.cross.copy(to).sub(from).multiplyScalar(reach).add(from);
+    const a = this.p.copy(from).project(this.camera), b = this.w.copy(tip).project(this.camera);
+    if (a.z > 1 || b.z > 1 || a.z < -1 || b.z < -1) return;
+    const mid = this.axis.copy(from).add(tip).multiplyScalar(0.5);
+    const depth = -mid.applyMatrix4(this.camera.matrixWorldInverse).z;
+    if (depth <= 0) return;
+    const half = Math.tan(T.MathUtils.degToRad(this.camera.fov) / 2) / this.camera.zoom;
+    const dx = (b.x - a.x) * this.camera.aspect, dy = b.y - a.y;
+    const len = depth * half * Math.hypot(dx, dy);
+    if (len < 0.01) return;
+    const angle = Math.atan2(dy, dx);
+    mid.set((a.x + b.x) / 2 * depth * half * this.camera.aspect, (a.y + b.y) / 2 * depth * half, -depth).applyMatrix4(this.camera.matrixWorld);
+    this.brush(mid, Stamp.Brush, len, 0.16, angle, scarlet, fade);
+    this.brush(mid, Stamp.Brush, len * 0.92, 0.08, angle, orange, fade);
+    this.brush(mid, Stamp.Brush, len * 0.75, 0.035, angle, ember, fade);
+  }
   flyingCleaver(pos: Vec3, vel: Vec3) {
     const p = this.p.copy(pos);
     if (this.depth(p) < 0.63) return;
@@ -532,7 +691,7 @@ export class Encounters {
     this.m.makeBasis(this.axis, this.side, this.eye).scale(this.scale.set(1.27, 0.28, 1)).setPosition(p);
     this.stamps.add(this.m, ink, 0.8, Stamp.Brush);
   }
-  rush(from: Vec3, to: Vec3, alpha: number, enemy: boolean) {
+  rush(from: Vec3, to: Vec3, alpha: number, enemy: boolean, master = false) {
     const axis = this.axis.subVectors(to, from), length = axis.length();
     if (length < 0.1) return;
     axis.normalize(); this.side.crossVectors(this.eye, axis);
@@ -542,7 +701,7 @@ export class Encounters {
     for (let i = -2; i <= 2; i++) {
       this.p.copy(p).addScaledVector(this.side, 0.21 * i);
       this.m.makeBasis(axis, this.side, this.eye).scale(this.scale.set(length, i ? 0.11 : 0.82, 1)).setPosition(this.p);
-      this.stamps.add(this.m, i < 1 ? ink : enemy ? bronze : scarlet, alpha, Stamp.Brush);
+      this.stamps.add(this.m, i < 1 ? ink : master ? leaf : enemy ? bronze : scarlet, alpha, Stamp.Brush);
     }
   }
   /** An airborne pressure front and radially thrown flames, not a fire patch. */
