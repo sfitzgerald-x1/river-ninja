@@ -17,6 +17,9 @@ export class Stem {
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
     this.bamboo = s.material === 'bamboo';
     const size = this.box.getSize(new T.Vector3()), p = this.bounds.center;
+    // Physics inscribes the cylinder in the shorter footprint dimension.
+    // Keep box bounds conservative for culling, but never stretch the bark.
+    if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
   }
 }

@@ -8,7 +8,7 @@ const bark = '#202328';
 
 /** Paper strokes with real volume. Each template is built twice (near and distant),
  * with the same random stream for the branch skeleton so LOD keeps its silhouette. */
-class Strokes {
+export class Strokes {
   private xyz: number[] = [];
   private colors: number[] = [];
   private index: number[] = [];

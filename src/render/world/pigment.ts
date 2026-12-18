@@ -66,7 +66,12 @@ const cast = `
   // Welded solids have fragment normals only. Offset the shadow lookup
   // toward the light and above the cap, without moving the visible geometry.
   #ifdef WELDED
-    worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
+    if (abs(finish-8.)<.5) {
+      // Contact under the bridge rail needs a different depth offset from
+      // vertical masonry. Keep the deck's ordinary, unglazed wash.
+      worldPosition.xyz+=vec3(0.,.047,0.)-sun*.073;
+      finish=0.;
+    } else worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
   #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
@@ -166,6 +171,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float marks=fine.b*(.68+edge*.53)+max(.0,.5-f.g)*.98;
           col=mix(col,vec3(.035,.045,.045),min(.92,marks));
           col=mix(col,vec3(.83,.21,.18),petals*smoothstep(.42,.68,fine.b));
+          // Keep the route pale. In the hollows the moss pools in broad,
+          // torn islands, breaking into ochre scree at the base of a slope.
+          float bank=smoothstep(.018,.19,1.-N.y);
+          float lichen=smoothstep(.014,.224,pool-.67*grain+.17*bank+.27*(fine.g-.5));
+          float shale=smoothstep(.36,.69,fine.b+.32*f.r);
+          col=mix(col,vec3(.084,.156,.086),lichen*(.43+.26*bank)*(1.-road));
+          col=mix(col,vec3(.43,.325,.202),bank*shale*.64*(1.-road));
           col=mix(col,vec3(.15,.215,.257),slope);
           col*=ground.r;
         #endif
@@ -174,6 +186,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
         #else
+          if (finish>8.5) col.r=.165;
           float grey=dot(col,vec3(.27,.63,.10));
           if(col.r < col.g*3. || col.r < .18) col=mix(vec3(grey)*vec3(.94,.98,1.),col,.21);
           vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
@@ -204,6 +217,22 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>8.5) {
+            // Split slate: tilted bedding planes, pale fracture lips and a
+            // broken edge of celadon where the cap collects moisture.
+            vec2 bed=vec2(across*.42,p.y*1.43+p.x*.32-p.z*.23+grain*.55);
+            vec3 seams=texture2D(field,bed).rgb;
+            float split=smoothstep(.38,.68,seams.b+.19*seams.g);
+            float moss=smoothstep(.45,.72,seams.r+.57*pool+.17*N.y);
+            paperInk*=.49+.51*seams.g-.63*split;
+            paperInk+=vec3(.31,.29,.24)*smoothstep(.61,.78,seams.g);
+            paperInk=mix(paperInk,vec3(.115,.173,.104)*(.61+seams.g),moss*.57);
+            paperInk*=.38+smoothstep(-.34,.51,N.y+.62*dot(N,sun));
+            float crown=smoothstep(.32,.68,tint.r+grain*.54+seams.r*.31-.15);
+            paperInk*=.38+.94*crown;
+            paperInk+=vec3(.27,.29,.24)*smoothstep(.78,.92,N.y)*crown*(1.-split);
+            float crack=abs(fract(p.y*1.6+across*.46+grain*.41+seams.g*.081)-.5);
+            paperInk*=.44+.56*smoothstep(.004,.028+fwidth(crack),crack);
           } else if(finish>5.5) {
             // RG encodes the continuous radial normal, B a per-stem seed.
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
@@ -236,6 +265,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float striation=texture2D(field,axis.yx*vec2(.055,.154)).b;
           float deep=smoothstep(.47,.72,runoff)+.6*striation;
           paperInk*=1.-slope*min(.85,deep*.73);
+          float damp=smoothstep(.51,.72,vein.r+.41*pool+.38*grain);
+          paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),slope*damp*.51*smoothstep(.10,.22,tint.b));
           paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
         }
         col=paperInk*(1.+grain*.5+pool*.36);

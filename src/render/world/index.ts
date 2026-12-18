@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Level, WorldRenderer } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { Forms } from './forms';
 import { SlidingGate } from './gate';
@@ -10,12 +11,15 @@ import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
-import { mountains, skydome, mist } from './sky';
+import { createInkMaterial } from '../ink/material';
+import { vines } from './vines';
+import { mountains, skydome, mist, surveyFog } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
   private sky?: T.Mesh;
+  private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
@@ -23,6 +27,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private sun?: T.DirectionalLight;
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
+  private rubble: T.Mesh[] = [];
   private restore?: () => void;
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer) {
@@ -35,6 +40,7 @@ export class InkWorldRenderer implements WorldRenderer {
     };
     scene.background = new T.Color(b.paper);
     scene.fog = new T.FogExp2('#f3f1eb', b.fog * 1.02);
+    this.updateFog = surveyFog(scene.fog);
     shadows.enabled = true; shadows.type = T.PCFShadowMap;
     const sun = this.sun = new T.DirectionalLight('#fff6ea', 2.1);
     this.sunOffset.copy(b.sunDir).normalize().multiplyScalar(100);
@@ -56,18 +62,30 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     // Bucket references first, then expand just one cell's vertices at a time.
     const batches = new Map<string, Array<(forms: Forms) => void>>();
-    function batch(p: Vec3, draw: (forms: Forms) => void) {
-      const key = `${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}`;
+    function batch(p: Vec3, draw: (forms: Forms) => void, detail = false) {
+      const key = `${detail ? 'detail:' : ''}${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}`;
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    for (const s of level.solids) if (!upright(s)) batch(s.box.min, f => f.solid(s));
+    const terrain = new Heightfield(level.terrain);
+    for (const s of level.solids) if (!upright(s)) {
+      batch(s.box.min, f => f.solid(s));
+      if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
+    }
     for (const d of level.decor) {
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
-    for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
+    const hanging = level.zones.filter(z => z.kind === 'climb' && z.tag === 'vine');
+    if (hanging.length) {
+      const ivy = new T.Mesh(vines(hanging, level.solids), createInkMaterial({
+        color: '#ffffff', vertexColors: true, side: T.DoubleSide, scale: .83,
+      }));
+      ivy.receiveShadow = ivy.castShadow = true;
+      this.root.add(ivy);
+    }
+    for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level);
     if (level.decor.some(d => d.kind === 'maple')) {
       this.leaves = mapleLeaves(level);
@@ -80,12 +98,17 @@ export class InkWorldRenderer implements WorldRenderer {
       this.gates.set(id, door);
       this.root.add(...door.leaves, door.impact);
     }
-    for (const draws of batches.values()) {
+    for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
       // Write the fort and village silhouettes before shading the ground behind them.
       mesh.renderOrder = -1;
-      mesh.receiveShadow = mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (key.startsWith('detail:')) {
+        // Ankle-height scree adds no useful distant silhouette or shadow.
+        mesh.geometry.computeBoundingSphere();
+        this.rubble.push(mesh);
+      } else mesh.castShadow = true;
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
@@ -115,7 +138,9 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number) {
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
+    this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
+    for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     if (this.grove?.update(camera)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -148,7 +173,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined; this.leaves = undefined;
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
     this.restore?.(); this.restore = undefined;
   }
 }

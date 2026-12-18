@@ -104,7 +104,7 @@ if (!valley) dressStudy();
 if (valley === 'autumn') {
   const trees = [[-49,-264,.84],[-60,-259,1.14],[-51,-254,.91],[-62,-264,.78],[-48,-261,1.22],[-59,-253,.94]];
   trees.forEach(([x,z,scale], i) => level.decor.push({
-    id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: 422+i,
+    id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: i === 5 ? 428 : 422+i,
   }));
 }
 if (valley === 'thicket') level.zones.push({ id: 800018, kind: 'thicket', box: {
@@ -187,6 +187,10 @@ function visit(name: string) {
   overlay.classList.add('hidden');
   if (name === 'autumn') return frame(-54, terrain.height(-54,-272)+1.83, -272, .04, .214, 68);
   if (name === 'thicket') name = 'canes';
+  if (name === 'vines') return frame(56.1, 7.23, 38, 1.36, .46, 66);
+  if (name === 'boulders') return frame(-81.4, terrain.height(-81.4,-94)+2.8, -94, -.735, -.287, 58);
+  if (name === 'stepping') return frame(-5.9, 2.93, -128.3, 1.16, -.215, 61);
+  if (name === 'overview') return frame(0, 560, -560, 0, -.751, 50);
   if (name === 'vista') return frame(-47, 65, -53, .83, -.43, 65);
   stop = Math.max(0, Object.keys(stops).indexOf(name));
   const [x, z, yaw, pitch] = Object.values(stops)[stop];

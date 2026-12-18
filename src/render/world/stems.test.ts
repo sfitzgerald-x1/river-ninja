@@ -16,6 +16,13 @@ function release(meshes: T.InstancedMesh[]) {
   for (const material of new Set(meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
+it.each([true, false])('inscribes round bark and cane clumps in non-square footprints (bamboo: %s)', bamboo => {
+  const stem = new Stem({ ...tree(0, 0, bamboo), shape: 'cylinder', box: box3(7,2,-6,9,8,-5.5) });
+  const scale = new T.Vector3().setFromMatrixScale(stem.transform);
+  expect(scale.toArray()).toEqual([.5,6,.5]);
+  expect(new T.Vector3().setFromMatrixPosition(stem.transform).toArray()).toEqual([8,2,-5.75]);
+});
+
 it('compacts a common crown and bark set on stationary turns, zoom and frustum edges', () => {
   const level = makeTestLevel();
   level.zones = [];
