@@ -42,13 +42,28 @@ export function guardRun(cap: Pick<Captured, 'onDriverError'>, onError: (e: unkn
   return run;
 }
 
-/** Resolves with cleanup()'s result once `state.finished`; rejects with `state.failed` (after cleanup ran). */
-export async function measureWindow<T>(state: RunState, cleanup: () => T, next: (cb: () => void) => void): Promise<T> {
+/**
+ * Resolves with cleanup()'s result once `state.finished`; rejects with `state.failed` when a driver hook failed, or
+ * with a deadline error after `deadlineMs` (a run that can never finish, e.g. speed 0) — cleanup runs first either way.
+ */
+export async function measureWindow<T>(state: RunState, cleanup: () => T, next: (cb: () => void) => void, deadlineMs = 30 * 60_000, now: () => number = () => performance.now()): Promise<T> {
+  // a NaN, infinite or non-positive deadline would never fire (or fire at once): refuse it before the window opens
+  // (cleanup still runs: the caller installed what it removes when it built the argument)
+  if (!Number.isFinite(deadlineMs) || !(deadlineMs > 0)) {
+    cleanup();
+    throw new RangeError(`measureWindow: deadline must be > 0 ms (got ${deadlineMs})`);
+  }
   let out!: T;
   state.active = true;
+  const until = now() + deadlineMs;
   try {
     await new Promise<void>((res, rej) => {
-      const check = () => (state.failedFlag ? rej(state.failed) : state.finished ? res() : next(check));
+      const check = () => {
+        if (state.failedFlag) rej(state.failed);
+        else if (state.finished) res();
+        else if (now() > until) rej(new Error(`measurement window passed its ${(deadlineMs / 1000).toFixed(0)} s deadline without finishing`));
+        else next(check);
+      };
       check();
     });
   } finally {

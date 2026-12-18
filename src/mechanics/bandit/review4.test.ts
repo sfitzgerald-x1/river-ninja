@@ -4,7 +4,7 @@
 //   B3 a wave's vault is swept in full (an awning over the north landing), the player is never landed in, the walk-in
 //   S1 every crossed threshold in order (one hit 420 → 110: phase 2 then 3, both waves, the second waveGap s later)
 //   S2 the squad's contact gate      S3 the enraged chain waits for its pause      S4 gone henchmen leave sim + squad
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -17,6 +17,10 @@ import { aimedAt } from './botkit';
 import { CONTACT_SPACING, contactAllowed, noteContact } from './common';
 import { KING_AI } from './king';
 import { at, flatLevel, setup, setupReal, type World } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;

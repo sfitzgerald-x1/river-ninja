@@ -197,18 +197,25 @@ export class Disciplines {
     }
     if (empress) {
       const air = !v.grounded;
-      const { lift, sweep, arc } = rig.silks!;
+      const { lift, sweep, arc, palmDrop, palmSweep } = rig.silks!;
       const cut = a === 'attack' ? Math.sin(10 * v.animTime) * (1 - smoothstep(0.6, 1, p)) : 0;
       const wave = rig.silks!.wave;
       for (const s of sides) {
         const right = s < 0,
-          hand = right ? handR : handL;
+          hand = right ? handR : handL,
+          drop = right ? palmDrop : 1 - lift,
+          reach = right ? palmSweep : sweep;
         if (a !== 'dead') {
           this.point.set(
-            s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
-            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
-            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+            s * (0.352 + (right ? 0.03 : 0.085) * drop - 0.18 * arc + 0.25 * cut),
+            (right ? 1.55 : 1.32) - (right ? 0.371 : 0.431) * drop - 0.23 * reach + drop * s * wave,
+            (right ? 0.35 : 0.226) -
+              (right ? 0.035 : 0.427) * drop +
+              (right ? 0.38 : 0.226) * arc +
+              0.18 * reach +
+              0.34 * s * cut,
           );
+          rig.silks!.gesture(this.point, right);
           contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
         }
         if (air) {
@@ -227,7 +234,7 @@ export class Disciplines {
           right ? sword : offhand,
           k,
           s * (0.78 - 0.48 * arc),
-          right ? 0.035 + 0.17 * (1 - lift) : -0.19 - 0.26 * (1 - lift),
+          right ? 0.035 + 0.17 * drop : -0.19 - 0.26 * drop,
           0.66 + 0.31 * arc - (right ? 0 : 1.04 * (1 - lift)),
         );
       }

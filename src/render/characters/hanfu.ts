@@ -234,6 +234,23 @@ export function hanfu(b: Brush) {
     }
 
     b.joint = s < 0 ? 'bootR' : 'bootL';
-    b.oval(ink, 0, 0.018, -0.027, 0.047, 0.029, 0.093, 0.001);
+    // The gathered skirt clears the slippers on landing. Carry the same
+    // stroke up into its lining so the instep never floats below the hem.
+    b.loft(
+      ink,
+      [
+        [0, -0.01, -0.027, 0.003],
+        [0, -0.006, -0.027, 0.036, 0.076],
+        [0, 0.017, -0.027, 0.047, 0.093],
+        [0, 0.035, -0.039, 0.046, 0.066],
+        [0, 0.054, -0.053, 0.031, 0.037],
+        [0, 0.15, -0.062, 0.036],
+        [0, 0.32, -0.072, 0.047],
+        [0, 0.42, -0.076, 0.054],
+        [0, 0.43, -0.076, 0.002],
+      ],
+      12,
+      0.001,
+    );
   }
 }

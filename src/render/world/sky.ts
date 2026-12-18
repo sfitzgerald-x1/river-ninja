@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Backdrop, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
+import type { Crossing } from './toll';
 
 /** A viewer can supply its own fog until it restores the original density.
  * Never stack survey attenuation on top of that override. */
@@ -91,8 +92,19 @@ export function mountains(level: Level) {
   return bands;
 }
 
-export function mist(level: Level, field: T.Texture) {
+export function mist(level: Level, field: T.Texture, toll?:Crossing) {
   const clouds: { pos: { x: number; y: number; z: number }; scale: number; tag?:string }[] = level.decor.filter(d => d.kind === 'mist');
+  if(toll) {
+    // Low reed haze, then lighter bands behind the stockade. The far
+    // reach borrows the actual plunge and shelf heights, not the gate.
+    const bank=toll.bridge.box.min,z=toll.z,y=toll.bridge.box.max.y;
+    const veil=(x:number,y:number,z:number,scale:number)=>clouds.push({pos:{x,y,z},scale,tag:'river-veil'});
+    veil(toll.x,y-.86,z+19,.73); veil(toll.x,y-.92,z-18,.65);
+    veil(bank.x-9,y+1.3,z+38,1.18); veil(bank.x-46,y+2.1,z,1.52);
+    veil(bank.x-44,y+4.1,z+22,1.26);
+    for(const {foot,halfWidth} of level.falls??[]) if(Math.hypot(foot.x-toll.x,foot.z-z)<120)
+      veil(foot.x,foot.y+2,foot.z-halfWidth*1.7,1.33);
+  }
   // Low billows of spray at the transition from a steep drop to a pool.
   for (const { points, surfaceY, widths } of level.rivers) {
     const steep = (i: number) => i + 1 < points.length && surfaceY[i] - surfaceY[i + 1] >
@@ -119,7 +131,11 @@ export function mist(level: Level, field: T.Texture) {
         vec3 view=normalize(cameraPosition-p);
         float soft=max(0.,dot(unit,normalize(view*vec3(.5,2.86,1.))));
         float a=soft*soft*w*.34*smoothstep(6.,24.,length(cameraPosition-p));
-        gl_FragColor=vec4(mix(vec3(.97,.94,.91),vec3(.25,.59,.92),cold.r),a*(1.+1.51*cold.r));
+        if(cold.g>.5) {
+          float tear=texture2D(field,p.xz*.077+vec2(p.y*.16,-time*.014)).g;
+          float stroke=smoothstep(.12,.73,w+.64*(tear-.48)-.32*abs(unit.y));
+          gl_FragColor=vec4(vec3(.84,.89,.88),.51*soft*stroke*smoothstep(15.,41.,length(cameraPosition-p)));
+        } else gl_FragColor=vec4(mix(vec3(.97,.94,.91),vec3(.25,.59,.92),cold.r),a*(1.+1.51*cold.r));
         #include <colorspace_fragment>
       }`,
   });
@@ -127,9 +143,10 @@ export function mist(level: Level, field: T.Texture) {
   const m = new T.Matrix4();
   mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(clouds.length*3),3);
   clouds.forEach(({ scale: s, pos, tag }, i) => {
-    const cold=tag==='ronin';
-    mesh.instanceColor!.setX(i,cold?1:0);
-    mesh.setMatrixAt(i,m.makeScale(16*s,(cold?1.6:2.8)*s,8*s).setPosition(pos.x,pos.y+(cold?.48:1)*s,pos.z));
+    const cold=tag==='ronin',veil=tag==='river-veil';
+    mesh.instanceColor!.setXY(i,cold?1:0,veil?1:0);
+    if(veil) mesh.setMatrixAt(i,m.makeScale(10*s,2.03*s,14*s).setPosition(pos.x,pos.y,pos.z));
+    else mesh.setMatrixAt(i,m.makeScale(16*s,(cold?1.6:2.8)*s,8*s).setPosition(pos.x,pos.y+(cold?.48:1)*s,pos.z));
   });
   return mesh;
 }

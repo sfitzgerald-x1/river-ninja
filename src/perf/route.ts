@@ -81,3 +81,81 @@ export function lookAround(t: number, amount = 1): { yaw: number; pitch: number 
     pitch: -0.2 + amount * 0.14 * Math.sin((2 * Math.PI * t) / 11 + 1),
   };
 }
+
+/** A named stretch of the route: (from, to] in metres of arc length. */
+export interface RouteSection {
+  name: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * Sections of a rail from its notes, as src/world/ascent/route.ts labels them: the first path is noted at both ends and
+ * every later path at its END (its start is the previous path's end). So a section runs from the previous noted point
+ * to the next noted point and is named by the note that ENDS it; a note at the rail's start only marks where the first
+ * section begins. Any stretch after the last note is '(route end)'.
+ */
+export function railSections(rail: Rail): RouteSection[] {
+  const out: RouteSection[] = [];
+  let prev = 0;
+  rail.pts.forEach((p, i) => {
+    if (!p.note) return;
+    const at = rail.cum[i];
+    if (at > prev) out.push({ name: p.note, from: prev, to: at });
+    prev = Math.max(prev, at);
+  });
+  if (prev < rail.length || !out.length) out.push({ name: '(route end)', from: prev, to: rail.length });
+  return out;
+}
+
+/** The section the arc length `s` lies in ((from, to]; s = 0 → the first section). */
+export function sectionAt(sections: readonly RouteSection[], s: number): RouteSection {
+  for (const sec of sections) if (s <= sec.to) return sec;
+  return sections[sections.length - 1];
+}
+
+/**
+ * Resolve `query` (case-insensitive substring of a section name) to the first matching section whose ENTRY lies ahead
+ * of `start`, or explain why none does.
+ */
+export function resolveSection(sections: readonly RouteSection[], query: string, start = 0): { section: RouteSection } | { error: string } {
+  const q = query.toLowerCase();
+  const named = sections.filter((s) => s.name.toLowerCase().includes(q));
+  if (!named.length) return { error: `no route section matches "${query}"; sections: ${sections.map((s) => s.name).join(' → ')}` };
+  const ahead = named.find((s) => s.from > start); // (strictly ahead: a run must cover some ground)
+  if (!ahead) return { error: `"${query}" (${named.map((s) => `${s.name} @ ${s.from.toFixed(0)} m`).join(', ')}) is not ahead of the run's start (${start.toFixed(0)} m)` };
+  return { section: ahead };
+}
+
+/**
+ * One scripted step along the rail: advance `s` by `ds` (clamped to the rail), and when the step reaches or crosses
+ * `entry` (an until-section's entry) stop ON it — the caller applies that pose, then ends the run.
+ */
+export function stepAlong(s: number, ds: number, length: number, entry?: number): { s: number; arriving: boolean } {
+  const next = Math.min(length, s + ds);
+  if (entry !== undefined && next >= entry) return { s: Math.min(entry, length), arriving: true };
+  return { s: next, arriving: false };
+}
+
+/**
+ * The until-section arrival, in two halves: the SIM step that clamps onto the entry calls `arrive()` (and the driver
+ * then holds the player there with zero velocity), and each RENDERED frame passes the interpolated feet to `observe()`;
+ * the run counts as reached on the first frame whose drawn player stands at the entry (within `tol` m, x/z) — never on
+ * a frame that still shows the approach.
+ */
+export class EntryArrival {
+  pending = false;
+  reached = false;
+  constructor(
+    readonly at: { x: number; z: number },
+    readonly tol = 0.05,
+  ) {}
+  arrive(): void {
+    this.pending = true;
+  }
+  /** A rendered frame: true once the drawn feet are at the entry (sticky). */
+  observe(feet: { x: number; z: number }): boolean {
+    if (this.pending && !this.reached && Math.hypot(feet.x - this.at.x, feet.z - this.at.z) <= this.tol) this.reached = true;
+    return this.reached;
+  }
+}
