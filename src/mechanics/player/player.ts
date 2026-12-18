@@ -26,6 +26,11 @@ export class Player implements PlayerActor {
   /** The concrete motor (debug HUD, tests); other modules use `motor` (MotorView). */
   readonly body: Motor;
   private combat: PlayerCombatModule;
+  /** Ability states from combat's directive this step (they survive a dodge / parkour strip of the combat action). */
+  private berserk = false;
+  /** MotorDirective.vanish this step (the Phase step's 0.1 s blink): presence 0, untargetable. */
+  private vanish = false;
+  private phased = false;
   /** Directive in force for THIS step (view / receiveHit); FREE while hurt / dead, after respawn and from a dodge start. */
   private directive: MotorDirective = FREE;
   private perfectSerial = -1;
@@ -50,6 +55,9 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
+  /** (v4.1) the last pose during a still Phase that overlapped no living body; steps left for separation to clear. */
+  private lastClear: Vec3 | null = null;
+  private unwedgeT = 0;
   private warnedUnsafeSpawn = false;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
@@ -144,6 +152,10 @@ export class Player implements PlayerActor {
 
   stealth(): StealthProfile {
     if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0, untargetable: true };
+    // PHASE (still): invisible and undetectable — hidden, untargetable (so it also passes through bodies), silent
+    if (this.phased) return { sneaking: this.body.sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 };
+    // VANISH (the Phase step's blink): untargetable — no body contact — without the still Phase's other rules
+    if (this.vanish) return { sneaking: this.body.sneaking, hidden: this.hidden, untargetable: true, noiseRadius: this.noise };
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
   hud(): PlayerHud {
@@ -159,9 +171,23 @@ export class Player implements PlayerActor {
     return this.directive;
   }
 
+  /**
+   * Heal a LIVING player by up to `pips`, never above the maximum (ink caches, plan §11.11). Returns the pips actually
+   * healed — 0 at full HP or when dead. Emits nothing (the game emits `pickup`).
+   */
+  heal(pips: number): number {
+    if (!this.alive() || !(pips > 0)) return 0;
+    const before = this.health.hp;
+    this.health.hp = Math.min(this.health.max, before + Math.floor(pips));
+    return this.health.hp - before;
+  }
+
   /** Drop everything combat asked for and every stealth output (hurt / death / respawn / dodge start). */
   private clearCombatState(): void {
     this.directive = FREE;
+    this.berserk = false;
+    this.vanish = false;
+    this.phased = false;
     this.hidden = false;
     this.noise = 0;
   }
@@ -243,6 +269,9 @@ export class Player implements PlayerActor {
       }
       return EVADED;
     }
+    // BERSERK: every hit is refused — enemy hits, burning-ground 'hazard' ticks, everything: no damage, no hitstun, no
+    // knockback, no stagger; not applied (the attacker's hit deflects)
+    if (this.berserk) return NO_HIT;
     if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
@@ -283,18 +312,47 @@ export class Player implements PlayerActor {
       // (no hazard processing while dead: a body that dies in / falls into deep water or a kill volume just sinks / stays)
       if (this.autoRespawn && this.deadTime >= PLAYER.respawnDelay - 1e-9) this.respawn(this.respawnPoint, ctx);
       else m.step(ctx, ctx.input, FREE);
+      this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated while dead — its ability clocks still run)
       return;
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
     m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
     this.regen(dt);
     this.checkpoints(ctx);
-    // 2. combat decides (not consulted while hurt: the directive is FREE)
-    const d = (this.directive = m.mode === 'hurt' ? FREE : this.combat.update(ctx, this, m));
+    // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
+    const consulted = m.mode !== 'hurt';
+    // (v4.4 H3: a snap answer is visible only in the afterMotor of the step that produced it — never to update)
+    m.snapResult = undefined;
+    const hp0 = this.health.hp;
+    let d = (this.directive = consulted ? this.combat.update(ctx, this, m) : FREE);
+    if (!consulted) this.hooks().tickClocks?.(ctx);
+    // v4.4 H2: a hit taken INSIDE update (hurt or death) cancels the directive's move: the motor does not execute its
+    // phaseStep / snapTo (snapResult 'blocked'), combat still gets its one afterMotor, and the blink is not published
+    const moves = !!(d as { phaseStep?: unknown }).phaseStep || !!d.snapTo;
+    const cancelled = consulted && moves && (this.health.hp < hp0 || !this.alive() || (m.mode as string) === 'hurt' || (m.mode as string) === 'dead');
+    if (cancelled) d = this.directive = { ...d, phaseStep: undefined, snapTo: undefined, vanish: undefined } as MotorDirective;
+    // v4.4 H1: the still Phase (and Berserk) of THIS step's directive is in force during the motor's step — its body
+    // contact (separation inside the move) reads it; only the blink that depends on a successful snap waits for afterMotor
+    const wasPhased = this.phased;
+    this.berserk = !!d.berserk;
+    this.phased = !!d.phased;
+    this.vanish = !!(d as { vanish?: boolean }).vanish && !(d as { phaseStep?: unknown }).phaseStep && !d.snapTo;
     // 3. motor
     const res = m.step(ctx, ctx.input, d);
+    if (cancelled) m.snapResult = 'blocked';
+    // v4.3: combat commits a move's cost and effects once the motor has answered (snapResult for this step's phaseStep /
+    // snapTo) — in this same step, BEFORE anything the Player derives from combat for it (the ability flags below,
+    // the stealth profile, the view, i-frames read by later actors' hits) is read
+    if (consulted) this.hooks().afterMotor?.(ctx, this, m);
+    this.berserk = !!d.berserk;
+    this.phased = !!d.phased;
+    this.vanish = !!(d as { vanish?: boolean }).vanish;
+    // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player
+    // returns to the last pose he stood in while phased that overlapped no living body
+    if (wasPhased && !this.phased && this.lastClear && this.wedged(ctx)) this.unwedgeT = 3;
     if (res.dodgeStarted) {
-      this.directive = FREE; // the dodge cancels the combat action: its anim / invulnerability / noise must not linger
+      // the dodge cancels the combat action: its anim / invulnerability / noise must not linger (abilities do)
+      this.directive = this.berserk || this.phased ? { ...FREE, ...(this.berserk ? { berserk: true, invulnerable: true } : {}), ...(this.phased ? { phased: true } : {}) } : FREE;
       this.combat.interrupt('dodge');
     } else if (res.modeChanged && !canAttackIn(m.mode) && !['hurt', 'dead'].includes(m.mode as string)) {
       this.combat.interrupt('parkour');
@@ -302,14 +360,20 @@ export class Player implements PlayerActor {
       const keep: MotorDirective = { ...FREE };
       if (d.targetId !== undefined) keep.targetId = d.targetId;
       if (d.faceYaw !== undefined) keep.faceYaw = d.faceYaw;
+      if (this.berserk) {
+        keep.berserk = true;
+        keep.invulnerable = true;
+      }
+      if (this.phased) keep.phased = true;
       this.directive = keep;
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
       // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
-      // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death
-      const pip = this.health.invuln <= 0;
+      // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death (Berserk or
+      // not: it is not a hit). Berserk: the hazard still returns him to safe ground, without a pip (ABILITY.berserk.hazardReturn)
+      const pip = this.health.invuln <= 0 && !this.berserk;
       if (pip && this.health.hp <= PLAYER.hazardDamage) return this.hazardDeath(ctx, false);
       const safe = this.findReturn(ctx);
       if (!safe) return this.hazardDeath(ctx, true);
@@ -319,9 +383,23 @@ export class Player implements PlayerActor {
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
       }
       m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
+      this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
+      this.phased = false;
+      if (this.berserk) return; // (no hurt: the ability and the action carry on)
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
+    }
+    if (this.phased && !this.wedged(ctx)) this.lastClear = { ...m.pos };
+    if (this.unwedgeT > 0) {
+      if (!this.wedged(ctx)) this.unwedgeT = 0;
+      else if (--this.unwedgeT === 0) {
+        // (v4.2: the stored clear pose re-validated now — a new body or hazard there → the nearest valid clear pose within
+        //  1.5 m, swept from here; none → stay and let separation work)
+        const t = m.unwedgeTarget(this.lastClear);
+        if (t) m.reset(t, ctx.physics, m.yaw, true);
+      }
     }
     // 4. stealth outputs
     const dd = this.directive;
@@ -337,11 +415,20 @@ export class Player implements PlayerActor {
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
-    this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
+    this.noise = this.phased ? 0 : Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
+    if (this.phased) this.hidden = true;
     this.cues = m.affordances(ctx.input, ctx);
   }
 
   /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
+  /** The optional combat hooks (shared PlayerCombatModule.afterMotor / tickClocks; typed here until the shared types land). */
+  private hooks(): {
+    afterMotor?: (ctx: SimContext, self: Player, motor: Motor) => void;
+    tickClocks?: (ctx: SimContext) => void;
+  } {
+    return this.combat as never;
+  }
+
   private spawnStep(ctx: SimContext): void {
     const m = this.body;
     if (this.pendingSpawn) {
@@ -356,6 +443,7 @@ export class Player implements PlayerActor {
     const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
     m.prepare(ctx.physics, ctx.dt);
     m.step(ctx, none, FREE);
+    this.hooks().tickClocks?.(ctx); // (v4.3: combat is not updated during the spawn-in — its ability clocks still run)
     this.directive = FREE;
     this.hidden = true;
     this.noise = 0;
@@ -386,6 +474,18 @@ export class Player implements PlayerActor {
         m.reset(pos, ctx.physics, m.yaw);
         return;
       }
+  }
+
+  /** The body overlaps another living body (horizontal circles, vertical extents). */
+  private wedged(ctx: SimContext): boolean {
+    const R = BODY_SIZE.player.radius;
+    const me = this.body.bounds();
+    return ctx.actors.some((a) => {
+      if (a === this || !a.alive()) return false;
+      const b = a.bounds();
+      if (b.max.y <= me.min.y || b.min.y >= me.max.y) return false;
+      return Math.hypot(a.pos.x - this.body.pos.x, a.pos.z - this.body.pos.z) < R + this.radiusOf(a) - 0.02;
+    });
   }
 
   private radiusOf(a: { bounds(): { min: Vec3; max: Vec3 } }): number {
@@ -500,7 +600,9 @@ export class Player implements PlayerActor {
       ...(o?.plantAt !== undefined ? ({ plantAt: o.plantAt } as object) : {}),
       // the attack's phase ('startup' | 'active' | 'recovery'), as combat sends it on its AnimOverride (absent = no attack)
       ...((o as { attackPhase?: CharacterView['attackPhase'] } | null | undefined)?.attackPhase !== undefined ? { attackPhase: (o as { attackPhase?: CharacterView['attackPhase'] }).attackPhase } : {}),
-      ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : {}),
+      ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : this.vanish ? { presence: 0 } : this.phased ? { presence: 0.25 } : {}),
+      ...(this.berserk ? { berserk: true } : {}),
+      ...(this.phased ? { phased: true } : {}),
     };
   }
 }
