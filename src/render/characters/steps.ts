@@ -24,6 +24,7 @@ export class CombatSteps {
   private shoes = [new Shoe(), new Shoe()];
   private ready = false;
   private active = false;
+  private holding = false;
   private next = 0;
   private distance = 0;
   private ankle = new T.Vector3();
@@ -60,6 +61,9 @@ export class CombatSteps {
     const a = v.anim;
     const gait = a === 'walk' || a === 'run';
     const speedXZ = Math.hypot(v.vel.x, v.vel.z);
+    // Don't abruptly retarget a walking foot if the release frame has no travel.
+    const release = this.holding && a === 'chargeSpin';
+    this.holding = a === 'chargeWindup';
     // Keep the normal leg cycle on a sprint throw: the arm overlay does
     // not interrupt its plant clock.
     const attack =
@@ -89,6 +93,9 @@ export class CombatSteps {
     const pace = smoothstep(3.5, 8, Math.max(speed, speedXZ));
     const cos = Math.cos(yaw),
       sin = Math.sin(yaw);
+    // Longer, lower transfers while winding up. Blend by actual travel so
+    // a burst of momentum from a dash can still use the emergency push-off.
+    const measured = a === 'chargeWindup' && speed > 0.15 ? 1 - smoothstep(1.6, 3.5, Math.max(speed, speedXZ)) : 0;
     const stride = 0.34 + 0.17 * moving + 0.07 * fast;
     const anticipation = travel > 0 ? (moving * (0.19 + 0.035 * fast)) / travel : 0;
     const entering = !this.active || !this.ready;
@@ -104,7 +111,8 @@ export class CombatSteps {
       const s = this.shoes[i],
         side = i ? -1 : 1;
       const width = side * (0.205 - (0.059 + 0.068 * lateral) * moving);
-      const length = 0.105 + side * (1 - 2 * reverse) * (0.207 - (0.122 + 0.048 * fast) * moving);
+      const length =
+        0.105 + side * (1 - 2 * reverse) * (0.207 - (0.122 + 0.048 * fast) * moving) * (1 - measured * moving * 0.67);
       s.goal.set(
         v.pos.x + width * cos + length * sin + dx * anticipation,
         0.013,
@@ -152,8 +160,10 @@ export class CombatSteps {
       if (!leaving && (urgent || (!planted && (launch || (i === swing && !liftBack))))) {
         s.from.copy(s.point);
         s.startYaw = s.yaw;
-        s.duration = 0.151 - 0.029 * moving - 0.055 * pace;
-        s.lift = 0.072 + 0.04 * moving + 0.048 * fast;
+        const normal = 0.151 - 0.029 * moving - 0.055 * pace;
+        const walk = clamp(0.305 / Math.max(speed, 0.1), 0.14, 0.31);
+        s.duration = normal + measured * (walk - normal);
+        s.lift = 0.072 + 0.04 * moving * (1 - measured) + 0.048 * fast;
         s.elapsed = s.phase = 0;
         this.next = 1 - i;
         this.distance = 0;
@@ -179,11 +189,11 @@ export class CombatSteps {
           const length = spin ? 0.18 + side * 0.08 : 0.105 + side * 0.207;
           const width = side * (spin ? 0.14 : 0.205);
           s.landing.set(v.pos.x + width * cos + length * sin, 0.013, v.pos.z - width * sin + length * cos);
-        } else if (!leaving && (first || s.phase < 0.84)) {
+        } else if (!leaving && (first || (s.phase < 0.84 && !(release && !travel)))) {
           const lead = travel > 0 ? Math.min(0.39, speed * s.duration * (1 - s.phase)) / travel : 0;
           s.landing.set(s.goal.x + lead * dx, s.goal.y, s.goal.z + lead * dz);
         }
-        const w = smoothstep(v.height < 1.35 ? 0.15 : 0.08, 0.92, s.phase);
+        const w = smoothstep(v.height < 1.35 ? 0.15 : 0.08 + measured * 0.05, 0.92 - measured * 0.05, s.phase);
         s.point.lerpVectors(s.from, s.landing, w);
         s.point.y += s.lift * Math.sin(Math.PI * s.phase);
         s.yaw = s.startYaw + w * angleDiff(s.startYaw, s.angle);
