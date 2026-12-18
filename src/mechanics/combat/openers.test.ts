@@ -156,7 +156,7 @@ describe('OPENERS 2: the link is gated by its timed window, and only an enemy hi
   type C = { window: { opens: number; closes: number } | null; rclock: number; action: { whiffed?: boolean } | null };
   /** Run the opener into a real blade; `second` = the tick (after the opener's press) of a second click, or -1;
    *  `stop` = a host applying hit-stop (timeScale events), as src/game/main.ts does. */
-  const run = (move: 'sprint' | 'slide', second: number, stop: boolean, after = 60) => {
+  const run = (move: 'sprint' | 'slide', second: number | number[], stop: boolean, after = 60) => {
     const { w, n } = setup(move === 'sprint' ? 9 : 15, 999);
     let slowT = 0;
     let slowScale = 1;
@@ -185,7 +185,7 @@ describe('OPENERS 2: the link is gated by its timed window, and only an enemy hi
     const inWin: number[] = [];
     let hitTick = -1;
     for (let f = 0; f <= after; f++) {
-      const press = f === 0 || f === second;
+      const press = f === 0 || (Array.isArray(second) ? second.includes(f) : f === second);
       step(w.input(f === 0 ? hold : [], press ? ['attack'] : [], []));
       if (hitTick < 0 && hitsOn(w, n.id).length) hitTick = f;
       if (c.window && c.rclock >= c.window.opens - 1e-9 && c.rclock <= c.window.closes + 1e-9) inWin.push(f);
@@ -219,6 +219,27 @@ describe('OPENERS 2: the link is gated by its timed window, and only an enemy hi
         expect(swipes(late.w).at(-1)!.comboIndex).toBe(0);
       });
     }
+  }
+
+  // openers 3: a forfeited opener consumes every click up to the end of its window (nothing replays as light one) and
+  // never shows the window's cue
+  for (const stop of [false, true]) {
+    it(`openers 3 — sprint${stop ? ' (hit-stop host)' : ''}: an early click forfeits; a click on the last beat is CONSUMED — no light one replays after the recovery`, () => {
+      const probe = run('sprint', -1, stop);
+      const last = probe.inWin.at(-1)!;
+      const r = run('sprint', [probe.hitTick - 1, last], stop, 90);
+      expect(r.sw.length).toBe(1);
+    });
+  }
+  for (const move of ['sprint', 'slide'] as const) {
+    it(`openers 3 — ${move}: no swipeWindow cue after a forfeit (a click during the hit, or one tick before the window)`, () => {
+      const probe = run(move, -1, false);
+      expect(probe.w.events('swipeWindow')).toHaveLength(1);
+      for (const k of [Math.max(1, probe.hitTick - 1), probe.inWin[0] - 1]) {
+        const r = run(move, k, false);
+        expect(r.w.events('swipeWindow'), `${move} click on ${k}`).toHaveLength(0);
+      }
+    });
   }
 
   it('a projectile CUT earns no link: no swipeWindow, the next press is light one, and no whiff cost (sprint and slide into a head-on arrow, no enemies)', () => {
