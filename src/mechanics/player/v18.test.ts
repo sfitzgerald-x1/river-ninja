@@ -77,7 +77,19 @@ describe('foot planting', () => {
         expect(planted).not.toBeNull();
         expect(maxMove).toBeLessThan(0.02);
       });
-  it('the real combat kit: wherever it publishes plantAt, the feet stay put from plantAt to the end of the swipe (flat and 20°)', () => {
+  // the REAL kit: armed only once combat publishes plantAt (a probe swipe); then every swipe tested must plant
+  const kitPublishesPlantAt = (() => {
+    const kit = createCombatKit();
+    const r = rig({ x: 0, y: 0, z: 0 }, { combat: kit.combat, level: slopeLevel(0) });
+    r.step({ down: ['attack'], pressed: ['attack'] });
+    r.step({ released: ['attack'] });
+    for (let i = 0; i < 40; i++) {
+      if ((r.p.view() as { plantAt?: number }).plantAt !== undefined) return true;
+      r.step({});
+    }
+    return false;
+  })();
+  it.skipIf(!kitPublishesPlantAt)('the real combat kit: from plantAt to the end of each swipe the feet move < 0.02 m (flat and 20°, sprint entry)', () => {
     for (const deg of [0, 20]) {
       const kit = createCombatKit();
       const r = rig({ x: 0, y: 0.2, z: -10 }, { combat: kit.combat, level: slopeLevel(deg) });
@@ -97,8 +109,9 @@ describe('foot planting', () => {
         } else if (planted) break;
         r.step({});
       }
-      // (until combat's foot plant is on main the kit publishes no plantAt: nothing to check here then)
-      if (sawPlant) expect(maxMove, `${deg}°`).toBeLessThan(0.02);
+      expect(sawPlant, `${deg}°`).toBe(true);
+      expect(planted, `${deg}°`).not.toBeNull();
+      expect(maxMove, `${deg}°`).toBeLessThan(0.02);
     }
   });
 });

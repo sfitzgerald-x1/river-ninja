@@ -1,0 +1,228 @@
+// Full review of v3.1 (7ac8bcf): the reviewer's own height-budget fixtures (exact ticks), the widened budget search
+// (long approaches, the double jump saved for after the fourth kick, moving facing walls, a four-sided shaft) and the
+// should-fix items S1–S4. Heavy sweeps with MEASURE=1; an always-on subset here.
+import { describe, expect, it } from 'vitest';
+import type { Action, Solid } from '../../core/contract';
+import { box3, Rng } from '../../core/math';
+import { MOVE } from '../shared/tuning';
+import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
+import { LOCAL } from './motor';
+import { rig, type InputSpec, type Rig } from './testkit';
+
+const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
+const P = (id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, extra: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'plaster' as Solid['material'], ...extra });
+const topped = (r: Rig, h: number) => (r.p.motor.grounded && r.p.pos.y >= h - 0.2) || (r.p.motor.mode === 'ledgeHang' && r.p.pos.y + 1.7 >= h - 0.6);
+const jumpSpec = (s: InputSpec, press: boolean): InputSpec => ({ ...s, down: [...(s.down ?? []), 'jump'], pressed: press ? ['jump'] : [] });
+
+// ================================================================================================= reviewer fixtures
+describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
+  it('(a) single plain wall box3(−25, −1, 20, 25, 8.35, 23), jumps at t58 / t80 (released at t79): never tops 8.35 m (nor a 7.5 m version)', () => {
+    for (const h of [8.35, 7.5]) {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([P(5001, -25, -1, 20, 25, h, 23)]) });
+      let maxY = 0;
+      for (let i = 0; i < 300; i++) {
+        const down: Action[] = ['forward', 'sprint'];
+        const pressed: Action[] = [];
+        if (i === 58 || i === 80) pressed.push('jump');
+        if ((i >= 58 && i < 79) || (i >= 80 && r.p.vel.y > 0)) down.push('jump');
+        r.step({ down, pressed, yaw: 0 });
+        maxY = Math.max(maxY, r.p.pos.y);
+        expect(topped(r, h), `${h} m at tick ${i}`).toBe(false);
+      }
+      expect(maxY).toBeLessThan(h - 1.7 - MOVE.ledgeReachUp);
+    }
+  });
+  it('(b) 3 m alley of 10 m walls, Space at t13 / 24 / 45 / 66 / 87 / 100, yaw −0.7 then −π/2 from t88: never on the 10 m (or a 7.5 m) roof', () => {
+    for (const h of [10, 7.5]) {
+      const r = rig({ x: 0.99, y: 0, z: 1 }, { yaw: -0.7, level: flatLevel([P(5101, -3, -1, -10, -1.5, h, 90), P(5102, 1.5, -1, -10, 3, h, 90)]) });
+      for (let i = 0; i < 300; i++) {
+        const pressed: Action[] = [13, 24, 45, 66, 87, 100].includes(i) ? ['jump'] : [];
+        const down: Action[] = ['forward', 'sprint', ...(pressed.length || (!r.p.motor.grounded && r.p.vel.y > 0) ? (['jump'] as Action[]) : [])];
+        r.step({ down, pressed, yaw: i >= 88 ? -Math.PI / 2 : -0.7 });
+        expect(topped(r, h), `${h} m at tick ${i}`).toBe(false);
+      }
+    }
+  });
+});
+
+// ================================================================================================= the widened search
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean };
+const GEOS: Geo[] = [
+  { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
+  { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
+  { name: 'three walls (3 m U)', solids: (h) => [P(5221, -3, -1, 20, 3, h, 23), P(5222, -3, -1, -10, -1.5, h, 20), P(5223, 1.5, -1, -10, 3, h, 20)], never: 7.5 },
+  { name: 'four-sided shaft (3 × 3 m)', solids: (h) => [P(5231, -3, -1, 1.5, 3, h, 3), P(5232, -3, -1, -4.5, 3, h, -3), P(5233, -3, -1, -3, -1.5, h, 1.5), P(5234, 1.5, -1, -3, 3, h, 1.5)], never: 7.5 },
+  ...[2.5, 3, 4, 5].map((w, i) => ({ name: `alley ${w} m`, solids: (h: number) => alleyWalls(w, h).map((s, k) => ({ ...s, id: 5240 + i * 2 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, reach: w <= 4 ? 6.5 : undefined })),
+  { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
+];
+
+/**
+ * The widened trickster: a long or short approach (0.6–9 m before the first contact), the ground jump at any tick,
+ * Space on wall contacts (immediately or after a delay), the double jump either spent early or SAVED until after the
+ * fourth kick, an air dash, turns; moving geometry: the east wall slides ± 1 m in x at 0.5 Hz (a dynamic solid).
+ */
+function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: number } {
+  const rng = new Rng(seed);
+  const solids = g.solids(h);
+  const moving = g.moving ? solids.pop()! : null;
+  const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids) });
+  const base: Action[] = rng.next() < 0.6 ? ['forward', 'sprint'] : ['forward'];
+  let yaw = rng.range(-1.3, 1.3);
+  const jumpAt = Math.round(rng.range(4, 90)); // (with the start 0–14 m out: approaches of 0.6–9 m and more)
+  const saveDj = rng.next() < 0.5;
+  const djAt = jumpAt + Math.round(rng.range(4, 60));
+  const dashAt = rng.next() < 0.4 ? jumpAt + Math.round(rng.range(4, 100)) : -1;
+  const kickDelay = Math.round(rng.range(0, 12));
+  const turns = Array.from({ length: 5 }, () => ({ at: jumpAt + Math.round(rng.range(0, 140)), yaw: rng.range(-Math.PI, Math.PI) }));
+  let maxY = 0;
+  let contactAt = -1;
+  let djDone = false;
+  for (let i = 0; i < 420; i++) {
+    for (const t of turns) if (t.at === i) yaw = t.yaw;
+    if (moving) {
+      const dx = Math.sin(i * (Math.PI / 60)) * 1;
+      r.sim.physics.setDynamicSolids([{ ...moving, box: { min: { ...moving.box.min, x: moving.box.min.x + dx }, max: { ...moving.box.max, x: moving.box.max.x + dx } } }]);
+    }
+    const m = r.p.motor;
+    const onWall = m.mode === 'wallRun' || m.mode === 'wallSlide';
+    if (onWall && contactAt < 0) contactAt = i;
+    if (!onWall) contactAt = -1;
+    let press = i === jumpAt || m.mode === 'ledgeHang';
+    if (onWall && contactAt >= 0 && i - contactAt === kickDelay && r.p.body.kickCount < LOCAL.maxKicks) press = true;
+    if (!djDone && !m.grounded && (saveDj ? r.p.body.kickCount >= LOCAL.maxKicks && r.p.vel.y < 1 : i === djAt)) {
+      press = true;
+      djDone = true;
+    }
+    const down: Action[] = [...base];
+    const pressed: Action[] = [];
+    if (press) pressed.push('jump');
+    if (press || (!m.grounded && r.p.vel.y > 0)) down.push('jump');
+    if (i === dashAt) {
+      pressed.push('dodge');
+      down.push('dodge');
+    }
+    r.step({ down, pressed, yaw });
+    maxY = Math.max(maxY, r.p.pos.y);
+    if (topped(r, h)) return { top: true, maxY };
+    if (i > jumpAt + 160 && r.p.motor.grounded && r.p.pos.y < 0.1) break;
+  }
+  return { top: false, maxY };
+}
+
+describe('budget search (widened)', () => {
+  it('always-on subset: 20 seeds per geometry at 7.5 m never top', () => {
+    for (const g of GEOS) for (let seed = 1; seed <= 20; seed++) expect(trickster(g, g.never, seed * 7907 + g.name.length).top, `${g.name} seed ${seed}`).toBe(false);
+  }, 600_000);
+  it.skipIf(!MEASURE)('MEASURE: 1,500 seeds per geometry at 6.5 / 7.0 / 7.5 m — tallest edge topped and max feet', () => {
+    const rows: string[] = [];
+    for (const g of GEOS) {
+      let tallest = 0;
+      let maxY = 0;
+      for (const h of [6.5, 7, 7.5]) {
+        let tops = 0;
+        for (let seed = 1; seed <= 1500; seed++) {
+          const t = trickster(g, h, seed * 104723 + Math.round(h * 10));
+          if (t.top) tops++;
+          if (h === 7.5) maxY = Math.max(maxY, t.maxY);
+        }
+        if (tops) tallest = Math.max(tallest, h);
+        if (h >= g.never) expect(tops, `${g.name} ${h} m`).toBe(0);
+      }
+      rows.push(`${g.name}: tallest edge topped ${tallest ? `${tallest} m` : 'none of 6.5 / 7 / 7.5'} · max feet ${maxY.toFixed(2)} m`);
+    }
+    console.info(`widened budget search (1,500 per geometry × height):\n  ${rows.join('\n  ')}`);
+  }, 3_600_000);
+});
+
+// ================================================================================================= should-fix
+describe('S1: the double jump advertised on a wall is what Space does', () => {
+  it('after the fourth kick on an along-run: the cue is doubleJump and Space performs exactly one double jump', () => {
+    const r = rig({ x: 0, y: 0, z: 2 }, { level: flatLevel(alleyWalls(3, 30)) });
+    let checked = false;
+    for (let i = 0; i < 500 && !checked; i++) {
+      const m = r.p.motor;
+      const on = m.mode === 'wallRun' || m.mode === 'wallSlide';
+      if (on && r.p.body.kickCount >= LOCAL.maxKicks && r.p.body.airJumpAvailable && m.modeTime > 0.03) {
+        expect(r.p.hud().affordances ?? []).toContain('doubleJump');
+        const before = r.events('jump').length;
+        r.step({ move: { x: 0.6, y: 0.5 }, down: ['jump', 'forward', 'sprint'], pressed: ['jump'] });
+        const js = r.events('jump').slice(before);
+        expect(js.map((e) => e.kind)).toEqual(['double']);
+        expect(r.p.body.airJumpAvailable).toBe(false);
+        expect(r.p.vel.y).toBeGreaterThan(0);
+        checked = true;
+        break;
+      }
+      const touching = Math.abs(r.p.pos.x) >= 1.5 - 0.38;
+      const press = i === 2 || (i > 2 && !m.grounded && (touching || on) && r.p.body.kickCount < LOCAL.maxKicks && i % 3 === 0);
+      r.step({ move: { x: 0.6, y: 0.5 }, down: press ? ['jump', 'forward', 'sprint'] : ['forward', 'sprint'], pressed: press ? ['jump'] : [] });
+      if (i > 10 && r.p.motor.grounded) break;
+    }
+    expect(checked).toBe(true);
+  });
+});
+
+describe('S2: the kick buffer covers a run-up entry', () => {
+  it('head-on (run-up) and glancing (along-run / cling): Space 8 and 9 frames before contact kicks on it, 10 frames before does not', () => {
+    for (const phi of [70, 30]) {
+      const ja = phi === 70 ? 2.4 : 3.5; // (70° with the stick turned 60° into the wall: a head-on rising contact → the run up)
+      for (const f of [8, 9]) expect(sloppyKick(3, phi, phi === 70 ? 60 : 0, -f / 60, null, false, ja).first, `${phi}° −${f} frames`).toBe(true);
+      expect(sloppyKick(3, phi, phi === 70 ? 60 : 0, -10 / 60, null, false, ja).first, `${phi}° −10 frames`).toBe(false);
+    }
+  });
+});
+
+describe('S3: narrow posts and plain cylinders never grant kicks (slide down them, no wallJump cue)', () => {
+  const posts: [string, Solid][] = [
+    ['a 0.4 m square post', P(5301, -0.2, 0, 10, 0.2, 8, 10.4)],
+    ['a 1.19 m face', P(5302, -0.595, 0, 10, 0.595, 8, 11)],
+    ['a plain 0.8 m cylinder', { ...P(5303, -0.4, 0, 10, 0.4, 8, 10.8), shape: 'cylinder' }],
+  ];
+  for (const [name, post] of posts)
+    it(`${name}: a descending contact + Space is never a wall kick`, () => {
+      const r = rig({ x: 0, y: 0, z: 4 }, { level: flatLevel([post]) });
+      r.until(() => r.p.pos.z > 6, { down: ['forward'] }, 120);
+      r.step(jumpSpec({ down: ['forward'] }, true));
+      let pressedOnContact = false;
+      for (let i = 0; i < 120; i++) {
+        const m = r.p.motor;
+        const touching = r.p.pos.z > 10 - 0.38 - 0.05 && m.mode !== 'ground';
+        if (m.mode === 'wallSlide' || m.mode === 'wallRun') expect(r.p.hud().affordances ?? []).not.toContain('wallJump');
+        const press = touching && r.p.vel.y < 0 && !pressedOnContact;
+        if (press) pressedOnContact = true;
+        r.step(press ? jumpSpec({ down: ['forward'] }, true) : { down: ['forward'] });
+        if (r.p.motor.grounded && i > 5) break;
+      }
+      expect(kicksOf(r)).toBe(0);
+    });
+  it('a 1.2 m pillar still kicks', () => {
+    const r = rig({ x: 0, y: 0, z: 2 }, { level: flatLevel([P(5304, -0.6, 0, 10, 0.6, 8, 11.2)]) });
+    let jumped = false;
+    let kicked = false;
+    for (let i = 0; i < 160 && !kicked; i++) {
+      const m = r.p.motor;
+      const on = m.mode === 'wallSlide' || m.mode === 'wallRun';
+      const press = (!jumped && m.grounded && r.p.pos.z > 7.6) || (on && m.modeTime > 0.05);
+      if (press) jumped = true;
+      r.step(press ? jumpSpec({ down: ['forward'] }, true) : { down: jumped ? ['forward', 'jump'] : ['forward'] });
+      kicked = kicksOf(r) > 0;
+    }
+    expect(kicked).toBe(true);
+  });
+});
+
+describe('S4: a cling does not extend the ordinary wall stick', () => {
+  it('stick released during a cling: off the wall at the cling\u2019s end (≤ clingTime + 2 frames), not 0.15 s later', () => {
+    const c = rig({ x: 0, y: 0, z: -4 }, { level: flatLevel(singleWall(10)) });
+    c.until(() => c.p.pos.z > 2, { down: ['forward', 'sprint'] }, 120);
+    c.step({ down: ['forward', 'sprint', 'jump'], pressed: ['jump'] });
+    c.until(() => c.p.view().anim === 'wallCling' || c.p.motor.grounded, { down: ['forward', 'sprint', 'jump'] }, 60);
+    expect(c.p.view().anim).toBe('wallCling');
+    let t = 0;
+    while (c.p.motor.mode === 'wallSlide' && t < 60) {
+      c.step({});
+      t++;
+    }
+    expect(t / 60).toBeLessThan(LOCAL.clingTime + 2.5 / 60);
+  });
+});

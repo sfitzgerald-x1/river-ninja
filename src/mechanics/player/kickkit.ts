@@ -160,7 +160,8 @@ export function alleyClimb(w: number, h: number, opts: { gait: 'walk' | 'run' | 
       const touching = onWall || (m.mode === 'air' && Math.abs(r.p.pos.x) >= w / 2 - 0.36 - 0.02);
       if (touching && contactT < 0) contactT = time;
       if (!touching) contactT = -1;
-      if (touching && contactT >= 0 && time - contactT >= (opts.delay ?? 0.03)) {
+      // (Space on each contact while a kick is left: the cue then says doubleJump — the climb rides the wall to the grab)
+      if (touching && contactT >= 0 && time - contactT >= (opts.delay ?? 0.03) && r.p.body.kickCount < 4) {
         spec = withJump(base, true);
         contactT = 1e9;
       } else if (m.mode === 'ledgeHang') spec = withJump(base, true);
