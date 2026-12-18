@@ -32,7 +32,8 @@ type View = Pick<InputState, 'cameraPos' | 'aimDir'>;
 export function pickLockTarget(ctx: SimContext, player: Actor, view: View, exclude: Actor | null = null): Actor | null {
   const origin = chestOf(player);
   let best: Actor | null = null;
-  let bestScore = Infinity;
+  let bestAngle = Infinity;
+  let bestDist = Infinity;
   for (const a of ctx.actors) {
     if (a === player || a === exclude || a.faction === player.faction || !a.alive()) continue;
     const chest = chestOf(a);
@@ -41,9 +42,10 @@ export function pickLockTarget(ctx: SimContext, player: Actor, view: View, exclu
     const ang = angleTo(view.cameraPos, view.aimDir, chest);
     if (ang > COMBAT.lockMaxAngle) continue;
     if (!ctx.physics.lineOfSight(origin, chest)) continue;
-    const score = ang + dist * 0.002; // angle first, distance breaks ties
-    if (score < bestScore) {
-      bestScore = score;
+    // strictly by angle; distance only separates genuinely equal angles (never trades angle for nearness)
+    if (ang < bestAngle - 1e-9 || (Math.abs(ang - bestAngle) <= 1e-9 && dist < bestDist)) {
+      bestAngle = ang;
+      bestDist = dist;
       best = a;
     }
   }
