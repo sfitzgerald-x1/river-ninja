@@ -72,15 +72,33 @@ canvas#overlay {
   bottom: 16%;
   transform: translateX(-50%);
   z-index: 20;
-  padding: 0.6em 1.3em;
-  font: 18px Georgia, serif;
-  color: #f2eee4;
-  background: #151515;
-  border: 2px solid #9b2a1c;
-  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.78em 1.5em 0.78em 1.3em;
+  font: 600 15px/1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: 0.05em;
+  color: #f4efe3;
+  background: #15120f;
+  border: 1px solid rgba(244, 239, 227, 0.16);
+  border-radius: 999px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 8px 22px rgba(21, 18, 15, 0.28);
   text-decoration: none;
   white-space: nowrap;
-  box-shadow: 0 2px 10px rgba(21, 21, 21, 0.35);
+  cursor: pointer;
+  opacity: 0;
+  animation: rn-share-in 0.5s ease-out 1s forwards; /* after the end screen's fade */
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-.rn-share:hover { background: #9b2a1c; }
+.rn-share svg { width: 1.05em; height: 1.05em; flex: none; fill: currentColor; }
+.rn-share:hover {
+  background: #221c18;
+  border-color: rgba(178, 42, 26, 0.85);
+  transform: translateX(-50%) translateY(-1px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 26px rgba(21, 18, 15, 0.34);
+}
+.rn-share:active { transform: translateX(-50%) translateY(0); }
+.rn-share:focus-visible { outline: 2px solid #b22a1a; outline-offset: 3px; }
 .rn-share[hidden] { display: none; }
+@keyframes rn-share-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rn-share { animation: none; opacity: 1; } }

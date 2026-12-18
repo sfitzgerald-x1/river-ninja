@@ -95,6 +95,28 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(shareText(t.view().result!)).toContain('I cut down all four bosses, but fell as the Shogun fell.');
   });
 
+  it('with a fall beat, a death freezes the clock and score, then ends the run when the beat runs out', () => {
+    const bus = new EventBus<GameEvents>();
+    const ends: GameEvents['runEnd'][] = [];
+    bus.on('runEnd', (e) => ends.push(e));
+    const t = new RunTracker(bus, () => 1, () => 'https://example.test/game.html', () => 0, 2);
+    t.start();
+    t.step(10);
+    bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } });
+    expect(t.falling).toBe(true);
+    expect(t.view().state).toBe('running');
+    bus.emit('hit', { attackerId: 1, targetId: 9, damage: 1, killed: true, kind: 'swipe', pos: { x: 0, y: 0, z: 0 } } as GameEvents['hit']);
+    bus.emit('bossDefeated', { enemyId: 5, fortId: 1, boss: 'banditKing' });
+    bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } }); // a second death event doesn't restart the beat
+    t.step(1.5);
+    expect(ends).toHaveLength(0);
+    expect(t.view()).toMatchObject({ state: 'running', time: 10, kills: 0, bosses: 0 });
+    t.step(0.5);
+    expect(ends).toHaveLength(1);
+    expect(t.falling).toBe(false);
+    expect(t.view()).toMatchObject({ state: 'dead', time: 10, kills: 0, bosses: 0, result: { completed: false, time: 10 } });
+  });
+
   it('formats times and encodes the intent', () => {
     expect(formatRunTime(0)).toBe('0:00.0');
     expect(formatRunTime(65.25)).toBe('1:05.3');

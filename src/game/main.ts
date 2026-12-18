@@ -4,6 +4,7 @@
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { CharacterView, GameEvents, GroundSampler, HudView } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { Input, emptyInput } from '../core/input';
@@ -38,12 +39,19 @@ const fire = fireField(sim.physics);
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
 const GAME_URL = (import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname;
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL);
+// Death beat (user: "you should watch your character fall / ragdoll from the final hit and then 'Fallen' comes over the
+// screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;
+// only then does the run end and the end screen fade in.
+const FALL_BEAT = 2.2;
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT);
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
 shareLink.rel = 'noopener noreferrer';
-shareLink.textContent = 'Share your run on X';
+// X logo (inline SVG, no external asset) + label
+shareLink.innerHTML =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.9 2H22l-6.8 7.8L23 22h-6.2l-4.9-6.4L6.3 22H3.2l7.3-8.3L1 2h6.4l4.4 5.8L18.9 2Zm-1.1 18.1h1.7L6.3 3.8H4.5l13.3 16.3Z"/></svg><span>Share your run</span>';
+shareLink.setAttribute('aria-label', 'Share your run on X');
 shareLink.hidden = true;
 document.body.appendChild(shareLink);
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
@@ -94,6 +102,17 @@ sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
   slowScale = e.scale;
   slowT = e.duration;
 });
+// the killing blow lands in slow motion so the fall reads (real seconds at 0.4×), then the beat plays at full speed
+sim.events.on('playerDied', () => {
+  slowScale = 0.4;
+  slowT = 0.6;
+});
+// the killing blow's direction, so the body falls away from it (CharacterView.deathDir)
+let deathDir: Vec3 | undefined;
+sim.events.on('hit', (e) => {
+  if (e.killed && e.targetId === player.id) deathDir = { ...e.dir };
+});
+sim.events.on('playerRespawn', () => (deathDir = undefined));
 
 // Ink-swipe entrance (user: "When you spawn in, you spawn in via an ink swipe"): at game start and after every
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
@@ -159,7 +178,7 @@ const loop = new Loop({
     prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     let si = i;
-    if (spawnT > 0 || awaitingStart) {
+    if (spawnT > 0 || awaitingStart || run.falling) {
       spawnT = Math.max(0, spawnT - dt);
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
@@ -183,6 +202,7 @@ const loop = new Loop({
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
+    if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
     if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });

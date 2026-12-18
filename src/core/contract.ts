@@ -463,6 +463,9 @@ export interface CharacterView {
   ninjaClass?: NinjaClass;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
   presence?: number;
+  /** Set on a dead actor's view: unit direction of the killing blow (the lethal `hit` event's `dir`), so the body falls
+   *  away from it even if a wall stopped the knockback. Absent = renderers use the view's velocity. */
+  deathDir?: Vec3;
   /** Feet position, world (already interpolated for rendering by the game). */
   pos: Vec3;
   vel: Vec3;
