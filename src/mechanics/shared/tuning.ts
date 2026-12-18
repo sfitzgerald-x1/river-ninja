@@ -1,6 +1,9 @@
 // River Ninja (3D) — mechanics tuning tables. Owned by the mechanics lead (docs/mechanics/plan.md explains every number).
 // Units: METERS, m/s, m/s², seconds, radians unless a name ends in `Deg` (contract.ts: +Y up, yaw 0 = +Z, pos = feet).
 // HP: the player counts in pips (5), enemies in sword-damage points.
+// ANIMATION SYNC: characters are animated with a real rig (public/models/clips.json). Timed states were sized so their
+// clips play at ≤ ~2× speed where gameplay allows (plan §1.6). Every timed state reports CharacterView.animProgress 0..1
+// so the renderer can scrub the clip by progress.
 // Coders: read numbers from here, never hard-code a copy. Want a number changed? Tell the mechanics lead (one line + why);
 // while iterating you may shadow a value locally, then report the value that felt right.
 import { GRAVITY } from '../../core/contract';
@@ -67,10 +70,10 @@ export const MOVE = {
   ledgeReachUp: 0.45, // ledge top may be this far above the body top…
   ledgeReachDown: 0.3, // …or this far below it
   ledgeRegrabDelay: 0.25,
-  mantleTime: 0.22,
+  mantleTime: 0.32,
   vaultMaxHeight: 1.25, // grounded, ≥ vaultMinSpeed into an obstacle up to this tall with room on top: auto-vault, speed kept
   vaultMinSpeed: 5,
-  vaultTime: 0.2,
+  vaultTime: 0.3,
   // --- slide / crouch (sneak key: slow = crouch/sneak, fast = slide) ---
   slideMinSpeed: 6,
   slideBoost: 1.15,
@@ -80,12 +83,13 @@ export const MOVE = {
   slideEndSpeed: 3.5, // also the crawl speed kept while a ceiling prevents standing
   slideJumpSpeed: 11, // long jump out of a slide (keeps horizontal speed)
   // --- dodge (i-frames; there is no block). Fires on the dodge PRESS. ---
-  dodgeTime: 0.34,
-  dodgeSpeedStart: 13,
-  dodgeSpeedEnd: 7, // ≈ 3.4 m travelled; direction = move input, or straight back when there is none
+  dodgeTime: 0.45,
+  dodgeSpeedStart: 12,
+  dodgeSpeedEnd: 5, // ≈ 3.8 m travelled; direction = move input, or straight back when there is none
   dodgeIFrameStart: 0.03,
-  dodgeIFrameEnd: 0.25,
-  dodgeCooldown: 0.5, // from dodge start
+  dodgeIFrameEnd: 0.3,
+  dodgeCancelFrom: 0.32, // a jump or an attack may cut the roll's tail from here (i-frames are over)
+  dodgeCooldown: 0.6, // from dodge start
   airDashTime: 0.2,
   airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime
   airDashIFrameStart: 0.02,
@@ -101,7 +105,7 @@ export const MOVE = {
   waterJumpMul: 0.8,
   // --- landing ---
   hardLandSpeed: 16, // impact above this: 'land' anim for landTime, no speed loss
-  landTime: 0.1,
+  landTime: 0.12,
   // --- lock-on strafing ---
   strafeSpeed: 6.5, // run-speed cap while the directive carries faceYaw (not sprinting)
   faceTurnRate: 18,
@@ -131,20 +135,20 @@ export const COMBAT = {
    * the start. The finisher is `heavy` (staggers ninjas). Even comboIndex sweeps right-handed about planeNormal, odd back.
    */
   swipes: [
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: 20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
-    { startup: 0.05, active: 0.07, recovery: 0.13, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
-    { startup: 0.08, active: 0.08, recovery: 0.22, radius: 2.5, arcDeg: 110, halfHeight: 1.3, tiltDeg: 75, damage: 14, poise: 16, knockback: 9, step: 8, heavy: true },
+    { startup: 0.06, active: 0.08, recovery: 0.16, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: 20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
+    { startup: 0.06, active: 0.08, recovery: 0.18, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
+    { startup: 0.12, active: 0.1, recovery: 0.28, radius: 2.5, arcDeg: 110, halfHeight: 1.3, tiltDeg: 75, damage: 14, poise: 16, knockback: 9, step: 8, heavy: true },
   ],
-  comboChainFrom: 0.1, // s into a swipe from which a buffered press chains the next step (cancels recovery)
+  comboChainFrom: 0.16, // s into a swipe (= end of the first two swipes' active frames) from which a buffered press chains the next step, cancelling recovery
   comboReset: 0.45, // s after a swipe ends before the combo index returns to 0
   attackBuffer: 0.15,
   swipeMoveScale: 0.6, // ground control during a swipe (air control unchanged)
-  airSwipe: { startup: 0.04, active: 0.08, recovery: 0.14, radius: 2.2, arcDeg: 200, halfHeight: 1.3, tiltDeg: 0, damage: 10, poise: 8, knockback: 4.5, gravityScale: 0.5, pogoVy: 6.5, perAirtime: 2 },
+  airSwipe: { startup: 0.05, active: 0.09, recovery: 0.16, radius: 2.2, arcDeg: 200, halfHeight: 1.3, tiltDeg: 0, damage: 10, poise: 8, knockback: 4.5, gravityScale: 0.5, pogoVy: 6.5, perAirtime: 2 },
   // --- circular charge attack: keep attack held ---
   chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD
   chargeFull: 1.0, // s held for charge = 1
   chargeMoveScale: 0.45,
-  spin: { active: 0.22, recovery: 0.25, cancelFrom: 0.1, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
+  spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 4.5,
   softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
@@ -158,8 +162,9 @@ export const COMBAT = {
   // --- shuriken (right mouse / R): thrown from the chest toward the point under the screen centre ---
   shurikenMax: 5,
   shurikenRegen: 2.5, // s per shuriken while below max
-  throwStartup: 0.06,
-  throwCooldown: 0.22,
+  throwStartup: 0.1, // press → release of the shuriken
+  throwCooldown: 0.3, // minimum time between throws
+  throwAnimTime: 0.45, // length of the 'throw' anim override (upper body; never slows the run)
   shurikenSpeed: 38,
   shurikenGravity: 6, // after shurikenFlatTime
   shurikenFlatTime: 0.35,
@@ -180,8 +185,10 @@ export const COMBAT = {
   assassinAboveMax: 8, // …and at most this far
   assassinPlungeSpeed: 22,
   assassinPlungeMaxTime: 0.7,
-  assassinTime: 0.45, // s, attacker ROOTED + invulnerable after the strike
+  assassinTime: 0.6, // s, attacker ROOTED + invulnerable after the strike
   assassinDamage: 9999,
+  assassinPoise: 55, // poise damage of the assassination hit (matters only for a shogun ambush follow-up)
+  assassinKnockback: 1,
 } as const;
 
 /** Hit-stop + shake per hit kind (deliverHit emits them). scale/duration feed `timeScale`, trauma feeds `shake`. */
@@ -255,7 +262,12 @@ export const NINJA = {
   throwCooldownMin: 2.2,
   throwCooldownMax: 3.4,
   shurikenSpeed: 22,
+  shurikenGravity: 0, // enemy shurikens fly flat: they are aimed at the chest with no lead, so strafing or a dodge avoids them
   shurikenDamage: 1,
+  throwRelease: 0.15, // length of the 'throw' release pose after the telegraph
+  throwHoldMax: 2.5, // s a thrower keeps its token while it has no line of sight
+  trackGrace: 0.6, // s an alert ninja keeps tracking the player's true position after losing sight
+  meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
   hurtTime: 0.3,
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
@@ -282,11 +294,22 @@ export const SHOGUN = {
   phase3At: 0.3,
   enrageTelegraphMul: 0.8,
   engageRange: 18,
+  // dormant vision (canSee): he notices a player inside the courtyard within engageRange
+  visionHalfAngleDeg: 70,
+  visionUpDeg: 45,
+  visionDownDeg: 60,
+  eyeHeight: 2.5,
+  stopDistance: 2.55, // he stops walking this close to the player (centre to centre)
+  walkHalfAngleDeg: 60, // he only walks while the player is within this angle of his facing; otherwise he turns in place
+  maxTargetHeight: 2, // he does not start ground attacks on a player whose feet are higher than this above his (anti-air answers that)
+  ambushStagger: 1, // s staggered by the one-time ambush
+  roarTime: 1,
+  roarTrauma: 0.6,
   leashTime: 6, // s the player may be dead / outside the courtyard before he walks back
   /** Horizontal katana sweep: wedge in front, only `bandHeight` tall from his feet → jump over it or roll through. */
   sweep: { telegraph: 0.7, active: 0.16, recover: 0.9, radius: 4.4, arcDeg: 160, bandHeight: 1.1, damage: 2, knockback: 11, range: 3.8 },
   /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
   /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
   thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 13 },
   /** Anti-air slash (enemyTelegraph kind 'slash'): sphere above his head against a player overhead / on his shoulders. */

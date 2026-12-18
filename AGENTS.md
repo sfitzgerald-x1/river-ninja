@@ -51,7 +51,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Shogun boss & fort (Opus) | `src/mechanics/boss/**`, `pages/boss.html`, `src/poc/boss/**` |
 | World construction (Opus) | `src/world/**`, `pages/world.html`, `src/poc/world/**` |
 | World art / art direction (Astra) | `src/render/world/**`, `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
-| Characters & scarf (Astra) | `src/render/characters/**`, `pages/characters.html`, `src/poc/characters/**` |
+| Characters & scarf (Astra) | `src/render/characters/**`, `public/models/**` (built by captain's `scripts/build-models.mjs`; ask to change the clip list), `pages/characters.html`, `src/poc/characters/**` |
 | VFX & HUD (Astra) | `src/render/vfx/**`, `src/ui/**`, `pages/vfx.html`, `src/poc/vfx/**` |
 
 Edit only your paths. You may *import* anything already on `main`. Unit tests live next to code as `*.test.ts`.
@@ -63,6 +63,10 @@ now — replace it). Use `createStage()` and call `pocOverlay(title, lines)` so 
 use `GreyboxWorld` / `GreyboxCharacters` (or the real renderers once merged).
 
 ## Validation (every delivery)
+
+Browsers: screenshots/tests run ONLY in Playwright's headless shell (`scripts/shot.mjs`, or `chromium.launch({ headless: true })`).
+Never launch a headed browser, never `channel: 'chrome'` (the user's own Chrome app), never drive the OS mouse/keyboard —
+the user is using this machine. Install once if missing: `npx playwright install chromium-headless-shell`.
 
 ```
 npm install
@@ -86,3 +90,12 @@ enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181.
 
 Branch + head SHA, what the POC shows and its controls, `npm run check` result (paste the tail), absolute screenshot
 path(s), contract changes you need (exact diff), known gaps, next steps.
+
+## Character models and animation (user direction: use a proper open-source rigged model)
+
+`public/models/` holds Quaternius' **Universal Animation Library 1 + 2** (CC0 1.0), trimmed by
+`node scripts/build-models.mjs`: `ual-body.glb` (skinned mannequin + skeleton + locomotion/climb/hit clips),
+`ual-moves.glb` (parkour + sword combos + throw clips, same skeleton — three.js binds tracks by bone name),
+`clips.json` (every kept clip's duration in seconds — mechanics tune attack windows to these), `LICENSE-UAL.txt`.
+Load in the browser with `GLTFLoader` from `three/examples/jsm/loaders/GLTFLoader.js` at `/models/<file>`.
+Bones: `root, pelvis, spine_01..03, neck_01, Head, clavicle_l/r, upperarm_l/r, lowerarm_l/r, hand_l/r, thigh_l/r, calf_l/r, foot_l/r, ball_l/r` (+ fingers).
