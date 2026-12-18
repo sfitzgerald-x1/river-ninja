@@ -11,10 +11,10 @@
 // hit no longer stops the swing (it trades; view().telegraphCommitted); a heavy hit or a push always staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
 // the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
 // It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
@@ -25,6 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
@@ -57,6 +58,7 @@ export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
   ambushFound: 2, // m (XZ): the player this close to a hidden ambusher has FOUND it (it stays passive: the opening)
   ambushFoundKeep: 3, // m (XZ): …while he stays this close
+  sleepTriggerReach: 55, // m (K-SLEEP): an ambusher whose trigger reaches farther than this from its hide never sleeps
   ambushBand: 3, // m: the vertical band of the trigger and of discovery (a route above or below springs nothing)
   ambushRise: 0.6, // s: the tell — it rises out of the bamboo (rustle, 'standUp') before it moves
   ambushNoStrike: 0.8, // s after the spring before its first strike may land
@@ -885,6 +887,74 @@ export class BanditActor implements EnemyActor {
     this.becomeUnaware(ctx);
     this.ignoreBodies(ctx);
   }
+  private neverSleeps = false;
+  /**
+   * K-SLEEP (Actor.canSleep, the Sim's `activation`, off by default): may the Sim thin or skip this bandit's updates?
+   * True ONLY while that cannot be noticed — a bandit OUTSIDE forts that has been admitted (placed, in its squad), is
+   * 'unaware' and MOTIONLESS (seated, at its post, or lying in wait): no action, no patrol route, no move or turn
+   * requested, no residual speed or push, no flourish / pending shout / stimulus / detection meter, not rising or
+   * re-arming, not returning to its post, on the ground; its squad at rest (no token held, no ambush sprung, every living
+   * mate unaware, no unseen body of its group lying fresh); never a King's henchman, never a post inside a fort, never an
+   * ambusher whose trigger reaches beyond sleepTriggerReach of its hide (the player inside its trigger is then always
+   * within the Sim's full-rate radius). A body sleeps only once it has expired. Field reads and a walk over its own small
+   * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
+   * next evaluation sees it without an update.
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
+    if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
+    if (!this.atRestOwn(ctx) || bodyNearby(ctx, this)) return false;
+    const sq = this.squad;
+    if (sprungGroups.has(sq)) return false;
+    // THE GROUP, class-agnostic and from the CURRENT sim (the same membership body discovery uses): every living member
+    // of its group at rest (memberAtRest: the member's own atRest(), else unaware and motionless); no fresh body of its
+    // group lying unseen. Squad claims of members no longer in the sim are ignored (they are not in ctx.actors).
+    for (const a of ctx.actors) {
+      if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
+      if (a.alive()) {
+        if (!memberAtRest(a)) return false;
+      } else if (hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.()) return false;
+    }
+    return true;
+  }
+  /**
+   * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
+   * the group check, the body-clearance check and the where-it-stands policy (a post in a fort, a long-reach trigger, a
+   * King's group: those keep IT awake, not a mate), so a squad-mate of any class can ask without recursion.
+   */
+  atRest(): boolean {
+    return this.atRestOwn(null);
+  }
+  private atRestOwn(ctx: SimContext | null): boolean {
+    if (!this.admitted || !this.squad || !this.placed) return false;
+    // a timer whose expiry is visible keeps it awake: the hit flash
+    if (this.health.flash01 > 0) return false;
+    if (this.dead) return this.grounded && this.corpseExpired() && (!ctx || this.staticSupport(ctx));
+    if (this.route !== null || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0 || this.pushing || Math.abs(angleDiff(this.yaw, this.wantYaw)) > 1e-9) return false;
+    if (this.flourish > 0 || this.shoutIn !== null || this.stim !== null || this.bodyAt !== null || this.meter > 0) return false;
+    if (this.riseFrames > 0 || this.rearm || this.fleeTo || (this.lurking && this.found)) return false;
+    if (!this.lurking && !this.seated && distXZ(this.pos, this.post) > 0.4) return false;
+    return !ctx || this.staticSupport(ctx);
+  }
+  /**
+   * K-SLEEP.1: it stands on STATIC support — terrain, or a solid of the level's own list (never a dynamic solid: a gate
+   * seal, a lift). One ground query when it has settled, cached while it has not moved (the cache key is its feet
+   * position): a guard at its post pays it once.
+   */
+  private supportAt: Vec3 | null = null;
+  private supportStatic = false;
+  private staticSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    const c = this.supportAt;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
+    this.supportStatic = g.solid === null || ctx.level.solids.includes(g.solid);
+    this.supportAt = { x: p.x, y: p.y, z: p.z };
+    return this.supportStatic;
+  }
+  private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   /** Rejected by the admitted owner of its id: inert in every build (dev throws, production logs once). */
   rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
     if (this.left || this.retired || this.admitted) return;
@@ -902,6 +972,11 @@ export class BanditActor implements EnemyActor {
       return false;
     }
     const sq = squadFor(ctx.physics, this.groupId);
+    // K-SLEEP: a post inside a fort's courtyard, or a road ambush whose trigger reaches beyond SLEEP_REACH of its hide,
+    // never sleeps (decided once: posts inside forts and triggers do not move)
+    this.neverSleeps =
+      (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post)) ||
+      (!!this.ambush && distXZ(this.ambushHome, this.ambush.at) + this.ambush.radius > BANDIT_AI.sleepTriggerReach);
     purgeStale(sq, ctx.actors);
     const w = windupsOf(sq);
     for (const id of [...w]) if (!sq.members.has(id) && id !== this.id) w.delete(id);
