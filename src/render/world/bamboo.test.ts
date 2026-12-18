@@ -18,27 +18,55 @@ function cane(x=0) {
   return {stem,crown, spring:new CaneSpring(stem,crown)};
 }
 
-it.each([30,60,120])('parts to both sides under a sprint at %i Hz, then overshoots and settles', hz => {
-  const left = cane(-.1), right = cane(.1), actors = [body(0,-1.4,7)];
-  for (let frame=0;frame<=hz/5;frame++) {
-    actors[0].pos.z = -1.4 + 7*frame/hz;
-    left.spring.update(actors,1/hz); right.spring.update(actors,1/hz);
+it.each([30,60,120])('lags a passing body at %i Hz and settles without crossing rest', hz => {
+  function pass(speed:number) {
+    const left=cane(-.1), right=cane(.1), actors=[body(0,0,speed)];
+    let peak=0, peakTime=0, lastMoving=0;
+    for(let i=-hz;i<=2*hz;i++) {
+      const z=actors[0].pos.z=speed*i/hz;
+      left.spring.update(actors,1/hz); right.spring.update(actors,1/hz);
+      const shaft=right.stem.transform.elements;
+      expect(left.stem.transform.elements[4]).toBeCloseTo(-shaft[4],7);
+      const node=new T.Vector3(0,4.1,0).applyMatrix4(right.crown);
+      const tip=new T.Vector3(0,8,0).applyMatrix4(right.crown);
+      expect(node.x-.1).toBeCloseTo(shaft[4]*.25,6);
+      expect(Math.hypot(tip.x-.1-shaft[4],tip.z-shaft[6])).toBeLessThan(.008);
+      expect(tip.x-.1).toBeGreaterThanOrEqual(-1e-8);
+      const travel=Math.hypot(tip.x-.1,tip.z);
+      if(z<=-1) expect(travel).toBeLessThan(.016);
+      if(travel>peak) { peak=travel; peakTime=i/hz; }
+      if(travel>.02*peak) lastMoving=i/hz;
+    }
+    expect(peakTime).toBeGreaterThan(.035);
+    expect(peakTime).toBeLessThan(.17);
+    expect(lastMoving-1.48/speed).toBeLessThan(.25);
+    expect(right.spring.update([],1/hz)).toBe(false);
+    expect(right.crown.equals(new T.Matrix4().setPosition(.1,0,0))).toBe(true);
+    expect(right.stem.transform.elements[4]).toBe(0);
+    return peak;
   }
-  const peak = right.stem.transform.elements[4];
-  expect(peak).toBeGreaterThan(.92);
-  expect(left.stem.transform.elements[4]).toBeCloseTo(-peak,7);
-  const node = new T.Vector3(0,4.1,0).applyMatrix4(right.crown);
-  expect(node.x).toBeCloseTo(.1+peak,6);
-  expect(right.crown.elements[4]).not.toBe(0);
-  let minimum = peak;
-  for(let i=0;i<2*hz;i++) {
-    right.spring.update([],1/hz);
-    minimum = Math.min(minimum,right.stem.transform.elements[4]);
+  const walk=pass(2), sprint=pass(6.5);
+  expect(sprint).toBeGreaterThan(.31);
+  expect(sprint).toBeLessThan(.37);
+  expect(sprint-walk).toBeGreaterThan(.05);
+  expect(sprint-walk).toBeLessThan(.12);
+});
+
+it('returns monotonically to rest when a sustained load is removed',()=>{
+  const {spring,crown}=cane(), actors=[body(-.1,0,6.5)];
+  for(let i=0;i<60;i++) spring.update(actors,1/60);
+  const tip=()=>new T.Vector3(0,8,0).applyMatrix4(crown).x;
+  const peak=tip();
+  let previous=peak;
+  for(let i=1;i<=60;i++) {
+    spring.update([],1/60);
+    const x=tip();
+    expect(x).toBeGreaterThanOrEqual(0);
+    expect(x).toBeLessThanOrEqual(previous);
+    if (i>=19) expect(x).toBeLessThan(.02*peak);
+    previous=x;
   }
-  expect(minimum).toBeLessThan(-.04); expect(minimum).toBeGreaterThan(-.36);
-  expect(right.spring.update([],1/hz)).toBe(false);
-  expect(right.crown.equals(new T.Matrix4().setPosition(.1,0,0))).toBe(true);
-  expect(right.stem.transform.elements[4]).toBe(0);
+  expect(previous).toBe(0);
 });
 
 it('resolves multiple actors by proximity and ignores bodies outside the live stem', () => {
@@ -49,10 +77,10 @@ it('resolves multiple actors by proximity and ignores bodies outside the live st
   expect(spring.update(outside,1/60)).toBe(false);
   for(let i=0;i<32;i++) spring.update([other,nearest],1/60);
   const idle = stem.transform.elements[4];
-  expect(idle).toBeCloseTo(-.62,3);
+  expect(idle).toBeCloseTo(-.19,3);
   nearest.vel.z=7;
   for(let i=0;i<32;i++) spring.update([nearest,other],1/60);
-  expect(stem.transform.elements[4]).toBeLessThan(idle-.45);
+  expect(stem.transform.elements[4]).toBeLessThan(idle-.22);
   expect(spring.update([],0)).toBe(false);
 });
 
@@ -64,36 +92,36 @@ it.each([-1,1])('holds side %i through a 4 cm sprint correction until clear of t
     spring.update([runner],1/60);
     runner.pos.z += 6.5/60;
   }
-  expect(bend()).toBeGreaterThan(.9);
+  expect(bend()).toBeGreaterThan(.19);
   runner.pos.x = side*.02;
   for (let i=0; i<4; i++) {
     spring.update([runner],1/60);
     runner.pos.z += 6.5/60;
-    expect(bend()).toBeGreaterThan(.9);
+    expect(bend()).toBeGreaterThan(.19);
   }
   // The threshold is a distance, not a cross product scaled by speed.
   runner.pos.x = side*.099;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
-  expect(bend()).toBeGreaterThan(.8);
+  expect(bend()).toBeGreaterThan(.26);
   runner.pos.x = side*.101;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
-  expect(bend()).toBeLessThan(-.8);
+  expect(bend()).toBeLessThan(-.1);
 });
 
 it('retains the live driver across a 2 mm lead change, but transfers at 10 cm', () => {
   const {spring,stem} = cane();
   const left = body(-.35,0,6.5), right = {...body(.351,0,6.5),id:2};
   for (let i=0; i<12; i++) spring.update([left,right],1/60);
-  expect(stem.transform.elements[4]).toBeGreaterThan(.95);
+  expect(stem.transform.elements[4]).toBeGreaterThan(.3);
   // Fresh views in reversed order: retain by id, not reference or slot.
   for (const x of [.349,.251]) {
     right.pos.x = x;
     for (let i=0; i<12; i++) spring.update([{...right},{...left}],1/60);
-    expect(stem.transform.elements[4]).toBeGreaterThan(.95);
+    expect(stem.transform.elements[4]).toBeGreaterThan(.3);
   }
   right.pos.x = .25;
   for (let i=0; i<12; i++) spring.update([left,right],1/60);
-  expect(stem.transform.elements[4]).toBeLessThan(-.95);
+  expect(stem.transform.elements[4]).toBeLessThan(-.15);
 });
 
 it.each(['dead','absent','vanished','distant'])('forgets the side immediately when the driver is %s', reason => {
@@ -108,7 +136,7 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   expect(stem.transform.elements[4]).toBeLessThan(before);
   runner.pos.x = .02;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
-  expect(stem.transform.elements[4]).toBeLessThan(-.95);
+  expect(stem.transform.elements[4]).toBeLessThan(-.15);
 });
 
 it('updates decor-only shaft, crown and caster on a fixed camera without introducing solids', () => {
@@ -125,11 +153,11 @@ it('updates decor-only shaft, crown and caster on a fixed camera without introdu
   const actors=[body(0,0,7)];
   for(let i=0;i<6;i++) if(grove.update(eye,1/60,actors)) batches.update(eye);
   const bend=near.instanceMatrix.getComponent(0,4);
-  expect(bend).toBeGreaterThan(.8);
+  expect(bend).toBeGreaterThan(.22);
   expect(shadow.instanceMatrix.array).toEqual(near.instanceMatrix.array);
   expect(shadow.customDepthMaterial).toBeDefined();
   const m=new T.Matrix4(); grove.meshes[0].getMatrixAt(0,m);
-  expect(new T.Vector3(0,4.1,0).applyMatrix4(m).x).toBeCloseTo(bend,5);
+  expect(new T.Vector3(0,4.1,0).applyMatrix4(m).x).toBeCloseTo(.25*bend,5);
   for(let i=0;i<120;i++) grove.update(eye,1/60);
   expect(grove.stems[0].transform.equals(rest)).toBe(true);
   for (const mesh of [...batches.meshes,...grove.meshes]) {

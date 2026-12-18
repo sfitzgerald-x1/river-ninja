@@ -2,21 +2,27 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Stem } from './stems';
 
-// In the cane batches the two shear components of the Y column carry a
-// displacement in metres. Cancel the linear shear, replacing it with a
-// flexible lower section and a translated leader. The same curve is used in
-// the light pass. World sinks trunk bases 60 cm under the soil.
+// Both passes carry the dynamic tip displacement (metres) in the Y column.
+// Only a quarter reaches the first branch. Above that joint the taper and
+// the overlapping bark share a slope; neither translates as a rigid column.
+const joint = 4.1, tip = 8, jointFlex = .25;
+const leaderSlope = (1-jointFlex)/(tip-joint);
 export const caneCurve = `
   vec3 caneCurve() {
-    // The first ring above the base always lies at the soil, regardless
-    // of scale. Centre the other rings on the section which actually arcs.
+    // Mirror Grove's crown scaling. Pin the buried ring and soil ring,
+    // then distribute the remaining nodes up to the first branch.
     float height = instanceMatrix[1].y;
-    float y = min(height, position.y * 6.);
-    if (position.y > .99) y = height;
-    float t = clamp((y - .6) / 2.45, 0., 1.);
+    float scale = clamp((height-.6)/.85, 6., 12.) / 8.;
+    float t = clamp((position.y-.1)/.41, 0., 1.);
+    float y = position.y < .05 ? 0. : min(height,.6+t*${joint}*scale);
+    float flex = ${jointFlex} * t * (.32 + .68*t);
+    if (position.y > .99) {
+      y = height;
+      flex += max(0.,(height-.6)/scale-${joint}) * ${leaderSlope};
+    }
     float localY = y / height;
     vec2 diameter = vec2(instanceMatrix[0].x, instanceMatrix[2].z);
-    vec2 offset = instanceMatrix[1].xz * (t * (2. - t) - localY) / diameter;
+    vec2 offset = instanceMatrix[1].xz * (flex - localY) / diameter;
     return vec3(position.x + offset.x, localY, position.z + offset.y);
   }`;
 
@@ -53,7 +59,7 @@ export class CaneSpring {
     this.x = stem.transform.elements[12];
     this.z = stem.transform.elements[14];
     // Include displacement and flutter at frustum and shadow edges.
-    stem.bounds.radius += 1.45;
+    stem.bounds.radius += .5;
   }
 
   update(actors: readonly Body[], dt: number) {
@@ -83,7 +89,9 @@ export class CaneSpring {
       const {pos,vel} = driver;
       const speed = Math.sqrt(vel.x*vel.x + vel.z*vel.z);
       const distance = Math.sqrt(best);
-      const push = (.62 + .52*Math.min(1,speed/7)) * (1-T.MathUtils.smoothstep(distance,.21,reach));
+      // Keep the driver's full hysteresis range, but don't visibly load
+      // the shaft until the body is nearer. Sprint adds a little pressure.
+      const push = (.19 + .23*Math.min(1,speed/7)) * (1-T.MathUtils.smoothstep(distance,.19,1.24));
       const dx = this.x-pos.x, dz = this.z-pos.z;
       if (speed > .25) {
         const crossTrack = (dx*vel.z - dz*vel.x) / speed;
@@ -100,18 +108,17 @@ export class CaneSpring {
       tx *= force; tz *= force;
     }
     if (x===tx && z===tz && !this.vx && !this.vz) return false;
-    // Quick sustained contact; a softer underdamped release. Substeps keep
-    // the same response at 30/60/120 Hz and bound work after a paused tab.
-    const loaded = !!driver && best < 1.1 ** 2;
-    const k = loaded ? 1600 : 185, damping = loaded ? 57 : 11;
-    const elapsed = Math.min(dt,.1), steps = Math.ceil(elapsed*120);
-    if (!steps) return false;
-    const h = elapsed/steps;
-    for (let j=0; j<steps; j++) {
-      this.vx += ((tx-x)*k - damping*this.vx)*h;
-      this.vz += ((tz-z)*k - damping*this.vz)*h;
-      x += this.vx*h; z += this.vz*h;
-    }
+    // Exact critically damped response to this frame's load. A ~100 ms
+    // lag under a moving hand, with no separate spring kick on release.
+    const elapsed = Math.min(dt,.1);
+    if (!(elapsed>0)) return false;
+    const omega = 20, decay = Math.exp(-omega*elapsed);
+    const ax = (this.vx + omega*(x-tx))*elapsed;
+    const az = (this.vz + omega*(z-tz))*elapsed;
+    x = tx + (x-tx+ax)*decay;
+    z = tz + (z-tz+az)*decay;
+    this.vx = (this.vx-omega*ax)*decay;
+    this.vz = (this.vz-omega*az)*decay;
     if ((x-tx)**2+(z-tz)**2 < 1e-6 && this.vx**2+this.vz**2 < .0002) {
       x = tx; z = tz; this.vx = this.vz = 0;
     }
@@ -120,11 +127,13 @@ export class CaneSpring {
       // Flutter the leader about its first node; keep that node joined to
       // the displaced shaft. Never compound rotations or alter the rest pose.
       const m = this.crown.copy(this.rest).elements;
-      this.phase += elapsed*31;
-      const ripple = Math.min(.046, (Math.abs(this.vx)+Math.abs(this.vz))*.005);
-      const rx = Math.sin(this.phase)*ripple, rz = Math.cos(this.phase)*ripple;
+      this.phase += elapsed*38;
+      // A brief leaf tremor only at speed, under 8 mm at the tip.
+      const ripple = Math.min(.002, Math.max(0, this.vx**2+this.vz**2-.36)*.0004);
+      const rx = x*leaderSlope + Math.sin(this.phase)*ripple;
+      const rz = z*leaderSlope + Math.cos(this.phase)*ripple;
       m[4] += rx; m[6] += rz;
-      m[12] += x - 4.1*rx; m[14] += z - 4.1*rz;
+      m[12] += x*jointFlex - joint*rx; m[14] += z*jointFlex - joint*rz;
     }
     return true;
   }
