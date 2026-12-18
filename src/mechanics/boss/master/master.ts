@@ -61,17 +61,24 @@ export const MR = M.radius * MASTER_SCALE;
 export const MH = M.height * MASTER_SCALE;
 const CHEST = MH * 0.62;
 /** His sword's reach (every cut: chain, counter, shadow-step strike) and the rush's blade half-width, scaled with him. */
-export const CHAIN_RANGE = M.chain.range * MASTER_SCALE;
-export const RUSH_HALF = M.rush.halfWidth * MASTER_SCALE;
+// (SHOGUN-PRESENCE, the Lead's ruling X2) only his BODY is 1.25×: height, radius, hurtbox, chest / eye, step height,
+// separation and contact, footprint. EVERY distance of the fight — every cut's reach and every stand-off — is main's,
+// centre to centre. (The bisection: this fight's dodge margin is ~0.1 m of blade reach from his centre; nothing may
+// change it without the full bench.) His own travel still stops at body CONTACT (clipAtBody: the combined radii +
+// 0.05 m, 0.9625 m now against main's 0.85 m) — he never shoves the player.
+export const CHAIN_RANGE = M.chain.range;
+export const RUSH_HALF = M.rush.halfWidth;
 /** The distance from which he rushes rather than closing into his chain: a stand-off tied to his reach (scaled); the
  *  rush's TRAVEL (M.rush.distance) is not. */
-export const RUSH_MIN = M.rush.minRange * MASTER_SCALE;
+export const RUSH_MIN = M.rush.minRange;
 /** His step height (stairs, kerbs, his clearance checks), scaled with him. */
 const STEP = MOVE.stepHeight * MASTER_SCALE;
 /** TIP INVARIANCE (the Lead's ruling): his reach grows by REACH_DELTA, and every stand-off tied to his reach moves by the
  *  same amount, ADDITIVELY — he fights from REACH_DELTA farther, so the blade's tip lands where it lands at 1.0× relative
  *  to the player and the player's answers (a roll back, a sidestep, stepping in) keep their windows. His stride per cut
  *  and every lunge / close-in speed stay unscaled. */
+/** The stand-off delta: 0 under X2 (every stand-off is main's). Kept as the one place a future reach change would be
+ *  added to every stand-off (and to the bots' bands, and the reach stop's contact term). */
 export const REACH_DELTA = CHAIN_RANGE - M.chain.range;
 /** (tip invariance) the nearest his blade's approach brings him to the player: the 1.0× body contact (his 1.0× radius +
  *  the player's + 5 cm) + the reach delta. */
@@ -165,7 +172,7 @@ export const MASTER_AI = {
   fireCoverageCap: 0.3,
   fireChanceClose: 0.35, // phase 2+: share of attack decisions that are a cast when fire is ready
   stunDamageMul: 1.5,
-  antiAir: { telegraph: 0.4, radius: 1.8 + REACH_DELTA, lift: 2.6 * MASTER_SCALE, damage: 1, recover: 0.6, minAbove: 1.2 * MASTER_SCALE, maxDist: 3.0 + REACH_DELTA }, // (reach + the delta; lift / height × scale)
+  antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6 * MASTER_SCALE, damage: 1, recover: 0.6, minAbove: 1.2 * MASTER_SCALE, maxDist: 3.0 + REACH_DELTA }, // (reach + the delta; lift / height × scale)
   stepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   stepBands: [-1.0, -2.6] as readonly number[],
   stepVanish: 0.3,

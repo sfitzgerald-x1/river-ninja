@@ -9,7 +9,7 @@ import type { InputState } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
-import { MASTER_AI } from './master';
+import { MASTER_AI, MR } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DELTA = MASTER_AI.chainRange - 3.0; // his reach delta (0 at 1.0×)
@@ -17,7 +17,8 @@ type Priv = { debugStartAttack(k: string, c: unknown): boolean; debugSetPhase?(c
 type W = ReturnType<typeof setupReal>;
 type Sw = { pos: { x: number; z: number }; dir: { x: number; z: number }; radius: number; comboIndex: number; time: number };
 const swipes = (w: W): Sw[] => w.events('swipe', (p) => p.ownerId === MASTER_ID).map((e) => ({ ...(e.p as unknown as Sw), time: e.time }));
-const edgeDist = (s: Sw, P: { x: number; z: number }) => Math.hypot(s.pos.x + s.dir.x * s.radius - P.x, s.pos.z + s.dir.z * s.radius - P.z);
+/** How far the blade's far edge reaches PAST the player along the cut's line (signed: < 0 = it stops short of him). */
+const edgeDist = (s: Sw, P: { x: number; z: number }) => (s.pos.x + s.dir.x * s.radius - P.x) * s.dir.x + (s.pos.z + s.dir.z * s.radius - P.z) * s.dir.z;
 
 /** A scenario: the player at `dist` m in front of him (+ the delta), the attack forced, roll inputs at a frame offset. */
 interface Scenario {
@@ -51,6 +52,7 @@ function tipOf(sc: Scenario): number {
   w.run(2.5);
   const s = swipes(w).filter((q) => q.time >= t0 && q.comboIndex === sc.combo)[0];
   expect(s).toBeDefined();
+  expect(s.radius).toBeCloseTo(M.chain.range, 6); // (X5) every cut's reach is main's — no view or event publishes another
   return edgeDist(s, P);
 }
 function rollWindow(sc: Scenario, dirn: 'back' | 'left' | 'right' | 'forward'): number {
@@ -105,14 +107,18 @@ function rushWindow(dirn: 'back' | 'left' | 'right'): number {
 }
 
 // the 1.0× values (rn/boss, this file) — tip distance in m, roll windows in frames
-const BASE_TIP: Record<string, number> = { 'chain cut 1': 1.746, 'chain cut 2': 2.334, 'chain cut 3': 2.34, counter: 0.12, 'shadow-step strike': 0.869 };
+const BASE_TIP: Record<string, number> = { 'chain cut 1': 1.746, 'chain cut 2': 2.334, 'chain cut 3': 2.34, counter: -0.12, 'shadow-step strike': 0.869 }; // (signed: how far past the player)
 const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39, 'rush / back': 13, 'rush / left': 32, 'rush / right': 32 };
 // the one window that is not kept: a roll TOWARD / through him out of the shadow step meets his 0.11 m wider body sooner
 // (the body is multiplicative by the Lead's ruling) — 24 frames at 1.0×, 21 at 1.25×
-const TOWARD_MIN = 21;
+const TOWARD_MIN = 22; // (X5: within 2 frames of main's 24)
 
-describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
-  it('the blade lands where it lands at 1.0×, relative to the player (± 5 cm), and the roll windows are kept (± 2 frames)', () => {
+// X2 (the Lead's ruling): only his BODY is 1.25×; every cut's REACH and every stand-off is main's, centre to centre
+// (DELTA = 0). So every tip lands where main's does relative to the player (± 5 cm) — the chain's cuts less his contact
+// growth, since its close-in ends at body contact — every swipe's radius is main's, and
+// every roll window is main's ± 2 frames. (The bisection: this fight's dodge margin is ~0.1 m of blade reach from his centre.)
+describe('SHOGUN-PRESENCE X2: body 1.25×, every distance main\'s (1.25× against 1.0×)', () => {
+  it('the blade lands where main\'s does relative to the player (± 5 cm), every swipe radius is main\'s, the roll windows are kept (± 2 frames)', () => {
     const tips: Record<string, number> = {};
     for (const sc of SCENARIOS) tips[sc.name] = tipOf(sc);
     const rolls: Record<string, number> = {};
@@ -123,7 +129,10 @@ describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
     rolls['shadow-step strike / forward (away)'] = rollWindow(SCENARIOS[4], 'forward');
     for (const d of ['back', 'left', 'right'] as const) rolls[`rush / ${d}`] = rushWindow(d);
     console.log(`[presence] delta ${DELTA.toFixed(3)} · TIP ${JSON.stringify(Object.fromEntries(Object.entries(tips).map(([k, v]) => [k, +v.toFixed(3)])))} · ROLL ${JSON.stringify(rolls)}`);
-    for (const [k, v] of Object.entries(BASE_TIP)) expect(Math.abs(tips[k] - v)).toBeLessThanOrEqual(0.05);
+    // the chain's close-in ends at body CONTACT, which his bigger body moves out by his radius growth: its three cuts stop
+    // that much shorter of a player standing at contact; the counter and the shadow-step strike land where main's do
+    const CONTACT_GROWTH = MR - M.radius;
+    for (const [k, v] of Object.entries(BASE_TIP)) expect(Math.abs(tips[k] - (v - DELTA - (k.startsWith('chain') ? CONTACT_GROWTH : 0)))).toBeLessThanOrEqual(0.05);
     for (const [k, v] of Object.entries(BASE_ROLL)) expect(Math.abs(rolls[k] - v)).toBeLessThanOrEqual(2);
     expect(rolls['shadow-step strike / back (toward him)']).toBeGreaterThanOrEqual(TOWARD_MIN);
   });
