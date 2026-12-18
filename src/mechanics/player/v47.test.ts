@@ -14,8 +14,9 @@ import { inp, rig } from './testkit';
  *  reaches the surface: it tests the plain body box, while boundary water tests the swimmer's water column). */
 const pool = (kind: Zone['kind'] = 'deepWater') => (l: Level) => {
   l.terrain = terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (z > 4 ? -3 : 0));
-  l.rivers = [{ points: [{ x: -40, y: 10 }, { x: 40, y: 10 }], widths: [12, 12], surfaceY: [-0.5, -0.5], flow: 0 }];
-  l.zones = [{ id: 950, kind, box: box3(-40, -4, 4.5, 40, kind === 'killVolume' ? 0 : -1, 16) }];
+  // (36 m of water: a sprint off the bank now starts a water run — M-WATER — which sinks into the zone when it ends)
+  l.rivers = [{ points: [{ x: -40, y: 22 }, { x: 40, y: 22 }], widths: [36, 36], surfaceY: [-0.5, -0.5], flow: 0 }];
+  l.zones = [{ id: 950, kind, box: box3(-40, -4, 4.5, 40, kind === 'killVolume' ? 0 : -1, 40) }];
   l.solids = [];
   l.checkpoints = [];
   l.spawns.enemies = [];
@@ -172,4 +173,42 @@ describe('v5.0: water without a zone never hurts either (the level side of the r
       expect(r.p.hazardReturns).toBe(0);
       expect(r.p.pos.z).toBeGreaterThan(deep ? 5 : 16);
     });
+});
+
+describe('M-WATER.1 (review S1): a SUBMERGED boundary zone is crossed by a water run — the level must not rely on one', () => {
+  /** The original 12 m v5.0 pool: a bank (z ≤ 4, y 0) dropping into a 3 m pool to z 16 (dry ground beyond, at −3);
+   *  the zone either submerged (top 0.5 m under the surface) or reaching the surface. */
+  const pool12 = (surfaceZone: boolean) => (l: Level) => {
+    l.terrain = terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (z > 4 ? -3 : 0));
+    l.rivers = [{ points: [{ x: -40, y: 10 }, { x: 40, y: 10 }], widths: [12, 12], surfaceY: [-0.5, -0.5], flow: 0 }];
+    l.zones = [{ id: 953, kind: 'deepWater', box: box3(-40, -4, 4.5, 40, surfaceZone ? 1.5 : -1, 16) }];
+    l.solids = [];
+    l.checkpoints = [];
+    l.spawns.enemies = [];
+    l.forts = [];
+    l.decor = [];
+  };
+  const sprint = (surfaceZone: boolean) => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { settle: 0, level: pool12(surfaceZone) } as never);
+    const n0 = r.p.hazardReturns;
+    let skimmed = false;
+    let returnedAt = -1;
+    for (let i = 0; i < 180 && returnedAt < 0; i++) {
+      r.step({ yaw: 0, down: ['forward', 'sprint'] });
+      skimmed ||= r.p.body.skimming;
+      if (r.p.hazardReturns > n0) returnedAt = i;
+    }
+    return { r, skimmed, returnedAt };
+  };
+  it('submerged zone: the sprint off the bank skims across and reaches the far side with ZERO returns (documented)', () => {
+    const o = sprint(false);
+    expect(o.skimmed).toBe(true);
+    expect(o.returnedAt).toBe(-1);
+    expect(o.r.p.pos.z).toBeGreaterThan(16);
+  });
+  it('surface-reaching zone: the same sprint is returned on the skim', () => {
+    const o = sprint(true);
+    expect(o.returnedAt).toBeGreaterThanOrEqual(0);
+    expect(o.r.p.hud().hp).toBe(PLAYER.maxHp);
+  });
 });
