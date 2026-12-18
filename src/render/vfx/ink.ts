@@ -2,7 +2,7 @@ import * as T from 'three';
 import { Rng } from '../../core/math';
 import { glint, streak } from './brush';
 
-// Eight separate masks share a single draw call, including camera-facing sprites and ground stamps.
+// Stamp values also classify the ballistic particles; only soft washes, highlights and spills need masks.
 export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark }
 const tau = Math.PI * 2;
 
@@ -31,7 +31,6 @@ function atlas() {
     c.save(); c.translate((tile % 4) * 256 + 128, 128 + (tile >> 2) * 256);
     c.beginPath(); c.rect(-123, -123, 246, 246); c.clip(); c.fillStyle = 'white';
     switch (tile) {
-      case Stamp.Bead: spatter(c, rand, 87, 11); break;
       case Stamp.Brush: c.translate(-118, 24); streak(c, 235, 111, 'white'); break;
       case Stamp.Mist:
         for (let i = 0; i < 130; i++) {
@@ -43,19 +42,12 @@ function atlas() {
         }
         break;
       case Stamp.Star: glint(c, 0, 0, 107, 'white'); break;
-      case Stamp.Ghost:
-        // Crouched runner with ink streaming off the trailing foot, hood and scarf.
-        c.fill(new Path2D('M7 -51 Q-33 -91 26 -112 Q94 -120 67 -64 L49 -47 87 -21 118 -42 97 -7 72 1 45 -8 24 27 86 35 64 94 85 102 43 109 49 62 0 58 -55 97 -117 115 -87 84 -67 78 -38 34 -57 42 -29 -14 -82 14 -65 -14 -12 -54 Z'));
-        c.translate(-120, -99); c.rotate(0.32); streak(c, 170, 32, 'white');
-        c.rotate(-0.29); c.translate(0, 96); streak(c, 168, 20, 'white'); break;
       case Stamp.Spill:
         spatter(c, rand, 39, 82);
         for (let i = 0; i < 17; i++) {
           c.rotate(rand.next() * tau); streak(c, rand.range(44, 122), rand.range(2, 17), 'white', i * 31);
         }
         break;
-      case Stamp.Shard: c.fill(new Path2D('M-114 -21L-36 -95L112 7L-35 54L-92 98Z')); break;
-      case Stamp.Spark: c.fill(new Path2D('M-121 0L71 -74L122 0L71 74Z')); break;
     }
     c.restore();
   }
@@ -92,45 +84,79 @@ function pull() {
   return new T.CanvasTexture(c.canvas);
 }
 
-// Each instance either bends a subdivided strip about its local Z axis or selects a sprite tile.
+// A closed, lenticular cross section, sampled along the sweep. The UV length is
+// mapped to angle in the vertex shader. Both ends taper to points, not cut planes.
+function sweepGeometry() {
+  const g = new T.PlaneGeometry(1, 1, 72, 10);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const u = uv.getX(i), theta = uv.getY(i) * tau;
+    const pressure = Math.pow(Math.sin(Math.PI * u), 0.61);
+    const y = 0.5 * Math.cos(theta);
+    p.setXYZ(i, u, pressure * y, pressure * (0.24 * Math.sin(theta) - 0.61 * y));
+    uv.setY(i, 0.5 + y);
+  }
+  return g;
+}
+
+type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 // Instance transforms carry the event's world basis; no CPU vertex regeneration during a sweep.
 export class Batch {
-  readonly mesh: T.InstancedMesh<T.PlaneGeometry, T.ShaderMaterial>;
+  readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial>;
   private params: T.InstancedBufferAttribute;
   private texture?: T.Texture;
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
-  constructor(scene: T.Scene, readonly capacity: number, ribbon: boolean, stamps?: Batch) {
-    if (!stamps) this.texture = ribbon ? pull() : atlas();
-    const geometry = new T.PlaneGeometry(1, 1, ribbon ? 80 : 1, 1);
+  constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch) {
+    const ribbon = kind === 'ribbons', drop = kind === 'drops';
+    if (ribbon) this.texture = pull();
+    else if (kind === 'stamps') this.texture = atlas();
+    const geometry = ribbon ? sweepGeometry() : drop ? new T.IcosahedronGeometry(0.5) : new T.PlaneGeometry();
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
     const material = new T.ShaderMaterial({
-      transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, toneMapped: false,
+      transparent: true, depthWrite: ribbon || drop, side: T.DoubleSide, forceSinglePass: true, toneMapped: false,
       uniforms: { brush: { value: stamps?.texture ?? this.texture } },
       vertexShader: `
         attribute vec4 params;
         varying vec4 dye;
         varying vec2 st;
+        varying vec3 world;
         void main() {
           dye = vec4(instanceColor, params.x);
-          ${ribbon ? `
+          ${drop ? `
+          st = vec2(0.);
+          vec3 p = position;
+          if (params.y == ${Stamp.Shard}.) p.z += p.x * .48 + .23 * abs(p.y);
+          else if (params.y == ${Stamp.Bead}.) p.yz *= 1. + p.x;` : ribbon ? `
           st = uv;
           float angle = params.y + params.z * uv.x;
-          float r = 1. - (1. - uv.y) * params.w;
-          vec3 p = vec3(r*cos(angle), r*sin(angle), -position.y);` : `
+          float r = 1. - (.5 - position.y) * params.w;
+          vec3 p = vec3(r*cos(angle), r*sin(angle), position.z);` : `
           vec2 tile = vec2(mod(params.y,4.), 1.-floor(params.y/4.));
           st = (tile + mix(vec2(.01),vec2(.99),uv)) * vec2(.25,.5);
           vec3 p = position;`}
-          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.);
+          world = (modelMatrix * instanceMatrix * vec4(p, 1.)).xyz;
+          gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.);
         }`,
       fragmentShader: `
         uniform sampler2D brush;
         varying vec4 dye;
         varying vec2 st;
+        varying vec3 world;
         void main() {
-          float a = texture2D(brush, st).a * dye.a;
-          if (a < .006) discard;
-          gl_FragColor = vec4(dye.rgb, a);
+          vec3 col = dye.rgb;
+          ${drop || ribbon ? `
+          // Derivatives follow the bent surface, including mirrored swings and nonuniform scales.
+          vec3 n = normalize(cross(dFdx(world), dFdy(world)));
+          vec3 v = normalize(cameraPosition - world);
+          vec3 sun = normalize(vec3(-.7,1.,-.46));
+          float wet = pow(max(0.,dot(n,normalize(v+sun))), 22.);
+          float edge = pow(1. - clamp(dot(v,n),0.,1.), 3.);
+          col *= .67 + .58 * max(0.,dot(n,sun));
+          col += vec3(.62,.76,.98) * (.15*wet + .078*edge);` : ''}
+          float a = ${drop ? '1.' : 'texture2D(brush, st).a'} * dye.a;
+          if (a < ${ribbon ? '.11' : '.006'}) discard;
+          gl_FragColor = vec4(col, a);
           #include <colorspace_fragment>
         }`,
     });
@@ -139,8 +165,8 @@ export class Batch {
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : 7;
-    this.mesh.name = stamps ? 'Ink decals' : ribbon ? 'Ink ribbons' : 'Ink stamps';
+    this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : drop ? 7 : 8;
+    this.mesh.name = `Ink ${kind}`;
     scene.add(this.mesh);
   }
 

@@ -14,11 +14,12 @@ function harness() {
   }) as unknown as CanvasRenderingContext2D;
   vi.stubGlobal('Path2D', class {});
   vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
-  const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene();
-  vfx.attach(bus); vfx.init(scene, new T.PerspectiveCamera());
+  const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
+  vfx.attach(bus); vfx.init(scene, camera);
   const ribbons = scene.getObjectByName('Ink ribbons') as T.InstancedMesh;
   const stamps = scene.getObjectByName('Ink stamps') as T.InstancedMesh;
-  return { bus, scene, vfx, ribbons, stamps, ctx };
+  const drops = scene.getObjectByName('Ink drops') as T.InstancedMesh;
+  return { bus, scene, vfx, ribbons, stamps, drops, ctx, camera };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -35,6 +36,28 @@ describe('InkVfx', () => {
     const args = ribbons.geometry.getAttribute('params');
     expect(args.getZ(0)).toBe(3); expect(args.getZ(ribbons.count / 2)).toBe(-3);
     vfx.update(1, [], 1.11); expect(ribbons.count).toBe(0);
+  });
+
+  it('sweeps a closed cross section and casts ballistic drops independent of the camera', () => {
+    const { bus, vfx, ribbons, drops, camera } = harness();
+    const p = ribbons.geometry.getAttribute('position');
+    const points = new T.Box3();
+    for (let i = 0; i < p.count; i++) {
+      if (p.getX(i) === 0.5) points.expandByPoint(new T.Vector3().fromBufferAttribute(p, i));
+    }
+    expect(points.max.z - points.min.z).toBeGreaterThan(0.5);
+    expect(drops.geometry.type).toBe('IcosahedronGeometry');
+    bus.emit('chargeRelease', { pos, ownerId: 1, radius: 2, charge: 1 });
+    // The initial dirt burst precedes the wave. Follow the last droplet off the crest.
+    vfx.update(0.14, [], 0.14);
+    expect(drops.count).toBeGreaterThan(86);
+    const m = new T.Matrix4(), frozen = new T.Matrix4();
+    drops.getMatrixAt(drops.count - 1, m); const y0 = m.elements[13];
+    camera.rotation.set(0.25, 1.1, -0.25); vfx.update(0, [], 0.14);
+    drops.getMatrixAt(drops.count - 1, frozen); expect(frozen.equals(m)).toBe(true);
+    vfx.update(0.04, [], 0.18); drops.getMatrixAt(drops.count - 1, m); const y1 = m.elements[13];
+    vfx.update(0.04, [], 0.22); drops.getMatrixAt(drops.count - 1, m);
+    expect(m.elements[13] - 2 * y1 + y0).toBeCloseTo(-18 * 0.04 ** 2);
   });
 
   it('removes an eliminated actor’s mark, tell and charge even when its next view is missing', () => {
@@ -59,7 +82,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(3);
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(4);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -124,7 +147,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(3);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(4);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
