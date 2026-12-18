@@ -177,7 +177,7 @@ export class Contacts {
       this.solve(
         ankle,
         this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)),
-        (state.braking || v.anim === 'throw') && w === 1,
+        (state.braking || v.anim === 'throw' || v.anim === 'cast') && w === 1,
       );
     }
   }

@@ -91,15 +91,17 @@ describe('look and sword share the right thumb', () => {
 });
 
 describe('boss abilities and restart', () => {
-  it('keeps Ink Fire held across movement and other ability taps until its own release', () => {
+  it('sends Fire immediately and preserves the stick through simultaneous ability taps', () => {
     const { g, attack } = setup();
     g.start(1, 70, 320, 'stick');
     g.start(2, 270, 330, 'ability2');
+    expect(g.down.ability2).toBe(true);
     g.drag(1, 70, 230, 10);
     g.drag(2, 130, 250, 15);
     for (const action of ['ability1', 'ability3'] as const) {
       g.start(3, 270, 300, action);
       expect(g.down[action]).toBe(true);
+      expect(g.move.y).toBe(1);
       g.end(3, 270, 300, false);
       expect(g.down[action]).toBe(false);
     }
