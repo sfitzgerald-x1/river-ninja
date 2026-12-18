@@ -36,19 +36,28 @@ const flurry: Beat[] = [
 const roles = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun', 'bandit', 'player'] as const;
 const sequences: Beat[][] = [
   [
-    ...rush,
-    ...flurry,
+    ['windup', 0.7, 'rush'],
+    ['rush', 0.52],
+    ['stagger', 1.6],
+    ['windup', 0.5, 'slash'],
+    ['attack', 0.24],
+    ['windup', 0.32, 'slash', 1],
+    ['attack', 0.24, undefined, 1],
+    ['windup', 0.32, 'slash', 2],
+    ['attack', 0.24, undefined, 2],
+    ['recover', 0.9],
     ['windup', 0.64, 'slam'],
-    ['jump', 0.39],
-    ['fall', 0.28],
-    ['slam', 0.51],
-    ['recover', 0.56],
-    ['throw', 0.82],
+    ['slam', 0.86],
+    ['recover', 0.86],
+    ['windup', 0.7, 'throw'],
+    ['throw', 0.4],
+    ['recover', 0.5],
+    ['idle', 1.2],
   ],
   [...fire, ...cut],
   [...blink, ...rush],
   [...rush, ...fire, ...blink, ...flurry],
-  [...cut, ['hurt', 0.38]],
+  [...cut, ['hurt', 0.38], ['knockdown', 1], ['getUp', 0.85], ['run', 1.35]],
 ];
 
 // Demonstrate the sustained effects separately from the two-way blink.
@@ -101,6 +110,11 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
   const cycle = seq.reduce((d, b) => d + b[1], 0.97);
   t = (t % cycle) - 0.97;
   if (t < 0) return;
+  if (role === 'banditKing') {
+    const distance = 17 * Math.min(0.52, Math.max(0, t - 0.7));
+    v.pos.x = distance * v.aim.x;
+    v.pos.z = distance * v.aim.z;
+  }
   for (const [a, d, hint, index] of seq) {
     if (t >= d) {
       t -= d;
@@ -112,6 +126,22 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
     v.animProgress = p;
     v.telegraph = hint;
     v.comboIndex = index ?? 0;
+    if (role === 'banditKing') {
+      v.attackPhase =
+        a === 'windup'
+          ? 'startup'
+          : a === 'recover'
+            ? 'recovery'
+            : a === 'stagger' || a === 'idle'
+              ? undefined
+              : 'active';
+      if (a === 'slam') {
+        v.grounded = false;
+        v.pos.y = 6.48 * p * (1 - p);
+      }
+      if (a === 'idle') v.hp = 0.28 * v.maxHp;
+    }
+    if (role === 'bandit' && a === 'run') v.vel = { x: 5 * v.aim.x, y: 0, z: 5 * v.aim.z };
     if (a === 'rush') v.vel = { x: 9 * v.aim.x, y: 0, z: 9 * v.aim.z };
     const height = role === 'dragonEmpress' ? 2.5 : role === 'banditKing' ? 1.62 : 2;
     if (a === 'levitate' || a === 'cast' || a === 'fall' || a === 'jump') {

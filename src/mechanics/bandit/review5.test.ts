@@ -134,35 +134,31 @@ describe('K3 S1: the contact gate covers CLEAVERS', () => {
 });
 
 describe('K3 S2: wave timers reset with the fight', () => {
-  it('a walk-in wave after a disengage waits its own 3 s (no time carried over from the abandoned fight)', () => {
-    const blocks = (): Solid[] => [
-      { id: 77_001, box: box3(1.5, 2.7, 11.6, 8.5, 4.35, 14.4), material: 'wood', tag: 'awning' },
-      { id: 77_010, box: box3(-14.4, 2.7, -4.5, -11, 4.35, 4.5), material: 'wood', tag: 'awning' },
-      { id: 77_011, box: box3(11, 2.7, -8.5, 14.4, 4.35, -3.5), material: 'wood', tag: 'awning' },
-      { id: 77_012, box: box3(-3, 2.7, -14.4, 3, 4.35, -11), material: 'wood', tag: 'awning' },
-    ];
-    const lvl = campLevel({ extraSolids: blocks() });
-    lvl.forts[0].gate = undefined; // a gate that never shuts: walk-ins are possible
-    const w = setup([kingSpawn()], at(-4, 0, 2), lvl, 0); // clear of the mid-yard platform
+  it(`a wave owed by a double crossing (the second ${KING_AI.waveGap} s after the first) is dropped by a disengage: in the next fight a crossing brings its wave at once, no stale gap`, () => {
+    const w = setup([kingSpawn()], at(-4, 0, 2), campLevel(), 0); // clear of the mid-yard platform
     w.run(0.5);
     const k = w.king();
-    k.debugSetHpFrac(0.6); // a wave with no vault entry: its walk-in clock starts
-    w.run(KING_AI.waveWalkInAfter - 1.5, emptyInput(), () => godMode(w));
-    Object.assign(w.player.pos, at(0, 0, -60)); // leash: the fight is abandoned
+    for (const b of w.bandits().slice(0, 2)) deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 999, knockback: 1 }));
+    k.debugSetHpFrac(0.3); // both thresholds: wave 1 now, wave 2 owed waveGap s later
+    w.run(1, emptyInput(), () => godMode(w));
+    Object.assign(w.player.pos, at(0, 0, -60)); // leash: the fight is abandoned with wave 2 still owed
     w.run(0.3);
     expect(w.events('bossDisengaged')).toHaveLength(1);
+    w.run(KING_AI.waveGap + 1); // the owed wave never comes to an empty arena
     Object.assign(w.player.pos, at(-4, 0, 2));
-    w.run(1.5, emptyInput(), () => godMode(w)); // re-engaged: wait a bit, cross 66 % again
+    w.run(1, emptyInput(), () => godMode(w)); // re-engaged
     expect(k.engaged).toBe(true);
+    // the stale double-crossing never shows up: the next crossing brings its own wave at once
+    for (const b of w.bandits().filter((x) => x.alive()).slice(0, 1)) deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 999, knockback: 1 }));
     const before = new Set(w.bandits().map((b) => b.id));
     k.debugSetHpFrac(0.6);
     const t0 = w.sim.time;
     let first = Infinity;
-    w.run(KING_AI.waveWalkInAfter + 1, emptyInput(), () => {
+    w.run(1, emptyInput(), () => {
       godMode(w);
       if (first === Infinity && w.bandits().some((b) => !before.has(b.id))) first = w.sim.time - t0;
     });
-    expect(first).toBeGreaterThanOrEqual(KING_AI.waveWalkInAfter - DT - 1e-6);
+    expect(first).toBeLessThan(0.2);
   });
 });
 
