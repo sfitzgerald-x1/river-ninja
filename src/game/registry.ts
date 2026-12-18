@@ -37,6 +37,8 @@ export const components = {
     kit = createCombatKit();
     const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
     sim.add(p); // player first: enemies see this step's player state
+    // subscribe the player to game events now, so a playerSpawn emitted before the first fixed step is not lost
+    (p as { bindEvents?: (events: Sim['events']) => void }).bindEvents?.(sim.events);
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {

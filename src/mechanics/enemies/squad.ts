@@ -146,6 +146,7 @@ export class Squad {
   candidateChecks = 0;
   private budgetAt = NaN;
   private budgetLeft = 0;
+  private stepChecks0 = 0;
 
   /**
    * Ring assignment (TACTICS.exposure). STABLE (S34): a ringer keeps its previous bearing while that bearing is still
@@ -220,20 +221,22 @@ export class Squad {
     const step = (TACTICS.ringBearingStepDeg * Math.PI) / 180;
     const n = Math.round(TAU / step);
     const base = attB.length ? attB[0] : 0;
-    // S36: no standable point anywhere round this centre (a pillar, a tower top): everyone holds — no searches at all
-    const ringEmpty = !!phys && this.ringEmpty(phys, radius);
     // the repair budget is per STEP (several passes may run in one step when members join or tokens change)
     if (this.budgetAt !== time) {
       this.budgetAt = time;
       this.budgetLeft = TACTICS.ringRepairBudget;
+      this.stepChecks0 = this.candidateChecks; // (the empty-ring scan below counts toward this step's checks too)
     }
+    // S36: no standable point anywhere round this centre (a pillar, a tower top): everyone holds — no searches at all
+    const ringEmpty = !!phys && this.ringEmpty(phys, radius);
+    const overBudget = () => this.candidateChecks - this.stepChecks0 >= TACTICS.ringCheckBudget;
     for (const m of todo) {
       // S36: a member whose last full search found nothing keeps HOLDING its footing for ringFailCache (until the
       // centre moves materially); then at most ringRepairBudget retries per step — the rest hold until a later one
       const fail = this.failed.get(m);
       const c = this.center!;
       // (a member's FIRST search always runs; RETRIES after a failure share the per-step budget)
-      if (ringEmpty || (fail && time < fail.until && Math.hypot(fail.cx - c.x, fail.cz - c.z) < 0.5 && Math.abs(fail.cy - c.y) < 0.5) || (fail && this.budgetLeft <= 0)) {
+      if (ringEmpty || overBudget() || (fail && time < fail.until && Math.hypot(fail.cx - c.x, fail.cz - c.z) < 0.5 && Math.abs(fail.cy - c.y) < 0.5) || (fail && this.budgetLeft <= 0)) {
         const slot = this.fallback(phys, m, placed);
         placed.push(slot);
         this.slots.set(m, slot);
@@ -252,6 +255,7 @@ export class Squad {
       for (const [outer, nearOnly] of [[false, true], [true, true], [false, false], [true, false]] as const) {
         for (const y of cands) {
           if (nearOnly && !near(y)) break;
+          if (overBudget()) break; // out of this step's checks: hold; it searches again on a later step
           if (!clearOf(y, outer)) continue;
           const q = this.feasible(phys, at(y, outer ? radius + TACTICS.outerRingStep : radius), placed);
           if (!q) continue;
@@ -261,7 +265,12 @@ export class Squad {
         }
         if (done) break;
       }
-      if (!done) {
+      if (!done && overBudget()) {
+        // out of this step's checks (not a failed search): hold this step, search again on a later one
+        const slot = this.fallback(phys, m, placed);
+        placed.push(slot);
+        this.slots.set(m, slot);
+      } else if (!done) {
         // 3. no valid bearing: the last valid slot if it still validates and is clear; else hold where it stands
         this.failed.set(m, { until: time + TACTICS.ringFailCache, cx: c.x, cy: c.y, cz: c.z });
         this.held.delete(m);
