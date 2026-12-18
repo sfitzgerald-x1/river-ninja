@@ -226,7 +226,7 @@ climb attaches while airborne and holding toward the face, in an airtime that be
 fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
 climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach (≥ 30° off the normal).
 On the ground, head-on contact with a climbable face never starts a wall run either (no unrequested run-up): you stop.
-Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`, bamboo clumps included) are never wall-run;
+Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`) are never wall-run (bamboo has no solids);
 a run aimed off a trunk's centre deflects around it. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
 back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
 ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
@@ -683,6 +683,12 @@ Chained moves keep speed; nothing new needs a key (left hand + mouse rule).
 - **Terrain variety.** Rock outcrops and boulders, stepped terraces, ravines and gullies, overhangs, natural arches,
   fallen-log bridges, varied slope bands, rapids with rocks. No flat empty meadow larger than ≈ 25 × 25 m.
 - **Thickets.** Every bamboo grove ≥ 6 × 6 m is a 'thicket' zone sized to what is drawn.
+- **Bamboo never blocks.** User: "The bamboo forrest sould never be so thick that you cant walk through it, and it
+  should bend out of your way rather than hard blocking you". Canes are decor plus the 'thicket' zone — no solids in
+  any level: bodies, projectiles and sight lines pass (the thicket rule alone decides who is seen); the renderer bends
+  the drawn canes away from nearby bodies. No slow-down; sprinting through rustles. Density, validated per grove:
+  cane centres ≥ 0.9 m apart (clump centres ≥ 1.4 m), ≤ 0.7 canes per m² over any 4 × 4 m window, a 1.6 m cane-free
+  corridor on footpaths, one clearing ≥ 4 m. Tree trunks keep their round solids.
 - **Spawns.** Squads of 3+ carry 1 archer (2 in squads of 5+) on their high ground; a few phantoms in groves, on
   village roofs and near the forts.
 
@@ -976,6 +982,9 @@ feels like the player is crabwalking."
   the body toward a target outside that step.
 - Lock-on no longer strafes: `faceYaw` only during an attack / charge / throw action and `lockFaceHold` after it;
   otherwise the body faces where it moves. The camera frames the target; each attack snaps to it on frame one.
+- A live lock owns swipe yaw (a nearer soft target never pulls a swipe off it). An UNSEEN lock target (`presence`
+  < 0.5: a phantom mid-teleport, the Ronin's feint) is aimed at where it was last seen — yaw, lunge, throw and the HUD
+  lock point freeze there, the lock and its timers are kept, and everything snaps back when it reappears.
 
 ### 11.9 Throws and assassinations (controls)
 
@@ -985,7 +994,9 @@ should auto lock on the nearest eligible enemy when within range" · "assassinat
   keyboard `interact`.
 - AUTO-TARGET (`pickThrowTarget`, `throwAim`): lock-on target first; else the best eligible hostile — alive, visible
   from the chest, within 20 m and within 65° of the camera heading; nearest wins, with enemies near the screen centre
-  counted as closer; the pick is sticky. The throw leads a moving target (≤ 9 m/s of its speed). Nobody eligible →
+  counted as closer; the pick is sticky. An enemy that has not noticed the player is eligible only within
+  `throwAutoUnawareDeg` (8°) of the crosshair, so a distraction throw flies where it is aimed. The throw leads a
+  moving target (≤ 9 m/s of its speed). Nobody eligible →
   straight along the aim. `CombatHud.throwTarget` / `HudView.throwTarget` mark who would be hit. Stealth rules
   unchanged (× 2 on an unaware target; a throw reveals you in a thicket). Ammo, regen and cooldown are unchanged, so
   a throw-only bot still cannot clear a squad.
