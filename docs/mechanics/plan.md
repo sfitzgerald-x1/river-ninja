@@ -1201,3 +1201,47 @@ These REPLACE the parts of §11.2 and §11.11 they contradict (forest per stretc
 - **Bandit King, contact.** Hits match the body: flurry reach 1.9 m with a planted step-in (≤ 1.2 m per swing, never
   into a living body); the charge sweeps his body, not a lane ahead of it. Openings — wall stun and the teeter at a
   bank's lip (× 1.5), the over-run recovery (× 1.0) — pay for it, not shorter tells.
+
+### 11.14 Rulings from the second review night (mechanics)
+
+These supersede §11.13 where they differ.
+
+- **Nothing an ability grants is published before the motor has answered.** Combat sends `phaseStep`; the Player calls
+  `afterMotor` in the same step, right after the motor's step; combat commits the half charge, the 12 protected ticks,
+  the blink and the events there, only on `'applied'` with real displacement. A blocked step changes nothing — there is
+  nothing to refund. The motor sweeps the step continuously, steps up only what walking could, never grants height and
+  ends 0.1 m short of a body.
+- **Ability clocks run in sim time.** `tickClocks` is called on every step combat does not update (hurt, knocked down,
+  the dead beat, the spawn-in). A still Phase refills 10 s after the PRESS, like Berserk's cooldown.
+- **Fire** is a thrown hit: direct and splash both 18 damage / 25 poise (measured on 45 carry-over gauntlets: a weaker
+  splash HELPED a masher — 21 clears against 15). It never takes the sword's downed bonus; a body the bolt passed is
+  not in its splash; a cut bolt gives one deflect and no burst; it re-leads at release only at a target still visible.
+- **Abilities, the fairness gate:** mashing with all three clears at most ONE THIRD of 45 carry-over gauntlets (15 of
+  45 measured). Single-fight loops with a fresh Berserk each fight are not evidence (the same loop clears 6 of 45).
+- **Openers.** A sprint slash or slide cut that hits a BODY opens a timed link into light two; an early press forfeits
+  it and clicks inside the forfeited window are consumed; late clicks after a whiff buffer as for any attack. No cue or
+  prompt is shown for a link that cannot happen. The sprint push is 4.5 m/s (≈ 0.8 m).
+- **Hazard returns have no fallback.** The motor searches once (authored anchors and rings round the last safe
+  ground; a living body never invalidates an authored anchor). With no valid pose the return is LETHAL — one damage
+  event, one death — and no hazard is ever suppressed. `RETURN_POSE` (shared) is the motor's definition of a valid
+  pose and the level validator's rule for every spawn, checkpoint, section start and shrine.
+- **Bodies that move themselves check what they will stand on.** Bandit King: support under the whole footprint as
+  physics does; body room at his real 2.6 m at the grounded height (a kerb under a beam is a wall). The contact effect
+  is at the contact.
+- **Heavy guards of a boss.** A hit filter the boss installs; a walk home that routes round fire inside the court;
+  pushes that would put a guard in fire or outside the court are rejected. A lane is blocked only by an ACTUAL stall;
+  with both sides stalled the guard waits and retries every 3 s or when a blocker moves or the fire changes — no
+  prediction from who stands where. Fire on its post: it steps out and returns when the patch is gone.
+- **Dragon Empress.** A staged release whose break cutoff is a sim tick; every reset (leash, death, unreachable, with
+  reachability refreshed) is resolved before a release is published; the player's death silences her and ends every
+  delivery loop at once. Every touchdown is validated on its own step. Not down 4 s after a descent began → she casts
+  from the air over a safe column, aiming from the decision step (a ring on a player within 3 m under her). A broken
+  cast drifts ≤ 3.0 m to the nearest safe column not under a body; a failed touchdown uses the normal recovery and the
+  stun starts at that landing. `groundTell.reach` tells VFX where a ring actually reaches; lanes are clipped at walls.
+- **Shogun master's latch** ends on reachability only after 0.5 s grounded on reachable ground, re-checked fresh.
+- **Archer lookouts.** Group membership is fixed per dwell; the clamp interval is recomputed every frame from live
+  bearings (a point within 0.15 m keeps its last valid bearing); an empty interval regroups at once; a return home
+  invalidates the groups. Invariant: every covered point with a valid bearing is within 40° of the requested heading.
+- **Landing practice.** One pick per landing where possible (a squash onto main's files). A head that is strictly
+  better than main lands with a narrow, harmless finding listed; a regression against main never does. Fix passes do
+  not add behaviour beyond the finding.

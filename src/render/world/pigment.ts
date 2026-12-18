@@ -2,7 +2,7 @@ import * as T from 'three';
 import { riverGeometry } from './river';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
-import { snowBand } from './snow';
+import { snowBand, snowGLSL } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, Fall, River } from '../../core/contract';
 import { Rng } from '../../core/math';
@@ -102,6 +102,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #if defined(FROST) && defined(WELDED)
+        varying float rimHeight,plank;
+      #endif
       #ifdef TERRAIN
         attribute vec4 paintMix;
         varying vec4 surfaceMix;
@@ -138,6 +141,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #else
           finish=0.;
         #endif
+        #if defined(FROST) && defined(WELDED)
+          rimHeight=step(15.5,finish);
+          finish-=16.*rimHeight;
+          // Record the deck before the shadow offset restores its ordinary wash.
+          plank=abs(finish-8.)<.5 ? 1. : 0.;
+        #endif
         vec4 mvPosition=modelViewMatrix*local;
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -152,7 +161,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       ${shadowFragment}
       ${inkWash}
       #ifdef FROST
-        uniform vec2 snowBand;
+        ${snowGLSL}
+        #ifdef WELDED
+          varying float rimHeight,plank;
+        #endif
       #endif
       #ifdef TERRAIN
         varying vec4 surfaceMix;
@@ -548,19 +560,34 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           #endif
         }
         #ifdef FROST
-          float snow=clamp((p.y-snowBand.x)*snowBand.y,0.,1.);
-          float settle=smoothstep(.34,.88,N.y+.17*grain+.14*pool);
+          // Reserve paper in broken islands first. Keep normal, grain and
+          // altitude independent: neither wind nor ink can snow below the line.
+          float snow=snowAt(p.y);
+          float fleck=grain+.56*pool+.35*(f.g-.5);
+          float settle=smoothstep(.51,.93,N.y+.37*fleck);
+          float drift=smoothstep(-.13,.21,fleck+.42*snow-.17);
+          float depth=snow*settle*(.48+.49*drift);
           #ifdef TERRAIN
+            depth*=.68+.32*ground.r;
+            // Shelves collect powder but the broken dark beds stay visible.
+            depth*=1.-surfaceMix.b*(.12+.54*slope+.21*shale);
             #ifdef WALKING_PATHS
-              settle*=1.-.56*weight; // trampled ochre remains legible
+              float trampled=mask*min(1.,.49+.33*wear+.23*tread+.25*track.g);
+              depth*=1.-.96*trampled;
+              paperInk*=1.-snow*trampled*(.49-.22*tooth);
             #endif
-            settle*=.74+.26*ground.r;
           #else
-            // Broken windward streaks on the upright culms, not white posts.
-            if(abs(finish-7.)<.5) settle=max(settle,.72*smoothstep(.25,.91,tint.r+.24*grain));
+            // A fine wet rim, even from below the torii. The dark fascia
+            // underneath remains intact; this does not move a landing.
+            float lip=smoothstep(.43,.72,rimHeight+.35*fleck-.23*(1.-snow));
+            // The lantern's top ring also borders a downward-facing bevel.
+            depth=max(depth,.97*snow*lip*step(0.,N.y));
+            if(finish>8.5) depth*=.78+.16*drift;
+            depth*=1.-.46*plank; // foot-worn planks
           #endif
-          vec3 powder=mix(vec3(.37,.51,.64),vec3(1.,.98,.9),level);
-          paperInk=mix(paperInk,powder,snow*settle);
+          float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
+          vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
+          paperInk=mix(paperInk,powder,depth);
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);

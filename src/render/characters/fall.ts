@@ -148,7 +148,8 @@ export class DeathFall {
     scene.position.y += lift;
     scene.updateMatrixWorld(true);
     parts.sword.matrixWorld.makeScale(0, 0, 0);
-    parts.sash.matrixWorld.makeScale(0, 0, 0);
+    if (v.ninjaClass === 'bandit') parts.sash.matrixWorld.copy(parts.hips.matrixWorld);
+    else parts.sash.matrixWorld.makeScale(0, 0, 0);
     // Fold soft panels against the support plane. A rigid skirt otherwise
     // holds the entire back hundreds of millimetres above the ground.
     floor += lift * n.y;

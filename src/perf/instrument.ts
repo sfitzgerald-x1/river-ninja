@@ -15,6 +15,8 @@ import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
 import { InkHud } from '../ui';
 import { Probe, type Channel } from './probe';
+import { countRekeys } from './rekeys';
+import { describeError } from './window';
 
 /** Hooks a scripted run installs: it drives the player before each fixed step and the camera before each follow. */
 export interface Driver {
@@ -42,12 +44,16 @@ export interface Captured {
   driver: Driver | null;
   /** a driver hook threw: it is detached (the game keeps running) and the error is reported here */
   driverError(e: unknown): void;
+  /** Count program re-keys per material for a measurement window (src/perf/rekeys.ts): call the returned stop() in
+   *  `finally`; drop the returned map once reported. */
+  countRekeys(): () => Map<object, number>;
   /** called with the level just before the world renderer builds it (the stress generator adds decor here) */
   beforeWorldInit?: (level: Level) => void;
   onDriverError?: (e: unknown) => void;
 }
 
 const now = () => performance.now();
+
 type AnyFn = (this: unknown, ...a: unknown[]) => unknown;
 
 function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
@@ -70,11 +76,24 @@ function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
 const PHYSICS = ['querySolids', 'isFree', 'groundHeight', 'zonesAt', 'inZone', 'waterAt', 'moveAndCollide', 'raycast', 'lineOfSight'];
 
 export function instrument(probe: Probe): Captured {
-  const cap: Captured = { world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
+  const cap: Captured = { countRekeys, world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
     driverError(e) {
-      console.error('[perf] driver failed:', e);
+      // never throws: it runs inside the game loop's frame, before the loop schedules its next one
       cap.driver = null;
-      cap.onDriverError?.(e);
+      try {
+        console.error('[perf] driver failed:', describeError(e));
+      } catch {
+        /* a console that cannot print it */
+      }
+      try {
+        cap.onDriverError?.(e);
+      } catch (inner) {
+        try {
+          console.error('[perf] driver-failure reporter threw:', describeError(inner));
+        } catch {
+          /* nothing left to report with */
+        }
+      }
     },
   };
 
@@ -106,7 +125,11 @@ export function instrument(probe: Probe): Captured {
         const frameMs = lastFrameTs < 0 ? 16.7 : ts - lastFrameTs;
         lastFrameTs = ts;
         probe.endFrame(frameMs, cap.renderer?.info as never);
-        cap.driver?.afterFrame?.(frameMs);
+        try {
+          cap.driver?.afterFrame?.(frameMs);
+        } catch (e) {
+          cap.driverError(e); // never let a driver hook escape the game loop (it would stop scheduling frames)
+        }
       },
     };
     return origStart.call(this);
