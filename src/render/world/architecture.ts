@@ -1,0 +1,322 @@
+import * as T from 'three';
+import type { Decor, Solid } from '../../core/contract';
+import { Rng } from '../../core/math';
+
+const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
+const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
+const shaft16=new T.CylinderGeometry(.5,.5,1,16);
+const round=new T.CylinderGeometry(.5,.5,1,8), point=new T.CylinderGeometry(.016,.5,1,7);
+const bead=new T.IcosahedronGeometry(.5,0), silk=new T.SphereGeometry(.5,8,4);
+const clasp=new T.CylinderGeometry(.5,.5,1,8,1,true);
+
+/** One continuous hip from a swept drip edge to the ridge. The long slopes
+ * and the triangular ends share the very same corner curve. */
+function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
+  const xyz:number[]=[], index:number[]=[];
+  const ridge=Math.max(0,(width-depth)*.49), cols=12, rows=Math.ceil((upper-lower)*7);
+  for(let side=0;side<4;side++) {
+    const base=xyz.length/3, end=side%2, sign=side<2?1:-1;
+    for(let j=0;j<=rows;j++) for(let i=0;i<=cols;i++) {
+      const u=i*2/cols-1, v=lower+(upper-lower)*j/rows;
+      const x=(end?1:u)*(width*.5*(1-v)+ridge*v);
+      const z=(end?-u:1)*depth*.5*(1-v);
+      const y=rise*(v*(.34+.66*v)+.23*u**4*(1-v)**2);
+      xyz.push(sign*x,y,sign*z);
+      if(i && j) {
+        const k=base+j*(cols+1)+i;
+        index.push(k-cols-2,k,k-1,k-cols-2,k-cols-1,k);
+      }
+    }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setIndex(index);
+  return g;
+}
+
+/** Local-space kit. Forms bakes these into the same spatial ink batches as
+ * ordinary houses; even the individual cusps and pendants cost no draws. */
+export abstract class Architecture {
+  protected yaw=0;
+  protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
+  protected abstract add(g:T.BufferGeometry,c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
+
+  // Bend a single fascia rather than overlapping coplanar box segments.
+  private sweep(color:string,y:number,z:number,w:number,h:number,d:number,lift:number,curve=4) {
+    const band=new T.BoxGeometry(w,h,d,12), p=band.attributes.position;
+    for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+lift*(p.getX(i)*2/w)**curve);
+    this.add(band,color,0,y,z,1,1,1); band.dispose();
+  }
+
+  private roof(y:number,w:number,d:number,h:number,trim:string) {
+    const lip=Math.min(.21,h*.125);
+    const skin=hip(w,d,h,0,1);
+    this.add(skin,slate,0,y,0,1,1,1);
+    // Give the upturned corners a dark soffit when seen from the stairs.
+    skin.index!.array.reverse();
+    this.add(skin,ink,0,y-lip,0,1,1,1); skin.dispose();
+    const yaw=this.yaw;
+    for(let face=0;face<4;face++) {
+      this.yaw=yaw+face*Math.PI/2;
+      const span=face%2?d:w, z=(face%2?w:d)*.5;
+      const n=Math.min(24,Math.max(8,Math.ceil(span/.78)));
+      this.sweep(ink,y-lip*.5,z,span+.05,lip+.02,.14,h*.23);
+      this.sweep(trim,y-lip*.38,z+.076,span+.05,lip*.21,.025,h*.23);
+      for(let j=0;j<n;j+=2) {
+        const u=(j+.5)*2/n-1, dy=h*.23*u**4;
+        const tilt=Math.atan(h*1.84*u**3/span);
+        this.box('#764737',u*span*.5,y+dy-lip*1.22,z-.19,.14,lip*.63,.49,tilt);
+      }
+    }
+    this.yaw=yaw;
+    const rw=Math.max(.24,(w-d)*.98);
+    this.box(ink,0,y+h,0,rw+.57,lip*1.55,.39);
+    this.box(trim,0,y+h+lip*.8,0,rw+.71,lip*.26,.24);
+    for(const side of [-1,1]) {
+      const x=side*(rw/2+.31);
+      this.box(ink,x,y+h+.14,0,.68,.23,.41,side*.52);
+      this.add(point,trim,x+side*.19,y+h+.42,0,.27,.54,.31,-side*.39);
+    }
+  }
+
+  private pendant(x:number,top:number,z:number,k:number,c=lamp) {
+    this.add(silk,c,x,top-.6*k,z,.61*k,.83*k,.61*k);
+    for(const f of [.24,.96]) this.add(clasp,ink,x,top-f*k,z,.4*k,.088*k,.4*k);
+    this.box(gold,x,top-.11*k,z,.04*k,.28*k,.04*k);
+    this.box(cinnabar,x,top-1.13*k,z,.068*k,.33*k,.068*k);
+  }
+
+  private facade(y:number,w:number,h:number,d:number,red:boolean,blue:boolean) {
+    const body=blue?'#344660':red?'#982621':ink, pillar=blue?'#546275':red?cinnabar:lacquer;
+    this.box(body,0,y+h*.5,0,w,h,d);
+    const yaw=this.yaw;
+    for(let face=0;face<4;face++) {
+      this.yaw=yaw+face*Math.PI/2;
+      const span=face%2?d:w, z=(face%2?w:d)*.5, bays=Math.max(3,2*Math.floor(span/5.8)+1);
+      if(span<1.5) continue;
+      const pitch=(span-.26)/bays, top=y+h;
+      for(let j=0;j<=bays;j++) {
+        const x=(j-bays/2)*pitch;
+        this.add(clasp,pillar,x,y+h*.49,z-.086,.36,h*.98,.36);
+        for(const f of [.085,.78]) this.add(clasp,gold,x,y+h*f,z-.086,.38,.084,.38);
+        for(let k=0;k<3;k++) this.box(k===1?pillar:body,x,top-.59+.192*k,z+.18*k,.66+k*.38,.19,.49+.28*k);
+        if(j===bays) continue;
+        const cx=x+pitch/2, door=j===(bays-1)/2;
+        this.box(door?pillar:screen,cx,y+h*.45,z,pitch-.31,h*(door?.89:.52),.071);
+        this.box(body,cx,y+h*.42,z+.05,.072,h*.73,.08);
+        if(door) {
+          for(const side of [-1,1]) this.add(bead,gold,cx+side*.18,y+h*.39,z+.11,.19,.19,.09);
+        } else if(face%2===0 && j%2===0) this.pendant(cx,top-.35,z+.66,Math.min(h*.37,1.37),blue?'#93cbed':lamp);
+      }
+      for(const f of [.1,.73,.91]) this.box(pillar,0,y+h*f,z+.022,span,.14,.13);
+      this.box(blue?'#a1bfd3':gold,0,top-.14,z+.18,span+.33,.066,.38);
+    }
+    this.yaw=yaw;
+  }
+
+  // Bell-shaped porch gable. Two mirrored cheeks descend into a slight
+  // kick at each end; the copper chrysanthemum sits over the entry bay.
+  private porch(y:number,z:number,w:number,red:boolean) {
+    const h=w*.27;
+    for(const sign of [-1,1]) {
+      const lift=(u:number)=>h*(.8*Math.exp(-5*u*u)+.18*u**6);
+      for(let i=0;i<12;i++) {
+        const x=(i+.5)/12, rise=lift(x);
+        const a=sign*Math.atan(24*(lift((i+1)/12)-lift(i/12))/w);
+        const width=w/24/Math.cos(a)+.014;
+        this.box(red?'#ae3222':ink,sign*x*w*.5,y+rise*.5,z,w/24+.01,rise+.14,.37);
+        this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
+        this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
+      }
+      this.pendant(sign*w*.38,y,z,1.14);
+    }
+    this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
+    for(let i=0;i<12;i++) {
+      const a=i*Math.PI/6, r=h*.126;
+      this.add(bead,gold,r*Math.cos(a),y+h*.33+r*Math.sin(a),z+.21,r*1.43,r*.58,.088,a);
+    }
+    this.add(bead,gold,0,y+h*.33,z+.22,h*.19,h*.19,.11);
+  }
+
+  private hall(w:number,h:number,d:number,red:boolean,small:boolean,blue=false,open=false) {
+    const trim=blue?'#a1bbcb':gold;
+    if(!open) this.facade(0,w,h,d,red,blue);
+    else {
+      // Only a ceiling slab. The authored columns, doors, beams and walls
+      // define all interior clearance; never fill the fight room with a box.
+      this.box(ink,0,h*.5,0,w,h,d);
+      for(let x=-w*.5+.43;x<w*.5;x+=1.06) this.box('#744032',x,0,0,.18,.13,d+.35);
+      for(let z=-d*.5+.29;z<d*.5;z+=2.12) this.box('#9a5931',0,-.07,z,w,.16,.22);
+      for(const side of [-1,1]) for(let j=-2;j<=2;j++) this.pendant(j*w*.173,-.15,side*(d*.5-1.33),1.24);
+    }
+    const storey=open?Math.min(9,w*.3):h;
+    const rise=Math.min(d*.34,storey*.82), eave=Math.min(2.3,storey*.36);
+    this.roof(h,w+eave*2,d+eave*2,rise,trim);
+    if(w>10 && !blue) {
+      const yaw=this.yaw;
+      for(const face of [0,Math.PI]) {
+        this.yaw=yaw+face;
+        this.porch(h-.36,d*.5+eave,Math.min(w*.45,8.8),red);
+      }
+      this.yaw=yaw;
+    }
+    if(small) return;
+    const upper=h+rise*.29, width=w*.67, depth=d*.62;
+    this.facade(upper,width,storey*.68,depth,red,blue);
+    this.roof(upper+storey*.68,width+eave*1.86,depth+eave*1.86,rise*1.16,trim);
+    const y=upper+storey*.68+rise*1.16;
+    this.add(round,ink,0,y+.96,0,.11,2.18,.11);
+    for(let i=0;i<7;i++) this.add(round,trim,0,y+.38+.21*i,0,.81-.084*i,.072,.81-.084*i);
+    this.add(point,gold,0,y+2,0,.26,.84,.26);
+  }
+
+  protected landmark(s:Solid,w:number,h:number,d:number) {
+    const r=new Rng(s.id);
+    switch(s.tag) {
+      case 'temple-hall': case 'shrine': case 'crimson-pavilion': case 'ronin-shrine':
+        if(d>w) this.yaw=Math.PI/2;
+        this.hall(Math.max(w,d),h,Math.min(w,d),s.tag==='crimson-pavilion',s.tag!=='temple-hall',s.tag==='ronin-shrine',s.material==='roof');
+        break;
+      case 'temple-pillar': case 'crimson-pillar': {
+        const roundPost=s.shape==='cylinder', shaft=roundPost?shaft16:null;
+        const sx=roundPost?Math.min(w,d):w, sz=roundPost?sx:d;
+        const c=s.tag==='temple-pillar'?lacquer:cinnabar;
+        const band=(tone:string,y:number,height:number,extra:number)=>{
+          if(shaft) this.add(shaft,tone,0,y,0,sx+extra,height,sz+extra);
+          else this.box(tone,0,y,0,sx+extra,height,sz+extra);
+        };
+        if(s.tag==='crimson-pillar') {
+          // Lantern window inset between full-width stones. All four faces
+          // are kick surfaces, so the recess is pigment only, not a void.
+          band('#554848',h*.06,h*.12,0);
+          band(c,h*.40,h*.56,0);
+          band(lamp,h*.79,h*.22,0);
+          band(slate,h*.95,h*.10,0);
+          const yaw=this.yaw;
+          for(let face=0;face<4;face++) {
+            this.yaw=yaw+face*Math.PI/2;
+            const span=face%2?sz:sx, depth=face%2?sx:sz;
+            for(const u of [-.36,0,.36]) {
+              const z=roundPost?depth*.5*Math.sqrt(1-4*u*u):depth*.5;
+              this.box(ink,span*u,h*.79,z,.071,h*.224,.054);
+            }
+          }
+          this.yaw=yaw;
+          for(const k of [.15,.65,.90,.974]) band(k===.90?ink:gold,h*k,.066,.045);
+        } else {
+          band(c,h*.5,h,0);
+          band(ink,h*.056,h*.111,.055);
+          for(const k of [.125,.15,.805,.853]) band(gold,h*k,.08,.045);
+          if(h>4) for(const side of [-1,1]) this.box(ink,0,h*.924,0,w*1.45,.18,d*1.05,side*.29);
+        }
+        break;
+      }
+      case 'temple-beam': {
+        if(d>w) this.yaw=Math.PI/2;
+        const span=Math.max(w,d), depth=Math.min(w,d);
+        // One unbroken top plane and a bright landing lip on both sides.
+        this.box(lacquer,0,h*.42,0,span,h*.84,depth);
+        this.box('#c68c51',0,h*.92,0,span,h*.16,depth);
+        for(const side of [-1,1]) {
+          this.box(gold,0,h*.8,side*depth/2,span,.041,.018);
+          for(let x=1.25;x<span;x+=3.25) this.box(ink,x-span/2,h*.42,side*depth/2,.16,h*.82,.022);
+        }
+        break;
+      }
+      case 'temple-screen':
+        if(d>w) this.yaw=Math.PI/2;
+        this.facade(0,Math.max(w,d),h,Math.min(w,d),false,false);
+        break;
+      case 'temple-floor': {
+        this.box('#4e3832',0,h*.45,0,w,h*.90,d);
+        const count=Math.ceil(d/.5);
+        for(let i=0;i<count;i++) this.box(r.pick(['#976f55','#83604a','#9e775e']),0,h*.95,(i+.5)*d/count-d/2,w,h*.1,d/count-.012);
+        break;
+      }
+      case 'temple-wall': case 'palisade': case 'temple-step': {
+        if(d>w) this.yaw=Math.PI/2;
+        const span=Math.max(w,d), depth=Math.min(w,d);
+        if(s.tag==='temple-wall') {
+          this.box('#6e7478',0,h*.22,0,span,h*.44,depth);
+          this.box('#f4eadd',0,h*.69,0,span,h*.5,depth);
+          this.box(slate,0,h*.97,0,span,h*.06,depth+.16);
+          for(let x=.21;x<span;x+=3.2) this.box(ink,x-span/2,h*.68,0,.16,h*.48,depth+.046);
+        } else if(s.tag==='palisade') {
+          const n=Math.max(1,Math.round(span/.46)), pitch=span/n;
+          this.box('#342b29',0,h*.39,0,span,h*.78,depth*.86);
+          for(let j=0;j<n;j++) {
+            const x=(j+.5)*pitch-span/2, tip=Math.min(.56,h*.21)*r.range(.53,1);
+            this.add(round,r.pick(['#593f30','#79604c','#4e3832']),x,(h-tip)/2,0,pitch*1.07,h-tip,depth);
+            this.add(point,'#b28758',x,h-tip/2,0,pitch,tip,depth*.97);
+          }
+          for(const f of [.27,.71]) this.box('#352c2b',0,h*f,0,span,.14,depth+.064);
+        } else {
+          const count=Math.ceil(span/1.7), pitch=span/count;
+          for(let j=0;j<count;j++) this.box(r.pick(['#a3a49e','#b0ada3','#919899']),(j+.5)*pitch-span/2,h/2,0,pitch-.009,h,depth);
+        }
+        break;
+      }
+      case 'grave': {
+        this.box('#465665',0,h*.13,0,w,h*.26,d);
+        this.box('#6d8390',0,h*.63,0,w*.93,h*.74,d*.91);
+        for(const side of [-1,1]) for(let j=0;j<6;j++) this.box(ink,r.range(-.08,.08)*w,h*(.44+j*.078),side*d*.46,w*r.range(.18,.41),.028,.032,r.range(-.41,.34));
+        break;
+      }
+      default: return false;
+    }
+    return true;
+  }
+
+  protected ornament(d:Decor) {
+    if(d.kind==='campfire' && d.tag==='brazier') {
+      // Position at the lip. The flames stay in the common fire batch.
+      this.add(round,ink,0,-.78,0,.98,.21,.98);
+      this.add(round,lacquer,0,-.46,0,.52,.58,.52);
+      this.add(round,gold,0,-.22,0,.71,.053,.71);
+      this.add(silk,ink,0,-.07,0,1.36,.43,1.36);
+      this.add(round,gold,0,.01,0,1.31,.09,1.31);
+    } else if(d.kind==='house' && d.tag==='bandit-tent') {
+      for(const side of [-1,1]) {
+        this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
+        for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
+      }
+      this.box('#4e3832',0,2.53,0,.14,.16,5.37);
+    } else if(d.kind==='pagoda' && d.tag==='temple-gate') {
+      for(const side of [-1,1]) for(const z of [-1,1]) {
+        const x=side*3.45;
+        this.add(round,lacquer,x,2.45,z,.73,4.9,.73);
+        this.add(round,ink,x,.37,z,.85,.74,.85);
+        this.box(gold,x,4.38,z,1.46,.17,1.35);
+        this.pendant(side*2.44,4.34,z*1.4,1.32);
+      }
+      this.box(ink,0,4.65,0,9.3,.64,3.5);
+      this.facade(4.84,8,2.33,3.1,false,false);
+      this.roof(4.9,12,6,1.77,gold); this.roof(7.27,10.4,5.4,2.09,gold);
+    } else if(d.kind==='stoneLantern') {
+      for(const [y,w,h] of [[.09,.8,.18],[.26,.55,.17],[.73,.31,.83],[1.17,.69,.17],[1.29,.78,.1],[1.91,.8,.12]])
+        this.add(round,stone,0,y,0,w,h,w);
+      this.box(d.tag==='ronin'?'#90cafa':lamp,0,1.59,0,.41,.53,.41);
+      for(const x of [-.2,.2]) for(const z of [-.2,.2]) this.box(ink,x,1.59,z,.085,.56,.085);
+      this.add(point,stone,0,2.04,0,1.19,.41,1.19);
+      this.add(bead,ink,0,2.29,0,.25,.28,.25);
+    } else if(d.kind==='torii') {
+      const red=d.tag==='ronin'?'#455568':cinnabar;
+      for(const side of [-1,1]) {
+        this.add(round,red,side*2,2.38,0,.38,4.76,.38,side*.045);
+        this.add(round,ink,side*2.09,.39,0,.46,.78,.46,side*.045);
+        this.box(ink,side*1.91,4.51,0,.64,.13,.63);
+      }
+      this.box(red,0,3.74,0,5.63,.24,.26);
+      this.box(ink,0,4.16,0,.68,1.02,.46);
+      for(const side of [-1,1]) this.add(bead,gold,0,4.17,side*.23,.32,.32,.038);
+      this.sweep(ink,4.97,0,7.24,.22,.69,.48);
+      this.sweep(red,4.75,0,7.04,.27,.43,.43);
+      this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
+      for(let j=-6;j<=6;j+=2) {
+        const u=j/6;
+        for(const side of [-1,1]) this.box('#f4eadd',u*1.79,3.15+.31*u*u+.068*side,0,.088,.163,.027,.57*side);
+      }
+    } else return false;
+    return true;
+  }
+}

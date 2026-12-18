@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder } from './boulder';
+import { Architecture } from './architecture';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
@@ -10,7 +11,7 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
+const finishes = new Map([[shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -35,15 +36,14 @@ const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms {
+export class Forms extends Architecture {
   private points: number[] = [];
   private indices: number[] = [];
   private colors: number[] = [];
   private origin = new T.Vector3();
-  private yaw = 0;
   private scale = 1;
 
-  private add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
+  protected add(g: T.BufferGeometry, color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     const a = g.attributes.position, base = this.points.length / 3, c = new T.Color(color);
     const mat = new T.Matrix4().makeRotationY(this.yaw).scale(new T.Vector3().setScalar(this.scale));
     mat.setPosition(this.origin);
@@ -66,7 +66,7 @@ export class Forms {
     else for (let i = 0; i < a.count; i++) this.indices.push(base + i);
   }
 
-  private box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
+  protected box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
     this.add(unit, color, x, y, z, w, h, d, tilt);
   }
 
@@ -161,6 +161,7 @@ export class Forms {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
+    if (this.landmark(s,w,h,d)) return;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
         const radius = Math.min(w, d) / 2;
@@ -355,6 +356,7 @@ export class Forms {
 
   decor(d: Decor, ground?: Heightfield) {
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
+    if (this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
@@ -401,19 +403,8 @@ export class Forms {
         }
         break;
       }
-      case 'torii':
-        for (const side of [-1, 1]) {
-          this.box('#aa3021', side * 2, 2.38, 0, .32, 4.76, .36, side * .045);
-          this.box(ink, side * 2.09, .4, 0, .44, .8, .42);
-          this.box(ink, side * 3, 5.08, 0, 1.38, .22, .69, .19 * side);
-        }
-        this.box(ink, 0, 4.97, 0, 5.1, .24, .69);
-        this.box('#b73424', 0, 4.72, 0, 6, .29, .41);
-        this.box('#a32c1b', 0, 3.74, 0, 5.63, .24, .26);
-        this.box(ink, 0, 4.20, 0, .68, 1.16, .46); break;
-      case 'stoneLantern': case 'lantern': {
-        const stoneLamp = d.kind === 'stoneLantern';
-        this.box(stoneLamp ? '#777e85' : ink, 0, 1, 0, .13, 2, .13);
+      case 'lantern': {
+        this.box(ink, 0, 1, 0, .13, 2, .13);
         this.box(ink, 0, 1.38, 0, .52, .11, .52);
         this.box(lamp, 0, 1.66, 0, .4, .52, .4);
         for (const x of [-.2, .2]) for (const z of [-.2, .2]) this.box(ink, x, 1.66, z, .042, .53, .042);
@@ -422,8 +413,10 @@ export class Forms {
       }
       case 'banner':
         this.box(ink, 0, 1.9, 0, .08, 3.8, .08);
-        this.box('#7c4034', .48, 2.24, 0, .94, 2.85, .04);
-        this.add(stone, ivory, .48, 2.62, 0, .38, .38, .07); break;
+        this.box(d.tag==='dragon'?'#be2821':'#7c4034', .48, 2.24, 0, .94, 2.85, .04);
+        if(d.tag==='dragon') {
+          for(let i=0;i<17;i++) this.add(stone,'#e29f42',.48+.22*Math.sin(.48*i),3.21-i*.096,0,.22-.008*i,.24,.083);
+        } else this.add(stone, ivory, .48, 2.62, 0, .38, .38, .07); break;
       case 'house': case 'pagoda': {
         const count = d.kind === 'house' ? 1 : 5;
         for (let i = 0; i < count; i++) {

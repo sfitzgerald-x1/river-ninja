@@ -34,7 +34,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
   return centers;
 }
 
-const small = (kind: Plant) => kind === 'grass' || kind === 'cover' || kind === 'reeds';
+const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds';
 
 // Flat clumps (including elevated solids) can still share their template. Cover
 // spreads at most (.19 + .49) * 1.3 * 1.2 m. Check every touched bilinear cell.
@@ -194,7 +194,9 @@ export class Grove {
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        plant(kind === 'grass' && d.tag === 'bush' ? 'bush' : kind, pos, scale, yaw, seed);
+        const plantKind = kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
+          d.tag === 'fern' ? 'fern' : 'grass';
+        plant(plantKind, pos, scale, yaw, seed);
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
@@ -258,6 +260,8 @@ export class Grove {
     this.eye.set(Infinity, Infinity, Infinity);
     return this.forest.meshes;
   }
+
+  reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
   update(view: T.Vector3 | T.PerspectiveCamera) {
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
