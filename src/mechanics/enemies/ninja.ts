@@ -3014,6 +3014,7 @@ export class NinjaActor implements EnemyActor {
     // included); a push may never shove the ninja into a hazard
     if (!this.dead) {
       const before = { ...this.pos };
+      const airborneBefore = !this.grounded;
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       // a squad-mate in a kinematic manoeuvre (hop, face, hang, mantle, drop-out) cannot yield its half: the walker
       // takes the whole correction, so nobody ends inside a pursuer's validated pose
@@ -3049,10 +3050,12 @@ export class NinjaActor implements EnemyActor {
           }
         }
       }
-      // …nor into a hazard, or over one (airborne too: a launched body's fall column), that it was not already in or
-      // above — judged against the pose from BEFORE separation (v5.3 follow-up; the phantom's fix): the horizontal push
-      // is undone, vertical motion is kept
-      if (this.pos.x !== before.x || this.pos.z !== before.z) {
+      // …and an AIRBORNE body (a launched blade) never into a hazard, or over one (its full-footprint fall column), that
+      // it was not already in or above — judged against the pose from BEFORE separation (v5.5 / v5.5b; the phantom's
+      // fix). Only for a body that was airborne before separation (a grounded one keeps the path below exactly): on a
+      // rejection the FULL pre-separation position is restored (x, y AND z — a separation step-up never survives the
+      // rollback); the vertical velocity is left alone
+      if (airborneBefore && (this.pos.x !== before.x || this.pos.y !== before.y || this.pos.z !== before.z)) {
         const prevBox = bodyBox({ pos: before, radius: R, height: H });
         const prevCol: Box3 = { min: { x: prevBox.min.x, y: footprintGround(ctx.physics, before), z: prevBox.min.z }, max: prevBox.max };
         const nowBox = bodyBox({ pos: this.pos, radius: R, height: H });
@@ -3060,6 +3063,7 @@ export class NinjaActor implements EnemyActor {
         const bad = ctx.physics.zonesAt(nowCol).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevCol));
         if (bad) {
           this.pos.x = before.x;
+          this.pos.y = before.y;
           this.pos.z = before.z;
         }
       }
