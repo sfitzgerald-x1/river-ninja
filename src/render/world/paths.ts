@@ -1,5 +1,6 @@
 import * as T from 'three';
-import type { Decor, LevelPath, Solid, TerrainData } from '../../core/contract';
+import type { Decor, Level, LevelPath, Solid, TerrainData } from '../../core/contract';
+import { riverSample } from '../../core/physics';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
@@ -76,8 +77,9 @@ class Stroke {
 
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
-  constructor(paths?: readonly LevelPath[]) {
+  constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
     if (!paths) return;
+    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
@@ -90,8 +92,19 @@ export class WalkingPaths {
       const total=distance.at(-1)!;
       for(let i=1;i<points.length;i++) {
         const s=(distance[i-1]+distance[i])*.5;
-        const feather=T.MathUtils.smoothstep(Math.min(s,total-s),0,3);
-        const wander=path.surface==='earth' ? feather*(.1*Math.sin(s*.39)+.05*Math.sin(s*.82)) : 0;
+        let wander=0;
+        if(path.surface==='earth') {
+          // Follow arc length, not knot index. Return to nominal width
+          // through the built crossings even mid-stroke (grove, ford).
+          const {x,z}=points[i];
+          let clearance=Infinity;
+          for(const {box:{min,max}} of crossings) {
+            const dx=Math.max(0,min.x-x,x-max.x),dz=Math.max(0,min.z-z,z-max.z);
+            clearance=Math.min(clearance,Math.max(dx,dz));
+          }
+          const taper=T.MathUtils.smoothstep(Math.min(s,total-s),1.5,4.8)*T.MathUtils.smoothstep(clearance,2,8);
+          wander=taper*.15*Math.sin(.316*s+.68*Math.sin(.14*s));
+        }
         this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander)));
       }
     }
@@ -105,11 +118,13 @@ export class WalkingPaths {
     return false;
   }
 
-  /** Re-seat only World's existing edging. Retain authored gaps; do not
-   * generate a second, evenly spaced string of stones beside the wash. */
+  /** Shift the authored marks with the pigment, preserving their spacing. */
   edging(d:Decor,ground:Heightfield) {
     const r=new Rng(d.seed^0x60cda),{x,z}=d.pos;
-    if(r.chance(.17)) return;
+    // New ascent edging is authored by height, already buried and
+    // spaced with gaps. Legacy diameter-based edging sits on grade.
+    const buried=d.pos.y<ground.height(x,z)-.03;
+    if(!buried && r.chance(.17)) return;
     let best:Stroke|undefined,depth=-Infinity;
     for(const s of this.strokes) {
       if(s.path.surface!=='earth' || x<s.minX-2 || x>s.maxX+2 || z<s.minZ-2 || z>s.maxZ+2) continue;
@@ -119,10 +134,46 @@ export class WalkingPaths {
     if(!best || depth< -1.4 || depth>.9) return;
     const a=best.path.points[best.i-1];
     const sign=Math.sign((x-a.x)*best.dz-(z-a.z)*best.dx);
-    const off=sign*(depth+r.range(.11,.46)),along=r.range(-.3,.3);
+    const diameter=buried ? T.MathUtils.clamp(d.scale*1.77,.38,.72) : d.scale*r.range(.7,1.18);
+    const off=sign*(depth+diameter*.5+r.range(.04,.19)),along=r.range(-.12,.12);
     const px=x+off*best.dz+along*best.dx,pz=z-off*best.dx+along*best.dz;
     if(this.overlaps(px,pz,.04)) return;
-    return {...d,scale:d.scale*r.range(.7,1.18),pos:{x:px,z:pz,y:ground.height(px,pz)}};
+    return {...d,scale:diameter,pos:{x:px,z:pz,y:ground.height(px,pz)}};
+  }
+
+  /** Keep the authored rows. Where their long gaps line up with the
+   * opening sight line, tuck in a few matching stones on dry, open verge. */
+  stones(level:Level,ground:Heightfield) {
+    const stones:Decor[]=[];
+    for(const d of level.decor) if(d.kind==='rock' && d.tag==='path-edge') {
+      const seated=this.edging(d,ground);
+      if(seated) stones.push(seated);
+    }
+    if(!stones.length) return stones;
+    const p=level.spawns.player, r=new Rng(level.backdrop.seed^0x4961);
+    const near=stones.filter(d=>Math.hypot(d.pos.x-p.x,d.pos.z-p.z)<34);
+    if(!near.length) return stones;
+    const canes=level.decor.filter(d=>d.kind==='bamboo' && Math.hypot(d.pos.x-p.x,d.pos.z-p.z)<34);
+    for(const s of this.strokes) {
+      const a=s.path.points[s.i-1];
+      if(s.path.id!=='grove' || Math.hypot(a.x-p.x,a.z-p.z)>30) continue;
+      for(const side of [-1,1]) {
+        const off=side*(s.radius+r.range(.35,.54));
+        const x=a.x+s.dz*off,z=a.z-s.dx*off;
+        if(near.some(d=>Math.hypot(d.pos.x-x,d.pos.z-z)<1.51)) continue;
+        if(this.overlaps(x,z,.31) || ground.normal(x,z).y<.94) continue;
+        if(canes.some(d=>Math.hypot(d.pos.x-x,d.pos.z-z)<.47)) continue;
+        if(level.solids.some(({box:{min,max}})=>x>min.x-.4 && x<max.x+.4 && z>min.z-.4 && z<max.z+.4)) continue;
+        if(level.rivers.some(river=>{
+          const q=riverSample(river,x,z);
+          return q && q.dist<q.halfWidth+.42;
+        })) continue;
+        const stone:Decor={kind:'rock',tag:'path-edge',id:-1-stones.length,seed:r.int(1,100000),
+          pos:{x,z,y:ground.height(x,z)},yaw:r.range(0,6.28),scale:r.range(.5,.65)};
+        stones.push(stone);near.push(stone);
+      }
+    }
+    return stones;
   }
 
   /** Bake only the stroke bounds, once. Max-union is independent of order

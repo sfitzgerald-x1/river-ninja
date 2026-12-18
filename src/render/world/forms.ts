@@ -744,12 +744,25 @@ export class Forms extends TollKit {
         let sink=0;
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
-        if(edging && r.chance(.25)) sink+=this.scale*r.range(.06,.14);
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
+        const flake=boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose');
+        if(edging) {
+          // Sun-bleached planes above a dark, stained waterline. Bake
+          // variation into the usual batch rather than another material.
+          const {position}=flake.attributes;
+          const patina=new T.BufferAttribute(new Float32Array(position.count*3),3);
+          flake.setAttribute('patina',patina);
+          const c=new T.Color(r.pick(['#d4ceba','#b3b7b4','#dacfb9','#bcbcb2']));
+          for(let j=0;j<position.count;j++) {
+            const v=T.MathUtils.smoothstep(position.getY(j),.32,.85)*r.range(.68,1.06)+.08;
+            patina.setXYZ(j,v*c.r,v*c.g,v*c.b);
+          }
+        }
+        this.add(flake,edging?ink:shale,0,-.29,0,1,1,1);
+        flake.dispose();
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
+          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .67 : .38));
         }
         break;
       }

@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
+import { ambushScreen } from './thicket';
 
-export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
+export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern' | 'thicket';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -282,6 +283,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       }
     }
   }
+  else if (kind === 'thicket') ambushScreen(g);
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {
       const size = r.range(.25,.49), a = i * 2.4;

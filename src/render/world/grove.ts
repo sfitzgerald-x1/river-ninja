@@ -10,6 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
+import { screenPlant } from './thicket';
 import { frost, snowBand } from './snow';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
@@ -223,6 +224,10 @@ export class Grove {
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
+      if (screenPlant(level,d)) {
+        plant('thicket',pos,scale,yaw,seed);
+        continue;
+      }
       if (kind === 'reeds' && terrain.normal(pos.x, pos.z).y < .66) continue;
       // The draped cover below supersedes decorative tufts in the same volume.
       if (kind === 'grass' && d.tag !== 'bush' && d.tag !== 'shrub' && coverZones.some(({ box: { min, max } }) =>
