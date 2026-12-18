@@ -4,7 +4,8 @@ import { inkUniforms, inkWash } from '../ink';
 import { glint, streak } from './brush';
 
 // Stamp values also classify the ballistic particles; only soft washes, highlights and spills need masks.
-export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark }
+// Ghost is a volume-only particle. Its otherwise unused atlas slot holds the phantom's torn silhouette.
+export const enum Stamp { Bead, Brush, Mist, Star, Ghost, Spill, Shard, Spark, Rift = Ghost }
 const tau = Math.PI * 2;
 
 function paper(w: number, h: number) {
@@ -26,6 +27,32 @@ function spatter(c: CanvasRenderingContext2D, rand: Rng, radius: number, beads: 
   }
 }
 
+/** A heavy downstroke, bent bristles and spatters pulled along its flanks. */
+function rift(c: CanvasRenderingContext2D) {
+  const rand = new Rng(1044);
+  for (let i = 0; i < 68; i++) {
+    const edge = i % 2 ? 1 : -1;
+    const from = i ? rand.range(0, 0.48) : 0, end = i ? rand.range(0.63, 1) : 1;
+    const rake = i ? rand.range(0.65, 1.53) * edge : 0;
+    const width = i ? rand.range(0.003, 0.095) : 0.93;
+    const bend = rand.range(-22, 22);
+    c.globalAlpha = i ? rand.range(0.46, 1) : 1;
+    c.beginPath();
+    for (let side = -1; side <= 1; side += 2) {
+      for (let j = 0; j <= 48; j++) {
+        const u = (side < 0 ? j : 48 - j) / 48, t = from + u * (end - from);
+        const pressure = 4 * t * (1 - t);
+        const x = 20 * Math.sin(6 * t) + pressure * (50 * rake + bend * (1 - t));
+        c.lineTo(x + side * width * 54 * Math.sin(Math.PI * u) ** 1.17 + rand.range(-1.7, 1.7), 244 * t - 122);
+      }
+    }
+    c.fill();
+  }
+  for (let i = 0; i < 130; i++) {
+    c.beginPath(); c.arc(rand.range(-114, 114), rand.range(-105, 112), rand.range(0.5, 3.5), 0, tau); c.fill();
+  }
+}
+
 function atlas() {
   const c = paper(1024, 512), rand = new Rng(227);
   for (let tile = 0; tile < 8; tile++) {
@@ -43,6 +70,7 @@ function atlas() {
         }
         break;
       case Stamp.Star: glint(c, 0, 0, 107, 'white'); break;
+      case Stamp.Rift: rift(c); break;
       case Stamp.Spill:
         spatter(c, rand, 39, 82);
         for (let i = 0; i < 17; i++) {

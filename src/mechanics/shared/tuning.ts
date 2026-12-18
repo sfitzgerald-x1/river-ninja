@@ -17,16 +17,23 @@ export const MOVE = {
   walkSpeed: 3.5, // analog stick < 0.5
   runSpeed: 8.5,
   sprintSpeed: 12.5,
-  /** Sprint starts when `sprint` (X) is down, or `dodge` (Shift) has been held this long; the dodge itself fires on the PRESS. */
+  /**
+   * Sprint lasts only while its key is held: `sprint` (X) down, or `dodge` (Shift) held at least this long — the Shift
+   * PRESS is the dodge roll at once, and the hold becomes sprint when the roll ends. No latch.
+   */
   sprintHold: 0.2,
-  /** Once sprinting, the sprint stays latched after the key is released while move input stays above this magnitude. */
-  sprintLatchInput: 0.7,
-  sprintGrace: 0.3, // s the move input may dip below sprintLatchInput (or the body may be on a wall / in a mantle) before the latch drops; airtime with the stick held never drops it
+  sprintAccel: 18, // m/s² from run to sprint speed (≈ 0.22 s); only while the stick is within carveMaxDeg of the velocity
+  sprintReleaseDecel: 30, // m/s² brake back to run speed after the key is released on the ground (≈ 0.13 s)
+  // carve: from carveMinSpeedFrac × runSpeed up, a stick change of at most carveMaxDeg rotates the velocity toward the
+  // stick at sprintCarveRate with the speed kept; a larger change brakes at groundAccel and turns ('skid')
+  sprintCarveRate: 15, // rad/s
+  carveMaxDeg: 120,
+  carveMinSpeedFrac: 0.9,
   groundAccel: 60,
   groundDecel: 70,
   overspeedDecel: 10, // ground speed above the current cap (after a slide, wall run, wall jump, dodge) bleeds off at this rate instead of braking
   turnRate: 16, // rad/s the body yaw follows the velocity direction (dampAngle rate)
-  sprintTurnRate: 9,
+  sprintTurnRate: 9, // rad/s body-yaw steering where the velocity is not carved (water run)
   skidSpeed: 9, // reversing (> 120° input change) above this speed shows 'skid' ≤ 0.15 s
   stepHeight: 0.4, // passed to moveAndCollide
   snapDown: 0.3,
@@ -147,6 +154,23 @@ export const MOVE = {
   faceTurnRate: 18,
 } as const;
 
+/**
+ * Steep-slope slide (plan §2): a body resting on terrain steeper than core's MAX_WALK_SLOPE_DEG is not grounded — it
+ * slides down the fall line (mode 'air', anim 'slide'), cannot jump off it and refreshes nothing.
+ */
+export const STEEP = {
+  friction: 0.3, // × g·cos θ against the slide
+  drag: 2.5, // 1/s: terminal surface speed = g·(sin θ − friction·cos θ) / drag ≈ 9.2 m/s at 60°, 10.7 at 70°
+  steerAccel: 10, // m/s² sideways (across the fall line)
+  sideMax: 3, // m/s sideways cap
+  noiseSpeed: 3, // sliding faster than this makes run noise (unless the directive is quiet)
+  followMaxVy: 18, // m/s: the downward speed may be extended this far to follow the next step's footprint support; more is a real drop
+  followMargin: 0.1, // m/s
+  graceTicks: 2, // missed contact frames the slide survives while still descending…
+  graceGap: 0.25, // …with the support this close below the feet
+  boxTol: 0.02, // m: a solid top this close to the feet counts as support even where core reports the terrain
+} as const;
+
 export const PLAYER = {
   maxHp: 5,
   hitstun: 0.25, // s without control after a hit
@@ -190,8 +214,8 @@ export const COMBAT = {
   softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
-  lockRange: 22,
-  lockBreakRange: 28,
+  lockRange: 30, // Q acquires within this 3D distance — covers the archers' band (ARCHER.maxRange)
+  lockBreakRange: 36, // an acquired lock is kept out to here (hysteresis)
   lockMaxAngle: 30 * D, // candidate must be within this angle of the camera's view direction
   lockLoseSight: 2, // s without line of sight before the lock drops
   lockRetargetRange: 10, // when the locked target dies, jump to the best target within this range (else unlock)
@@ -235,6 +259,7 @@ export const FEEL = {
   assassination: { scale: 0.15, duration: 0.18, trauma: 0.3 },
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
+  enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
@@ -316,7 +341,7 @@ export const NINJA = {
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
   throwTokens: 1,
-  ringRadius: 3.5, // waiting attackers circle the player at this radius, spread around the ring (flanking)
+  ringRadius: 4.5, // waiting attackers hold a ring at least this far from the player, outside sword reach (enemies use max(this, COMBAT.softRange + body radius + margin))
   corpseTime: 3,
 } as const;
 
@@ -350,7 +375,7 @@ export const ARCHER = {
   cooldownMax: 3.2,
   shotSpacing: 0.8, // s between two arrows of the same squad arriving at the player
   arrowSpeed: 34,
-  arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.4 m drop at 20 m (the archer compensates)
+  arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.7 m drop at 20 m (the archer compensates)
   arrowGravity: 12,
   arrowLife: 1.6,
   arrowRadius: 0.12,

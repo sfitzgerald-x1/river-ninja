@@ -5,7 +5,7 @@ import { CROUCH_HEIGHT, FIXED_DT } from '../../core/contract';
 import { yawOf } from '../../core/math';
 import type { MotorMode } from '../shared/player';
 import { MOVE } from '../shared/tuning';
-import { jumpOnto, rig, type InputSpec } from './testkit';
+import { jumpOnto, rig, type InputSpec, onTop, reach } from './testkit';
 
 const EAST = -Math.PI / 2; // camera yaw whose forward is −X
 const WEST_TO_EAST = Math.PI / 2; // forward +X
@@ -16,7 +16,7 @@ describe('walls', () => {
     let dir = 1; // +1: heading for the +X wall (inner face x = −41)
     let wallJumps = 0;
     const steps = r.until(
-      () => r.p.motor.grounded && r.p.pos.y > 9.9,
+      () => onTop(r, 10), // standing ON a shaft wall top
       (i) => {
         const m = r.p.motor;
         const pressed: Action[] = i === 0 ? ['jump'] : [];
@@ -86,10 +86,10 @@ describe('walls', () => {
   it('wall run up + ledge grab + mantle tops the 5 m wall from the ground', () => {
     const r = rig({ x: 39, y: 0, z: 85 }, { yaw: EAST });
     const modes = new Set<MotorMode>();
-    r.until(() => r.p.motor.grounded && r.p.pos.y > 4.9, () => {
+    reach(r, () => onTop(r, 5, (s) => s.tag === 'wall'), () => {
       modes.add(r.p.motor.mode);
       return { down: ['forward', 'sprint'], yaw: EAST };
-    }, 200);
+    }, 200, 'on top of the 5 m wall-run wall');
     expect([...modes]).toEqual(expect.arrayContaining(['wallRun', 'ledgeHang', 'mantle']));
     expect(r.p.pos.y).toBeCloseTo(5, 1);
     expect(r.p.pos.x).toBeLessThan(34);
@@ -116,13 +116,13 @@ describe('climbing + ledges', () => {
     const r = rig({ x: 15, y: 0, z: 76 });
     let climbed = false;
     let sawClimbDir = false;
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 11.9, (i) => {
+    const n = reach(r, () => onTop(r, 12), (i) => {
       if (r.p.motor.mode === 'climb') {
         climbed = true;
         if (r.p.view().climbDir?.y === 1) sawClimbDir = true;
       }
       return jumpOnto()(i); // jump onto the cliff (climbs attach only from the air)
-    }, 600);
+    }, 600, 'standing on the cliff top / plateau (y 12)');
     expect(n).toBeGreaterThan(0);
     expect(climbed).toBe(true);
     expect(sawClimbDir).toBe(true);
@@ -261,7 +261,7 @@ describe('flow run', () => {
       for (; seenJumps < js.length; seenJumps++) note(`jump:${js[seenJumps].kind}`);
     };
     const done = r.until(
-      () => phase === 4 && r.p.motor.grounded && r.p.pos.y > 4.9,
+      () => phase === 4 && onTop(r, 5),
       (i) => {
         const m = r.p.motor;
         const a = r.p.view().anim;

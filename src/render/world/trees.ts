@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush';
+export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'thicket' | 'grass' | 'cover' | 'reeds' | 'bush';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -90,10 +90,10 @@ class Strokes {
   }
 }
 
-function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
+function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, autumn: boolean) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
   const greens = ['#32393c', '#566365', '#616c72', '#414747'];
-  const pinks = ['#faaca0', '#ee807b', '#ffd2bd', '#ed968e'];
+  const pinks = autumn ? ['#ed6927','#c1361f','#f79522','#932918'] : ['#faaca0', '#ee807b', '#ffd2bd', '#ed968e'];
   const crown = (p: T.Vector3, size: number) => {
     const tone = () => fine.pick(blossom ? pinks : greens);
     if (blossom) {
@@ -174,7 +174,7 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
  * a few pixels; keep a coloured silhouette without the near branch skeleton. */
 export function horizonCrown(kind: Plant) {
   const g = new Strokes(false, new Rng(218));
-  const bamboo = kind === 'bamboo', tint = kind === 'blossom' ? '#faa397' : '#424e51';
+  const bamboo = kind === 'bamboo', tint = kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
   for (let j = 0; j < 3; j++) {
     const p = radial(j * 2.4, bamboo ? .12 : .44, 3.65 + j * 1.34);
     const size = bamboo ? 1.46 : 3.06 - j * .44;
@@ -185,10 +185,27 @@ export function horizonCrown(kind: Plant) {
 
 export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
-  if (kind === 'pine' || kind === 'blossom') pine(g, r, kind === 'blossom', variant === 3);
+  if (kind === 'pine' || kind === 'blossom' || kind === 'maple') pine(g, r, kind !== 'pine', variant === 3, kind === 'maple');
   else if (kind === 'bamboo') {
     if (variant === 3) g.stem(new V(0,1.4,0), new V(0,6.82,0), .056, .029, '#4b5350');
     cane(g, r, variant === 3);
+  }
+  else if (kind === 'thicket') {
+    // Fine hollow stalks and layered sprays, not additional climbable trunks.
+    // Keep a gap at eye level; leaf fans frame the path above and below it.
+    for (let i = 0; i < 3; i++) {
+      const base = radial(i * 2.4, .19, -.36);
+      const step = radial(i * 2.4, r.range(.025, .086), r.range(.74,.94));
+      g.stem(base, base.clone().addScaledVector(step, 9), .045, .023, '#455b4c', near ? 5 : 3);
+      for (let j = 1; j <= 9; j++) {
+        const node = base.clone().addScaledVector(step, j);
+        if (near) g.stem(node, node.clone().add(new V(0,.033,0)),.057,.05,'#212823',4);
+        if (j === 3 || j % 2 === i % 2) continue;
+        const a = j * 2.4 + i, tip = node.clone().add(radial(a, .45, .15));
+        if (near) g.stem(node, tip, .022, .009, '#304337', 3);
+        g.fan(tip, j < 3 ? .29 : .44, j < 3 ? '#2f493f' : '#577360', a, .72);
+      }
+    }
   }
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {

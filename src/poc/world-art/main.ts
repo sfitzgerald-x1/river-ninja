@@ -100,6 +100,16 @@ function dressStudy() {
 }
 
 if (!valley) dressStudy();
+// Preview isolated seasonal placements without changing the integrated level.
+if (valley === 'autumn') {
+  const trees = [[-49,-264,.84],[-60,-259,1.14],[-51,-254,.91],[-62,-264,.78],[-48,-261,1.22],[-59,-253,.94]];
+  trees.forEach(([x,z,scale], i) => level.decor.push({
+    id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: 422+i,
+  }));
+}
+if (valley === 'thicket') level.zones.push({ id: 800018, kind: 'thicket', box: {
+  min: { x: 42, y: 0, z: -5 }, max: { x: 63, y: 12, z: 23 },
+} });
 // Optional fixture for pre-gate valley revisions, where entrance 0 is the throat.
 if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= fort.entrances[0];
 world.init(level, stage.scene, stage.renderer);
@@ -163,7 +173,8 @@ function frame(x: number, y: number, z: number, yaw: number, pitch: number, fov:
 }
 // Gameplay-scale route inspection: the real, unmodified Level and chase rig.
 const stops: Record<string, [number, number, number, number]> = {
-  spawn: [-55, -268, 0, -.25], village: [-59, -248, -.4, -.16],
+  spawn: [-55, -268, 0, -.25], cherry: [-53.63, -272.975, .7854, .064],
+  village: [-59, -248, -.4, -.16],
   river: [32, -225, .58, -.21], bridge: [-12, -5, 1.32, -.2],
   terraces: [-78, -136, .14, -.14], trunks: [-90, -42, 0, .075],
   bamboo: [45, -5, 1.3, .015], canes: [52, 2, 0, .085],
@@ -174,6 +185,8 @@ const physics = valley ? new PhysicsWorld(level) : null;
 let stop = 0;
 function visit(name: string) {
   overlay.classList.add('hidden');
+  if (name === 'autumn') return frame(-54, terrain.height(-54,-272)+1.83, -272, .04, .214, 68);
+  if (name === 'thicket') name = 'canes';
   if (name === 'vista') return frame(-47, 65, -53, .83, -.43, 65);
   stop = Math.max(0, Object.keys(stops).indexOf(name));
   const [x, z, yaw, pitch] = Object.values(stops)[stop];

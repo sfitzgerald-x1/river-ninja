@@ -5,7 +5,9 @@ import { createInkMaterial } from '../../render/ink';
 /** An isolated material swatch on the game's real UAL rig, not a second character renderer.
  * Scrub the clip between strides to compare skin shading with the grove behind it. */
 export async function swatch() {
-  const gltf = await new GLTFLoader().loadAsync('/models/ual-body.glb');
+  const base = import.meta.env.BASE_URL;
+  const models = base === './' ? new URL(/* @vite-ignore */ '../models/', import.meta.url).href : `${base}models/`;
+  const gltf = await new GLTFLoader().loadAsync(`${models}ual-body.glb`);
   const rig = gltf.scene;
   const clothes = createInkMaterial({ color: '#343741', shadowColor: '#080810', scale: 1.17, strength: 1.3 });
   const dark = createInkMaterial({ color: '#191a1e', shadowColor: '#030406' });

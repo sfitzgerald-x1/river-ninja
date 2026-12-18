@@ -76,6 +76,69 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.x).toBeLessThan(31.5);
   });
 
+  it('cannot walk up a steep slope at ANY slope orientation, approach angle or speed, but still climbs walkable slopes', () => {
+    // ramp rising along direction `dir` (radians, in x/z), capped at 12 m
+    const ramp = (grade: number, dir: number): Level => {
+      const l = flat();
+      const cx = Math.cos(dir);
+      const cz = Math.sin(dir);
+      return { ...l, solids: [], terrain: terrainFromFn(-40, -40, 0.5, 161, 161, (x, z) => Math.min(12, Math.max(0, (x * cx + z * cz - 2) * grade))) };
+    };
+    const run = (w: PhysicsWorld, yaw: number, speed: number, steps: number) => {
+      const b = body(0, 0, 0);
+      let grounded = true;
+      let peak = 0;
+      for (let i = 0; i < steps; i++) {
+        b.vel.x = Math.cos(yaw) * speed;
+        b.vel.z = Math.sin(yaw) * speed;
+        b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+        grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+        peak = Math.max(peak, b.pos.y);
+      }
+      return peak;
+    };
+    for (const deg of [52, 55, 60, 70]) {
+      const grade = Math.tan((deg * Math.PI) / 180);
+      for (const dir of [0, Math.PI / 8, Math.PI / 4, (3 * Math.PI) / 8]) {
+        const w = new PhysicsWorld(ramp(grade, dir));
+        for (const speed of [3, 8.5, 12.5]) {
+          for (const off of [0, 0.4, -0.4, 0.8]) {
+            // straight up the fall line and at angles to it (the diagonal case the per-axis probe used to miss)
+            expect(run(w, dir + off, speed, 180), `${deg}° slope facing ${dir.toFixed(2)} rad, yaw +${off}, ${speed} m/s`).toBeLessThan(0.7);
+          }
+        }
+      }
+    }
+    // walkable slopes (35°, 45°) stay climbable at every orientation
+    for (const deg of [35, 45]) {
+      for (const dir of [0, Math.PI / 4]) {
+        const w = new PhysicsWorld(ramp(Math.tan((deg * Math.PI) / 180), dir));
+        expect(run(w, dir, 6, 150), `${deg}° walkable, facing ${dir.toFixed(2)}`).toBeGreaterThan(5);
+      }
+    }
+  });
+
+  it('raycast never skips a terrain crest that lies between march samples (grid-line crest, flat shots)', () => {
+    // a 1 m ridge on the grid line z = 20, flat elsewhere
+    const l = { ...flat(), solids: [], terrain: terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (Math.abs(z - 20) < 0.01 ? 1 : 0)) };
+    const w = new PhysicsWorld(l);
+    // both endpoints are above the terrain at their own x/z, the crest between them is not
+    const h = w.raycast({ x: 0.3, y: 0.99, z: 19.7 }, { x: 0.3, y: 0.99, z: 20.4 });
+    expect(h).not.toBeNull();
+    expect(h!.point.z).toBeGreaterThan(19.7);
+    expect(h!.point.z).toBeLessThanOrEqual(20.0001);
+    // diagonal across cells: the bilinear surface can peak inside a cell; a ray grazing just below that peak hits
+    const l2 = { ...flat(), solids: [], terrain: terrainFromFn(-40, -40, 1, 81, 81, (x, z) => ((x === 5 && z === 5) || (x === 6 && z === 6) ? 1 : 0)) };
+    const w2 = new PhysicsWorld(l2);
+    expect(w2.raycast({ x: 5.0, y: 0.95, z: 5.0 - 0.6 }, { x: 5.0, y: 0.95, z: 5.0 + 0.6 })).not.toBeNull();
+    // and a ray above everything still misses
+    expect(w.raycast({ x: 0.3, y: 1.01, z: 19.7 }, { x: 0.3, y: 1.01, z: 20.4 })).toBeNull();
+    // the test level hill: the reviewer's repro (an arrow at 34 m/s across the 5.98 m crest at z = 20)
+    const tl = new PhysicsWorld(makeTestLevel());
+    const from = { x: 34, y: 5.975033, z: 19.72 };
+    if (tl.terrainHeight(34, 20) > from.y) expect(tl.raycast(from, { x: 34, y: from.y, z: 19.72 + 34 / 60 })).not.toBeNull();
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });

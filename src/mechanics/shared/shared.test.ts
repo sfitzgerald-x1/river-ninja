@@ -723,7 +723,12 @@ describe('classes, thickets, arrows (plan §4 Classes)', () => {
   });
   it('an arrow is a projectile of kind arrow through the same factory; the archer and phantom numbers hold together', () => {
     const { sim, ctx } = world();
-    const p = throwShuriken(ctx(), stubShuriken, { kind: 'arrow', radius: ARCHER.arrowRadius, ownerId: 300, faction: 'enemy', pos: AT(-15, 0, 1.4), vel: { x: 0, y: 0, z: ARCHER.arrowSpeed }, damage: ARCHER.arrowDamage, hitKind: 'enemyShuriken', gravity: ARCHER.arrowGravity, flatTime: ARCHER.arrowFlatTime, life: ARCHER.arrowLife });
+    const { sim: s0, log, ctx: c0 } = world();
+    void s0;
+    throwShuriken(c0(), stubShuriken, { ownerId: 301, faction: 'enemy', pos: AT(-15, 0, 1.4), vel: { x: 0, y: 0, z: 10 }, damage: 1, hitKind: 'enemyShuriken' });
+    throwShuriken(c0(), stubShuriken, { kind: 'arrow', ownerId: 301, faction: 'enemy', pos: AT(-15, 0, 1.4), vel: { x: 0, y: 0, z: 10 }, damage: 1, hitKind: 'enemyArrow' });
+    expect(log.filter((e) => e[0] === 'throw').map((e) => (e[1] as GameEvents['throw']).kind)).toEqual(['shuriken', 'arrow']);
+    const p = throwShuriken(ctx(), stubShuriken, { kind: 'arrow', radius: ARCHER.arrowRadius, ownerId: 300, faction: 'enemy', pos: AT(-15, 0, 1.4), vel: { x: 0, y: 0, z: ARCHER.arrowSpeed }, damage: ARCHER.arrowDamage, hitKind: 'enemyArrow', gravity: ARCHER.arrowGravity, flatTime: ARCHER.arrowFlatTime, life: ARCHER.arrowLife });
     expect(p.view().kind).toBe('arrow');
     expect(sim.projectiles.length).toBe(1);
     // an arrow crosses the preferred band inside its life, and the draw is long enough to read

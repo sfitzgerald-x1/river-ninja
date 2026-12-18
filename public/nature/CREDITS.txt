@@ -1,0 +1,8 @@
+River Ninja — forest
+Quaternius, Stylized Nature MegaKit (CC0 1.0)
+Pine 1–5, Giant Pine 1–3, Cherry Blossom 1–5, Common Tree 1–3, Twisted Tree 1–3.
+Source: https://github.com/tilakpatell/tilakverse-assets/tree/HEAD/quaternius/stylized-nature-megakit/glTF
+Adapted: collision fitting, ink tints, texture resampling and mesh compression.
+
+Models by @Quaternius · https://quaternius.com
+License: CC0 1.0 Universal · https://creativecommons.org/publicdomain/zero/1.0/
