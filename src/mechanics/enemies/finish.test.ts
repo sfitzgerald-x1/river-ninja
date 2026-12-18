@@ -1,12 +1,12 @@
 // E-FINISH: the fodder-kill reward on the blade — `finishable` while STAGGERED / KNOCKED DOWN / LAUNCHED (with the real
-// kit's heavy stroke, slide attack and launcher), `wounded` at or below FINISH.woundedFrac, and the FINISHER hit: lethal
+// kit's heavy stroke, slide attack and launcher), `wounded` at or below REWARD.streak.tier3FinishHpFrac, and the FINISHER hit: lethal
 // whatever its health, the 'finished' pose (held, facing the attacker, no knockback), tokens released that tick.
 import { describe, expect, it } from 'vitest';
 import type { Action, HitKind } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { deliverHit, makeHit } from '../shared/damage';
-import { FEEL, KNOCKDOWN, NINJA } from '../shared/tuning';
+import { KNOCKDOWN, NINJA, REWARD } from '../shared/tuning';
 import { AT, makeArena } from '../combat/testing';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
@@ -14,7 +14,6 @@ import { createShogun } from '../boss';
 import { stubShuriken } from '../shared/testing/stubs';
 import type { EnemySpawn } from '../../core/contract';
 import { createNinja, NinjaActor } from './index';
-import { FINISH } from './ninja';
 import { squadFor } from './squad';
 import { TACTICS } from './tactics';
 import { at, flatLevel, setup, setupReal, spawn } from './testkit';
@@ -167,9 +166,6 @@ describe('E-FINISH: finishable windows with the REAL kit', () => {
   });
 });
 
-// shared FEEL has no 'finisher' entry yet (the HitKind addition is pending): deliverHit reads FEEL[kind] after the hit
-// is applied — a neutral entry keeps the real delivery path until shared adds it (the entry's values are not under test)
-(FEEL as Record<string, unknown>).finisher ??= { scale: 1, duration: 0, trauma: 0 };
 
 describe('E-FINISH: the finisher hit and the flags', () => {
   it('a finisher on a FULL-HEALTH knocked-down blade kills it: same death path (hit killed, kill credit), the finished pose held facing the attacker, tokens released that tick', () => {
@@ -206,14 +202,14 @@ describe('E-FINISH: the finisher hit and the flags', () => {
       expect(Math.hypot(n.pos.x - pos0.x, n.pos.z - pos0.z), 'held in place').toBeLessThan(0.02);
     }
     if (LOG) console.log(`[finish] finished pose ${finishedFrames} frames, then ${n.view().anim}`);
-    expect(finishedFrames).toBeGreaterThanOrEqual(Math.round(FINISH.finishedTime / FIXED_DT) - 2);
-    expect(finishedFrames).toBeLessThanOrEqual(Math.round(FINISH.finishedTime / FIXED_DT) + 1);
+    expect(finishedFrames).toBeGreaterThanOrEqual(Math.round(REWARD.finisher.duration / FIXED_DT) - 2);
+    expect(finishedFrames).toBeLessThanOrEqual(Math.round(REWARD.finisher.duration / FIXED_DT) + 1);
     expect(n.view().anim).toBe('dead');
     // facing its executioner (who stands at the origin, south of it)
     const toward = Math.atan2(w.player.pos.x - n.pos.x, w.player.pos.z - n.pos.z);
     expect(Math.abs(Math.atan2(Math.sin(n.yaw - toward), Math.cos(n.yaw - toward)))).toBeLessThan(0.05);
   });
-  it('finishable is false while unaware / idle / hurt / attacking, lurking or rising, and dead; wounded follows FINISH.woundedFrac', () => {
+  it('finishable is false while unaware / idle / hurt / attacking, lurking or rising, and dead; wounded follows REWARD.streak.tier3FinishHpFrac', () => {
     const w = setup([spawn(992, at(0, 0, 3), PI), spawn(993, at(8, 0, 8), PI, { groupId: 9, ambush: { at: at(8, 0, 6), radius: 3 } })], at(0, 0, -20), flatLevel());
     w.run(0.1);
     const [n, lurker] = w.ninjas;
@@ -224,9 +220,9 @@ describe('E-FINISH: the finisher hit and the flags', () => {
     expect(n.debug().action).toBe('hurt');
     expect(view(n).finishable).toBe(false);
     // wounded at or below half health
-    n['health'].hp = Math.floor(n['health'].max * FINISH.woundedFrac) + 1;
+    n['health'].hp = Math.floor(n['health'].max * REWARD.streak.tier3FinishHpFrac) + 1;
     expect(view(n).wounded).toBe(false);
-    n['health'].hp = Math.floor(n['health'].max * FINISH.woundedFrac);
+    n['health'].hp = Math.floor(n['health'].max * REWARD.streak.tier3FinishHpFrac);
     expect(view(n).wounded).toBe(true);
     // a lurker struck with a heavy hit springs and rises: never finishable while rising
     deliverHit(w.ctx(), lurker, makeHit(w.player, lurker, { kind: 'heavy' as HitKind, damage: 1, knockback: 0, heavy: true }));
@@ -308,8 +304,8 @@ describe('E-FINISH.1 (review): only the LIVING PLAYER finishes, only a finishabl
     w.run(0.06);
     const [wounded, full, lurker] = w.ninjas;
     for (const n of [wounded, full]) n.notice(w.ctx(), w.player.pos, 'group');
-    wounded['health'].hp = Math.floor(wounded['health'].max * FINISH.woundedFrac);
-    lurker['health'].hp = Math.floor(lurker['health'].max * FINISH.woundedFrac);
+    wounded['health'].hp = Math.floor(wounded['health'].max * REWARD.streak.tier3FinishHpFrac);
+    lurker['health'].hp = Math.floor(lurker['health'].max * REWARD.streak.tier3FinishHpFrac);
     expect(wounded.finishable()).toBe(false);
     const fin = (n: NinjaActor) => n.receiveHit(T3(makeHit(w.player, n, { kind: FINISHER, damage: 5, knockback: 0 })), w.ctx());
     expect(fin(wounded).killed).toBe(true);
@@ -348,8 +344,72 @@ describe('E-FINISH.1 (review): only the LIVING PLAYER finishes, only a finishabl
       expect(Math.hypot(n.pos.x - p.x, n.pos.z - p.z)).toBe(0);
     }
     if (LOG) console.log(`[finish.1] airborne hold: ${frames} frames at y ${p.y.toFixed(3)} m`);
-    expect(frames).toBeGreaterThanOrEqual(Math.round(FINISH.finishedTime / FIXED_DT) - 2);
+    expect(frames).toBeGreaterThanOrEqual(Math.round(REWARD.finisher.duration / FIXED_DT) - 2);
     w.run(1.5);
     expect(n.pos.y).toBeLessThan(0.05); // then it drops and lies as any corpse
+  });
+});
+
+describe('E-FINISH.2: HitResultEx.executed — only an EXECUTION; through the real deliverHit', () => {
+  const back = <T>(fn: () => T): T => {
+    const b0 = TACTICS.backstep;
+    (TACTICS as { backstep: boolean }).backstep = false;
+    try {
+      return fn();
+    } finally {
+      (TACTICS as { backstep: boolean }).backstep = b0;
+    }
+  };
+  const lastHit = (w: ReturnType<typeof setup>, id: number) => w.events('hit', (p) => p.targetId === id).at(-1)!.p;
+  it('a valid finisher (the living player, a downed blade): executed, event kind finisher, killed', () => {
+    const w = setup([spawn(9961, at(0, 0, 2), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 0, knockback: 0 }));
+    const r = deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: FINISHER, damage: 1, knockback: 0 }));
+    expect(r.executed).toBe(true);
+    expect(r.killed).toBe(true);
+    expect(lastHit(w, n.id).kind).toBe('finisher');
+  });
+  it('the closing-tick finisher (the knockdown just ended): no executed, event kind swipe, the stated damage', () => {
+    const w = setup([spawn(9962, at(0, 0, 2), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 0, knockback: 0 }));
+    for (let i = 0; i < 300 && n.finishable(); i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+    }
+    expect(n.finishable()).toBe(false);
+    const hp0 = n.hp();
+    const r = back(() => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: FINISHER, damage: 10, knockback: 0 })));
+    expect(r.executed).toBeUndefined();
+    expect(r.killed).toBe(false);
+    expect(hp0 - n.hp()).toBe(10);
+    expect(lastHit(w, n.id).kind).toBe('swipe');
+  });
+  it('a degraded finisher whose stated damage exceeds the remaining health: killed, NO executed, event kind swipe', () => {
+    const w = setup([spawn(9963, at(0, 0, 2), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    n['health'].hp = 3;
+    expect(n.finishable()).toBe(false);
+    const r = back(() => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: FINISHER, damage: 10, knockback: 0 })));
+    expect(r.killed).toBe(true);
+    expect(r.executed).toBeUndefined();
+    expect(lastHit(w, n.id).kind).toBe('swipe');
+    expect(lastHit(w, n.id).killed).toBe(true);
+  });
+  it('a degraded finisher on a living blade is an ORDINARY swipe at the receiver: not heavy — no stagger', () => {
+    const w = setup([spawn(9964, at(0, 0, 2), PI)], at(0, 0, -25), flatLevel());
+    w.run(0.06);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    const r = back(() => deliverHit(w.ctx(), n, { ...makeHit(w.player, n, { kind: FINISHER, damage: 3, knockback: 0 }), heavy: true }));
+    expect(r.executed).toBeUndefined();
+    expect(r.staggered ?? false).toBe(false);
+    expect(n.debug().action).not.toBe('stagger');
+    expect(n.alive()).toBe(true);
   });
 });

@@ -15,7 +15,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
@@ -181,14 +181,6 @@ function isProductionBuild(): boolean {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
 }
-/**
- * E-FINISH (plan: the fodder-kill reward). Mirrors shared REWARD (origin/rn/mechanics-lead 956a5af, not on main yet):
- * `finishedTime` = REWARD.finisher.duration, `woundedFrac` = REWARD.streak.tier3FinishHpFrac — switch to REWARD when it lands.
- */
-export const FINISH = {
-  finishedTime: 0.6, // s: the 'finished' pose (held in place, facing the attacker) before the ordinary corpse
-  woundedFrac: 0.5, // health fraction at or below which a blade is `wounded` (finishable at streak tier 3)
-} as const;
 /** The finisher HitKind (contract addition pending). */
 const FINISHER_KIND = 'finisher';
 /** The victim's 'finished' anim (contract addition pending). */
@@ -791,7 +783,9 @@ export class NinjaActor implements EnemyActor {
       this.vel = { x: 0, y: 0, z: 0 };
       this.updateAnim(0); // the 'finished' pose from this very tick
       if (wasLurking) this.springGroup(ctx, this);
-      return { applied: true, damage: r.damage, killed: true };
+      // E-FINISH.2: an EXECUTION (shared HitResultEx.executed) — set here and nowhere else (a degraded finisher's own
+      // swipe damage may kill too, but it is not executed)
+      return { applied: true, damage: r.damage, killed: true, executed: true };
     }
     const silent = hit.kind === 'assassination';
     // LAUNCHABLE is decided BEFORE anything about this hit changes its state (the same predicate the cue reads)
@@ -1030,7 +1024,7 @@ export class NinjaActor implements EnemyActor {
     if (this.dead) {
       this.deadTime += dt;
       // E-FINISH.1: a finished corpse HOLDS its pose where it was struck (airborne too: no drift, no fall), then drops
-      if (!this.finished || this.deadTime >= FINISH.finishedTime) this.integrate(ctx);
+      if (!this.finished || this.deadTime >= REWARD.finisher.duration) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -1324,7 +1318,7 @@ export class NinjaActor implements EnemyActor {
     return this.squad.atRest(ctx?.time);
   }
   private neverSleeps = false;
-  /** Killed by a finisher: the corpse opens with the 'finished' pose (FINISH.finishedTime). */
+  /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
   private finished = false;
   /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
   readonly reportsStirred = true;
@@ -3641,7 +3635,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
-    if (this.dead) return this.finished && this.deadTime < FINISH.finishedTime ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? FINISHED_ANIM : this.assassinated ? 'assassinated' : 'dead';
     if (this.lurking) return 'crouch';
     if (this.riseFrames > 0) return 'standUp';
     switch (this.action) {
@@ -3754,9 +3748,9 @@ export class NinjaActor implements EnemyActor {
     if (this.finishable()) return true;
     return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
   }
-  /** E-FINISH: at or below FINISH.woundedFrac of its health (finishable at streak tier 3, staggered or not). */
+  /** E-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, staggered or not). */
   wounded(): boolean {
-    return !this.dead && !this.inAmbush() && this.health.hp <= this.health.max * FINISH.woundedFrac;
+    return !this.dead && !this.inAmbush() && this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac;
   }
 
   /** The commit cue: a slash wind-up that a light hit will not interrupt (past commitFrac, or inside flinch immunity). */
