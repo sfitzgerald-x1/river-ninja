@@ -729,6 +729,10 @@ export class Rig {
         this.scene.updateMatrixWorld(true);
       }
     }
+    // Crouched throws and silent kills can start under a low ceiling.
+    // Solve the legs before applying non-uniform vertical compression.
+    const lowPlayer = v.kind === 'player' && v.height < 1.35;
+    if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
     if (v.height < 1.35) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
@@ -744,7 +748,7 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     this.contacts.fit(v, this.nodes, this.fade);
-    if (!this.boss)
+    if (!this.boss && !lowPlayer)
       this.contacts.plant(
         v,
         this.nodes,
@@ -757,7 +761,7 @@ export class Rig {
             a === 'skid' ||
             a === 'walk' ||
             a === 'idle' ||
-            (a === 'throw' && v.kind === 'player' && this.motion!.intensity > 0)),
+            (a === 'throw' && v.kind === 'player')),
         this.fade,
         dt,
       );
