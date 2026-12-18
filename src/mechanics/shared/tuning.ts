@@ -458,7 +458,7 @@ export const HEAVY = {
   hp: 180,
   damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
   shurikenTaken: 0.3, // shurikens are chip damage only
-  staggeredTaken: 1.5, // while poise-broken the armour is open: a combo deals 51
+  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 36)
   poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
   poiseRegen: 10, // per s after poiseRegenDelay
   poiseRegenDelay: 2.5,
@@ -466,6 +466,7 @@ export const HEAVY = {
   walkSpeed: 3.2, // it never runs: disengage at will
   turnRate: 3.5, // rad/s — slow to turn: get behind it
   turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
+  cleaveTurnRate: 0.5, // the narrow cleave tracks even less: a plain sidestep at run speed beats it
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -478,7 +479,7 @@ export const HEAVY = {
   // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
   spamHits: 3,
   spamWindow: 1.6,
-  shove: { telegraph: 0.28, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
+  shove: { telegraph: 0.33, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
   assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
 } as const;
 
