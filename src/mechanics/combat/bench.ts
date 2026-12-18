@@ -19,7 +19,9 @@ import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
+import { makeHit } from '../shared/damage';
 import { chestOf } from '../shared/targeting';
+import { finishable } from './reward';
 import { ABILITY, COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
@@ -1166,6 +1168,12 @@ export interface FightOpts {
   vary?: boolean;
   /** With `vary`: the largest reaction delay in frames (default REACT_MAX = 3; the skilled bot leads its rolls for it). */
   reactMax?: number;
+  /** A10 SNEAK: the first squad is NOT alerted at the start (a camp: guards facing its centre, unaware). */
+  unaware?: boolean;
+  /** A10: the player starts with this many pips. */
+  startHp?: number;
+  /** A10 SNEAK: every guard of the first squad faces this yaw (a camp looking away from the approach). */
+  campYaw?: number;
 }
 
 export interface FightResult {
@@ -1199,6 +1207,8 @@ export interface FightResult {
   damage?: { melee: number; shuriken: number; fire: number };
   /** A10: the reward's numbers. */
   reward?: RewardStats;
+  /** A10: the player's pips at the end of the fight. */
+  hpEnd?: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -1232,7 +1242,7 @@ export function fight(o: FightOpts): FightResult {
       // (vary: a point in a 0.75 m disc around the ring slot, from the seed)
       const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
       const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
-      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: a + Math.PI, groupId: 10 + w };
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: w === 0 && o.campYaw !== undefined ? o.campYaw : a + Math.PI, groupId: 10 + w };
       const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
       const e = make(spawn, level, { shuriken: kit.shuriken });
       enemies.push(e);
@@ -1244,7 +1254,12 @@ export function fight(o: FightOpts): FightResult {
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
   const alertAt = sim.time;
-  for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  if (!o.unaware) for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  if (o.startHp !== undefined) {
+    const from = { id: 9999, pos: { x: player.pos.x + 30, y: 0, z: player.pos.z - 30 } };
+    player.receiveHit(makeHit(from, player, { kind: 'enemySlash', damage: Math.max(0, player.maxHp() - o.startHp), knockback: 0, heavy: false }), ctx());
+    for (let i = 0; i < Math.round(1.2 / FIXED_DT); i++) sim.step(emptyInput(), FIXED_DT);
+  }
   const waves = o.waves ?? 1;
   let waveNo = 0;
   let gapLeft = -1;
@@ -1306,6 +1321,8 @@ export function fight(o: FightOpts): FightResult {
     sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
+  // (A10: a few more steps so combat books the LAST kill — the streak, the spill, a heal — the clear time is taken)
+  if (!died) for (let i = 0; i < 3; i++) sim.step(emptyInput(), FIXED_DT);
   const pid = player.id;
   const swipes = log.filter((e) => e.type === 'swipe' && e.p.ownerId === pid);
   // (every blade stroke counts: swipes, the heavy / launcher, the sprint / slide attack — not shurikens, drops or spins)
@@ -1339,13 +1356,16 @@ export function fight(o: FightOpts): FightResult {
     phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
     damage: damageBySource(log, pid),
     reward: rewardStats(log, pid, sim.time),
+    hpEnd: player.alive() ? player.hp() : 0,
   };
 }
 
 /** A10: the reward's numbers for one fight / gauntlet, from the events. */
 export interface RewardStats {
   finishers: number;
-  healed: { finisher: number; boss: number };
+  healed: { finisher: number; boss: number; assassination: number };
+  /** Kills by how (playerKill.how). */
+  kills: { hit: number; finisher: number; assassination: number; thrown: number; fire: number };
   spill: { fire: number; phase: number; berserk: number };
   bestStreak: number;
   maxTier: number;
@@ -1353,7 +1373,7 @@ export interface RewardStats {
   tierTime: [number, number, number];
 }
 export function rewardStats(log: readonly { type: string; p: Record<string, unknown>; time: number }[], pid: number, end: number): RewardStats {
-  const out: RewardStats = { finishers: 0, healed: { finisher: 0, boss: 0 }, spill: { fire: 0, phase: 0, berserk: 0 }, bestStreak: 0, maxTier: 0, tierTime: [0, 0, 0] };
+  const out: RewardStats = { finishers: 0, healed: { finisher: 0, boss: 0, assassination: 0 }, kills: { hit: 0, finisher: 0, assassination: 0, thrown: 0, fire: 0 }, spill: { fire: 0, phase: 0, berserk: 0 }, bestStreak: 0, maxTier: 0, tierTime: [0, 0, 0] };
   let tier = 0;
   let since = 0;
   const close = (t: number) => {
@@ -1365,7 +1385,11 @@ export function rewardStats(log: readonly { type: string; p: Record<string, unkn
     if (t === 'finisher' && e.p.attackerId === pid) out.finishers++;
     else if (t === 'heal') {
       if (e.p.source === 'boss') out.healed.boss += e.p.amount as number;
+      else if (e.p.source === 'assassination') out.healed.assassination += e.p.amount as number;
       else out.healed.finisher += e.p.amount as number;
+    } else if (t === 'playerKill') {
+      const how = e.p.how as keyof RewardStats['kills'];
+      if (how in out.kills) out.kills[how]++;
     } else if (t === 'inkSpill') {
       out.spill.fire += e.p.fire as number;
       out.spill.phase += e.p.phase as number;
@@ -1456,7 +1480,7 @@ export interface GauntletOpts {
 export interface GauntletSummary {
   /** A10: medians per run (finishers, pips healed by source, spill seconds, best streak, time at tiers ≥1/≥2/3), and how
    *  many runs reached tier 3 / healed more than 4 pips from finishers. */
-  reward: { finishers: number; healedFinisher: number; healedBoss: number; spill: { fire: number; phase: number; berserk: number }; bestStreak: number; tierTime: [number, number, number]; tier3Runs: number; heal4Runs: number; maxHealFinisher: number };
+  reward: { finishers: number; healedFinisher: number; healedBoss: number; healedAssassination: number; maxHealAssassination: number; kills: { hit: number; finisher: number; assassination: number; thrown: number; fire: number }; spill: { fire: number; phase: number; berserk: number }; bestStreak: number; tierTime: [number, number, number]; tier3Runs: number; heal4Runs: number; maxHealFinisher: number };
   /** A9: median damage dealt per run by source. */
   damage: { melee: number; shuriken: number; fire: number };
   runs: number;
@@ -1502,6 +1526,9 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
     finishers: med(rw.map((x) => x.finishers)),
     healedFinisher: med(rw.map((x) => x.healed.finisher)),
     healedBoss: med(rw.map((x) => x.healed.boss)),
+    healedAssassination: med(rw.map((x) => x.healed.assassination)),
+    maxHealAssassination: Math.max(0, ...rw.map((x) => x.healed.assassination)),
+    kills: { hit: med(rw.map((x) => x.kills.hit)), finisher: med(rw.map((x) => x.kills.finisher)), assassination: med(rw.map((x) => x.kills.assassination)), thrown: med(rw.map((x) => x.kills.thrown)), fire: med(rw.map((x) => x.kills.fire)) },
     spill: { fire: med(rw.map((x) => x.spill.fire)), phase: med(rw.map((x) => x.spill.phase)), berserk: med(rw.map((x) => x.spill.berserk)) },
     bestStreak: med(rw.map((x) => x.bestStreak)),
     tierTime: [med(rw.map((x) => x.tierTime[0])), med(rw.map((x) => x.tierTime[1])), med(rw.map((x) => x.tierTime[2]))] as [number, number, number],
@@ -1518,6 +1545,73 @@ export const gauntletRow = (name: string, g: GauntletSummary): string =>
 /** A10: the reward line for a GauntletSummary. */
 export const rewardRow = (name: string, g: GauntletSummary): string => {
   const r = g.reward;
-  return `${name.padEnd(36)} finishers ${r.finishers} · healed finisher/boss ${r.healedFinisher}/${r.healedBoss} (max ${r.maxHealFinisher}, >4 in ${r.heal4Runs} runs) · spill fire/phase/berserk ${r.spill.fire.toFixed(1)}/${r.spill.phase.toFixed(1)}/${r.spill.berserk.toFixed(1)} s · best streak ${r.bestStreak} · tier 3 in ${r.tier3Runs}/${g.runs} runs · time at tier ≥1/≥2/3 ${r.tierTime.map((t) => t.toFixed(1)).join('/')} s`;
+  return `${name.padEnd(36)} finishers ${r.finishers} · healed finisher/assassination/boss ${r.healedFinisher}/${r.healedAssassination}/${r.healedBoss} (max finisher ${r.maxHealFinisher}, >4 in ${r.heal4Runs} runs; max assassination ${r.maxHealAssassination}) · kills hit/finisher/assassination/thrown/fire ${r.kills.hit}/${r.kills.finisher}/${r.kills.assassination}/${r.kills.thrown}/${r.kills.fire} · spill fire/phase/berserk ${r.spill.fire.toFixed(1)}/${r.spill.phase.toFixed(1)}/${r.spill.berserk.toFixed(1)} s · best streak ${r.bestStreak} · tier 3 in ${r.tier3Runs}/${g.runs} runs · time at tier ≥1/≥2/3 ${r.tierTime.map((t) => t.toFixed(1)).join('/')} s`;
 };
 
+
+// ------------------------------------------------------------------------------------------------ A10 stealth heal
+/**
+ * THE RECEIVERS' FINISHER RULE, emulated on main's blades until the enemies' E-FINISH (with `executed`) lands: a hit
+ * of kind 'finisher' from the living player is an EXECUTION (lethal, `executed: true`) while the blade is finishable
+ * on that tick (combat's state fallback: stagger, knockdown, launched); otherwise an ordinary non-heavy 'swipe'.
+ */
+export const withFinisherReceivers =
+  (make: EnemyMaker): EnemyMaker =>
+  (spawn, level, deps) => {
+    const inner = make(spawn, level, deps);
+    const recv = inner.receiveHit.bind(inner);
+    inner.receiveHit = (hit: HitInfo, ctx: SimContext) => {
+      if ((hit.kind as string) !== 'finisher') return recv(hit, ctx);
+      const pl = ctx.player;
+      if (pl && pl.alive() && hit.attackerId === pl.id && finishable(inner)) {
+        const res = recv({ ...hit, damage: inner.hp() + 1, pierce: true } as HitInfo, ctx);
+        return res.killed ? { ...res, executed: true } : res;
+      }
+      return recv({ ...hit, kind: 'swipe', heavy: false } as HitInfo, ctx);
+    };
+    return inner;
+  };
+
+/** FARMING (A10): the masher with all three — Berserk and Fire taps on cooldown — who goes invisible whenever the
+ *  charge is full and assassinates one engaged enemy each cycle (phaseAssassinBot's approach to its back). */
+export const phaseFarmBot: BotMaker = (rng) => {
+  const inner = phaseAssassinBot(rng);
+  let lastFire = -Infinity;
+  return (s) => {
+    const i = inner(s);
+    if (!nearest(s)) return i;
+    const phased = !!s.me.phased || (s.abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+    if (!phased) {
+      if (abReady(s, 'berserk')) press(i, 'ability1');
+      if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        press(i, 'ability2');
+        lastFire = s.t;
+      }
+    }
+    return i;
+  };
+};
+
+/** SNEAK (A10): through a camp of unaware guards — to the back of the nearest guard that has not noticed him,
+ *  crouched, and the assassination when the prompt shows; once anyone is alerted, `fallback` fights. */
+export const sneakBot =
+  (fallback: BotMaker): BotMaker =>
+  (rng) => {
+    const fight = fallback(rng);
+    return (s) => {
+      const alerted = s.enemies.some((e) => e.awareness === 'alert' || e.awareness === 'searching');
+      const quiet = s.enemies.filter((e) => e.awareness === 'unaware' || e.awareness === 'suspicious');
+      if (alerted || !quiet.length) return fight(s);
+      const near = quiet.reduce((b, e) => (s.dist(e) < s.dist(b) ? e : b));
+      const back = { x: near.pos.x - Math.sin(near.yaw) * 1.3, y: near.pos.y, z: near.pos.z - Math.cos(near.yaw) * 1.3 };
+      const d = Math.hypot(back.x - s.me.pos.x, back.z - s.me.pos.z);
+      const i = s.aim(s.chest(near), ['sneak']);
+      const yaw = Math.atan2(back.x - s.me.pos.x, back.z - s.me.pos.z) - i.cameraYaw;
+      if (d > 0.35) {
+        i.move = { x: -Math.sin(yaw), y: Math.cos(yaw) };
+        i.down.forward = true;
+      }
+      if (s.prompt === 'Assassinate') press(i, 'attack');
+      return i;
+    };
+  };

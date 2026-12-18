@@ -78,6 +78,8 @@ export const CUE_FINISH = 'finish' as ControlCue;
 export const TIER3_PERK = { on: false };
 /** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
 export const FINISHER = { on: true };
+/** A10 STEALTH HEAL switch (bench: decent / skilled with the heal on vs off). */
+export const STEALTH_HEAL = { on: true };
 /** A10: a launched target is finishable while its feet are at most this far above the player's (m). */
 const LAUNCHED_FINISH_RISE = 2.5;
 /** Sword hits (the bleeding boss's beads are taken by the sword only). */
@@ -3071,7 +3073,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // STEALTH KILLS HEAL (user: "healing over time should be very slow, as to encourage killing stealthily for
     // health"): an assassination that KILLS — an unaware victim by REWARD.stealth.heal, an aware one (only out of the
     // invisibility) by the finisher's row; the tier before this kill; an ordinary kill's spill (above)
-    if (how === 'assassination') {
+    if (how === 'assassination' && STEALTH_HEAL.on) {
       const aware = this.assassinAware.get(h.targetId) ?? false;
       this.heal(ctx, self, (aware ? REWARD.streak.finisherHeal : REWARD.stealth.heal)[before], 'assassination');
     }
