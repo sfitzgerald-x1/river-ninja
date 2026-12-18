@@ -2,7 +2,7 @@
 // deep-water hazard volumes built from the carved riverbed.
 import type { Level, River } from '../core/contract';
 import { box3, type Box3 } from '../core/math';
-import type { Heightfield } from '../core/terrain';
+import { Heightfield } from '../core/terrain';
 
 export interface RiverHit {
   dist: number;
@@ -194,6 +194,8 @@ function mergeRows(boxes: Box3[]): Box3[] {
 // ---------------------------------------------------------------------------------------------- the water data rule
 /** Steepest water surface a river record may carry (degrees, per segment): a run, never a fall. */
 export const RIVER_MAX_SLOPE = 10;
+/** Deepest water any record may stand over (m): deeper = water hanging over a drop (a gorge, a fall's face). */
+export const WATER_MAX_DEPTH = 3.5;
 
 /** A fall's record — the captain's `Level.falls?: Fall[]` (branch captain/level-falls, same shape): `lip` = the centre of
  *  the upper water's surface at the edge, `foot` = the pool's surface below it, `dir` = the flow, `halfWidth` = half the
@@ -218,6 +220,7 @@ export function withFalls(level: Level): Level & { falls?: Fall[] } {
  *  - still water (flow 0) is flat;
  *  - no two records overlap in plan (each with its round end caps: core clamps to the end points) at different heights
  *    (> 0.25 m apart);
+ *  - no water over a drop: under every record the ground lies ≤ WATER_MAX_DEPTH (+ 0.3) below its surface;
  *  - with `falls` (`Level.falls`): every boundary between consecutive flowing records with a height change has exactly one record
  *    whose lip is within the upper reach's half-width + 1 m of its end and within 0.5 m of its surface, whose foot is
  *    within the lower reach's half-width + 2.5 m of its start and within 0.5 m of its surface; lip → foot ≤ 2.5 m
@@ -264,6 +267,20 @@ export function validateWater(level: Level, waterfalls?: readonly Fall[]): strin
         }
       if (hit) out.push(hit);
     }
+  // no water over a drop: under every record (end caps included) the ground is ≤ WATER_MAX_DEPTH below its surface
+  const hfd = level.terrain ? new Heightfield(level.terrain) : null;
+  if (hfd) rv.forEach((r, i) => {
+    const ix = idx[i];
+    let hit: string | null = null;
+    for (let x = bb[i].x0; x <= bb[i].x1 && !hit; x += 1)
+      for (let z = bb[i].z0; z <= bb[i].z1 && !hit; z += 1) {
+        const k = ix.sample(x, z);
+        if (!k || k.dist > k.halfWidth) continue;
+        const d = k.surfaceY - hfd.height(x, z);
+        if (d > WATER_MAX_DEPTH + 0.3) hit = `water ${i}: ${d.toFixed(1)} m of water over (${x.toFixed(1)}, ${z.toFixed(1)}) — water hanging over a drop (≤ ${WATER_MAX_DEPTH})`;
+      }
+    if (hit) out.push(hit);
+  });
   if (waterfalls) {
     const flowing = rv.map((r, i) => ({ r, i })).filter((q) => q.r.flow > 0);
     const still = rv.filter((r) => r.flow === 0).map((r) => new RiverIndex(r));

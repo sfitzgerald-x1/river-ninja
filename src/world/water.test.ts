@@ -47,6 +47,10 @@ describe('the water data rule', () => {
     const foot = twoReaches();
     foot.falls[0].foot.y = 3;
     expect(validateWater(foot.level, foot.falls).some((m) => /foot 3\.00/.test(m))).toBe(true);
+    // water hanging over a drop: a flat 4 × 4 heightfield at −10 under the reaches
+    const hang = twoReaches();
+    (hang.level as { terrain?: unknown }).terrain = { originX: -60, originZ: -60, cellSize: 40, cols: 4, rows: 4, heights: new Array(16).fill(-10) };
+    expect(validateWater(hang.level, hang.falls).some((m) => /hanging over a drop/.test(m))).toBe(true);
     // still water that is not flat
     const pond = twoReaches();
     pond.level.rivers.push({ points: [{ x: 30, y: 30 }, { x: 40, y: 30 }], widths: [8, 8], surfaceY: [5, 5.3], flow: 0 });

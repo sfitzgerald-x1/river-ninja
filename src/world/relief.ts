@@ -8,18 +8,18 @@
 // grid cell) that run wall to wall across the valley. Each band is pinned to where the path crosses its mid height (or
 // to the lower end of a close-quarters lane there: the lane becomes a cut) and to where the river crosses it (a fall).
 // Only the path corridors cut through the bands: off the path the terrain between two arena shelves cannot be climbed.
-import type { Level, River, TerrainData } from '../core/contract';
+import type { Level, River, Solid, TerrainData } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { tree, type TreeKind } from './forest';
-import { createLandforms, escapeAnalysis, LANDFORM_INFO, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, ridged, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
-import { deepWaterBoxes, RIVER_MAX_SLOPE, RiverIndex, withFalls, type Fall } from './water';
+import { deepWaterBoxes, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
 
 // ---------------------------------------------------------------------------------------------- tuning
 /** A cliff band per this much height between two levels (ceil); each band ≥ MIN_BAND. */
@@ -1316,6 +1316,9 @@ export interface AscentWater {
   plunges: { x: number; z: number; drop: number; hazard: boolean }[];
 }
 
+/** The group id of the cut walls (plain kick walls of the slot ravine and the free cut: tag 'runnable'). */
+export const CUT_WALL_GROUP = 9101;
+
 /** A fall (the captain's `Fall`, `Level.falls`). */
 export type AscentFall = Fall;
 
@@ -1663,6 +1666,20 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (Math.hypot(x - s0.x, z - s0.y) <= 2.9) H[i] = Math.min(H[i], sy - 0.5);
     });
   }
+  // BANKS MEET THE WATER'S EDGES: every record (with its round end caps) covers water no deeper than WATER_MAX_DEPTH;
+  // ground under it that falls further away (a gorge or a fall face beyond a lip, the pond's ring past the spill) comes
+  // up to 0.25 m over the surface — a dry edge, never water hanging over a drop (World Art's spill frame)
+  for (const rec of [...reaches, pondRec]) {
+    const hw = Math.max(...rec.widths) / 2;
+    const xs = rec.points.map((q) => q.x);
+    const zs2 = rec.points.map((q) => q.y);
+    const ix = new RiverIndex(rec, hw + 1);
+    tc.forEachIn(rectXZ(Math.min(...xs) - hw - 1, Math.min(...zs2) - hw - 1, Math.max(...xs) + hw + 1, Math.max(...zs2) + hw + 1), (i, x, z) => {
+      const k = ix.sample(x, z);
+      if (!k || k.dist > k.halfWidth + 0.5) return;
+      if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
+    });
+  }
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.revealZ - 2 : null, pond: pondRec, depths, plunges };
 }
 
@@ -1679,6 +1696,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   for (const cut of info.cuts) {
     const L = cut.lane;
     const along = cut.axis === 'z' ? [L.z0, L.z1] : [L.x0, L.x1];
+    const planned: { box: Box3; material: 'rock' }[] = [];
     for (let u = along[0]; u < along[1] - 0.01; u += 4) {
       const u1 = Math.min(along[1], u + 4.05);
       for (const side of [-1, 1]) {
@@ -1687,9 +1705,15 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
         const r = b.terrainRange(rectXZ(x0, z0, x1, z1));
         const floor = r.min;
         const top = Math.max(r.max, floor + 2);
-        b.solid(box3(x0, floor - 0.6, z0, x1, top, z1), 'rock', { tag: 'cut-wall' });
-        keep.push({ x0, z0, x1, z1 });
+        planned.push({ box: box3(x0, floor - 0.6, z0, x1, top, z1), material: 'rock' });
       }
+    }
+    // (the captain's rock rule: a kick face is set INTO the cut's side — a piece standing free at a ramp end is dropped;
+    // the heightfield's own sheer side stands there)
+    for (const pc of planned) {
+      if (buriedShare(hf, pc.box, planned as unknown as Solid[]) < ROCK_FACE_BURIED) continue;
+      b.solid(pc.box, 'rock', { tag: 'runnable', group: CUT_WALL_GROUP });
+      keep.push({ x0: pc.box.min.x, z0: pc.box.min.z, x1: pc.box.max.x, z1: pc.box.max.z });
     }
   }
   // TORS: climbable rock perches with flat tops 3.5–5 m above the nearby path (archer posts / drop-attack perches),
@@ -1919,6 +1943,8 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
             const onPad = (q: Box3) => info.layout.stops.some((st) => [...(st.pad ? [st.pad] : []), ...(st.annex ?? [])].some((pr) => q.max.x > pr.x0 - 1 && q.min.x < pr.x1 + 1 && q.max.z > pr.z0 - 1 && q.min.z < pr.z1 + 1));
             const clear = (q: Box3) => !onPad(q) && b.query(box3(q.min.x - 1, -1e4, q.min.z - 1, q.max.x + 1, 1e4, q.max.z + 1)).filter((o) => o !== undefined).length === 0;
             if (!clear(face) || !clear(box3(ledge.min.x, ledge.min.y, ledge.min.z, ledge.max.x, ledge.max.y, ledge.max.z))) continue;
+            // (the captain's rock rule: a parkour face is set INTO a slope — a face and ledge standing free are blocks)
+            if (buriedShare(b.hf, face) < ROCK_FACE_BURIED || buriedShare(b.hf, ledge) < ROCK_FACE_BURIED) continue;
             b.solid(face, 'rock', { tag: 'runnable' });
             b.solid(ledge, 'rock', { tag: 'grab' });
             keep.push({ x0: face.min.x, z0: face.min.z, x1: face.max.x, z1: face.max.z }, { x0: ledge.min.x, z0: ledge.min.z, x1: ledge.max.x, z1: ledge.max.z });
@@ -2178,6 +2204,8 @@ export interface AscentPreview {
   sites: Site[];
   biome: (x: number, z: number) => Biome;
   hookSolids: number[];
+  /** Rock boxes made round (the captain's rock rule): near-square → one cylinder; elongated → split into pieces. */
+  rounded: { cylinders: number; split: number; pieces: number };
   ms: { relief: number; landforms: number; water: number; total: number };
 }
 
@@ -2223,9 +2251,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     const S = rsd.step;
     const r = b.terrainRange(rectXZ(S.x0, S.z0, S.x1, S.z1));
     b.solid(box3(S.x0, r.min - 0.4, S.z0, S.x1, S.top, S.z1), 'rock', { tag: 'rock' });
-    const Lg = rsd.ledge;
-    const rl = b.terrainRange(rectXZ(Lg.x0, Lg.z0, Lg.x1, Lg.z1));
-    b.solid(box3(Lg.x0, rl.min - 0.4, Lg.z0, Lg.x1, Lg.top, Lg.z1), 'rock', { tag: 'grab' });
+    // (the grab ledge over the camp is the structures coder's, set into the bank; no free-standing stand-in here)
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
@@ -2244,6 +2270,8 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const n0 = b.solids.length;
   if (hook?.placeRocks) hook.placeRocks(b, ctx);
   const hookSolids = b.solids.slice(n0).map((s) => s.id);
+  // natural rock is not a box (the captain's rule): every rock box but the parkour faces becomes round
+  const rounded = roundRocks(b);
   // after every solid (the landform rocks included): the undergrowth to the coverage rule, then the thickets
   if (opts.trees !== false) {
     // the coverage rule: undergrowth in every walkable cell that is not designated open
@@ -2289,7 +2317,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
   const t4 = performance.now();
-  return { level, info, water, sites, biome, hookSolids, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
+  return { level, info, water, sites, biome, hookSolids, rounded, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
 }
 
 /** A forest planted from the biome (stand-in for the structures coder's forest pass): cedar is drawn as pine. */
@@ -3473,7 +3501,7 @@ export function foliageCoverage(
     const cx = (s.box.min.x + s.box.max.x) / 2;
     const cz = (s.box.min.z + s.box.max.z) / 2;
     if (s.tag === 'trunk') tree[key(cx, cz)] = 1;
-    else if (s.material === 'rock' && s.tag !== 'cut-wall' && s.tag !== 'seal')
+    else if (s.material === 'rock' && s.group !== CUT_WALL_GROUP && s.tag !== 'seal')
       for (let x = s.box.min.x; x <= s.box.max.x; x += cs) for (let z = s.box.min.z; z <= s.box.max.z; z += cs) rock[key(x, z)] = 1;
   }
   for (const d of level.decor) {
