@@ -26,11 +26,13 @@ function shareCard(): Plugin {
       const env = process.env.VITE_GAME_URL ?? '';
       if (env) {
         try {
-          const base = new URL(env); // must be absolute (scheme + host) for X / OG
-          page = base.href;
-          image = new URL('share-card.png', base).href;
+          const base = new URL(env); // must be absolute http(s) with a host for X / OG
+          if ((base.protocol !== 'https:' && base.protocol !== 'http:') || !base.host) throw new Error('not http(s)');
+          const img = new URL('share-card.png', base).href;
+          page = base.href; // assign both only once both resolved
+          image = img;
         } catch {
-          console.warn(`[share-card] VITE_GAME_URL is not an absolute URL (${env}); using relative card URLs`);
+          console.warn(`[share-card] VITE_GAME_URL is not an absolute http(s) URL (${env}); using relative card URLs`);
         }
       }
       return html.replace(/%SHARE_CARD_URL%/g, () => esc(image)).replace(/%GAME_PAGE_URL%/g, () => esc(page));
