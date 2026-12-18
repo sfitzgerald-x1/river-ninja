@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ, forwardFromYaw } from '../../core/math';
+import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING } from '../shared/tuning';
 import type { StealthProfile } from '../shared/perception';
 import { CAMP, kingSpawn } from './arena';
@@ -84,13 +85,22 @@ describe('K8a.2 B2: discovery is decided for the whole group before any member s
     Object.assign(w.player.pos, at(0, 0, -0.98)); // inside the 1 m trigger AND within 2 m of the near ambusher
     w.step();
     const [near, far] = [930, 931].map((id) => w.bandits().find((b) => b.id === id)!);
-    return { near: near.isLurking(), far: far.isLurking(), events: w.events('ambush' as never).length };
+    const before = { near: near.isLurking(), far: far.isLurking(), events: w.events('ambush' as never).length };
+    // K8a.3 B1: then — still within 3 m — the player HITS the found one: it springs on its own, no second event, and
+    // its hit reaction stands
+    w.run(0.2, undefined, () => godMode(w));
+    const hp0 = near.health.hp;
+    deliverHit(w.ctx(), near, makeHit(w.player, near, { kind: 'swipe', damage: 1, knockback: 0 }));
+    w.step();
+    const afterHit = { near: near.isLurking(), aware: near.awareness(), damaged: near.health.hp < hp0, events: w.events('ambush' as never).length };
+    w.run(1.0, undefined, () => godMode(w));
+    return { ...before, afterHit, stillLurking: near.isLurking(), awareLater: near.awareness() };
   };
-  it('both actor orders give the same outcome; the tie goes to discovery: the found one stays passive, its mate springs', () => {
+  it('both actor orders give the same outcome; the tie goes to discovery: the found one stays passive, its mate springs — and a later HIT on the found one springs it alone (K8a.3 B1)', () => {
     const a = outcome(true);
     const b = outcome(false);
     expect(a).toEqual(b);
-    expect(a).toEqual({ near: true, far: false, events: 1 });
+    expect(a).toEqual({ near: true, far: false, events: 1, afterHit: { near: false, aware: 'alert', damaged: true, events: 1 }, stillLurking: false, awareLater: 'alert' });
   });
 });
 
@@ -200,5 +210,57 @@ describe('K8a.2 S2: a fort whose only authored entrance is its closed gate', () 
     w.run(8, undefined, () => godMode(w));
     expect(w.bandits().filter((b) => !before.has(b.id))).toHaveLength(0);
     expect((k as unknown as { waveQueue: number[] }).waveQueue.length).toBeGreaterThan(0); // still owed
+  });
+});
+
+describe('K8a.3: the rise and stale information', () => {
+  it('SHOULD: in a visible three-bandit trigger every member ends its rise on the SAME tick, 0.600 s after the ambush event (none one tick early)', () => {
+    const w = setup(roadAmbushers(3), at(0, 0, -12), roadLevel(), 0);
+    w.run(0.5);
+    Object.assign(w.player.pos, at(0, 0, ROAD.trigger.z));
+    const bs = w.bandits();
+    const alertAt = new Map<number, number>();
+    for (let i = 0; i < Math.round(1.5 / DT); i++) {
+      const tick = w.sim.time; // the step's own sim time (events carry it)
+      w.step();
+      godMode(w);
+      for (const b of bs) if (!alertAt.has(b.id) && b.awareness() === 'alert') alertAt.set(b.id, tick);
+    }
+    const ev = w.events('ambush' as never);
+    expect(ev).toHaveLength(1);
+    const t0 = ev[0].time;
+    const ts = bs.map((b) => alertAt.get(b.id)! - t0);
+    console.log(`[k8a.3] rise ends ${ts.map((t) => t.toFixed(3)).join(', ')} s after the event`);
+    const earliest = Math.min(...ts);
+    expect(earliest).toBeGreaterThanOrEqual(0.6 - 1e-6);
+    expect(earliest).toBeLessThan(0.6 + DT / 2);
+    for (const t of ts) expect(t).toBeCloseTo(earliest, 6);
+  });
+
+  it('B2: a perch leap is never decided on stale information — the player leaves the deck unseen (quiet, hidden): no slam onto the empty deck; lost, he flurries once at the last known spot and holds the centre', () => {
+    const w = setup([kingSpawn()], at(1.2, ASCENT.deck.top + 0.001, -1.2), ascentCampLevel(), 0, { henchmen: false });
+    const k = w.king();
+    // wait for his first cleaver at the perched player
+    let thrown = false;
+    for (let i = 0; i < Math.round(8 / DT) && !thrown; i++) {
+      w.step();
+      godMode(w);
+      thrown = w.events('enemyTelegraph', (e) => e.enemyId === k.id && e.kind === 'throw').length > 0;
+    }
+    expect(thrown).toBe(true);
+    (w.player as unknown as { stealth(): StealthProfile }).stealth = () => ({ sneaking: true, hidden: true, noiseRadius: 0 });
+    const moved = w.sim.time;
+    let held = false;
+    w.run(8, undefined, () => {
+      Object.assign(w.player.pos, at(-6, 0, 10));
+      godMode(w);
+      if (k.currentState() === 'hold') held = true;
+    });
+    const deckSlams = w.events('dropStart', (e) => e.ownerId === k.id).filter((e) => e.time > moved && (e.p.to as { y: number }).y > 2);
+    const slamTells = w.events('enemyTelegraph', (e) => e.enemyId === k.id && e.kind === 'slam').filter((e) => e.time > moved + 0.05);
+    console.log(`[k8a.3] after the unseen move: ${slamTells.length} slam tells, ${deckSlams.length} landings on the deck, held the centre: ${held}`);
+    expect(deckSlams).toHaveLength(0);
+    expect(slamTells).toHaveLength(0);
+    expect(held).toBe(true);
   });
 });

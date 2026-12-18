@@ -610,7 +610,9 @@ export class BanditKing implements BossActor {
         if (this.state === 'hold') this.setState('approach', 0);
       }
       this.squad?.share(p.pos, ctx.time, 3);
-    } else if (engaged && this.isPhased(p) && this.lostAt === null) {
+    } else if (engaged && this.lostAt === null && (this.isPhased(p) || ctx.time - this.lastKnownTime > KING_AI.trackGrace)) {
+      // a Phased player — or any player he has not perceived for trackGrace — is LOST: one flurry at the last known
+      // position, then he holds the centre (K8a.3 B2: never a new leap on stale information)
       this.lostAt = ctx.time;
       this.lostFlurryDone = false;
     }
@@ -738,7 +740,7 @@ export class BanditKing implements BossActor {
     // he stands above the target (on a perch himself, or the target went down a bank he will not take): he leaps down
     // at it if he can land there; else — out of reach below — the cleaver, as at a perched target (K8: never a standoff)
     if (-dy > K.walkMaxDrop) {
-      if (this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
+      if (this.perceived && this.decideIn <= 0 && this.grounded && d >= KING_AI.leapDownMin && this.leapLanding(ctx, at, true) && this.startAttack(ctx, 'chop', at)) return;
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
       this.repositionForThrow(ctx, at, d);
       return;
@@ -762,7 +764,8 @@ export class BanditKing implements BossActor {
   private perchAttack(ctx: SimContext, at: Vec3, d: number): boolean {
     if (ctx.time < this.throwReadyAt) return false;
     const lane = ctx.physics.lineOfSight(this.releaseOrigin(this.pos, at), this.targetChest(ctx, at));
-    if (this.perchLeapOwed && d <= KING_AI.leapRangeMax + 1.2 && this.leapLanding(ctx, at, true)) return this.startAttack(ctx, 'chop', at);
+    // a NEW chop only at a player he perceives NOW (never onto a perch he last saw him on)
+    if (this.perceived && this.perchLeapOwed && d <= KING_AI.leapRangeMax + 1.2 && this.leapLanding(ctx, at, true)) return this.startAttack(ctx, 'chop', at);
     const [lo, hi] = this.throwBand(at);
     if (!lane || d < lo - 1e-6 || d > hi + 2) return false;
     return this.startAttack(ctx, 'throw', at);
@@ -788,7 +791,7 @@ export class BanditKing implements BossActor {
     if (this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
       // a leap is owed: get within leaping reach of a landing on the perch (from a spot that also has a cleaver lane
       // when one exists); if no such spot can be found he keeps throwing from where he is
-      if (this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
+      if (this.perceived && this.leapLanding(ctx, at, true)) return; // in reach: the next decision leaps
       if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
         this.perchSpot = this.findSpot(ctx, at, [6, 8, 9.5], (q) => !!this.leapLanding(ctx, at, true, q));
         this.perchSpotUntil = ctx.time + 1;

@@ -251,6 +251,8 @@ export class BanditActor implements EnemyActor {
   private found = false;
   /** Frames of the rise (the tell) left: ONE counted transition, never a time comparison (K8a.2 B1). */
   private riseFrames = 0;
+  /** Sim time of the tick it sprang on (its rise counts from the NEXT tick). */
+  private springTime = -Infinity;
   private noStrikeUntil = -Infinity;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
   private rejects: { nx: number; nz: number; until: number }[] = [];
@@ -447,6 +449,9 @@ export class BanditActor implements EnemyActor {
     if (this.lurking && hit.kind !== 'assassination') {
       this.found = false;
       this.springGroup(ctx, this);
+      // its group already sprang (it was found and stayed passive): it springs on its own — no second `ambush` event,
+      // and its hit reaction below still applies (K8a.3 B1)
+      if (this.lurking) this.spring(ctx, ctx.time);
     }
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
@@ -627,6 +632,8 @@ export class BanditActor implements EnemyActor {
     if (!this.lurking) {
       // rising: the tell — no movement, a counted number of frames; then NORMAL PERCEPTION: it looks for him (a clear
       // sight line now → alert at him, the ambusher expects a target); otherwise it investigates the ROAD POINT
+      // never on the spring's own tick (a member sprung by a mate that updated earlier must not run one frame ahead)
+      if (ctx.time === this.springTime) return;
       if (--this.riseFrames <= 0) {
         this.riseFrames = 0;
         this.flourish = 0;
@@ -692,6 +699,7 @@ export class BanditActor implements EnemyActor {
     this.lurking = false;
     this.found = false;
     this.riseFrames = Math.max(1, Math.round(BANDIT_AI.ambushRise / FIXED_DT));
+    this.springTime = ctx.time;
     this.noStrikeUntil = Math.max(eventAt, ctx.time) + BANDIT_AI.ambushNoStrike;
     this.setAwareness(ctx, 'suspicious', 'boss');
   }
