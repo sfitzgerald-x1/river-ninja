@@ -43,6 +43,8 @@ export class PlayerAbilities {
   private roarRight = new T.Vector3();
   private roarBlade = new T.Quaternion();
   private roarSize = 0;
+  private drawAt = -Infinity;
+  private drawStart = 0;
   roarAge = Infinity;
   stance = 0;
   private stepAt = NaN;
@@ -61,6 +63,7 @@ export class PlayerAbilities {
   constructor(private bones: Record<string, T.Object3D>) {
     this.joints = [
       bones.spine_01,
+      bones.spine_02,
       bones.Head,
       bones.thigh_l,
       bones.calf_l,
@@ -71,6 +74,7 @@ export class PlayerAbilities {
       bones.upperarm_l,
       bones.lowerarm_l,
       bones.hand_l,
+      bones.clavicle_r,
       bones.upperarm_r,
       bones.lowerarm_r,
       bones.hand_r,
@@ -129,6 +133,7 @@ export class PlayerAbilities {
       this.berserkEnd = time + 5;
       this.roarAt = time;
       this.roaring = false;
+      this.drawAt = -Infinity;
       return;
     }
     this.releaseAt = time;
@@ -215,27 +220,25 @@ export class PlayerAbilities {
     this.goal.lerp(this.pivot.setFromMatrixPosition(hand.matrixWorld), 1 - weight);
     ik.reachJoint(hand, this.goal, false, this.pole.set(side, -0.55, -0.46));
   }
-  // The double-jump curl can pull the shoulder behind the launch point
-  // by more than an arm length. Turn the chest just far enough to put the
-  // palm in reach, without stretching either bone or moving the pelvis.
-  private leanIntoFire(hand: T.Object3D, scale: number, weight: number) {
+  // A curl or brace can put a launch point or sword grip beyond the arm.
+  // Turn just far enough to reach, without stretching the bones.
+  private leanToReach(hand: T.Object3D, joint: T.Object3D, scale: number, weight = 1, palm = 0) {
     const forearm = hand.parent!;
-    const reach = (hand.position.length() + forearm.position.length() + 0.085) * scale - 0.006;
+    const reach = (hand.position.length() + forearm.position.length() + palm) * scale - 0.006;
     const shoulder = this.left.setFromMatrixPosition(forearm.parent!.matrixWorld);
     if (shoulder.distanceToSquared(this.goal) <= reach * reach) return;
-    const spine = this.bones.spine_01;
-    this.pivot.setFromMatrixPosition(spine.matrixWorld);
+    this.pivot.setFromMatrixPosition(joint.matrixWorld);
     shoulder.sub(this.pivot);
     const target = this.right.subVectors(this.goal, this.pivot);
-    // Law of cosines at the spine pivot for the limiting shoulder angle.
+    // Law of cosines at the pivot for the limiting shoulder angle.
     const cosine =
       (shoulder.lengthSq() + target.lengthSq() - reach * reach) / (2 * shoulder.length() * target.length());
     const angle = shoulder.angleTo(target) - Math.acos(Math.min(1, Math.max(-1, cosine)));
     this.dir.crossVectors(shoulder, target);
     if (this.dir.lengthSq() < 1e-10) return;
-    this.dir.normalize().applyQuaternion(spine.parent!.getWorldQuaternion(this.turn).invert());
-    spine.quaternion.premultiply(this.q.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle)));
-    spine.updateMatrixWorld(true);
+    this.dir.normalize().applyQuaternion(joint.parent!.getWorldQuaternion(this.turn).invert());
+    joint.quaternion.premultiply(this.q.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle)));
+    joint.updateMatrixWorld(true);
   }
   // Follow the moving motor pose in rig space. A constant local lean can
   // still snap when the parent changes from double-jump curl to fall. Use
@@ -294,7 +297,7 @@ export class PlayerAbilities {
     // frame too, in case the entire release tick falls between renders.
     if (launching) {
       if (!v.grounded) {
-        this.leanIntoFire(handR, rig.scene.scale.x, weight * thrust);
+        this.leanToReach(handR, spine, rig.scene.scale.x, weight * thrust, 0.085);
         spine.getWorldQuaternion(this.fireChest);
         this.chestTime = this.now;
       } else this.chestTime = -Infinity;
@@ -355,16 +358,38 @@ export class PlayerAbilities {
     this.goal.copy(this.roarRight).addScaledVector(this.dir, 0.076 * this.roarSize);
     sword.matrixWorld.compose(this.goal, this.roarBlade, this.left.setScalar(this.roarSize));
   }
-  // Crossfade from the displayed pose, not a second application of the
-  // flare to a different base clip. Never carry it into active frames.
-  private drawFromRoar(rig: Rig, ik: Contacts, weight: number) {
+  // Start on the last displayed chest even when startup fell entirely
+  // between renders. At contact only the torso may still be catching up;
+  // fit the arms back to the attack's grips and keep its exact blade.
+  private drawFromRoar(rig: Rig, ik: Contacts, weight: number, contact: boolean) {
     const { spine_01: spine, Head } = this.bones;
     const { handR, handL, sword } = rig.parts;
-    if (this.braceDepth) this.sink(rig, ik, weight * this.braceDepth);
+    // Unload the deep brace on impact; keep only the usual guard depth
+    // so the sword hand can still reach a high, extended strike.
+    const depth = contact ? Math.min(0.105, this.braceDepth) : this.braceDepth;
+    if (depth) this.sink(rig, ik, weight * depth);
     spine.getWorldQuaternion(this.q).slerp(this.roarChest, weight);
+    if (contact) {
+      // An aerial cut can turn almost opposite the brace. Counter-turn
+      // above the waist so the shoulder stays within reach of the grip.
+      const upper = this.bones.spine_02;
+      upper.getWorldQuaternion(this.turn).premultiply(this.q.invert()).rotateTowards(upper.quaternion, 0.7);
+      upper.quaternion.copy(this.turn);
+      this.q.invert();
+    }
     spine.quaternion.copy(spine.parent!.getWorldQuaternion(this.turn).invert()).multiply(this.q);
     Head.quaternion.slerp(this.roarHead, weight);
     spine.updateMatrixWorld(true);
+    if (contact) {
+      this.goal.setFromMatrixPosition(this.gripR);
+      // Spend the reach in the shoulder first, not the whole torso.
+      this.leanToReach(handR, this.bones.clavicle_r, rig.scene.scale.x);
+      this.leanToReach(handR, this.bones.spine_02, rig.scene.scale.x);
+      ik.reachJoint(handR, this.goal);
+      ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL));
+      sword.matrixWorld.copy(this.weapon);
+      return;
+    }
     ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL).lerp(this.roarLeft, weight));
     ik.reachJoint(handR, this.goal.setFromMatrixPosition(this.gripR).lerp(this.roarRight, weight));
     if (this.weapon.elements[0] || this.weapon.elements[1] || this.weapon.elements[2]) {
@@ -415,33 +440,47 @@ export class PlayerAbilities {
     const blink = this.launching || (this.landing < 0.21 && free);
     if (!free) this.landing = Infinity;
     const ready = !fire && !blink && !rig.motion?.rolling && v.height > 1.35;
-    const draw =
+    const cut = stroke(a) || a === 'swipe' || a === 'airSwipe' || a === 'sprintAttack' || a === 'slideAttack';
+    // All timed cuts publish attackPhase. Untimed attacks can already be
+    // dealing damage when first seen, so leave their weapon path intact.
+    const contact =
+      v.attackPhase === 'active' ||
+      a === 'chargeSpin' ||
+      a === 'assassinate' ||
+      a === 'dropAttack' ||
+      a === 'dropLand' ||
+      a === 'throw';
+    let draw = 0;
+    if (
       this.roaring &&
       v.berserk &&
-      v.attackPhase === 'startup' &&
-      (a === 'swipe' || a === 'heavyAttack' || a === 'sprintAttack')
-        ? 1 - smoothstep(-0.012, a === 'swipe' ? 0.058 : 0.09, v.animTime)
-        : 0;
+      (contact || v.attackPhase === 'startup' || a === 'chargeWindup' || (cut && !v.attackPhase))
+    ) {
+      // Only time since the first *displayed* attack counts. Follow a
+      // faster swing clock, but don't spend a skipped startup on entry.
+      if (!Number.isFinite(this.drawAt)) {
+        this.drawAt = this.now;
+        this.drawStart = v.animTime;
+      }
+      const elapsed = Math.max(this.now - this.drawAt, v.animTime - this.drawStart);
+      const duration = a === 'sprintAttack' || a === 'heavyAttack' ? 0.09 : 0.058;
+      draw = 1 - smoothstep(-0.012, duration, elapsed);
+    }
     if (!free || !ready) this.roarAt = -Infinity;
     this.roaring = draw > 0 || (free && ready && this.roarAge >= 0 && this.roarAge < 0.53);
     const rage = this.stance > 0 && (moving || this.roaring) && !rig.motion?.rolling && v.height > 1.35;
     // On a return from an attack, let the outgoing arm blend carry the
     // first frame. The five-second flag still cuts the stance immediately.
     this.stanceTime = moving && rage && !blink && !fire ? this.stanceTime + dt : 0;
-    const follow =
-      v.berserk &&
-      v.attackPhase === 'recovery' &&
-      (stroke(a) || a === 'swipe' || a === 'airSwipe' || a === 'sprintAttack' || a === 'slideAttack') &&
-      v.animProgress > 0.4 &&
-      v.animProgress < 0.94;
-    if (!blink && !fire && !rage && !follow) return;
+    const follow = v.berserk && v.attackPhase === 'recovery' && cut && v.animProgress > 0.4 && v.animProgress < 0.94;
+    if (!blink && !fire && !rage && !follow && !draw) return;
     for (let i = 0; i < this.joints.length; i++) this.saved[i].copy(this.joints[i].quaternion);
     this.applied = true;
     const { sword, handR, handL } = rig.parts;
     this.weapon.copy(sword.matrixWorld);
     this.gripL.copy(handL.matrixWorld);
     this.gripR.copy(handR.matrixWorld);
-    if (draw) return this.drawFromRoar(rig, ik, draw);
+    if (draw) return this.drawFromRoar(rig, ik, draw, contact);
     if (this.roaring) return this.roar(v, rig, ik);
     if (follow) {
       this.follow(v, rig);

@@ -453,6 +453,81 @@ it.each([30, 60, 144])('opens Berserk on the +150 ms eruption without stopping t
   }
 });
 
+it.each(rates)('carries Berserk into directional cuts and missed sprint and aerial draws at %i Hz', (hz) => {
+  for (const rate of [1, 2] as const) {
+    for (const [key, anim] of [
+      ['forward', 'lunge'],
+      ['back', 'backSlash'],
+      ['right', 'wideSlash'],
+      ['sprint', 'sprintAttack'],
+      ['jump', 'airSwipe'],
+    ] as const) {
+      const { sim, player, actor } = range();
+      const control = new Rig(renderer['library']!, 'player');
+      const chest = new Quaternion();
+      const tip = new Vector3();
+      const skip = key === 'sprint' || key === 'jump';
+      const context = `${anim} at ${rate}×, ${hz} Hz`;
+      let frame = 0,
+        last = -1,
+        entered = false,
+        hit = false;
+      // Trigger on tick 33; interrupt on the +150 ms beat. Replay the combat
+      // clock at double speed without doubling the display or ability clock.
+      for (let tick = 0; tick <= 53; tick++) {
+        const jump = key === 'jump' && tick === 27;
+        const held: Action[] = key === 'sprint' ? ['forward', 'sprint'] : jump || (!skip && tick >= 42) ? [key] : [];
+        // Keep the source swing unbuffed so these two recordings remain
+        // exactly 1× and 2× even when combat itself accelerates Berserk.
+        if (tick === 33)
+          sim.events.emit('abilityUsed', {
+            ownerId: player.id,
+            id: 'berserk',
+            pos: player.pos,
+            dir: player.view().vel,
+          });
+        sim.step(scriptedInput(held, jump ? ['jump'] : tick === 42 ? ['attack'] : []), FIXED_DT);
+        if (tick > 42 && rate === 2) sim.step(scriptedInput(held), FIXED_DT);
+        const v = { ...player.view(), berserk: tick >= 33, attackRate: rate };
+        for (; frame * 60 < (tick + 1) * hz; frame++) {
+          if (skip && v.attackPhase === 'startup') continue;
+          const dt = (frame - last) / hz;
+          last = frame;
+          const time = (tick + 1) * FIXED_DT;
+          renderer.sync([v], dt, time);
+          control.pose(v, dt, dt, time);
+          const { rig } = actor();
+          const q = rig.parts.chest.getWorldQuaternion(new Quaternion());
+          const next = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          if (tick >= 42 && !entered) {
+            expect(v.anim, context).toBe(anim);
+            expect(v.attackPhase, context).toBe(skip ? 'active' : 'startup');
+            expect(chest.angleTo(q), context).toBeLessThan(0.2);
+            if (!skip) expect(tip.distanceTo(next), context).toBeLessThan(0.16);
+            entered = true;
+          }
+          if (v.attackPhase === 'active') {
+            // A hidden or partially drawn sword can agree with a second
+            // delayed rig and still miss. Check real reach and grip as well.
+            const hand = new Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
+            expect(next.distanceTo(hand), context).toBeGreaterThan(anim === 'airSwipe' ? 0.7 : 0.9);
+            expect(rig.parts.sword.matrixWorld.elements, context).toEqual(control.parts.sword.matrixWorld.elements);
+            expect(
+              hand.distanceTo(new Vector3().setFromMatrixPosition(control.parts.handR.matrixWorld)),
+              context,
+            ).toBeLessThan(0.002);
+            hit = true;
+          }
+          chest.copy(q);
+          tip.copy(next);
+        }
+      }
+      expect(entered && hit, context).toBe(true);
+      control.dispose();
+    }
+  }
+});
+
 it('ages a skipped Berserk windup from the event and yields to the first sprint cut', () => {
   const { sim, player, actor } = range();
   const control = new Rig(renderer['library']!, 'player');
