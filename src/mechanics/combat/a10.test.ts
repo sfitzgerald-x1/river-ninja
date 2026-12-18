@@ -19,8 +19,27 @@ type Arena = ReturnType<typeof makeArena>;
 const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
 const ALERT = { awareness: 'alert' as const };
 
+/**
+ * The receivers' FINISHER RULE (the enemies' E-FINISH.1, emulated on the test dummies): a hit of kind 'finisher' from
+ * the living player is lethal only if the target is finishable on that tick by its own flag, or the hit carries the
+ * tier-3 marker and the target is wounded; otherwise it is an ordinary light hit with the hit's own damage.
+ */
+const validateFinishers = (d: TrainingDummy) => {
+  const own = d.receiveHit.bind(d);
+  d.receiveHit = (hit, ctx) => {
+    if ((hit.kind as string) === 'finisher') {
+      const pl = ctx.player;
+      const byPlayer = !!pl && pl.alive() && hit.attackerId === pl.id;
+      const wounded = d.hp() <= d.maxHp() * REWARD.streak.tier3FinishHpFrac + 1e-9;
+      const lethal = byPlayer && (finishable(d) || ((hit as { finisherTier3?: boolean }).finisherTier3 === true && wounded));
+      if (lethal) hit = { ...hit, damage: d.hp() + 1, pierce: true } as typeof hit;
+    }
+    return own(hit, ctx);
+  };
+};
 const arena = (dummies: Parameters<typeof makeArena>[3] = []) => {
   const w = makeArena(real, AT(-20, 0), 0, dummies);
+  for (const d of w.ds) validateFinishers(d);
   w.settle();
   for (const id of ['berserk', 'fire', 'phase'] as const) w.kit.combat.grantAbility!(id);
   w.clear();
@@ -147,6 +166,7 @@ describe('A10 THE STREAK, THE INK SPILL, THE BLEEDING BOSS', () => {
     const bers0 = v0.find((v) => v.id === 'berserk')!.cooldown;
     w.clear();
     const d = new TrainingDummy(dummy(50, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, ALERT));
+    validateFinishers(d);
     w.sim.add(d);
     markFinishable(d);
     finish(w);
@@ -236,6 +256,7 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     w.step(view(w), 40);
     expect((ev(w, 'inkSpill')[0] as { berserk: number }).berserk).toBe(0);
     const d2 = new TrainingDummy(dummy(62, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 50, ...ALERT }));
+    validateFinishers(d2);
     w.sim.add(d2);
     markFinishable(d2);
     finish(w);

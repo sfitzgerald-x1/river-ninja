@@ -22,7 +22,7 @@ import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlane
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, isThrowEligible, leadPoint, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
-import { ABILITY, ARCHER, COMBAT, DROP, FEEL, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
+import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
 import { finishable, inkSpill, StreakState, type KillHow } from './reward';
 import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
@@ -235,6 +235,9 @@ interface AssassinAction {
   /** A10: a FINISHER (the execution of a finishable enemy) rather than an assassination: REWARD.finisher.duration,
    *  anim 'finisher', protected only while combat's protection window runs. */
   finisher?: boolean;
+  /** A10: the action's length when it is not the full execution (a finisher the receiver did not accept as lethal is
+   *  cut to an ordinary light's recovery). */
+  dur?: number;
 }
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
 /** The DROP ATTACK (plan §10.4): a short hang (the tell), a committed dive, the landing (hit or miss recovery). */
@@ -501,9 +504,10 @@ export class PlayerCombat implements PlayerCombatModule {
   private lastHp = NaN;
   /** The finishable enemy the prompt names this step (null when none, or when an assassination prompt wins). */
   private finishTarget: Actor | null = null;
-  /** Targets of this run's finishers (their kill is a finisher whatever the hit's kind). */
-  private readonly finisherTargets = new Set<number>();
-  /** Actors already counted as kills (a body that reports `killed` twice scores once). */
+  /** A10 STEALTH HEAL: whether each assassination's victim was AWARE at the strike (anything but 'unaware'), by id. */
+  private readonly assassinAware = new Map<number, boolean>();
+  /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
+   *  re-spawns under the same ids, scores — and heals — once). */
   private readonly killed = new Set<number>();
   /** When the last PROTECTED finisher began (REWARD.finisher.protectGap). */
   private lastFinisherAt = -Infinity;
@@ -1244,7 +1248,7 @@ export class PlayerCombat implements PlayerCombatModule {
         return false;
       }
       case 'assassinate':
-        if (a.t >= (a.finisher ? REWARD.finisher.duration : COMBAT.assassinTime) - EPS) this.action = null;
+        if (a.t >= (a.dur ?? (a.finisher ? REWARD.finisher.duration : COMBAT.assassinTime)) - EPS) this.action = null;
         return false;
       case 'drop':
         this.advanceDrop(ctx, self, motor, a);
@@ -2121,6 +2125,9 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Emit `assassinate`, deliver the killing blow, then hold the ROOTED strike pose for COMBAT.assassinTime. */
   private assassinate(ctx: SimContext, self: PlayerActor, target: Actor, yaw: number, snapTo: Vec3 | null, lead = 0): void {
     this.lastAttackAt = this.clock;
+    // (A10: the stealth heal's row depends on whether the victim had noticed him at the strike)
+    const aw = (target as { awareness?: () => string }).awareness?.() ?? 'unaware';
+    this.assassinAware.set(target.id, aw !== 'unaware');
     ctx.events.emit('assassinate', { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()), yaw });
     deliverHit(
       ctx,
@@ -2946,20 +2953,30 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const F = REWARD.finisher;
     const gapOk = !motor.dodgeInvulnerable && this.clock >= this.lastProtectedAt + ABILITY.phase.iframeGap + FIXED_DT - EPS && this.clock >= this.lastFinisherAt + F.protectGap - EPS;
-    if (gapOk) {
-      this.lastFinisherAt = this.clock;
-      this.stepIframesUntil = this.clock + F.protect;
-      this.lastProtectedAt = this.clock;
-      this.dodgeBlockUntil = this.stepIframesUntil + ABILITY.phase.iframeGap;
-    }
     const yaw = yawToward(motor.pos, target.pos);
-    ctx.events.emit('finisher' as never, { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()) } as never);
-    // (the hit's kind is 'finisher' once shared FEEL has its entry — deliverHit reads FEEL[kind]; until then the
-    // assassination's feel, and the kill is still scored as a finisher through finisherTargets)
-    const kind = ((FEEL as Record<string, unknown>).finisher ? 'finisher' : 'assassination') as HitKind;
-    this.finisherTargets.add(target.id);
-    deliverHit(ctx, target, { ...makeHit(self, target, { kind, damage: Math.max(1, target.hp()) * 4, knockback: 2, heavy: true, lift: 0 }), pierce: true } as HitInfo);
-    this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true };
+    // RECEIVERS VALIDATE (the lead, 19:50): a 'finisher' hit is lethal only if the target is finishable on this tick
+    // by its own rule, or the hit carries the tier-3 marker and the target is wounded; otherwise it is an ORDINARY
+    // LIGHT HIT with the hit's own damage — so the hit states a light's damage, poise and push, never a lethal number
+    const L = COMBAT.swipes[0];
+    const tier3Only = !finishable(target, false);
+    const hit = { ...makeHit(self, target, { kind: 'finisher' as HitKind, damage: L.damage, poiseDamage: L.poise, knockback: L.knockback, heavy: false, lift: 0 }), ...(tier3Only ? { finisherTier3: true } : {}) } as HitInfo;
+    const res = deliverHit(ctx, target, hit);
+    if (res.killed) {
+      // the receiver's ANSWER is a kill: the execution, its protection and the `finisher` event (the heal, the spill
+      // and the streak follow from the hit event's kill, kind 'finisher')
+      if (gapOk) {
+        this.lastFinisherAt = this.clock;
+        this.stepIframesUntil = this.clock + F.protect;
+        this.lastProtectedAt = this.clock;
+        this.dodgeBlockUntil = this.stepIframesUntil + ABILITY.phase.iframeGap;
+      }
+      ctx.events.emit('finisher' as never, { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()) } as never);
+      this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true };
+    } else {
+      // not a kill (the window closed this tick, or a receiver that does not take finishers): an ordinary light's
+      // recovery, no protection, no event, no reward
+      this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true, dur: L.recovery };
+    }
   }
 
   /** A10, once per combat look (update / tickClocks): damage taken ends the streak; then the player's hits since the
@@ -2987,7 +3004,7 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   private onKill(ctx: SimContext, self: PlayerActor, h: { targetId: number; kind: string; pos: Vec3 }): void {
-    const how: KillHow = h.kind === 'finisher' || this.finisherTargets.has(h.targetId) ? 'finisher' : h.kind === 'assassination' ? 'assassination' : h.kind === 'shuriken' ? 'thrown' : h.kind === 'fire' ? 'fire' : 'hit';
+    const how: KillHow = h.kind === 'finisher' ? 'finisher' : h.kind === 'assassination' ? 'assassination' : h.kind === 'shuriken' ? 'thrown' : h.kind === 'fire' ? 'fire' : 'hit';
     const before = this.streak.tier;
     this.streak.count++;
     this.streak.best = Math.max(this.streak.best, this.streak.count);
@@ -2998,9 +3015,16 @@ export class PlayerCombat implements PlayerCombatModule {
     const g = inkSpill(this.ab, (how === 'finisher' ? REWARD.spill.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= REWARD.spill.berserkFromTier);
     ctx.events.emit('inkSpill' as never, { pos: h.pos, tier: before, fire: g.fire, phase: g.phase, berserk: g.berserk } as never);
     if (how === 'finisher') this.heal(ctx, self, REWARD.streak.finisherHeal[before], 'finisher');
+    // STEALTH KILLS HEAL (user: "healing over time should be very slow, as to encourage killing stealthily for
+    // health"): an assassination that KILLS — an unaware victim by REWARD.stealth.heal, an aware one (only out of the
+    // invisibility) by the finisher's row; the tier before this kill; an ordinary kill's spill (above)
+    if (how === 'assassination') {
+      const aware = this.assassinAware.get(h.targetId) ?? false;
+      this.heal(ctx, self, (aware ? REWARD.streak.finisherHeal : REWARD.stealth.heal)[before], 'assassination');
+    }
   }
 
-  private heal(ctx: SimContext, self: PlayerActor, pips: number, source: 'finisher' | 'boss'): void {
+  private heal(ctx: SimContext, self: PlayerActor, pips: number, source: 'finisher' | 'boss' | 'assassination'): void {
     const got = self.heal?.(pips) ?? 0;
     if (got > 0) ctx.events.emit('heal' as never, { amount: got, source } as never);
   }
