@@ -467,6 +467,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
+    this.heavyBuffer = 0; // V2.3 B1: no queued heavy survives an interruption either
     this.carryAttack = false;
     this.lastIndex = null;
     this.assassin = null;
@@ -542,6 +543,9 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
+    // V2.3 B2: a snapshot never outlives its buffer
+    if (this.buffer <= 0 && !input.pressed.attack) this.pressSnap = null;
+    if (this.heavyBuffer <= 0) this.heavySnap = null;
     // B1 (V2.1): the attack goes where the player LOOKED at the CLICK — the camera yaw and the stick are saved with each
     // accepted light / heavy press and a buffered press executes with that snapshot (a live lock still resolves live)
     // (V2.2 B1: each button's buffer owns its snapshot; the action that wins dispatch consumes ITS look and stick)
@@ -627,7 +631,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
     this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
-    if (!jumpCancelled) this.start(this.pressSnap ? { ...ctx, input: { ...ctx.input, cameraYaw: this.pressSnap.cameraYaw, move: this.pressSnap.move } } : ctx, self, motor);
+    if (!jumpCancelled) this.start(ctx, self, motor);
     else if (this.buffer > EPS) this.carryAttack = true;
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     // a release past chargeHold while the swipe still runs: keep the spin for when it ends
@@ -1101,7 +1105,13 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** Start a new action from presses / holds. */
-  private start(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  private start(live: SimContext, self: PlayerActor, motor: MotorView): void {
+    // V2.3 B2: the winning press's own look and stick — the light paths use the light snapshot, the heavy branch its
+    // own; a drop takes the snapshot of the button that triggered it
+    const snap = (sn: { cameraYaw: number; move: { x: number; y: number } } | null): SimContext =>
+      sn ? { ...live, input: { ...live.input, cameraYaw: sn.cameraYaw, move: sn.move } } : live;
+    const ctx = snap(this.pressSnap);
+    const hctx = snap(this.heavySnap);
     const input = ctx.input;
     const a = this.action;
     // assassination replaces the swipe when the prompt shows (this.assassin is only set where it may start)
@@ -1128,11 +1138,14 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     // the DROP ATTACK: attack pressed in the air with height below (rule 1 b) — before the air swipe (c); the plunge
     // prompt (a) is handled above
-    if (!a && (input.pressed.attack || this.heavyBuffer > 0) && this.dropReady(ctx, self, motor)) {
-      this.buffer = 0;
-      this.heavyBuffer = 0;
-      this.startDrop(ctx, self, motor);
-      return;
+    if (!a && (input.pressed.attack || this.heavyBuffer > 0)) {
+      const dctx = input.pressed.attack ? ctx : hctx;
+      if (this.dropReady(dctx, self, motor)) {
+        this.buffer = 0;
+        this.heavyBuffer = 0;
+        this.startDrop(dctx, self, motor);
+        return;
+      }
     }
     // SPRINT / SLIDE ATTACK (base moves, plan §11.7): attack during a real slide → the leg cut (one per slide); attack
     // after ≥ minSprint of sprinting → the rush slash. Before the general gate: the slide is not an attack mode.
@@ -1162,17 +1175,16 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.heavyBuffer > 0 && !(motor.grounded || motor.mode === 'swim')) this.heavyBuffer = 0;
     if (this.heavyBuffer > 0) {
       const H = STROKES.heavy;
-      // the heavy executes with ITS press's look and stick (B1)
-      if (this.heavySnap) ctx = { ...ctx, input: { ...ctx.input, cameraYaw: this.heavySnap.cameraYaw, move: this.heavySnap.move } };
+      // the heavy executes with ITS press's look and stick (B1): its own local context
       if (!a) {
         this.heavyBuffer = 0;
         if (DEPTH.riposte && this.riposteOpen()) {
           // the dodge-counter's heavy form: the perfect dodge's riposte, as a heavy
           this.ripostePending = false;
           this.riposteUsed = true;
-          this.startStroke(ctx, self, motor, 'heavy', H.counterStartup);
-        } else if (this.heavyPressBecomes(a) === 'launcher') this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
-        else this.startStroke(ctx, self, motor, 'heavy', H.startup);
+          this.startStroke(hctx, self, motor, 'heavy', H.counterStartup);
+        } else if (this.heavyPressBecomes(a) === 'launcher') this.startStroke(hctx, self, motor, 'launcher', STROKES.launcher.startup);
+        else this.startStroke(hctx, self, motor, 'heavy', H.startup);
         return;
       }
       // from a LIGHT swipe's chain window (a wide arc counts as a light): L → H (start-up chainStartup), or L, L → the
@@ -1180,8 +1192,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const next = this.heavyPressBecomes(a);
       if (next && a.kind === 'swipe' && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS) {
         this.heavyBuffer = 0;
-        if (next === 'launcher') this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
-        else this.startStroke(ctx, self, motor, 'heavy', H.chainStartup);
+        if (next === 'launcher') this.startStroke(hctx, self, motor, 'launcher', STROKES.launcher.startup);
+        else this.startStroke(hctx, self, motor, 'heavy', H.chainStartup);
         return;
       }
       // (a heavy never chains into a heavy: the buffered press waits for the end of its recovery)
@@ -1680,9 +1692,10 @@ export class PlayerCombat implements PlayerCombatModule {
         let run = Math.min(spd * ctx.dt, sr.run);
         if (sr.stop) a.carry = { x: 0, z: 0 }; // a ledge / water edge ahead: brake now
         // V2.2 B2: the carry never takes the body into a hazard zone — it ends at the last safe point
-        const safe = this.hazardFree(ctx, motor, dir, run + LEDGE_PROBE);
-        if (safe < run + LEDGE_PROBE - 1e-6) {
-          run = Math.max(0, Math.min(run, safe - LEDGE_PROBE));
+        // (only footing the carry can reach: the supported run)
+        const safe = this.hazardFree(ctx, motor, dir, run);
+        if (safe < run - 1e-6) {
+          run = Math.max(0, safe);
           a.carry = { x: 0, z: 0 };
         }
         return { x: (dir.x * run) / ctx.dt, z: (dir.z * run) / ctx.dt };
@@ -1694,7 +1707,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const t = a.stepYaw !== undefined ? null : a.target;
       const st = a.t - (a.stepFrom ?? 0);
       // S2 (V2.1): NO attack step ever enters a hazard zone (thrust, riposte, hop, sidestep, sprint, plain swipes)
-      if (this.hazardAhead(ctx, motor, f, a.stepDist - a.done + LEDGE_PROBE)) {
+      // (V2.3: only on footing the step can actually reach — the ledge sweep's supported run)
+      if (this.hazardAhead(ctx, motor, f, Math.min(a.stepDist - a.done, this.supportedRun(ctx, motor, f, Math.max(0, a.stepDist - a.done)).run))) {
         a.driving = false;
         return { x: 0, z: 0 };
       }
@@ -1724,7 +1738,7 @@ export class PlayerCombat implements PlayerCombatModule {
           a.done += v * ctx.dt;
           return { x: f.x * v, z: f.z * v };
         }
-        if (this.hazardAhead(ctx, motor, f, dist - a.done + LEDGE_PROBE)) {
+        if (this.hazardAhead(ctx, motor, f, Math.min(dist - a.done, this.supportedRun(ctx, motor, f, Math.max(0, dist - a.done)).run))) {
           a.done = dist; // S2: the spin's drive never enters a hazard zone either
           return { x: 0, z: 0 };
         }
@@ -2014,7 +2028,9 @@ export class PlayerCombat implements PlayerCombatModule {
   wedgeOf(a: SwipeAction, motor: MotorView): Wedge {
     // the slide attack's blade sweeps low: from the feet up to COMBAT.slideAttack.yMax
     const c = a.move === 'slide' ? { x: motor.pos.x, y: motor.pos.y + a.spec.halfHeight, z: motor.pos.z } : motor.center();
-    return facingWedge(c, a.yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
+    // V2.3 B3: the slide cut's wedge FOLLOWS THE BODY — on every active frame it is evaluated along the motor's current
+    // yaw (the player may keep steering the slide; the cut sweeps wherever the body faces)
+    return facingWedge(c, a.move === 'slide' ? motor.yaw : a.yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
   }
 
   /**

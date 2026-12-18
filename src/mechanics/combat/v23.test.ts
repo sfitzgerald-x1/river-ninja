@@ -1,0 +1,141 @@
+// V2.3 — the confirmation review of 9a54f72: regressions from the reviewer's repros (real player + kit).
+import { describe, expect, it } from 'vitest';
+import type { Action, InputState } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { createPlayer } from '../player';
+import type { PlayerOptions } from '../shared/player';
+import { TrainingDummy } from '../shared/testing/stubs';
+import { COMBAT, STROKES } from '../shared/tuning';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
+
+const real = (o: PlayerOptions) => createPlayer(o);
+type Arena = ReturnType<typeof makeArena>;
+const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
+const yawOfDir = (d: Vec3) => Math.atan2(d.x, d.z);
+const angDiff = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+const swipes = (w: Arena) => w.events('swipe') as unknown as { dir: Vec3; style?: string; kind?: string }[];
+const look = (w: Arena, i: InputState, yaw: number): InputState => {
+  w.setCamera(yaw);
+  i.cameraYaw = yaw;
+  return i;
+};
+const HEAVY = 'heavy' as Action;
+const deg = (d: number) => (d * Math.PI) / 180;
+
+describe('V2.3 B1: no queued attack survives an interruption', () => {
+  useDepth(ALL_ON);
+  for (const reason of ['hurt', 'respawn', 'dodge', 'parkour', 'hazard'] as const) {
+    it(`light swipe, right click buffered, ${reason} before the chain point, camera to 130°, no more input: no later swipe`, () => {
+      const w = makeArena(real, AT(-20, 0), 0);
+      w.settle();
+      w.step(look(w, w.input([], ['attack']), 0));
+      w.step(look(w, w.input([], [], ['attack']), 0), 2);
+      w.step(look(w, w.input([], [HEAVY]), 0));
+      w.kit.combat.interrupt(reason as never);
+      w.step(look(w, emptyInput(), deg(130)), 90);
+      expect(swipes(w)).toHaveLength(1);
+    });
+  }
+});
+
+describe('V2.3 B2: the winning press uses ITS snapshot; a snapshot expires with its buffer', () => {
+  useDepth(ALL_ON);
+  it('a heavy that hit: right click at −90° in its recovery, then left click at +90° → the LIGHT link wins and swings at +90°', () => {
+    const d = new TrainingDummy(dummy(50, AT(-20, 1.6), { hp: 9999 }));
+    const up = d.update.bind(d);
+    d.update = (ctx) => {
+      up(ctx);
+      d.pos.x = -20;
+      d.pos.z = 1.6;
+    };
+    const w = makeArena(real, AT(-20, 0), 0);
+    w.sim.add(d);
+    w.settle();
+    w.step(look(w, w.input([], [HEAVY]), 0));
+    let n = 0;
+    while (!w.events('hit').some((h) => h.targetId === 50) && n++ < 60) w.step(look(w, emptyInput(), 0));
+    const H = STROKES.heavy;
+    w.step(look(w, emptyInput(), 0), stepAt(H.active + STROKES.link.from) + 1);
+    w.step(look(w, w.input([], [HEAVY]), deg(-90)));
+    w.step(look(w, w.input([], ['attack']), deg(90)));
+    n = 0;
+    while (swipes(w).length < 2 && n++ < 60) w.step(look(w, emptyInput(), deg(90)));
+    const sw = swipes(w)[1];
+    expect(sw.style).toBeUndefined(); // the light link
+    expect(angDiff(yawOfDir(sw.dir), deg(90))).toBeLessThan(1e-6);
+  });
+  it('swing north on an 8 m deck, the swipe ends, walk off, right click looking east: the dive faces east', () => {
+    const w = makeArena(real, AT(-20, 0, 8), 0, [], (l) => l.solids.push(wall(9980, -21, 0, -1, -19.4, 8, 1) as never));
+    w.settle();
+    w.step(look(w, w.input([], ['attack']), 0));
+    w.step(look(w, w.input([], [], ['attack']), 0), 40);
+    // walk off the deck toward +X ('left' with the camera north), until well below it
+    let n = 0;
+    while ((w.m.grounded || w.p.pos.y > 5) && n++ < 200) w.step(look(w, w.input(['left']), 0));
+    expect(w.m.grounded).toBe(false);
+    w.step(look(w, w.input([], [HEAVY]), deg(90)));
+    w.step(look(w, emptyInput(), deg(90)), 3);
+    expect(w.log.some((e) => (e[0] as string) === 'dropStart')).toBe(true);
+    expect(angDiff(w.p.yaw, deg(90))).toBeLessThan(0.05);
+  });
+});
+
+describe('V2.3 B3: the slide cut follows the body', () => {
+  useDepth(ALL_ON);
+  const slideAndCut = (level?: Parameters<typeof makeArena>[4]) => {
+    const w = makeArena(real, AT(-20, -25), 0, [], level);
+    w.settle();
+    for (let k = 0; k < stepAt(1.0); k++) w.step(look(w, w.input(['forward', 'sprint']), 0));
+    w.step(look(w, w.input(['forward', 'sprint', 'sneak'], ['sneak']), 0));
+    w.step(look(w, w.input(['forward', 'sprint', 'sneak']), 0), 8);
+    expect(w.m.mode).toBe('slide');
+    // steer right for two ticks, click, keep steering
+    w.step(look(w, w.input(['right', 'sprint', 'sneak']), 0), 2);
+    w.step(look(w, w.input(['right', 'sprint', 'sneak'], ['attack']), 0));
+    return w;
+  };
+  const followAll = (w: Arena) => {
+    let active = 0;
+    for (let k = 0; k < 20; k++) {
+      const v = w.kit.combat.activeVolume(w.m);
+      if (v && 'wedge' in v) {
+        active++;
+        expect(angDiff(yawOfDir(v.wedge.dir), w.p.yaw), `step ${k}`).toBeLessThan(1e-6);
+      }
+      w.step(look(w, w.input(['right', 'sprint', 'sneak']), 0));
+    }
+    return active;
+  };
+  it('steering through the cut: on every active frame the wedge points along the body', () => {
+    const w = slideAndCut();
+    expect(swipes(w).at(-1)!.kind).toBe('slide');
+    expect(followAll(w)).toBeGreaterThan(0);
+  });
+  it('a wall deflection during the cut: the wedge still points along the body', () => {
+    // an angled guard rail ahead-right of the slide
+    const w = slideAndCut((l) => l.solids.push(wall(9981, -19.2, 0, -18, -18.8, 1.2, -10) as never));
+    expect(followAll(w)).toBeGreaterThan(0);
+  });
+});
+
+describe('V2.3 S: water below a deck edge does not stop a step that cannot reach it', () => {
+  useDepth(ALL_ON);
+  it('0.75 m back from the end of a 1.25 m deck: the swipe advances as far with water below the edge as dry', () => {
+    const run = (water: boolean) => {
+      const w = makeArena(real, AT(-20, 0.5 - 0.75, 1), 0, [], (l) => {
+        l.solids.push(wall(9982, -24, 0, -0.75, -16, 1, 0.5) as never);
+        if (water) l.zones.push({ id: 9983, kind: 'deepWater', box: { min: { x: -24, y: -2, z: 0.5 }, max: { x: -16, y: 0.5, z: 6 } } });
+      });
+      w.settle();
+      const z0 = w.p.pos.z;
+      w.step(w.input([], ['attack']));
+      w.step(emptyInput(), 40);
+      return w.p.pos.z - z0;
+    };
+    const dry = run(false);
+    expect(dry).toBeGreaterThan(0.2);
+    expect(run(true)).toBeCloseTo(dry, 2);
+  });
+});
+void COMBAT;
