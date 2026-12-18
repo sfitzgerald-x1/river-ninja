@@ -66,7 +66,10 @@ describe('B10 — a climber never mantles into a living body', () => {
     let min = Infinity;
     let topAt = -1;
     w.run(9, emptyInput(), () => {
-      for (const o of others) if (o.alive() && overlapsVertically(climber, o)) min = Math.min(min, distXZ(climber.pos, o.pos));
+      // the climb itself (hop, face, mantle): kinematic and validated against bodies; once on its feet the shared soft
+      // body separation applies
+      const climbing = ['climbJump', 'climb', 'mantle'].includes(climber.debug().action);
+      for (const o of others) if (climbing && o.alive() && overlapsVertically(climber, o)) min = Math.min(min, distXZ(climber.pos, o.pos));
       if (topAt < 0 && climber.pos.y > 4.9 && climber.view().grounded) topAt = w.sim.time;
     });
     return { min, topAt };
