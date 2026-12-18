@@ -12,12 +12,15 @@ import type { Heightfield } from '../../core/terrain';
 
 // Eligibility is opt-in at the decor placement, never inferred from ink,
 // material, shared batch, or a solid's tag. A backed prop stays physical.
-export function ghostProp(d:Decor,walls:readonly Solid[]) {
-  if(!(d.kind==='lantern'||d.kind==='stoneLantern'||d.kind==='banner'||d.kind==='fence'||
-       d.tag==='laundry'||d.tag==='village-lamp'||(d.kind==='house'&&d.tag==='bandit-tent'))) return false;
-  const {x,y,z}=d.pos;
-  return !walls.some(({box:{min,max}})=>x>=min.x-.05&&x<=max.x+.05&&z>=min.z-.05&&z<=max.z+.05&&
-    max.y>y+.12&&min.y<y+2.6*d.scale);
+const propKind=(d:Decor)=>d.kind==='lantern'||d.kind==='stoneLantern'||d.kind==='banner'||d.kind==='fence'||
+  d.tag==='laundry'||d.tag==='village-lamp'||(d.kind==='house'&&d.tag==='bandit-tent');
+export function ghostProp(d:Decor,walls:readonly Solid[],bounds:T.Box3) {
+  if(!propKind(d)) return false;
+  // Test the final scaled, rotated placement, not the anchor. Exclude the
+  // supporting floor at the foot but include offset roof and wall colliders.
+  const {min:a,max:b}=bounds;
+  return !walls.some(({box:{min,max}})=>a.x<=max.x&&b.x>=min.x&&a.z<=max.z&&b.z>=min.z&&
+    max.y>Math.max(a.y,d.pos.y+.12)&&min.y<b.y);
 }
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
@@ -90,13 +93,13 @@ export class Forms extends TollKit {
 
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
-  markProp(draw:()=>void) {
+  markProp(draw:()=>void,decor?:Decor,walls:readonly Solid[]=[]) {
     const start=this.points.length;
     draw();
-    if(this.points.length===start) return;
+    if(this.points.length===start || (decor&&!propKind(decor))) return;
     const box=new T.Box3(),p=new T.Vector3();
     for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
-    this.props.push(new Occluder(box,start/3,this.points.length/3));
+    if(!decor||ghostProp(decor,walls,box)) this.props.push(new Occluder(box,start/3,this.points.length/3));
   }
   protected origin = new T.Vector3();
   protected scale = 1;

@@ -64,12 +64,18 @@ it('resets the chase layer on overview, missing actor, long survey and level tea
 });
 
 it('only opts in decor without a matching solid; a physical surface cannot inherit a welded neighbour’s fade',()=>{
-  const tent={kind:'house',tag:'bandit-tent',scale:1,pos:{x:0,y:0,z:0}} as Decor;
+  const tent={kind:'house',tag:'bandit-tent',scale:1,yaw:0,seed:1,pos:{x:0,y:0,z:0}} as Decor;
   const box={min:{x:-1,y:0,z:-1},max:{x:1,y:2,z:1}};
-  expect(ghostProp(tent,[])).toBe(true);
+  const painted=new Forms(true);
+  painted.markProp(()=>painted.decor(tent),tent);
+  const bounds=painted.props[0].bounds;
+  const side={box:{min:{x:1.4,y:.5,z:.3},max:{x:1.85,y:1,z:1}}} as Solid;
+  painted.markProp(()=>painted.decor(tent),tent,[side]);
+  expect(painted.props).toHaveLength(1); // roof on one side only, anchor completely clear
+  expect(ghostProp(tent,[{box:{min:{x:-3,y:-1,z:-3},max:{x:3,y:0,z:3}}} as Solid],bounds)).toBe(true);
   for(const tag of ['wall','fort-wall','house','village-roof','cliff','gate','toro','fence','bandit-tent']) {
-    expect(ghostProp({...tent,tag},[])).toBe(tag==='bandit-tent');
-    expect(ghostProp(tent,[{box,tag} as Solid])).toBe(false);
+    expect(ghostProp({...tent,tag},[],bounds)).toBe(tag==='bandit-tent');
+    expect(ghostProp(tent,[{box,tag} as Solid],bounds)).toBe(false);
   }
   const forms=new Forms(true),sight=new Sight();
   forms.door(3,4,.25);forms.markProp(()=>forms.door(3,4,.25));forms.door(3,4,.25);

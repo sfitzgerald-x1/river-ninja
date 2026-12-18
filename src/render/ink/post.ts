@@ -3,11 +3,14 @@ import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
 import { GHOST_LAYER, sceneSight } from './sight';
 
+const FRONT_LAYER=28;
+const fullscreen='varying vec2 st; void main(){ st=uv; gl_Position=vec4(position.xy,0.,1.); }';
+
 // Opposing tangent pairs reconstruct the two view-space normals at each crease directly
-// from perspective depth. No second scene draw, override material, or alpha-card masks.
+// from perspective depth. No normal buffer or override material.
 const composite = `
-  uniform sampler2D pigment, depthMap, paper, ghost, ghostDepth;
-  uniform bool hasGhost;
+  uniform sampler2D pigment, depthMap, paper, ghost, ghostDepth, foreground;
+  uniform bool hasGhost, hasFront;
   uniform vec2 pixel, planes, span;
   varying vec2 st;
   float distanceAt(vec2 uv) {
@@ -77,11 +80,18 @@ const composite = `
       float g=texture2D(ghostDepth,st).x;
       if(g<texture2D(depthMap,st).x) {
         vec4 wash=texture2D(ghost,st);
-        vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+        vec2 dx=vec2(2.*pixel.x,0.),dy=vec2(0.,2.*pixel.y);
         float back=max(max(texture2D(ghostDepth,st+dx).x,texture2D(ghostDepth,st-dx).x),
                        max(texture2D(ghostDepth,st+dy).x,texture2D(ghostDepth,st-dy).x));
         float contour=smoothstep(.03,.09,(back-g)/max(.00001,1.-g));
-        color=mix(color,mix(wash.rgb,vec3(.003),contour),wash.a);
+        vec3 ink=mix(wash.rgb,vec3(.003),contour);
+        // Foreground is already in the scene. Put it over the other side
+        // of the mix too: F over mix(scene, ink) = mix(F over scene, F over ink).
+        if(hasFront) {
+          vec4 f=texture2D(foreground,st);
+          ink=f.rgb+(1.-f.a)*ink;
+        }
+        color=mix(color,ink,mix(wash.a,1.,.18*contour));
       }
     }
     gl_FragColor = vec4(max(color,vec3(0.)),1.);
@@ -91,6 +101,8 @@ const composite = `
 export class InkPost implements PostProcessor {
   private target = new T.WebGLRenderTarget(1, 1, { colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1) });
   private ghost = new T.WebGLRenderTarget(1, 1, { colorSpace:T.SRGBColorSpace, depthTexture:new T.DepthTexture(1,1) });
+  private foreground = new T.WebGLRenderTarget(1,1,{colorSpace:T.SRGBColorSpace});
+  private frontObjects:T.Object3D[]=[];
   private paper = new T.CanvasTexture(paperGrain(1121));
   private screen = new T.Scene();
   // On Retina screens run the multi-tap composite at scene resolution. Only a
@@ -98,14 +110,26 @@ export class InkPost implements PostProcessor {
   private resolved?: T.WebGLRenderTarget;
   private blit = new T.Mesh(new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial({ depthTest: false, depthWrite: false }));
   private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  // Seed transparent black with the nearest ghost's depth. No ghost =
+  // depth 0 so even a large snow/mist batch shades only the overlap.
+  private mask = new T.Mesh(this.blit.geometry,new T.ShaderMaterial({
+    uniforms:{ ghostDepth:{value:this.ghost.depthTexture} },vertexShader:fullscreen,
+    fragmentShader:`uniform sampler2D ghostDepth; varying vec2 st;
+      void main(){
+        float z=texture2D(ghostDepth,st).r;
+        gl_FragDepth=z<1.?z:0.;
+        gl_FragColor=vec4(0.);
+      }`,depthFunc:T.AlwaysDepth,
+  }));
   private quad = new T.Mesh(this.blit.geometry, new T.ShaderMaterial({
     uniforms: {
       pigment: { value: this.target.texture }, depthMap: { value: this.target.depthTexture },
       ghost:{ value:this.ghost.texture }, ghostDepth:{ value:this.ghost.depthTexture }, hasGhost:{ value:false },
+      foreground:{value:this.foreground.texture},hasFront:{value:false},
       paper: { value: this.paper }, pixel: { value: new T.Vector2() },
       planes: { value: new T.Vector2() }, span: { value: new T.Vector2() },
     },
-    vertexShader: 'varying vec2 st; void main(){ st=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    vertexShader: fullscreen,
     fragmentShader: composite, depthTest: false, depthWrite: false,
   }));
 
@@ -119,6 +143,7 @@ export class InkPost implements PostProcessor {
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     this.target.setSize(w, h);
     this.ghost.setSize(w,h);
+    this.foreground.setSize(w,h);
     if (scale < dpr) {
       this.resolved ??= new T.WebGLRenderTarget(w, h, { colorSpace: T.SRGBColorSpace, depthBuffer: false });
       this.resolved.setSize(w, h);
@@ -137,23 +162,47 @@ export class InkPost implements PostProcessor {
     const previous = renderer.getRenderTarget();
     const sight=sceneSight.get(scene);
     const layers=camera.layers.mask, shadows=renderer.shadowMap.autoUpdate;
+    const background=scene.background,autoClear=renderer.autoClear;
     u.hasGhost.value=!!sight?.active;
+    u.hasFront.value=false;
     try {
       if(sight?.active) sight.pass.value=1;
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
       if(sight?.active) {
+        // Capture only visible, non-depth-writing effects, before the next
+        // render replaces the list. Their own shaders keep alpha, discard,
+        // animation and per-fragment depth (including cards crossing a leaf).
+        for(const {object,material} of renderer.renderLists.get(scene,0).transparent) {
+          if(material.depthWrite || object.layers.isEnabled(FRONT_LAYER)) continue;
+          this.frontObjects.push(object);
+          object.layers.enable(FRONT_LAYER);
+        }
         sight.pass.value=2;
         camera.layers.set(GHOST_LAYER);
         renderer.shadowMap.autoUpdate=false;
         renderer.setRenderTarget(this.ghost);
         renderer.render(scene,camera);
+        if(this.frontObjects.length) {
+          renderer.setRenderTarget(this.foreground);
+          renderer.render(this.mask,this.camera);
+          renderer.autoClear=false;
+          scene.background=null;
+          camera.layers.set(FRONT_LAYER);
+          renderer.render(scene,camera);
+          renderer.autoClear=autoClear;
+          u.hasFront.value=true;
+        }
       }
       if (this.resolved) {
         renderer.setRenderTarget(this.resolved);
         renderer.render(this.screen, this.camera);
       }
     } finally {
+      for(const object of this.frontObjects) object.layers.disable(FRONT_LAYER);
+      this.frontObjects.length=0;
+      scene.background=background;
+      renderer.autoClear=autoClear;
       if(sight) sight.pass.value=0;
       renderer.shadowMap.autoUpdate=shadows;
       camera.layers.mask=layers;
@@ -164,6 +213,7 @@ export class InkPost implements PostProcessor {
 
   dispose() {
     this.resolved?.dispose(); this.blit.material.dispose();
+    this.foreground.dispose();this.mask.material.dispose();
     this.ghost.dispose(); this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();
   }
 }

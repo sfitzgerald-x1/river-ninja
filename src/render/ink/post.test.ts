@@ -11,8 +11,10 @@ describe('InkPost targets', () => {
     const previous = new T.WebGLRenderTarget(3840, 2160);
     let current = previous;
     const render = vi.fn(() => current.width);
+    const transparent:T.Mesh[]=[];
     const renderer = {
-      shadowMap:{autoUpdate:true},
+      shadowMap:{autoUpdate:true},autoClear:true,
+      renderLists:{get:()=>({transparent:transparent.map(object=>({object,material:object.material}))})},
       getRenderTarget: () => current,
       setRenderTarget: (next: T.WebGLRenderTarget) => { current = next; }, render,
     } as unknown as T.WebGLRenderer;
@@ -35,6 +37,21 @@ describe('InkPost targets', () => {
     expect(frame).toThrow('ghost failed');
     expect(renderer.shadowMap.autoUpdate).toBe(true);
     expect(camera.layers.mask).toBe(1);expect(current).toBe(previous);expect(pass.value).toBe(0);
+    const spray=new T.Mesh(undefined,new T.MeshBasicMaterial({transparent:true,depthWrite:false}));
+    const solid=new T.Mesh(undefined,new T.MeshBasicMaterial({transparent:true,depthWrite:true}));
+    transparent.push(spray,solid);
+    const sky=scene.background=new T.Color(0xeeeeee);
+    render.mockImplementationOnce(()=>0).mockImplementationOnce(()=>0).mockImplementationOnce(()=>0)
+      .mockImplementationOnce(()=>{
+        expect(spray.layers.test(camera.layers)).toBe(true);
+        expect(solid.layers.test(camera.layers)).toBe(false);
+        expect(renderer.autoClear).toBe(false);expect(scene.background).toBeNull();
+        throw new Error('spray failed');
+      });
+    expect(frame).toThrow('spray failed');
+    expect(renderer.autoClear).toBe(true);expect(scene.background).toBe(sky);
+    expect(camera.layers.mask).toBe(1);expect(spray.layers.mask).toBe(1);
+    expect(current).toBe(previous);expect(pass.value).toBe(0);
     post.dispose(); previous.dispose();
   });
 });

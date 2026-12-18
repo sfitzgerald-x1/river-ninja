@@ -7,7 +7,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
-import { ghostProp, naturalRock, outcrops } from './forms';
+import { naturalRock, outcrops } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { Pond, stillWater } from './pond';
@@ -174,11 +174,8 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
-        const prop=ghostProp(d,level.solids);
-        batch(d.pos, f => {
-          const paint=()=>f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids,byToll);
-          if(prop) f.markProp(paint); else paint();
-        }, d.kind==='rock');
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='toro'?lanterns:portalSolids,byToll),
+          d,level.solids), d.kind==='rock');
       }
     }
     if (hanging.length) {

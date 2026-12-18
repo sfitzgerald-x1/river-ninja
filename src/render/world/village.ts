@@ -57,9 +57,12 @@ export class Village {
     let proxies=0;
     // Bake the fixed facades and furnishings of each hamlet together. Keep
     // repeated courses, rice and the moving wheel independently instanced.
-    const facade=(key:string,m:T.Matrix4,leg=0,caster=false,eligible=false)=>{
+    const facade=(key:string,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
       const piece=kit.pattern(key).applyMatrix4(m);
-      if(eligible) furnishings.add(piece);
+      if(decor) {
+        piece.computeBoundingBox();
+        if(ghostProp(decor,level.solids,piece.boundingBox!)) furnishings.add(piece);
+      }
       let block=blocks.get(leg);
       if(!block) blocks.set(leg,block=[]);
       block.push(piece);
@@ -109,7 +112,7 @@ export class Village {
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
       const {x,y,z}=d.pos;
       const transform=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(x,y,z);
-      facade(d.tag,transform,d.leg,false,ghostProp(d,level.solids));
+      facade(d.tag,transform,d.leg,false,d);
       if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
     }
     for(const m of rice) add('rice',m);
@@ -121,7 +124,6 @@ export class Village {
       for(const piece of pieces) {
         const end=offset+piece.attributes.position.count;
         if(furnishings.has(piece)) {
-          piece.computeBoundingBox();
           rows.push(new Occluder(piece.boundingBox!,offset,end));
         }
         offset=end;piece.dispose();
