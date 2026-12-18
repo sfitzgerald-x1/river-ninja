@@ -41,8 +41,7 @@ describe('four-boss scroll', () => {
     expect(veil(FALLEN_IN, 'dead')).toHaveLength(4);
     // The full-screen wash stays slight (the band behind the text is separate).
     expect(fills[0]).toBeGreaterThanOrEqual(0.25); expect(fills[0]).toBeLessThanOrEqual(0.35);
-    // (No deaths field: the run makes no claim either way.)
-    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', expect.stringContaining('New run')]);
+    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
     expect(fills[0]).toBe(0.925);
   });
   it.each([[1280, 720], [960, 540], [844, 390], [390, 844], [320, 568]])('keeps text clear of the DOM link at %i×%i', (w, h) => {
@@ -102,10 +101,10 @@ describe('deaths', () => {
       expect(lines[3]).toBe(line);
       expect(lines.filter(l => l === 'No deaths').length).toBe(deaths === 0 ? 1 : 0);
     }
-    // A run that does not track deaths claims nothing.
+    // A victory with no count is deathless (until run resume, a death ends the run): the flourish stays.
     const { c, lines } = paper();
     results(c, 1280, 720, { state: 'won', time: 90, kills: 22, bosses: 4, result: { time: 90, kills: 22, bosses: 4, completed: true, at: 0 }, rank: null });
-    expect(lines.some(l => /death/i.test(l))).toBe(false);
+    expect(lines.filter(l => l === 'No deaths').length).toBe(1);
   });
   it('adds the count to the fallen screen when the run tracks it', () => {
     const { c, lines } = paper();

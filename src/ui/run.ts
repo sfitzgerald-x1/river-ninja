@@ -207,8 +207,9 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: { time: numbe
  * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
 export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity) {
   const score: (RunResult | RunView) & WithDeaths = run.result ?? run, won = run.state === 'won';
-  // The run's deaths: the finished result's, else the live view's (undefined when the run does not track them).
-  const deaths = (score as WithDeaths).deaths ?? (run as WithDeaths).deaths;
+  // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
+  // run resume, a death ends the run.
+  const deaths = (score as WithDeaths).deaths ?? (run as WithDeaths).deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age));
   const scale = Math.min(1.55, w / 385, room / 446);

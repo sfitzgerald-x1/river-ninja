@@ -1,5 +1,4 @@
 import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
-import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
@@ -13,8 +12,6 @@ import { RunInk, results } from './run';
 import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
-/** The throw auto-target, as mechanics fill it (`HudView.throwTarget`); read optionally until the contract names it. */
-type ThrowTargeted = HudView & { throwTarget?: Vec3 | null };
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
 const bossFace = 'italic bold 25px "Kaiti SC", "Iowan Old Style", Georgia, serif';
 const smallFace = 'bold 15px "Iowan Old Style", Georgia, serif';
@@ -299,7 +296,7 @@ export class InkHud implements Hud {
       }
     }
     // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.
-    const aim = (v as ThrowTargeted).throwTarget;
+    const aim = v.throwTarget;
     if (aim && !v.lockOn) {
       const moved = (aim.x - this.aimX) ** 2 + (aim.y - this.aimY) ** 2 + (aim.z - this.aimZ) ** 2;
       if (this.aimSince < 0 || moved > 1) this.aimSince = time;
