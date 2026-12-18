@@ -7,12 +7,14 @@ import { Rig } from './pose';
 import { loadLibrary, type Library } from './library';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
+import { ToeInk } from './toes';
 
 class ActorInk {
   root = new T.Group();
   rig: Rig;
   scarf: Scarf;
   private traces: Traces;
+  private toes?: ToeInk;
   private wash;
   private neck = new T.Vector3();
   private coats: T.ShaderMaterial[];
@@ -39,6 +41,10 @@ class ActorInk {
     this.scarf = new Scarf(this.wash, kind === 'player', kind === 'shogun');
     this.traces = new Traces(brush, kind === 'ninja');
     this.root.add(this.traces.mesh);
+    if (kind !== 'shogun') {
+      this.toes = new ToeInk();
+      this.root.add(this.toes.mesh);
+    }
     scene.add(this.root, this.scarf.mesh);
   }
   update(v: CharacterView, dt: number, time: number) {
@@ -57,12 +63,14 @@ class ActorInk {
       .add(this.root.position);
     this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
     this.traces.update(v, this.rig, this.root, time);
+    this.toes?.update(v, this.rig, this.root, time);
   }
   dispose() {
     this.root.removeFromParent();
     this.rig.dispose();
     this.scarf.dispose();
     this.traces.dispose();
+    this.toes?.dispose();
     this.coats.forEach((m) => m.dispose());
   }
 }

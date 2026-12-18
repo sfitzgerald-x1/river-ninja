@@ -4,6 +4,7 @@ import { clamp, yawOf } from '../../core/math';
 import { joints, type Joint } from './model';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
+import { Motion } from './motion';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -103,6 +104,7 @@ export class Rig {
   private fade = 0;
   private clock = 0;
   private boss: boolean;
+  readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
@@ -184,6 +186,7 @@ export class Rig {
     this.body = body;
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
+    if (!this.boss) this.motion = new Motion(this.nodes);
     this.scale = this.boss ? 1.325 : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
     this.blend = body.skeleton.bones.map((bone) => ({
@@ -249,6 +252,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.motion?.rolling) return 'Roll';
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallRun' || a === 'wallJump')
       return a === 'wallRun' ? `WallRun_${right ? 'R' : 'L'}_Loop` : `WallRun_Jump_${right ? 'R' : 'L'}`;
@@ -298,6 +302,7 @@ export class Rig {
       if (a === 'chargeSpin') t = 0.35 + p * 0.65;
       seconds = t * clip.duration;
     } else if (a === 'chargeWindup') seconds = clip.duration * (0.17 + 0.21 * v.charge);
+    if (this.motion?.rolling) seconds = this.motion.rollPhase * clip.duration;
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
@@ -326,7 +331,7 @@ export class Rig {
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
-    this.fade = Math.min(1, this.fade + dt / (timed.has(a) ? 0.058 : 0.115));
+    this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     const act = this.active!;
@@ -345,6 +350,7 @@ export class Rig {
       }
     }
     if (layer) this.throwLayer(p);
+    this.motion?.apply(v, act.time / clip.duration, right, this.fade);
   }
   // Compute the contact support point on the actual skinned digits/soles,
   // not at a wrist or ankle. Temporarily translate in parent space and restore
@@ -455,6 +461,8 @@ export class Rig {
     }
   }
   pose(v: CharacterView, dt: number) {
+    this.motion?.restore();
+    this.motion?.update(v, dt);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
     if (this.restoreTorso) {
       this.nodes.spine_01.quaternion.copy(this.chestRest);
@@ -477,6 +485,7 @@ export class Rig {
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
+    this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     this.drawn =
       (armed.has(a) || this.boss) &&
@@ -486,12 +495,7 @@ export class Rig {
     if (this.boss && a === 'alerted') this.roar(v.animProgress);
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
-    if (a === 'waterSkim') {
-      const lean = 0.14 * clamp(v.animTime / 0.1, 0, 1);
-      this.tilt(lean, -lean * 0.65);
-    }
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0);
-    this.scene.scale.setScalar(this.scale);
     if (this.boss) {
       this.scene.scale.x *= 0.79;
       this.scene.scale.z *= 0.82;
@@ -500,6 +504,16 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    if (this.motion?.rolling) {
+      const lower = Math.min(
+        this.parts.hood.matrixWorld.elements[13] - 0.2,
+        this.parts.hips.matrixWorld.elements[13] - 0.115,
+      );
+      if (lower < 0) {
+        this.scene.position.y -= lower;
+        this.scene.updateMatrixWorld(true);
+      }
+    }
     if (v.height < 1.35) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
       // During a slide blend a bent knee can dip below the floor. Measure

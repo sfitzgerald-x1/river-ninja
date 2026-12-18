@@ -24,6 +24,7 @@ import { Rig } from './pose';
 import { model, joints, type Joint } from './model';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
+import { ToeInk } from './toes';
 import { brushTexture, washes } from './paint';
 
 function hero(): CharacterView {
@@ -326,6 +327,86 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
+  it('drives the torso forward, sweeps back the arms and keeps the stance foot in place at full speed', () => {
+    const v = hero(),
+      rig = new Rig(library, 'player');
+    const sample = (anim: 'sprint' | 'run', speed: number) => {
+      v.anim = anim;
+      v.vel.z = speed;
+      let pitch = 0,
+        span = 0,
+        planted = 0,
+        drift = 0;
+      const foot = rig.parts.footL.matrixWorld.elements;
+      for (let i = 0; i < 70; i++) {
+        v.animTime = i * FIXED_DT;
+        const lastZ = foot[14],
+          lastY = foot[13];
+        rig.pose(v, FIXED_DT);
+        if (i < 10) continue;
+        const hip = rig.parts.hips.matrixWorld.elements,
+          head = rig.parts.hood.matrixWorld.elements;
+        pitch += Math.atan2(head[14] - hip[14], head[13] - hip[13]);
+        span = Math.max(span, Math.abs(foot[14] - rig.parts.footR.matrixWorld.elements[14]));
+        if (anim === 'sprint') {
+          expect(rig.parts.handL.matrixWorld.elements[14]).toBeLessThan(hip[14]);
+          expect(rig.parts.handR.matrixWorld.elements[14]).toBeLessThan(hip[14]);
+          if (foot[13] < 0.01 && lastY < 0.01) {
+            planted++;
+            drift += Math.abs(foot[14] - lastZ + speed * FIXED_DT);
+          }
+        }
+      }
+      return { pitch: pitch / 60, span, planted, drift };
+    };
+    const jog = sample('run', 8.5),
+      sprint = sample('sprint', 12.5);
+    expect(sprint.pitch - jog.pitch).toBeGreaterThan(0.32);
+    expect(sprint.span).toBeGreaterThan(1.3);
+    expect(sprint.planted).toBeGreaterThan(3);
+    expect(sprint.drift / sprint.planted).toBeLessThan(0.025);
+    rig.dispose();
+  });
+  it('banks into either turn, springs upright under braking and interrupts a hard landing roll for a strike', () => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'sprint';
+    const tilt = (axis: number) => {
+      const h = rig.parts.hood.matrixWorld.elements,
+        p = rig.parts.hips.matrixWorld.elements;
+      return Math.atan2(h[axis] - p[axis], h[13] - p[13]);
+    };
+    for (const sign of [-1, 1]) {
+      for (let i = 0; i < 24; i++) {
+        v.yaw = sign * i * 0.065;
+        v.vel.x = Math.sin(v.yaw) * 12.5;
+        v.vel.z = Math.cos(v.yaw) * 12.5;
+        rig.pose(v, FIXED_DT);
+      }
+      expect(tilt(12) * sign).toBeGreaterThan(0.15);
+    }
+    v.vel.x = v.vel.z = 0;
+    v.anim = 'skid';
+    for (let i = 0; i < 6; i++) rig.pose(v, FIXED_DT);
+    expect(tilt(14)).toBeLessThan(0.65);
+    v.anim = 'fall';
+    v.grounded = false;
+    v.vel.z = 12;
+    v.vel.y = -21;
+    rig.pose(v, FIXED_DT);
+    v.anim = 'land';
+    v.grounded = true;
+    v.vel.y = 0;
+    rig.pose(v, FIXED_DT);
+    expect(rig.motion!.rolling).toBe(true);
+    v.anim = 'sprint';
+    for (let i = 0; i < 12; i++) rig.pose(v, FIXED_DT);
+    expect(rig.parts.hood.matrixWorld.elements[13]).toBeLessThan(0.5);
+    v.anim = 'swipe';
+    rig.pose(v, FIXED_DT);
+    expect(rig.motion!.rolling).toBe(false);
+    rig.dispose();
+  });
   it('keeps both feet on the uninterrupted sprint cycle throughout a moving throw', () => {
     const v = hero(),
       run = new Rig(library, 'player'),
@@ -464,6 +545,50 @@ describe('3D character renderer', () => {
     r.pose(v, 0);
     expect(r.parts.hood.matrixWorld.equals(rest)).toBe(true);
     r.dispose();
+  });
+  it('keeps a fluttering tail extended, with short-lived toe strikes on both sprint and pursuit gaits', () => {
+    for (const kind of ['player', 'ninja'] as const) {
+      const v = hero();
+      v.kind = kind;
+      v.anim = kind === 'player' ? 'sprint' : 'run';
+      v.vel.z = kind === 'player' ? 12.5 : 7.5;
+      const rig = new Rig(library, kind),
+        root = new T.Group(),
+        dust = new ToeInk();
+      const map = brushTexture(),
+        cloth = new Scarf(washes(map), kind === 'player', false);
+      const neck = new T.Vector3();
+      let bursts = 0,
+        min = Infinity,
+        max = -Infinity;
+      for (let i = 0; i < 120; i++) {
+        const t = i * FIXED_DT;
+        v.animTime = t;
+        v.pos.z += v.vel.z * FIXED_DT;
+        root.position.copy(v.pos);
+        rig.pose(v, FIXED_DT);
+        const visible = dust.mesh.visible;
+        dust.update(v, rig, root, t);
+        if (!visible && dust.mesh.visible) bursts++;
+        neck.setFromMatrixPosition(rig.parts.neck.matrixWorld).add(root.position);
+        cloth.update(v, neck, 0, FIXED_DT, t);
+        if (i < 30) continue;
+        const tip = cloth.points[cloth.points.length - 1];
+        expect(neck.z - tip.z).toBeGreaterThan(kind === 'player' ? 2.45 : 1.95);
+        min = Math.min(min, tip.y);
+        max = Math.max(max, tip.y);
+      }
+      expect(max - min).toBeGreaterThan(0.08);
+      expect(bursts).toBeGreaterThan(4);
+      expect(rig.motion!.intensity).toBeCloseTo(kind === 'player' ? 1 : 0.74);
+      v.hidden = true;
+      dust.update(v, rig, root, 2);
+      expect(dust.mesh.visible).toBe(false);
+      cloth.dispose();
+      map.dispose();
+      dust.dispose();
+      rig.dispose();
+    }
   });
   it('does not bridge adjacent swipes with stale brush history', () => {
     const brush = brushTexture(),

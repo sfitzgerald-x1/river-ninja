@@ -224,7 +224,8 @@ function view(kind: CharacterKind, i: number): CharacterView {
     ].includes(anim)
   )
     anim = 'idle';
-  const theta = t * 1.42 * (flip ? -1 : 1),
+  const sprintSpeed = kind === 'ninja' ? 7.5 : 12.5;
+  const theta = t * (sprintSpeed / 7) * (flip ? -1 : 1),
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
   const yaw =
@@ -237,9 +238,11 @@ function view(kind: CharacterKind, i: number): CharacterView {
       : anim === 'sneak'
         ? 1.35
         : anim === 'run'
-          ? 5
+          ? kind === 'ninja'
+            ? 7.5
+            : 8.5
           : running || ['waterSkim', 'wallRun', 'sprint'].includes(anim)
-            ? 10
+            ? sprintSpeed
             : 0;
   const pos = running
     ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
