@@ -800,6 +800,10 @@ export interface CharacterRenderer {
   /** Create/update/remove one model per view id; advance secondary motion (scarf cloth). Called once per rendered frame. */
   sync(views: readonly CharacterView[], dt: number, time: number): void;
   syncProjectiles(projectiles: readonly ProjectileView[], dt: number, time: number): void;
+  /** Optional: the local ground (terrain or a solid top) under a point, so poses that lie on the ground (knockdown,
+   *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
+   *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
+  setGroundSampler?(sample: GroundSampler): void;
   dispose(): void;
 }
 
