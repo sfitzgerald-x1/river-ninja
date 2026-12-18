@@ -27,6 +27,12 @@ export class CombatSteps {
   private holding = false;
   private next = 0;
   private distance = 0;
+  private sinceStep = 0;
+  private strike = -1;
+  private stepped = 0;
+  private travelling = false;
+  private gathering = false;
+  sink = 0;
   private ankle = new T.Vector3();
   private hip = new T.Vector3();
   private knee = new T.Vector3();
@@ -36,6 +42,8 @@ export class CombatSteps {
   // Remember the last rendered stance, not frame zero of the next clip.
   remember(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number) {
     this.active = false;
+    this.sink = 0;
+    this.strike = -1;
     this.ready = v.grounded && (v.height >= 1.35 || v.anim === 'crouch' || v.anim === 'sneak');
     if (!this.ready) return;
     for (let i = 0; i < 2; i++) {
@@ -95,14 +103,50 @@ export class CombatSteps {
       sin = Math.sin(yaw);
     // Longer, lower transfers while winding up. Blend by actual travel so
     // a burst of momentum from a dash can still use the emergency push-off.
-    const measured = a === 'chargeWindup' && speed > 0.15 ? 1 - smoothstep(1.6, 3.5, Math.max(speed, speedXZ)) : 0;
-    const stride = 0.34 + 0.17 * moving + 0.07 * fast;
-    const anticipation = travel > 0 ? (moving * (0.19 + 0.035 * fast)) / travel : 0;
+    const stalking = a === 'chargeWindup' && speed > 0.15 && speed <= 1.8 && speedXZ < 3.5;
+    const driving = a === 'chargeSpin' || (a === 'chargeWindup' && !stalking && speed > 1.8);
+    let stride = 0.68 + 0.24 * fast;
+    if (stalking) stride = clamp(0.64 * speed, 0.46, 0.76);
+    else if (locked) stride = 0.73 + 0.43 * pace;
+    else if (driving) stride = 0.34 + 0.17 * moving + 0.07 * fast;
+    // Centre the next support window on the hips. Each shoe supports one
+    // *pair* of strides minus its swing. Trailing far behind that midpoint
+    // would force a second, tiny correction before the next weight shift.
+    const cadence = stalking || locked;
+    const duration = stalking
+      ? clamp((0.8 * stride) / speed, 0.28, 0.54)
+      : locked
+        ? clamp((2 * stride - 0.58) / Math.max(0.1, speed), 0.177, 0.45)
+        : 0;
+    const ahead = cadence ? clamp(stride - duration * speed * 0.5, 0, 0.46) : moving * (0.19 + 0.035 * fast);
+    const anticipation = travel > 0 ? ahead / travel : 0;
     const entering = !this.active || !this.ready;
+    const swipe = a === 'swipe' || a === 'airSwipe';
+    // One planned step per shoe per cut. Repeated render samples and hit
+    // stops must not replenish that budget. An unsafe plant still releases.
+    const strike = swipe ? v.comboIndex : -1;
+    if (strike !== this.strike || entering) this.stepped = 0;
+    this.strike = strike;
+    this.sinceStep += dt;
     if (entering) {
-      this.distance = stride;
+      this.sinceStep = 1;
+      this.distance = 0;
       this.next = dx * cos - dz * sin < -Math.abs(dx * sin + dz * cos) ? 1 : 0;
     } else this.distance += travel;
+    // Absorb taps with the knees. Once committed, the first step is
+    // shorter because the rear foot isn't a full stride behind yet.
+    if (entering || !this.travelling) {
+      this.gathering = cadence;
+      if (cadence) this.distance = travel;
+    }
+    this.travelling = cadence;
+    const starting = cadence && this.gathering && this.distance >= 0.085;
+    if (starting) {
+      const [left, right] = this.shoes;
+      this.next = dx * (left.point.x - right.point.x) + dz * (left.point.z - right.point.z) > 0 ? 1 : 0;
+      this.distance = stride;
+      this.sinceStep = 1;
+    }
     // The lead foot reaches into the cut. Keep the rear knee open across
     // the charge; exchange the lead as the hips turn over in the finisher.
     const reverse = a === 'chargeSpin' ? smoothstep(0.34, 0.58, v.animProgress) : 0;
@@ -110,9 +154,11 @@ export class CombatSteps {
     for (let i = 0; i < 2; i++) {
       const s = this.shoes[i],
         side = i ? -1 : 1;
-      const width = side * (0.205 - (0.059 + 0.068 * lateral) * moving);
-      const length =
-        0.105 + side * (1 - 2 * reverse) * (0.207 - (0.122 + 0.048 * fast) * moving) * (1 - measured * moving * 0.67);
+      const width = side * (cadence ? 0.138 : 0.205 - (0.059 + 0.068 * lateral) * moving);
+      // Pass the shoes in separate fore/aft lanes on a lateral crossover.
+      const length = cadence
+        ? 0.135 + side * (0.036 + 0.094 * lateral)
+        : 0.105 + side * (1 - 2 * reverse) * (0.207 - (0.122 + 0.048 * fast) * moving);
       s.goal.set(
         v.pos.x + width * cos + length * sin + dx * anticipation,
         0.013,
@@ -143,30 +189,44 @@ export class CombatSteps {
     const progress = deadline === undefined ? 0 : planted ? 1 : v.animProgress / deadline;
     const liftFront = this.endangered(v, nodes, yaw, this.next);
     const liftBack = this.endangered(v, nodes, yaw, 1 - this.next);
+    // Never drag the last support out of reach waiting for its partner.
+    // Gait can finish the arc from the last rendered height instead.
+    if (leaving && (liftFront || liftBack)) return false;
     let swing = -1;
-    if (
+    const ready = this.sinceStep >= (stalking ? 0.5 : locked ? 0.154 : 0.132);
+    const firstLunge = swipe && !this.stepped && speed > 2.2;
+    const step = driving
+      ? back.phase >= 1 - fast * 0.57 && (this.distance >= stride || gap > 0.49)
+      : ready && ((this.distance >= stride && moving > 0) || (cadence ? gap > 1.36 : gap > 0.61));
+    if (front.phase === 1 && (front.point.y > 0.06 || firstLunge || step)) swing = this.next;
+    else if (
+      !cadence &&
+      (driving || ready) &&
       front.phase === 1 &&
-      back.phase >= 1 - fast * 0.57 &&
-      ((this.distance >= stride && speed > 0.15) || gap > 0.49 || (!moving && gap > 0.145) || front.point.y > 0.06)
+      back.phase === 1 &&
+      otherGap > (driving ? 0.59 : 0.64)
     )
-      swing = this.next;
-    else if (front.phase === 1 && back.phase === 1 && otherGap > (moving ? 0.59 : 0.145)) swing = 1 - this.next;
+      swing = 1 - this.next;
     for (let i = 0; i < 2; i++) {
       const s = this.shoes[i];
       const urgent = s === front ? liftFront : liftBack;
       const launch = deadline !== undefined && travel > 0.18 && s.phase === 1;
       // A hitch may skip the entire approach. The deadline forbids a new
       // planned stride, never an emergency release of an unreachable support.
-      if (!leaving && (urgent || (!planted && (launch || (i === swing && !liftBack))))) {
+      const spent = swipe && !!(this.stepped & (1 << i));
+      if (!leaving && (urgent || (!spent && !planted && (launch || (i === swing && !liftBack))))) {
         s.from.copy(s.point);
         s.startYaw = s.yaw;
         const normal = 0.151 - 0.029 * moving - 0.055 * pace;
-        const walk = clamp(0.305 / Math.max(speed, 0.1), 0.14, 0.31);
-        s.duration = normal + measured * (walk - normal);
-        s.lift = 0.072 + 0.04 * moving * (1 - measured) + 0.048 * fast;
+        s.duration = cadence ? (starting ? duration * 0.52 : duration) : swipe ? 0.151 : normal;
+        s.lift = cadence ? 0.08 + 0.058 * pace : 0.072 + 0.04 * moving + 0.048 * fast;
+        this.gathering = false;
+        if (swipe) this.stepped |= 1 << i;
+        this.sinceStep = 0;
         s.elapsed = s.phase = 0;
         this.next = 1 - i;
-        this.distance = 0;
+        // The opposite foot already carried the start-up weight shift.
+        this.distance = starting && stalking ? 0.09 : 0;
       }
       if (s.phase < 1) {
         const first = s.phase === 0;
@@ -190,16 +250,23 @@ export class CombatSteps {
           const width = side * (spin ? 0.14 : 0.205);
           s.landing.set(v.pos.x + width * cos + length * sin, 0.013, v.pos.z - width * sin + length * cos);
         } else if (!leaving && (first || (s.phase < 0.84 && !(release && !travel)))) {
-          const lead = travel > 0 ? Math.min(0.39, speed * s.duration * (1 - s.phase)) / travel : 0;
+          const lead = travel > 0 ? Math.min(cadence ? 0.87 : 0.39, speed * s.duration * (1 - s.phase)) / travel : 0;
           s.landing.set(s.goal.x + lead * dx, s.goal.y, s.goal.z + lead * dz);
         }
-        const w = smoothstep(v.height < 1.35 ? 0.15 : 0.08 + measured * 0.05, 0.92 - measured * 0.05, s.phase);
+        const edge = v.height < 1.35 ? 0.15 : s.duration > 0.25 ? 0.105 : 0.08;
+        const w = smoothstep(edge, 1 - edge, s.phase);
         s.point.lerpVectors(s.from, s.landing, w);
         s.point.y += s.lift * Math.sin(Math.PI * s.phase);
         s.yaw = s.startYaw + w * angleDiff(s.startYaw, s.angle);
       }
     }
     this.apply(v, nodes, yaw, contacts);
+    const grounded = Math.min(this.shoes[0].phase, this.shoes[1].phase);
+    // A low guard provides lateral reach. Dip on loading, rise in transit;
+    // the next pose consumes this before solving the planted ankles.
+    const lift = Math.sin(Math.PI * grounded);
+    const sink = stalking ? 0.038 * (1 - lift) : locked ? 0.17 - 0.03 * lift : 0;
+    this.sink += (sink - this.sink) * Math.min(1, dt * 18);
     this.ready = this.active = true;
     return true;
   }

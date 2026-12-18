@@ -655,15 +655,58 @@ describe('3D character renderer', () => {
         }
       }
       expect(Math.min(...samples)).toBeGreaterThan(2);
-      expect(Math.min(...lifts)).toBeGreaterThanOrEqual(lateral ? 2 : 1);
+      expect(Math.min(...lifts)).toBeGreaterThanOrEqual(anim === 'chargeWindup' ? 2 : 1);
+      // Half a second of locked lateral travel fits two long steps plus
+      // an entry transfer, not a running-in-place cycle on each foot.
+      if (anim === 'run') expect(lifts[0] + lifts[1]).toBeLessThanOrEqual(4);
       rig.dispose();
     },
   );
+  it('holds both support shoes through five seconds of wide steps around a lock', () => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    const last = [new T.Vector3(), new T.Vector3()];
+    const lifts = [0, 0],
+      supports = [0, 0];
+    v.targetId = 900;
+    for (let i = -4; i < 300; i++) {
+      if (i >= 0) {
+        v.anim = 'run';
+        v.animTime = i * FIXED_DT;
+        v.yaw = (i * FIXED_DT * 6.5) / 4.5;
+        v.vel.x = -6.5 * Math.cos(v.yaw);
+        v.vel.z = 6.5 * Math.sin(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+      }
+      rig.pose(v, FIXED_DT);
+      for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+        const toe = new T.Vector3()
+          .setFromMatrixPosition(foot.matrixWorld)
+          .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+          .add(v.pos);
+        const q = last[j];
+        if (i >= 0 && q.y <= 0.03) {
+          if (toe.y > 0.03) lifts[j]++;
+          else {
+            expect(Math.hypot(toe.x - q.x, toe.z - q.z)).toBeLessThan(0.003);
+            supports[j]++;
+          }
+        }
+        q.copy(toe);
+      }
+    }
+    expect(Math.min(...supports)).toBeGreaterThan(55);
+    expect(Math.min(...lifts)).toBeGreaterThanOrEqual(13);
+    expect(Math.max(...lifts)).toBeLessThanOrEqual(17);
+    rig.dispose();
+  });
   // Recorded game.html?test=1, alpha .35. Attack ticks 0/15/31 for the
   // combos; otherwise hold attack, walk from tick 20 and run out of spin.
   // Replay the recorded motor speeds, not the current combat tuning.
   it.each([
     { range: 3, sample: 1, release: 0 },
+    { range: 3.6, sample: 1, release: 0 },
     { range: 3.6, sample: 4, release: 0 },
     { range: 28, sample: 1, release: 55 },
     { range: 28, sample: 1, release: 62 },
@@ -678,6 +721,7 @@ describe('3D character renderer', () => {
       const second =
         range === 3 ? [6.5122, 7.0753, 7.7263, 8.4979, 9, 9, 9, 9] : [4.9901, 5.5531, 6.2042, 6.9758, 7.9228, 9];
       const first = range === 3 ? 5 : 8;
+      const stepsPerHit = [0, 0, 0];
       let lifts = 0,
         contacts = 0;
       for (let i = -8; i <= (release ? release + 73 : 60); i++) {
@@ -755,7 +799,9 @@ describe('3D character renderer', () => {
               contacts++;
               expect(Math.hypot(p.x - q.x, p.z - q.z), `foot ${j} tick ${i}`).toBeLessThan(0.003);
             }
-            if (p.y > 0.06 && q.y < 0.03) lifts++;
+            // Count the full arc, not only lifts that jump 30 mm in one frame.
+            if (p.y > 0.06 && q.y <= 0.06) lifts++;
+            if (p.y > 0.03 && q.y <= 0.03 && v.anim === 'swipe') stepsPerHit[v.comboIndex]++;
             if (sample === 4 && i === 3) expect(p.y).toBeGreaterThan(0.06);
           }
           q.copy(p);
@@ -763,6 +809,7 @@ describe('3D character renderer', () => {
       }
       expect(contacts).toBeGreaterThan(2);
       expect(lifts).toBeGreaterThan(1);
+      if (!release && sample === 1) expect(Math.max(...stepsPerHit)).toBeLessThanOrEqual(2);
       rig.dispose();
     },
   );
@@ -790,44 +837,57 @@ describe('3D character renderer', () => {
     scarf.dispose();
     brush.dispose();
   });
-  it.each([0.9, 1.15, 1.4])('takes deliberate steps at %s m/s without restarting the full draw', (speed) => {
-    const r = new Rig(library, 'player'),
-      v = hero();
-    v.anim = 'chargeWindup';
-    v.vel.z = speed;
-    v.charge = v.animProgress = 1;
-    const last = [new T.Vector3(), new T.Vector3()];
-    const start = new T.Vector3();
-    let lifts = 0,
-      air = 0,
-      frames = 0;
-    for (let i = 0; i < 120; i++) {
-      v.pos.z = speed * i * FIXED_DT;
-      v.animTime = 1 + i * FIXED_DT;
-      r.pose(v, FIXED_DT);
-      const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
-      if (i === 0) start.copy(tip);
-      expect(tip.z).toBeLessThan(-0.8);
-      expect(tip.distanceTo(start)).toBeLessThan(0.001);
-      let up = 0;
-      for (let j = 0; j < 2; j++) {
-        const p = new T.Vector3().setFromMatrixPosition((j ? r.parts.footR : r.parts.footL).matrixWorld).add(v.pos),
-          q = last[j];
-        if (p.y > 0.03) {
-          up++;
-          if (q.y <= 0.03) lifts++;
-        } else if (i && q.y <= 0.03) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.003);
-        q.copy(p);
+  it.each([0.9, 1, 1.1, 1.15, 1.2, 1.4])(
+    'takes deliberate steps at %s m/s without restarting the full draw',
+    (speed) => {
+      const r = new Rig(library, 'player'),
+        v = hero();
+      v.anim = 'chargeWindup';
+      v.vel.z = speed;
+      v.charge = v.animProgress = 1;
+      const last = [new T.Vector3(), new T.Vector3()];
+      const start = new T.Vector3();
+      let low = Infinity,
+        high = -Infinity;
+      let lifts = 0,
+        air = 0,
+        frames = 0;
+      for (let i = 0; i < 120; i++) {
+        v.pos.z = speed * i * FIXED_DT;
+        v.animTime = 1 + i * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+        // Weight compresses into the knee, but no sword travel relative
+        // to the torso and no cycling of the arms or the blade.
+        high = Math.max(high, tip.y);
+        low = Math.min(low, tip.y);
+        tip.sub(new T.Vector3().setFromMatrixPosition(r.parts.chest.matrixWorld));
+        if (i === 0) start.copy(tip);
+        expect(tip.z).toBeLessThan(-0.8);
+        expect(tip.distanceTo(start)).toBeLessThan(0.001);
+        let up = 0;
+        for (let j = 0; j < 2; j++) {
+          const p = new T.Vector3().setFromMatrixPosition((j ? r.parts.footR : r.parts.footL).matrixWorld).add(v.pos),
+            q = last[j];
+          expect(p.y).toBeLessThan(0.16);
+          if (p.y > 0.03) {
+            up++;
+            if (q.y <= 0.03) lifts++;
+          } else if (i && q.y <= 0.03) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.003);
+          q.copy(p);
+        }
+        expect(up).toBeLessThan(2);
+        air = up ? air + 1 : 0;
+        frames = Math.max(air, frames);
       }
-      expect(up).toBeLessThan(2);
-      air = up ? air + 1 : 0;
-      frames = Math.max(air, frames);
-    }
-    expect(lifts).toBeGreaterThanOrEqual(4);
-    expect(lifts).toBeLessThanOrEqual(8);
-    expect(frames).toBeGreaterThanOrEqual(10);
-    r.dispose();
-  });
+      expect(high - low).toBeGreaterThan(0.02);
+      expect(high - low).toBeLessThan(0.045);
+      expect(lifts).toBeGreaterThanOrEqual(3);
+      expect(lifts).toBeLessThanOrEqual(4);
+      expect(frames).toBeGreaterThanOrEqual(18);
+      r.dispose();
+    },
+  );
   it.each([18, 31, 45, 52, 59, 66])('starts the spin on the held frame, mid-stride release tick %i', (tick) => {
     const r = new Rig(library, 'player'),
       v = hero();
@@ -851,7 +911,11 @@ describe('3D character renderer', () => {
       v.animProgress = i / 33;
       v.pos.z = start + 0.63 * (1 - (1 - Math.min(i / 6, 1)) ** 2);
       r.pose(v, FIXED_DT);
-      if (!i) expect(r.parts.sword.matrixWorld.equals(blade)).toBe(true);
+      if (!i) {
+        const m = r.parts.sword.matrixWorld;
+        expect(Math.abs(m.elements[13] - blade.elements[13])).toBeLessThan(0.013);
+        for (let k = 0; k < 16; k++) if (k !== 13) expect(m.elements[k]).toBeCloseTo(blade.elements[k], 6);
+      }
       for (const [j, f] of feet.entries()) {
         const p = new T.Vector3().setFromMatrixPosition(f.matrixWorld).add(v.pos),
           q = last[j];

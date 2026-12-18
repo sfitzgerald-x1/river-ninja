@@ -302,6 +302,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (v.kind === 'player' && v.targetId != null && (a === 'walk' || a === 'run')) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
@@ -753,6 +754,7 @@ export class Rig {
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
+    if (v.grounded) this.scene.position.y -= this.contacts.sink;
     if (a === 'sit' || a === 'standUp')
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
     if (this.master) {
