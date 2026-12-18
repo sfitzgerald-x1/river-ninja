@@ -2,6 +2,7 @@ import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
 import { align } from './align';
+import { CombatSteps } from './steps';
 
 // UAL at ninja scale: 53 cm between alternating vertical grips, 36 cm sideways.
 // The motor owns continuous travel. Sample the performance by *actual* travel,
@@ -39,21 +40,56 @@ export class Contacts {
     this.saved[this.count++].copy(bone.quaternion);
   }
   private readonly stance = [
-    { lock: false, point: new T.Vector3(), step: 0, braking: false },
-    { lock: false, point: new T.Vector3(), step: 0, braking: false },
+    { lock: false, point: new T.Vector3(), step: 0, braking: false, outgoing: false },
+    { lock: false, point: new T.Vector3(), step: 0, braking: false, outgoing: false },
   ];
   private readonly origin = new T.Vector3();
   private readonly ankle = new T.Vector3();
   private moving = false;
+  private steps?: CombatSteps;
   // Plant in world XZ, never in the actor's turning frame. Keep the authored
   // vertical roll of the shoe; release on lift, teleport or an unreachable step.
   plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number, dt: number) {
+    const steps = v.kind === 'player' ? (this.steps ??= new CombatSteps()) : undefined;
+    const stepping = steps?.update(v, nodes, yaw, dt, v.pos.x - this.origin.x, v.pos.z - this.origin.z, this);
     const travel = this.origin.distanceToSquared(v.pos);
     this.origin.copy(v.pos);
+    if (stepping) {
+      // Seed the gait solver so running straight out of an attack doesn't
+      // drop a plant on the first frame of the outgoing crossfade.
+      this.moving = true;
+      for (let i = 0; i < 2; i++) {
+        const state = this.stance[i];
+        state.step = 0;
+        state.braking = false;
+        state.point.setFromMatrixPosition((i ? nodes.ball_r : nodes.ball_l).matrixWorld);
+        // Keep *both* rendered shoes. The rear toe can already be lifting
+        // off an extended support when the lead toe finishes its arc.
+        state.lock = state.point.y < 0.03;
+        state.outgoing = true;
+        state.point.applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+        state.point.x += v.pos.x;
+        state.point.z += v.pos.z;
+      }
+    } else {
+      this.gait(v, nodes, yaw, active, fade, dt, travel);
+      steps?.remember(v, nodes, yaw);
+    }
+  }
+  private gait(
+    v: CharacterView,
+    nodes: Record<string, T.Object3D>,
+    yaw: number,
+    active: boolean,
+    fade: number,
+    dt: number,
+    travel: number,
+  ) {
     this.moving = active && travel <= 1 && (travel > 1e-10 || this.moving);
     if (!this.moving) {
       this.stance[0].lock = this.stance[1].lock = false;
       this.stance[0].step = this.stance[1].step = 0;
+      this.stance[0].outgoing = this.stance[1].outgoing = false;
       return;
     }
     const cos = Math.cos(yaw),
@@ -63,6 +99,8 @@ export class Contacts {
         toe = i ? nodes.ball_r : nodes.ball_l,
         ankle = i ? nodes.foot_r : nodes.foot_l;
       const foot = this.grip.setFromMatrixPosition(toe.matrixWorld);
+      if (v.anim !== 'run' && v.anim !== 'walk' && v.anim !== 'sprint') state.outgoing = false;
+      if (state.outgoing) state.lock = true;
       // The sprint-exit clip starts with the feet reversed on some strides.
       // Step over to the braking stance instead of dragging the toes across it.
       if (v.anim === 'skid' && fade < 1) {
@@ -78,7 +116,9 @@ export class Contacts {
           continue;
         }
       }
-      if (foot.y > 0.085 && state.step === 0) {
+      // The unguided run clip can be half a stride out of phase here.
+      // Push off from the last combat plant, even when the clip is midair.
+      if (foot.y > 0.085 && state.step === 0 && !state.outgoing) {
         state.lock = false;
         continue;
       }
@@ -89,7 +129,9 @@ export class Contacts {
         if (v.anim === 'idle') continue;
         // The leading shoe rolls onto its outside edge as the skid settles.
         const braking = v.anim === 'skid';
-        if (foot.y < (braking && v.vel.x * v.vel.x + v.vel.z * v.vel.z < 5 * 5 ? 0.032 : 0.017)) {
+        const slowBrake = braking && v.vel.x * v.vel.x + v.vel.z * v.vel.z < 5 * 5;
+        // Jog_Fwd_Loop can first touch at 22–28 mm before rolling flat.
+        if (foot.y < (slowBrake ? 0.032 : v.anim === 'run' ? 0.03 : 0.017)) {
           state.lock = true;
           state.braking = braking;
           state.point.x = x;
@@ -109,15 +151,18 @@ export class Contacts {
       // shoe push off first while this foot supports the initial turn.
       const pivot = state.braking && i === 0 && this.stance[1].lock && this.stance[1].step < 0.19;
       const reach = pivot ? 0.64 : 0.24;
-      if (state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
+      if (state.outgoing || state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
         const t = (state.step = Math.min(1, state.step + dt / 0.14));
         const lift = Math.sin(Math.PI * t);
-        w = 1 - smoothstep(0.11, 1, t);
-        dy = Math.max(0, 0.014 + 0.135 * lift - foot.y);
+        w = state.outgoing ? (1 - t) * (1 - t) : 1 - smoothstep(0.11, 1, t);
+        const arc = 0.014 + 0.135 * lift;
+        dy = Math.max(0, arc - foot.y);
+        if (state.outgoing) dy = Math.max(arc, foot.y + (state.point.y - foot.y) * w) - foot.y;
         if (t === 1) {
+          state.outgoing = false;
           state.step = 0;
           state.braking = false;
-          state.lock = foot.y < 0.017;
+          state.lock = foot.y < (v.anim === 'run' ? 0.03 : 0.017);
           if (state.lock) {
             state.point.x = x;
             state.point.z = z;
@@ -125,7 +170,11 @@ export class Contacts {
         }
       } else if (foot.y < 0.016) dy = 0.016 - foot.y;
       this.target.set((dx * cos - dz * sin) * w, dy, (dx * sin + dz * cos) * w);
-      this.solve(ankle, this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)), state.braking && w === 1);
+      this.solve(
+        ankle,
+        this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)),
+        (state.braking || v.anim === 'throw') && w === 1,
+      );
     }
   }
   update(v: CharacterView, yaw: number) {
@@ -252,13 +301,14 @@ export class Contacts {
     bend.multiplyScalar(k).addScaledVector(axis, along);
     axis.multiplyScalar(d).add(a);
   }
-  solve(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3) {
+  solve(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {
     const lower = wrist.parent!,
       upper = lower.parent!;
     this.save(upper);
     this.save(lower);
     this.save(wrist);
-    wrist.getWorldQuaternion(this.tip);
+    if (orientation) this.tip.copy(orientation);
+    else wrist.getWorldQuaternion(this.tip);
     const a = this.start.setFromMatrixPosition(upper.matrixWorld),
       b = this.mid.setFromMatrixPosition(lower.matrixWorld),
       c = this.end.setFromMatrixPosition(wrist.matrixWorld);
