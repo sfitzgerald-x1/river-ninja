@@ -6,7 +6,9 @@
 //   - bosses: bossDefeated events for the NEXT boss in BOSS_ORDER only (legacy / out-of-order / duplicate events are
 //     ignored); defeating the last one marks victory PENDING, finalised at the end of that simulation step, after the
 //     lethal hit's own `hit` event (counted as a kill) and any same-step death (a death takes precedence)
-//   - a death ends the run (no deaths allowed)
+//   - a death ends the run (one-life mode), or, with `resumeOnDeath` (the game, user 2026-12-18: "Resume from reached village
+//     shrines, timer keeps running"), counts a death and asks the game to resume after the death beat; the clock never
+//     stops. Kills count each spawn id at most once (a respawned escort re-killed adds nothing).
 import type { EventBus } from '../core/events';
 import type { GameEvents, RunResult, RunView } from '../core/contract';
 import { BOSS_NAMES, BOSS_ORDER } from '../core/contract';
@@ -32,24 +34,41 @@ function list(names: string[]): string {
 /** ▰▰▱▱ — bosses down out of the run's four. */
 const bossBar = (n: number): string => '▰'.repeat(n) + '▱'.repeat(Math.max(0, BOSS_ORDER.length - n));
 
+const deathsText = (n: number): string => `${n} ${n === 1 ? 'death' : 'deaths'}`;
+
+/** Runtime actor ids (ctx.nextId) start here; below it an id is an EnemySpawn.id. */
+export const RUNTIME_ID_BASE = 10_000;
+
+/** What a save keeps of the tracker. */
+export interface RunSnapshot {
+  time: number;
+  kills: number;
+  deaths: number;
+  bosses: number;
+  /** Spawn ids already counted as kills. */
+  counted: number[];
+}
+
 /** The post text for a finished run, WITHOUT the link (shareIntentUrl puts the link on its own last line). Kept well under
  *  280 characters with the link. */
 export function shareText(r: RunResult): string {
   const kills = `${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`;
   const time = formatRunTime(r.time);
+  const deaths = Math.max(0, r.deaths ?? 0);
+  const fell = deaths ? ` · ${deathsText(deaths)}` : '';
   if (r.completed)
     return [
       `I climbed the whole valley and cut down all four bosses. The Shogun fell at ${time}. 🗡️`,
       '',
-      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · not one death`,
-      'One life. Can you beat my time?',
+      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · ${deaths ? deathsText(deaths) : 'not one death'}`,
+      deaths ? 'Can you beat my time?' : 'One life. Can you beat my time?',
     ].join('\n');
   if (r.bosses >= BOSS_ORDER.length)
     // the Shogun fell in the same step the player died (a death takes precedence: the run is not completed)
     return [
       `I cut down all four bosses, but fell as the Shogun fell. 🗡️`,
       '',
-      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · ${time}`,
+      `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · ${time}${fell}`,
       'One life. So close. Can you finish it?',
     ].join('\n');
   const down = BOSS_ORDER.slice(0, r.bosses).map((b) => mid(BOSS_NAMES[b]));
@@ -60,7 +79,7 @@ export function shareText(r: RunResult): string {
   return [
     story,
     '',
-    `${bossBar(r.bosses)} ${r.bosses}/${BOSS_ORDER.length} bosses · ${kills} · ${time}`,
+    `${bossBar(r.bosses)} ${r.bosses}/${BOSS_ORDER.length} bosses · ${kills} · ${time}${fell}`,
     'One life up the valley. Can you reach the Shogun?',
   ].join('\n');
 }
@@ -76,8 +95,11 @@ export class RunTracker {
   private state: RunView['state'] = 'running';
   private time = 0;
   private kills = 0;
+  private deaths = 0;
   private bosses = 0;
+  private readonly counted = new Set<number>();
   private result: RunResult | undefined;
+  private resumeDue = false;
   private winPending = false;
   /** Seconds of the death beat left (the body falls, the world keeps moving); the clock and score are frozen. */
   private dying = 0;
@@ -90,21 +112,35 @@ export class RunTracker {
     private readonly gameUrl: () => string = () => (typeof location !== 'undefined' ? location.origin + location.pathname : ''),
     private readonly now: () => number = () => Date.now(),
     /** Seconds (sim time) between the player's death and the run's end, so the fall plays out before the end screen.
-     *  0 = end at once. The clock, kills and bosses are frozen from the moment of death. */
+     *  0 = end at once. One-life mode: the clock, kills and bosses are frozen from the moment of death. */
     private readonly fallBeat = 0,
+    /** resumeOnDeath: a death never ends the run; it counts, the clock keeps running, and when the beat is over
+     *  `takeResume()` turns true once (the game resumes the player at the last shrine). */
+    private readonly opts: { resumeOnDeath?: boolean } = {},
   ) {
+    const resume = !!opts.resumeOnDeath;
     this.offs.push(
       events.on('hit', (e) => {
-        if (this.state === 'running' && !this.dying && e.killed && e.attackerId === this.playerId()) this.kills++;
+        if (this.state !== 'running' || (this.dying && !resume) || !e.killed || e.attackerId !== this.playerId()) return;
+        // each spawn id counts once (a respawned boss escort re-killed adds nothing). Runtime actors (the Bandit King's
+        // reinforcements, ids from ctx.nextId) carry no stable key — a resume calls in a fresh wave with new ids — so
+        // they never score (Sol review: farmable otherwise). A stable key (groupId + wave / slot) can admit them later.
+        if (e.targetId >= RUNTIME_ID_BASE || this.counted.has(e.targetId)) return;
+        this.counted.add(e.targetId);
+        this.kills++;
       }),
       events.on('bossDefeated', (e) => {
-        if (this.state !== 'running' || this.dying || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
+        if (this.state !== 'running' || (this.dying && !resume) || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
         this.bosses++;
         if (this.bosses >= BOSS_ORDER.length) this.winPending = true;
       }),
       events.on('playerDied', () => {
         if (this.state !== 'running' || this.dying) return;
-        if (this.fallBeat > 0) this.dying = this.fallBeat;
+        if (resume) {
+          this.deaths++;
+          if (this.fallBeat > 0) this.dying = this.fallBeat;
+          else this.resumeDue = true;
+        } else if (this.fallBeat > 0) this.dying = this.fallBeat;
         else this.end(false);
       }),
     );
@@ -116,6 +152,9 @@ export class RunTracker {
     this.state = 'running';
     this.time = 0;
     this.kills = 0;
+    this.deaths = 0;
+    this.counted.clear();
+    this.resumeDue = false;
     this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(bossesDone)));
     this.result = undefined;
     this.winPending = false;
@@ -123,9 +162,43 @@ export class RunTracker {
     this.events.emit('runStart', { at: this.now() });
   }
 
+  /** Continue a saved run (after start()): its clock, score, deaths, bosses and counted kill ids. */
+  restore(s: RunSnapshot): void {
+    this.time = Math.max(0, s.time);
+    this.kills = Math.max(0, s.kills); // a score total: per-kill weights may drop in (playerKill.weight)
+    this.deaths = Math.max(0, Math.floor(s.deaths));
+    this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(s.bosses)));
+    this.counted.clear();
+    for (const id of s.counted) this.counted.add(id);
+  }
+
+  snapshot(): RunSnapshot {
+    return { time: this.time, kills: this.kills, deaths: this.deaths, bosses: this.bosses, counted: [...this.counted].sort((a, b) => a - b) };
+  }
+
+  /** resumeOnDeath: true once when the death beat is over (the game resumes the player now). */
+  takeResume(): boolean {
+    const r = this.resumeDue;
+    this.resumeDue = false;
+    return r;
+  }
+
   /** Advance the run clock by one simulation step (only while running). */
   step(dt: number): void {
     if (this.state !== 'running') return;
+    if (this.opts.resumeOnDeath) {
+      // the clock never stops, not even through the death beat; a victory is a victory (deaths are counted, not fatal)
+      this.time += dt;
+      if (this.dying > 0) {
+        this.dying -= dt;
+        if (this.dying <= 1e-9) {
+          this.dying = 0;
+          this.resumeDue = true;
+        }
+      }
+      if (this.winPending) this.end(true);
+      return;
+    }
     if (this.dying > 0) {
       // the death beat: a death takes precedence over a pending win; the clock stays where the player fell
       this.dying -= dt;
@@ -146,7 +219,7 @@ export class RunTracker {
   }
 
   view(): RunView {
-    const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses };
+    const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
     if (this.result) {
       v.result = this.result;
       v.rank = null; // no stored leaderboard (descoped)
@@ -162,7 +235,7 @@ export class RunTracker {
 
   private end(completed: boolean): void {
     this.state = completed ? 'won' : 'dead';
-    const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now() };
+    const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
     this.result = result;
     this.events.emit('runEnd', { result, rank: null });
   }
