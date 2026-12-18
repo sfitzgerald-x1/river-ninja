@@ -686,8 +686,10 @@ export const ABILITY = {
     boltRadius: 0.3,
     range: 26, // m: bursts on the first solid, hostile body or the ground — or in the air at this range
     burstRadius: 3.5, // m, needs a clear line from the burst point
-    damage: 18, // to every hostile in the burst (HitKind 'fire'); not `heavy`
+    damage: 18, // the DIRECT hit (HitKind 'fire', `thrown`); not `heavy`
     poise: 25,
+    splashDamage: 11, // everyone else in the burst (`splash`): 3 charges on a clustered squad no longer kill four 40 HP blades (3 × 18) — the direct target dies, the rest are left for the sword. Was 18 for all: with an accurate bolt SPAM + all three cleared the gauntlet 5 of 15 (target ≤ 4)
+    splashPoise: 15,
     knockback: 10, // m/s radially away from the burst point: the push-back
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player
