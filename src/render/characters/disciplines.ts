@@ -161,7 +161,9 @@ export class Disciplines {
           tool = right ? sword : offhand;
         const active = right === (v.comboIndex % 2 === 0);
         const slash = active && (a === 'attack' || v.telegraph === 'slash');
-        const cut = slash && a === 'attack' ? smoothstep(0, 1, p) : 0;
+        // The wedge hits on entry. Cross the target then, not halfway
+        // through the six active ticks. Reserve those for follow-through.
+        const cut = !slash ? 0 : a === 'attack' ? 0.52 + 0.48 * smoothstep(0, 1, p) : 0.52 * smoothstep(0.62, 1, p);
         const arc = Math.sin(Math.PI * cut);
         const cast = right ? (v.telegraph === 'throw' ? wind : a === 'throw' ? 1 : 0) : 0;
         // The simulation spawns the projectile at release entry, not

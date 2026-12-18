@@ -46,10 +46,10 @@ class Lock {
       } else if (layer === 1) {
         b.rest.set(
           s * (0.31 + (0.75 + 0.14 * offset) * t),
-          0.064 + 0.24 * sin(2.86 * t) + 0.244 * u - 0.23 * t * t + 0.069 * offset,
+          0.064 + 0.255 * sin(2.86 * t) + 0.244 * u - (0.485 + 0.164 * offset) * t * t + 0.038 * offset,
           0.306 - 0.85 * u + 0.073 * sin(PI * t) - 0.232 * t * t,
         );
-        b.width = 0.182 * w ** 0.85;
+        b.width = (0.223 + 0.045 * offset) * w ** 0.72;
       } else {
         const length = 1.45 + 0.42 * cos(phase * 0.89) + 0.33 * (layer - 2);
         const curl = 7.3 * t + 1.12 * f + 0.63 * layer + 0.76 * offset;
@@ -58,7 +58,7 @@ class Lock {
           0.075 + 0.12 * f - 0.491 * t + 0.19 * sin(curl) + (0.32 * offset + 0.201 * (layer - 2)) * t,
           -0.22 - t * length,
         );
-        b.width = (0.196 + 0.046 * cos(phase)) * w ** 0.88;
+        b.width = (0.258 + 0.06 * cos(phase)) * w ** 0.81;
       }
       b.width += 0.001;
       if (i) b.length = b.rest.distanceTo(this.nodes[i - 1].rest);
@@ -165,9 +165,15 @@ export class Pelt {
         hand = (i ? parts.handL : parts.handR).matrixWorld,
         tool = (i ? parts.offhand : parts.sword).matrixWorld;
       c[3 * i].set(upper, arm, 0.245);
-      c[3 * i + 1].set(arm, hand, 0.237);
+      c[3 * i + 1].set(arm, hand, 0.287);
       const bladeVisible = this.temp.setFromMatrixColumn(tool, 2).lengthSq() > 0.1;
-      c[3 * i + 2].set(hand, tool, bladeVisible ? 0.325 : 0, true);
+      const blade = c[3 * i + 2];
+      blade.set(hand, tool, bladeVisible ? 0.332 : 0, true);
+      // Start the broad exclusion at the cutting face. Carrying the same
+      // radius all the way to the grip carves a halo around the wrist.
+      blade.a.addScaledVector(blade.axis, 0.118);
+      blade.axis.multiplyScalar(0.882);
+      blade.inv = 1 / Math.max(0.00001, blade.axis.lengthSq());
     }
     c[6].set(parts.hips.matrixWorld, parts.chest.matrixWorld, 0.526);
     c[7].set(parts.chest.matrixWorld, parts.neck.matrixWorld, 0.413);
@@ -266,7 +272,7 @@ export class Pelt {
         const p = this.temp
           .copy(n.p)
           .addScaledVector(this.across, w * a.x)
-          .addScaledVector(this.outward, 0.64 * w * a.y);
+          .addScaledVector(this.outward, (lock.layer === 0 ? 0.64 : 0.455) * w * a.y);
         this.position.setXYZ(i, p.x, Math.max(0.018, p.y), p.z);
         this.normal.setXYZ(
           i,

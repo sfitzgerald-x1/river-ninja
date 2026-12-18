@@ -2814,10 +2814,17 @@ describe('3D character renderer', () => {
     for (let i = 0; i < 3; i++) {
       v.anim = 'attack';
       v.comboIndex = i;
-      v.animProgress = 0.5;
+      v.animProgress = 0;
       v.attackPhase = 'active';
       r.pose(v, FIXED_DT);
-      expect((i === 1 ? offhand : sword).matrixWorld.elements[10]).toBeGreaterThan(0.94);
+      const cleaver = i === 1 ? offhand : sword;
+      const hit = new T.Vector3(0, 0.068, 0.54).applyMatrix4(cleaver.matrixWorld);
+      expect(hit.z).toBeGreaterThan(1.16);
+      expect(hit.y).toBeLessThan(1.3);
+      expect(cleaver.matrixWorld.elements[10]).toBeGreaterThan(0.94);
+      v.animProgress = 0.85;
+      r.pose(v, FIXED_DT);
+      expect(new T.Vector3(0, 0.068, 0.54).applyMatrix4(cleaver.matrixWorld).distanceTo(hit)).toBeGreaterThan(0.23);
       expect(new T.Vector3().setFromMatrixPosition(footL.matrixWorld).distanceTo(anchor)).toBeLessThan(0.003);
     }
     v.anim = 'slam';
@@ -2831,6 +2838,48 @@ describe('3D character renderer', () => {
     r.pose(v, FIXED_DT);
     expect(sword.matrixWorld.elements[10]).toBeLessThan(-0.75);
     expect(offhand.matrixWorld.elements[10]).toBeLessThan(-0.75);
+    r.dispose();
+  });
+  it.each([0, 0.3, -0.3])('carries the leading plant out of wind-up into rush on grade %f', (grade) => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, yaw: 0 };
+    r.groundSampler = (x) => ({ y: x * grade, normal: new T.Vector3(-grade, 1, 0).normalize() });
+    const world = (toe: T.Object3D) => new T.Vector3().setFromMatrixPosition(toe.matrixWorld).add(v.pos);
+    const gap = (p: T.Vector3) => p.y - grade * p.x;
+    const { footL, footR } = r.parts;
+    for (let i = 0; i < 12; i++) r.pose(v, FIXED_DT);
+    for (const toe of [footL, footR]) expect(gap(world(toe))).toBeCloseTo(0.023, 4);
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    for (let i = 0; i < 42; i++) {
+      v.animTime = i / 60;
+      v.animProgress = i / 42;
+      r.pose(v, FIXED_DT);
+    }
+    const support = world(footL);
+    v.anim = 'rush';
+    v.telegraph = undefined;
+    let last = world(footR),
+      contacts = 0;
+    for (let i = 0; i < 35; i++) {
+      v.animTime = i / 60;
+      v.animProgress = i / 49;
+      v.pos.z += 17 / 60;
+      r.pose(v, FIXED_DT);
+      const left = world(footL),
+        right = world(footR);
+      if (i === 0) {
+        expect(left.distanceTo(support)).toBeLessThan(0.003);
+        expect(gap(right)).toBeGreaterThan(0.06);
+      }
+      if (gap(right) < 0.03 && gap(last) < 0.03) {
+        expect(right.distanceTo(last)).toBeLessThan(0.003);
+        contacts++;
+      }
+      expect(Math.min(gap(right), gap(left))).toBeGreaterThan(0.022);
+      last = right;
+    }
+    expect(contacts).toBeGreaterThan(4);
     r.dispose();
   });
   it('holds the Bandit King’s moving contacts around a curved 17 m/s charge', () => {
@@ -2928,6 +2977,7 @@ describe('3D character renderer', () => {
     v.telegraph = undefined;
     v.animTime = v.animProgress = 0;
     renderer.sync([v], FIXED_DT, 0.7);
+    pos.addScaledVector(vel, 20 * FIXED_DT);
     renderer.syncProjectiles(
       [{ kind: 'cleaver', id: 2, owner: 'enemy', vel, pos, spin: 0, stuck: false }],
       FIXED_DT,
@@ -2936,6 +2986,16 @@ describe('3D character renderer', () => {
     const axe = scene.children[scene.children.length - 1].children[0];
     const turn = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(held));
     expect(turn.angleTo(axe.getWorldQuaternion(new T.Quaternion()))).toBeLessThan(0.001);
+    expect(
+      axe.getWorldPosition(new T.Vector3()).distanceTo(new T.Vector3(0, 0.068, 0.54).applyMatrix4(held)),
+    ).toBeLessThan(0.001);
+    pos.addScaledVector(vel, 2.4);
+    renderer.syncProjectiles(
+      [{ kind: 'cleaver', id: 2, owner: 'enemy', vel, pos, spin: 0, stuck: false }],
+      FIXED_DT,
+      0.82,
+    );
+    expect(axe.getWorldPosition(new T.Vector3()).distanceTo(pos)).toBeLessThan(0.001);
     renderer.dispose();
   });
   it('keeps both cleavers in their own hands and releases only the thrown one', () => {

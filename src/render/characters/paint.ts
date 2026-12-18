@@ -212,7 +212,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           for(int i=0;i<8;i++){
             vec3 d=rest-bases[i].xyz;
             d-=axes[i].xyz*clamp(dot(d,axes[i].xyz)*axes[i].w,0.,1.);
-            if(dot(d,d)<bases[i].w) discard;
+            float seam=dot(d,d)-bases[i].w;
+            if(seam<0.) discard;
+            if(seam<.029 && i<6){
+              float ends=texture2D(brush,st*vec2(2.8,.47),-1.3).r;
+              if(seam<.029*(1.-smoothstep(.19,.52,ends))) discard;
+            }
           }
         #endif
         // Hollow Ronin: let paper through at tangencies on both passes.
@@ -263,7 +268,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             float streak=smoothstep(.23,.69,mark.r+.42*st.y+.25*fibre);
             float warmth=.03+.34*v+.16*streak+.24*st.y+(k==23.?.19:k==22.?-.115:0.);
             col=mix(vec3(.171,.07,.04),vec3(.95,.545,.277),clamp(warmth+.23*fibre,0.,1.));
-            if(st.y>.73 && mark.r+.5*grain<(st.y-.72)*.79) discard;
+            if(st.y>.56 && mark.r+.43*grain<(st.y-.56)*.86) discard;
           }
           if(k==21.) col=mix(vec3(.47,.26,.111),vec3(.99,.803,.56),v);
           // Second, broken pass of a nearly dry brush. Reserve paper on the

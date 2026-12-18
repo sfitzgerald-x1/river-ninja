@@ -10,6 +10,11 @@ class Boot {
   world = new T.Vector3();
   from = new T.Vector3();
   goal = new T.Vector3();
+  normal = new T.Vector3(0, 1, 0);
+  lift = 0;
+  height = 0;
+  sampleX = Infinity;
+  sampleZ = Infinity;
   angle = 0;
   phase = 1;
 }
@@ -24,9 +29,11 @@ export class KingStep {
   private pole = new T.Vector3();
   private offset = new T.Vector3();
   private q = new T.Quaternion();
+  private tilt = new T.Quaternion();
   private ready = false;
   private index = 0;
   private running = false;
+  private launching = false;
   private distance = 0;
   private clock = 0;
   update(v: CharacterView, r: Rig, contacts: Contacts, dt: number) {
@@ -45,7 +52,12 @@ export class KingStep {
     spine.rotateY(0.46 * hack + 0.24 * stagger);
     r.parts.hood.parent!.rotateY(1.1 * stagger);
     const rush = a === 'rush';
-    if (rush && !this.running) this.distance = 0;
+    if (rush && (!this.running || reset)) {
+      this.launching = !reset;
+      this.distance = 0;
+      // Launch from the last two contacts, not from a synthetic stride.
+      for (let i = 0; i < 2; i++) this.boots[i].from.copy(this.boots[i].world);
+    }
     if (rush && !reset) this.distance += travel;
     const hips = r.parts.hips.matrixWorld.elements;
     if (v.grounded) {
@@ -87,10 +99,11 @@ export class KingStep {
         .add(pos);
       if (reset) {
         b.world.copy(b.goal);
+        b.sampleX = Infinity;
         b.phase = 1;
         b.angle = yaw;
       }
-      const gap = b.goal.distanceTo(b.world);
+      const gap = Math.hypot(b.goal.x - b.world.x, b.goal.z - b.world.z);
       if (b.phase < 1) this.index = i;
       if (gap > error) {
         step = i;
@@ -103,6 +116,7 @@ export class KingStep {
       b.phase = 0;
       b.from.copy(b.world);
     }
+    let downhill = 0;
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         s = i ? -1 : 1;
@@ -112,7 +126,7 @@ export class KingStep {
         // under the seat and swing the knee past the other leg.
         const d = (this.distance + 1.55 * i + 0.46) % 3.1;
         const u = smoothstep(0.97, 3.1, d);
-        if (!this.running || reset || d < travel || d > 0.97) {
+        if (reset || d < travel || d > 0.97) {
           b.world
             .set(s * 0.306, 0, 0.64 - d + 3.1 * u)
             .applyAxisAngle(up, yaw)
@@ -120,6 +134,17 @@ export class KingStep {
           b.angle = yaw;
         }
         lift = 0.38 * Math.sin(Math.PI * Math.max(0, (d - 0.97) / 2.13));
+        if (this.launching && this.distance < 1.09) {
+          if (i) {
+            const progress = this.distance / 1.09;
+            b.goal
+              .set(-0.306, 0, 1.73 - this.distance)
+              .applyAxisAngle(up, yaw)
+              .add(pos);
+            b.world.lerpVectors(b.from, b.goal, smoothstep(0, 1, progress));
+            lift = 0.324 * Math.sin(Math.PI * progress);
+          } else b.world.lerp(b.from, 1 - smoothstep(0.55, 1.09, this.distance));
+        }
         b.phase = 1;
       } else if (b.phase < 1) {
         b.phase = Math.min(1, b.phase + dt / 0.138);
@@ -127,13 +152,40 @@ export class KingStep {
         lift = 0.129 * Math.sin(Math.PI * b.phase);
         b.angle += angleDiff(b.angle, yaw) * b.phase;
       }
+      b.lift = lift;
+      // Cache the plane under each planted ball separately: v.pos.y is
+      // the height at the middle of a stance almost two metres across.
+      if (r.groundSampler) {
+        if (b.world.x !== b.sampleX || b.world.z !== b.sampleZ) {
+          b.sampleX = b.world.x;
+          b.sampleZ = b.world.z;
+          const floor = r.groundSampler(b.sampleX, b.sampleZ, pos.y);
+          b.height = floor.y;
+          b.normal.copy(floor.normal).normalize();
+        }
+        downhill = Math.min(downhill, b.height - pos.y);
+      }
+    }
+    // Let the high knee fold so the low ankle stays reachable even at
+    // maximum spread. Apply one common pelvis offset before either IK.
+    if (downhill < 0) {
+      r.scene.position.y += Math.max(-0.21, 0.51 * downhill);
+      r.scene.updateMatrixWorld(true);
+    }
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        s = i ? -1 : 1;
       const ball = i ? r.parts.footR : r.parts.footL,
         foot = ball.parent!;
       const turn = angleDiff(yaw, b.angle) + s * (0.48 - 0.39 * charge);
       this.q.setFromAxisAngle(up, turn).multiply(roll);
+      if (r.groundSampler) {
+        this.offset.copy(b.normal).applyAxisAngle(up, -yaw);
+        this.q.premultiply(this.tilt.setFromUnitVectors(up, this.offset));
+      }
       const scale = this.offset.setFromMatrixColumn(foot.matrixWorld, 1).length();
       this.target.copy(b.world).sub(pos).applyAxisAngle(up, -yaw);
-      this.target.y = 0.023 + lift;
+      this.target.y = 0.023 + b.lift + (r.groundSampler ? b.height - pos.y : 0);
       this.target.sub(this.offset.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.q));
       contacts.solve(foot, this.target, true, this.pole.set(s * (3.1 - 2.84 * charge), 0.27, 1), this.q);
     }

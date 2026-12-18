@@ -207,6 +207,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private axe?: T.BufferGeometry;
   private releaseTime = -Infinity;
   private releaseRotation = new T.Quaternion();
+  private releaseCenter = new T.Vector3();
   private releaseBasis = new T.Matrix4();
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
@@ -265,6 +266,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.update(v, dt, time);
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
         this.releaseTime = time;
+        this.releaseCenter
+          .set(0, 0.068, 0.54)
+          .applyMatrix4(actor.rig.parts.sword.matrixWorld)
+          .applyQuaternion(actor.root.quaternion)
+          .add(actor.root.position);
         this.releaseRotation
           .setFromRotationMatrix(this.releaseBasis.extractRotation(actor.rig.parts.sword.matrixWorld))
           .premultiply(actor.root.quaternion);
@@ -304,6 +310,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
         // the broad edge, not a stationary sliver. Use simulation time.
         if (!g.userData.launch && time - this.releaseTime < 0.1 && time >= this.releaseTime) {
           g.userData.launch = this.releaseRotation.clone();
+          // The first projectile view has already integrated a tick. Ease
+          // out that displacement, not the projectile's subsequent travel.
+          g.userData.offset = this.releaseCenter.clone().sub(g.position);
           g.userData.start = time;
           this.releaseTime = -Infinity;
         }
@@ -311,6 +320,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const turn = p.spin || (p.stuck ? 0 : age * 19);
         body.rotation.set(turn, 0.78, 0.35, 'ZYX');
         if (g.userData.launch && age < 0.105 && !p.stuck) {
+          g.position.addScaledVector(g.userData.offset, 1 - smoothstep(0, 0.105, age));
           this.localRotation.copy(g.quaternion).invert().multiply(g.userData.launch);
           body.quaternion.slerp(this.localRotation, 1 - smoothstep(0, 0.105, age));
         }
