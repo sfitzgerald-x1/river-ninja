@@ -119,7 +119,7 @@ describe('thrust (phase 2+)', () => {
       expect(h.boss.yaw).toBe(yaw);
     });
     expect(dash).toBe(steps(thrust.dashTime));
-    expect(z0 - h.boss.pos.z).toBeGreaterThan(thrust.dashSpeed * thrust.dashTime * 0.9);
+    expect(z0 - h.boss.pos.z).toBeGreaterThan(0); // (the player stands in the lane: his body blocks the rest — see v2b travel test)
     expect(bossHits(h)).toHaveLength(1);
     expect(bossHits(h)[0]).toMatchObject({ damage: thrust.damage, heavy: true });
     expect(h.player.hp()).toBe(PLAYER.maxHp - thrust.damage);
@@ -325,7 +325,9 @@ describe('sweep → sweep chain (phase 2+)', () => {
     return h.player.grounded ? undefined : scriptedInput(['jump']);
   };
   /** Sweeps (forced) until one chains; returns the harness positioned right after the chained sweep's recovery. */
+  let chainedViewCombo = new Set<number>();
   function chainOnce(phase: 2 | 3, answer: (h: Harness) => () => ReturnType<typeof scriptedInput> | undefined) {
+    chainedViewCombo = new Set<number>();
     const h = harness({ player: { x: 0, y: 0, z: 2 } }); // 3 m in front
     toPhase(h, phase);
     for (let attempt = 0; attempt < 12; attempt++) {
@@ -333,7 +335,11 @@ describe('sweep → sweep chain (phase 2+)', () => {
       h.player.pos.z = 2;
       h.boss.debugStartAttack('sweep', h.ctx());
       const before = h.events('enemyTelegraph').length;
-      const run = answer(h);
+      const inner = answer(h);
+      const run = () => {
+        if (h.boss.debugInfo().attack?.chained) chainedViewCombo.add(h.boss.view().comboIndex);
+        return inner();
+      };
       h.step(steps(sweep.telegraph + sweep.active + 0.7), run);
       if (h.events('enemyTelegraph').length > before + 0 && h.events('enemyTelegraph').slice(before).some((e, i) => i > 0 || e.duration < sweep.telegraph * 0.95)) {
         // finish the chained sweep and its recovery
@@ -363,8 +369,9 @@ describe('sweep → sweep chain (phase 2+)', () => {
     expect(h.events('swipe').every((e) => e.comboIndex === 0)).toBe(true);
   });
 
-  it('phase 2: the chained sweep has its own 0.4 s telegraph, mirrors (comboIndex 1), and both sweeps can be jumped in a row', () => {
+  it('phase 2: the chained sweep has its own chainTelegraph (0.55 s) wind-up, mirrors (comboIndex 1 in its swipe AND its view), and both sweeps can be jumped in a row', () => {
     const h = chainOnce(2, jumper);
+    expect(chainedViewCombo).toEqual(new Set([1])); // N2
     const tele = h.events('enemyTelegraph');
     const chained = tele.find((e) => Math.abs(e.duration - CHAIN_TELEGRAPH) < 1e-9);
     expect(chained).toMatchObject({ kind: 'sweep' });

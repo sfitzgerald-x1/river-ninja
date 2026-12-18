@@ -7,6 +7,8 @@ import type { Vec3 } from '../../core/math';
 import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
+import type { Health } from '../shared/damage';
+import type { PlayerActor } from '../shared/player';
 import { stubShuriken, StubPlayer } from '../shared/testing/stubs';
 import { createShogun } from './index';
 import type { Shogun } from './shogun';
@@ -57,9 +59,14 @@ export function makeCourtyardLevel(bossPos: Vec3 = { x: 0, y: 0, z: 5 }, bossYaw
 
 export type Logged = { [K in keyof GameEvents]: { type: K; e: GameEvents[K] } }[keyof GameEvents];
 
-export interface Harness {
+/** Any player the boss tests can drive: the StubPlayer, or the real one (createPlayer) injected by a test file. */
+export interface TestPlayer extends PlayerActor {
+  readonly health: Health;
+}
+
+export interface Harness<P extends TestPlayer = StubPlayer> {
   sim: Sim;
-  player: StubPlayer;
+  player: P;
   boss: Shogun;
   log: Logged[];
   /** Step n times with the given input (or emptyInput). `each` runs before every step and may return that step's input. */
@@ -68,16 +75,27 @@ export interface Harness {
   events<K extends keyof GameEvents>(type: K): GameEvents[K][];
 }
 
-export function harness(opts: { player?: Vec3; bossPos?: Vec3; bossYaw?: number; settle?: boolean; solids?: Omit<Solid, 'id'>[] } = {}): Harness {
+export interface HarnessOptions<P extends TestPlayer> {
+  player?: Vec3;
+  bossPos?: Vec3;
+  bossYaw?: number;
+  settle?: boolean;
+  solids?: Omit<Solid, 'id'>[];
+  /** Build the player (default: StubPlayer). Test files inject createPlayer here (boss code never imports player/). */
+  makePlayer?: (spawn: Vec3) => P;
+}
+
+export function harness<P extends TestPlayer = StubPlayer>(opts: HarnessOptions<P> = {}): Harness<P> {
   const level = makeCourtyardLevel(opts.bossPos, opts.bossYaw, opts.solids);
   const sim = new Sim(level);
-  const player = new StubPlayer({ spawn: opts.player ?? level.spawns.player });
+  const spawn = opts.player ?? level.spawns.player;
+  const player = (opts.makePlayer ? opts.makePlayer(spawn) : new StubPlayer({ spawn })) as P;
   sim.add(player); // player FIRST
   const boss = createShogun(level.spawns.enemies[0], level, { shuriken: stubShuriken }) as Shogun;
   sim.add(boss);
   const log: Logged[] = [];
   sim.events.onAny((type, e) => log.push({ type, e } as Logged));
-  const h: Harness = {
+  const h: Harness<P> = {
     sim,
     player,
     boss,

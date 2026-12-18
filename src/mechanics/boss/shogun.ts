@@ -13,19 +13,20 @@
 // He senses only through shared/perception (canSee / canHear) and hits only through deliverHit (wall checks on).
 // Every attack owns ONE HitOnce shared by all of its volumes (sweep wedge / slam impact + every ring it releases).
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxContains, boxContainsXZ, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, Rng, sphereOverlapsBox, wrapAngle } from '../../core/math';
 import type { Contacts } from '../../core/physics';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, type AlertReason, type BossActor } from '../shared/enemy';
-import { HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { clearPath, closestPointOnSegment, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { passesThroughBodies } from '../shared/separation';
 import { assassinationOpening, canHear, canSee } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, SHOGUN } from '../shared/tuning';
-import { ATTACKS, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHAIN_CHANCE, CHEST_HEIGHT, reachableSlamCenter, sweepWedge, telegraphFor, thrustCapsule, upSlashCenter, WALK_CONE, WALL_STUN_ANGLE_DEG, type AttackDef, type AttackId } from './attacks';
+import { ATTACKS, BELOW_DISTANCE, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHAIN_CHANCE, CHEST_HEIGHT, reachableSlamCenter, sweepWedge, telegraphFor, thrustCapsule, UNREACHABLE_WAIT, upSlashCenter, WALK_CONE, WALL_STUN_ANGLE_DEG, type AttackDef, type AttackId } from './attacks';
 
 /** 'stun' = thrust wall stun (anim 'stagger', damage × staggerDamageMul, poise untouched); 'stagger' = poise break. */
 export type ShogunState = 'dormant' | 'approach' | 'telegraph' | 'active' | 'recover' | 'stagger' | 'stun' | 'roar' | 'return' | 'waiting' | 'dead';
@@ -65,6 +66,8 @@ export interface ShogunDebug {
   forceNext: AttackId | null;
   pendingRoars: number;
   outside: number;
+  /** Seconds the player has been out of reach overhead; ≥ UNREACHABLE_WAIT → he goes to wait below him. */
+  unreachable: number;
   courtyard: Box3;
 }
 
@@ -75,6 +78,8 @@ const FRICTION = 30;
 const ARRIVE = 0.15;
 const { slam, thrust, upSlash } = SHOGUN;
 const WALL_STUN_COS = Math.cos((WALL_STUN_ANGLE_DEG * Math.PI) / 180);
+/** The anti-air only hits bodies whose feet are at least this far above his (ruling: maxTargetHeight × 0.5 = 1 m). */
+const ANTI_AIR_MIN_FEET = SHOGUN.maxTargetHeight * 0.5;
 
 export class Shogun implements BossActor {
   readonly kind = 'shogun' as const;
@@ -119,6 +124,8 @@ export class Shogun implements BossActor {
   private physics: PhysicsWorld | null = null;
   /** The thrust dash was cut short (gate boundary / drop): this step shows 'thrust' at progress 1, recover starts next. */
   private dashDone = false;
+  /** Seconds the player has been out of reach overhead (see think). */
+  private unreachable = 0;
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
 
@@ -274,7 +281,11 @@ export class Shogun implements BossActor {
       }
       case 'telegraph': {
         if (target) this.turnToward(yawToward(this.pos, target.pos), SHOGUN.windupTurnRate, dt);
-        if (this.attack && this.stateTime >= this.attack.telegraph - EPS) this.beginActive(ctx);
+        if (this.attack && this.stateTime >= this.attack.telegraph - EPS) {
+          this.beginActive(ctx);
+          // the thrust moves from its very first active frame: 0.45 s × 15 m/s = 6.75 m at any dt
+          if (this.attack?.def.id === 'thrust') speed = this.dashSpeed(ctx);
+        }
         break;
       }
       case 'active': {
@@ -350,15 +361,62 @@ export class Shogun implements BossActor {
     };
     const f = forwardFromYaw(this.yaw);
     const step = thrust.dashSpeed * ctx.dt;
-    const lead = { x: this.pos.x + f.x * (step + BOSS_RADIUS), z: this.pos.z + f.z * (step + BOSS_RADIUS) };
-    if (!boxContainsXZ(this.courtyard, lead.x, lead.z)) {
-      // leaving the courtyard: a wall there stops him with a stun (afterDashMove); an opening (the gate) just ends the dash
-      const probe = { x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z };
-      const blocked = ctx.physics.raycast(probe, { x: lead.x + f.x * 0.3, y: probe.y, z: lead.z + f.z * 0.3 });
-      if (!blocked) return cut();
-    }
+    const next = { x: this.pos.x + f.x * step, y: this.pos.y, z: this.pos.z + f.z * step };
+    // his footprint would leave the courtyard: a wall there stops him with a stun (afterDashMove); an opening (the gate)
+    // just ends the dash at the line
+    if (!this.footprintInside(next.x, next.z) && !this.wallAt(ctx, next.x, next.z)) return cut();
+    const lead = { x: next.x + f.x * BOSS_RADIUS, z: next.z + f.z * BOSS_RADIUS };
     if (ctx.physics.groundHeight(lead.x, lead.z, this.pos.y + 0.5).y < this.pos.y - 0.6) return cut(); // never off a drop
     return thrust.dashSpeed;
+  }
+
+  /** Would his body (+ 0.1 m) at this centre touch a solid? — tells a wall from an opening at the courtyard line. */
+  private wallAt(ctx: SimContext, x: number, z: number): boolean {
+    return !ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + 0.05, z }, radius: BOSS_RADIUS + 0.1, height: BOSS_HEIGHT - 0.1 }));
+  }
+
+  /** Is his whole footprint (centre ± BOSS_RADIUS on x and z) inside the courtyard? */
+  private footprintInside(x: number, z: number): boolean {
+    const c = this.courtyard;
+    return x - BOSS_RADIUS >= c.min.x - EPS && x + BOSS_RADIUS <= c.max.x + EPS && z - BOSS_RADIUS >= c.min.z - EPS && z + BOSS_RADIUS <= c.max.z + EPS;
+  }
+
+  /**
+   * Distance a thrust from here along `yaw` could safely travel: dashSpeed × dashTime, cut short where his footprint
+   * would leave the courtyard through an opening or the ground ahead drops away; a wall ends it at the wall.
+   */
+  private safeDashTravel(ctx: SimContext, yaw: number): number {
+    const f = forwardFromYaw(yaw);
+    const step = thrust.dashSpeed * FIXED_DT;
+    const max = thrust.dashSpeed * thrust.dashTime;
+    for (let d = step; d <= max + EPS; d += step) {
+      const x = this.pos.x + f.x * d;
+      const z = this.pos.z + f.z * d;
+      if (this.wallAt(ctx, x, z)) return d - step; // a wall (or any solid) ahead
+      if (!this.footprintInside(x, z)) return d - step; // an opening in the courtyard line
+      if (ctx.physics.groundHeight(x + f.x * BOSS_RADIUS, z + f.z * BOSS_RADIUS, this.pos.y + 0.5).y < this.pos.y - 0.6) return d - step; // drop
+    }
+    return max;
+  }
+
+  /** Could a thrust started now reach the player at all (safe travel + capsule reach, in height too)? */
+  private thrustCanReach(ctx: SimContext, target: Actor): boolean {
+    const travel = this.safeDashTravel(ctx, this.yaw);
+    const f = forwardFromYaw(this.yaw);
+    const a = { x: this.pos.x, y: this.pos.y + CHEST_HEIGHT, z: this.pos.z };
+    const b = { x: a.x + f.x * (travel + thrust.reach), y: a.y, z: a.z + f.z * (travel + thrust.reach) };
+    const tb = target.bounds();
+    if (tb.max.y < a.y - thrust.radius || tb.min.y > a.y + thrust.radius) return false;
+    const q = closestPointOnSegment(a, b, { x: target.pos.x, y: a.y, z: target.pos.z });
+    const half = (tb.max.x - tb.min.x) / 2;
+    // + the wind-up's tracking: he keeps turning toward the player for the whole telegraph
+    return Math.hypot(q.x - target.pos.x, q.z - target.pos.z) <= thrust.radius + half + 0.3;
+  }
+
+  /** Could the anti-air hit the player now: sphere overlap with the overhead band, and a clear path from his chest? */
+  private antiAirCanReach(ctx: SimContext, target: Actor): boolean {
+    const b = target.bounds();
+    return b.min.y >= this.pos.y + ANTI_AIR_MIN_FEET && sphereOverlapsBox(upSlashCenter(this.pos), upSlash.radius, b) && clearPath(ctx, this.chest(), b);
   }
 
   /** After a dash step: capsule hits (shared HitOnce), then a wall contact opposing the dash → wall stun. */
@@ -372,7 +430,7 @@ export class Shogun implements BossActor {
       if (res.applied) a.landed = true;
     }
     const f = forwardFromYaw(this.yaw);
-    if (c.walls.some((w) => w.normal.x * f.x + w.normal.z * f.z < -WALL_STUN_COS)) {
+    if (c.walls.some((w) => w.normal.x * f.x + w.normal.z * f.z <= -WALL_STUN_COS + EPS)) {
       this.push.x = this.push.z = 0;
       this.vel.x = this.vel.z = 0;
       this.enter('stun');
@@ -406,26 +464,45 @@ export class Shogun implements BossActor {
     this.yaw = wrapAngle(this.yaw + step);
     const ang = Math.abs(angleDiff(this.yaw, want));
     const dist = distXZ(this.pos, target.pos);
-    const id = this.chooseAttack(ctx, target, dist, ang);
+    const id = this.grounded ? this.chooseAttack(ctx, target, dist, ang) : null; // never starts an attack mid-air (stepping off a dais)
     if (id) {
+      this.unreachable = 0;
       this.startAttack(ctx, id);
       return 0;
     }
+    // UNREACHABLE OVERHEAD (on a ledge, hanging on the wall, beyond the anti-air): for UNREACHABLE_WAIT s he holds his
+    // ground facing the player; then he walks to the point below him and waits there for the drop (poise regenerates
+    // as usual; the leash only counts while the player is OUTSIDE the courtyard volume, so a climber inside never resets him).
+    if (this.isOverhead(target)) {
+      this.unreachable += ctx.dt;
+      if (this.unreachable < UNREACHABLE_WAIT - EPS || !inYard || dist <= BELOW_DISTANCE) return 0;
+      const f = forwardFromYaw(this.yaw);
+      const v = Math.min(SHOGUN.walkSpeed, (dist - BELOW_DISTANCE) / ctx.dt);
+      return ang < WALK_CONE && this.footprintInside(this.pos.x + f.x * v * ctx.dt, this.pos.z + f.z * v * ctx.dt) ? v : 0;
+    }
+    this.unreachable = 0;
     // A queued slam closes in to its own range even inside the usual stop distance.
     const stop = this.forceNext ? Math.min(SHOGUN.stopDistance, ATTACKS[this.forceNext].range * 0.9) : SHOGUN.stopDistance;
     // He holds the courtyard: no chasing a player who left it, and never a step out of it.
     if (!inYard || ang >= WALK_CONE || dist <= stop) return 0;
     const f = forwardFromYaw(this.yaw);
-    const ahead = SHOGUN.walkSpeed * ctx.dt + BOSS_RADIUS;
-    return boxContainsXZ(this.courtyard, this.pos.x + f.x * ahead, this.pos.z + f.z * ahead) ? SHOGUN.walkSpeed : 0;
+    const walk = SHOGUN.walkSpeed * ctx.dt;
+    return this.footprintInside(this.pos.x + f.x * walk, this.pos.z + f.z * walk) ? SHOGUN.walkSpeed : 0;
+  }
+
+  /** Feet above his ground-attack reach (the anti-air, when he has it, already answered within its own reach). */
+  private isOverhead(target: Actor): boolean {
+    return target.pos.y - this.pos.y > SHOGUN.maxTargetHeight;
   }
 
   private chooseAttack(ctx: SimContext, target: Actor, dist: number, ang: number): AttackId | null {
     const fits = (a: AttackDef) => this.phase >= a.minPhase && dist >= a.rangeMin && dist <= a.range && ang <= a.cone;
     // a player overhead (on a wall / ledge above him, mid-plunge): only the anti-air (phase 2+) can answer
-    if (target.pos.y - this.pos.y > SHOGUN.maxTargetHeight) return fits(ATTACKS.upSlash) ? 'upSlash' : null;
-    // at range (phase 2+): the thrust, along a clear line — it overrides a queued slam he could not walk into range for
-    if (fits(ATTACKS.thrust) && ctx.physics.lineOfSight(this.chest(), chestOf(target))) {
+    // (only when it can actually connect: sphere overlap with the overhead band and a clear path — never a futile swing)
+    if (target.pos.y - this.pos.y > SHOGUN.maxTargetHeight) return fits(ATTACKS.upSlash) && this.antiAirCanReach(ctx, target) ? 'upSlash' : null;
+    // at range (phase 2+): the thrust, along a clear line, only when the safe dash + reach can contact the player —
+    // it overrides a queued slam he could not walk into range for
+    if (fits(ATTACKS.thrust) && ctx.physics.lineOfSight(this.chest(), chestOf(target)) && this.thrustCanReach(ctx, target)) {
       this.forceNext = null;
       return 'thrust';
     }
@@ -479,7 +556,11 @@ export class Shogun implements BossActor {
     const hostile = hostileTo(this.faction);
     let targets: Actor[];
     if (a.def.id === 'sweep') targets = targetsInWedge(ctx, sweepWedge(this.pos, this.yaw), hostile);
-    else if (a.def.id === 'upSlash') targets = targetsInSphere(ctx, upSlashCenter(this.pos), upSlash.radius, hostile, { origin: this.chest() });
+    else if (a.def.id === 'upSlash') {
+      // overhead only: a body whose feet are below ANTI_AIR_MIN_FEET (e.g. a player who has landed beside him) is not hit
+      const minFeet = this.pos.y + ANTI_AIR_MIN_FEET;
+      targets = targetsInSphere(ctx, upSlashCenter(this.pos), upSlash.radius, (t) => hostile(t) && t.bounds().min.y >= minFeet, { origin: this.chest() });
+    }
     else {
       targets = targetsInSphere(ctx, this.impactCenter(), slam.radius, hostile, { origin: this.chest() });
     }
@@ -602,6 +683,7 @@ export class Shogun implements BossActor {
 
   /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. */
   private cancelFight(): void {
+    this.unreachable = 0;
     this.attack = null;
     this.rings = [];
     this.forceNext = null;
@@ -702,6 +784,7 @@ export class Shogun implements BossActor {
       forceNext: this.forceNext,
       pendingRoars: this.pendingRoars,
       outside: this.outside,
+      unreachable: this.unreachable,
       courtyard: this.courtyard,
     };
   }
@@ -761,7 +844,8 @@ export class Shogun implements BossActor {
       anim: this.anim(),
       animTime: this.state === 'dead' ? this.deadTime : this.stateTime,
       animProgress: this.animProgress(),
-      comboIndex: 0,
+      comboIndex: this.attack?.chained ? 1 : 0,
+      telegraph: this.state === 'telegraph' && this.attack ? this.attack.def.telegraphKind : undefined,
       charge: 0,
       grounded: this.grounded,
       wallNormal: null,
