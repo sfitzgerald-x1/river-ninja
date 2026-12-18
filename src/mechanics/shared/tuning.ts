@@ -814,7 +814,7 @@ export const SHOGUN_MASTER = {
   staggerTime: 1.8,
   runSpeed: 8.5,
   phases: [0.66, 0.33], // HP fractions where phase 2 (adds fire) and phase 3 (adds shadow step) begin
-  chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 1, lastDamage: 2, recover: 0.9 }, // the third cut is delayed
+  chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 2, lastDamage: 2, recover: 0.9 }, // the third cut is delayed. damage 2 (was 1): measured with stand-in abilities, a decent player wins 14 of 20 instead of 19 of 20; skilled still 20 of 20
   counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
   rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
   fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 3, breakStun: 1.5, cooldown: 6 },
