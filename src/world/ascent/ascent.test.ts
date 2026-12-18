@@ -55,7 +55,7 @@ describe('the ascent (buildAscent)', () => {
     expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
-    expect(level.checkpoints.length).toBe(ASCENT_CHECKPOINTS.length);
+    expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
     expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
