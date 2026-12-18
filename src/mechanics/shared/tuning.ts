@@ -249,13 +249,12 @@ export const COMBAT = {
   // --- circular charge attack: keep attack held ---
   chargeHold: 0.3, // s held (from press) before chargeWindup begins — contract's CHARGE_HOLD
   chargeFull: 1.0, // s held for charge = 1
-  chargeMoveScale: 0.45, // (old rule: input authority at up to run speed — superseded by chargeMoveSpeed; removed once combat reads the new key)
   chargeMoveSpeed: 1.0, // m/s (was 1.4: "a bit too fast … cartoonish"): the slow, deliberate step while holding the charge pose — from the first charge frame until release, at any charge level (≈ 30 % of walkSpeed: a weighty, deliberate step); stick-driven only, any direction, facing the camera / lock target
   chargeStepAccel: 30, // m/s²: reach / leave that step speed crisply (a step, not a drift); entering a charge at speed brakes at combat's chargeBrake
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
-  softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
+  softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.
@@ -488,6 +487,7 @@ export const ARCHER = {
   // run-up ≈ 73 % and lets a sneak timed to the turn through (12 of 12 at 5.5 / 12). Only posts with `watch` scan.
   watchDwell: 12, // s facing its watched route
   postDwell: 6, // s facing its post yaw (looking away from the route): the sneak window
+  distractDwell: 6, // s a POSTED lookout keeps looking at a distraction (a thrown shuriken's impact) without walking; measured: at 3.5 s the route is unwatched 3.6 s and a far-side throw opens 0 of 3 routes, at 6 s it is 6.1 s and 2 of 3. A second distraction restarts it once; then one full scan before the next.
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
   cooldownMax: 3.2,
@@ -769,12 +769,12 @@ export const BANDIT_KING = {
   walkSpeed: 3.4,
   turnRate: 3.2,
   charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
-  flurry: { telegraph: 0.5, gap: 0.35, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSize: 2, waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
-  enrageTellMul: 0.85,
+  enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
 } as const;
 
