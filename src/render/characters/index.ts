@@ -246,7 +246,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         this.actors.delete(id);
       }
   }
-  syncProjectiles(ps: readonly ProjectileView[], _dt: number, _time: number) {
+  syncProjectiles(ps: readonly ProjectileView[], _dt: number, time: number) {
     const seen = this.projectileIDs;
     seen.clear();
     for (const p of ps) {
@@ -269,7 +269,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (p.kind === 'cleaver') {
         body.geometry = this.thrownCleaver();
         body.material = this.iron;
-        body.rotation.set(p.spin, 0, 0.35, 'ZXY');
+        // The projectile factory only advances spin for shuriken. Bank the
+        // tumbling plane toward the target so even the end-on view shows
+        // the broad edge, not a stationary sliver. Use simulation time.
+        const turn = p.spin || (p.stuck ? 0 : time * 19);
+        body.rotation.set(turn, 0.78, 0.35, 'ZYX');
         g.children[1].visible = false;
         continue;
       }

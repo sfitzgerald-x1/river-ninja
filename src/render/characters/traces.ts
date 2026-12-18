@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
+import { stroke, swing } from './strikes';
 
 // The last stroke has unique radial expansion; leave the blade last.
 const ends = [
@@ -105,6 +106,7 @@ export class Traces {
     const a = v.anim,
       slash =
         a === 'swipe' ||
+        (stroke(a) && swing(v) > 0 && v.animProgress < 0.66) ||
         ((a === 'sprintAttack' || a === 'slideAttack') && v.animProgress < 0.43) ||
         a === 'airSwipe' ||
         a === 'chargeSpin' ||

@@ -3,6 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
+import { stroke, swing } from './strikes';
 
 const axis = new T.Vector3(0, 0, 1);
 const sides = [-1, 1];
@@ -47,7 +48,58 @@ export class Disciplines {
     contacts.solve(handL, this.point, false, this.pole.set(1, -0.36, -0.24));
   }
 
+  // Strike in the actor's bearing frame (+Z). Keep the blade on the wrist,
+  // not a second path that could outrun the elbow at the end of the thrust.
+  private technique(v: CharacterView, rig: Rig, contacts: Contacts) {
+    const { handR, handL, sword } = rig.parts;
+    const a = v.anim,
+      p = v.animProgress,
+      s = swing(v);
+    const ease = smoothstep(0.59, 1, p);
+    const heavy = a === 'heavyAttack';
+    let roll = 0;
+    if (heavy || a === 'launcher') {
+      const raise = heavy ? 1 - s : s;
+      const pitch = -0.58 + raise * 2.49 - (heavy ? 0.18 : 1.2) * ease;
+      const high = 1.71 - 0.89 * ease;
+      this.point.set(
+        -0.075 - 0.12 * raise,
+        0.69 + (high - 0.69) * raise + 0.23 * ease,
+        0.49 - 0.26 * raise + 0.11 * Math.sin(Math.PI * s),
+      );
+      this.dir.set(-0.14 * raise + 0.09, Math.sin(pitch) + 0.62 * ease, Math.cos(pitch));
+      if (heavy) {
+        const gather = smoothstep(0, 0.19, p);
+        this.point.lerp(this.pole.set(-0.35, 1.12, 0.34), 1 - gather);
+        this.dir.lerp(this.pole.set(-0.78, 0.52, 0.33), 1 - gather);
+      }
+    } else if (a === 'lunge') {
+      this.point.set(-0.32 + 0.22 * s, 1.08 + 0.06 * s, 0.13 + 0.93 * s - 0.77 * ease);
+      this.dir.set(0.08, -0.06 - 0.27 * ease, 1);
+      roll = 1.3;
+    } else {
+      // Sweep through the forward axis, never take the short quaternion
+      // path behind the head. Backward slash clears before take-off.
+      const arc = ((a === 'wideSlash' ? 220 : 160) * Math.PI) / 180;
+      const theta = (s - 0.5) * arc - ease * 0.89;
+      const x = Math.sin(theta),
+        z = Math.cos(theta);
+      this.point.set(-0.1 + 0.54 * x, 1.18 - 0.29 * s, 0.21 + 0.5 * z);
+      this.dir.set(x, 0.13 - 0.27 * s, z);
+      roll = -1.52;
+    }
+    contacts.solve(handR, this.point, false, this.pole.set(-1, -0.42, -0.58));
+    this.hold(handR, sword, 1, this.dir.x, this.dir.y, this.dir.z, roll);
+    if (heavy) this.point.set(0, 0, -0.197).applyMatrix4(sword.matrixWorld);
+    else
+      this.point
+        .set(0.47, 0.92 + 0.18 * (1 - s), 0.18 - 0.69 * s)
+        .lerp(this.dir.setFromMatrixPosition(handL.matrixWorld), ease);
+    contacts.solve(handL, this.point, false, this.pole.set(1, -0.48, -0.55));
+  }
+
   pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
+    if (stroke(v.anim)) return this.technique(v, rig, contacts);
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;
     const a = v.anim,
       p = v.animProgress;

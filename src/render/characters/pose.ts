@@ -12,7 +12,7 @@ import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines } from './disciplines';
 import type { Library } from './library';
-import { enemyTime, swipeTime } from './strikes';
+import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
@@ -34,6 +34,7 @@ const actions: Partial<Record<AnimState, string>> = {
   sprintAttack: 'Sword_Dash',
   slideAttack: 'Slide_Exit',
   knockdown: 'Hit_Knockback',
+  launched: 'Hit_Knockback',
   getUp: 'KipUp',
   berserk: 'Idle_Loop',
   wallRunUp: 'Climb_Up_Loop',
@@ -76,6 +77,7 @@ const timed = new Set<AnimState>([
   'sprintAttack',
   'slideAttack',
   'knockdown',
+  'launched',
   'getUp',
   'swipe',
   'airSwipe',
@@ -136,7 +138,7 @@ export class Rig {
   readonly body: T.SkinnedMesh;
   readonly mixer: T.AnimationMixer;
   private active?: T.AnimationAction;
-  private pitch?: T.AnimationAction;
+  private secondary?: T.AnimationAction;
   private bow?: Bow;
   private heavy?: Heavy;
   private contacts = new Contacts();
@@ -352,6 +354,7 @@ export class Rig {
     if (a === 'sit') return 'GroundSit_Idle_Loop';
     if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
+    if (stroke(a)) return 'Sword_Idle';
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallJump' && this.clingYaw !== undefined) return 'NinjaJump_Idle_Loop';
     if (a === 'wallRun' || a === 'wallJump')
@@ -393,6 +396,10 @@ export class Rig {
     if (a === 'idle' && v.height < 1.3) return 'Crouch_Idle_Loop';
     return actions[a] ?? (this.boss ? 'Sword_Idle' : 'Idle_Loop');
   }
+  private strokeY = 0;
+  private strokeZ = 0;
+  private flight = 0;
+  private landing = 0;
   private animate(v: CharacterView, dt: number, right: boolean) {
     const a = v.anim,
       name = this.choose(v, right),
@@ -408,7 +415,18 @@ export class Rig {
       a === 'thrust' ||
       a === 'bowRelease' ||
       (a === 'throw' && !layer);
-    if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    // A juggle changes vertical speed, not the launch clock. Recoil into a
+    // tighter tuck with each impulse, then open out into KipUp's first pose.
+    if (a === 'launched') {
+      const tuck = 0.17 + 0.11 * smoothstep(0, 0.21, v.animTime) - 0.09 * smoothstep(0, 6, v.vel.y);
+      this.flight += clamp(tuck - this.flight, -dt * 0.78, Math.min(0.055, dt * 1.33));
+      // Do not replay the knockback clip's ground bounce in mid-air. Blend
+      // into the first frame of the actual rise as the fall accelerates.
+      const limit = Math.min(0.38, dt * 7.5);
+      this.landing += clamp(smoothstep(3, 8, -v.vel.y) - this.landing, -limit, limit);
+    } else this.flight = this.landing = 0;
+    if (stroke(a)) seconds = 0.15;
+    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
     // leave it early and rise onto the same two world-space plants instead.
@@ -416,7 +434,8 @@ export class Rig {
     else if (a === 'sprintAttack') {
       const dash = 0.11 + 0.1 * smoothstep(0.035, 0.25, p);
       seconds = (dash + 0.79 * smoothstep(0.26, 1, p)) * clip.duration;
-    } else if (a === 'knockdown') {
+    } else if (a === 'launched') seconds = this.flight * clip.duration;
+    else if (a === 'knockdown') {
       // The opening tumble has both boots above the hips. Cut the secondary
       // bounce short and hold the final supine pose until mechanics says rise.
       seconds = (0.045 + 0.38 * smoothstep(0, 0.48, p) + 0.575 * smoothstep(0.48, 0.75, p)) * clip.duration;
@@ -473,8 +492,8 @@ export class Rig {
       // not a transition: never blend a right-hand plant into a left one.
       const swapped = a === 'wallRun' && this.active?.getClip().name.startsWith('WallRun_');
       this.fade = this.active && dt > 0 && !striking && !swapped && a !== 'wallCling' && a !== 'dropLand' ? 0 : 1;
-      this.pitch?.stop();
-      this.pitch = undefined;
+      this.secondary?.stop();
+      this.secondary = undefined;
       this.active?.stop();
       this.active = this.mixer.clipAction(clip).reset().play();
       this.active.paused = true;
@@ -500,20 +519,21 @@ export class Rig {
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
-    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'bowRelease')) {
+    if (a === 'launched' || name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'bowRelease')) {
       const pitch = v.aim?.y ?? 0;
-      const target = this.lib.clips.get(pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
-      if (this.pitch?.getClip() !== target) {
-        this.pitch?.stop();
-        this.pitch = this.mixer.clipAction(target).reset().play();
-        this.pitch.paused = true;
+      const target = this.lib.clips.get(a === 'launched' ? 'KipUp' : pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
+      if (this.secondary?.getClip() !== target) {
+        this.secondary?.stop();
+        this.secondary = this.mixer.clipAction(target).reset().play();
+        this.secondary.paused = true;
       }
-      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
+      const w =
+        a === 'launched' ? this.landing : clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
       act.weight = 1 - w;
-      this.pitch.weight = w;
-    } else if (this.pitch) {
-      this.pitch.stop();
-      this.pitch = undefined;
+      this.secondary.weight = w;
+    } else if (this.secondary) {
+      this.secondary.stop();
+      this.secondary = undefined;
       act.weight = 1;
     }
     this.mixer.update(0);
@@ -790,10 +810,12 @@ export class Rig {
     if (this.ground) this.scene.quaternion.identity();
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
-    const swept = a === 'knockdown' || a === 'getUp';
+    const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
+    const technique = stroke(a);
     this.drawn =
       v.ninjaClass !== 'archer' &&
-      (armed.has(a) ||
+      (technique ||
+        armed.has(a) ||
         this.boss ||
         !!this.heavy ||
         (this.variant === 'bandit' && !swept) ||
@@ -804,7 +826,7 @@ export class Rig {
       a !== 'dead' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw');
-    const momentumCut = a === 'sprintAttack' || a === 'slideAttack';
+    const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
@@ -814,6 +836,22 @@ export class Rig {
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
     if (v.grounded) this.scene.position.y -= this.contacts.sink;
+    if (technique) {
+      const p = v.animProgress,
+        s = swing(v);
+      const weight = this.fade * (1 - smoothstep(0.59, 1, p));
+      const dip = a === 'heavyAttack' ? 0.19 * s : a === 'launcher' ? 0.18 * (1 - s) : a === 'lunge' ? 0.15 * s : 0.07;
+      const lift = a === 'backSlash' ? 0.17 * Math.sin(Math.PI * hop(v)) : 0;
+      this.strokeY = lift - weight * dip;
+      this.strokeZ = weight * (a === 'lunge' ? 0.22 * s : a === 'heavyAttack' ? 0.115 * s : 0);
+      this.tilt(weight * (dip * 2.1 - 0.06), -weight * dip);
+      if (a === 'wideSlash' || a === 'backSlash') this.nodes.spine_01.rotateY((s - 0.5) * weight * 1.65);
+    } else if (this.fade === 1) this.strokeY = this.strokeZ = 0;
+    // Carry the last procedural pelvis through the clip crossfade. The
+    // raw mixer knows nothing about an interrupted bound or impact dip.
+    const retain = technique ? 1 : 1 - this.fade;
+    this.scene.position.y += retain * this.strokeY;
+    this.scene.position.z += retain * this.strokeZ;
     if (a === 'sit' || a === 'standUp')
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
     if (this.master) {
@@ -902,7 +940,7 @@ export class Rig {
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!swept || !this.ground) this.bow.pose(v, this.parts);
+      if (!swept || !this.ground || (a === 'launched' && !this.landing)) this.bow.pose(v, this.parts);
     }
     if (
       (this.boss && this.variant) ||
@@ -936,7 +974,8 @@ export class Rig {
       this.point.setScalar(this.trim);
       for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point);
     }
-    if (swept) this.ground?.fit(v, this, this.groundSampler, this.bow);
+    if (swept && (a !== 'launched' || this.landing))
+      this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else this.ground?.reset();
   }
   dispose() {

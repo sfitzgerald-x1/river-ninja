@@ -1107,6 +1107,164 @@ describe('3D character renderer', () => {
     }
   });
 
+  it.each([15, 30, 60, 120, 240])('anchors the five strokes through travel, braking and recovery at %i Hz', (hz) => {
+    const dt = 1 / hz;
+    for (const interrupt of [false, true])
+      for (const [anim, duration, travel, end] of [
+        ['heavyAttack', 0.8, 1.6, 0.23],
+        ['launcher', 0.62, 1.2, 0.15],
+        ['lunge', 0.38, 2.4, 0.13],
+        ['lunge', 0.38, 3.2, 0.13],
+        ['backSlash', 0.36, -2.2, 0.34],
+        ['wideSlash', 0.46, 0.8, 0.16],
+        ['wideSlash', 0.46, -0.8, 0.16],
+      ] as const) {
+        const r = new Rig(library, 'player'),
+          v = hero();
+        const { handR, handL, sword } = r.parts;
+        const spine = r.scene.getObjectByName('spine_01')!;
+        const feet = [r.scene.getObjectByName('ball_l')!, r.scene.getObjectByName('ball_r')!];
+        const prev = [new T.Vector3(), new T.Vector3()],
+          wrists = [new T.Vector3(), new T.Vector3()],
+          tip = new T.Vector3();
+        const start = anim === 'backSlash' ? 0.14 : 0;
+        const hip = new T.Vector3();
+        let slip = 0,
+          plants = 0,
+          flight = 0,
+          handStep = 0,
+          tipStep = 0,
+          hipStep = 0,
+          grip = 0,
+          high = 0,
+          low = 10,
+          reach = 0,
+          left = 0,
+          right = 0;
+        // Catch the retreat in midair, and the other attacks on both plants.
+        const cut = interrupt ? (anim === 'backSlash' ? 0.23 : end + 0.055) : duration;
+        for (let i = -5; i * dt < cut + 0.23; i++) {
+          const t = i * dt,
+            active = i >= 0 && t < cut;
+          v.anim = active ? anim : interrupt && t >= cut ? 'hurt' : 'idle';
+          v.animTime = active ? t : t < 0 ? t + 1 : t - cut;
+          v.animProgress = active ? t / duration : v.anim === 'hurt' ? v.animTime / 0.34 : 0;
+          v.plantAt = active ? end / duration : undefined;
+          const phase = Math.max(0, Math.min(1, (t - start) / (end - start)));
+          if (v.anim !== 'hurt') v.pos[anim === 'wideSlash' ? 'x' : 'z'] = travel * phase * (2 - phase);
+          r.pose(v, dt);
+          const pelvis = new T.Vector3().setFromMatrixPosition(r.parts.hips.matrixWorld);
+          if (i >= 0) hipStep = Math.max(hipStep, hip.distanceTo(pelvis));
+          hip.copy(pelvis);
+          const link = new T.Vector3()
+            .setFromMatrixPosition(spine.matrixWorld)
+            .distanceTo(new T.Vector3().setFromMatrixPosition(spine.parent!.matrixWorld));
+          expect(link).toBeCloseTo(0.124, 3);
+          for (let j = 0; j < 2; j++) {
+            const point = new T.Vector3().setFromMatrixPosition(feet[j].matrixWorld).add(v.pos),
+              old = prev[j];
+            if (i >= 0 && point.y < 0.03 && old.y < 0.03) {
+              plants++;
+              slip = Math.max(slip, Math.hypot(old.x - point.x, old.z - point.z));
+            }
+            old.copy(point);
+            const hand = new T.Vector3().setFromMatrixPosition((j ? handR : handL).matrixWorld);
+            if (i >= 0) handStep = Math.max(handStep, hand.distanceTo(wrists[j]));
+            wrists[j].copy(hand);
+          }
+          if (active) flight = Math.max(flight, Math.min(prev[0].y, prev[1].y));
+          const next = new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+          if (i >= 0) tipStep = Math.max(tipStep, next.distanceTo(tip));
+          tip.copy(next);
+          if (active && i >= 3) {
+            const bearing = Math.atan2(sword.matrixWorld.elements[8], sword.matrixWorld.elements[10]);
+            left = Math.min(left, bearing);
+            right = Math.max(right, bearing);
+            reach = Math.max(reach, tip.z);
+            high = Math.max(high, tip.y);
+            low = Math.min(low, tip.y);
+            // Allow the free hand to close from idle during the 90 ms draw.
+            if (anim === 'heavyAttack' && t >= 0.1)
+              grip = Math.max(grip, wrists[0].distanceTo(new T.Vector3(0, 0, -0.197).applyMatrix4(sword.matrixWorld)));
+          }
+        }
+        expect(plants).toBeGreaterThan(2);
+        expect(slip).toBeLessThan(0.003);
+        expect(hipStep).toBeLessThan(Math.min(0.18, 6 / hz));
+        expect(handStep).toBeLessThan(Math.min(0.23, 14 / hz));
+        expect(tipStep).toBeLessThan(Math.min(0.8, 42 / hz));
+        if (interrupt) {
+          r.dispose();
+          continue;
+        }
+        if (anim === 'lunge' || anim === 'backSlash') expect(flight).toBeGreaterThan(0.075);
+        if (anim === 'heavyAttack') expect(grip).toBeLessThan(0.015);
+        if (hz >= 60) {
+          if (anim === 'heavyAttack' || anim === 'launcher') {
+            expect(high).toBeGreaterThan(2.4);
+            expect(low).toBeLessThan(0.42);
+          }
+          if (anim === 'lunge') expect(reach).toBeGreaterThan(1.6);
+          if (anim === 'wideSlash') expect(right - left).toBeGreaterThan(3.7);
+        }
+        r.dispose();
+      }
+  });
+
+  it.each(['blade', 'phantom', 'archer', 'bandit'] as const)(
+    'carries a launched %s through three juggle hits to a fitted rise',
+    (role) => {
+      const g = model('ninja', role),
+        r = new Rig(library, 'ninja', role, g),
+        v = hero();
+      v.kind = 'ninja';
+      v.ninjaClass = role;
+      v.yaw = Math.PI / 2;
+      const sampler = vi.fn(() => ({ y: 3, normal: new T.Vector3(0, 1, -0.25).normalize() }));
+      r.groundSampler = sampler;
+      v.pos.y = 3;
+      r.pose(v, FIXED_DT);
+      v.grounded = false;
+      v.anim = 'launched';
+      v.vel.y = 9.5;
+      let peak = 0;
+      for (let tick = 0; tick < 100; tick++) {
+        if (tick === 19) v.vel.y = 5;
+        if (tick === 30) v.vel.y = 3;
+        if (tick === 41) v.vel.y = 1.8;
+        v.pos.y += (v.vel.y - 16 * FIXED_DT) * FIXED_DT;
+        v.vel.y -= 32 * FIXED_DT;
+        if (v.pos.y <= 3) break;
+        v.animTime = tick * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        peak = Math.max(peak, r.parts.footL.matrixWorld.elements[13] - r.parts.hips.matrixWorld.elements[13]);
+      }
+      expect(peak).toBeGreaterThan(0.42);
+      const before = new T.Vector3().setFromMatrixPosition(r.parts.hood.matrixWorld);
+      v.anim = 'getUp';
+      v.grounded = true;
+      v.pos.y = 3;
+      v.vel.y = 0;
+      for (let tick = 0; tick <= 24; tick++) {
+        v.animTime = tick * FIXED_DT;
+        v.animProgress = tick / 24;
+        r.pose(v, FIXED_DT);
+        if (!tick)
+          expect(new T.Vector3().setFromMatrixPosition(r.parts.hood.matrixWorld).distanceTo(before)).toBeLessThan(0.09);
+        let floor = Infinity;
+        samples(r, g, (point, joint) => {
+          const m = r.parts[joint].matrixWorld.elements;
+          if (m[0] || m[1] || m[2]) floor = Math.min(floor, point.y - 0.25 * point.z);
+        });
+        expect(floor).toBeGreaterThanOrEqual(-0.001);
+      }
+      expect(sampler).toHaveBeenCalledTimes(2);
+      expect(r.parts.hood.matrixWorld.elements[13]).toBeGreaterThan(1.3);
+      r.dispose();
+      g.dispose();
+    },
+  );
+
   it.each([15, 30])('keeps the sprint torso connected and spreads the draw and hurt recovery at %i Hz', (hz) => {
     const dt = 1 / hz;
     for (const phase of [0, 0.1, 0.27, 0.43])
@@ -2433,6 +2591,20 @@ describe('3D character renderer', () => {
     renderer.syncProjectiles([{ ...star, kind: 'cleaver' }], 0, 0);
     expect(shape.rotation.x).toBe(star.spin);
     expect(shape.geometry.getAttribute('color')).toBeDefined();
+    // Combat currently advances spin only for stars. Even a zero-spin
+    // cleaver approaching along the camera axis must show a broad face.
+    const axe = { ...star, kind: 'cleaver' as const, owner: 'enemy' as const, spin: 0, vel: { x: 0, y: 0, z: 20 } };
+    const edge = shape.geometry;
+    let turn = shape.rotation.x;
+    for (let tick = 1; tick <= 12; tick++) {
+      renderer.syncProjectiles([axe], FIXED_DT, tick * FIXED_DT);
+      expect(shape.geometry).toBe(edge);
+      expect(shape.rotation.x).not.toBe(turn);
+      turn = shape.rotation.x;
+      shape.updateWorldMatrix(true, false);
+      const silhouette = new T.Box3().setFromObject(shape, true).getSize(new T.Vector3());
+      expect(Math.max(silhouette.x, silhouette.y)).toBeGreaterThan(0.67);
+    }
     renderer.syncProjectiles([{ ...star, kind: 'fireBolt' }], 0, 0);
     expect(scene.children.length).toBe(2);
     renderer.syncProjectiles([], 0, 0);

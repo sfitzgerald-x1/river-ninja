@@ -48,7 +48,7 @@ export class GroundFit {
     this.state = '';
   }
 
-  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow) {
+  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow, landing = 0) {
     const down = v.anim === 'knockdown';
     if (this.state !== v.anim) {
       // One sample on landing and one on rising, including any knockback.
@@ -58,7 +58,7 @@ export class GroundFit {
       this.normal.copy(ground?.normal ?? up).normalize();
       this.state = v.anim;
     }
-    const w = down ? smoothstep(0.09, 0.31, v.animProgress) : 1 - smoothstep(0.61, 0.88, v.animProgress);
+    const w = landing || (down ? smoothstep(0.09, 0.31, v.animProgress) : 1 - smoothstep(0.61, 0.88, v.animProgress));
     const delta = this.local.subVectors(v.pos, this.origin).dot(this.normal);
     const n = this.local.copy(this.normal).applyAxisAngle(up, -rig.yaw);
     this.turn.setFromUnitVectors(up, n).slerp(this.inverse.identity(), 1 - w);
@@ -69,7 +69,8 @@ export class GroundFit {
     if (!w) return;
     // Cloth compresses against the back, rather than propping up the
     // whole body by the length of the hanging tunic or the hat brim.
-    const fold = down ? smoothstep(0.24, 0.36, v.animProgress) : 1 - smoothstep(0.43, 0.64, v.animProgress);
+    const fold =
+      landing || (down ? smoothstep(0.24, 0.36, v.animProgress) : 1 - smoothstep(0.43, 0.64, v.animProgress));
     for (const panel of this.panels) {
       const i = panel.index;
       const k = i === hip ? 0.57 : i === chest ? 0.54 : v.ninjaClass === 'archer' ? 0.36 : 0;

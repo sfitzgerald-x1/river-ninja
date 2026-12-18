@@ -3,6 +3,7 @@ import type { AnimState, CharacterView } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Rig } from './pose';
 import type { Contacts } from './contacts';
+import { stroke } from './strikes';
 
 // Display-sample limits, not speeds. A one-metre blade travels about half
 // a metre through a 29-degree turn, in addition to the wrist's travel.
@@ -10,7 +11,7 @@ const gripStep = 0.22;
 const bladeTurn = 0.51;
 
 function procedural(a: AnimState) {
-  return a === 'sprintAttack' || a === 'slideAttack' || a === 'berserk';
+  return stroke(a) || a === 'sprintAttack' || a === 'slideAttack' || a === 'berserk';
 }
 
 // The mixer crossfades raw clips, before arm IK. Keep a second, short
@@ -51,7 +52,14 @@ export class UpperBlend {
   // the destination rotations first so the mixer's rest caches stay clean.
   begin(v: CharacterView, rig: Rig, dt: number) {
     const entering = v.anim !== this.last;
-    if (entering) this.tracking = !!this.last && (procedural(v.anim) || (v.anim === 'hurt' && procedural(this.last)));
+    if (entering)
+      this.tracking =
+        !!this.last &&
+        (procedural(v.anim) ||
+          (v.anim === 'hurt' && procedural(this.last)) ||
+          (v.anim === 'idle' && stroke(this.last)));
+    // Stop limiting the rest loop after a heavy sheathe completes.
+    if (!entering && v.anim === 'idle' && this.progress === 1 && !this.applied) this.tracking = false;
     this.sample = v.animProgress;
     if (this.tracking) {
       this.previousL.setFromMatrixPosition(rig.parts.handL.matrixWorld);
@@ -166,9 +174,27 @@ export class UpperBlend {
     }
     if (this.tracking && this.bladeSize.x && this.scale.x) {
       const turn = this.previousBlade.angleTo(this.q);
-      if (turn > bladeTurn) this.q.slerp(this.previousBlade, 1 - bladeTurn / turn);
+      const limit = this.last && stroke(this.last) ? 0.44 : bladeTurn;
+      if (turn > limit) this.q.slerp(this.previousBlade, 1 - limit / turn);
     }
     this.offset.lerp(this.startOffset, 1 - t).add(this.hand.setFromMatrixPosition(rig.parts.handR.matrixWorld));
     rig.parts.sword.matrixWorld.compose(this.offset, this.q, this.scale.lerp(this.startSize, 1 - t));
+    // The second grip follows the displayed weapon, including when a slow
+    // frame banked part of the overhead cut for the next render.
+    if (this.last === 'heavyAttack' && t === 1) {
+      const sword = rig.parts.sword.matrixWorld;
+      this.goalL.set(0, 0, -0.197).applyMatrix4(sword);
+      // A fast turn can carry the pommel farther than the leading grip.
+      // Back off the whole stroke instead of letting the second hand slip.
+      this.left.copy(this.goalL);
+      if (this.tracking && this.limit(this.goalL, this.previousL)) {
+        this.goalR.add(this.goalL.sub(this.left));
+        ik.reachJoint(rig.parts.handR, this.goalR, false, this.right.set(-1, -0.42, -0.58));
+        this.offset.sub(this.hand).add(this.hand.setFromMatrixPosition(rig.parts.handR.matrixWorld));
+        sword.compose(this.offset, this.q, this.scale);
+        this.goalL.set(0, 0, -0.197).applyMatrix4(sword);
+      }
+      ik.reachJoint(rig.parts.handL, this.goalL, false, this.left.set(1, -0.48, -0.55));
+    }
   }
 }

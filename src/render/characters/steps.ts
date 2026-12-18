@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { angleDiff, clamp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
+import { hop, stroke } from './strikes';
 
 // A target can remain selected during a free run. Use the lateral stance
 // only outside the forward cone, never just because the HUD has a lock.
@@ -49,7 +50,8 @@ export class CombatSteps {
   private rotation = new T.Quaternion();
   private pitch = new T.Quaternion();
   private authored = new T.Quaternion();
-  private momentum = '';
+  private momentum: CharacterView['anim'] | '' = '';
+  private stagger = false;
 
   // Remember the last rendered stance, not frame zero of the next clip.
   remember(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number) {
@@ -85,13 +87,29 @@ export class CombatSteps {
     // Don't abruptly retarget a walking foot if the release frame has no travel.
     const release = this.holding && a === 'chargeSpin';
     this.holding = a === 'chargeWindup';
+    if (a !== 'hurt') this.stagger = false;
+    if (v.grounded && stroke(a)) {
+      this.strokeStep(v, nodes, yaw, dx, dz, contacts);
+      return true;
+    }
     if (v.grounded && (a === 'sprintAttack' || a === 'slideAttack')) {
       this.advanceCut(v, nodes, yaw, contacts);
       return true;
     }
     if (this.momentum) {
-      // An interrupted cut has no running swing clock to resume.
-      this.shoes[0].phase = this.shoes[1].phase = 1;
+      // Preserve the last combat supports through recoil. A shoe caught in
+      // flight needs a fresh landing clock, not the old travel deadline.
+      this.stagger = a === 'hurt' && stroke(this.momentum);
+      for (let i = 0; i < 2; i++) {
+        const shoe = this.shoes[i];
+        if (this.stagger && shoe.phase < 1) {
+          shoe.from.copy(shoe.point);
+          shoe.startYaw = shoe.yaw;
+          shoe.elapsed = shoe.phase = 0;
+          shoe.duration = 0.12;
+          shoe.lift = 0.055;
+        } else shoe.phase = 1;
+      }
       this.momentum = '';
     }
     // Keep the normal leg cycle on a sprint throw: the arm overlay does
@@ -105,7 +123,7 @@ export class CombatSteps {
       a === 'dropLand' ||
       ((a === 'throw' || a === 'cast') && speedXZ <= 9.5);
     const locked = strafing(v);
-    const recovering = this.active && a === 'idle';
+    const recovering = this.active && (a === 'idle' || this.stagger);
     // Let the last airborne stride land before handing its world anchor to
     // the gait solver. No fresh strides during this short outgoing blend.
     const leaving = this.active && !locked && (gait || a === 'sprint') && Math.hypot(dx, dz) <= 1;
@@ -206,7 +224,7 @@ export class CombatSteps {
     // A support leg can run out of reach before the opposite foot lands.
     // Test the actual ankle (including heel roll), not the toe-to-goal gap.
     // At low frame rates both feet may already need to leave the ground.
-    const deadline = v.plantAt;
+    const deadline = this.stagger ? undefined : v.plantAt;
     const planted = deadline !== undefined && v.animProgress >= deadline;
     const progress = deadline === undefined ? 0 : planted ? 1 : v.animProgress / deadline;
     const liftFront = this.endangered(v, nodes, yaw, this.next);
@@ -279,6 +297,7 @@ export class CombatSteps {
         const w = smoothstep(edge, 1 - edge, s.phase);
         s.point.lerpVectors(s.from, s.landing, w);
         s.point.y += s.lift * Math.sin(Math.PI * s.phase);
+        if (this.stagger && s.phase < 1) s.point.y = Math.max(0.035, s.point.y);
         s.yaw = s.startYaw + w * angleDiff(s.startYaw, s.angle);
       }
     }
@@ -291,6 +310,95 @@ export class CombatSteps {
     this.sink += (sink - this.sink) * Math.min(1, dt * 18);
     this.ready = this.active = true;
     return true;
+  }
+
+  // One push, one transfer. The rear foot stays anchored until toe-off,
+  // then trails the lead foot through the bound. For a late sample (or a
+  // wall cancelling plantAt), show at least one airborne pose before landing.
+  private strokeStep(
+    v: CharacterView,
+    nodes: Record<string, T.Object3D>,
+    yaw: number,
+    dx: number,
+    dz: number,
+    contacts: Contacts,
+  ) {
+    const a = v.anim,
+      p = v.animProgress;
+    const enter = this.momentum !== a;
+    const back = a === 'backSlash',
+      sideStep = a === 'wideSlash';
+    const end =
+      v.plantAt ??
+      (a === 'heavyAttack'
+        ? 0.23 / 0.8
+        : a === 'launcher'
+          ? 0.15 / 0.62
+          : a === 'wideSlash'
+            ? 0.16 / 0.46
+            : 0.13 / 0.38);
+    const phase = back ? hop(v) : end > 0 ? clamp(p / end, 0, 1) : 1;
+    const travel = Math.hypot(dx, dz);
+    if (enter) this.next = back ? 0 : 1;
+    if (sideStep && travel > 0.001 && this.shoes[0].phase === 1 && this.shoes[1].phase === 1)
+      this.next = dx * Math.cos(yaw) - dz * Math.sin(yaw) > 0 ? 0 : 1;
+    for (let i = 0; i < 2; i++) {
+      const shoe = this.shoes[i],
+        side = i ? -1 : 1,
+        lead = i === this.next;
+      const reach = a === 'lunge' ? 0.35 : sideStep ? 0.13 : 0.245;
+      const forward = 0.11 - side * reach;
+      const width = side * (sideStep ? 0.27 : 0.17);
+      shoe.goal.set(width, 0.013, forward).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+      shoe.goal.x += v.pos.x;
+      shoe.goal.z += v.pos.z;
+      if (enter) {
+        if (!this.ready) {
+          shoe.point.copy(shoe.goal);
+          shoe.yaw = yaw;
+        }
+        shoe.phase = 1;
+        shoe.releaseAt = -1;
+      }
+      const moving = travel > 0.00001;
+      const push = lead ? 0 : back || a === 'lunge' ? 0.08 : 0.16;
+      if (shoe.phase === 1) {
+        const unsafe = this.beyondReach(v, nodes, yaw, i, 0.018);
+        const transfer = moving && phase >= push && shoe.point.distanceToSquared(shoe.goal) > 0.01;
+        // Even a point-blank strike has to land an incoming running shoe.
+        if (!unsafe && !transfer && !(enter && shoe.point.y > 0.03)) continue;
+        // Release into the moving frame, not the old world-space anchor.
+        shoe.from.copy(shoe.point);
+        shoe.from.x -= v.pos.x - dx;
+        shoe.from.z -= v.pos.z - dz;
+        shoe.startYaw = shoe.yaw;
+        shoe.phase = 0;
+        shoe.releaseAt = phase >= 0.95 ? p : -1;
+      }
+      const planned = (phase - push) / (1 - push);
+      const t = clamp(shoe.releaseAt < 0 ? planned : (p - shoe.releaseAt) / 0.14, 0, 1);
+      const u = shoe.phase === 0 ? Math.min(t, 0.76) : t;
+      // Converge in the bearing frame during long leaps. A trailing shoe
+      // carried in world space would leave the knee metres behind the hip.
+      const f = smoothstep(0, 0.57, u);
+      const flight = Math.sin(Math.PI * u);
+      const tuck = (lead ? 0.06 : 0.26) * flight * (back ? 1 : -1);
+      shoe.goal.x += Math.sin(yaw) * tuck;
+      shoe.goal.z += Math.cos(yaw) * tuck;
+      shoe.point.copy(shoe.from);
+      shoe.point.x += v.pos.x;
+      shoe.point.z += v.pos.z;
+      shoe.point.lerp(shoe.goal, f);
+      const height = back ? 0.32 : lead ? 0.135 : 0.19;
+      shoe.point.y = u === 1 ? 0.013 : Math.max(0.035, 0.013 + flight * height, (1 - f) * shoe.from.y);
+      shoe.yaw = shoe.startYaw + angleDiff(shoe.startYaw, yaw + side * (i ? 0.1 : 0.49)) * f;
+      shoe.phase = Math.max(0.0001, u);
+    }
+    this.apply(v, nodes, yaw, contacts);
+    this.momentum = a;
+    this.strike = -1;
+    this.sink = this.distance = this.sinceStep = 0;
+    this.ready = this.active = true;
   }
 
   // A sprint cut is one bound, not a pair of running steps. The slide
