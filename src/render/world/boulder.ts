@@ -168,8 +168,8 @@ export function steppingStone(radius:number,h:number,seed:number) {
  * laying a second, z-fighting contact box behind the fractured edge. */
 export function cutRock(w:number,h:number,d:number,seed:number) {
   const r=new Rng(seed), xyz:number[]=[], patina:number[]=[], index:number[]=[];
-  const add=(x:number,y:number,z:number,pressure:number,split:number)=>{
-    xyz.push(x,y,z); patina.push(pressure,split,0);
+  const add=(x:number,y:number,z:number,pressure:number,split:number,crest:number)=>{
+    xyz.push(x,y,z); patina.push(pressure,split,crest);
   };
   const rows=8;
   for(let side=0;side<4;side++) {
@@ -185,6 +185,9 @@ export function cutRock(w:number,h:number,d:number,seed:number) {
         const depth=Math.min(.27*h,cut*r.range(.35,2.1));
         const inset=corner ? r.range(.48,.65) : r.range(.63,.98);
         const edge=r.range(.16,.9), cleft=f===0 ? r.range(.61,1) : 0;
+        // A painted ridge can fall down the face or retreat across the
+        // cap. Never trace the contact corner as a continuous dark line.
+        const crest=[0,0,0,.09,.14+.41*edge,.04+.95*edge,.72+.21*edge,1];
         const rise=[0,h*.27,h*.61,h-depth,h-depth*.23,h,h,h];
         const tone=corner ? [.12,.22,.69,.08,.34,.22,.12,.79] :
           [.16,.5,.53,value,r.range(.11,.72),edge,r.range(.11,.58),r.range(.53,.9)];
@@ -194,14 +197,14 @@ export function cutRock(w:number,h:number,d:number,seed:number) {
           const a=sign*(u+shear*Math.max(0,1-rise[j]/(h*.61))*(1-Math.abs(u)));
           const scale=j===7 ? inset*.85 : j===6 ? inset : 1;
           const x=side%2 ? sign : a, z=side%2 ? a : -sign;
-          const fault=j===7 ? .12 : j===1 || j===2 ? .28 : 1;
-          add(x*w*.5*scale,rise[j],z*d*.5*scale,tone[j],cleft*fault);
+          const fault=corner ? 0 : j===7 ? .12 : j===1 || j===2 ? .28 : 1;
+          add(x*w*.5*scale,rise[j],z*d*.5*scale,tone[j],cleft*fault,crest[j]);
         }
       }
     }
   }
   const count=xyz.length/3;
-  add(0,0,0,.25,0); add(0,h,0,.53,0);
+  add(0,0,0,.25,0,0); add(0,h,0,.53,0,1);
   for(let i=0;i<count;i+=rows) {
     const k=(i+rows)%count;
     for(let j=1;j<rows;j++) index.push(i+j-1,i+j,k+j-1,k+j-1,i+j,k+j);

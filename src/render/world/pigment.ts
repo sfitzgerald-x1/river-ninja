@@ -315,6 +315,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             col*=ground.r;
           #endif
         #endif
+        float nib=1.;
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
@@ -378,7 +379,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // through both walls and the cap, never restarting at a box seam.
             vec2 bed=vec2(.59*p.x+.68*p.z-.17*p.y,.34*p.y+.29*p.x-.31*p.z);
             vec3 stain=texture2D(field,bed*.099).rgb;
-            vec2 q=bed+.23*stain.rg+.13*grain+.16*abs(fract(bed*1.86)-.5);
+            vec2 q=bed+.43*stain.rg+.14*abs(fract(bed.yx*1.67)-.5);
             // Four jittered corners in parallel. Keep jitter small enough
             // that switching neighbourhoods cannot introduce a new winner.
             vec2 cell=floor(q), uv=fract(q);
@@ -399,7 +400,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float lit=clamp(.39+facet.x*.37-facet.y*.64+.38*value+.46*grain,0.,1.);
             vec3 shale=mix(vec3(.045,.049,.054),vec3(.31,.25,.184),lit);
             float vein=texture2D(field,bed*vec2(.73,.21)+value*.21).b;
-            paperInk=shale*(.49+.63*level+.78*pool+.53*stain.g-.44*vein)*(.16+.84*crack);
+            paperInk=shale*(.83+.16*level+.78*pool+.53*stain.g-.44*vein)*(.16+.84*crack);
             paperInk+=vec3(.28,.229,.145)*lip*lit*(.26+.89*stain.r);
             // The thin, broken splinters follow a second family of faults.
             float score=bed.x*1.79+bed.y*.57+.22*abs(fract(bed.y*2.)-.46)+.57*value+.14*grain+.41*stain.g;
@@ -407,12 +408,29 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float dry=smoothstep(.37,.77,stain.r+.37*vein+.26*grain);
             paperInk*=1.-.79*dry*(1.-smoothstep(.005,.042+width,line));
             paperInk+=vec3(.16,.136,.094)*dry*smoothstep(.91,.99,line)*(1.-4.*width);
-            // The outer splinters meet the chipped crown on a jagged line.
-            // Pressure and split distance come from the same cut as the wall.
-            float flake=tint.r+.27*grain+.36*(stain.g-.5)+.15*(value-.5);
+            // Long dipping faults cut through several blocks at once.
+            // No local UVs or face normals: the lip runs across the cap,
+            // down a riser and out onto the next exposed surface.
+            float strike=.28*p.x-.22*p.z+.31*p.y+.26*stain.r;
+            float dip=.24*p.x+.17*p.z-.43*p.y+.51*abs(fract(strike)-.5)+.17*stain.g;
+            float seam=fract(dip), blur=min(.12,fwidth(dip));
+            float drag=smoothstep(.31,.69,stain.r+.24*grain+.16*value);
+            float split=(1.-smoothstep(.003,.012+.018*drag+blur,abs(seam-.5)))*(.63+.36*drag);
+            float chip=smoothstep(.51,.54+blur,seam)*(1.-smoothstep(.56,.68,seam));
+            float crest=tint.b+.58*(value-.5)+.36*(stain.g-.5)+.29*(seam-.5)+.07*grain;
+            float crown=smoothstep(.42,.52,crest);
             float cleave=smoothstep(.32,.89,tint.g+.37*grain);
-            paperInk*=mix(.18,1.48,smoothstep(.24,.62,flake))*(1.-.86*cleave);
-            paperInk+=vec3(.15,.135,.1)*smoothstep(.68,.84,flake)*(1.-cleave);
+            float flake=.35*tint.r+.26*grain+.4*stain.g+.38*value;
+            paperInk*=mix(.36,1.24,smoothstep(.24,.65,flake))*(1.-.67*cleave);
+            paperInk*=.39+.67*crown+.34*seam;
+            float spall=smoothstep(.43,.47,crest)*(1.-smoothstep(.47,.58,crest));
+            paperInk+=vec3(.23,.2,.15)*(chip*drag+.86*spall);
+            paperInk*=1.-(.32+.51*drag)*(1.-smoothstep(.005,.037+blur,abs(crest-.415)));
+            paperInk*=1.-.94*split;
+            // Break the screen-space nib into world-locked strokes. Depth
+            // and opacity are unchanged; the post pass reads this channel.
+            nib=.77*smoothstep(.54,.76,stain.r+.36*grain+.4*(value-.5))+.22*split;
+            shadow=mix(shadow,vec3(.78),.42);
           } else if(finish>12.5) {
             // The projecting rock and the face share the same ink below.
             paperInk=tint*(.41+.72*level+.41*grain);
@@ -673,7 +691,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
-        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
+        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #if NUM_POINT_LIGHTS > 0
           vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
           float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));

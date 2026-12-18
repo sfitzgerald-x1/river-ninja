@@ -106,12 +106,21 @@ it('breaks the slot rim into shards without losing any landing, seam or kick con
   const physics=new PhysicsWorld(level), f=new Forms();
   for(const s of level.solids) {f.solid(s);f.moss(s);}
   const mesh=f.mesh(new T.MeshBasicMaterial()), {position:p,color:c}=mesh.geometry.attributes;
-  const chips=new Set<number>();
+  const chips=new Set<number>(), crest:number[]=[];
   for(let i=0;i<p.count;i++) {
     expect(Math.round(c.getW(i)*255)).toBe(14);
-    if(p.getY(i)===42 && p.getX(i)>36.01 && p.getX(i)<39.69) chips.add(c.getX(i));
+    if(p.getY(i)!==42) continue;
+    const end=p.getZ(i)<78.001 || p.getZ(i)>82.049;
+    const side=p.getX(i)<36.001 || p.getX(i)>39.699;
+    if(!side) chips.add(c.getX(i));
+    if(side || end) crest.push(c.getZ(i));
+    if(side && end) expect(c.getY(i)).toBe(0); // no ink fault pinned to a square corner
   }
   expect(chips.size).toBeGreaterThan(6);
+  // Both sides of the painted crown transition must occur at the same
+  // physical height; a uniform cap would trace the collider all over again.
+  expect(Math.min(...crest)).toBeLessThan(.4);
+  expect(Math.max(...crest)).toBeGreaterThan(.6);
   const ray=new T.Raycaster(), to=new T.Vector3();
   let worst=0;
   function probe(x:number,y:number,z:number,dx:number,dy:number,dz:number) {
