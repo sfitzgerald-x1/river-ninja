@@ -805,7 +805,7 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
-  pose(v: CharacterView, dt: number) {
+  pose(v: CharacterView, dt: number, clothDt = dt) {
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -966,7 +966,7 @@ export class Rig {
         }
       }
     }
-    this.silks?.advance(this, v, this.contacts, dt);
+    this.silks?.advance(this, v, this.contacts, dt, clothDt);
     if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
