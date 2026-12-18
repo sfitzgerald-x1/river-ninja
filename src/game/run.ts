@@ -183,9 +183,9 @@ export class EndClock {
   }
 }
 
-/** The game link a scored run shares: `base` with only the parameters that choose the LEVEL a reader must play to
- *  "beat my time": `level=ascent` (+ its seed above 1) for an ascent run; for a valley run any stale `level` / `seed` in
- *  the base is removed. Set on the base's query (before any fragment); unrelated base parameters are kept. Practice /
+/** The game link a scored run shares: `base` with only the parameter that chooses the level a reader must play to
+ *  "beat my time": the ascent's `seed` when above 1. Any stale `level` / `seed` in the base is replaced (the game has one
+ *  level, the ascent). Set on the base's query (before any fragment); unrelated base parameters are kept. Practice /
  *  debug parameters (`at`, `yaw`, `test`, …) are never copied from the page. */
 export function levelLink(base: string, q: URLSearchParams): string {
   let url: URL;
@@ -196,10 +196,7 @@ export function levelLink(base: string, q: URLSearchParams): string {
   }
   url.searchParams.delete('level');
   url.searchParams.delete('seed');
-  if (q.get('level') === 'ascent') {
-    url.searchParams.set('level', 'ascent');
-    const seed = Math.floor(Number(q.get('seed') ?? 1));
-    if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
-  }
+  const seed = Math.floor(Number(q.get('seed') ?? 1));
+  if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
   return url.toString();
 }
