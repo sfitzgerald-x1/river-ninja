@@ -151,6 +151,8 @@ export class HeavyActor implements EnemyActor {
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
   private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
   private unlistenBoss: (() => void)[] = [];
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
   private escortRestUntil = -Infinity;
   private holdGoal: Vec3 | null = null;
   private holdGoalAt = -Infinity;
@@ -453,11 +455,44 @@ export class HeavyActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenDrop?.();
     this.unlistenDrop = null;
+    for (const u of this.unlistenBoss) u(); // (B-RESUME.2) a dead guard keeps no bus handler for the rest of the run
+    this.unlistenBoss = [];
     this.hitFilter = null; // (job 3.7a) a dead guard keeps no boss callback
+  }
+
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living heavy (an unbeaten boss's group re-spawned on a resume, or a
+   * road group reset): any wind-up or strike is aborted (no hit is delivered), its token, ring slot, slash reservation
+   * and intervals released, its listeners and hit filter dropped. After this nothing of the instance affects the sim.
+   * On a dead heavy: a no-op (it holds nothing).
+   */
+  retire(ctx: SimContext): void {
+    void ctx;
+    if (this.retired) return;
+    this.retired = true;
+    if (!this.dead) {
+      this.abortAttack();
+      this.releaseMelee();
+      this.endAction();
+      if (this.squad) {
+        this.squad.release(this.id);
+        this.squad.cancelSlash(this.id);
+        this.squad.releaseIntervalsOf(this.id);
+      }
+    }
+    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
+    this.unlisten?.();
+    this.unlisten = null;
+    this.unlistenDrop?.();
+    this.unlistenDrop = null;
+    for (const u of this.unlistenBoss) u();
+    this.unlistenBoss = [];
+    this.hitFilter = null;
   }
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -490,9 +525,16 @@ export class HeavyActor implements EnemyActor {
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
       if (prev && prev !== (this as unknown)) {
-        this.squad.release(this.id);
-        this.squad.cancelSlash(this.id);
-        this.squad.releaseIntervalsOf(this.id);
+        // (B-RESUME.2 D) a predecessor is a member no longer in the sim, or RETIRED; a LIVE same-id actor is rejected
+        if (ctx.actors.includes(prev as unknown as Actor) && !(prev as unknown as { retired?: boolean }).retired) {
+          const msg = `same-id live duplicate: heavy id ${this.id} (group ${this.groupId}) joins squad ${this.squad.groupId}, where actor id ${prev.id} (group ${(prev as unknown as { groupId?: number }).groupId ?? '?'}) is still live — a spawn id must be unique`;
+          if (import.meta.env?.PROD) console.error(msg);
+          else throw new Error(msg);
+        } else {
+          this.squad.release(this.id);
+          this.squad.cancelSlash(this.id);
+          this.squad.releaseIntervalsOf(this.id);
+        }
       }
     }
     this.squad.join(this);
