@@ -1,13 +1,33 @@
 // Analyse a Chrome trace recorded by bench.mjs --trace: GC pauses, long rAF callbacks, compile / upload work, and the
 // hottest JS functions (self time from the V8 sampling profiler) overall and inside long frames.
 //   node src/perf/trace.mjs $TMPDIR/rn-perf/trace-ascent.json
-import { readFileSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
-export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
-  const raw = JSON.parse(readFileSync(path, 'utf8'));
-  const evs = Array.isArray(raw) ? raw : raw.traceEvents;
+const KEEP = /^(FireAnimationFrame|MinorGC|MajorGC|Profile|ProfileChunk)$|^V8\.GC|^BlinkGC|Scavenge|MarkCompact/;
+
+/** Stream the trace (one event per line, as Chrome writes it; uncapped runs exceed 1 GB) keeping only what we use. */
+async function loadEvents(path) {
+  const out = [];
+  const rl = createInterface({ input: createReadStream(path, { encoding: 'utf8' }), crlfDelay: Infinity });
+  for await (let line of rl) {
+    const m = line.match(/"name":"([^"]*)"/);
+    if (!m || !KEEP.test(m[1])) continue;
+    line = line.trim().replace(/,$/, '').replace(/^\{"traceEvents":\[/, '');
+    if (line.endsWith(']}')) line = line.slice(0, -2);
+    try {
+      out.push(JSON.parse(line));
+    } catch {
+      /* a partial line (metadata wrapper): skip */
+    }
+  }
+  return out;
+}
+
+export async function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
+  const evs = await loadEvents(path);
   // the renderer main thread: the one running FireAnimationFrame
   const rafs = evs.filter((e) => e.name === 'FireAnimationFrame' && e.ph === 'X');
   const tid = mode(rafs.map((e) => `${e.pid}:${e.tid}`));
@@ -23,6 +43,23 @@ export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
   const minors = gcs.filter((e) => e.name === 'MinorGC');
   const majors = gcs.filter((e) => e.name === 'MajorGC');
   console.log(`GC: ${minors.length} minor (${fmt(gcSum('MinorGC'))} ms total, max ${fmt(Math.max(0, ...minors.map((e) => e.dur / 1000)))} ms), ${majors.length} major (${fmt(gcSum('MajorGC'))} ms, max ${fmt(Math.max(0, ...majors.map((e) => e.dur / 1000)))} ms); in long frames: ${gcs.filter((e) => inLong(e.ts)).length}`);
+
+  // the biggest single pauses, and the GC inside every long frame
+  const big = [...gcs].sort((a, b) => b.dur - a.dur).slice(0, 6);
+  for (const e of big) {
+    const d = e.args?.data ?? e.args ?? {};
+    const before = d.usedHeapSizeBefore ?? d.usedHeapSizeBefore;
+    const after = d.usedHeapSizeAfter;
+    console.log(`  ${e.name} ${fmt(e.dur / 1000)} ms at +${fmt((e.ts - (rafs[0]?.ts ?? e.ts)) / 1e6, 1)} s${before ? ` (${fmt(before / 1048576, 0)} → ${fmt(after / 1048576, 0)} MB)` : ''}${inLong(e.ts) ? '  ← inside a long frame' : ''}`);
+  }
+  // V8's own GC phase events (incremental marking steps, finalisation) on the main thread inside long frames
+  const phases = new Map();
+  for (const e of main) if (e.ph === 'X' && /^V8\.GC|^BlinkGC|Scavenge|MarkCompact/.test(e.name) && inLong(e.ts)) phases.set(e.name, (phases.get(e.name) ?? 0) + e.dur / 1000);
+  if (phases.size) console.log(`GC phases inside long frames: ${[...phases].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${fmt(v)} ms`).join(', ')}`);
+  for (const [a, b] of long) {
+    const inside = gcs.filter((e) => e.ts >= a && e.ts <= b).reduce((s, e) => s + e.dur / 1000, 0);
+    console.log(`  long frame at +${fmt((a - (rafs[0]?.ts ?? a)) / 1e6, 1)} s: ${fmt((b - a) / 1000)} ms rAF callback, GC inside ${fmt(inside)} ms`);
+  }
 
   // CPU profile → self time per function
   const nodes = new Map();
@@ -115,4 +152,4 @@ function mode(arr) {
   return [...m].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) analyzeTrace(process.argv[2]);
+if (import.meta.url === `file://${process.argv[1]}`) await analyzeTrace(process.argv[2]);

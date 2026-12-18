@@ -100,7 +100,7 @@ for (let run = 1; run <= runs; run++) {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), rekeys: window.__perf.rekeys, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   let heapTop = null;
   if (cdp && heapOn) {
@@ -126,7 +126,7 @@ for (let run = 1; run <= runs; run++) {
     process.exit(1);
   }
   const r = res.report;
-  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, level: res.level, unlimited, ...r }, null, 1));
+  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, warm: res.warm, rekeys: res.rekeys, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
   const f = r.frames;
   const st = r.steady;
@@ -152,6 +152,10 @@ for (let run = 1; run <= runs; run++) {
   const bySrc = new Map();
   for (const l of lf) for (const s of l.scripts) bySrc.set(`${s.src} ${s.fn} (${s.invoker})`, (bySrc.get(`${s.src} ${s.fn} (${s.invoker})`) ?? 0) + s.ms);
   for (const [k, v] of [...bySrc].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`  ${fmt(v, 0)} ms  ${k}`);
+  if (res.rekeys?.length) {
+    console.log(`program re-keys per frame (three recomputing a material's program key: state mismatch between objects sharing it):`);
+    for (const k of res.rekeys.slice(0, 10)) console.log(`  ${fmt(k.perFrame, 2).padStart(7)}  ${k.material}  ← ${k.objects}`);
+  }
   if (heapTop) {
     const secs = r.durationS;
     console.log(`allocation (sampled, incl. collected): ${fmt(heapTop.total / 1048576 / secs, 1)} MB/s; top allocators (MB/s):`);
@@ -161,7 +165,7 @@ for (let run = 1; run <= runs; run++) {
   if (errors.length) console.log('page errors:\n  ' + errors.slice(0, 10).join('\n  '));
   if (trace) {
     const { analyzeTrace } = await import('./trace.mjs');
-    analyzeTrace(join(out, `trace-${level}.json`));
+    await analyzeTrace(join(out, `trace-${level}.json`));
   }
   console.log(`report: ${join(out, `report-${tag}.json`)}  screenshot: ${join(out, `overlay-${tag}.png`)}`);
 }
