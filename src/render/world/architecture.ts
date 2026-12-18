@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Decor, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
+import { roofStrips, RoofTemplate } from './roofCover';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -47,15 +48,13 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
 /** Local-space kit. Forms bakes these into the same spatial ink batches as
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
-  constructor(protected readonly winter=false, protected readonly cover?: T.Box3[]) {}
+  constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
   protected points: number[] = [];
-  // Measure only roof vertices, after yaw, scale and translation. Exclude
-  // supports and hanging decorations: they are not the eave underside.
+  protected indices: number[] = [];
   protected recordRoof(start:number) {
-    if (!this.cover || start===this.points.length) return;
-    const box=new T.Box3(), p=new T.Vector3();
-    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
-    this.cover.push(box);
+    const {cover,points,indices,yaw}=this,end=indices.length;
+    if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
+    else if(cover) roofStrips(cover,points,indices,start,end,yaw);
   }
   protected yaw=0;
   protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
@@ -71,20 +70,23 @@ export abstract class Architecture {
   }
 
   protected roof(y:number,w:number,d:number,h:number,trim:string) {
-    const start=this.points.length;
+    const start=this.indices.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
     this.add(skin,slate,0,y,0,1,1,1);
     // Give the upturned corners a dark soffit when seen from the stairs.
     skin.index!.array.reverse();
     this.add(skin,ink,0,y-lip,0,1,1,1); skin.dispose();
+    this.recordRoof(start);
     const yaw=this.yaw;
     for(let face=0;face<4;face++) {
       this.yaw=yaw+face*Math.PI/2;
       const span=face%2?d:w, z=(face%2?w:d)*.5;
       const n=Math.min(24,Math.max(8,Math.ceil(span/.78)));
+      const fascia=this.indices.length;
       this.sweep(ink,y-lip*.5,z,span+.05,lip+.02,.14,h*.23);
       this.sweep(trim,y-lip*.38,z+.076,span+.05,lip*.21,.025,h*.23);
+      this.recordRoof(fascia);
       for(let j=0;j<n;j+=2) {
         const u=(j+.5)*2/n-1, dy=h*.23*u**4;
         const tilt=Math.atan(h*1.84*u**3/span);
@@ -100,13 +102,12 @@ export abstract class Architecture {
       this.box(ink,x,y+h+.14,0,.68,.23,.41,side*.52);
       this.add(point,trim,x+side*.19,y+h+.42,0,.27,.54,.31,-side*.39);
     }
-    this.recordRoof(start);
   }
 
   // Shallow tiled cap, including the ridge, entirely within the authored
   // envelope. Unlike the palace these gates meet the cut on both sides.
   protected gateRoof(y:number,w:number,d:number,h:number) {
-    const start=this.points.length;
+    const start=this.indices.length;
     this.box(ink,0,y+h*.092,0,w*.99,h*.184,d*.83);
     const skin=hip(w,d,h*.69,0,1);
     this.add(skin,slate,0,y+h*.16,0,1,1,1);
@@ -187,7 +188,7 @@ export abstract class Architecture {
   // Bell-shaped porch gable. Two mirrored cheeks descend into a slight
   // kick at each end; the copper chrysanthemum sits over the entry bay.
   private porch(y:number,z:number,w:number,red:boolean) {
-    const start=this.points.length, h=w*.27;
+    const h=w*.27;
     for(const sign of [-1,1]) {
       const lift=(u:number)=>h*(.8*Math.exp(-5*u*u)+.18*u**6);
       for(let i=0;i<12;i++) {
@@ -195,12 +196,14 @@ export abstract class Architecture {
         const a=sign*Math.atan(24*(lift((i+1)/12)-lift(i/12))/w);
         const width=w/24/Math.cos(a)+.014;
         this.box(red?'#ae3222':ink,sign*x*w*.5,y+rise*.5,z,w/24+.01,rise+.14,.37);
+        // Measure the inclined tile, not the low beam across the front.
+        const start=this.indices.length;
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
+        this.recordRoof(start);
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
       }
     }
     this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
-    this.recordRoof(start);
     for(const sign of [-1,1]) this.pendant(sign*w*.38,y,z,1.14);
     for(let i=0;i<12;i++) {
       const a=i*Math.PI/6, r=h*.126;
@@ -288,7 +291,7 @@ export abstract class Architecture {
   // The hard-line roof doubles as a landing. Sweep the *underside* of
   // the tiled course and keep its crown flush across the whole lintel.
   private sealRoof(w:number,h:number,d:number) {
-    const start=this.points.length;
+    const start=this.indices.length;
     if(d>w) this.yaw=Math.PI/2;
     const span=Math.max(w,d),depth=Math.min(w,d);
     this.box(lacquer,0,h*.48,0,span-.05,h*.96,depth-.16);
@@ -530,8 +533,10 @@ export abstract class Architecture {
       this.add(silk,ink,0,-.07,0,1.36,.43,1.36);
       this.add(round,gold,0,.01,0,1.31,.09,1.31);
     } else if(d.kind==='house' && d.tag==='bandit-tent') {
+      const start=this.indices.length;
+      for(const side of [-1,1]) this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
+      this.recordRoof(start);
       for(const side of [-1,1]) {
-        this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
         for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
       }
       this.box('#4e3832',0,2.53,0,.14,.16,5.37);
@@ -559,7 +564,7 @@ export abstract class Architecture {
       this.box(red,0,3.74,0,5.63,.24,.26);
       this.box(ink,0,4.16,0,.68,1.02,.46);
       for(const side of [-1,1]) this.add(bead,gold,0,4.17,side*.23,.32,.32,.038);
-      const start=this.points.length;
+      const start=this.indices.length;
       this.sweep(ink,4.97,0,7.24,.22,.69,.48);
       this.sweep(red,4.75,0,7.04,.27,.43,.43);
       this.recordRoof(start);

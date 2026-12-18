@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { RoofTemplate } from './roofCover';
 import type { Decor, GameEvents, Level, Solid } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Rng } from '../../core/math';
@@ -192,7 +193,7 @@ export class Waymarks extends Forms {
 /** One pair of shared geometries. The renderer disposes them with its other
  * root meshes. The pickup event, never proximity or HP, spends the flask. */
 export function inkCaches(root: T.Group, level: Pick<Level,'pickups'|'routes'>, material: T.Material, events?: EventBus<GameEvents>, cover?: T.Box3[]) {
-  const roofs:T.Box3[]=[];
+  const roofs=new RoofTemplate();
   const forms=new Waymarks(false,roofs);
   forms.altar(); const altar=forms.geometry();
   forms.offering(); const inkFlask=forms.geometry();
@@ -209,7 +210,7 @@ export function inkCaches(root: T.Group, level: Pick<Level,'pickups'|'routes'>, 
     }
     if(cover) {
       base.updateMatrix();
-      cover.push(roofs[0].clone().applyMatrix4(base.matrix));
+      roofs.place(cover,base.matrix);
     }
     flasks.set(id,flask);
   }

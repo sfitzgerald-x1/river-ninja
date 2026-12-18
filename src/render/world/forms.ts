@@ -75,7 +75,6 @@ export function outcrops(walls:readonly Solid[]) {
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
   private plasterRun = false;
-  private indices: number[] = [];
   private colors: number[] = [];
   protected origin = new T.Vector3();
   protected scale = 1;
@@ -119,8 +118,9 @@ export class Forms extends TollKit {
   // A landing is solid all the way out to its four corners. Inset the lower
   // courses; split the top into flush strips so the tile strokes add no steps.
   private landing(y: number, w: number, h: number, d: number, measure=true) {
-    const start=this.points.length;
+    const start=this.indices.length;
     this.box(ink, 0, y + .23 * h, 0, w, .46 * h, d);
+    if(measure) this.recordRoof(start);
     this.box('#293746', 0, y + .6 * h, 0, w * .98, .28 * h, d * .98);
     const count = Math.max(1, Math.ceil(w / .38)), pitch = w / count;
     for (let j = 0; j < count; j++) {
@@ -128,23 +128,26 @@ export class Forms extends TollKit {
       this.box(j % 2 ? tileLight : tile, x, y + .87 * h, 0, pitch, .26 * h, d);
       if (j % 2 === 0) this.box(timber, x, y + .29 * h, 0, pitch * .47, .31 * h, d + .083);
     }
-    if(measure) this.recordRoof(start);
   }
 
   // Swept, overhanging eaves are only for non-colliding scenery.
   private eaves(y: number, w: number, h: number, d: number) {
-    const start=this.points.length;
+    const start=this.indices.length;
     this.box(ink, 0, y, 0, w, .14, d);
+    this.recordRoof(start);
     for (let j = 0; j < 5; j++) {
       const k = 1 - .124 * Math.sqrt(j * 3);
       this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k, h / 5, d * k);
     }
     this.capBox(ink, 0, y + h, 0, w * .64, .14, d * .32);
     for (const side of [-1, 1]) {
+      // Project the turned lip separately. Isolated tile ends between the
+      // lips do not form a continuous roof in front of the pagoda.
+      const lip=this.indices.length;
       this.box(ink, side * w * .45, y + .11, 0, w * .18, .14, d + .075, side * .23);
+      this.recordRoof(lip);
       for (let i = -.45 * w; i < w * .46; i += .34) this.box('#566170', i, y + .10, side * d * .46, .08, .11, .12 * d);
     }
-    this.recordRoof(start);
   }
 
   private dwelling(y: number, w: number, h: number, d: number) {
@@ -741,16 +744,6 @@ export class Forms extends TollKit {
       this.scale=Math.min(.36,d.scale);
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
-    }
-    if (this.cover && d.kind==='house' && d.tag==='bandit-tent') {
-      // Both A-frames slope all the way to grade. A single box would put
-      // the snow cutoff underground. Step in toward the ridge every .5 m.
-      const mat=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(d.pos.x,d.pos.y,d.pos.z);
-      for(let i=0;i<5;i++) {
-        const half=2.3*(1-i/5);
-        const band=new T.Box3(new T.Vector3(-half,i*.5,-2.35),new T.Vector3(half,(i+1)*.5,2.35));
-        this.cover.push(band.applyMatrix4(mat));
-      }
     }
     if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
