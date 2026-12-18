@@ -30,7 +30,7 @@ import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
 import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
-import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge } from '../shared/hitbox';
@@ -509,8 +509,6 @@ export class HollowRonin implements BossActor {
     // not physically there (vanishing / gone / early portal): the hit finds nothing
     if (this.presence < 0.5) return EVADED;
     const fireTick = hit.kind === 'fire' && poiseOf(hit) === 0;
-    // a burst's SPLASH is area denial he failed to leave: he takes it (only a direct fire hit makes him evade)
-    const splash = (hit as MechanicsHitInfo).splash === true;
     // AMBUSH: the first player hit (not a shuriken) on him while dormant, from behind or from above
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
@@ -518,8 +516,9 @@ export class HollowRonin implements BossActor {
     if (this.state === 'dormant' && isThrownHit(hit) && this.attackerUnreachable(ctx, hit)) {
       this.unreachable = true; // the guard arms now; the reset clock is NOT preloaded (it still resets at unreachableReset)
     }
-    // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched
-    if (!ambush && !fireTick && !splash && this.poised()) {
+    // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched — a thrown Fire's burst SPLASH
+    // too (job 3.5b ruling): the evade is a teleport like any other, so Fire can FORCE one and open his exposed window
+    if (!ambush && !fireTick && this.poised()) {
       const src = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       const avoid = hit.kind === 'fire' ? { at: hit.pos, radius: COMBAT_FIRE_BURST } : undefined;
       const to = this.findEvadePoint(ctx, src, avoid);
