@@ -14,5 +14,6 @@ for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', 
 export default defineConfig({
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
-  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+  // maxWorkers: cap test parallelism so one full run can't take every core on a shared machine (many agents run here)
+  test: { include: ['src/**/*.test.ts'], environment: 'node', maxWorkers: 6 },
 } as never);
