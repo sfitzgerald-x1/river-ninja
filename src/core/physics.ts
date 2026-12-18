@@ -296,6 +296,8 @@ export class PhysicsWorld {
   private readonly bUnder = box();
   private readonly bProbe = box();
   private readonly bRay = box();
+  private readonly bDepen = box();
+  private readonly qDepen: Solid[] = [];
   private readonly hit = segHit();
   private readonly hitBest = segHit();
   private readonly ts: number[] = [];
@@ -500,6 +502,10 @@ export class PhysicsWorld {
     const dz = body.vel.z * dt;
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) / MAX_STEP));
     let grounded = !!opts.wasGrounded;
+    // A body that STARTS inside a box solid (a gate closed on it, a resume pose a little wrong): out along the SHORTEST
+    // horizontal way first. The axis sweep below resolves a hit against the face ahead of the move — for a body already
+    // inside a solid that face can be metres behind it (and the terrain then lifts the body onto whatever it lands in).
+    this.depenetrate(body, c);
     for (let i = 0; i < steps; i++) {
       if (body.vel.x !== 0) this.stepHoriz(body, 'x', dx / steps, c, grounded ? stepH : 0);
       if (body.vel.z !== 0) this.stepHoriz(body, 'z', dz / steps, c, grounded ? stepH : 0);
@@ -573,8 +579,51 @@ export class PhysicsWorld {
     return false;
   }
 
+  /**
+   * Push a body out of the BOX solids it overlaps (its feet below their top, its head above their bottom) along the
+   * shortest horizontal way that leaves it free — never upward (a step-up stays the axis sweep's, capped at stepHeight).
+   * When no horizontal way is free the body stays where it is (the sweep then ignores that solid: it can walk out).
+   */
+  private depenetrate(body: Body, c: Contacts): void {
+    for (let pass = 0; pass < 3; pass++) {
+      const bb = fillBodyBox(this.bDepen, body, body.pos.y);
+      let moved = false;
+      for (const s of this.queryInto(bb, this.qDepen)) {
+        if (s.shape === 'cylinder') continue; // (round stems: the sweep's radial push)
+        if (s.box.max.y <= body.pos.y + EPS || s.box.min.y >= body.pos.y + body.height - EPS) continue;
+        if (s.box.max.x <= bb.min.x + EPS || s.box.min.x >= bb.max.x - EPS || s.box.max.z <= bb.min.z + EPS || s.box.min.z >= bb.max.z - EPS) continue;
+        const x0 = body.pos.x;
+        const z0 = body.pos.z;
+        const outs: [axis: 'x' | 'z', to: number][] = [
+          ['x', s.box.min.x - body.radius - EPS],
+          ['x', s.box.max.x + body.radius + EPS],
+          ['z', s.box.min.z - body.radius - EPS],
+          ['z', s.box.max.z + body.radius + EPS],
+        ];
+        outs.sort((a, b) => Math.abs(a[1] - (a[0] === 'x' ? x0 : z0)) - Math.abs(b[1] - (b[0] === 'x' ? x0 : z0)));
+        for (const [axis, to] of outs) {
+          body.pos[axis] = to;
+          if (this.isFree(fillBodyBox(this.bFree, body, body.pos.y))) {
+            const normal = { x: 0, y: 0, z: 0 };
+            normal[axis] = to > (axis === 'x' ? x0 : z0) ? 1 : -1;
+            c.walls.push({ normal, solid: s });
+            moved = true;
+            break;
+          }
+          body.pos.x = x0;
+          body.pos.z = z0;
+        }
+        if (moved) break;
+      }
+      if (!moved) return;
+    }
+  }
+
   private stepHoriz(body: Body, ax: 'x' | 'z', d: number, c: Contacts, stepH: number): void {
     if (d === 0) return;
+    // the solids the body ALREADY overlaps before this step (depenetrate found no free way out): the sweep must not
+    // "resolve" them against a face behind the body — it may walk out of them
+    const pre = fillBodyBox(this.bDepen, body, body.pos.y);
     body.pos[ax] += d;
     let bb = fillBodyBox(this.bMove, body, body.pos.y);
     // solids
@@ -630,6 +679,8 @@ export class PhysicsWorld {
     for (const s of cands) {
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;
+      // (already inside it before the step — strictly, on every axis: not a hit along the move)
+      if (s.shape !== 'cylinder' && s.box.min.x < pre.max.x - EPS && s.box.max.x > pre.min.x + EPS && s.box.min.z < pre.max.z - EPS && s.box.max.z > pre.min.z + EPS && s.box.min.y < pre.max.y - EPS && s.box.max.y > pre.min.y + EPS) continue;
       hit = s;
       // try step-up
       if (stepH > 0 && s.box.max.y - body.pos.y <= stepH) {
