@@ -269,6 +269,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   }
 
   // ------------------------------------------------------------------ rivers
+  out.push(...riverFallProblems(level));
   level.rivers.forEach((r, ri) => {
     if (r.points.length < 2) return out.push(`river ${ri}: needs ≥ 2 points`);
     if (r.widths.length !== r.points.length || r.surfaceY.length !== r.points.length) return out.push(`river ${ri}: points / widths / surfaceY lengths differ (${r.points.length}/${r.widths.length}/${r.surfaceY.length})`);
@@ -1046,6 +1047,44 @@ export function vineProblems(level: Level, phys: PhysicsWorld): string[] {
     // the top reaches the host's top
     if (host.box.max.y > b.max.y + 0.05) out.push(`vine ${v.id}: ends ${(host.box.max.y - b.max.y).toFixed(2)} m below the top of its host (solid ${host.id}) — a climb must end at the top edge`);
     else if (host.box.max.y < b.max.y - 0.05) out.push(`vine ${v.id}: rises ${(b.max.y - host.box.max.y).toFixed(2)} m above its host (solid ${host.id})`);
+  }
+  return out;
+}
+
+/**
+ * THE RIVER NEVER FOLDS (a fall is its own record): every flowing reach descends — never rising downstream — at ≤ 10°
+ * per segment (a steeper drop is a `Fall`, the reach split at its lip), and every height change between two consecutive
+ * flowing reaches is exactly one `Fall` whose lip / foot lie within 0.5 m of the upper reach's end / the lower reach's
+ * start surface (and within their half widths + 1 m in plan).
+ */
+export function riverFallProblems(level: Level): string[] {
+  const out: string[] = [];
+  const reaches = level.rivers.filter((r) => r.flow > 0 && r.points.length >= 2 && r.surfaceY.length === r.points.length);
+  const falls = level.falls ?? [];
+  for (const [ri, r] of reaches.entries())
+    for (let k = 1; k < r.points.length; k++) {
+      const run = Math.hypot(r.points[k].x - r.points[k - 1].x, r.points[k].y - r.points[k - 1].y);
+      const dy = r.surfaceY[k] - r.surfaceY[k - 1];
+      const deg = (Math.atan2(Math.abs(dy), run) * 180) / Math.PI;
+      if (dy > 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): rises ${dy.toFixed(2)} m downstream`);
+      else if (deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): drops at ${deg.toFixed(1)}° (≤ 10°: a steeper drop is a Fall, the reach split at its lip)`);
+    }
+  for (let i = 1; i < reaches.length; i++) {
+    const a = reaches[i - 1];
+    const b = reaches[i];
+    const pa = a.points[a.points.length - 1];
+    const pb = b.points[0];
+    const ya = a.surfaceY[a.surfaceY.length - 1];
+    const yb = b.surfaceY[0];
+    if (Math.abs(ya - yb) < 0.5 && Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.5) continue; // a plain join
+    const near = falls.filter(
+      (f) =>
+        Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) <= a.widths[a.widths.length - 1] / 2 + 1 &&
+        Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) <= b.widths[0] / 2 + 1 &&
+        Math.abs(f.lip.y - ya) <= 0.5 &&
+        Math.abs(f.foot.y - yb) <= 0.5,
+    );
+    if (near.length !== 1) out.push(`river: reaches ${i - 1} → ${i} step ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${near.length} matching falls (exactly one)`);
   }
   return out;
 }
