@@ -100,6 +100,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     }
   }
   layer.addEventListener('contextmenu', prevent, { signal });
+  // Rotation can invalidate every contact position without firing touchcancel.
+  matchMedia('(orientation: portrait)').addEventListener('change', reset, { signal });
   window.addEventListener('blur', reset, { signal });
   window.addEventListener('pagehide', reset, { signal });
   document.addEventListener('visibilitychange', () => { if (document.hidden) reset(); }, { signal });

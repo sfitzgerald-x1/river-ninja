@@ -84,7 +84,24 @@ try {
   assert.equal(zoom.scale, 1);
   assert.deepEqual(zoom.scroll, [0, 0]);
 
+  // Rotate mid-sprint and mid-charge. Do not lift either finger before checking the reset.
+  await send('touchStart', { ...left, y: left.y + 60 }, right);
+  await send('touchMove', left, right);
+  await expectText('#held', 'attack');
+  await expectText('#held', 'sprint');
+  assert.equal(await read('#move'), '0.00, 1.00');
   await page.setViewportSize({ width: 844, height: 390 });
+  await expectText('#held', '—');
+  assert.equal(await read('#move'), '0.00, 0.00');
+  assert.equal(await page.locator('.stick.live').count(), 0);
+  const fresh = { id: 3, x: 90, y: 300 };
+  await send('touchStart', left, right, fresh);
+  await page.locator('.stick.live').waitFor();
+  await send('touchMove', left, right, { ...fresh, x: fresh.x + 60 });
+  await expectText('#move', '1.00, 0.00');
+  assert.equal(await read('#held'), 'sprint');
+  await shot('rotated');
+  await send('touchEnd');
   await page.goto(url + '?target', { waitUntil: 'networkidle' });
   assert.equal(await button('interact').isVisible(), false);
   await button('sneak').tap();
@@ -108,7 +125,7 @@ try {
   await desktop.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal(await desktop.locator('.stick.live').count(), 0);
   assert.deepEqual(errors, []);
-  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, zoom guards, context, desktop.');
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, zoom guards, rotation reset + reacquisition, context, desktop.');
 } finally {
   await browser.close();
   await server.close();
