@@ -1202,3 +1202,67 @@ export function row(name: string, rs: FightResult[]): string {
   ].join(' │ ');
 }
 export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6), 'dives'.padStart(6), 'kills'.padStart(6)].join(' │ ');
+
+// ------------------------------------------------------------------------------------------------ the gauntlet cohorts
+/**
+ * THE GAUNTLET COHORTS — one reusable entry point (src/mechanics/combat/gauntlet.measure.test.ts runs it with the gates).
+ * A gauntlet = `waves` squads of `size` fought in a row (pips, charges and cooldowns carried over, no heal; 6–10 s of
+ * walking between squads), on DISTINCT seeds: each run's seed drives the enemies' start points, the wave gaps and the
+ * bot's reaction delay (0–`reactMax` frames, default 3). Pass `enemy` to fight another factory (e.g. the Shogun's
+ * guards): every cohort and gate then applies to it unchanged.
+ */
+export interface GauntletOpts {
+  player: FightOpts['player'];
+  enemy: EnemyMaker;
+  bot: BotMaker;
+  abilities?: readonly AbilityId[];
+  waves?: number;
+  size?: number;
+  runs?: number;
+  seed0?: number;
+  reactMax?: number;
+}
+export interface GauntletSummary {
+  runs: number;
+  wins: number;
+  /** Median clear time of the wins (s), NaN without wins. */
+  clear: number;
+  /** Median pips lost over all runs, and over the wins. */
+  pipsLost: number;
+  pipsLostOnWins: number;
+  /** Berserk activations per run. */
+  berserksPerRun: number;
+  /** In which fight (1-based) each lost run died. */
+  diedIn: Record<number, number>;
+}
+export function runGauntlet(o: GauntletOpts): GauntletSummary {
+  const waves = o.waves ?? 3;
+  const n = o.runs ?? 15;
+  const med = (xs: number[]) => {
+    const v = [...xs].sort((a, b) => a - b);
+    return v.length ? v[Math.floor(v.length / 2)] : NaN;
+  };
+  let berserks = 0;
+  const counted: BotMaker = (rng) => {
+    const b = o.bot(rng);
+    return (s) => {
+      for (const e of s.events) if ((e.type as string) === 'abilityUsed' && (e.p as { id?: string }).id === 'berserk') berserks++;
+      return b(s);
+    };
+  };
+  const rs = Array.from({ length: n }, (_, k) =>
+    fight({ player: o.player, enemy: o.enemy, bot: counted, size: o.size ?? 4, waves, radius: LAYOUTS[k % LAYOUTS.length][0], offset: LAYOUTS[k % LAYOUTS.length][1], seed: (o.seed0 ?? 1001) + k, vary: true, reactMax: o.reactMax ?? REACT_MAX, abilities: [...(o.abilities ?? [])] }),
+  );
+  const won = rs.filter((r) => r.won);
+  const diedIn: Record<number, number> = {};
+  for (const r of rs) {
+    if (r.won) continue;
+    const f = Math.min(waves, Math.floor(r.kills / (o.size ?? 4)) + 1);
+    diedIn[f] = (diedIn[f] ?? 0) + 1;
+  }
+  return { runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
+}
+/** One printable line for a GauntletSummary. */
+export const gauntletRow = (name: string, g: GauntletSummary): string =>
+  `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)}`;
+
