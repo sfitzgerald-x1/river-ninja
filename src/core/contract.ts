@@ -528,12 +528,6 @@ export type AnimState =
   // evasive
   | 'dodge'
   | 'airDash'
-  // boss footwork between attacks (the Shogun master): animTime / animProgress time each move
-  | 'sidestep' // quick lateral step off the player's swing; direction = CharacterView.vel
-  | 'backstep' // quick step back out of reach
-  | 'dashTell' // the short readable gather before a dash-in
-  | 'dashIn' // fast closing dash that leads into his attack chain
-  | 'hop' // short hop to a new angle after a whiff or a broken cast
   // offence
   | 'swipe' // short shadow-swipe; see comboIndex
   | 'airSwipe'
