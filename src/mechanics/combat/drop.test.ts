@@ -7,13 +7,15 @@ import { createPlayer } from '../player';
 import { poiseOf } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
 import { DROP } from '../shared/tuning';
-import { DROP_ANIM, dropNumbers } from './drop';
+import { terrainFromFn } from '../../core/terrain';
+import { DROP_ANIM, dropNumbers, LAND_GRAZE } from './drop';
+import { DODGE_LOCK_BUFFER } from './playerCombat';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
 type Arena = ReturnType<typeof makeArena>;
 type DropStart = { ownerId: number; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; duration: number; radius: number };
-type DropImpact = { ownerId: number; pos: { x: number; y: number; z: number }; radius: number; height: number; hit: boolean };
+type DropImpact = { ownerId: number; pos: { x: number; y: number; z: number }; radius: number; height: number; hit: boolean; direct?: boolean };
 const starts = (w: Arena) => w.log.filter((e) => (e[0] as string) === 'dropStart').map((e) => e[1] as DropStart);
 const impacts = (w: Arena) => w.log.filter((e) => (e[0] as string) === 'dropImpact').map((e) => e[1] as DropImpact);
 const swipes = (w: Arena) => w.events('swipe');
@@ -100,14 +102,23 @@ describe('drop attack — trigger and priority', () => {
     expect(starts(empty)).toHaveLength(1);
   });
 
-  it('sneak + attack in the air forces the dive from 1.5 m (the down + attack shortcut); not below it', () => {
-    for (const [h, dives] of [
-      [1.7, true],
-      [1.3, false],
-    ] as const) {
-      const w = fallFrom(h);
+  it('D1: a plain or DOUBLE jump from the ground never dives (sneak + attack included); a wall kick opens the kick window', () => {
+    for (const kick of [false, true]) {
+      const w = makeArena(real, AT(-20, 0), 0);
+      w.settle();
+      w.step(w.input(['jump'], ['jump']));
+      let n = 0;
+      while (w.p.vel.y > 0.5 && n++ < 60) w.step(w.input(['jump']));
+      w.step(w.input(['jump'], ['jump'])); // the double jump at the apex
+      n = 0;
+      while (w.p.vel.y > 0 && n++ < 60) w.step(w.input(['jump']));
+      w.step(emptyInput(), 3); // falling from ≈ 3.8 m: ≥ DROP.minHeight of air below
+      expect(w.p.pos.y).toBeGreaterThan(DROP.minHeight);
+      if (kick) w.sim.events.emit('jump', { id: w.p.id, pos: { ...w.p.pos }, kind: 'wall' } as never);
+      w.clear();
       w.step(w.input(['sneak'], ['attack']));
-      expect(starts(w).length === 1, `${h} m`).toBe(dives);
+      expect(starts(w).length, `kick ${kick}`).toBe(kick ? 1 : 0);
+      if (!kick) expect(swipes(w)[0]).toMatchObject({ air: true });
     }
   });
 });
@@ -122,7 +133,7 @@ describe('drop attack — the dive', () => {
       const i = impacts(w)[0];
       expect(s, `dz ${dz}`).toBeDefined();
       expect(i).toBeDefined();
-      expect(Math.hypot(i.pos.x - s.to.x, i.pos.z - s.to.z), `dz ${dz}`).toBeLessThanOrEqual(0.3 + (dz ? 0.7 : 0)); // on a body: lands at its head, ≤ its radius off
+      expect(Math.hypot(i.pos.x - s.to.x, i.pos.z - s.to.z), `dz ${dz}`).toBeLessThanOrEqual(0.3); // the ring is where it lands
       expect(w.events('dodge' as never)).toHaveLength(0);
       expect(w.events('jump')).toHaveLength(0);
       expect(w.directives.filter((d) => d.anim?.anim === DROP_ANIM).every((d) => d.allowDodge === false && d.allowJump === false && d.allowParkour === false)).toBe(true);
@@ -159,20 +170,26 @@ describe('drop attack — the landing', () => {
       expect(hit.damage).toBeCloseTo(n.directDamage, 6);
       expect(poiseOf(w.ds[0].log.at(-1)!)).toBeCloseTo(n.directPoise, 6);
       expect(i.radius).toBeCloseTo(n.waveRadius, 6);
-      // the height fallen in the dive is about the release height (the hang holds the player in place)
-      expect(i.height).toBeGreaterThan(Math.min(h, DROP.fullHeight) - 2.3);
+      // D2: the height is start − the LANDING SURFACE (the ground the target stands on), as predicted by dropStart
+      expect(i.height).toBeCloseTo(Math.min(h + 0.02, DROP.fullHeight), 1);
+      expect(starts(w)[0].radius).toBeCloseTo(i.radius, 3);
     }
   });
 
-  it('from 8 m it kills a 40 HP blade and carries ≥ 60 poise (breaks a heavy samurai); from 2.5 m it does not', () => {
-    const top = fallFrom(10, [dummy(50, AT(-20, 0.5), { hp: 40 })]);
+  it('D2: from 8 m over a blade (real 1.7 m bounds) → 40 damage / 60 poise, it dies; from 2.5 m → 20 / 30, it lives', () => {
+    const top = fallFrom(DROP.fullHeight + 0.1, [dummy(50, AT(-20, 0.5), { hp: 40 })]);
     attackAndRun(top);
+    const th = top.events('hit').find((e) => e.targetId === 50)!;
+    expect(th.damage).toBeCloseTo(DROP.directDamageMax, 6);
+    expect(poiseOf(top.ds[0].log.at(-1)!)).toBeCloseTo(DROP.directPoiseMax, 6);
     expect(top.ds[0].alive()).toBe(false);
-    expect(poiseOf(top.ds[0].log.at(-1)!)).toBeGreaterThanOrEqual(60);
-    const low = fallFrom(2.52, [dummy(50, AT(-20, 0.5), { hp: 40 })]);
+    // (released 2 cm above minHeight so the first falling step still has the air for it)
+    const low = fallFrom(DROP.minHeight + 0.02, [dummy(50, AT(-20, 0.5), { hp: 40 })]);
     attackAndRun(low);
+    const lh = low.events('hit').find((e) => e.targetId === 50)!;
+    expect(Math.abs(lh.damage - DROP.directDamageMin)).toBeLessThan(0.2);
+    expect(Math.abs(poiseOf(low.ds[0].log.at(-1)!) - DROP.directPoiseMin)).toBeLessThan(0.3);
     expect(low.ds[0].alive()).toBe(true);
-    expect(poiseOf(low.ds[0].log.at(-1)!)).toBeLessThan(60);
   });
 
   it('the shockwave is light (not heavy), knocks away, and respects line of sight (a wall between: no hit)', () => {
@@ -191,31 +208,55 @@ describe('drop attack — the landing', () => {
     }
   });
 
-  it('a miss: 0.55 s rooted landing, no dodge for 0.3 s; a hit: 0.25 s, then a swipe continues the combo at step 2', () => {
+  it('D4: a miss → landMiss rooted + the dodge lock (a dodge in its last 0.1 s is buffered, an earlier one dropped); a graze → LAND_GRAZE, no combo step; a direct hit → landHit, then step 2', () => {
+    const land = (w: Arena) => {
+      w.step(w.input([], ['attack']));
+      let n = 0;
+      while (!impacts(w).length && n++ < 120) w.step();
+    };
+    // a miss, dodge pressed 3 steps before the lock ends: buffered, it fires on the step the lock ends
     const miss = fallFrom(6);
-    miss.step(miss.input([], ['attack']));
-    let n = 0;
-    while (!impacts(miss).length && n++ < 120) miss.step();
+    land(miss);
     expect(impacts(miss)[0].hit).toBe(false);
-    miss.step(emptyInput(), stepAt(DROP.landMissLock) - 3);
+    const lockSteps = stepAt(DROP.landMissLock);
+    miss.step(emptyInput(), lockSteps - 4);
     miss.step(miss.input([], ['dodge']));
     expect(miss.m.mode).not.toBe('dodge');
+    let k = 0;
+    while (miss.m.mode !== 'dodge' && k++ < 30) miss.step();
+    expect(k).toBeLessThanOrEqual(4); // fired as the lock ended
+    // a dodge pressed earlier than the buffer window is dropped: the rooted landing runs to its end
+    const early = fallFrom(6);
+    land(early);
+    early.step(emptyInput(), lockSteps - stepAt(DODGE_LOCK_BUFFER) - 3);
+    early.step(early.input([], ['dodge']));
     let left = 0;
-    while (miss.kit.combat.phase() === 'drop' && left++ < 60) miss.step();
-    expect(left).toBeGreaterThan(stepAt(DROP.landMiss - DROP.landMissLock) - 4);
+    while (early.kit.combat.phase() === 'drop' && left++ < 60) early.step();
+    expect(early.m.mode).not.toBe('dodge');
+    expect(left).toBeGreaterThan(stepAt(DROP.landMiss) - lockSteps - 2);
+    // after the lock a dodge works at once
     const v = fallFrom(6);
-    v.step(v.input([], ['attack']));
-    n = 0;
-    while (!impacts(v).length && n++ < 120) v.step();
-    v.step(emptyInput(), stepAt(DROP.landMissLock) + 1);
+    land(v);
+    v.step(emptyInput(), lockSteps + 1);
     v.step(v.input([], ['dodge']));
     expect(v.m.mode).toBe('dodge');
+    // a graze (only the shockwave connects): LAND_GRAZE, and the next swipe starts a NEW combo
+    // (from 3 m the dummy 2.2 m off is out of the dive's reach — no soft aim — but inside the shockwave)
+    const g = fallFrom(3.05, [dummy(50, AT(-17.8, 0), { hp: 500 })]);
+    land(g);
+    expect(impacts(g)[0]).toMatchObject({ hit: true, direct: false });
+    let gr = 0;
+    while (g.kit.combat.phase() === 'drop' && gr++ < 60) g.step();
+    expect(gr).toBeGreaterThan(stepAt(LAND_GRAZE) - 3);
+    expect(gr).toBeLessThanOrEqual(stepAt(LAND_GRAZE) + 1);
+    g.tap('attack');
+    g.step(emptyInput(), 10);
+    expect(swipes(g).at(-1)!.comboIndex).toBe(0);
+    expect(swipes(g).at(-1)!.rhythm).toBe('normal'); // a fresh combo, not a timed follow-up
 
     const hit = fallFrom(6, [dummy(50, AT(-20, 0.6), { hp: 500 })]);
-    hit.step(hit.input([], ['attack']));
-    n = 0;
-    while (!impacts(hit).length && n++ < 120) hit.step();
-    expect(impacts(hit)[0].hit).toBe(true);
+    land(hit);
+    expect(impacts(hit)[0]).toMatchObject({ hit: true, direct: true });
     let rec = 0;
     while (hit.kit.combat.phase() === 'drop' && rec++ < 60) hit.step();
     expect(rec).toBeLessThanOrEqual(stepAt(DROP.landHit) + 1);
@@ -263,6 +304,63 @@ describe('drop attack — the landing', () => {
       return JSON.stringify(w.log);
     };
     expect(run()).toBe(run());
+  });
+});
+
+describe('drop attack — B1 / B2: what it can land on', () => {
+  // a horizontal slab over the lane between a player 6 m up and an enemy below (y 1.85 … 1.93)
+  const slab = wall(9800, -23, 1.85, -3, -17, 1.93, 3);
+  it('a solid floor between: it lands ON the floor, the enemy under it takes nothing (static, and a gate closing mid-dive)', () => {
+    for (const closing of [false, true]) {
+      const w = fallFrom(6, [dummy(50, AT(-20, 0.5), { hp: 100 })], closing ? undefined : (l) => l.solids.push(slab));
+      w.step(w.input([], ['attack']));
+      if (closing) {
+        expect(starts(w)[0].to.z).toBeCloseTo(0.5, 1); // aimed at the enemy while the lane was open
+        w.step(emptyInput(), stepAt(DROP.startup) + 1);
+        w.sim.physics.addSolid(slab);
+      }
+      let n = 0;
+      while (!impacts(w).length && n++ < 120) w.step();
+      const i = impacts(w)[0];
+      expect(i.pos.y, `closing ${closing}`).toBeCloseTo(1.93, 1);
+      expect(w.events('hit').filter((e) => e.targetId === 50)).toHaveLength(0);
+      expect(w.ds[0].health.hp).toBe(100);
+    }
+  });
+  it('a target removed from the world, or one moving up past the player: no body landing — it lands on the ground', () => {
+    for (const how of ['removed', 'rising'] as const) {
+      const w = fallFrom(8, [dummy(50, AT(-20, 0.5), { hp: 100 })]);
+      w.step(w.input([], ['attack']));
+      w.step(emptyInput(), stepAt(DROP.startup) + 2);
+      if (how === 'removed') w.sim.actors.splice(w.sim.actors.indexOf(w.ds[0]), 1);
+      let n = 0;
+      while (!impacts(w).length && n++ < 120) {
+        if (how === 'rising') w.ds[0].pos.y = Math.min(20, w.ds[0].pos.y + 0.8);
+        w.step();
+      }
+      const i = impacts(w)[0];
+      expect(i.pos.y, how).toBeCloseTo(0, 1);
+      expect(i.direct).toBe(false);
+      expect(w.events('hit').filter((e) => e.targetId === 50)).toHaveLength(0);
+    }
+  });
+  it('B2: a dive onto STEEP terrain makes one surface impact at once and frees the motor (no 3 s freeze)', () => {
+    const steep = Math.tan((60 * Math.PI) / 180);
+    const w = fallFrom(14, [], (l) => {
+      l.terrain = terrainFromFn(-80, -40, 2, 81, 141, (_x, z) => (z > 2 ? Math.min(30, (z - 2) * steep) : 0));
+    }, -20, 6);
+    const ground = w.sim.physics.groundHeight(-20, 6, 40).y;
+    expect(14 - ground).toBeGreaterThan(DROP.minHeight);
+    w.step(w.input([], ['attack']));
+    let n = 0;
+    while (!impacts(w).length && n++ < 120) w.step();
+    expect(impacts(w)).toHaveLength(1);
+    expect(n * (1 / 60)).toBeLessThan(DROP.startup + (14 - ground) / DROP.diveSpeed + 0.35);
+    let k = 0;
+    while (w.kit.combat.phase() === 'drop' && k++ < 120) w.step();
+    expect(k).toBeLessThanOrEqual(1);
+    w.step(emptyInput(), 30);
+    expect(impacts(w)).toHaveLength(1);
   });
 });
 

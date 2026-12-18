@@ -41,7 +41,13 @@ export const DEPTH = {
   // at strike distance. While charging the body moves only by the player's own move input (charge move speed), and a
   // run-in brakes to it at `chargeBrake` m/s² (from a 12.5 m/s sprint to a stop in 0.125 s).
   footPlant: true,
-  stepFrac: { swipe: [0.4, 0.4, 0.4] as [number, number, number], riposte: 0.4, spin: 0.4 },
+  stepFrac: { swipe: [0.4, 0.4, 0.4] as [number, number, number], riposte: 0.8, spin: 0.4 },
+  /**
+   * The riposte's dash keeps its 2.64 m reach on a gentler curve: over 0.8 of its start-up + active, a PLATEAU ease-out
+   * (speed ∝ 1 − u^k, still zero at the plant) — peak (k + 1) / k × distance / time = 37.5 m/s (the quadratic curve at
+   * 0.4 peaked at 120 m/s and moved 1.6 m in one tick).
+   */
+  riposteCurveK: 4,
   chargeBrake: 100,
 };
 export type DepthConfig = typeof DEPTH;
@@ -49,14 +55,16 @@ export type DepthConfig = typeof DEPTH;
 export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false };
 
 /**
- * The ease-out step: of a total `dist` covered over `T` s (displacement s(τ) = dist · (1 − (1 − τ/T)²), speed falling
- * linearly to 0 at T), the velocity that moves exactly s(t0 + dt) − s(t0) in the step [t0, t0 + dt].
+ * The ease-out step: of a total `dist` covered over `T` s, the velocity that moves exactly s(t0 + dt) − s(t0) in the
+ * step [t0, t0 + dt]. Default curve: s(τ) = dist · (1 − (1 − τ/T)²) (speed falling linearly to 0 at T, peak 2 · dist / T).
+ * With `k`: the plateau ease-out, speed ∝ 1 − (τ/T)^k (peak (k + 1) / k · dist / T, zero at T).
  */
-export function stepVelocity(dist: number, T: number, t0: number, dt: number): number {
+export function stepVelocity(dist: number, T: number, t0: number, dt: number, k?: number): number {
   if (dt <= 0 || T <= 0 || t0 >= T) return 0;
   const s = (tau: number) => {
     const u = Math.min(1, Math.max(0, tau / T));
-    return dist * (1 - (1 - u) * (1 - u));
+    if (k === undefined) return dist * (1 - (1 - u) * (1 - u));
+    return (dist * (u - Math.pow(u, k + 1) / (k + 1)) * (k + 1)) / k;
   };
   return (s(t0 + dt) - s(t0)) / dt;
 }

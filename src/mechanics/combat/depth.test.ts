@@ -179,7 +179,9 @@ describe('B. rhythm: timed / mash / late', () => {
     expect(rhythmOf(w)).toEqual(['normal']);
     const win = w.log.filter((e) => (e[0] as string) === 'swipeWindow');
     expect(win).toHaveLength(1);
-    expect(win[0][1].duration).toBeCloseTo(DEPTH.timedWindowEnd - DEPTH.timedWindowStart, 9);
+    // the TRUE remaining duration when it is announced (the window opened at most one step earlier)
+    expect(win[0][1].duration).toBeLessThanOrEqual(DEPTH.timedWindowEnd - DEPTH.timedWindowStart + 1e-9);
+    expect(win[0][1].duration).toBeGreaterThan(DEPTH.timedWindowEnd - DEPTH.timedWindowStart - FIXED_DT);
   });
 });
 

@@ -12,8 +12,12 @@ export const DROP_HIT_KIND: HitKind = 'drop';
 
 /** Gravity-free "near the apex" allowance: a rise slower than this (m/s) counts as falling (≈ 0.1 s of gravity). */
 export const APEX_VY = 3.2;
-/** Holding sneak + attack in the air forces the dive from this height (the "down + attack" shortcut). */
-export const FORCED_MIN_HEIGHT = 1.5;
+/** Shared DROP values that are being added (read here with their ruled defaults until they land in tuning.ts). */
+const DROP_NEXT = DROP as typeof DROP & { launchRise?: number; landGraze?: number };
+/** D1: the airtime must have begun from a surface at least this far above the landing surface (or be a wall kick). */
+export const LAUNCH_RISE = DROP_NEXT.launchRise ?? 2.0;
+/** D4: a landing whose only damage was the shockwave (no direct body hit): this recovery, no combo step. */
+export const LAND_GRAZE = DROP_NEXT.landGraze ?? 0.4;
 
 export interface Ground {
   /** Metres of air between the feet and what is below (terrain, a solid top, or a hostile's head). */
@@ -38,18 +42,25 @@ export function airUnder(ctx: SimContext, self: Actor, feet: Vec3): Ground {
 
 /**
  * Where the dive lands: the point below, or — soft aim — the locked target, else the nearest hostile whose feet lie
- * within DROP.aimRadius (horizontal) of that point and within DROP.aimMaxAngleDeg of straight down from the feet.
+ * within DROP.aimRadius (horizontal) of that point and within DROP.aimMaxAngleDeg of straight down from the feet —
+ * and only a target the dive can REACH (its horizontal speed is capped at DROP.diveSpeed, so the horizontal offset
+ * must not exceed the drop to its head) with nothing solid between the feet and its head.
+ * `surfaceY` = the LANDING SURFACE: the ground / roof the target stands on (its feet), else the ground below.
  */
-export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3, lock: Actor | null): { to: Vec3; target: Actor | null } {
+export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3, lock: Actor | null): { to: Vec3; target: Actor | null; surfaceY: number } {
   const ok = (a: Actor) => {
     if (a === self || !a.alive() || a.faction === self.faction) return false;
     const dx = a.pos.x - below.x;
     const dz = a.pos.z - below.z;
     const h = Math.hypot(dx, dz);
     if (h > DROP.aimRadius) return false;
-    const drop = feet.y - a.bounds().max.y;
+    const head = a.bounds().max.y;
+    const drop = feet.y - head;
     if (drop <= 0) return false;
-    return (Math.atan2(Math.hypot(a.pos.x - feet.x, a.pos.z - feet.z), feet.y - a.pos.y) * 180) / Math.PI <= DROP.aimMaxAngleDeg;
+    const off = Math.hypot(a.pos.x - feet.x, a.pos.z - feet.z);
+    if (off > drop + 1e-6) return false; // out of the dive's reach
+    if ((Math.atan2(off, feet.y - a.pos.y) * 180) / Math.PI > DROP.aimMaxAngleDeg) return false;
+    return ctx.physics.lineOfSight({ x: feet.x, y: feet.y + 0.05, z: feet.z }, { x: a.pos.x, y: head - 0.05, z: a.pos.z });
   };
   let target: Actor | null = lock && ok(lock) ? lock : null;
   if (!target) {
@@ -63,7 +74,7 @@ export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3
       }
     }
   }
-  return { to: target ? { x: target.pos.x, y: target.pos.y, z: target.pos.z } : { ...below }, target };
+  return target ? { to: { x: target.pos.x, y: target.pos.y, z: target.pos.z }, target, surfaceY: target.pos.y } : { to: { ...below }, target: null, surfaceY: below.y };
 }
 
 /** What a landing after falling `fallen` metres during the dive does (linear from minHeight to fullHeight). */

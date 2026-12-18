@@ -184,9 +184,13 @@ describe('shadow swipe', () => {
     const jumpFrom = Math.max(stepAt(Math.max(COMBAT.comboChainFrom, s0.startup + s0.active)), lockEnd);
     expect(d.slice(0, jumpFrom).every((x) => x.allowJump === false)).toBe(true);
     expect(d[jumpFrom].allowJump).toBe(true);
-    // progress spans startup + active + recovery (the whiff's longer recovery included)
+    // progress runs on the swipe's original length up to contact, then maps the (whiff-lengthened) recovery to 1:
+    // monotonic, never rewinding (review S4)
     expect(d[0].anim!.progress).toBe(0);
-    expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / total, 5);
+    const base = s0.startup + s0.active + s0.recovery;
+    expect(d[rec - 1].anim!.progress).toBeCloseTo(((rec - 1) * FIXED_DT) / base, 5);
+    const prog = d.slice(0, end).map((x) => x.anim!.progress);
+    for (let k = 1; k < prog.length; k++) expect(prog[k]).toBeGreaterThanOrEqual(prog[k - 1]);
     expect(d[end - 1].anim!.progress).toBeGreaterThan(0.9);
     expect(d[end].anim).toBeUndefined(); // done
     expect(d[end].moveScale).toBe(1);

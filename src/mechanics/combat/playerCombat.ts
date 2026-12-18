@@ -13,7 +13,7 @@
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
 import type { Actor, AnimState, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
-import { BODY_SIZE, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, moveDirWorld } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -23,7 +23,7 @@ import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, 
 import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, DROP, MOVE, STEALTH } from '../shared/tuning';
-import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, FORCED_MIN_HEIGHT } from './drop';
+import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { LockOn } from './lockOn';
 import { isCuttable } from './shuriken';
@@ -97,6 +97,10 @@ interface SwipeAction {
   connected: boolean;
   /** It hit nothing (DEPTH.whiffCost): its recovery is longer and it cannot be dodge / jump-cancelled at first. */
   whiffed: boolean;
+  /** Its length as started (startup + active + recovery) — the animProgress base before any whiff extension. */
+  baseTotal: number;
+  /** The end of its active frames has been seen (the rhythm window is opened from that moment). */
+  activeDone: boolean;
 }
 interface WindupAction {
   kind: 'windup';
@@ -142,11 +146,12 @@ interface DropAction {
   phaseT: number;
   /** Feet height when the dive (not the hang) began. */
   startY: number;
-  /** Predicted landing point (soft-aimed) and its target. */
+  /** The landing point FROZEN when the dive commits (the ring), its target and the landing SURFACE height under it. */
   to: Vec3;
   target: Actor | null;
+  surfaceY: number;
   yaw: number;
-  /** Landing: it damaged someone; recovery length; a push off a body it landed on. */
+  /** Landing: a DIRECT body hit (only that chains into the combo — a shockwave-only graze does not). */
   hit: boolean;
   land: number;
   offBody: Vec3 | null;
@@ -165,7 +170,22 @@ export interface PlayerCombatDeps {
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
 /** A whiffed swipe inside its dodge / jump lock (DEPTH A). */
-const whiffLocked = (a: SwipeAction) => a.whiffed && a.t - (a.spec.startup + a.spec.active) < DEPTH.whiffDodgeLock - EPS;
+/** A dodge pressed within this long before a dodge lock (whiff, missed drop) ends is buffered and fires as it ends. */
+export const DODGE_LOCK_BUFFER = 0.1;
+/** What renderers and enemy AI read as the attack's phase (proposed CharacterView.attackPhase). */
+export type AttackPhase = 'startup' | 'active' | 'recovery';
+/**
+ * A swipe's animProgress, monotonic: up to the end of the active frames it runs on the swipe's ORIGINAL length; a whiff's
+ * longer recovery then maps the contact progress to 1 (it never rewinds).
+ */
+const swipeProgress = (a: SwipeAction): number => {
+  const ca = a.spec.startup + a.spec.active;
+  if (a.t < ca) return clamp(a.t / a.baseTotal, 0, 1);
+  const p0 = ca / a.baseTotal;
+  const rec = swipeTotal(a.spec) - ca;
+  return clamp(p0 + ((1 - p0) * (a.t - ca)) / Math.max(rec, 1e-6), 0, 1);
+};
+const swipePhase = (a: SwipeAction): AttackPhase => (a.t < a.spec.startup - EPS ? 'startup' : a.t < a.spec.startup + a.spec.active - EPS ? 'active' : 'recovery');
 /**
  * The swipe's timings / damage for how it was pressed (DEPTH B / C). Rhythm off: the table as is. With rhythm on only a
  * TIMED third swipe keeps the finisher's heavy / poise / knockback; a mashed or late third hits like a light swipe.
@@ -190,6 +210,8 @@ const CUT_T_EPS = 1e-4;
 const CUT_LEAD = 0.42;
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
+/** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
+const DIVE_TRACK = 0.5;
 const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
@@ -266,8 +288,25 @@ export class PlayerCombat implements PlayerCombatModule {
   private cues: ControlCue[] = [];
   /** Combat clock of the last wall kick (a 'wall' jump event). */
   private kickAt = -Infinity;
+  /** D1: feet height of the surface the current airtime began from (ground, roof, ledge, wall / climb let go); NaN
+   *  until the first step (a spawn / respawn in mid-air counts its own height as the launch). */
+  private launchY = NaN;
   /** The impact step of a drop: its noise goes on that step's directive. */
   private dropNoise = false;
+  /**
+   * B. The RHYTHM clock: real (unscaled) seconds, so hit-stop never moves the timed window. The host scales the step
+   * dt by a `timeScale` event's scale for its duration (real s); combat mirrors that from the event (until SimContext
+   * publishes the factor itself) — a host that does not apply hit-stop passes FIXED_DT and nothing is divided.
+   */
+  private rclock = 0;
+  /** This step's real length (s). */
+  private realDt = FIXED_DT;
+  private freezeLeft = 0;
+  private freezeScale = 1;
+  /** Absolute dodge / jump lock (combat clock): a whiff's or a missed drop's, whatever action runs meanwhile. */
+  private lockUntil = -Infinity;
+  /** A dodge pressed in the last DODGE_LOCK_BUFFER of a lock: fired on the step the lock ends. */
+  private dodgeQueued = false;
 
   constructor(private deps: PlayerCombatDeps) {}
 
@@ -285,7 +324,19 @@ export class PlayerCombat implements PlayerCombatModule {
 
   interrupt(reason: InterruptReason): void {
     this.action = null;
-    if (reason === 'dead') this.cues = [];
+    // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
+    // wall-kick drop window, a queued dodge, the cues of the interrupted moment
+    this.cues = [];
+    this.window = null;
+    this.perfectAt = -Infinity;
+    this.riposteUsed = true;
+    this.ripostePending = false;
+    this.kickAt = -Infinity;
+    this.dodgeQueued = false;
+    if (reason === 'dead' || reason === 'respawn') {
+      this.lockUntil = -Infinity;
+      this.launchY = NaN;
+    }
     this.chargeNow = 0;
     this.chargeArmed = false;
     this.holding = false;
@@ -311,6 +362,13 @@ export class PlayerCombat implements PlayerCombatModule {
     const dt = ctx.dt;
     this.deps.prune?.();
     this.clock += dt;
+    // the rhythm clock in real seconds: a step the host shortened for hit-stop counts its real length
+    const scaled = this.freezeLeft > 0 && dt < FIXED_DT - 1e-9;
+    const realDt = scaled ? dt / this.freezeScale : dt;
+    if (this.freezeLeft > 0) this.freezeLeft = Math.max(0, this.freezeLeft - realDt);
+    this.rclock += realDt;
+    this.realDt = realDt;
+    if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
     if (this.bus !== ctx.events) {
       // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
       this.bus = ctx.events;
@@ -321,19 +379,26 @@ export class PlayerCombat implements PlayerCombatModule {
         this.riposteUsed = false;
         this.ripostePending = false;
       });
+      // hit-stop: the host scales the next steps' dt by `scale` for `duration` real seconds (the rhythm clock undoes it)
+      ctx.events.on('timeScale', (e) => {
+        if (e.scale > 0 && e.scale < 1 && e.duration > 0) {
+          this.freezeScale = e.scale;
+          this.freezeLeft = e.duration;
+        }
+      });
       // a wall kick opens the drop's kick window (until the motor publishes MotorView.sinceWallKick)
       ctx.events.on('jump', (e) => {
         if (e.id === id && e.kind === 'wall') this.kickAt = this.clock;
       });
     }
     if (input.pressed.attack) {
-      this.pressAt = this.clock;
+      this.pressAt = this.rclock;
       if (this.riposteOpen()) this.ripostePending = true;
     }
     if (!this.riposteOpen()) this.ripostePending = false;
-    if (this.window && !this.window.announced && this.clock >= this.window.opens - EPS) {
+    if (this.window && !this.window.announced && this.rclock >= this.window.opens - EPS) {
       this.window.announced = true;
-      ctx.events.emit('swipeWindow', { ownerId: self.id, duration: this.window.closes - this.window.opens });
+      ctx.events.emit('swipeWindow', { ownerId: self.id, duration: Math.max(0, this.window.closes - this.rclock) });
     }
     // ---- timers
     if (this.ammo < COMBAT.shurikenMax) {
@@ -379,6 +444,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.action && (splashed || motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
+      this.window = null;
     }
     // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
     // buffer and becomes an air swipe next step) — otherwise a pending attack would eat the jump and loop ground swipes
@@ -395,7 +461,17 @@ export class PlayerCombat implements PlayerCombatModule {
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     this.handleThrow(ctx, self, motor);
-    const d = this.directive(motor, pogo);
+    let d = this.directive(motor, pogo);
+    // the dodge / jump lock of a whiff or a missed drop holds whatever action runs (B3); a dodge pressed in its last
+    // DODGE_LOCK_BUFFER is kept and fires on the step the lock ends (earlier presses are dropped)
+    if (this.locked()) {
+      if (input.pressed.dodge && this.lockUntil - this.clock <= DODGE_LOCK_BUFFER + EPS) this.dodgeQueued = true;
+      d = { ...d, allowDodge: false, allowJump: false };
+    } else if (this.dodgeQueued) {
+      this.dodgeQueued = false;
+      // (until the directive can request a dodge itself: the motor reads this step's press after combat)
+      if (d.allowDodge) input.pressed.dodge = true;
+    }
     this.cues = this.affordances(ctx, self, motor, d);
     return d;
   }
@@ -409,7 +485,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     const me = chestOf(self);
     const free = canStartAttack(motor) && (!a || (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS));
-    const windowOpen = !!this.window && this.clock >= this.window.opens - EPS && this.clock <= this.window.closes + EPS;
+    const windowOpen = !!this.window && this.rclock >= this.window.opens - EPS && this.rclock <= this.window.closes + EPS;
     let inReach = false;
     let fight = false;
     let throwable = false;
@@ -487,10 +563,21 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!a) return false;
     switch (a.kind) {
       case 'swipe':
-        if (!a.connected && !a.whiffed && DEPTH.whiffCost && a.t >= a.spec.startup + a.spec.active - EPS) {
-          // A. it hit nothing: a longer recovery, no dodge / jump cancel for the first whiffDodgeLock of it
-          a.whiffed = true;
-          a.spec = { ...a.spec, recovery: a.spec.recovery + DEPTH.whiffRecoverExtra };
+        if (!a.activeDone && a.t >= a.spec.startup + a.spec.active - EPS) {
+          a.activeDone = true;
+          const over = a.t - (a.spec.startup + a.spec.active); // sim seconds past the end of the active frames
+          if (!a.connected && DEPTH.whiffCost) {
+            // A. it hit nothing: a longer recovery, and no dodge / jump for whiffDodgeLock — an ABSOLUTE lock on combat,
+            // so a buffered next swipe cannot shed it
+            a.whiffed = true;
+            a.spec = { ...a.spec, recovery: a.spec.recovery + DEPTH.whiffRecoverExtra };
+            this.lockUntil = Math.max(this.lockUntil, this.clock - over + DEPTH.whiffDodgeLock);
+          }
+          if (!a.air) {
+            // B. the window for the next combo step opens from the moment the blade finished, on the rhythm clock
+            this.prevActiveEnd = this.rclock - (ctx.dt > 0 ? (over * this.realDt) / ctx.dt : 0);
+            this.window = DEPTH.rhythm && a.index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
+          }
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
         if (a.t >= swipeTotal(a.spec) - EPS) {
@@ -499,12 +586,13 @@ export class PlayerCombat implements PlayerCombatModule {
             this.sinceSwipe = 0;
           }
           this.action = null;
-        } else if (!a.air && motor.grounded && !whiffLocked(a) && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
+        } else if (!a.air && motor.grounded && !this.locked() && this.jumpWanted(ctx, motor) && a.t >= jumpCancelFrom(a.spec) - EPS) {
           // jump-cancel (like the dodge): from the chain point a jump — pressed now or still buffered by the motor —
           // ends a ground swipe on the step the motor jumps; the combo index survives
           this.lastIndex = a.index;
           this.sinceSwipe = 0;
           this.action = null;
+          this.window = null; // the next attack is an air swipe
           return true;
         }
         return false;
@@ -563,22 +651,52 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     if (a.phase === 'dive') {
-      const t = a.target && a.target.alive() ? a.target : null;
-      const onHead = t !== null && motor.pos.y - t.bounds().max.y <= 0.3 && Math.hypot(motor.pos.x - t.pos.x, motor.pos.z - t.pos.z) <= DROP.directRadius;
       if (motor.mode === 'swim') {
         // into water: no shockwave, normal swimming
         this.emitDropImpact(ctx, self, motor.pos, 0, Math.max(0, a.startY - motor.pos.y), false);
         this.action = null;
         return;
       }
-      if ((motor.grounded && a.phaseT > EPS) || onHead) this.dropImpact(ctx, self, motor, a, onHead ? t : null);
-      else if (a.phaseT > DIVE_MAX_TIME) this.action = null; // never stuck in a dive
+      // physical ground first: the impact resolves against THAT surface (a slab, a closed gate, a roof)
+      if (motor.grounded && a.phaseT > EPS) {
+        this.dropImpact(ctx, self, motor, a, null, motor.pos.y);
+        return;
+      }
+      // B2: steep, non-walkable support stops the fall without grounding the motor — a terminal contact too (the
+      // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
+      if (a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed) {
+        // (the body rests on a slope by its rim: the surface under its centre can be ≈ radius · tan(slope) below the feet)
+        const hit = ctx.physics.raycast({ x: motor.pos.x, y: motor.pos.y + 0.1, z: motor.pos.z }, { x: motor.pos.x, y: motor.pos.y - 1.5, z: motor.pos.z });
+        if (hit) {
+          this.dropImpact(ctx, self, motor, a, null, hit.point.y);
+          this.action = null; // no landing recovery on a slope: the motor slides
+          return;
+        }
+      }
+      // a body is a landing surface only while it is in the world, alive, vertically at the feet (−0.5 … 0.3 m to its
+      // head), within directRadius and with nothing solid between the feet and its head (B1)
+      const t = a.target;
+      if (t && t.alive() && ctx.actors.includes(t)) {
+        const head = t.bounds().max.y;
+        const gap = motor.pos.y - head;
+        const onHead =
+          gap >= -0.5 &&
+          gap <= 0.3 &&
+          distXZ(motor.pos, t.pos) <= DROP.directRadius &&
+          ctx.physics.lineOfSight({ x: motor.pos.x, y: motor.pos.y + 0.05, z: motor.pos.z }, { x: t.pos.x, y: head - 0.05, z: t.pos.z });
+        if (onHead) {
+          this.dropImpact(ctx, self, motor, a, t, t.pos.y);
+          return;
+        }
+      }
+      if (a.phaseT > DIVE_MAX_TIME) this.action = null; // an exceptional safety net only
       return;
     }
     // landing recovery; the motor's slide takes over on steep ground
     if (motor.mode === 'slide' || a.phaseT >= a.land - EPS) {
       this.action = null;
       if (a.hit) {
+        // (a DIRECT hit only — a shockwave-only graze gives no free combo step)
         // a hit chains: the dive counts as combo step 1 — the next press is step 2, timed when pressed in the window
         // that opened at the impact
         this.lastIndex = 0;
@@ -588,40 +706,52 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** The landing: direct hit under the blade, a light shockwave around it, events, noise, recovery. */
-  private dropImpact(ctx: SimContext, self: PlayerActor, motor: MotorView, a: DropAction, body: Actor | null): void {
-    const at = { x: motor.pos.x, y: body ? body.pos.y : motor.pos.y, z: motor.pos.z };
-    const n = dropNumbers(a.startY - motor.pos.y);
+  /**
+   * The landing on the surface at height `surfaceY` (the ground / roof reached, or the one the struck body stands on):
+   * the height factor is startY − surfaceY (D2, as predicted). Direct hit under the blade, a light shockwave around it —
+   * both only with a clear line from the impact (never through the floor it landed on). DIRECT → landHit + the timed
+   * follow-up; shockwave only (a graze) → LAND_GRAZE, no combo step; nothing → landMiss + the dodge lock (D4).
+   */
+  private dropImpact(ctx: SimContext, self: PlayerActor, motor: MotorView, a: DropAction, body: Actor | null, surfaceY: number): void {
+    const at = { x: motor.pos.x, y: surfaceY, z: motor.pos.z };
+    const n = dropNumbers(a.startY - surfaceY);
     const hostile = hostileTo(self.faction);
     const centre = { x: at.x, y: at.y + 0.6, z: at.z };
-    let hit = false;
-    const direct = new Set<number>();
+    let direct = false;
+    let graze = false;
+    const struck = new Set<number>();
     for (const t of targetsInSphere(ctx, centre, DROP.directRadius, hostile, { yMin: at.y - 1, yMax: at.y + 2.2 })) {
-      direct.add(t.id);
+      if (t !== body && !clearPath(ctx, centre, t.bounds())) continue;
+      struck.add(t.id);
       const res = deliverHit(ctx, t, makeHit(self, t, { kind: DROP_HIT_KIND, damage: n.directDamage, knockback: DROP.waveKnockback * 0.6, heavy: true, poiseDamage: n.directPoise, from: at, lift: 0 }));
-      hit = hit || res.applied;
+      direct = direct || res.applied;
     }
     for (const t of targetsInSphere(ctx, centre, n.waveRadius, hostile, { yMin: at.y - 1, yMax: at.y + 1 })) {
-      if (direct.has(t.id)) continue;
+      if (struck.has(t.id) || !clearPath(ctx, centre, t.bounds())) continue;
       const res = deliverHit(ctx, t, makeHit(self, t, { kind: DROP_HIT_KIND, damage: n.waveDamage, knockback: DROP.waveKnockback, heavy: false, poiseDamage: COMBAT.swipes[0].poise, from: at, lift: 0.2 }));
-      hit = hit || res.applied;
+      graze = graze || res.applied;
     }
-    this.emitDropImpact(ctx, self, at, n.waveRadius, n.height, hit);
+    this.emitDropImpact(ctx, self, at, n.waveRadius, n.height, direct || graze, direct);
     this.dropNoise = true;
     a.phase = 'land';
     a.phaseT = 0;
     a.first = true; // the landing's one-shots
-    a.hit = hit;
-    a.land = hit ? DROP.landHit : DROP.landMiss;
+    a.hit = direct;
+    a.land = direct ? DROP.landHit : graze ? LAND_GRAZE : DROP.landMiss;
+    const hit = direct;
+    if (!direct && !graze) this.lockUntil = Math.max(this.lockUntil, this.clock + DROP.landMissLock);
     a.impactAt = this.clock;
     a.offBody = body ? { x: motor.pos.x - body.pos.x, y: 0, z: motor.pos.z - body.pos.z } : null;
     if (hit) {
-      this.prevActiveEnd = this.clock;
-      this.window = DEPTH.rhythm ? { opens: this.clock + DEPTH.timedWindowStart, closes: this.clock + DEPTH.timedWindowEnd, announced: false } : null;
+      this.prevActiveEnd = this.rclock;
+      this.window = DEPTH.rhythm ? { opens: this.rclock + DEPTH.timedWindowStart, closes: this.rclock + DEPTH.timedWindowEnd, announced: false } : null;
     }
   }
 
-  private emitDropImpact(ctx: SimContext, self: PlayerActor, pos: Vec3, radius: number, height: number, hit: boolean): void {
-    ctx.events.emit('dropImpact', { ownerId: self.id, pos: { ...pos }, radius, height, hit });
+  /** `hit` = it damaged someone (VFX); `direct` (extra field) = a body was struck under the blade. */
+  private emitDropImpact(ctx: SimContext, self: PlayerActor, pos: Vec3, radius: number, height: number, hit: boolean, direct = false): void {
+    const e = { ownerId: self.id, pos: { ...pos }, radius, height, hit, direct };
+    ctx.events.emit('dropImpact', e);
   }
 
   /**
@@ -634,23 +764,28 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!attached && motor.mode !== 'air') return false;
     if (!attached && motor.vel.y > APEX_VY) return false;
     const g = airUnder(ctx, self, motor.pos);
-    if (g.height >= DROP.minHeight - EPS) return true;
     const published = (motor as MotorView & { sinceWallKick?: number }).sinceWallKick;
     const sinceKick = published ?? this.clock - this.kickAt;
     if (sinceKick <= DROP.kickWindow + EPS && g.height >= DROP.kickMinHeight - EPS) return true;
-    return !attached && ctx.input.down.sneak && g.height >= FORCED_MIN_HEIGHT - EPS;
+    if (g.height < DROP.minHeight - EPS) return false;
+    // D1: a real height advantage — the airtime began from a surface ≥ LAUNCH_RISE above the landing surface (a plain
+    // or double jump from the same level never dives); attached, the wall / climb point itself is the launch
+    const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
+    const plan = diveTarget(ctx, self, motor.pos, g.below, lt);
+    return this.launchY - plan.surfaceY >= LAUNCH_RISE - EPS;
   }
 
   private startDrop(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const g = airUnder(ctx, self, motor.pos);
     const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
-    const { to, target } = diveTarget(ctx, self, motor.pos, g.below, lt);
-    const fall = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
-    const duration = DROP.startup + fall / DROP.diveSpeed;
+    const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt);
+    const dive = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
+    const duration = DROP.startup + dive / DROP.diveSpeed;
     const yaw = target ? yawToward(motor.pos, target.pos) : motor.yaw;
-    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
+    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
     this.chargeArmed = false;
-    ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(fall).waveRadius });
+    // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
+    ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(motor.pos.y - surfaceY).waveRadius });
   }
 
   /**
@@ -788,12 +923,13 @@ export class PlayerCombat implements PlayerCombatModule {
     this.action = {
       kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, stepDist: step * lungeTime, stepT: stepFrac * lungeTime, loose: air,
       target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false,
+      baseTotal: swipeTotal(spec), activeDone: false,
     };
     this.last = { rhythm, whiffed: false, air, index };
     if (!air) {
-      this.prevActiveEnd = this.clock + spec.startup + spec.active;
-      // the window for the NEXT combo step (none after the finisher)
-      this.window = DEPTH.rhythm && index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
+      // a press before this swipe's blade finishes is a mash (the window opens when it does: see advance())
+      this.prevActiveEnd = Infinity;
+      this.window = null;
     }
     const dir = forwardFromYaw(yaw);
     const extra: SwipeEventExtra = { rhythm, timed: rhythm === 'timed', riposte: rhythm === 'riposte' };
@@ -906,15 +1042,16 @@ export class PlayerCombat implements PlayerCombatModule {
         return { x: 0, z: 0 };
       }
       const f = forwardFromYaw(a.yaw);
-      const ahead = ctx.physics.groundHeight(motor.pos.x + f.x * LEDGE_PROBE, motor.pos.z + f.z * LEDGE_PROBE, motor.pos.y + 0.5).y;
-      if (motor.pos.y - ahead > LEDGE_DROP) {
-        a.driving = false;
-        return { x: 0, z: 0 };
-      }
-      let v = stepVelocity(a.stepDist, a.stepT, a.t, ctx.dt);
+      let v = stepVelocity(a.stepDist, a.stepT, a.t, ctx.dt, a.rhythm === 'riposte' ? DEPTH.riposteCurveK : undefined);
       const t = a.target;
       if (t) v = !a.struck && t.alive() && ctx.actors.includes(t) ? stepTowardTarget(self, t, v, ctx.dt) : 0;
       if (a.struck) a.driving = false;
+      // B4: the whole step this tick must stay on support (never carried off a ledge, however far one tick moves)
+      const allowed = this.supportedRun(ctx, motor, f, v * ctx.dt);
+      if (allowed < v * ctx.dt - 1e-9) {
+        a.driving = false;
+        v = allowed / ctx.dt;
+      }
       return { x: f.x * v, z: f.z * v };
     }
     if (a.kind === 'spin') {
@@ -923,7 +1060,8 @@ export class PlayerCombat implements PlayerCombatModule {
       const T = DEPTH.stepFrac.spin * s.active;
       const f = forwardFromYaw(a.yaw);
       if (a.t < T - EPS) {
-        const v = stepVelocity(spinFor(a.charge).speed * s.active, T, a.t, ctx.dt);
+        let v = stepVelocity(spinFor(a.charge).speed * s.active, T, a.t, ctx.dt);
+        if (onFoot) v = Math.min(v, this.supportedRun(ctx, motor, f, v * ctx.dt) / ctx.dt); // the same ledge guard
         return { x: f.x * v, z: f.z * v };
       }
       return onFoot ? { x: 0, z: 0 } : null;
@@ -941,6 +1079,24 @@ export class PlayerCombat implements PlayerCombatModule {
       return { x: motor.vel.x + (dx / gap) * max, z: motor.vel.z + (dz / gap) * max };
     }
     return null;
+  }
+
+  /**
+   * How far (≤ `dist`) the feet may travel along `f` this tick and stay on support: the ground is swept along the
+   * whole path plus LEDGE_PROBE at intervals ≤ half the body radius; a sample more than LEDGE_DROP below the feet is a
+   * ledge, and the travel stops LEDGE_PROBE short of it.
+   */
+  private supportedRun(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): number {
+    if (dist <= 0) return 0;
+    const span = dist + LEDGE_PROBE;
+    const stepLen = Math.min(BODY_SIZE.player.radius / 2, 0.15);
+    const n = Math.max(1, Math.ceil(span / stepLen));
+    for (let k = 1; k <= n; k++) {
+      const s = (span * k) / n;
+      const g = ctx.physics.groundHeight(motor.pos.x + f.x * s, motor.pos.z + f.z * s, motor.pos.y + 0.5).y;
+      if (motor.pos.y - g > LEDGE_DROP) return Math.max(0, Math.min(dist, (span * (k - 1)) / n - LEDGE_PROBE));
+    }
+    return dist;
   }
 
   // ------------------------------------------------------------------------------------------ hits
@@ -1056,6 +1212,28 @@ export class PlayerCombat implements PlayerCombatModule {
     });
   }
 
+  /** The dodge / jump lock of a whiff or a missed drop is running. */
+  private locked(): boolean {
+    return this.clock < this.lockUntil - EPS;
+  }
+
+  /**
+   * A swipe's anim override: monotonic progress; `plantAt` = the progress at which its forward step is complete (feet
+   * planted; ground swipes with DEPTH.footPlant); `attackPhase` = start-up / active / recovery as it really runs (timed,
+   * mashed, whiffed, riposte) — the proposed CharacterView.attackPhase, carried on the override under that name.
+   */
+  private swipeAnim(a: SwipeAction): AnimOverride {
+    const anim: AnimOverride & { attackPhase: AttackPhase } = {
+      anim: (a.air ? 'airSwipe' : 'swipe') as AnimState,
+      time: a.t,
+      progress: swipeProgress(a),
+      comboIndex: a.index,
+      attackPhase: swipePhase(a),
+    };
+    if (DEPTH.footPlant && !a.air && a.stepDist > 0) anim.plantAt = clamp(a.stepT / a.baseTotal, 0, 1);
+    return anim;
+  }
+
   // ------------------------------------------------------------------------------------------ directive
   private directive(motor: MotorView, pogo: boolean): MotorDirective {
     const lt = this.lock.target;
@@ -1077,10 +1255,10 @@ export class PlayerCombat implements PlayerCombatModule {
           moveScale: a.air ? 1 : COMBAT.swipeMoveScale,
           gravityScale: a.air && active ? COMBAT.airSwipe.gravityScale : 1,
           allowTurn: false,
-          allowDodge: !whiffLocked(a), // a whiff cannot be dodge-cancelled at first (DEPTH A)
-          allowJump: !whiffLocked(a) && (a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS), // ground: the jump-cancel point; air: double jump in recovery
+          allowDodge: true, // (the absolute whiff lock is applied to every directive in update())
+          allowJump: a.air ? recovering : a.t >= jumpCancelFrom(s) - EPS, // ground: the jump-cancel point; air: double jump in recovery
           allowParkour: recovering,
-          anim: { anim: (a.air ? 'airSwipe' : 'swipe') as AnimState, time: a.t, progress: clamp(a.t / swipeTotal(s), 0, 1), comboIndex: a.index },
+          anim: this.swipeAnim(a),
         };
         if (a.first) d.snapYaw = a.yaw;
         if (this.drive) d.setVelXZ = this.drive;
@@ -1186,8 +1364,16 @@ export class PlayerCombat implements PlayerCombatModule {
       return d;
     }
     if (a.phase === 'dive') {
+      // D3: the landing point is the ring frozen at the commit; a target may only pull it ≤ DIVE_TRACK around it
       const t = a.target && a.target.alive() ? a.target : null;
-      const goal = t ? t.pos : a.to;
+      let goal: Vec3 = a.to;
+      if (t) {
+        const dx = t.pos.x - a.to.x;
+        const dz = t.pos.z - a.to.z;
+        const l = Math.hypot(dx, dz);
+        const k = l > DIVE_TRACK ? DIVE_TRACK / l : 1;
+        goal = { x: a.to.x + dx * k, y: a.to.y, z: a.to.z + dz * k };
+      }
       const floorY = t ? t.bounds().max.y : a.to.y;
       const remain = Math.max(MIN_IMPACT_TIME, (motor.pos.y - floorY) / DROP.diveSpeed);
       let vx = (goal.x - motor.pos.x) / remain;
@@ -1201,14 +1387,13 @@ export class PlayerCombat implements PlayerCombatModule {
       return { ...committed, setVelXZ: { x: vx, z: vz }, setVelY: -DROP.diveSpeed, gravityScale: 0, anim: { anim: DROP_ANIM, time: a.t, progress: clamp(a.phaseT / total, 0, 1) } };
     }
     // landing
-    const locked = !a.hit && a.phaseT < DROP.landMissLock - EPS;
     const d: MotorDirective = {
       ...FREE,
       targetId: lock.targetId ?? null,
       moveScale: 0,
       allowTurn: false,
       allowJump: false, // the landing is a recovery; a buffered jump waits for it
-      allowDodge: !locked,
+      allowDodge: true, // a miss: the absolute lock (landMissLock) is applied in update()
       allowParkour: false,
       anim: { anim: DROP_LAND_ANIM, time: a.phaseT, progress: clamp(a.phaseT / a.land, 0, 1) },
     };
