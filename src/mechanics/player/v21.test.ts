@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
+import { FREE, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
 import { LOCAL } from './motor';
@@ -46,7 +47,7 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
@@ -66,6 +67,9 @@ const GEOS: Geo[] = [
   { name: 'alley 3 m with a toe sliver at 5 m', solids: (h) => [P(5281, -3, -1, -10, -1.5, h, 90), P(5282, 1.5, -1, -10, 3, h, 90), P(5283, -1.5, 4.85, 23.12, -1.48, 5.05, 23.14)], never: 7.5 },
   // a single wall under a 0.6 m eave (slab top at h): its eave is a ledge, under the same budget
   { name: 'eaved wall (0.6 m eave)', solids: (h) => [P(5291, -25, -1, 20, 25, h - 0.5, 23), P(5292, -25, h - 0.5, 19.4, 25, h, 23)], never: 7.5 },
+  // v4: a PHASE step (combat's snapTo, ≤ 6 m horizontal, at the current height) once at a random moment of the airtime
+  { name: 'single wall with a phase step', solids: (h) => [P(5331, -25, -1, 20, 25, h, 23)], never: 7.5, phase: true },
+  { name: 'alley 3 m with a phase step', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5340 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, phase: true },
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 
@@ -81,13 +85,27 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   let vanish = g.vanish ?? null;
   let flick: 'before' | 'during' | 'after' = 'before';
   let landedHigh = false;
-  const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids) });
+  let phaseReq: { x: number; y: number; z: number } | null = null;
+  const combat: PlayerCombatModule | undefined = g.phase
+    ? {
+        update: () => {
+          const d = phaseReq ? { ...FREE, snapTo: phaseReq, invulnerable: true } : FREE;
+          phaseReq = null;
+          return d;
+        },
+        interrupt: () => {},
+        hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
+      }
+    : undefined;
+  const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids), combat });
   const base: Action[] = rng.next() < 0.6 ? ['forward', 'sprint'] : ['forward'];
   let yaw = rng.range(-1.3, 1.3);
   const jumpAt = Math.round(rng.range(4, 90)); // (with the start 0–14 m out: approaches of 0.6–9 m and more)
   const saveDj = rng.next() < 0.5;
   const djAt = jumpAt + Math.round(rng.range(4, 60));
   const dashAt = rng.next() < 0.4 ? jumpAt + Math.round(rng.range(4, 100)) : -1;
+  const phaseAt = g.phase ? jumpAt + Math.round(rng.range(2, 90)) : -1;
+  const phaseYaw = rng.range(-Math.PI, Math.PI);
   const kickDelay = Math.round(rng.range(0, 12));
   const turns = Array.from({ length: 5 }, () => ({ at: jumpAt + Math.round(rng.range(0, 140)), yaw: rng.range(-Math.PI, Math.PI) }));
   let maxY = 0;
@@ -95,6 +113,7 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   let djDone = false;
   for (let i = 0; i < 420; i++) {
     for (const t of turns) if (t.at === i) yaw = t.yaw;
+    if (i === phaseAt) phaseReq = { x: r.p.pos.x + Math.sin(phaseYaw) * 6, y: r.p.pos.y, z: r.p.pos.z + Math.cos(phaseYaw) * 6 };
     if (vanish) {
       if (r.p.motor.mode === 'mantle') vanish = null;
       r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
