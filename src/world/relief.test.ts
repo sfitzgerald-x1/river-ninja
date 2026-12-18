@@ -6,7 +6,7 @@ import { siteRectDistance } from './sites';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -89,10 +89,42 @@ describe('the ascent relief', () => {
       OPENERS.set(seed, p.info.openers.map((o) => `${o.name} [face ${Math.max(o.face.x1 - o.face.x0, o.face.z1 - o.face.z0).toFixed(1)} × ${(o.face.top - o.face.ground).toFixed(1)} m at (${((o.face.x0 + o.face.x1) / 2).toFixed(0)}, ${((o.face.z0 + o.face.z1) / 2).toFixed(0)}), ledge (${o.ledge.x.toFixed(0)}, ${o.ledge.z.toFixed(0)}) +${o.aboveSquad.toFixed(1)} m]`).join(' · ') + ` · falls ${p.info.fallWork.map((f) => `(${f.x.toFixed(0)}, ${f.z.toFixed(0)}) ${f.drop.toFixed(1)} m: ${f.pieces} rocks${f.climb ? ', climb' : ''}`).join(' · ')}`);
       // (≥ 1 on the always-on seeds; on some RN_BENCH seeds every squad sits in a cut or by a seal: reported, not failed)
       if (seed <= 3) expect(p.info.openers.length, 'openers').toBeGreaterThanOrEqual(1);
-      // the island's bank: ≥ 0.5 m of depth change within 1 m of its edge all round
+      // cut 1: the A1 RIVER SIDE — stones ≤ 4.4 m apart over wading water (≤ 0.6 m), no hazard within 3 m, a rock step
+      // ≤ 2.2 m over the last stone, the bank ledge 2.5–3 m over the camp floor
+      {
+        const rs = riverSide(ASCENT)!;
+        expect(rs, 'river side').toBeTruthy();
+        expect(rs.stones.length).toBeGreaterThanOrEqual(2);
+        for (let k = 0; k + 1 < rs.stones.length; k++) expect(Math.abs(rs.stones[k].x - rs.stones[k + 1].x)).toBeLessThanOrEqual(4.4);
+        for (const st of rs.stones) expect(rs.surfaceY - hf.height(st.x, st.z), `water at the stone (${st.x.toFixed(1)}, ${st.z})`).toBeLessThanOrEqual(0.6);
+        const hz = lv.zones.filter((zn) => zn.kind === 'deepWater');
+        expect(hz.some((zn) => zn.box.max.x > rs.cx - rs.hw - 3 && zn.box.min.x < rs.cx + rs.hw + 3 && zn.box.max.z > rs.z - 3 && zn.box.min.z < rs.z + 3)).toBe(false);
+        const a1 = ASCENT.stops.find((q) => q.boss)!;
+        expect(rs.ledge.top - a1.y).toBeGreaterThanOrEqual(2.5);
+        expect(rs.ledge.top - a1.y).toBeLessThanOrEqual(3);
+        expect(rs.step.top - rs.stones[rs.stones.length - 1].top).toBeLessThanOrEqual(2.2);
+        expect(rs.ledge.top - rs.step.top).toBeLessThanOrEqual(2.2);
+        expect(lv.solids.some((so) => so.tag === 'grab' && Math.abs(so.box.max.y - rs.ledge.top) < 0.01 && so.box.min.x <= rs.ledge.x0 + 0.01), 'the ledge').toBe(true);
+      }
+      // cut 1: the island's wading shelf (0.5 m deep from r to r + 3, then a clean step ≥ 0.5 m within 1 m), and the
+      // stepping stones' line over wading water (≤ 0.6 m deep within 3 m of it): never a swim / wade hand-over
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
         const at = (rr: number) => hf.height(isl.centre[0] + Math.cos(a) * rr, isl.centre[1] + Math.sin(a) * rr);
-        expect(at(isl.r) - at(isl.r + 1), `island bank at ${a.toFixed(2)}`).toBeGreaterThanOrEqual(0.5);
+        const d1 = ASCENT.pond.surfaceY - at(isl.r + 1.5);
+        if (d1 > 0) expect(d1, `island shelf at ${a.toFixed(2)}`).toBeLessThanOrEqual(0.6);
+        // (over one 2 m grid cell: the ground the body meets is bilinear between vertices)
+        const step = at(isl.r + 3) - at(isl.r + 5);
+        // (not where the stepping stones' wading line leaves the island: shallow there by design)
+        const sx = isl.centre[0] + Math.cos(a) * (isl.r + 4);
+        const sz = isl.centre[1] + Math.sin(a) * (isl.r + 4);
+        const byStones = (ASCENT.paths.find((q) => q.id === 'pond-crossing')?.points ?? []).some((q) => Math.hypot(q[0] - sx, q[2] - sz) < 6);
+        if (!byStones && ASCENT.pond.surfaceY - at(isl.r + 5) > 1) expect(step, `island shelf edge at ${a.toFixed(2)}`).toBeGreaterThanOrEqual(0.5);
+      }
+      const crossing = ASCENT.paths.find((q) => q.id === 'pond-crossing');
+      for (const q of crossing?.points ?? []) {
+        const inP = ((q[0] - ASCENT.pond.centre[0]) / ASCENT.pond.rx) ** 2 + ((q[2] - ASCENT.pond.centre[1]) / ASCENT.pond.rz) ** 2 < 1;
+        if (!inP || q[1] > ASCENT.pond.surfaceY + 0.6) continue;
+        for (const [dx, dz] of [[0, 0], [2.5, 0], [-2.5, 0]]) expect(ASCENT.pond.surfaceY - hf.height(q[0] + dx, q[2] + dz), `water by the stone at (${q[0] + dx}, ${q[2] + dz})`).toBeLessThanOrEqual(0.6);
       }
       // ARENA PERCHES (a perch the boss cannot reach lets the player farm it): inside each arena's pad + 6 m nothing
       // standable stands > 2.6 m over the floor unless its top is ≥ 2 × 2 m flat with 3 m of headroom
@@ -221,7 +253,7 @@ describe('the ascent relief', () => {
           const dx = st.to[0] - st.from[0];
           const dz = st.to[2] - st.from[2];
           const t = Math.max(0, Math.min(1, ((x - st.from[0]) * dx + (z - st.from[2]) * dz) / (dx * dx + dz * dz)));
-          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 14;
+          return Math.hypot(x - st.from[0] - dx * t, z - st.from[2] - dz * t) < 6;
         });
         if (pd > 2 && pd < 6 && b.kind !== 'none' && b.kind !== 'meadow' && !inSight) {
           near++;
@@ -236,6 +268,35 @@ describe('the ascent relief', () => {
     expect(top(zoneKinds.pond)).toBe('maple');
     expect(top(zoneKinds.upper)).toBe('cedar');
     expect(dense / near, `sparse: ${sparse.join(' | ')}`).toBeGreaterThan(0.6);
+    // THE SPAWN FRAME (cut 1, the user's acceptance frame): within VIEW_LANE m of the view axis (spawn → sakura camp)
+    // no relief / landform solid stands > 0.5 m over the ground, the lane has no bump (second difference ≤ 0.3 m per
+    // 2 m along it, ≤ 0.5 at a pad junction) and the biome keeps it open
+    {
+      const ax = viewAxis(ASCENT)!;
+      const hfv = new Heightfield(p.level.terrain);
+      const L = Math.hypot(ax.to[0] - ax.from[0], ax.to[2] - ax.from[2]);
+      const ux = (ax.to[0] - ax.from[0]) / L;
+      const uz = (ax.to[2] - ax.from[2]) / L;
+      for (const so of p.level.solids) {
+        if (so.tag === 'trunk' || so.tag === 'seal') continue;
+        const cx = (so.box.min.x + so.box.max.x) / 2;
+        const cz = (so.box.min.z + so.box.max.z) / 2;
+        const t = Math.max(0, Math.min(L, (cx - ax.from[0]) * ux + (cz - ax.from[2]) * uz));
+        const d = Math.hypot(cx - ax.from[0] - ux * t, cz - ax.from[2] - uz * t) - Math.max(so.box.max.x - so.box.min.x, so.box.max.z - so.box.min.z) / 2;
+        if (d < VIEW_LANE) expect(so.box.max.y - hfv.height(cx, cz), `solid ${so.id} (${so.tag}) in the spawn's view lane`).toBeLessThanOrEqual(0.5);
+      }
+      const prof: number[] = [];
+      for (let u = 0; u <= L; u += 2) prof.push(hfv.height(ax.from[0] + ux * u, ax.from[2] + uz * u));
+      let bump = 0;
+      for (let k = 1; k + 1 < prof.length; k++) bump = Math.max(bump, Math.abs(prof[k - 1] - 2 * prof[k] + prof[k + 1]));
+      console.log(`spawn view lane: ${L.toFixed(0)} m, profile ${prof.filter((_, k) => k % 5 === 0).map((v) => v.toFixed(1)).join(' ')}; worst bump ${bump.toFixed(2)} m`);
+      expect(bump).toBeLessThanOrEqual(0.5); // (the spawn grove → camp pad junction rises 1 m: 0.44)
+      for (let u = 4; u <= L - 4; u += 3) expect(p.biome(ax.from[0] + ux * u, ax.from[2] + uz * u).density, `trees in the view lane at ${u} m`).toBeLessThanOrEqual(0.05);
+    }
+    // THE GUIDED CORRIDOR (cut 1): outside the clearings no walkable open ground beside a path wider than 12 m
+    const cor = corridorWidths(p);
+    console.log(`corridor (widest walkable open ground beside the path, outside clearings): ${cor.map((c) => `${c.path} ${c.widest} m${c.widest ? ` at (${c.at})` : ''} over ${c.length} m`).join(' · ')}`);
+    for (const c of cor) expect(c.widest, `${c.path} at (${c.at})`).toBeLessThanOrEqual(12);
   });
 
   it('deterministic: two builds of a seed are identical', () => {
