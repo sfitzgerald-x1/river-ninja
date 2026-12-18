@@ -96,7 +96,9 @@ describe('M2 motion', () => {
     const feints: number[] = [];
     let inFeint = false;
     let leaked = 0;
-    w.run(40, undefined, () => {
+    // the player strolls a slow figure (as in the motion strip): he circles, so feints happen
+    const stroll = (t: number) => ({ ...emptyInput(), move: { x: Math.sin(t * 0.7) * 0.6, y: Math.cos(t * 0.45) * 0.5 }, cameraYaw: 0 });
+    w.run(40, stroll, () => {
       const v = m.view() as { feint?: boolean; telegraph?: string; telegraphCommitted?: boolean };
       if (v.feint) {
         if (!inFeint) feints.push(w.sim.time);
@@ -106,8 +108,31 @@ describe('M2 motion', () => {
       inFeint = !!v.feint;
     });
     console.log(`[m2] feints in 40 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
+    expect(feints.length).toBeGreaterThan(0); // the fixture must actually exercise feints
     expect(leaked).toBe(0);
     for (let i = 1; i < feints.length; i++) expect(feints[i] - feints[i - 1]).toBeGreaterThanOrEqual(MASTER_AI.feintEvery - 1e-6);
+  });
+  it('S-b: two light hits at the start of a feint → the counter ENDS the feint (no frame with feint and a tell together)', () => {
+    const w = engaged(at(0, 0, 3.2));
+    const m = w.master as unknown as { feintStart: number; feintUntil: number; feintNext: number };
+    w.step();
+    m.feintStart = w.sim.time;
+    m.feintUntil = w.sim.time + MASTER_AI.feintTime;
+    m.feintNext = w.sim.time + 10;
+    w.step();
+    expect(w.master.view().feint).toBe(true);
+    hit(w, { damage: 1 });
+    hit(w, { damage: 1 });
+    let overlap = 0;
+    let counter = false;
+    for (let i = 0; i < steps(1); i++) {
+      w.step();
+      const v = w.master.view();
+      if (v.feint && (v.telegraph !== undefined || v.telegraphCommitted !== undefined)) overlap++;
+      if (v.telegraph !== undefined) counter = true;
+    }
+    expect(counter).toBe(true);
+    expect(overlap).toBe(0);
   });
   it('the shadow step stays avoidable: the real player rolls its cut over ≥ 8 contiguous frames (pressed from its tell)', () => {
     const ok: number[] = [];
@@ -296,5 +321,49 @@ describe('Sol review of 1592658', () => {
     expect(w.events('bossDisengaged').length).toBeGreaterThanOrEqual(1);
     void (null as unknown as ShogunMaster);
     void distXZ;
+  });
+});
+
+describe('M2.1 view hints', () => {
+  // contract: turnDir is ACTOR-RELATIVE (-1 = toward his own left, +1 = toward his own right). He spawns at (0, 0, 6) facing
+  // −Z (yaw π): his right is +X (rightFromYaw), his left −X.
+  for (const [side, x, want] of [['left', -2.6, -1], ['right', 2.6, 1]] as const) {
+    it(`turning toward his own ${side} reports turnDir ${want}`, () => {
+      const w = engaged(at(x, 0, 6));
+      let first = 0;
+      for (let i = 0; i < steps(1.5) && first === 0; i++) {
+        w.step();
+        first = w.master.view().turnDir ?? 0;
+      }
+      expect(first).toBe(want);
+    });
+  }
+});
+
+describe('M2.1 pressure', () => {
+  it('a player STRAFING at full run input (no roll) is cut by at least one blow in ≥ 12 of 20 chains', () => {
+    let landed = 0;
+    const per: string[] = [];
+    for (let k = 0; k < 20; k++) {
+      const dist = 2.3 + (k % 5) * 0.15;
+      const side = k % 2 ? 1 : -1;
+      const w = setupReal(at(0, 0, 6 - dist));
+      w.run(0.05);
+      engage(w);
+      const m = w.master as unknown as { debugStartAttack(kind: string, c: unknown): boolean };
+      expect(m.debugStartAttack('chain', w.ctx())).toBe(true);
+      const t0 = w.sim.time;
+      const strafe = () => {
+        const p = w.player.pos;
+        const b = w.master.pos;
+        return { ...emptyInput(), move: { x: side, y: 0 }, cameraYaw: Math.atan2(b.x - p.x, b.z - p.z) };
+      };
+      w.run(M.chain.telegraph + 1.4, strafe);
+      const hits = w.events('hit', (p) => p.attackerId === MASTER_ID && p.targetId === w.player.id).filter((e) => e.time >= t0);
+      if (hits.length) landed++;
+      per.push(String(hits.length));
+    }
+    console.log(`[m2] strafing chains landing ≥ 1 cut: ${landed} / 20 (${per.join(' ')})`);
+    expect(landed).toBeGreaterThanOrEqual(12);
   });
 });

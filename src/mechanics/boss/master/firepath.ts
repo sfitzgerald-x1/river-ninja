@@ -7,7 +7,6 @@
 import type { SimContext } from '../../../core/contract';
 import type { Vec3 } from '../../../core/math';
 import { clamp } from '../../../core/math';
-import { bodyBox } from '../../../core/physics';
 import { fireField } from '../../shared/fire';
 import { MOVE } from '../../shared/tuning';
 
@@ -37,9 +36,12 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   const cz = (j: number) => r.z0 + (j + 0.5) * step;
   const groundY = new Float64Array(nx * nz);
   const burnt = new Uint8Array(nx * nz);
+  // the CANDIDATE is tested before any start exemption: an already-burning player may walk out of his existing patch,
+  // but new fire is never "safe" to start in — a candidate over his own feet leaves no route
+  if (o.candidate && Math.hypot(from.x - o.candidate.pos.x, from.z - o.candidate.pos.z) <= o.candidate.radius + hw) return false;
   const burnsAt = (x: number, y: number, z: number) => {
-    if (Math.hypot(x - from.x, z - from.z) <= free0) return false;
     if (o.candidate && Math.hypot(x - o.candidate.pos.x, z - o.candidate.pos.z) <= o.candidate.radius + hw) return true;
+    if (Math.hypot(x - from.x, z - from.z) <= free0) return false;
     return fire.burns(ctx, { x, y, z }, 'player');
   };
   for (let i = 0; i < nx; i++)
@@ -68,7 +70,10 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
       min: { x: Math.min(cx(ai), cx(bi)) - hw, y: y0, z: Math.min(cz(aj), cz(bj)) - hw },
       max: { x: Math.max(cx(ai), cx(bi)) + hw, y: y0 + 1.3, z: Math.max(cz(aj), cz(bj)) + hw },
     };
-    return ctx.physics.isFree(box);
+    if (!ctx.physics.isFree(box)) return false;
+    // a hazard is not a route: the player's footprint along the edge must touch no kill volume / deep water
+    const foot = { min: { x: box.min.x, y: Math.min(ya, yb, gm), z: box.min.z }, max: { x: box.max.x, y: Math.max(ya, yb) + 1.6, z: box.max.z } };
+    return !ctx.physics.inZone(foot, 'killVolume') && !ctx.physics.inZone(foot, 'deepWater');
   };
   const cell = (x: number, z: number) => clamp(Math.floor((x - r.x0) / step), 0, nx - 1) * nz + clamp(Math.floor((z - r.z0) / step), 0, nz - 1);
   const start = cell(from.x, from.z);
@@ -81,7 +86,7 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   let tail = 0;
   q[tail++] = start;
   seen[start] = 1;
-  burnt[start] = 0; // the player stands where he stands
+  burnt[start] = 0; // the player stands where he stands (in an EXISTING patch he may walk out; the candidate was checked above)
   while (head < tail) {
     const k = q[head++];
     const i = Math.floor(k / nz);
@@ -102,6 +107,5 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
       q[tail++] = kk;
     }
   }
-  void bodyBox;
   return false;
 }

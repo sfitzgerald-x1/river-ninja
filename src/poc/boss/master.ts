@@ -60,7 +60,7 @@ let sim: Sim;
 let gates: GateController;
 let player: Player;
 let master: ShogunMaster;
-let debug = true;
+let debug = !MOTION;
 let greybox = false;
 const prevPos = new Map<number, Vec3>();
 const log: { text: string; t: number }[] = [];
@@ -94,6 +94,8 @@ stage.scene.add(gateMesh);
 
 function reset(): void {
   level = templeHall();
+  // the motion strip shows the motion: no ceiling slab or beams between the camera and the fight
+  if (MOTION) level.solids = level.solids.filter((sd) => sd.tag !== 'ceiling' && sd.tag !== 'beam');
   level.spawns.enemies = [masterSpawn()];
   sim = new Sim(level);
   gates = new GateController(sim);
@@ -417,8 +419,12 @@ const loop = new Loop({
     cam.shake = vfx.shakeOffset();
     const pv = views.find((v) => v.id === player.id);
     if (MOTION) {
-      cam.position = { x: 0, y: 8.0, z: -11.5 }; // one fixed high camera under the ceiling slab (8.6 m), south wall
-      cam.target = { x: 0, y: 0, z: 2.5 };
+      // one fixed high camera ANGLE, centred on the pair (both stay in the middle of the frame); no HUD in the strip
+      const mv = views.find((v) => v.id === master.id);
+      const mid = pv && mv ? { x: (pv.pos.x + mv.pos.x) / 2, y: 0, z: (pv.pos.z + mv.pos.z) / 2 } : { x: 0, y: 0, z: 0 };
+      cam.target = { x: mid.x, y: 1.0, z: mid.z };
+      // inside the hall (no wall between the camera and the pair), looking steeply down
+      cam.position = { x: Math.max(-16, Math.min(16, mid.x)), y: 12.5, z: Math.max(-11, mid.z - 5.5) };
     } else if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     const projectiles = sim.projectiles.map((p) => p.view());
@@ -437,11 +443,11 @@ const loop = new Loop({
     fx.visible = debug;
     if (debug) drawFx();
     world.update();
-    hud.update(frameDt, buildHudView(sim.actors, player, false));
+    if (!MOTION) hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();
     vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
-    hud.draw(ctx, stage.width, stage.height, t, stage.project);
+    if (!MOTION) hud.draw(ctx, stage.width, stage.height, t, stage.project);
     if (debug) drawDebugText(ctx);
   },
 });

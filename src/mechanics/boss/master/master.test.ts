@@ -274,6 +274,8 @@ describe('fire (phase 2+)', () => {
     until(w, () => m.debug().state === 'idle', 3);
     m.debugStartAttack('fire', w.ctx());
     w.run(2.5);
+    // (a patch is never lit over the player's own feet — B2': new fire is not "safe" to start in — so light one aside)
+    (m as unknown as { ignite(c: unknown, at: unknown): void }).ignite(w.ctx(), at(9, 0, -8));
     expect(m.debug().firePatches).toBeGreaterThan(0);
     Object.assign(w.player.pos, { x: 0, y: 0, z: -26 });
     w.run(MASTER_AI.leashTime + 0.5);
