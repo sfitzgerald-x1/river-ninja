@@ -21,6 +21,7 @@ class MemStorage implements SaveStorage {
   readonly map = new Map<string, string>();
   reads = 0;
   writes = 0;
+  /** Writes that touched another session's key (must stay 0 for plain saves). */
   getItem(k: string): string | null {
     this.reads++;
     return this.map.get(k) ?? null;
@@ -33,7 +34,36 @@ class MemStorage implements SaveStorage {
     this.writes++;
     this.map.delete(k);
   }
+  get length(): number {
+    return this.map.size;
+  }
+  key(i: number): string | null {
+    return [...this.map.keys()][i] ?? null;
+  }
 }
+
+/** Storage that throws on everything (private mode / blocked / quota). */
+const brokenStorage: SaveStorage = {
+  getItem: () => {
+    throw new Error('SecurityError');
+  },
+  setItem: () => {
+    throw new Error('QuotaExceededError');
+  },
+  removeItem: () => {
+    throw new Error('SecurityError');
+  },
+  get length(): number {
+    throw new Error('SecurityError');
+  },
+  key: () => {
+    throw new Error('SecurityError');
+  },
+};
+
+const fresh0 = (over: Partial<RunSave> = {}) => sample({ time: 11, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [], ...over });
+/** What a brand-new page would resume. */
+const resumeOf = (mem: MemStorage) => new RunStore(mem, KEY, false, () => 0, 'probe').load();
 
 const KEY = { level: 'ascent', seed: 3 };
 function sample(over: Partial<RunSave> = {}): RunSave {
@@ -91,13 +121,12 @@ describe('run save', () => {
   it('round-trips: serialize then parse gives the same run', () => {
     const s = sample();
     const back = parseSave(serializeSave(s), KEY);
-    expect(back).toEqual({ ...s, rev: 0, session: '' }); // (rev / session are stamped by the store)
-    // through the store
+    expect(back).toEqual({ ...s, rev: 0, session: '', runId: 'legacy', floor: 0 }); // (stamped by the store)
     const mem = new MemStorage();
-    const store = new RunStore(mem, KEY, false, () => 1234);
+    const store = new RunStore(mem, KEY, false, () => 1234, 'tab-A');
     expect(store.write(s)).toBe(true);
-    expect(mem.map.has(saveKey(KEY))).toBe(true);
-    expect(store.load()).toEqual({ ...s, savedAt: 1234, rev: 1, session: store.session });
+    expect([...mem.map.keys()]).toEqual([`${saveKey(KEY)}.tab-A`]); // its own key only
+    expect(resumeOf(mem)).toEqual({ ...s, savedAt: 1234, rev: 1, session: 'tab-A', runId: store.runId, floor: 0 });
   });
 
   it('rejects another level / seed, another version and corrupt data', () => {
@@ -110,12 +139,25 @@ describe('run save', () => {
     expect(parseSave(null, KEY)).toBeNull();
   });
 
-  it('the key follows the level and seed the page loads', () => {
+  it('the key follows the level and seed the page loads; other levels / seeds are never read', () => {
     expect(levelKey(new URLSearchParams(''))).toEqual({ level: 'valley', seed: 0 });
     expect(levelKey(new URLSearchParams('level=ascent'))).toEqual({ level: 'ascent', seed: 1 });
     expect(levelKey(new URLSearchParams('level=ascent&seed=5'))).toEqual({ level: 'ascent', seed: 5 });
     expect(levelKey(new URLSearchParams('test=1'))).toEqual({ level: 'test', seed: 0 });
     expect(saveKey({ level: 'ascent', seed: 5 })).not.toBe(saveKey({ level: 'ascent', seed: 6 }));
+    const mem = new MemStorage();
+    new RunStore(mem, { level: 'ascent', seed: 33 }, false, () => 0, 'x').write({ ...sample(), seed: 33 });
+    expect(resumeOf(mem)).toBeNull(); // seed 33's key (prefix-alike) is not seed 3's
+  });
+
+  it('a pre-session save (the old shared key) still resumes, and is dropped once this session saves', () => {
+    const mem = new MemStorage();
+    mem.map.set(saveKey(KEY), serializeSave(sample({ time: 40 })));
+    const s = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    expect(s.load()?.time).toBe(40);
+    s.write(sample({ time: 41 }));
+    expect(mem.map.has(saveKey(KEY))).toBe(false);
+    expect(resumeOf(mem)?.time).toBe(41);
   });
 
   it('practice starts never read or write the save', () => {
@@ -123,45 +165,68 @@ describe('run save', () => {
     expect(isPractice(new URLSearchParams('at=nonsense'))).toBe(true);
     expect(isPractice(new URLSearchParams('level=ascent'))).toBe(false);
     const mem = new MemStorage();
-    mem.map.set(saveKey(KEY), serializeSave(sample()));
+    mem.map.set(`${saveKey(KEY)}.real`, serializeSave(sample()));
     const store = new RunStore(mem, KEY, true);
     mem.reads = 0;
     mem.writes = 0;
     expect(store.load()).toBeNull();
     expect(store.write(sample())).toBe(false);
     store.clear();
+    expect(store.finish()).toBe(false);
     expect(store.active).toBe(false);
     expect(mem.reads).toBe(0);
     expect(mem.writes).toBe(0);
-    expect(mem.map.has(saveKey(KEY))).toBe(true); // the real run's save is untouched
+    expect(mem.map.size).toBe(1); // the real run's save is untouched
   });
 
-  it('a victory clears the save and nothing writes it back', () => {
+  it('a victory clears the run it owns and nothing writes it back', () => {
     const mem = new MemStorage();
-    const store = new RunStore(mem, KEY, false);
+    const store = new RunStore(mem, KEY, false, () => 0, 'tab-A');
     const bus = new EventBus<GameEvents>();
     const run = new RunTracker(bus, () => 1, () => '', () => 0, 2, { resumeOnDeath: true });
-    bus.on('runEnd', (e) => e.result.completed && store.clear());
+    bus.on('runEnd', (e) => e.result.completed && store.finish());
     run.start();
     run.restore({ time: 100, kills: 5, deaths: 1, bosses: 3, counted: [] });
     store.write(sample());
-    expect(mem.map.has(saveKey(KEY))).toBe(true);
+    expect(resumeOf(mem)).not.toBeNull();
     bus.emit('bossDefeated', { enemyId: 9, fortId: 4, boss: 'shogun' });
     run.step(1 / 60);
     expect(run.view().state).toBe('won');
-    expect(new RunStore(mem, KEY, false).load()).toBeNull(); // cleared: a tombstone, no run
-    expect(readRecord(mem.map.get(saveKey(KEY)) ?? null, KEY).kind).toBe('cleared');
+    expect(resumeOf(mem)).toBeNull(); // cleared: a tombstone, no run
+    expect(readRecord(mem.map.get(store.ownKey) ?? null, KEY).kind).toBe('cleared');
     expect(store.write({ ...sample(), time: 999 })).toBe(false); // the pagehide after the victory
-    expect(new RunStore(mem, KEY, false).load()).toBeNull();
+    expect(resumeOf(mem)).toBeNull();
   });
 
-  it('?newrun clears without closing; the New run button closes', () => {
+  it('a stale victory never erases the active run (the reviewer repro), before or after the storage event', () => {
+    for (const eventFirst of [false, true]) {
+      const mem = new MemStorage();
+      const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+      a.write(fresh0()); // A: 11 s
+      const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
+      expect(b.load()?.time).toBe(11); // B loads A's 11 s save
+      const ahead = sample({ time: 100, bosses: 1, beaten: [{ fortId: 1, boss: 'banditKing' }], rung: [], shrine: 4, shrines: [4] });
+      a.write(ahead); // A advances to 100 s
+      if (eventFirst) b.observe(a.ownKey, mem.map.get(a.ownKey)!);
+      expect(b.finish()).toBe(false); // B wins: a stale victory writes no tombstone
+      expect(resumeOf(mem)).toMatchObject({ time: 100, bosses: 1, shrine: 4 });
+      expect(a.write({ ...ahead, time: 101 })).toBe(true); // and A plays on
+      expect(resumeOf(mem)?.time).toBe(101);
+    }
+  });
+
+  it('?newrun is an unconditional fresh start that keeps saving; the New run button closes', () => {
     const mem = new MemStorage();
-    mem.map.set(saveKey(KEY), serializeSave(sample()));
-    const a = new RunStore(mem, KEY, false);
+    const old = new RunStore(mem, KEY, false, () => 0, 'tab-old');
+    old.write(sample({ time: 500 })); // a far-along run in another tab
+    const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    expect(a.load()?.time).toBe(500);
     a.clear(false);
-    expect(a.load()).toBeNull();
-    expect(a.write(sample())).toBe(true);
+    expect(resumeOf(mem)).toBeNull();
+    expect(a.write(fresh0({ time: 0.5 }))).toBe(true);
+    expect(resumeOf(mem)?.time).toBe(0.5); // the new run, not the old far-along one
+    expect(old.write(sample({ time: 501 }))).toBe(true); // the old tab (no event yet) writes only its own key …
+    expect(resumeOf(mem)?.time).toBe(0.5); // … and that record is dead: below the new run's floor
     a.clear();
     expect(a.write(sample())).toBe(false);
   });
@@ -169,12 +234,12 @@ describe('run save', () => {
   it('an unload flush right after an event save still lands a changed snapshot; identical snapshots are deduped', () => {
     let t = 0;
     const mem = new MemStorage();
-    const store = new RunStore(mem, KEY, false, () => t);
+    const store = new RunStore(mem, KEY, false, () => t, 'tab-A');
     expect(store.write(sample())).toBe(true); // the event save (a shrine, say)
     t = 900; // a reload 900 ms later: newer clock, one more kill, one more spent pickup
     const newer = sample({ time: 735.4, kills: 42, counted: [101, 102, 140, 201, 202], spent: [3, 9, 11] });
     expect(store.write(newer)).toBe(true);
-    expect(store.load()).toMatchObject({ time: 735.4, kills: 42, spent: [3, 9, 11] });
+    expect(resumeOf(mem)).toMatchObject({ time: 735.4, kills: 42, spent: [3, 9, 11] });
     mem.writes = 0;
     t = 950;
     expect(store.write(newer)).toBe(false); // pagehide after visibility-hidden: nothing changed, nothing rewritten
@@ -182,80 +247,100 @@ describe('run save', () => {
     expect(store.write({ ...newer, time: 735.5 })).toBe(true);
   });
 
-  it('two tabs: a stale tab unload never rolls the save back (the reviewer repro)', () => {
+  it('two tabs: a stale tab unload never rolls the run back', () => {
     const mem = new MemStorage();
     const stale = new RunStore(mem, KEY, false, () => 0, 'tab-A');
     const live = new RunStore(mem, KEY, false, () => 0, 'tab-B');
     expect(stale.load()).toBeNull();
-    expect(stale.write(sample({ time: 11, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
-    // tab B opens the run and plays on: 100 s, the first boss, a shrine
+    stale.write(fresh0());
     expect(live.load()?.time).toBe(11);
     const ahead = sample({ time: 100, bosses: 1, beaten: [{ fortId: 1, boss: 'banditKing' }], rung: [], shrine: 4, shrines: [4] });
-    expect(live.write(ahead)).toBe(true);
-    // tab A unloads with its old snapshot: refused, and A turns stale
-    expect(stale.write(sample({ time: 11.5, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(false);
-    expect(stale.isStale).toBe(true);
-    expect(new RunStore(mem, KEY, false).load()).toMatchObject({ time: 100, bosses: 1, shrine: 4 });
-    // the live tab keeps saving
+    live.write(ahead);
+    stale.write(fresh0({ time: 11.5 })); // its unload: its own key only
+    expect(resumeOf(mem)).toMatchObject({ time: 100, bosses: 1, shrine: 4 });
     expect(live.write({ ...ahead, time: 120 })).toBe(true);
+    expect(resumeOf(mem)?.time).toBe(120);
   });
 
-  it('two tabs: a stale tab never resurrects a cleared run (victory / New run tombstone)', () => {
+  it("forced interleavings between B's read and set cannot lose A's revision (no shared key is ever written)", () => {
+    // A saves between B's read and B's set
     const mem = new MemStorage();
     const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
+    a.write(sample({ time: 50 }));
     const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
-    expect(a.write(sample({ time: 50 }))).toBe(true);
-    expect(b.load()?.time).toBe(50);
-    expect(a.load()?.time).toBe(50);
-    b.clear(); // tab B wins the run: the save is cleared (tombstone)
-    expect(new RunStore(mem, KEY, false).load()).toBeNull();
-    expect(a.write(sample({ time: 60 }))).toBe(false); // tab A's pagehide
-    expect(a.isStale).toBe(true);
-    expect(new RunStore(mem, KEY, false).load()).toBeNull();
-    // a save removed outright (no tombstone) after A read it is not recreated either
+    b.load(); // B's read
+    const aRev2 = sample({ time: 90, bosses: 2 });
+    a.write(aRev2); // A's rev 2 lands
+    b.write(sample({ time: 60 })); // B's set
+    expect(parseSave(mem.map.get(a.ownKey)!, KEY)).toMatchObject({ rev: 2, time: 90 }); // A's revision intact
+    expect(resumeOf(mem)?.time).toBe(90);
+    // A clears between B's read and B's set
     const mem2 = new MemStorage();
-    const c = new RunStore(mem2, KEY, false, () => 0, 'tab-C');
-    c.write(sample({ time: 5 }));
-    mem2.map.clear();
-    expect(c.write(sample({ time: 6 }))).toBe(false);
-    // but a NEW page after the clear (it read the tombstone) starts a fresh run that saves
-    const fresh = new RunStore(mem, KEY, false, () => 0, 'tab-D');
-    expect(fresh.load()).toBeNull();
-    expect(fresh.write(sample({ time: 1, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
-    // ?newrun clears with a tombstone and keeps saving in this tab; the old tab cannot write over the new run
-    const old = new RunStore(mem, KEY, false, () => 0, 'tab-E');
-    expect(old.load()?.time).toBe(1);
-    const newrun = new RunStore(mem, KEY, false, () => 0, 'tab-F');
-    newrun.load();
-    newrun.clear(false);
-    expect(newrun.write(sample({ time: 0.5, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(true);
-    expect(old.write(sample({ time: 2, bosses: 0, beaten: [], rung: [], shrine: null, shrines: [] }))).toBe(false);
-    expect(new RunStore(mem, KEY, false).load()?.time).toBe(0.5);
+    const a2 = new RunStore(mem2, KEY, false, () => 0, 'tab-A');
+    a2.write(sample({ time: 50 }));
+    const b2 = new RunStore(mem2, KEY, false, () => 0, 'tab-B');
+    b2.load();
+    expect(a2.finish()).toBe(true); // A owns the run: its victory clears it
+    b2.write(sample({ time: 70 })); // B's late set (its own key, under the old floor)
+    expect(readRecord(mem2.map.get(a2.ownKey)!, KEY).kind).toBe('cleared'); // A's tombstone intact
+    expect(resumeOf(mem2)).toBeNull(); // the cleared run stays cleared
   });
 
-  it('the storage event makes a stale tab stale at once; its own writes do not', () => {
+  it('the storage event makes a tab stale when another tab is further along or cleared; never for its own key', () => {
     const mem = new MemStorage();
     const a = new RunStore(mem, KEY, false, () => 0, 'tab-A');
-    const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
     let staleCalls = 0;
     a.onStale = () => staleCalls++;
     a.write(sample({ time: 10 }));
-    a.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!); // (its own write echoed): nothing
+    a.observe(a.ownKey, mem.map.get(a.ownKey)!); // its own write echoed: nothing
     expect(a.isStale).toBe(false);
+    const b = new RunStore(mem, KEY, false, () => 0, 'tab-B');
     b.load();
-    b.write(sample({ time: 20 }));
-    a.observe('some.other.key', mem.map.get(saveKey(KEY))!);
+    b.write(sample({ time: 5 })); // behind A on the same run: A stays live
+    a.observe(b.ownKey, mem.map.get(b.ownKey)!);
     expect(a.isStale).toBe(false);
-    a.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!);
+    a.observe('some.other.key', mem.map.get(b.ownKey)!);
+    expect(a.isStale).toBe(false);
+    b.write(sample({ time: 20 })); // ahead of A
+    a.observe(b.ownKey, mem.map.get(b.ownKey)!);
     expect(a.isStale).toBe(true);
     expect(staleCalls).toBe(1);
     expect(a.active).toBe(false);
-    // a tombstone from another tab, delivered by the event
+    // a tombstone from another tab
     const c = new RunStore(mem, KEY, false, () => 0, 'tab-C');
     c.load();
     b.clear();
-    c.observe(saveKey(KEY), mem.map.get(saveKey(KEY))!);
+    c.observe(b.ownKey, mem.map.get(b.ownKey)!);
     expect(c.isStale).toBe(true);
+  });
+
+  it('loading garbage-collects dead records and superseded tombstones of other sessions', () => {
+    const mem = new MemStorage();
+    const old = new RunStore(mem, KEY, false, () => 0, 'tab-old');
+    old.write(sample({ time: 300 }));
+    const clearer = new RunStore(mem, KEY, false, () => 0, 'tab-clear');
+    clearer.load();
+    clearer.clear(); // New run
+    const next = new RunStore(mem, KEY, false, () => 0, 'tab-next');
+    expect(next.load()).toBeNull();
+    expect(mem.map.has(old.ownKey)).toBe(false); // dead: collected
+    expect(mem.map.has(clearer.ownKey)).toBe(true); // the newest clear stays until a live run carries its floor
+    next.write(fresh0());
+    new RunStore(mem, KEY, false, () => 0, 'tab-later').load();
+    expect(mem.map.has(clearer.ownKey)).toBe(false);
+    expect(resumeOf(mem)?.time).toBe(11);
+  });
+
+  it('private mode / quota failures never crash: the run just goes unsaved', () => {
+    const s = new RunStore(brokenStorage, KEY, false, () => 0, 'tab-A');
+    expect(s.load()).toBeNull();
+    expect(s.write(sample())).toBe(false);
+    expect(() => s.clear(false)).not.toThrow();
+    expect(() => s.finish()).not.toThrow();
+    expect(() => s.observe(s.ownKey, 'x')).not.toThrow();
+    const none = new RunStore(null, KEY, false);
+    expect(none.load()).toBeNull();
+    expect(none.write(sample())).toBe(false);
   });
 
   it('a save whose boss count disagrees with its beaten forts is normalised (bosses = what the beaten forts prove)', () => {

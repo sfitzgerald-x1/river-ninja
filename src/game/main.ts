@@ -3,7 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { AbilityId, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
+import type { AbilityId, Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -21,7 +21,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, resolveResumePose, retireGroups, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -142,7 +142,7 @@ const endClock = new EndClock();
 // the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
 // Same clock as the HUD's fade (the render frame deltas), so a stalled frame can't show the link before the score.
 sim.events.on('runEnd', (e) => {
-  if (e.result.completed) store.clear(); // a completed run is over: the next visit starts fresh
+  if (e.result.completed) store.finish(); // a completed run is over (only if this tab still owns it): the next visit starts fresh
   runEnded = true;
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
@@ -338,11 +338,12 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
     if (enemyId !== undefined) disengage.push({ fortId: g.fortId, enemyId });
   }
   if (!spawnIds.size) return;
-  // each living member retires first (Actor.retire, contract #196: bosses release tokens, cut projectiles and fire, and
-  // emit bossDisengaged themselves); an engaged boss without retire gets bossDisengaged from us (gate opens, bar clears)
+  // every selected actor retires first (Actor.retire: bosses release tokens, cut projectiles and fire, and emit
+  // bossDisengaged themselves; a vanished phantom unhooks too), then all are removed, then the groups spawn fresh, all
+  // in this call (no sim step in between). An engaged boss WITHOUT retire gets bossDisengaged from us.
   const ctx = sim.context(si, FIXED_DT);
   const squads = squadsOf(sim.physics);
-  const gone = retireGroups<SimContext>(sim.actors, spawnIds, groupIds, disengage, ctx, {
+  replaceGroups<SimContext, Actor>(sim, spawnIds, groupIds, disengage, ctx, {
     release: (id) => {
       for (const sq of squads) {
         sq.release(id); // no token stays held by a body that left the sim
@@ -350,9 +351,8 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
       }
     },
     emitDisengage: (d) => sim.events.emit('bossDisengaged', d),
+    spawnFresh: () => components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } }))),
   });
-  sim.actors = sim.actors.filter((a) => !gone.has(a.id));
-  components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } })));
 }
 
 /** After the death beat: back at the last shrine reached (or the run's spawn), abilities kept, fully restored. */

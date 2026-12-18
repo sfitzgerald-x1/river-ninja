@@ -214,11 +214,12 @@ export interface RetiringActor<C> {
 }
 
 /**
- * Retire fort groups for a resume (Mechanics Lead amendment + Actor.retire): every LIVING member of the groups (spawn
- * ids, and runtime reinforcements carrying a group id) gets `retire(ctx)` first; `release(id)` then drops each removed
- * id's squad tokens; an engaged boss that did not retire itself (no `retire`, or not alive) gets `bossDisengaged` from
- * `emitDisengage`, so its gate opens and the boss bar clears — never twice. Returns the ids to remove from the sim; the
- * caller removes them and spawns the fresh group.
+ * Retire fort groups for a resume (Mechanics Lead amendment + Actor.retire): EVERY actor selected for removal (the
+ * groups' spawn ids, and runtime reinforcements carrying a group id) gets `retire(ctx)` exactly once, whatever its
+ * `alive()` says — a vanished phantom or Hollow Ronin is bodyless (`alive()` false) with HP left and must still unhook;
+ * `retire` is idempotent and a no-op on the dead. Then `release(id)` drops each removed id's squad tokens. The game's
+ * fallback `bossDisengaged` goes only to an engaged boss with NO `retire` method (or no longer in the sim): a boss with
+ * `retire` disengages itself, never twice. Returns the ids to remove from the sim.
  */
 export function retireGroups<C>(
   actors: readonly RetiringActor<C>[],
@@ -229,14 +230,30 @@ export function retireGroups<C>(
   hooks: { release(id: number): void; emitDisengage(e: { fortId: number; enemyId: number }): void },
 ): Set<number> {
   const gone = new Set(groupActorIds(actors, spawnIds, groupIds));
-  const retired = new Set<number>();
-  for (const a of actors) {
-    if (!gone.has(a.id) || !a.alive() || !a.retire) continue;
-    a.retire(ctx);
-    retired.add(a.id);
-  }
+  for (const a of actors) if (gone.has(a.id)) a.retire?.(ctx);
   for (const id of gone) hooks.release(id);
-  for (const e of engaged) if (!retired.has(e.enemyId)) hooks.emitDisengage(e);
+  for (const e of engaged) {
+    const boss = actors.find((a) => a.id === e.enemyId);
+    if (!boss?.retire) hooks.emitDisengage(e);
+  }
+  return gone;
+}
+
+/**
+ * The whole group swap of a resume, synchronously, so no sim step can run in between: retire all, remove all from
+ * `host.actors`, then `spawnFresh()` the groups as at load.
+ */
+export function replaceGroups<C, A extends RetiringActor<C>>(
+  host: { actors: A[] },
+  spawnIds: ReadonlySet<number>,
+  groupIds: ReadonlySet<number>,
+  engaged: readonly { fortId: number; enemyId: number }[],
+  ctx: C,
+  hooks: { release(id: number): void; emitDisengage(e: { fortId: number; enemyId: number }): void; spawnFresh(): void },
+): Set<number> {
+  const gone = retireGroups(host.actors, spawnIds, groupIds, engaged, ctx, hooks);
+  host.actors = host.actors.filter((a) => !gone.has(a.id));
+  hooks.spawnFresh();
   return gone;
 }
 

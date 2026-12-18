@@ -3,7 +3,7 @@ import type { Checkpoint, Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { terrainFromFn } from '../core/terrain';
-import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
+import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
 
 /** Flat ground at y 0 (x, z in −40..40), a kill volume pit at x 10..20, a 3 m crate at x −10. */
 function flatLevel(checkpoints: Checkpoint[] = []): Level {
@@ -136,7 +136,7 @@ describe('fort group respawn', () => {
     expect(ids).toEqual([500, 501, 10_007]);
   });
 
-  it('retire is called on each LIVING member before removal; an engaged boss that retires is not disengaged twice', () => {
+  it('retire is called on EVERY selected member before removal (alive or not); an engaged boss that retires is not disengaged twice', () => {
     const log: string[] = [];
     const mk = (id: number, groupId: number, alive = true, retires = true, faction = 'enemy'): RetiringActor<string> => ({
       id,
@@ -149,7 +149,7 @@ describe('fort group respawn', () => {
       mk(1, 0, true, true, 'player'),
       mk(500, 50), // the engaged boss: retires (and emits bossDisengaged itself)
       mk(501, 50),
-      mk(502, 50, false), // a dead henchman: removed, not retired
+      mk(502, 50, false), // a dead henchman: retire is a no-op for it, but it is called (idempotent)
       mk(10_007, 50), // a reinforcement
       mk(600, 60, true, false), // an engaged legacy boss WITHOUT retire: the game disengages it
       mk(101, 1), // an ordinary squad: untouched
@@ -160,12 +160,63 @@ describe('fort group respawn', () => {
     });
     expect([...gone].sort((a, b) => a - b)).toEqual([500, 501, 502, 600, 10_007]);
     // every retire happens before any removal step (release), with the sim context
-    expect(log.filter((l) => l.startsWith('retire'))).toEqual(['retire 500 CTX', 'retire 501 CTX', 'retire 10007 CTX']);
+    expect(log.filter((l) => l.startsWith('retire'))).toEqual(['retire 500 CTX', 'retire 501 CTX', 'retire 502 CTX', 'retire 10007 CTX']);
     const lastRetire = Math.max(...log.map((l, i) => (l.startsWith('retire') ? i : -1)));
     const firstRelease = log.findIndex((l) => l.startsWith('release'));
     expect(lastRetire).toBeLessThan(firstRelease);
     // the retiring boss disengages itself: the game only disengages the one without retire
     expect(log.filter((l) => l.startsWith('disengage'))).toEqual(['disengage 2']);
     expect(log.some((l) => l.includes(' 1 ') || l.endsWith(' 101') || l === 'retire 1 CTX')).toBe(false);
+  });
+
+  it('a vanished phantom (alive() false, HP left) gets retire exactly once before removal; a vanished engaged Ronin is not double-disengaged', () => {
+    const log: string[] = [];
+    const body = (id: number, groupId: number, hp: number, vanished: boolean) => ({
+      id,
+      faction: 'enemy',
+      groupId,
+      hp: () => hp,
+      alive: () => !vanished && hp > 0, // bodyless while vanished
+      retire: () => void log.push(`retire ${id}`),
+    });
+    const actors = [body(700, 70, 360, true) /* the Hollow Ronin mid-vanish, engaged */, body(701, 70, 40, true) /* a vanished phantom */, body(702, 70, 40, false)];
+    const gone = retireGroups(actors, new Set([700, 701, 702]), new Set([70]), [{ fortId: 3, enemyId: 700 }], null, {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: (e) => void log.push(`disengage ${e.fortId}`),
+    });
+    expect([...gone].sort()).toEqual([700, 701, 702]);
+    expect(log.filter((l) => l === 'retire 701')).toHaveLength(1);
+    expect(log.indexOf('retire 701')).toBeLessThan(log.indexOf('release 701'));
+    expect(log.filter((l) => l === 'retire 700')).toHaveLength(1);
+    expect(log.some((l) => l.startsWith('disengage'))).toBe(false); // the Ronin has retire: it disengages itself
+    // an engaged boss that is no longer in the sim at all: the game's fallback disengage
+    const log2: string[] = [];
+    retireGroups([], new Set([800]), new Set(), [{ fortId: 4, enemyId: 800 }], null, { release: () => {}, emitDisengage: (e) => void log2.push(`disengage ${e.fortId}`) });
+    expect(log2).toEqual(['disengage 4']);
+  });
+
+  it('replaceGroups: retire all, remove all, spawn fresh, with no sim step in between', () => {
+    const log: string[] = [];
+    type A = { id: number; faction: string; groupId?: number; alive(): boolean; retire?(c: null): void; update(): void };
+    const mk = (id: number, groupId: number): A => ({
+      id,
+      faction: id === 1 ? 'player' : 'enemy',
+      groupId,
+      alive: () => true,
+      retire: () => void log.push(`retire ${id}`),
+      update: () => void log.push(`step ${id}`), // a sim step would call this
+    });
+    const host: { actors: A[] } = { actors: [mk(1, 0), mk(500, 50), mk(501, 50), mk(101, 1)] };
+    replaceGroups(host, new Set([500, 501]), new Set([50]), [], null, {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: () => void log.push('disengage'),
+      spawnFresh: () => {
+        log.push(`spawn (roster ${host.actors.map((a) => a.id).join(',')})`);
+        host.actors.push(mk(500, 50), mk(501, 50));
+      },
+    });
+    expect(log).toEqual(['retire 500', 'retire 501', 'release 500', 'release 501', 'spawn (roster 1,101)']);
+    expect(log.some((l) => l.startsWith('step'))).toBe(false);
+    expect(host.actors.map((a) => a.id)).toEqual([1, 101, 500, 501]);
   });
 });
