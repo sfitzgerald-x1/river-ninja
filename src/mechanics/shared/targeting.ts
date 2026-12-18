@@ -159,11 +159,16 @@ function isOblivious(a: Actor): boolean {
  *      throwAimConeDeg + atan(throwAimMargin / distance from the camera), capped at throwAimMaxDeg — a fixed cone plus
  *      a margin in metres, so a near enemy does not need a pixel-perfect aim. Best = smallest angle, strictly; the
  *      distance only breaks exact ties.
- *   2. NEAREST: else the nearest valid hostile ON SCREEN — in front of the camera within throwAutoScreenDegX /
- *      throwAutoScreenDegY of its aim (measured in the camera's own frame, so a steep pitch or a shoulder offset does
- *      not admit someone the HUD cannot mark) and within throwAutoConeDeg of the camera heading as seen from the
- *      player. Best = smallest distance from `origin`.
- * Valid: alive, hostile, within `range` of `origin` (the chest) and visible from `origin`. An enemy that has NOT
+ *   2. NEAREST: else the nearest valid hostile ON SCREEN — in front of the camera and inside the HUD projector's own
+ *      bounds (± THROW_SCREEN_NDC in both axes, from the view's `fovY` / `aspect` when the caller supplies them —
+ *      InputState carries them once core adds them — else throwAutoScreenDegX / Y, which are those bounds at a 60°
+ *      vertical FOV and 16:9), so a steep pitch, a shoulder offset or a narrow window never admits someone the HUD
+ *      cannot mark, and a wide one never hides someone it can; and within throwAutoConeDeg of the camera heading as
+ *      seen from the player. Best = smallest distance from `origin`.
+ * Valid: alive, hostile, within `range` of `origin` (the chest), visible from `origin`, and REACHABLE: no other living
+ * hostile's body stands within throwClearRadius of the straight line chest → chest (the fatter Fire bolt would burst
+ * on it, so the mark would name one enemy while R hit another; the body in the way is itself a candidate and, being
+ * nearer and close to the line, takes the pick). An enemy that has NOT
  * noticed the player (awareness 'unaware' / 'suspicious') is valid only in tier 1 and only within throwAutoUnawareDeg
  * of the aim ray: aim decides in stealth, a throw aimed past a patrol still flies where it is aimed.
  * STICKY: `prev` (last step's pick) is kept while it is valid in the SAME tier as the best candidate unless that
@@ -178,8 +183,41 @@ let _tier = 0; // of the last throwScore() call: 1 aim, 2 nearest, 0 not valid
 let _dist = 0; // …and its distance from the chest
 // the camera frame of the current pickThrowTarget call: unit aim, right, up; flat heading
 let _ax = 0, _ay = 0, _az = 1, _rx = 1, _rz = 0, _ux = 0, _uy = 1, _uz = 0, _hx = 0, _hz = 1; // prettier-ignore
+let _tanX = 1, _tanY = 0.5; // tangent of the on-screen half-angles of the current call // prettier-ignore
 const RANGE_EPS = 1e-6;
 const TIE = 1e-9;
+/** The HUD projector accepts a point while |NDC x|, |NDC y| ≤ this (core/three.ts `project`). */
+export const THROW_SCREEN_NDC = 1.2;
+
+/**
+ * Does another living hostile's body stand in the straight line `origin` → (cx, cy, cz) (the chest of `target`), within
+ * COMBAT.throwClearRadius of it? Bodies are treated as upright cylinders from their bounds; the last 0.5 m before the
+ * target is ignored (two enemies shoulder to shoulder do not hide each other). Allocation-free apart from bounds().
+ */
+function bodyInTheWay(ctx: SimContext, player: Actor, target: Actor, origin: Vec3, cx: number, cy: number, cz: number): boolean {
+  const dx = cx - origin.x;
+  const dy = cy - origin.y;
+  const dz = cz - origin.z;
+  const flat2 = dx * dx + dz * dz;
+  if (flat2 < 1e-6) return false;
+  const len = Math.hypot(dx, dy, dz);
+  const tMax = 1 - 0.5 / len;
+  for (const o of ctx.actors) {
+    if (o === target || o === player || o.faction === player.faction || !o.alive()) continue;
+    const b = o.bounds();
+    const ox = (b.min.x + b.max.x) / 2;
+    const oz = (b.min.z + b.max.z) / 2;
+    const t = ((ox - origin.x) * dx + (oz - origin.z) * dz) / flat2;
+    if (t <= 0.02 || t >= tMax) continue;
+    const px = origin.x + dx * t - ox;
+    const pz = origin.z + dz * t - oz;
+    const r = (b.max.x - b.min.x) / 2 + COMBAT.throwClearRadius;
+    if (px * px + pz * pz > r * r) continue;
+    const y = origin.y + dy * t;
+    if (y >= b.min.y - COMBAT.throwClearRadius && y <= b.max.y + COMBAT.throwClearRadius) return true;
+  }
+  return false;
+}
 function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, range: number, a: Actor, beatTier: number, beatScore: number, beatDist: number): number {
   _tier = 0;
   if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
@@ -209,7 +247,7 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   } else if (!oblivious && depth > 0.1) {
     const sx = Math.abs(ex * _rx + ez * _rz);
     const sy = Math.abs(ex * _ux + ey * _uy + ez * _uz);
-    if (sx <= depth * Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180) && sy <= depth * Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180)) {
+    if (sx <= depth * _tanX && sy <= depth * _tanY) {
       const flat = Math.hypot(dx, dz);
       const head = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * _hx + dz * _hz) / flat)));
       if (head <= (COMBAT.throwAutoConeDeg * Math.PI) / 180) {
@@ -225,6 +263,7 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   _chest.y = cy;
   _chest.z = cz;
   if (!ctx.physics.lineOfSight(origin, _chest)) return Infinity;
+  if (bodyInTheWay(ctx, player, a, origin, cx, cy, cz)) return Infinity;
   _tier = tier;
   _dist = dist;
   return score;
@@ -245,6 +284,15 @@ export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, vi
   _ux = -_rz * _ay;
   _uy = _rz * _ax - _rx * _az;
   _uz = _rx * _ay;
+  // the on-screen bounds: the projector's own when the view says how it projects, else the 16:9 / 60° constants
+  const proj = view as View & { fovY?: number; aspect?: number };
+  if (typeof proj.fovY === 'number' && typeof proj.aspect === 'number' && proj.fovY > 0 && proj.aspect > 0) {
+    _tanY = Math.tan(proj.fovY / 2) * THROW_SCREEN_NDC;
+    _tanX = _tanY * proj.aspect;
+  } else {
+    _tanX = Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180);
+    _tanY = Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180);
+  }
   let best: Actor | null = null;
   let bestTier = 0;
   let bestScore = Infinity;
