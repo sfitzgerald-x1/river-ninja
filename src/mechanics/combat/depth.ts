@@ -62,16 +62,25 @@ export const DEPTH = {
   // velocity is refused — the press is a plain swipe along the camera (Infinity: always turn and strike).
   specialRefuseDeg: 100,
 
-  // V3 opener retune candidate (measured off / on; off by default until the lead rules): a slide cut that CONNECTED
-  // counts as combo step 1 — the next press is light two (timed when pressed in its window).
-  slideChain: false,
   // V2.4: the slide cut's wedge follows the body, CLAMPED to ± this many degrees of the body's yaw on the cut's first
   // active frame (a crawl that snaps the yaw to the stick must not turn one cut into a 360° attack)
   slideCutTurnMax: 25,
+
+  // THE OPENERS (lead's ruling, fair 12 m approach bench): a sprint slash that CONNECTED links into light two inside
+  // the normal timed window (a whiff keeps the full recovery + the whiff costs) …
+  sprintChain: true,
+  // … with the push halved — overrides shared COMBAT.sprintAttack.knockback (9) until the lead promotes it (NaN: use
+  // the shared number). The two land together: the link cannot connect after the full push.
+  sprintKnockback: 4.5 as number,
+  // a slide cut that CONNECTED links into light two the same way …
+  slideChain: true,
+  // … and the first sword hit on a KNOCKED-DOWN enemy deals × this, once per knockdown (1 = off; majors are never
+  // knocked down)
+  downedBonus: 1.25 as number,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */
-export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false, throwAuto: false };
+export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false, throwAuto: false, sprintChain: false, sprintKnockback: NaN, slideChain: false, downedBonus: 1 };
 
 /**
  * The ease-out step: of a total `dist` covered over `T` s, the velocity that moves exactly s(t0 + dt) − s(t0) in the

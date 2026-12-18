@@ -138,6 +138,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         outgoingLight = .004 + (.65 + bristle*1.22)*outgoingLight;
       #endif
       #if defined(INK_GROVE) && defined(USE_MAP)
+        #ifdef INK_CANE_TIPS
+          // A dilute, distant stroke rather than a solid fringe over the ridge.
+          float haze=smoothstep(12.,76.,length(vViewPosition));
+          outgoingLight=mix(mix(outgoingLight,diffuseColor.rgb,.58),vec3(.66,.68,.63),.59*haze);
+        #else
         if(vMapUv.x > .15) {
           // Opposing faces share one wet bloom, not a faceted normal response.
           float bloom = texture2D(inkMap,inkPos.xz*.32+inkPos.y*.19).r;
@@ -156,6 +161,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           outgoingLight*=.38+smoothstep(.33,.68,hair.g)*1.25;
           outgoingLight+=vec3(.071,.077,.086)*smoothstep(.67,.88,hair.g)*hair.r;
         }
+        #endif
       #endif
       #include <opaque_fragment>`);
   };

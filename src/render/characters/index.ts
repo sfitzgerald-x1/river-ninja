@@ -65,7 +65,9 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
-    this.root.add(skin, line);
+    // The hanfu supplies its own face, neck, hands and slippers. The
+    // skeleton remains live, but the heavy fighter's skin would pierce it.
+    if (variant !== 'dragonEmpress') this.root.add(skin, line);
     this.scarf = new Scarf(this.wash, kind === 'player' || variant === 'dragonEmpress', kind === 'shogun');
     this.traces = new Traces(brush, red);
     this.root.add(this.traces.mesh);
@@ -116,26 +118,21 @@ class ActorInk {
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
+    this.wash.updraft.value.set(0, time);
     this.wash.fury.value =
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
-    this.wash.updraft.value.set(
-      floating && v.anim === 'levitate'
-        ? smoothstep(0.02, 0.62, v.animProgress)
-        : floating && v.anim === 'cast'
-          ? 1 - smoothstep(0.34, 1, v.animProgress)
-          : 0,
-      time,
-    );
     this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
     this.root.visible = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     this.scarf.mesh.visible =
       this.root.visible &&
       silk > 0 &&
+      !floating &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&
       this.variant !== 'bandit';
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
+    if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;

@@ -83,7 +83,7 @@ const DEAD = new Set(['dead', 'assassinated']);
 /** Enemy animations that mean "it is attacking or about to": not a safe moment to swing into it. */
 const THREAT = new Set(['windup', 'attack', 'leapStrike', 'portal', 'bowDraw', 'sweep', 'slam', 'thrust']);
 /** Enemy animations that mean "it is open": recovering, reeling. */
-const OPEN = new Set(['recover', 'hurt', 'stagger']);
+const OPEN = new Set(['recover', 'hurt', 'stagger', 'knockdown']); // (a downed enemy is an opening: the slide cut's point)
 
 // ------------------------------------------------------------------------------------------------ bots
 const nearest = (s: BotSense): CharacterView | null => s.enemies.reduce<CharacterView | null>((b, e) => (!b || s.dist(e) < s.dist(b) ? e : b), null);
@@ -92,6 +92,10 @@ const approach = (s: BotSense, near: CharacterView, pressed: string[] = []): Inp
 const DIRS = ['forward', 'back', 'left', 'right'] as const;
 
 /** SPAM: attack every 7 frames whenever an enemy is within 3.5 m; walks at the nearest; never dodges, never throws. */
+/** SPRINT, THEN MASH: sprint in, open with the sprint attack, then SPAM (the link out of a sprint slash must not make
+ *  mashing better). */
+export const sprintMashBot: BotMaker = (rng) => approachOpener('sprint', spamBot)(rng);
+
 export const spamBot: BotMaker = () => {
   let lastPress = -Infinity;
   return (s) => {
@@ -483,6 +487,126 @@ export const slideLoopBot: BotMaker = () => {
 };
 
 /** An opener for `inner`: back off to ≥ `gap` m once, then a sprint attack ('sprint') or a slide cut ('slide'). */
+/**
+ * THE OPENERS, measured fairly (`FightOpts.approach`): run at the nearest enemy and open with the move at its natural
+ * distance — 'run' sprints in and hands over at 4 m (the baseline), 'sprint' sprint-attacks at ≤ 4.5 m after
+ * minSprint, 'slide' slides at ≤ 6 m and cuts after minSlideTime — then `inner` fights on. With `followUp` the sprint
+ * opener presses light two as the timed window opens (the link a hit earns), else it hands over after 0.8 s.
+ */
+export const approachOpener =
+  (move: 'run' | 'sprint' | 'slide', inner: BotMaker, followUp = false): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let done = false;
+    let follow = 0;
+    let runFrom = -1;
+    let slideAt = -1;
+    return (s) => {
+      if (done) return bot(s);
+      const near = nearest(s);
+      if (!near) return bot(s);
+      if (runFrom < 0) runFrom = s.t;
+      const d = s.dist(near);
+      if (s.t - runFrom > 5) done = true;
+      if (move === 'run') {
+        if (d <= 4) done = true;
+        return done ? bot(s) : s.aim(s.chest(near), ['forward', 'sprint']);
+      }
+      if (move === 'sprint') {
+        if (follow) {
+          if (s.events.some((e) => e.type === 'swipeWindow')) {
+            done = true;
+            return s.aim(s.chest(near), ['forward'], ['attack']);
+          }
+          if (s.t - follow > 0.8) done = true;
+          return s.aim(s.chest(near), ['forward']);
+        }
+        if (s.events.some((e) => e.type === 'swipe' && (e.p as { kind?: string }).kind === 'sprint')) {
+          if (!followUp) {
+            done = true;
+            return bot(s);
+          }
+          follow = s.t;
+          return s.aim(s.chest(near), ['forward']);
+        }
+        if (d <= 4.5 && s.t - runFrom >= COMBAT.sprintAttack.minSprint + 0.1) return s.aim(s.chest(near), ['forward', 'sprint'], ['attack']);
+        return s.aim(s.chest(near), ['forward', 'sprint']);
+      }
+      if (s.events.some((e) => e.type === 'swipe' && (e.p as { kind?: string }).kind === 'slide')) {
+        done = true;
+        return bot(s);
+      }
+      if (slideAt >= 0) {
+        if (s.t - slideAt >= COMBAT.slideAttack.minSlideTime + 0.03) return s.aim(s.chest(near), ['forward', 'sneak'], ['attack']);
+        if (s.t - slideAt > 1.2) done = true;
+        return s.aim(s.chest(near), ['forward', 'sneak']);
+      }
+      if (d <= 6 && s.t - runFrom >= 0.6) {
+        slideAt = s.t;
+        return s.aim(s.chest(near), ['forward', 'sprint', 'sneak'], ['sneak']);
+      }
+      return s.aim(s.chest(near), ['forward', 'sprint']);
+    };
+  };
+
+/**
+ * SLIDE → LIGHT TWO → SLIDE (the knockdown-lock probe): back off 1 s, sprint in, slide at ≤ 6 m, cut, press light two
+ * as its window opens (the link), repeat — never dodges. With KNOCKDOWN.immunity a blade cannot be kept down.
+ */
+export const slideLinkLoopBot: BotMaker = () => {
+  let phase: 'back' | 'run' | 'slide' | 'link' = 'back';
+  let t0 = -1;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    if (t0 < 0) t0 = s.t;
+    const d = s.dist(near);
+    if (phase === 'back') {
+      if (s.t - t0 >= 1.0 && d >= 5) {
+        phase = 'run';
+        t0 = s.t;
+      }
+      if (s.t - t0 > 2.5) {
+        phase = 'run';
+        t0 = s.t;
+      }
+      return s.aim(s.chest(near), ['back', 'sprint']);
+    }
+    if (phase === 'run') {
+      if (d <= 6 && s.t - t0 >= 0.6) {
+        phase = 'slide';
+        t0 = s.t;
+        return s.aim(s.chest(near), ['forward', 'sprint', 'sneak'], ['sneak']);
+      }
+      if (s.t - t0 > 3) {
+        phase = 'back';
+        t0 = s.t;
+      }
+      return s.aim(s.chest(near), ['forward', 'sprint']);
+    }
+    if (phase === 'slide') {
+      if (s.events.some((e) => e.type === 'swipe' && (e.p as { kind?: string }).kind === 'slide')) {
+        phase = 'link';
+        t0 = s.t;
+        return s.aim(s.chest(near));
+      }
+      if (s.t - t0 > 1.0) {
+        phase = 'back';
+        t0 = s.t;
+      }
+      if (s.t - t0 >= COMBAT.slideAttack.minSlideTime + 0.03) return s.aim(s.chest(near), ['forward', 'sneak'], ['attack']);
+      return s.aim(s.chest(near), ['forward', 'sneak']);
+    }
+    // link: light two as the window opens; then back off again
+    if (s.events.some((e) => e.type === 'swipeWindow') || s.t - t0 > 0.9) {
+      phase = 'back';
+      t0 = s.t;
+      return s.aim(s.chest(near), [], ['attack']);
+    }
+    return s.aim(s.chest(near));
+  };
+};
+
 export const withOpener =
   (move: 'sprint' | 'slide', inner: BotMaker): BotMaker =>
   (rng) => {
@@ -817,6 +941,8 @@ export interface FightOpts {
    *  charges and cooldowns carry over (no heal); each later squad spawns around the player where he stands. */
   waves?: number;
   waveGap?: number;
+  /** The squad's ring centre this far NORTH (+Z) of the player (an approach from range); default 0 = around him. */
+  approach?: number;
 }
 
 export interface FightResult {
@@ -879,7 +1005,7 @@ export function fight(o: FightOpts): FightResult {
       sim.add(e);
     }
   };
-  spawnWave(0, { x: cx, z: cz });
+  spawnWave(0, { x: cx, z: cz + (o.approach ?? 0) }); // (around the player, or `approach` m north of him)
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
   const alertAt = sim.time;

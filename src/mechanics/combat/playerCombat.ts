@@ -47,6 +47,8 @@ export type Directional = 'thrust' | 'back' | 'wide';
 const isDirectional = (m: SpecialMove | undefined): m is Directional => m === 'thrust' || m === 'back' || m === 'wide';
 /** Lights that still chain like a combo step (the thrust is step 1, a wide arc any step). */
 const chainsAsLight = (m: SpecialMove | undefined) => !m || m === 'thrust' || m === 'wide';
+/** THE OPENERS: a sprint / slide attack that CONNECTED links into light two (DEPTH.sprintChain / slideChain). */
+const linksAsLight = (a: { move?: SpecialMove; connected: boolean }) => a.connected && ((a.move === 'sprint' && DEPTH.sprintChain) || (a.move === 'slide' && DEPTH.slideChain));
 /** The two committed strokes on the HEAVY button (plan §11.10, STROKES). */
 export type Stroke = 'heavy' | 'launcher';
 /** V4 contract names (PR #54). */
@@ -236,6 +238,8 @@ export interface PlayerCombatDeps {
 }
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
+/** The anim a knocked-down light enemy shows (THE OPENERS' downed bonus). */
+const KNOCKDOWN_ANIM: AnimState = 'knockdown';
 /** A whiffed swipe inside its dodge / jump lock (DEPTH A). */
 /** A dodge pressed within this long before a dodge lock (whiff, missed drop) ends is buffered and fires as it ends. */
 export const DODGE_LOCK_BUFFER = 0.1;
@@ -580,6 +584,12 @@ export class PlayerCombat implements PlayerCombatModule {
       ctx.events.emit('swipeWindow', { ownerId: self.id, duration: Math.max(0, this.window.closes - this.rclock) });
     }
     // ---- timers
+    if (this.downedBonused.size) {
+      for (const tid of [...this.downedBonused]) {
+        const t = ctx.actors.find((o) => o.id === tid);
+        if (!t || t.view().anim !== 'knockdown') this.downedBonused.delete(tid);
+      }
+    }
     if (this.ammo < COMBAT.shurikenMax) {
       this.regenT += dt;
       if (this.regenT >= COMBAT.shurikenRegen - EPS) {
@@ -833,7 +843,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!a && ((canSlideAttack(motor) && !this.slideCutUsed) || (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS))) return false;
     // S3 (V2.1): nor while the next press would be a DIRECTIONAL light (its stroke and step are not previewed)
     if (motor.grounded) {
-      const idx = !a ? this.nextIndex() : a.kind === 'swipe' && !a.air && chainsAsLight(a.move) && a.index < 2 ? a.index + 1 : -1;
+      const idx = !a ? this.nextIndex() : a.kind === 'swipe' && !a.air && (chainsAsLight(a.move) || linksAsLight(a)) && a.index < 2 ? a.index + 1 : -1;
       if (idx >= 0 && this.directionalOf(ctx, self, motor, idx)) return false;
     }
     const index = Math.min(2, a?.kind === 'swipe' ? a.index + 1 : this.nextIndex());
@@ -929,14 +939,19 @@ export class PlayerCombat implements PlayerCombatModule {
           }
           // S3: a sprint attack that CONNECTED has the shorter planted recovery (a miss keeps the full one + the whiff costs)
           if (a.move === 'sprint' && a.connected) a.spec = { ...a.spec, recovery: COMBAT.sprintAttack.recoveryHit };
+          // THE OPENERS: a connected sprint / slide attack opens light two's timed window from its real active end
+          if (linksAsLight(a) && DEPTH.rhythm) {
+            this.prevActiveEnd = this.rclock - over;
+            this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false };
+          }
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
         if (a.t >= swipeTotal(a.spec) - EPS) {
           if (!a.air) {
             // a sprint / slide attack or a heavy never chains: the next press is swipe 1; the launcher ENDS the combo as the
             // light finisher would
-            // (a slide cut that CONNECTED counts as combo step 1 when DEPTH.slideChain: the next press is light two)
-            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) ? a.index : a.move === 'slide' && a.connected && DEPTH.slideChain ? 0 : null;
+            // (a sprint / slide attack that CONNECTED links: it counts as combo step 1, the next press is light two)
+            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) || linksAsLight(a) ? a.index : null;
             this.sinceSwipe = 0;
           }
           this.action = null;
@@ -1302,7 +1317,7 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     // buffered chain into the next combo step (cancels recovery; never cuts the active frames short)
-    if (a.kind === 'swipe' && !a.air && chainsAsLight(a.move) && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
+    if (a.kind === 'swipe' && !a.air && (chainsAsLight(a.move) || linksAsLight(a)) && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
       this.buffer = 0;
       const dirMove = motor.grounded ? this.directionalOf(ctx, self, motor, a.index + 1) : null;
       if (dirMove) {
@@ -1481,7 +1496,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const S = move === 'sprint' ? COMBAT.sprintAttack : COMBAT.slideAttack;
     const halfHeight = move === 'sprint' ? COMBAT.sprintAttack.halfHeight : COMBAT.slideAttack.yMax / 2;
-    const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback: S.knockback, heavy: false };
+    const knockback = move === 'sprint' && Number.isFinite(DEPTH.sprintKnockback) ? DEPTH.sprintKnockback : S.knockback;
+    const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback, heavy: false };
     // the SPRINT attack: along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses
     // far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
     // lock — it hits what the body sweeps through (soft targeting assists inside softHalfAngle of that direction)
@@ -2349,6 +2365,20 @@ export class PlayerCombat implements PlayerCombatModule {
     return out;
   }
 
+  /** Targets that took this knockdown's downed bonus (cleared once they are no longer down). */
+  private downedBonused = new Set<number>();
+  /**
+   * THE OPENERS' downed bonus: the first sword / drop hit on a KNOCKED-DOWN enemy deals × DEPTH.downedBonus, once per
+   * knockdown (an assassination never: it kills anyway).
+   */
+  private strikeHit(ctx: SimContext, t: Actor, hit: HitInfo) {
+    if (DEPTH.downedBonus !== 1 && t.view().anim === KNOCKDOWN_ANIM && !this.downedBonused.has(t.id)) {
+      hit.damage *= DEPTH.downedBonus;
+      this.downedBonused.add(t.id);
+    }
+    return deliverHit(ctx, t, hit);
+  }
+
   /**
    * Every sword / drop hit goes through here: the attack that ended a still Phase strikes from the shadows
    * (× ABILITY.phase.strikeDamageMul, heavy: it staggers light enemies).
@@ -2358,7 +2388,7 @@ export class PlayerCombat implements PlayerCombatModule {
       hit.damage *= ABILITY.phase.strikeDamageMul;
       if (ABILITY.phase.strikeHeavy) hit.heavy = true;
     }
-    return deliverHit(ctx, t, hit);
+    return this.strikeHit(ctx, t, hit);
   }
 
   /** The dodge / jump lock of a whiff or a missed drop is running. */

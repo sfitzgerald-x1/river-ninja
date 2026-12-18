@@ -101,6 +101,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef WALKING_PATHS
+        attribute float damp;
+      #endif
       #ifdef USE_INSTANCING
         ${caneCurve}
       #endif
@@ -113,12 +116,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           #ifdef USE_COLOR_ALPHA
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+            #ifdef USE_INSTANCING_COLOR
+              tint.b+=instanceColor.r;
+            #endif
           #endif
           local=instanceMatrix*local;
         #endif
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+        #elif defined(WALKING_PATHS)
+          finish=damp;
         #else
           finish=0.;
         #endif
@@ -222,12 +230,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // the path is viewed almost edge-on through the grove.
             vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
             float weight=max(track.r,track.g);
-            float tooth=.28*grain+.14*(fine.r-.5)+.11*(f.g-.5);
-            float mask=smoothstep(.045,.56,weight+tooth*min(1.,5.*weight));
-            float wear=smoothstep(.66,.98,track.r);
-            float tread=1.-smoothstep(.012,.068,abs(track.r-.89+tooth*.18));
-            vec3 clay=mix(vec3(.68,.437,.224),vec3(1.,.766,.472),wear);
-            clay*=.92+.16*tread-.19*fine.b+.18*tooth;
+            float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
+            float verge=(1.-smoothstep(.46,.85,track.r))*smoothstep(.01,.3,track.r);
+            float grass=verge*smoothstep(.04,.29,stain+.58*tooth+.41*fine.b);
+            float mask=smoothstep(.04,.64,weight+tooth*verge-.48*grass);
+            float wear=smoothstep(.69,.99,track.r);
+            float tread=1.-smoothstep(.014,.056+fwidth(track.r),abs(track.r-.862+tooth*.046));
+            float water=clamp(finish+.36*pool+.21*grain,0.,1.);
+            vec3 clay=mix(vec3(.53,.316,.153),vec3(.936,.687,.42),wear);
+            clay*=.93+.29*tread-.22*fine.b+.26*tooth-.33*water;
+            clay=mix(clay,vec3(.118,.166,.053),grass*.84);
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
@@ -370,7 +382,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
             float wrap=smoothstep(-.7,.79,dot(radial,sun));
             float rim=abs(dot(radial,normalize(cameraPosition-p)));
-            float phase=6.283*tint.b;
+            float phase=6.283*fract(tint.b);
             vec2 scar=texture2D(inkMap,vec2(p.y*.135,across*1.85+.085*streak+.048*sin(p.y*2.+phase))).rg;
             if(finish>6.5) {
               float node=p.y*(1.24+.39*tint.b)+.14*sin(p.y*2.21+phase)+phase+.095*grain;
@@ -386,6 +398,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               paperInk=vec3(.032,.027,.025)*(.26+1.42*smoothstep(.36,.68,hair.g)+.36*streak);
               paperInk*=.5+.77*smoothstep(.35,.64,scar.g);
               paperInk+=vec3(.12,.105,.09)*veins;
+              if(tint.b>=3.) {
+                // Long reddish sugi fibres peppered with blue-green moss.
+                float fluting=texture2D(inkMap,vec2(.038*p.y,split*2.3)).g;
+                paperInk+=vec3(.14,.057,.023)*fluting*fluting;
+                paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
+              } else if(tint.b>=2.) {
+                float lenticel=texture2D(inkMap,vec2(2.3*p.y,split*.17)).g;
+                paperInk+=vec3(.16,.076,.062)*smoothstep(.44,.78,lenticel);
+              } else if(tint.b>=1.) paperInk=paperInk*vec3(1.3,.95,.73)+vec3(.03,.024,.014);
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);
