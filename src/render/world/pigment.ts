@@ -136,6 +136,24 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       ${inkWash}
       #ifdef TERRAIN
         uniform sampler2D contactMap;
+        #ifdef WALKING_PATHS
+          uniform sampler2D pathMap;
+          // Staggered flags with chipped joints, a pale lip and diluted ink
+          // in the recess. Fade the mortar before it becomes subpixel.
+          vec3 flagstones(vec2 xz,vec2 tooth,float grain) {
+            vec2 uv=xz*vec2(.82,1.45)+.072*(tooth-.5)+grain*.09;
+            vec2 aa=fwidth(uv);
+            uv.x+=floor(uv.y)*.47;
+            vec2 id=floor(uv), q=fract(uv);
+            float grey=fract(52.982*fract(dot(id,vec2(.06711,.00584))));
+            vec2 cut=min(q,1.-q)*vec2(1.22,.69);
+            float join=min(cut.x,cut.y)-.02*max(0.,tooth.g-.42);
+            float lip=smoothstep(.01,.042,join)*(1.-smoothstep(.042,.082,join));
+            float visible=1.-smoothstep(.085,.46,max(aa.x,aa.y));
+            float shade=.91+visible*(.23*(grey-.5)+.21*lip-.69*(1.-smoothstep(.002,.035,join)));
+            return vec3(.57,.57,.515)*shade;
+          }
+        #endif
         uniform bool rawContact;
         uniform vec4 bounds;
       #endif
@@ -169,7 +187,13 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
         #ifdef TERRAIN
-          float road=ground.g, petals=ground.b;
+          // Authored paths replace the old guessed track through each torii.
+          #ifdef WALKING_PATHS
+            float road=0.;
+          #else
+            float road=ground.g;
+          #endif
+          float petals=ground.b;
           vec3 fine=texture2D(field,p.xz*.187).rgb;
           float stain=pool+.52*grain+.35*(fine.r-.5);
           float edge=smoothstep(.045,.12,stain);
@@ -188,7 +212,27 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           col=mix(col,vec3(.084,.156,.086),lichen*(.43+.26*bank)*(1.-road));
           col=mix(col,vec3(.43,.325,.202),bank*shale*.64*(1.-road));
           col=mix(col,vec3(.15,.215,.257),slope);
-          col*=ground.r;
+          #ifdef WALKING_PATHS
+            // A broad, lighter centre and two broken foot tracks. Perturb
+            // pressure, not the lookup coordinates: keep mips stable when
+            // the path is viewed almost edge-on through the grove.
+            vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
+            float weight=max(track.r,track.g);
+            float tooth=.28*grain+.14*(fine.r-.5)+.11*(f.g-.5);
+            float mask=smoothstep(.045,.56,weight+tooth*min(1.,5.*weight));
+            float wear=smoothstep(.66,.98,track.r);
+            float tread=1.-smoothstep(.012,.068,abs(track.r-.89+tooth*.18));
+            vec3 clay=mix(vec3(.68,.437,.224),vec3(1.,.766,.472),wear);
+            clay*=.92+.16*tread-.19*fine.b+.18*tooth;
+            vec3 flags=flagstones(p.xz,fine.rg,grain);
+            vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
+            col=mix(col,surface,mask);
+            // Retain grounded rock contacts without blackening the road
+            // under the long ambient shadows of the entire bamboo screen.
+            col*=mix(ground.r,.72+.28*ground.r,mask);
+          #else
+            col*=ground.r;
+          #endif
         #endif
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);

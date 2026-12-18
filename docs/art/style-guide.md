@@ -16,6 +16,12 @@ Terrain follows the contract's five paint values. Contact, track and petal cover
 
 At `?valley=cherry`, `?valley=trunks` and `?valley=canes`, press **T** to inspect tree pairing. An upright `trunk` solid supplies the bark directly from its box. The lower bole is round and fluted. Its radius follows the collider half-width to within 5 cm at the root, middle and perch. The square corners still extend beyond round bark, and upper branches and leaves are scenery, not platforms. Matching pine, blossom or legacy bamboo decor at its X/Z adds the branches and crown, never a second scaled trunk. Keep this centre shared when moving trees. Width and height come from the solid; yaw and scale apply to the branches. Beyond 130 m the paired crowns switch to six brush fans per tree, batched by species. Each tree uses one conservative sphere for the fans and bark so turning the camera never drops one without the other. Sun-only layer 30 casts a consistent silhouette even for offscreen stems: one curved caster per cane and an eight-sided tree trunk proxy, independent of camera distance. A horizontal fallen log remains independent. Unpaired trees are scenery, not obstacles.
 
+### Walking paths
+
+`pages/world-art.html?valley=walk` shows a curved approach and a paved forecourt at 1.62 m. **R** returns to the approach, **1** visits the court, **2** / **3** sight the signal fire from 60 / 90 m, and `&bare` removes only `Level.paths`. The rock edging stays in place for comparison.
+
+Author full widths in metres. Earth and stone share a two-channel terrain mask with rounded bends, dry edges and square ends. Start and finish on the first step or plank; do not paint an earth path under the span. Mark the primary approach `main`. Keep tree trunks, stealth zones and enemies in World’s layout; ground tufts and fallen leaves yield to the marked walking surface. For irregular low edging use `rock` decor tagged `path-edge` with scale equal to the nominal long diameter in metres. A non-brazier `campfire` within 16 m of a `blossom` of scale ≥1.65 raises a drifting signal above the canopy.
+
 ### Bamboo in motion
 
 `pages/world-art.html?valley=sprint` runs the animated scale sample through the bench grove at 6.5 m/s. **R** replays; **B** toggles bending; `&rigid` starts with motion disabled. This visual fixture strips legacy bamboo trunk solids only. In the game, World owns the walkable layout and collision; the renderer adds no solids. Each `bamboo` decor entry produces one cane. Thicket volumes never generate filler stems.
