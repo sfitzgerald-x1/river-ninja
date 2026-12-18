@@ -872,6 +872,18 @@ export class ShogunMaster implements BossActor {
         return;
       case 'return':
         if (this.moveTo(ctx, this.post, M.runSpeed * 0.6, 0.4) !== 'moving') {
+          // (B-RESUME) a walk home blocked short of his post — a pillar, a body — ends in a BLINK home (his own vanish /
+          // appear, to a validated point by his post), never in waiting wherever he stood: the next approach meets him
+          // at his post like the first
+          if (distXZ(this.pos, this.post) > 1.0) {
+            const home = this.safePoint(ctx, this.post);
+            if (home && distXZ(home, this.post) <= 2.0) {
+              ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...home }, duration: 0 });
+              ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.pos }, to: { ...home }, duration: 0 });
+              this.pos = home;
+              this.vel = { x: 0, y: 0, z: 0 };
+            }
+          }
           this.wantYaw = this.postYaw;
           this.setState('waiting');
         }

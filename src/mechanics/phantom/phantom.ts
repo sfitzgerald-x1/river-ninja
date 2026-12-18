@@ -297,6 +297,9 @@ export class PhantomActor implements EnemyActor {
   private readonly fort: Fort | null;
   private gateClosed = false;
   private unlistenGate: (() => void) | null = null;
+  /** (B-RESUME) the reset of its group's boss (bossDisengaged: the player died, or the fight was otherwise abandoned). */
+  private unlistenBossReset: (() => void) | null = null;
+  private bossResetPending: number | null = null;
 
   // reactions / death
   private react: React = 'none';
@@ -595,6 +598,23 @@ export class PhantomActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenGate?.();
     this.unlistenGate = null;
+    this.unlistenBossReset?.();
+    this.unlistenBossReset = null;
+  }
+
+  /**
+   * (B-RESUME) Its group's BOSS reset the encounter (bossDisengaged — e.g. the player died and resumes at a shrine): the
+   * phantom is RE-SEATED like the boss — its sequence aborted (portals closed, reservations and tokens released), FULL
+   * health, unaware, walking back to its post. A phantom that died stays dead; a boss that is beaten emits no reset.
+   */
+  private onBossReset(ctx: SimContext, bossId: number): void {
+    if (this.dead) return;
+    const boss = ctx.actors.find((a) => a.id === bossId);
+    if (!boss || !isEnemyActor(boss) || boss.groupId !== this.groupId || !(boss as { bossInfo?: unknown }).bossInfo) return;
+    this.abortSequence(ctx);
+    this.react = 'none';
+    this.health.hp = this.health.max;
+    this.becomeUnaware(ctx);
   }
 
   // ---------------------------------------------------------------- update
@@ -606,6 +626,12 @@ export class PhantomActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    if (!this.dead && !this.unlistenBossReset) this.unlistenBossReset = ctx.events.on('bossDisengaged', (e) => (this.bossResetPending = e.enemyId));
+    if (this.bossResetPending !== null) {
+      const id = this.bossResetPending;
+      this.bossResetPending = null;
+      this.onBossReset(ctx, id); // (handled on its own update, with this step's context)
+    }
     if (this.fort && !this.unlistenGate && !this.dead) {
       const fortId = this.fort.id;
       this.unlistenGate = ctx.events.on('gate', (e) => {
