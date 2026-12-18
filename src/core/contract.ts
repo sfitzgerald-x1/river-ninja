@@ -194,7 +194,8 @@ export type ZoneKind =
   | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
-  | 'deepWater' // falling in costs a pip and respawns on safe ground
+  | 'deepWater' // boundary water ("the current"): returns the player to safe ground, NO damage. Water never hurts the
+  //               player (user, 2026-12-18); ordinary deep water outside a zone is swum. Placed only where a boundary needs it.
   | 'killVolume' // out of the world
   | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
@@ -555,6 +556,12 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
+   *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
+   *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
+  motorAnim?: AnimState;
+  motorAnimTime?: number;
+  motorAnimProgress?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -912,7 +919,32 @@ export interface Actor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
   view(): CharacterView;
+  /**
+   * ACTIVATION (optional; read by Sim.step only when the Sim's `activation` option is on). Return true only while
+   * thinning or skipping this actor's updates cannot be noticed by the player:
+   *  - it has not noticed the player (unaware: not suspicious, searching, alert or engaged);
+   *  - its squad or boss is not engaged, and it holds no attack token;
+   *  - it is not mid-action (attack, hit reaction, fall, vault, forced move), not burning, not being pushed;
+   *  - nothing it owns is in flight;
+   *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
+   * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   */
+  canSleep?(): boolean;
 }
+
+/** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
+ *  unaware actors took ~60 % of AI time on the ascent). Used only when `new Sim(level, { activation: true })`. */
+export const ACTIVATION = {
+  /** m: within this, every step. */
+  full: 60,
+  /** m: beyond this, no updates. */
+  dormant: 120,
+  /** m: a dormant actor wakes when the player is back within dormant − hysteresis. */
+  hysteresis: 10,
+  /** Between full and dormant: every Nth step, staggered by actor id; ctx.dt = time since its last update.
+   *  1 = no thin tier (full and dormant only). */
+  thinEvery: 4,
+} as const;
 
 export interface ProjectileLike {
   readonly id: number;
@@ -984,8 +1016,11 @@ export interface CharacterRenderer {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
    *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
-   *  from views alone when it is never called (POC pages without an event bus). */
-  attach?(events: EventBus<GameEvents>): void;
+   *  from views alone when it is never called (POC pages without an event bus).
+   *  `eventTime` (optional): the sim time an event emitted inside the current fixed step belongs to, i.e. the END of
+   *  that step (its state is what the next rendered views show). Valid while handling events raised by actors and
+   *  projectiles during `Sim.step`; renderers fall back to their own clock when it is absent. */
+  attach?(events: EventBus<GameEvents>, eventTime?: () => number): void;
   dispose(): void;
 }
 

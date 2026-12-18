@@ -15,6 +15,94 @@ export interface RunParams {
   foliage: number;
   /** the page's own deadline in seconds (null = computed from the route) */
   deadline: number | null;
+  /** hold mode: stand 6 m from the arena's boss (following it) instead of at the spawn, so the fight runs */
+  engage: boolean;
+  /** scripted key presses (`&keys=KeyR@2/3,KeyX@5`: code @ first sim second [/ repeat every n s]), 0.15 s each */
+  keys: KeyPress[];
+}
+
+export interface KeyPress {
+  code: string;
+  at: number;
+  every: number | null;
+}
+
+/**
+ * Codes a key script may press: the game's held bindings (src/core/input.ts KEYMAP) except pause / debug (they would
+ * stop the run) and toggles (KeyC: a toggle has no hold). A test checks each is still bound there.
+ */
+export const SCRIPT_ACTIONS: Readonly<Record<string, string>> = {
+  KeyW: 'forward',
+  ArrowUp: 'forward',
+  KeyS: 'back',
+  ArrowDown: 'back',
+  KeyA: 'left',
+  ArrowLeft: 'left',
+  KeyD: 'right',
+  ArrowRight: 'right',
+  Space: 'jump',
+  ShiftLeft: 'dodge',
+  KeyE: 'throw',
+  ControlLeft: 'sneak',
+  KeyQ: 'lock',
+  KeyX: 'ability1',
+  KeyR: 'ability2',
+  KeyF: 'ability3',
+};
+export const SCRIPTABLE_KEYS: readonly string[] = Object.keys(SCRIPT_ACTIONS);
+
+/** `KeyR@2/3,KeyX@5` → presses. Every bad item is an error: empty entries, codes the game does not bind (or that
+ *  would pause it), bad times. Times count from when gameplay accepts input (after the spawn-in), not from the window. */
+export function parseKeys(raw: string, errors: string[]): KeyPress[] {
+  const out: KeyPress[] = [];
+  if (raw.trim() === '') return out;
+  raw.split(',').forEach((part, i) => {
+    const item = part.trim();
+    if (!item) {
+      errors.push(`&keys entry ${i + 1} is empty`);
+      return;
+    }
+    const m = /^([A-Za-z][A-Za-z0-9]*)@([0-9.eE+-]+)(?:\/([0-9.eE+-]+))?$/.exec(item);
+    const at = m ? Number(m[2]) : NaN;
+    const every = m?.[3] !== undefined ? Number(m[3]) : null;
+    if (!m || !Number.isFinite(at) || at < 0 || (every !== null && !(Number.isFinite(every) && every >= 0.3))) {
+      errors.push(`&keys item ${JSON.stringify(item)} must be Code@seconds[/every ≥ 0.3]`);
+      return;
+    }
+    if (!SCRIPTABLE_KEYS.includes(m[1])) {
+      errors.push(`&keys item ${JSON.stringify(item)}: ${m[1]} is not a scriptable game key (${SCRIPTABLE_KEYS.join(' ')})`);
+      return;
+    }
+    out.push({ code: m[1], at, every });
+  });
+  return out;
+}
+
+/** A press of `k` is held at t (0.15 s presses)? */
+export function keyHeldAt(k: KeyPress, t: number): boolean {
+  if (t < k.at) return false;
+  const local = k.every ? (t - k.at) % k.every : t - k.at;
+  return local < 0.15;
+}
+
+/** One key state per game ACTION: entries for the same action MERGE — the same code twice, or aliases such as KeyW and
+ *  ArrowUp, which the game folds into one `forward` flag — held while any of them is, and sent as one canonical code (the
+ *  first used). So an overlapping entry's release can never cut another's hold short, and a press is counted once per
+ *  rising edge. */
+export function keyGroups(keys: readonly KeyPress[]): { action: string; code: string; presses: KeyPress[] }[] {
+  const by = new Map<string, { action: string; code: string; presses: KeyPress[] }>();
+  for (const k of keys) {
+    const action = SCRIPT_ACTIONS[k.code] ?? k.code;
+    const g = by.get(action);
+    if (g) g.presses.push(k);
+    else by.set(action, { action, code: k.code, presses: [k] });
+  }
+  return [...by.values()];
+}
+
+export function codeHeldAt(g: { presses: readonly KeyPress[] }, t: number): boolean {
+  for (const k of g.presses) if (keyHeldAt(k, t)) return true;
+  return false;
 }
 
 /** Read and check the run's timing inputs; `errors` lists every bad one (values fall back to the defaults there). */
@@ -38,6 +126,8 @@ export function readRunParams(q: URLSearchParams): { params: RunParams; errors: 
     // (a bare &foliage means density 1)
     foliage: q.has('foliage') && q.get('foliage') === '' ? 1 : num('foliage', 0, 0),
     deadline: q.has('deadline') ? num('deadline', 0, 0, true) || null : null,
+    engage: q.get('engage') === '1',
+    keys: parseKeys(q.get('keys') ?? '', errors),
   };
   return { params, errors };
 }

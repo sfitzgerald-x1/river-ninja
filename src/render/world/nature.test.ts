@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import { bole, Stem } from './stems';
 import { cultivar, Forest } from './nature';
+import { reduceCrown } from './crown';
 import { box3 } from '../../core/math';
 
 it('fits a round woody stem to the narrowest and widest solids at ground, middle and perch', () => {
@@ -27,7 +28,7 @@ it('fits a round woody stem to the narrowest and widest solids at ground, middle
   geometry.dispose(); material.dispose();
 });
 
-it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bole at 2–3 m with one shared draw per part',kind=>{
+it.each(['maple','summer','blossom'] as const)('grafts three %s leaders into a tapered bole at 2–3 m with one shared draw per part',kind=>{
   const stem=new Stem({id:21,tag:'trunk',material:'wood',box:box3(-.3,-.6,-.3,.3,6,.3)});
   stem.fork(.5);
   const trunk=bole(true).applyMatrix4(stem.transform),p=trunk.attributes.position;
@@ -42,9 +43,10 @@ it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bo
   expect(Math.max(...Array.from({length:p.count},(_,i)=>p.getY(i)))).toBeCloseTo(6,4);
   const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
   const material=new T.MeshBasicMaterial(),key=cultivar(kind,42,8.6);
-  const forest=new Forest([{kind,stem,seed:42,matrix:new T.Matrix4()}],{variants:new Map([[key,[{geometry,material}]]]),dispose(){}});
+  const reduced=reduceCrown(geometry,false);
+  const forest=new Forest([{kind,stem,seed:42,matrix:new T.Matrix4()}],{variants:new Map([[key,[{geometry,material,reduced}]]]),dispose(){}});
   forest.update(new T.Vector3(),130);
-  const [near,mid]=forest.meshes,m=new T.Matrix4();
+  const [near,mid,far]=forest.meshes,m=new T.Matrix4();
   expect(near.count).toBe(3);
   for(let i=0;i<3;i++) {
     near.getMatrixAt(i,m);
@@ -52,20 +54,52 @@ it.each(['maple','blossom'] as const)('grafts three %s leaders into a tapered bo
     expect(pivot.y).toBeGreaterThan(1.99);expect(pivot.y).toBeLessThan(2.8);
     expect(Math.hypot(pivot.x,pivot.z)).toBeLessThan(.001);
   }
-  forest.update(new T.Vector3(75,0,0),130);expect(mid.count).toBe(1);
-  trunk.dispose();geometry.dispose();material.dispose();near.dispose();mid.dispose();
+  const grafts=near.instanceMatrix.array.slice();
+  for(const d of [42.01,53.99,54.01,75,88,93,129.99,130.01,310]) {
+    forest.update(new T.Vector3(d,0,0),130);
+    expect(near.count).toBe(0);
+    expect(mid.count+far.count).toBe(3);
+    const seen=[];
+    for(const mesh of [mid,far]) for(let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,m);seen.push(m.elements.slice());
+    }
+    for(let i=0;i<3;i++) expect(seen).toContainEqual(Array.from(grafts.slice(16*i,16*i+16)));
+    if(d>130) expect(far.count).toBe(3);
+  }
+  trunk.dispose();geometry.dispose();reduced.dispose();material.dispose();near.dispose();mid.dispose();far.dispose();
 });
 
-it('retains all three old cherry grafts at 140 m without extending nearby ordinary cherries',()=>{
+it('drops only already-collapsed cards and keeps the original UVs and wash at handoff',()=>{
+  const g=new T.BufferGeometry();
+  const points:number[]=[];
+  for(const x of [0,.01,.2]) points.push(x,0,0, x,.02,0, x+.02,0,0, x+.02,.02,0);
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(24),2));
+  g.setIndex([0,1,2,2,1,3,4,5,6,6,5,7,8,9,10,10,9,11]);
+  const far=reduceCrown(g,true),target=g.attributes.crownTarget;
+  expect(far.index!.count).toBe(12);
+  for(const name of ['position','uv','crownTarget']) expect(far.attributes[name]).toBe(g.attributes[name]);
+  const visible:number[]=[];
+  for(let i=0;i<g.index!.count;i+=3) {
+    const ids=Array.from(g.index!.array.slice(i,i+3));
+    const [a,b,c]=ids.map(j=>new T.Vector3().fromBufferAttribute(target,j));
+    if(new T.Triangle(a,b,c).getArea()>0) visible.push(...ids);
+  }
+  expect(Array.from(far.index!.array)).toEqual(visible);
+  for(let i=0;i<target.count;i++) expect(g.boundingSphere!.distanceToPoint(new T.Vector3().fromBufferAttribute(target,i))).toBeLessThan(1e-6);
+  far.dispose();g.dispose();
+});
+
+it('never swaps the island cherry or ordinary cherries for unrelated fans at the old horizons',()=>{
   const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
   const material=new T.MeshBasicMaterial();
   const seed=6,variants=new Map([[cultivar('blossom',seed,16),[{geometry,material}]]]);
   const trees=[1.9,1].map((s,id)=>({kind:'blossom' as const,seed,matrix:new T.Matrix4().makeScale(s,s,s),
     stem:new Stem({id,tag:'trunk',material:'wood',box:box3(-.3,0,-.3,.3,5,.3)})}));
   const forest=new Forest(trees,{variants,dispose(){}});
-  for(const [distance,count] of [[125,4],[140,3],[190,3],[191,0]]) {
+  for(const distance of [125,140,190,191,300]) {
     forest.update(new T.Vector3(distance,0,0),130);
-    expect(forest.meshes[1].count).toBe(count);
+    expect(forest.meshes[1].count).toBe(4);
   }
   for(const m of forest.meshes)m.dispose(); geometry.dispose();material.dispose();
 });
@@ -85,13 +119,11 @@ it('uses stable variants, preserving decor yaw and scale across the two model ba
   for (const distance of [0, 42, 43, 130, 131]) {
     forest.update(new T.Vector3(distance, 0, 0), 130);
     expect(near.count).toBe(Number(distance <= 42));
-    expect(mid.count).toBe(Number(distance > 42 && distance <= 130));
-    if (distance <= 130) {
-      const actual = new T.Matrix4();
-      (distance <= 42 ? near : mid).getMatrixAt(0, actual);
-      expect(actual.elements[0]).toBeCloseTo(7.74 * Math.cos(1.2), 5);
-      expect(actual.elements[2]).toBeCloseTo(-7.74 * Math.sin(1.2), 5);
-    }
+    expect(mid.count).toBe(Number(distance > 42));
+    const actual = new T.Matrix4();
+    (distance <= 42 ? near : mid).getMatrixAt(0, actual);
+    expect(actual.elements[0]).toBeCloseTo(7.74 * Math.cos(1.2), 5);
+    expect(actual.elements[2]).toBeCloseTo(-7.74 * Math.sin(1.2), 5);
   }
   stem.visible = false;
   forest.update(new T.Vector3(55, 0, 0), 130);

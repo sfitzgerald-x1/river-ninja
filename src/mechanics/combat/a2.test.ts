@@ -323,3 +323,82 @@ describe('A2 · 6: the ability clocks run through hitstun', () => {
   });
 });
 void dummy;
+
+// ---------------------------------------------------------------------------------------------------------- A8
+describe("A8: every Fire burst has exactly one projectileImpact (VFX's only cue); a cut bolt has none", () => {
+  useDepth(ALL_ON);
+  /** The camera behind the chest looking along +Z, pitched UP by `pitch` (so the bolt never meets the ground). */
+  const up = (w: Arena, pitch: number, pressed: string[] = []): InputState => {
+    const i = view(w, 0, [], pressed);
+    i.aimDir = { x: 0, y: Math.sin(pitch), z: Math.cos(pitch) };
+    i.cameraPitch = pitch;
+    return i;
+  };
+  const impacts = (w: Arena) => ev(w, 'projectileImpact') as { pos: Vec3; normal: Vec3; onEntity: boolean }[];
+  it('an AIR burst at max range: ONE projectileImpact at the burst origin (onEntity false, normal against the flight), and its splash still hits a body within burstRadius in clear line', () => {
+    // the bolt climbs gently and expires at max range ~26 m out (beyond the dummy's auto-aim reach, so it is not picked)
+    const w = arena([dummy(50, AT(-20, 28.3), { hp: 999 })]);
+    noAmmo(w);
+    w.step(up(w, 0.06, [R]));
+    for (let k = 0; k < 150; k++) w.step(up(w, 0.06));
+    const th = ev(w, 'throw').filter((e) => e.kind === 'fireBolt') as { vel: Vec3 }[];
+    expect(th).toHaveLength(1);
+    expect(th[0].vel.x).toBeCloseTo(0, 6); // flew along the camera, not at the dummy
+    const im = impacts(w);
+    expect(im).toHaveLength(1);
+    expect(im[0].onEntity).toBe(false);
+    const sp = Math.hypot(th[0].vel.x, th[0].vel.y, th[0].vel.z);
+    expect(im[0].normal.y).toBeCloseTo(-th[0].vel.y / sp, 6);
+    expect(im[0].normal.z).toBeCloseTo(-th[0].vel.z / sp, 6);
+    expect(im[0].pos.y).toBeGreaterThan(2); // in the air
+    // the damage query ran at the same origin: the dummy took the splash from there
+    const hits = w.events('hit').filter((h) => h.kind === 'fire');
+    expect(hits.map((h) => h.targetId)).toEqual([50]);
+    const log = w.ds[0].log.at(-1) as { splash?: boolean };
+    expect(log.splash).toBe(true);
+    // (the burst pushes AWAY FROM ITS ORIGIN: the push's ground direction is from the impact point to the body)
+    const kb = (log as { knockback: Vec3; pos: Vec3 }).knockback;
+    const bp = (log as { knockback: Vec3; pos: Vec3 }).pos;
+    const ox = bp.x - im[0].pos.x;
+    const oz = bp.z - im[0].pos.z;
+    const ol = Math.hypot(ox, oz);
+    const kl = Math.hypot(kb.x, kb.z);
+    expect(kb.x / kl).toBeCloseTo(ox / ol, 6);
+    expect(kb.z / kl).toBeCloseTo(oz / ol, 6);
+  });
+  it('a GROUND burst and a BODY burst emit exactly one projectileImpact each (onEntity false on the ground, true on the body)', () => {
+    const g = arena();
+    noAmmo(g);
+    g.step(up(g, -0.12, [R])); // (looking down at the floor a few metres ahead)
+    for (let k = 0; k < 60; k++) g.step(up(g, -0.12));
+    const gi = impacts(g);
+    expect(gi).toHaveLength(1);
+    expect(gi[0].onEntity).toBe(false);
+    expect(gi[0].normal.y).toBeGreaterThan(0.9);
+    const b = arena([dummy(50, AT(-20, 8), { hp: 999 })]);
+    noAmmo(b);
+    b.step(view(b, 0, [], [R]));
+    b.step(view(b, 0), 60);
+    const bi = impacts(b);
+    expect(bi).toHaveLength(1);
+    expect(bi[0].onEntity).toBe(true);
+    expect(b.events('hit').filter((h) => h.kind === 'fire').map((h) => h.targetId)).toEqual([50]);
+  });
+  it('a bolt CUT by a guard (it refuses the thrown hit): one deflect, no projectileImpact, no burst', () => {
+    const g = makeArena(real, AT(-20, 0), 0, []);
+    const guard = new Guard(dummy(70, AT(-20, 8), { hp: 999 }));
+    g.sim.add(guard);
+    const side = new TrainingDummy(dummy(71, AT(-19, 8.5), { hp: 999 }));
+    g.sim.add(side);
+    g.settle();
+    g.kit.combat.grantAbility!('fire');
+    g.clear();
+    noAmmo(g);
+    g.step(view(g, 0, [], [R]));
+    g.step(view(g, 0), 60);
+    expect(g.events('deflect').filter((e) => e.targetId === 70)).toHaveLength(1);
+    expect(impacts(g)).toHaveLength(0);
+    expect(g.events('hit').filter((e) => e.kind === 'fire')).toHaveLength(0);
+    expect(side.hp()).toBe(999);
+  });
+});

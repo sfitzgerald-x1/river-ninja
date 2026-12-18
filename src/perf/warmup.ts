@@ -25,9 +25,24 @@ export interface WarmStats {
   batches: number;
   /** extra scenes drawn */
   extras: number;
+  /** play-only material states drawn */
+  variants: number;
 }
 
 /** A separate scene the game renders into its own target (e.g. a pond's mirror). */
+/**
+ * A material STATE that only appears in play (e.g. a held Phase turning the player's coats translucent: `transparent`
+ * is part of three's program key, so the first Phase compiled 5 programs mid-fight). `apply` switches it on, `restore`
+ * puts it back; the warm-up draws the scene once per variant, so its programs exist before spawn.
+ * `restore` runs even when `apply` threw part-way, so it must tolerate a partial apply: put back the state captured
+ * BEFORE apply (not undo apply's steps).
+ */
+export interface WarmVariant {
+  name: string;
+  apply(): void;
+  restore(): void;
+}
+
 export interface WarmExtra {
   scene: THREE.Object3D;
   target: THREE.WebGLRenderTarget | null;
@@ -111,7 +126,7 @@ export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Ob
  * @param draw renders one frame exactly as the game does (post.render(…) or renderer.render(scene, camera))
  * @param extra off-scene render paths to warm too (each drawn into its own target with `camera`)
  */
-export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = []): Promise<WarmStats> {
+export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = []): Promise<WarmStats> {
   const t0 = performance.now();
   const p0 = renderer.info.programs?.length ?? 0;
   // 1. compile: the synchronous part of compileAsync creates every program for the CURRENT target; it then waits
@@ -134,8 +149,17 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
       },
       stats,
     );
+  // 4. play-only material states: one draw each, the state restored whatever happens
+  for (const v of variants) {
+    try {
+      v.apply();
+      withExposure(renderer, [scene], draw, stats);
+    } finally {
+      v.restore(); // (after a partial apply too)
+    }
+  }
   const p2 = renderer.info.programs?.length ?? 0;
-  return { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length };
+  return { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length };
 }
 
 /** Resolve after `n` animation frames (let a renderer build what it creates lazily on its first sync). */

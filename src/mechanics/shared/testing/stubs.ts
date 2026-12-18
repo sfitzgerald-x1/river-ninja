@@ -270,12 +270,20 @@ export class StubPlayer implements PlayerActor, MotorView {
     this.wallNormal = null;
     if (this.grounded && !wasGrounded && c.impact.y < -2) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: -c.impact.y });
     if (this.mode === 'ground' || this.mode === 'air') this.setMode(this.grounded ? 'ground' : 'air');
-    // hazard rule: lose PLAYER.hazardDamage and return to safe ground (the stub's "safe ground" is its spawn)
+    // hazard rule (the stub's "safe ground" is its spawn): a kill volume / the kill plane costs PLAYER.hazardDamage and
+    // returns him; WATER NEVER HURTS (user rule) — a 'deepWater' zone is boundary water: the current returns him to
+    // safe ground with no pip lost, no `playerDamaged`, no hurt reaction.
     const b = this.bounds();
-    if (this.alive() && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater') || this.pos.y < ctx.level.bounds.min.y + 2)) {
-      const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
-      ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
-      if (r.killed) this.die(ctx);
+    const lethal = ctx.physics.inZone(b, 'killVolume') || this.pos.y < ctx.level.bounds.min.y + 2;
+    const swept = !lethal && ctx.physics.inZone(b, 'deepWater');
+    if (this.alive() && (lethal || swept)) {
+      let killed = false;
+      if (lethal) {
+        const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
+        ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+        killed = r.killed;
+      }
+      if (killed) this.die(ctx);
       else {
         this.pos.x = this.spawn.x;
         this.pos.y = this.spawn.y;
@@ -284,7 +292,7 @@ export class StubPlayer implements PlayerActor, MotorView {
         this.vel.x = this.vel.y = this.vel.z = 0;
         this.yaw = this.spawnYaw;
         this.clearCombatState();
-        this.combat.interrupt('hurt');
+        if (lethal) this.combat.interrupt('hurt');
       }
     }
   }
