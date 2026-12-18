@@ -48,7 +48,7 @@ export abstract class Architecture {
     this.add(band,color,0,y,z,1,1,1); band.dispose();
   }
 
-  private roof(y:number,w:number,d:number,h:number,trim:string) {
+  protected roof(y:number,w:number,d:number,h:number,trim:string) {
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
     this.add(skin,slate,0,y,0,1,1,1);
