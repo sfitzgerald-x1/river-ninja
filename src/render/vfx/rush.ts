@@ -34,6 +34,9 @@ export class SpeedLines {
     this.phase = this.strength = 0;
     this.flow.setScalar(0); this.player = undefined;
   }
+  dispose() {
+    this.clear(); this.sheet = undefined;
+  }
   update(player: CharacterView, speed: number, dt: number, camera: T.PerspectiveCamera) {
     this.player = player;
     const goal = rush(speed);
@@ -48,17 +51,21 @@ export class SpeedLines {
   }
   draw(c: CanvasRenderingContext2D, w: number, h: number, camera: T.PerspectiveCamera) {
     if (!this.player || !this.sheet || this.strength < 0.01) return;
-    // Leave the middle clear even when strafing. Suppress the near edge too if the
-    // camera pushes up against the actor or he drifts off centre, e.g. near a wall.
-    const p = this.local.copy(this.player.pos); p.y += this.player.height * 0.5;
+    // The 3.04 m scarf can trail in any direction during a turn. Enclose it,
+    // its attachment offset and the body in a shoulder-centred sphere. The two
+    // tangents in each view plane bound its perspective projection, even off-axis.
+    const p = this.local.copy(this.player.pos); p.y += this.player.height * 0.78;
     p.applyMatrix4(camera.matrixWorldInverse);
-    if (p.z >= 0) return;
-    const guard = this.player.height * camera.projectionMatrix.elements[0] / -p.z;
-    const px = p.applyMatrix4(camera.projectionMatrix).x;
+    const depth = -p.z, radius = 3.55;
+    if (depth < radius + 0.6) return;
+    const proj = camera.projectionMatrix.elements, d = depth * depth - radius * radius;
+    const sx = 0.5 * w * proj[0] / d, sy = 0.5 * h * proj[5] / d;
+    const cx = w / 2 + sx * p.x * depth, cy = h / 2 - sy * p.y * depth;
+    const rx = sx * radius * Math.sqrt(d + p.x * p.x) + 2;
+    const ry = sy * radius * Math.sqrt(d + p.y * p.y) + 2;
     const noise = this.seed, forward = -this.flow.z;
     for (let i = 0; i < 16; i++) {
       const side = i % 2 ? 1 : -1;
-      if (side * px + guard > 0.44) continue;
       const cycle = this.phase * (0.8 + 0.38 * noise[i]) + noise[i + 16];
       const pass = Math.floor(cycle), t = cycle - pass;
       const k = (pass * 31 + i * 7) & 63;
@@ -68,8 +75,13 @@ export class SpeedLines {
       const drift = (t - 0.5) * 0.21 * w / Math.max(1, Math.hypot(dx, dy));
       const length = w * (0.09 + 0.125 * noise[k + 21]) * this.strength;
       const breadth = Math.min(w, h) * (0.009 + 0.014 * noise[k + 42]);
-      c.save(); c.translate((0.5 + side * 0.445) * w + dx * drift, y * h + dy * drift);
-      c.rotate(Math.atan2(dy, dx));
+      const x0 = (0.5 + side * 0.445) * w + dx * drift, y0 = y * h + dy * drift;
+      const angle = Math.atan2(dy, dx), cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle));
+      const halfW = (length * cos + breadth * sin) / 2, halfH = (length * sin + breadth * cos) / 2;
+      if (Math.abs(x0 - w / 2) - halfW < 0.23 * w) continue;
+      if (Math.abs(x0 - cx) <= rx + halfW && Math.abs(y0 - cy) <= ry + halfH) continue;
+      c.save(); c.translate(x0, y0);
+      c.rotate(angle);
       c.globalAlpha = this.strength * Math.sin(Math.PI * t) * (0.26 + 0.28 * noise[k + 59]);
       c.drawImage(this.sheet, 0, i % 3 * 32, 384, 32, -length / 2, -breadth / 2, length, breadth);
       c.restore();

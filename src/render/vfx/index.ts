@@ -47,7 +47,10 @@ export class InkVfx implements VfxSystem {
   private wasRunning = false;
   private skidCooldown = 0;
   private skimDistance = 0;
-  private skimStep = new T.Vector3(Infinity, Infinity, Infinity);
+  private skimStep = new T.Vector3();
+  private stepActor = -1;
+  private waterPairs = Array.from({ length: 8 }, () => ({ pos: new T.Vector3(), id: 0, size: 0 }));
+  private pairCount = 0;
   private player?: CharacterView;
   private dropped = new Stroke();
   private camera?: T.PerspectiveCamera;
@@ -78,7 +81,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
-    this.off.length = 0; this.clear();
+    this.off.length = 0; this.clear(); this.lines.dispose();
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose();
     this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
   }
@@ -225,7 +228,7 @@ export class InkVfx implements VfxSystem {
     }
   }
   private clearMotion() {
-    this.lines.clear(); this.player = undefined; this.skimStep.setScalar(Infinity);
+    this.lines.clear(); this.player = undefined; this.stepActor = -1; this.pairCount = 0;
     this.lastSpeed = this.skidCooldown = this.skimDistance = 0;
     this.wasRunning = false;
   }
@@ -234,9 +237,15 @@ export class InkVfx implements VfxSystem {
     for (let i = 0; i < this.views.length; i++) {
       if (this.views[i].kind === 'player') { player = this.views[i]; break; }
     }
+    // A footstep and its paired splash can arrive in the same render as water
+    // entry. Only the new view knows whether to replace that pair with a wake.
+    for (let i = 0; i < this.pairCount; i++) {
+      const pair = this.waterPairs[i];
+      if (player?.id !== pair.id || player.anim !== 'waterSkim') this.dust(pair.pos, pair.size, true);
+    }
+    this.stepActor = -1; this.pairCount = 0;
     if (!player || player.hp <= 0) { this.clearMotion(); return; }
     this.player = player;
-    this.skimStep.setScalar(Infinity);
     const { vel, pos, anim, grounded } = player;
     const speed = Math.hypot(vel.x, vel.z);
     this.lines.update(player, speed, dt, this.camera!);
@@ -328,16 +337,18 @@ export class InkVfx implements VfxSystem {
       bus.on('jump', e => this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71)),
       bus.on('land', e => this.land(e)),
       bus.on('splash', e => {
-        // A skim emits both footstep and splash. Keep the initial plunge, then let the wake take over.
-        if (this.skimStep.x !== e.pos.x || this.skimStep.z !== e.pos.z) this.dust(e.pos, e.size, true);
-        this.skimStep.setScalar(Infinity);
+        if (this.stepActor !== -1 && this.skimStep.x === e.pos.x && this.skimStep.z === e.pos.z
+            && this.pairCount < this.waterPairs.length) {
+          const pair = this.waterPairs[this.pairCount++];
+          pair.pos.copy(e.pos); pair.size = e.size; pair.id = this.stepActor;
+        } else this.dust(e.pos, e.size, true); // unpaired entry splash
+        this.stepActor = -1;
       }),
       bus.on('footstep', e => {
+        if (e.surface === 'water' && (!this.player || this.player.id === e.id)) {
+          this.stepActor = e.id; this.skimStep.copy(e.pos); return;
+        }
         if (this.player?.id === e.id) {
-          if (e.surface === 'water') {
-            if (this.player.anim === 'waterSkim') this.skimStep.copy(e.pos);
-            return; // player motor always pairs a water footfall with a splash
-          }
           if (this.wasRunning && this.lastSpeed > 8.5) {
             this.kick(e.pos, this.travel, 0.52 + 0.22 * rush(this.lastSpeed)); return;
           }

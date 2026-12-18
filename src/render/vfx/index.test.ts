@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, GameEvents } from '../../core/contract';
+import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
@@ -35,11 +36,17 @@ describe('motion ink', () => {
   it('fades in only above run, protects the middle and near shoulder, then fades to clear', () => {
     const { vfx, camera, ctx } = harness();
     camera.aspect = 16 / 9; camera.updateProjectionMatrix();
-    const centers: number[] = [], alphas: number[] = [];
-    ctx.translate = (x) => centers.push(x);
-    ctx.drawImage = () => alphas.push(ctx.globalAlpha);
+    camera.position.y = 1.7 * 0.78; camera.updateMatrixWorld();
+    const extents: number[] = [], alphas: number[] = [];
+    let center = 0, angle = 0;
+    ctx.translate = x => { center = x; };
+    ctx.rotate = radians => { angle = radians; };
+    ctx.drawImage = (...args: unknown[]) => {
+      const half = (Math.abs(Number(args[7]) * Math.cos(angle)) + Math.abs(Number(args[8]) * Math.sin(angle))) / 2;
+      extents.push(center - half, center + half); alphas.push(ctx.globalAlpha);
+    };
     function frame(t: number, speed: number, x = 0) {
-      centers.length = alphas.length = 0;
+      extents.length = alphas.length = 0;
       const player = runner('run', speed); player.pos.x = x;
       vfx.update(0.05, [player], t); vfx.drawScreen(ctx, 1280, 720, t, vi.fn());
       return Math.max(0, ...alphas);
@@ -47,13 +54,29 @@ describe('motion ink', () => {
     expect(frame(0.05, 8.5)).toBe(0);
     const start = frame(0.1, 12.5), full = frame(0.45, 12.5);
     expect(start).toBeGreaterThan(0); expect(full).toBeGreaterThan(start);
-    expect(centers.some(x => x < 640)).toBe(true); expect(centers.some(x => x > 640)).toBe(true);
-    expect(centers.every(x => Math.abs(640 - x) > 420)).toBe(true);
+    expect(extents.some(x => x < 640)).toBe(true); expect(extents.some(x => x > 640)).toBe(true);
+    // Tangent projection of the scarf guard at 6.5 m, not just stroke centres.
+    const radius = 360 * camera.projectionMatrix.elements[5] * 3.55 / Math.sqrt(6.5 ** 2 - 3.55 ** 2);
+    expect(extents.every(x => Math.abs(640 - x) > radius)).toBe(true);
     expect(frame(0.5, 12.5, 3)).toBeGreaterThan(0);
-    expect(centers.every(x => x < 640)).toBe(true);
+    expect(extents.every(x => x < 640)).toBe(true);
     const coast = frame(0.6, 0);
     expect(coast).toBeGreaterThan(0); expect(coast).toBeLessThan(full);
     expect(frame(1.3, 0)).toBe(0);
+  });
+
+  it('suppresses all peripheral paint during the close 2.95 m rightward sprint', () => {
+    const { vfx, camera, ctx } = harness(), rig = new ThirdPersonCamera();
+    const player = runner('sprint', 12.5); player.vel = v3(-12.5, 0, 0);
+    rig.distance = 2.95; rig.pitch = -0.42; rig.snap(player.pos, 0);
+    camera.aspect = 16 / 9; camera.fov = rig.fov; camera.updateProjectionMatrix();
+    const draw = vi.fn(); ctx.drawImage = draw;
+    for (let frame = 1; frame <= 60; frame++) {
+      player.pos.x -= 12.5 / 60; rig.follow(player.pos, 1 / 60, null);
+      camera.position.copy(rig.position); camera.lookAt(new T.Vector3().copy(rig.target)); camera.updateMatrixWorld();
+      vfx.update(1 / 60, [player], frame / 60); vfx.drawScreen(ctx, 1280, 720, frame / 60, vi.fn());
+    }
+    expect(draw).not.toHaveBeenCalled();
   });
 
   it('kicks once on sprint entry, less on each footfall, and not on airborne acceleration', () => {
@@ -108,6 +131,23 @@ describe('motion ink', () => {
     }
     const short = radius(6, 0);
     expect(radius(6, 12.5)).toBeGreaterThan(short); expect(radius(16, 0)).toBeGreaterThan(short * 2);
+  });
+
+  it('keeps one entry splash whether the first skim step is batched with entry or not', () => {
+    function entry(batched: boolean, anim: CharacterView['anim']) {
+      const { vfx, bus, drops, ribbons } = harness();
+      const player = runner(anim, 12);
+      vfx.update(0, [runner('fall', 12, false)], 0);
+      bus.emit('splash', { pos, size: 1 });
+      if (!batched) vfx.update(1 / 60, [player], 1 / 60);
+      bus.emit('footstep', { id: 1, pos, run: true, surface: 'water' });
+      bus.emit('splash', { pos: v3(pos.x, 0, pos.z), size: 0.65 });
+      vfx.update((batched ? 2 : 1) / 60, [player], 2 / 60);
+      return { rings: ribbons.count, drops: drops.count };
+    }
+    const single = entry(false, 'waterSkim');
+    expect(single.rings).toBe(2); expect(entry(true, 'waterSkim')).toEqual(single);
+    expect(entry(true, 'swim').rings).toBe(4);
   });
 
   it('spaces paired wake strokes by travel, not frames or duplicate water events', () => {
