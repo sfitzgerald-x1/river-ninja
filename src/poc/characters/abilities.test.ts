@@ -9,6 +9,8 @@ import { createPlayer } from '../../mechanics/player';
 import { graveyard } from '../../mechanics/ronin/testkit';
 import { InkCharacterRenderer } from '../../render/characters';
 import { Rig } from '../../render/characters/pose';
+import { Scarf } from '../../render/characters/scarf';
+import { brushTexture, washes } from '../../render/characters/paint';
 
 const renderer = new InkCharacterRenderer();
 beforeAll(async () => {
@@ -380,6 +382,103 @@ it.each([false, true])('limits airborne Fire recovery through fall and touchdown
       hood.copy(pos);
     }
   }
+});
+
+it.each([30, 60, 144])('opens Berserk on the +150 ms eruption without stopping the motor at %i Hz', (hz) => {
+  for (const sprint of [false, true]) {
+    const { sim, player, actor } = range();
+    const control = new Rig(renderer['library']!, 'player');
+    const brush = brushTexture();
+    const normal = new Scarf(washes(brush), true, false);
+    const chest = new Quaternion();
+    const hood = new Vector3();
+    const hand = new Vector3();
+    let frame = 0,
+      hit = false,
+      settled = false,
+      whip = 0;
+    // Tick 33 is intentionally skipped at 30 Hz. Tick 42 is the VFX hit.
+    for (let tick = 0; tick < 72; tick++) {
+      const prev = new Vector3().copy(player.pos);
+      sim.step(scriptedInput(sprint ? ['forward', 'sprint'] : [], tick === 33 ? ['ability1'] : []), FIXED_DT);
+      for (; frame * 60 < (tick + 1) * hz; frame++) {
+        const v = player.view();
+        v.pos = new Vector3().lerpVectors(prev, v.pos, (frame * 60) / hz - tick);
+        renderer.sync([v], 1 / hz, sim.time);
+        const { rig, scarf } = actor();
+        control.pose({ ...v, berserk: false }, 1 / hz, 1 / hz, sim.time);
+        normal.update(v, scarf.points[0], rig.yaw, 1 / hz, sim.time);
+        const point = (key: 'hood' | 'handR' | 'handL' | 'hips' | 'footL' | 'footR', r = rig) =>
+          new Vector3().setFromMatrixPosition(r.parts[key].matrixWorld);
+        const q = rig.parts.chest.getWorldQuaternion(new Quaternion());
+        const h = point('hood'),
+          wrist = point('handR');
+        if (tick >= 33) {
+          const ticks = Math.max(1, 60 / hz);
+          expect(chest.angleTo(q)).toBeLessThan(0.26 * ticks);
+          expect(hood.distanceTo(h)).toBeLessThan(0.15 * ticks);
+          expect(hand.distanceTo(wrist)).toBeLessThan(0.19 * ticks);
+          if (tick <= 58) {
+            for (const key of ['footL', 'footR'] as const)
+              expect(point(key).distanceTo(point(key, control))).toBeLessThan(0.003);
+            if (sprint) expect(point('hips').distanceTo(point('hips', control))).toBeLessThan(0.001);
+            whip = Math.max(whip, scarf.points.at(-1)!.distanceTo(normal.points.at(-1)!));
+          }
+          const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+          if (tick === 42) {
+            expect(rig.abilities!.roarAge).toBeCloseTo(0.15);
+            if (!sprint) expect(point('hips', control).y - point('hips').y).toBeGreaterThan(0.21);
+            expect(point('handL').x - wrist.x).toBeGreaterThan(1.04);
+            expect(h.z).toBeLessThan(point('hood', control).z - 0.18);
+            expect(tip.x).toBeLessThan(wrist.x - 0.55);
+            expect(tip.y).toBeLessThan(wrist.y);
+            hit = true;
+          }
+          if (tick === 68) {
+            expect(point('hips', control).y - point('hips').y).toBeCloseTo(0.105, 2);
+            expect(tip.distanceTo(wrist)).toBeLessThan(0.001);
+            settled = true;
+          }
+        }
+        chest.copy(q);
+        hood.copy(h);
+        hand.copy(wrist);
+      }
+    }
+    expect(hit && settled).toBe(true);
+    expect(whip).toBeGreaterThan(0.75);
+    normal.dispose();
+    brush.dispose();
+    control.dispose();
+  }
+});
+
+it('ages a skipped Berserk windup from the event and yields to the first sprint cut', () => {
+  const { sim, player, actor } = range();
+  const control = new Rig(renderer['library']!, 'player');
+  let active = false;
+  for (let tick = -34; tick <= 30; tick++) {
+    sim.step(scriptedInput(['forward', 'sprint'], tick === 0 ? ['ability1'] : tick === 10 ? ['attack'] : []), FIXED_DT);
+    if (tick >= 0 && tick < 9) continue;
+    const v = player.view();
+    const dt = tick === 9 ? 10 * FIXED_DT : FIXED_DT;
+    renderer.sync([v], dt, sim.time);
+    control.pose(v, dt, dt, sim.time); // same buff, without the abilityUsed event
+    const { rig } = actor();
+    if (tick === 9) {
+      expect(rig.parts.handL.matrixWorld.elements[12] - rig.parts.handR.matrixWorld.elements[12]).toBeGreaterThan(1);
+      expect(rig.abilities!.roarAge).toBeCloseTo(0.15);
+    }
+    if (v.attackPhase === 'active') {
+      expect(v.anim).toBe('sprintAttack');
+      for (const key of ['handL', 'handR', 'sword', 'hood'] as const) {
+        expect(rig.parts[key].matrixWorld.elements).toEqual(control.parts[key].matrixWorld.elements);
+      }
+      active = true;
+    }
+  }
+  expect(active).toBe(true);
+  control.dispose();
 });
 
 it.each(['attack', 'heavy'] as const)(

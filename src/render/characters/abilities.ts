@@ -34,6 +34,16 @@ export class PlayerAbilities {
   private releaseAt = -Infinity;
   private release = Infinity;
   private berserkEnd = NaN;
+  private roarAt = -Infinity;
+  private roaring = false;
+  private braceDepth = 0;
+  private roarChest = new T.Quaternion();
+  private roarHead = new T.Quaternion();
+  private roarLeft = new T.Vector3();
+  private roarRight = new T.Vector3();
+  private roarBlade = new T.Quaternion();
+  private roarSize = 0;
+  roarAge = Infinity;
   stance = 0;
   private stepAt = NaN;
   private readonly motor = {} as CharacterView;
@@ -117,6 +127,8 @@ export class PlayerAbilities {
     }
     if (e.id === 'berserk') {
       this.berserkEnd = time + 5;
+      this.roarAt = time;
+      this.roaring = false;
       return;
     }
     this.releaseAt = time;
@@ -157,8 +169,12 @@ export class PlayerAbilities {
   }
   sample(v: CharacterView, dt: number, time?: number) {
     this.now = time ?? this.now + dt;
-    if (!v.berserk) this.berserkEnd = NaN;
-    else if (Number.isNaN(this.berserkEnd)) this.berserkEnd = this.now + 5;
+    if (!v.berserk) {
+      this.berserkEnd = NaN;
+      this.roarAt = -Infinity;
+    } else if (Number.isNaN(this.berserkEnd)) this.berserkEnd = this.now + 5;
+    if (Number.isNaN(this.roarAt)) this.roarAt = this.now;
+    this.roarAge = this.now - this.roarAt;
     // Neutral for the last 30 Hz frame, including the spine and arms.
     this.stance = v.berserk ? smoothstep(0.035, 0.27, this.berserkEnd - this.now) : 0;
   }
@@ -294,6 +310,76 @@ export class PlayerAbilities {
     this.goal.set(0.51, 1.06, -0.23).multiplyScalar(v.height / 1.7);
     this.arm(ik, handL, weight, 1);
   }
+  // Gather low, throw the shoulders open on the eruption at +150 ms,
+  // then fold into the five-second guard. Only a stationary brace takes
+  // weight off the pelvis; moving legs stay on the motor's actual clip.
+  private roar(v: CharacterView, rig: Rig, ik: Contacts) {
+    const t = this.roarAge;
+    const plant = v.grounded ? 1 - smoothstep(0, 1.8, Math.hypot(v.vel.x, v.vel.z)) : 0;
+    const gather = smoothstep(0, 0.058, t) * (1 - smoothstep(0.058, 0.15, t));
+    const flare = smoothstep(0.023, 0.15, t) * (1 - smoothstep(0.214, 0.43, t));
+    const brace = smoothstep(0, 0.106, t) * (1 - smoothstep(0.176, 0.43, t));
+    // Ease back to air arms if still in flight. On touchdown, take the
+    // stance from its own landing ramp, not from the older event clock.
+    const stance = smoothstep(0, 0.12, this.stanceTime);
+    const guard = smoothstep(0, 0.12, t) * (1 - (1 - stance) * smoothstep(0.24, 0.43, t));
+    const settle = smoothstep(0.43, 0.53, t);
+    this.braceDepth = plant * (0.105 * guard + 0.14 * brace) * (1 - settle) + 0.105 * stance * settle;
+    if (this.braceDepth > 0) this.sink(rig, ik, this.braceDepth);
+    this.rotate(this.bones.spine_01, 0.15 * gather - (0.99 - 0.21 * plant) * flare, 0.16 * gather - 0.17 * flare);
+    this.rotate(this.bones.Head, 0.12 * gather - 0.16 * flare, 0);
+    const { handR, handL, sword } = rig.parts;
+    const y = 0.13 * (1 - plant);
+    this.goal.set(
+      -0.49 + 0.23 * gather - 0.27 * flare,
+      0.65 + y * flare + 0.21 * gather + 0.09 * flare,
+      -0.36 + 0.56 * gather + 0.05 * flare,
+    );
+    this.arm(ik, handR, 0.79 * guard + 0.21 * flare, -1);
+    this.goal.set(
+      0.43 - 0.21 * gather + 0.33 * flare,
+      0.8 + y * flare + 0.12 * gather + 0.23 * flare,
+      0.48 - 0.12 * gather - 0.52 * flare,
+    );
+    this.arm(ik, handL, 0.73 * guard + 0.27 * flare, 1);
+    // The ordinary idle socket has zero scale. Reveal the steel from the
+    // grip, not the actor origin, and keep its edge below the off-hand.
+    const steel = smoothstep(0.018, 0.15, t) * (1 - smoothstep(0.235, 0.425, t));
+    this.roarSize = rig.scene.scale.x * sword.scale.x * steel;
+    this.dir.set(-0.69 - 0.22 * flare, -0.48 + 0.18 * flare, -0.46).normalize();
+    this.roarBlade.setFromUnitVectors(this.right.set(0, 0, 1), this.dir);
+    this.roarLeft.setFromMatrixPosition(handL.matrixWorld);
+    this.roarRight.setFromMatrixPosition(handR.matrixWorld);
+    this.bones.spine_01.getWorldQuaternion(this.roarChest);
+    this.roarHead.copy(this.bones.Head.quaternion);
+    this.goal.copy(this.roarRight).addScaledVector(this.dir, 0.076 * this.roarSize);
+    sword.matrixWorld.compose(this.goal, this.roarBlade, this.left.setScalar(this.roarSize));
+  }
+  // Crossfade from the displayed pose, not a second application of the
+  // flare to a different base clip. Never carry it into active frames.
+  private drawFromRoar(rig: Rig, ik: Contacts, weight: number) {
+    const { spine_01: spine, Head } = this.bones;
+    const { handR, handL, sword } = rig.parts;
+    if (this.braceDepth) this.sink(rig, ik, weight * this.braceDepth);
+    spine.getWorldQuaternion(this.q).slerp(this.roarChest, weight);
+    spine.quaternion.copy(spine.parent!.getWorldQuaternion(this.turn).invert()).multiply(this.q);
+    Head.quaternion.slerp(this.roarHead, weight);
+    spine.updateMatrixWorld(true);
+    ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL).lerp(this.roarLeft, weight));
+    ik.reachJoint(handR, this.goal.setFromMatrixPosition(this.gripR).lerp(this.roarRight, weight));
+    if (this.weapon.elements[0] || this.weapon.elements[1] || this.weapon.elements[2]) {
+      this.weapon.decompose(this.pivot, this.q, this.left);
+      this.q.slerp(this.roarBlade, weight);
+      this.pivot.sub(this.before.setFromMatrixPosition(this.gripR));
+    } else {
+      this.pivot.setScalar(0);
+      this.left.setScalar(0);
+      this.q.copy(this.roarBlade);
+    }
+    this.dir.set(0, 0, 0.076 * this.roarSize).applyQuaternion(this.roarBlade);
+    this.pivot.lerp(this.dir, weight).add(this.before.setFromMatrixPosition(handR.matrixWorld));
+    sword.matrixWorld.compose(this.pivot, this.q, this.left.lerp(this.right.setScalar(this.roarSize), weight));
+  }
   apply(v: CharacterView, rig: Rig, ik: Contacts, dt: number) {
     const a = v.anim;
     const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'idle' || a === 'skid';
@@ -328,10 +414,20 @@ export class PlayerAbilities {
     if (!fire) this.chestTime = -Infinity;
     const blink = this.launching || (this.landing < 0.21 && free);
     if (!free) this.landing = Infinity;
-    const rage = this.stance > 0 && moving && !rig.motion?.rolling && v.height > 1.35;
+    const ready = !fire && !blink && !rig.motion?.rolling && v.height > 1.35;
+    const draw =
+      this.roaring &&
+      v.berserk &&
+      v.attackPhase === 'startup' &&
+      (a === 'swipe' || a === 'heavyAttack' || a === 'sprintAttack')
+        ? 1 - smoothstep(-0.012, a === 'swipe' ? 0.058 : 0.09, v.animTime)
+        : 0;
+    if (!free || !ready) this.roarAt = -Infinity;
+    this.roaring = draw > 0 || (free && ready && this.roarAge >= 0 && this.roarAge < 0.53);
+    const rage = this.stance > 0 && (moving || this.roaring) && !rig.motion?.rolling && v.height > 1.35;
     // On a return from an attack, let the outgoing arm blend carry the
     // first frame. The five-second flag still cuts the stance immediately.
-    this.stanceTime = rage && !blink && !fire ? this.stanceTime + dt : 0;
+    this.stanceTime = moving && rage && !blink && !fire ? this.stanceTime + dt : 0;
     const follow =
       v.berserk &&
       v.attackPhase === 'recovery' &&
@@ -345,6 +441,8 @@ export class PlayerAbilities {
     this.weapon.copy(sword.matrixWorld);
     this.gripL.copy(handL.matrixWorld);
     this.gripR.copy(handR.matrixWorld);
+    if (draw) return this.drawFromRoar(rig, ik, draw);
+    if (this.roaring) return this.roar(v, rig, ik);
     if (follow) {
       this.follow(v, rig);
       return;
