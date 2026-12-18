@@ -2,9 +2,10 @@
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
 import type { Actor, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
-import { GreyboxCharacters, GreyboxWorld } from '../core/greybox';
+import { GreyboxWorld } from '../core/greybox';
 import type { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
+import { InkCharacterRenderer } from '../render/characters';
 import { InkVfx } from '../render/vfx';
 import { InkHud } from '../ui';
 import { DemoPlayer } from './demoPlayer';
@@ -12,7 +13,7 @@ import { DemoPlayer } from './demoPlayer';
 const landed: Record<string, boolean> = {
   'world layout': false,
   'ink world art': false,
-  characters: false,
+  characters: true,
   'VFX & HUD': true,
   movement: false,
   combat: false,
@@ -29,7 +30,7 @@ export const components = {
   },
   spawnEnemies(_sim: Sim, _level: Level): void {},
   createWorldRenderer: (): WorldRenderer => new GreyboxWorld(),
-  createCharacterRenderer: (): CharacterRenderer => new GreyboxCharacters(),
+  createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),
   createVfx: (): VfxSystem | null => new InkVfx(),
   createHud: (): Hud | null => new InkHud(),
   createPost: (): PostProcessor | null => null,
