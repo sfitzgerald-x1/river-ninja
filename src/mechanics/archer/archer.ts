@@ -66,7 +66,10 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
-  watchNear: 1.5, // m: a watch point this close to the lookout keeps the authored anchor → point facing
+  watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it is left out of its group)
+  watchRegroup: 0.5, // m: a lookout displaced this far from where its dwell's groups were decided regroups at once (a nudge does not)
+  watchCentroidBlend: 0.05, // m: a group's centroid closer than this to the lookout blends its heading toward the cone interval's midpoint
+  watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
   turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
   returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
   noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
@@ -98,6 +101,19 @@ const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
+
+/** Close lane 5: a scan group — its member points (frozen for a dwell; its clamp interval is recomputed every frame). */
+interface ScanGroup {
+  pts: Vec3[];
+}
+/** The groups decided for one dwell (cluster `i` of scan cycle `cycle`), where, and from which local dwell time they share it. */
+interface FrozenScan {
+  i: number;
+  cycle: number;
+  at: Vec3;
+  groups: ScanGroup[];
+  from: number;
+}
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
@@ -314,6 +330,9 @@ export class ArcherActor implements EnemyActor {
     this.watch = points.map((p) => ({ ...p }));
     this.watchT = 0;
     this.watchDirs = null;
+    this.watchPts = []; // no facing of the previous watch list survives
+    this.frozenScan = null;
+    this.lastBearing.clear();
   }
 
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
@@ -342,9 +361,15 @@ export class ArcherActor implements EnemyActor {
   scanDirections(): number[] {
     return [...this.scanDirs()];
   }
-  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and dwell order are
-   *  kept, but the active direction is aimed FROM WHERE IT STANDS at the cluster's watch points (a displaced lookout
-   *  still faces its lane); points nearer than `watchNear` keep the authored anchor → point facing. Exposed for tests. */
+  /**
+   * The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and their dwell order are
+   * kept. Each cluster is aimed LIVE from where the lookout stands: the preferred heading is the bearing to the SPATIAL
+   * CENTROID of its watch points (exactly what an undisplaced lookout always did), CLAMPED to the interval that keeps
+   * every point's live bearing within the view cone's usable half-angle (half-angle − watchConeMarginDeg). Only when that
+   * interval is empty (the lookout now stands between its points) is the dwell SPLIT between groups that each fit, in
+   * angular order, each aimed the same way. A point within watchCoincident of the lookout gives no bearing; with none at
+   * all the lookout HOLDS its current yaw. Exposed for tests.
+   */
   scanYaw(t = this.watchT): number | null {
     const dirs = this.scanDirs();
     if (!dirs.length) return null;
@@ -353,10 +378,119 @@ export class ArcherActor implements EnemyActor {
     const u = ((t % cycle) + cycle) % cycle;
     if (u < L.postDwell) return null;
     const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
-    const pts = this.watchPts[i] ?? [];
-    if (!pts.length) return dirs[i];
-    const c = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: 0, z: pts.reduce((a, q) => a + q.z, 0) / pts.length };
-    return distXZ(this.pos, c) < ARCHER_AI.watchNear ? dirs[i] : yawToward(this.pos, c);
+    const local = u - L.postDwell - i * L.watchDwell;
+    let f = this.dwellGroups(i, Math.floor(t / cycle), local);
+    if (!f.groups.length) return this.yaw;
+    let g = f.groups[this.shareIndex(f, local)];
+    let iv = this.liveInterval(g);
+    if (!iv) {
+      // the active group's live bearings no longer fit one cone: regroup AT ONCE from where it stands; the remaining
+      // dwell is shared afresh between the new groups
+      f = this.regroup(i, f.cycle, local);
+      if (!f.groups.length) return this.yaw;
+      g = f.groups[this.shareIndex(f, local)];
+      iv = this.liveInterval(g);
+      if (!iv) return this.yaw;
+    }
+    return this.groupHeading(g, iv);
+  }
+
+  /**
+   * Close lane 4 / 5: per dwell only the group MEMBERSHIP is frozen (decided at the dwell's start from where the lookout
+   * stands); every frame the clamp interval is recomputed from the members' LIVE bearings (liveInterval). It regroups at
+   * the next dwell, at once when the active group's interval is empty, after a displacement of more than watchRegroup m,
+   * and after a walk home (the groups are dropped when a return starts).
+   */
+  private dwellGroups(i: number, cycleNo: number, local: number): FrozenScan {
+    const f = this.frozenScan;
+    if (f && f.i === i && f.cycle === cycleNo && distXZ(this.pos, f.at) <= ARCHER_AI.watchRegroup) return f;
+    return this.regroup(i, cycleNo, f && f.i === i && f.cycle === cycleNo ? local : 0);
+  }
+  private regroup(i: number, cycleNo: number, from: number): FrozenScan {
+    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups: this.liveGroups(i), from };
+    return this.frozenScan;
+  }
+  /** Which group's share of the dwell `local` falls in (the shares split the dwell from `from` — 0 unless regrouped mid-dwell). */
+  private shareIndex(f: FrozenScan, local: number): number {
+    const n = f.groups.length;
+    const span = Math.max(1e-6, this.lookout.watchDwell - f.from);
+    return clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1);
+  }
+  private frozenScan: FrozenScan | null = null;
+  /** The last valid bearing of each watch point (kept while the lookout stands within watchCoincident of it). */
+  private readonly lastBearing = new Map<Vec3, number>();
+
+  /** A point's bearing now: live beyond watchCoincident (remembered as its last valid one), else the last valid one. */
+  private bearingOf(q: Vec3): number | null {
+    if (distXZ(this.pos, q) >= ARCHER_AI.watchCoincident) {
+      const b = yawToward(this.pos, q);
+      this.lastBearing.set(q, b);
+      return b;
+    }
+    return this.lastBearing.get(q) ?? null;
+  }
+  /** Bearings unwrapped round the circle from just after their widest gap (ascending), with the items they belong to. */
+  private static unwrap<T>(items: { q: T; b: number }[]): { q: T; b: number }[] {
+    const sorted = [...items].sort((a, b) => a.b - b.b);
+    let gapAt = 0;
+    let gapMax = -1;
+    for (let k = 0; k < sorted.length; k++) {
+      const next = k + 1 < sorted.length ? sorted[k + 1].b : sorted[0].b + 2 * Math.PI;
+      if (next - sorted[k].b > gapMax) {
+        gapMax = next - sorted[k].b;
+        gapAt = k;
+      }
+    }
+    return sorted.slice(gapAt + 1).concat(sorted.slice(0, gapAt + 1).map((x) => ({ q: x.q, b: x.b + 2 * Math.PI })));
+  }
+
+  /** Cluster `i`'s groups from where the lookout stands now: member points whose bearings fit one cone (live or remembered). */
+  private liveGroups(i: number): ScanGroup[] {
+    const items: { q: Vec3; b: number }[] = [];
+    for (const q of this.watchPts[i] ?? []) {
+      const b = this.bearingOf(q);
+      if (b !== null) items.push({ q, b });
+    }
+    if (!items.length) return [];
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    const groups: { q: Vec3; b: number }[][] = [];
+    for (const x of ArcherActor.unwrap(items)) {
+      const g = groups.at(-1);
+      if (g && x.b - g[0].b <= 2 * half + 1e-9) g.push(x);
+      else groups.push([x]);
+    }
+    return groups.map((g) => ({ pts: g.map((x) => x.q) }));
+  }
+
+  /** The group's clamp interval NOW, from its members' live (or last valid) bearings; null when they no longer fit one cone. */
+  private liveInterval(g: ScanGroup): { lo: number; hi: number } | null {
+    const items: { q: Vec3; b: number }[] = [];
+    for (const q of g.pts) {
+      const b = this.bearingOf(q);
+      if (b !== null) items.push({ q, b });
+    }
+    if (!items.length) return null;
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    const ring = ArcherActor.unwrap(items);
+    const first = ring[0].b;
+    const last = ring[ring.length - 1].b;
+    if (last - first > 2 * half + 1e-9) return null;
+    return { lo: last - half, hi: first + half };
+  }
+
+  /**
+   * A group's heading: the bearing to the centroid of its points (at its post with no point within watchCoincident this is
+   * exactly the parent's heading), clamped into the interval of its live bearings — so every member with a bearing lies
+   * within the usable half-angle. Only where the centroid (nearly) coincides with the lookout has it no usable bearing:
+   * below watchCentroidBlend m the heading blends toward the interval's midpoint by that distance (continuous).
+   */
+  private groupHeading(g: ScanGroup, iv: { lo: number; hi: number }): number {
+    const c = { x: g.pts.reduce((a, q) => a + q.x, 0) / g.pts.length, y: 0, z: g.pts.reduce((a, q) => a + q.z, 0) / g.pts.length };
+    const mid = (iv.lo + iv.hi) / 2;
+    const dc = distXZ(this.pos, c);
+    const k = Math.min(1, dc / ARCHER_AI.watchCentroidBlend);
+    const pref = k > 0 ? mid + k * wrapAngle(yawToward(this.pos, c) - mid) : mid;
+    return wrapAngle(clamp(pref, iv.lo, iv.hi));
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -366,14 +500,19 @@ export class ArcherActor implements EnemyActor {
    */
   bounds(): Box3 {
     const p = this.pos;
-    const m = this.boundsMemo;
-    if (m && m.x === p.x && m.y === p.y && m.z === p.z) return m.box;
-    const b = bodyBox({ pos: p, radius: R, height: H });
-    const box = Object.freeze({ min: Object.freeze({ ...b.min }), max: Object.freeze({ ...b.max }) }) as Box3;
-    this.boundsMemo = { x: p.x, y: p.y, z: p.z, box };
-    return box;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === p.x && k.y === p.y && k.z === p.z) return this.boundsBox;
+    const b = bodyBox({ pos: p, radius: R, height: H }); // a fresh box: frozen as built (no copies)
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = p.x;
+    k.y = p.y;
+    k.z = p.z;
+    return this.boundsBox;
   }
-  private boundsMemo: { x: number; y: number; z: number; box: Box3 } | null = null;
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: 0, y: 0, z: 0 };
   alive(): boolean {
     return !this.dead;
   }
@@ -517,6 +656,7 @@ export class ArcherActor implements EnemyActor {
   /** Walk home (its progress is watched: a stalled posted lookout scans where it holds). */
   private startReturn(): void {
     this.returning = true;
+    this.frozenScan = null; // close lane 5: a walk home drops the dwell's groups (rebuilt on the first resumed scan)
     this.returnBest = Infinity;
     this.returnStallT = 0;
   }

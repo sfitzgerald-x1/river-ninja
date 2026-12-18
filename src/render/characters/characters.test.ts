@@ -21,7 +21,7 @@ import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
-import { model, joints, type Joint } from './model';
+import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
@@ -405,6 +405,326 @@ describe('3D character renderer', () => {
       armour.dispose();
     },
   );
+  it.each([15, 30, 60, 120, 240])(
+    'plants Shogun boots through a direction sweep, braking and wrapped pivots at %i Hz',
+    (hz) => {
+      for (const boss of [undefined, 'shogun'] as const) {
+        const rig = new Rig(library, 'shogun', boss);
+        const v: CharacterView = { ...hero(), kind: 'shogun', boss, height: boss ? 2 : BODY_SIZE.shogun.height };
+        const toes = [rig.parts.footL, rig.parts.footR],
+          previous = [new T.Vector3(), new T.Vector3()];
+        const p = new T.Vector3();
+        let contacts = 0,
+          slip = 0,
+          steps = 0,
+          pivots = 0,
+          high = 0,
+          lowestSole = Infinity,
+          highestSupport = -Infinity,
+          unsupported = 0;
+        for (let i = 0; i < 9 * hz; i++) {
+          const t = i / hz;
+          // Keep the facing fixed while travel goes all the way around the
+          // compass. Stop, pivot in place past pi, then peel off diagonally.
+          const angle = 1.9 * (t - 1),
+            walk = t >= 1 && t < 4.75,
+            pivot = t >= 5 && t < 6.5,
+            peel = t >= 7 && t < 8;
+          v.vel.x = walk ? 2.6 * Math.sin(angle) : peel ? -2.3 : 0;
+          v.vel.z = walk ? 2.6 * Math.cos(angle) : peel ? -1.3 : 0;
+          v.pos.x += v.vel.x / hz;
+          v.pos.z += v.vel.z / hz;
+          v.yaw += (pivot ? 2.6 : peel ? -2.6 : 0) / hz;
+          if (v.yaw > Math.PI) v.yaw -= 2 * Math.PI;
+          v.anim = walk || peel ? 'walk' : 'idle';
+          rig.pose(v, 1 / hz);
+          for (let j = 0; j < 2; j++) {
+            p.setFromMatrixPosition(toes[j].matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw).add(v.pos);
+            const last = previous[j];
+            if (i && last.y < 0.046) {
+              if (p.y < 0.046) {
+                slip = Math.max(slip, Math.hypot(p.x - last.x, p.z - last.z));
+                contacts++;
+              } else if (pivot) pivots++;
+              else steps++;
+            }
+            high = Math.max(high, p.y);
+            last.copy(p);
+          }
+          if (Math.min(previous[0].y, previous[1].y) >= 0.046) unsupported++;
+          let floor = Infinity;
+          for (const j of library.sole) floor = Math.min(floor, rig.body.getVertexPosition(j, p).y);
+          lowestSole = Math.min(lowestSole, floor);
+          highestSupport = Math.max(highestSupport, floor);
+        }
+        expect(contacts).toBeGreaterThan(hz * 8);
+        expect(steps).toBeGreaterThan(12);
+        expect(pivots).toBeGreaterThanOrEqual(3);
+        expect(unsupported).toBe(0);
+        expect(lowestSole).toBeGreaterThan(0);
+        expect(highestSupport).toBeLessThan(0.01);
+        expect(high).toBeLessThan(0.21);
+        expect(slip).toBeLessThan(0.003);
+        for (const toe of previous) expect(toe.y).toBeLessThan(0.046);
+        rig.dispose();
+      }
+    },
+  );
+
+  it.each([15, 60])('carries displayed boss shoes across takeoff, slash windup and recovery at %i Hz', (hz) => {
+    for (const boss of [undefined, 'shogun'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        telegraph: 'slash',
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+      };
+      const feet = [r.parts.footL, r.parts.footR];
+      const orientation = () =>
+        feet.map((foot) => {
+          // Read displayed matrices directly: updating the hierarchy would
+          // discard the final reach fit before we can measure the handoff.
+          const q = new T.Quaternion();
+          foot.matrixWorld.decompose(new T.Vector3(), q, new T.Vector3());
+          return q.normalize().premultiply(new T.Quaternion().setFromAxisAngle(T.Object3D.DEFAULT_UP, r.yaw));
+        });
+      const frame = (anim: CharacterView['anim'], i: number, n: number) => {
+        v.anim = anim;
+        v.animTime = i / hz;
+        // First display sample need not be the first simulation tick.
+        v.animProgress = (i + 0.5) / n;
+        if (anim === 'windup') v.yaw += 1.1 / hz;
+        v.vel.x = anim === 'walk' ? 2.6 : 0;
+        v.pos.x += v.vel.x / hz;
+        r.pose(v, 1 / hz);
+        return feet.map((foot) =>
+          new T.Vector3()
+            .setFromMatrixPosition(foot.matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw)
+            .add(v.pos),
+        );
+      };
+      let prev = frame('idle', 0, 1);
+      let support = 0;
+      const anchor = new T.Vector3();
+      for (const [anim, seconds] of [
+        ['walk', 0.47],
+        ['windup', 0.6],
+        ['attack', 0.3],
+        ['recover', 0.5],
+        ['idle', 1],
+      ] as const) {
+        const count = Math.round(seconds * hz);
+        if (anim === 'windup') {
+          support = prev[0].y < prev[1].y ? 0 : 1;
+          anchor.copy(prev[support]);
+        }
+        const before = orientation();
+        for (let i = 0; i < count; i++) {
+          const now = frame(anim, i, count);
+          if (!i && (anim === 'walk' || anim === 'windup' || anim === 'idle')) {
+            const after = orientation();
+            for (let j = 0; j < 2; j++) {
+              expect(now[j].distanceTo(prev[j]), `${boss} ${anim} foot ${j}`).toBeLessThan(0.003);
+              if (anim !== 'walk') expect(after[j].angleTo(before[j])).toBeLessThan(0.015);
+            }
+          }
+          if (anim === 'walk' && i === 1 && hz === 15) expect(Math.max(now[0].y, now[1].y)).toBeGreaterThan(0.06);
+          if (anim === 'windup' && i / hz < 0.12) expect(now[support].distanceTo(anchor)).toBeLessThan(0.003);
+          if (anim === 'idle' && i > 0)
+            expect(Math.min(now[0].distanceTo(prev[0]), now[1].distanceTo(prev[1]))).toBeLessThan(0.003);
+          prev = now;
+        }
+      }
+      for (const p of prev) expect(p.y).toBeLessThan(0.046);
+      r.dispose();
+    }
+  });
+
+  it('carries both boots into a second slam even when the one-tick idle is not displayed', () => {
+    // Courtyard: player at (0, 0, 2), then 2 m ahead during recovery.
+    // Sampling at 15 Hz, offset two, skips the idle between the two slams.
+    for (const boss of [undefined, 'shogun'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+        pos: { x: 0, y: 0.001, z: 5 },
+        yaw: -Math.PI,
+      };
+      const shoes = [r.parts.footL, r.parts.footR];
+      const anchors = [new T.Vector3(), new T.Vector3()];
+      const p = new T.Vector3();
+      const tip = new T.Vector3();
+      for (let tick = 58; tick <= 202; tick += 4) {
+        v.anim = tick < 63 ? 'slam' : tick < 172 ? 'recover' : 'windup';
+        v.telegraph = v.anim === 'windup' ? 'slam' : undefined;
+        v.animTime = (tick - (tick < 63 ? 55 : tick < 172 ? 63 : 172)) * FIXED_DT;
+        v.animProgress = v.animTime / (tick < 63 ? 0.12 : tick < 172 ? 1.8 : 0.9);
+        r.pose(v, 4 * FIXED_DT);
+        let support = Infinity,
+          lift = 0;
+        for (let i = 0; i < 2; i++) {
+          p.setFromMatrixPosition(shoes[i].matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw).add(v.pos);
+          if (tick === 170) anchors[i].copy(p);
+          const travel = p.distanceTo(anchors[i]);
+          if (tick === 174) expect(travel, `${boss} boot ${i}`).toBeLessThan(0.003);
+          support = Math.min(support, travel);
+          lift = Math.max(lift, p.y - anchors[i].y);
+        }
+        if (!boss || boss === 'shogun') {
+          p.set(0, 0.22, 1.96).applyMatrix4(r.parts.sword.matrixWorld);
+          if (tick === 170) tip.copy(p);
+          if (tick === 174) expect(p.distanceTo(tip)).toBeLessThan(0.18);
+        }
+        if (tick >= 174) {
+          let sole = Infinity;
+          for (const j of library.sole) sole = Math.min(sole, r.body.getVertexPosition(j, p).y);
+          expect(sole, `${boss} tick ${tick}`).toBeLessThan(0.025);
+        }
+        if (tick > 174 && tick <= 186) {
+          expect(support).toBeLessThan(0.003);
+          expect(lift).toBeGreaterThan(0.02);
+        }
+      }
+      r.dispose();
+    }
+  });
+
+  it.each([1, 4])('grounds each sweep recovery step (sampling every %i sim ticks)', (interval) => {
+    // Replay the CharacterViews from the flat courtyard, player (3, 0, 0.5).
+    // Tick 145 is idle: 60 Hz sees it, 15 Hz goes directly into walk at 148.
+    for (const boss of [undefined, 'shogun'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+        yaw: 2.5214518821826575,
+      };
+      const toes = [r.parts.footL, r.parts.footR];
+      const prev = [new T.Vector3(), new T.Vector3()];
+      const p = new T.Vector3();
+      const lifted = [false, false],
+        landed = [false, false];
+      const soles = [library.contacts.foot_l, library.contacts.foot_r].map((indices) =>
+        library.sole.filter((j) => indices.includes(j)),
+      );
+      let peak = 0,
+        lowest = Infinity,
+        highest = -Infinity,
+        drift = 0;
+      for (let tick = 84; tick <= 200; tick += interval) {
+        v.anim = tick < 91 ? 'sweep' : tick < 145 ? 'recover' : tick === 145 ? 'idle' : 'walk';
+        v.animTime = (tick < 91 ? tick - 81 : tick < 145 ? tick - 91 : tick - 145) * FIXED_DT;
+        v.animProgress = tick < 91 ? v.animTime / 0.16 : tick < 145 ? v.animTime / 0.9 : 0;
+        const speed = tick > 145 ? 2.6 : 0;
+        v.vel.x = speed * Math.sin(v.yaw);
+        v.vel.z = speed * Math.cos(v.yaw);
+        v.pos.x = 0.7951676338379384 + v.vel.x * v.animTime;
+        v.pos.y = 0.001;
+        v.pos.z = 3.5874749249818016 + v.vel.z * v.animTime;
+        r.pose(v, interval * FIXED_DT);
+        let floor = Infinity,
+          supportMotion = Infinity;
+        for (let i = 0; i < 2; i++) {
+          let sole = Infinity;
+          for (const j of soles[i]) sole = Math.min(sole, r.body.getVertexPosition(j, p).y);
+          floor = Math.min(floor, sole);
+          p.setFromMatrixPosition(toes[i].matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw).add(v.pos);
+          const jump = p.distanceTo(prev[i]);
+          if (tick > 144 && tick <= 144 + interval) expect(jump).toBeLessThan(0.003);
+          if (tick >= 145) {
+            if (sole < 0.01) supportMotion = Math.min(supportMotion, jump);
+            if (sole > 0.06) lifted[i] = true;
+            if (lifted[i] && sole < 0.01) landed[i] = true;
+          }
+          if (tick >= 108) peak = Math.max(peak, jump);
+          prev[i].copy(p);
+        }
+        if (tick >= 145) drift = Math.max(drift, supportMotion);
+        if (tick >= 108) {
+          lowest = Math.min(lowest, floor);
+          highest = Math.max(highest, floor);
+        }
+      }
+      expect(landed).toEqual([true, true]);
+      const limit = interval === 4 ? (boss ? 0.45 : 0.4) : 0.15;
+      expect(peak, `${boss} peak step`).toBeLessThan(limit);
+      expect(lowest, `${boss} sole clearance`).toBeGreaterThan(0);
+      expect(highest, `${boss} sole height`).toBeLessThan(0.01);
+      expect(drift, `${boss} planted drift`).toBeLessThan(0.003);
+      r.dispose();
+    }
+  });
+
+  it('breathes in guard and leads a turn with the head, then shoulders and hips', () => {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2 };
+    const blade = new T.Box3(),
+      head = new T.Box3(),
+      p = new T.Vector3();
+    // Combat guard follows the opening salute on the first stride.
+    rig.pose({ ...v, anim: 'walk' }, FIXED_DT);
+    for (let i = 0; i < 180; i++) {
+      rig.pose(v, 1 / 60);
+      blade.expandByPoint(p.set(0, 0.22, 1.96).applyMatrix4(rig.parts.sword.matrixWorld));
+      head.expandByPoint(p.setFromMatrixPosition(rig.parts.hood.matrixWorld));
+    }
+    expect(head.max.y - head.min.y).toBeGreaterThan(0.01);
+    expect(blade.max.y - blade.min.y).toBeGreaterThan(0.05);
+    expect(blade.max.y - blade.min.y).toBeLessThan(0.26);
+    const joints = [rig.parts.hips, rig.parts.chest, rig.parts.hood];
+    const start = joints.map((j) => j.getWorldQuaternion(new T.Quaternion()).invert());
+    for (let i = 0; i < 7; i++) {
+      v.yaw += 2.6 / 60;
+      rig.pose(v, 1 / 60);
+    }
+    const turns = joints.map((j, i) => {
+      const q = j.getWorldQuaternion(new T.Quaternion()).multiply(start[i]);
+      p.set(0, 0, 1).applyQuaternion(q);
+      return Math.atan2(p.x, p.z);
+    });
+    expect(turns[0]).toBeLessThan(-0.06);
+    expect(turns[1]).toBeGreaterThan(turns[0] + 0.07);
+    expect(turns[2]).toBeGreaterThan(turns[1] + 0.04);
+    rig.dispose();
+  });
+
+  it('carries the displayed sword between guard, windup and recovery', () => {
+    for (const boss of [undefined, 'shogun'] as const) {
+      const r = new Rig(library, 'shogun', boss),
+        v: CharacterView = {
+          ...hero(),
+          kind: 'shogun',
+          boss,
+          telegraph: 'slash',
+          height: boss ? 2 : BODY_SIZE.shogun.height,
+        };
+      const tip = new T.Vector3(),
+        now = new T.Vector3();
+      for (const anim of ['walk', 'windup', 'attack', 'recover', 'idle'] as const) {
+        v.anim = anim;
+        for (let i = 0; i < 32; i++) {
+          v.vel.z = anim === 'walk' ? 2.6 : 0;
+          v.pos.z += v.vel.z / 60;
+          v.animTime = i / 60;
+          v.animProgress = i / 32;
+          r.pose(v, 1 / 60);
+          now.set(0, 0.22, 1.96).applyMatrix4(r.parts.sword.matrixWorld);
+          if (i === 0 && (anim === 'windup' || anim === 'idle')) expect(now.distanceTo(tip)).toBeLessThan(0.18);
+          tip.copy(now);
+        }
+      }
+      r.dispose();
+    }
+  });
+
   it('keeps the Shogun scarf above a player at rear contact through slam and recovery', () => {
     const { radius, height } = BODY_SIZE.shogun;
     const player = BODY_SIZE.player;
@@ -3005,7 +3325,8 @@ describe('3D character renderer', () => {
     const r = new Rig(library, 'shogun', boss),
       g = model('shogun', boss);
     const box = new T.Box3();
-    let torso = 0;
+    let torso = 0,
+      sode = 0;
     const v: CharacterView = { ...hero(), kind: 'shogun', boss, height };
     for (let i = 0; i < 12; i++) {
       v.animTime = i * 0.134;
@@ -3015,12 +3336,21 @@ describe('3D character renderer', () => {
         box.expandByPoint(p);
         // The torn reed brim is costume overhang, not the skull.
         if (boss === 'hollowRonin' && (dye === 35 || dye === 36)) return;
+        // Bound the hanging shoulder wings separately from the solid cuirass.
+        if (boss === 'shogun' && j === 'chest' && (dye === shellInk || dye === shellGold)) {
+          sode = Math.max(sode, Math.hypot(p.x, p.z));
+          return;
+        }
         if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
       });
     }
     expect(box.max.y).toBeLessThan(height + 0.025);
     expect(box.max.y).toBeGreaterThan(height * (boss === 'hollowRonin' ? 0.79 : 0.92));
     expect(torso).toBeLessThan(radius + 0.055);
+    if (boss === 'shogun') {
+      expect(sode).toBeGreaterThan(0.58);
+      expect(sode).toBeLessThan(0.65);
+    }
     g.dispose();
     r.dispose();
   });
