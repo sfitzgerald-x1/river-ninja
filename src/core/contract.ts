@@ -430,7 +430,44 @@ export interface HudView {
   lockOn: Vec3 | null;
   paused: boolean;
   dead: boolean;
+  /**
+   * What the player can do RIGHT NOW in context (mechanics fill it): e.g. 'climb' while airborne facing a climbable
+   * face, 'assassinate' when the prompt is up, 'cutArrow' while an arrow is incoming. The HUD's control-cue system
+   * teaches the matching key on first encounters and fades once the player has used it. Absent = unknown.
+   */
+  affordances?: ControlCue[];
+  /** The player's CharacterView this frame (the game fills it): anim-based cue mastery, filtering the player's events. */
+  player?: CharacterView;
+  /** Pointer lock state (the game fills it): the HUD shows "Esc — free the mouse" while locked, "Click — look" when not. */
+  mouseLocked?: boolean;
 }
+
+/** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
+export type ControlCue =
+  | 'look'
+  | 'move'
+  | 'jump'
+  | 'doubleJump'
+  | 'sprint'
+  | 'dodge'
+  | 'sneak'
+  | 'slide'
+  | 'climb'
+  | 'wallRun'
+  | 'wallJump'
+  | 'ledge'
+  | 'mantle'
+  | 'waterRun'
+  | 'swim'
+  | 'attack'
+  | 'charge'
+  | 'throw'
+  | 'lockOn'
+  | 'switchTarget'
+  | 'assassinate'
+  | 'plunge'
+  | 'cutArrow'
+  | 'releaseMouse';
 
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterRenderer, CharacterView, GameEvents, HudView, ProjectileView } from '../../core/contract';
+import type { CharacterView, GameEvents, HudView, ProjectileView } from '../../core/contract';
 import { InkCharacterRenderer } from '../../render/characters';
 import { EventBus } from '../../core/events';
 import { Loop } from '../../core/loop';
@@ -17,7 +17,7 @@ const post = new InkPost();
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
-const characters: CharacterRenderer = new InkCharacterRenderer();
+const characters = new InkCharacterRenderer();
 characters.init(scene);
 pocOverlay('Ink & shadow', [
   '<b>F</b> Swipe · hold to spin', '<b>R</b> Throw at center',
@@ -28,6 +28,7 @@ pocOverlay('Ink & shadow', [
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>5</b> Phantom', '<b>6</b> Rear portal',
+  '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
   '<b>A</b> Arrow · stick', '<b>A then Z</b> Cut arrow',
   '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
 ], 'right', controls.signal);
@@ -57,7 +58,8 @@ const head = new T.Mesh(new T.ConeGeometry(0.044, 0.145, 4), wood);
 const feather = new T.Mesh(new T.CylinderGeometry(0.013, 0.052, 0.19, 4), fletching);
 rod.position.y = -0.45; head.position.y = -0.07; feather.position.y = -0.77;
 shaft.add(rod, head, feather); scene.add(shaft);
-const windupDuration = 0.87;
+const windupDuration = 0.87, spawnDuration = 0.85;
+let spawnTime = -1, heavyTime = -1;
 function stopWindup(a: CharacterView) {
   if (a.anim !== 'windup' && a.anim !== 'bowDraw') return;
   a.anim = 'idle'; a.animTime = a.animProgress = 0;
@@ -157,12 +159,29 @@ function arrowStep(dt: number) {
     events.emit('projectileImpact', { projectileId: arrow.id, pos: arrow.pos, normal, onEntity: false });
   }
 }
-function strike(a: CharacterView, heavy = false, killed = false) {
+function strike(a: CharacterView, heavy = false, killed = false, damage = 1) {
   const hurt = a === player; a.hitFlash = 1;
   if (a.kind === 'ninja' || killed) stopWindup(a);
-  events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage: 1,
+  events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage,
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
+}
+function takeHit(amount: number) {
+  view.hp = player.hp = Math.max(0, view.hp - amount);
+  strike(player, amount === 2, !view.hp, amount);
+  events.emit('playerDamaged', { hp: view.hp, maxHp: view.maxHp, amount });
+  if (!view.hp) { view.dead = true; cancelAttack(); events.emit('playerDied', { pos: player.pos }); }
+}
+function entrance(reason: 'start' | 'respawn') {
+  spawnTime = time; player.presence = 0;
+  events.emit('playerSpawn', { reason, pos: player.pos, yaw: player.yaw, duration: spawnDuration });
+}
+function heavyStrike() {
+  if (vanish >= 0 || appear >= 0 || heavyTime >= 0) return;
+  enemy.ninjaClass = 'heavy'; enemy.height = 2; enemy.anim = 'windup';
+  enemy.telegraph = 'slash'; enemy.animProgress = enemy.animTime = 0;
+  heavyTime = time;
+  events.emit('enemyTelegraph', { enemyId: enemy.id, pos: chest(enemy), duration: windupDuration, kind: enemy.telegraph });
 }
 function cancelAttack() {
   held = -1; player.charge = view.charge = 0;
@@ -189,7 +208,8 @@ function release() {
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
-  vanish = appear = flight = -1; drawing = false;
+  vanish = appear = flight = spawnTime = heavyTime = -1; drawing = false;
+  player.presence = undefined; enemy.height = 1.7;
   enemy.presence = enemy.telegraph = guard.telegraph = guard.ninjaClass = enemy.ninjaClass = undefined;
   Object.assign(enemy.pos, home); guard.pos.x = 2.24; guard.pos.z = -2.95;
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
@@ -214,18 +234,22 @@ function toggleBoss() {
 }
 function action(code: string) {
   if (code === 'KeyH' || code === 'Backquote') return;
-  if (code === 'Digit4' || view.dead) { reset(); return; }
+  if (code === 'Digit4' || code === 'Digit7' || view.dead) {
+    const respawn = view.dead || code === 'Digit7';
+    reset(); if (respawn) entrance('respawn'); return;
+  }
   if (code === 'Tab') {
     view.paused = !view.paused;
     if (view.paused) cancelAttack();
     return;
   }
-  if (view.paused) return;
+  if (view.paused || heavyTime >= 0) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
     case 'KeyF': if (held < 0) held = time; break;
     case 'KeyR': launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
+    case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
     case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
     case 'KeyS': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
@@ -243,11 +267,7 @@ function action(code: string) {
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
       jump = time; player.grounded = false; break;
     case 'KeyG': strike(a, true); break;
-    case 'KeyX':
-      strike(player); player.hp = --view.hp;
-      events.emit('playerDamaged', { hp: view.hp, maxHp: view.maxHp, amount: 1 });
-      if (view.hp <= 0) { view.dead = true; cancelAttack(); events.emit('playerDied', { pos }); }
-      break;
+    case 'KeyX': takeHit(1); break;
     case 'KeyE':
       events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
       strike(enemy, true, true); break;
@@ -295,6 +315,18 @@ function step(dt: number) {
       if (a.animTime >= windupDuration) stopWindup(a);
       else a.animProgress = a.animTime / windupDuration;
     } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
+  }
+  if (spawnTime >= 0) {
+    player.presence = clamp((time - spawnTime) / spawnDuration, 0, 1);
+    if (player.presence === 1) spawnTime = -1;
+  }
+  if (heavyTime >= 0) {
+    const u = (time - heavyTime - windupDuration) / 0.42;
+    if (u >= 0) {
+      if (enemy.telegraph) { enemy.telegraph = undefined; takeHit(2); }
+      enemy.anim = 'attack'; enemy.animProgress = u; enemy.animTime = 0.42 * u;
+      if (u >= 1) { heavyTime = -1; enemy.anim = 'idle'; enemy.height = 1.7; enemy.ninjaClass = undefined; }
+    }
   }
   phantomStep(); arrowStep(dt);
   if (jump >= 0) {
@@ -383,7 +415,10 @@ function render(alpha: number, dt: number) {
   hud.draw(c, stage.width, stage.height, time, stage.project);
 }
 const loop = new Loop({ step, render });
-loop.start();
+// Let the rig finish loading before the first brush stroke.
+void Promise.resolve(characters.ready).then(() => {
+  if (!controls.signal.aborted) { entrance('start'); loop.start(); }
+});
 if (import.meta.hot) import.meta.hot.dispose(() => {
   loop.stop(); controls.abort(); events.clear();
   vfx.dispose(); characters.dispose?.(); post.dispose();

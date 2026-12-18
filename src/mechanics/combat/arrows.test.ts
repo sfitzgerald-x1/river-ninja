@@ -11,7 +11,7 @@ import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { StubPlayer } from '../shared/testing/stubs';
 import { ARCHER, COMBAT } from '../shared/tuning';
-import { STUCK_DIR_SPEED } from './shuriken';
+import { createShuriken, isCuttable, STUCK_DIR_SPEED } from './shuriken';
 import { AT, dummy, makeArena, stepAt, wall } from './testing';
 
 const stub = (o: PlayerOptions) => new StubPlayer(o);
@@ -591,5 +591,95 @@ describe('an assassination cancels a throw still in the hand (review S5)', () =>
       expect(w.events('throw')).toHaveLength(0);
       expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
     }
+  });
+});
+
+describe('flight integration (review follow-up)', () => {
+  // a free arrow high over the range, driven directly with any dt (not through the Sim)
+  const freeArrow = (w: Arena, o: Partial<ShurikenSpec> = {}) =>
+    createShuriken(w.sim.context(emptyInput(), FIXED_DT), arrowSpec({ x: -30, y: 40, z: 0 }, { x: 1, y: 0, z: 0 }, o)) as ProjectileLike;
+  const fly = (w: Arena, p: ProjectileLike, dt: number, steps: number) => {
+    const ctx = w.sim.context(emptyInput(), dt);
+    for (let k = 0; k < steps; k++) p.update(ctx);
+    return p.view();
+  };
+
+  it('gravity starts at flatTime even inside a step: age 0.247 → 0.257 with dt 0.010 falls at g·0.007 = 0.084 m/s', () => {
+    const w = makeArena(stub, AT(-20, -8), 0);
+    const p = freeArrow(w);
+    fly(w, p, 0.247, 1);
+    const v = fly(w, p, 0.01, 1);
+    expect(v.vel.y).toBeCloseTo(-ARCHER.arrowGravity * 0.007, 9);
+  });
+
+  it('dt 1/60, 1/600 (hit-stop 0.1×) and a fractional 0.01: the same fall speed at the same age, and the height within the integrator\'s own drift', () => {
+    const runs = [
+      [1 / 60, 18, 30],
+      [1 / 600, 180, 300],
+      [0.01, 30, 50],
+    ] as const; // [dt, steps to age 0.3, steps to age 0.5]
+    for (const age of [0.3, 0.5]) {
+      const res = runs.map(([dt, s3, s5]) => {
+        const w = makeArena(stub, AT(-20, -8), 0);
+        const p = freeArrow(w);
+        return { dt, v: fly(w, p, dt, age === 0.3 ? s3 : s5) };
+      });
+      const fall = age - ARCHER.arrowFlatTime;
+      for (const r of res) {
+        // velocity is exact under the split step: −g·(age − flatTime), whatever the step size
+        expect(r.v.vel.y, `dt ${r.dt}`).toBeCloseTo(-ARCHER.arrowGravity * fall, 9);
+        // semi-implicit Euler over the falling part lies below the exact parabola by g·dt·t_fall/2 — the onset adds nothing
+        const exactY = 40 - 0.5 * ARCHER.arrowGravity * fall * fall;
+        const drift = (ARCHER.arrowGravity * r.dt * fall) / 2;
+        expect(Math.abs(r.v.pos.y - (exactY - drift)), `dt ${r.dt} age ${age}`).toBeLessThan(0.001);
+      }
+      // 1/600 and 0.01 (both with no onset error) agree within 1 mm at the same age
+      expect(Math.abs(res[1].v.pos.y - res[2].v.pos.y)).toBeLessThan(0.001 + (ARCHER.arrowGravity * (0.01 - 1 / 600) * fall) / 2);
+    }
+  });
+
+  it('the standard 60 Hz trajectory is bit-identical to the whole-step reference (the 18 m shot)', () => {
+    const w = makeArena(stub, AT(-20, -8), 0);
+    const p = freeArrow(w);
+    // reference: the pre-fix integrator (gravity for a whole step once age > flatTime, semi-implicit)
+    let age = 0;
+    let vy = 0;
+    let y = 40;
+    let x = -30;
+    for (let k = 0; k < 32; k++) {
+      age += FIXED_DT;
+      if (age > ARCHER.arrowFlatTime) vy -= ARCHER.arrowGravity * FIXED_DT;
+      y += vy * FIXED_DT;
+      x += ARCHER.arrowSpeed * FIXED_DT;
+      const v = fly(w, p, FIXED_DT, 1);
+      expect(v.pos.y, `step ${k + 1}`).toBe(y);
+      expect(v.vel.y).toBe(vy);
+      expect(v.pos.x).toBe(x);
+    }
+    expect(x + 30).toBeGreaterThan(18);
+  });
+
+  it('a zero-length update (full pause) changes nothing and does not expire the projectile', () => {
+    const w = makeArena(stub, AT(-20, -8), 0);
+    const p = freeArrow(w);
+    fly(w, p, FIXED_DT, 5);
+    const before = p.view();
+    fly(w, p, 0, 10);
+    expect(p.alive()).toBe(true);
+    expect(p.view()).toEqual(before);
+    fly(w, p, FIXED_DT, 1);
+    expect(p.view().pos.x).toBeGreaterThan(before.pos.x);
+  });
+
+  it('isCuttable needs cut(), flightPreview() and a finite positive radius', () => {
+    const w = makeArena(stub, AT(-20, -8), 0);
+    const real = freeArrow(w);
+    expect(isCuttable(real)).toBe(true);
+    const base = { id: 1, alive: () => true, update: () => {}, view: () => real.view(), cut: () => {}, flightPreview: () => null, radius: 0.1 };
+    expect(isCuttable(base as unknown as ProjectileLike)).toBe(true);
+    expect(isCuttable({ ...base, flightPreview: undefined } as unknown as ProjectileLike)).toBe(false);
+    expect(isCuttable({ ...base, radius: 0 } as unknown as ProjectileLike)).toBe(false);
+    expect(isCuttable({ ...base, radius: Number.NaN } as unknown as ProjectileLike)).toBe(false);
+    expect(isCuttable({ ...base, radius: Infinity } as unknown as ProjectileLike)).toBe(false);
   });
 });
