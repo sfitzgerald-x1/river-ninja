@@ -639,21 +639,22 @@ export class Rig {
     const { handR, sword } = this.parts;
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     for (const { joint, limit } of this.reach) {
-      if (
-        this.guard?.active &&
-        (joint === this.parts.footR ||
-          joint === this.parts.footL ||
-          joint === this.nodes.foot_r ||
-          joint === this.nodes.foot_l ||
-          joint === this.parts.bootR ||
-          joint === this.parts.bootL)
-      )
-        continue;
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
       if (radius <= edge) continue;
-      const k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      let k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      // The guard solves in world space. Ease the radius constraint back
+      // in with the support release rather than snapping both shoes inward.
+      if (
+        joint === this.parts.footR ||
+        joint === this.parts.footL ||
+        joint === this.nodes.foot_r ||
+        joint === this.nodes.foot_l ||
+        joint === this.parts.bootR ||
+        joint === this.parts.bootL
+      )
+        k = 1 + (k - 1) * this.guard!.footFit;
       e[12] *= k;
       e[14] *= k;
     }
@@ -894,10 +895,9 @@ export class Rig {
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
-    if (this.guard?.active) {
-      this.guard.body(this.scene, this.nodes, this.scale);
+    if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
+    if (this.guard?.active || this.guard?.exiting)
       this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
-    }
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -1017,6 +1017,7 @@ export class Rig {
     }
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
+    this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
   dispose() {
     this.mixer.stopAllAction();

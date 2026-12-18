@@ -218,6 +218,78 @@ describe('3D character renderer', () => {
     },
   );
 
+  it.each([15, 60])('carries displayed boss shoes across takeoff, slash windup and recovery at %i Hz', (hz) => {
+    for (const boss of [undefined, 'shogun', 'banditKing', 'dragonEmpress', 'hollowRonin'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        telegraph: 'slash',
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+      };
+      const feet = [r.parts.footL, r.parts.footR];
+      const orientation = () =>
+        feet.map((foot) => {
+          // Read displayed matrices directly: updating the hierarchy would
+          // discard the final reach fit before we can measure the handoff.
+          const q = new T.Quaternion();
+          foot.matrixWorld.decompose(new T.Vector3(), q, new T.Vector3());
+          return q.normalize().premultiply(new T.Quaternion().setFromAxisAngle(T.Object3D.DEFAULT_UP, r.yaw));
+        });
+      const frame = (anim: CharacterView['anim'], i: number, n: number) => {
+        v.anim = anim;
+        v.animTime = i / hz;
+        // First display sample need not be the first simulation tick.
+        v.animProgress = (i + 0.5) / n;
+        if (anim === 'windup') v.yaw += 1.1 / hz;
+        v.vel.x = anim === 'walk' ? 2.6 : 0;
+        v.pos.x += v.vel.x / hz;
+        r.pose(v, 1 / hz);
+        return feet.map((foot) =>
+          new T.Vector3()
+            .setFromMatrixPosition(foot.matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw)
+            .add(v.pos),
+        );
+      };
+      let prev = frame('idle', 0, 1);
+      let support = 0;
+      const anchor = new T.Vector3();
+      for (const [anim, seconds] of [
+        ['walk', 0.47],
+        ['windup', 0.6],
+        ['attack', 0.3],
+        ['recover', 0.5],
+        ['idle', 1],
+      ] as const) {
+        const count = Math.round(seconds * hz);
+        if (anim === 'windup') {
+          support = prev[0].y < prev[1].y ? 0 : 1;
+          anchor.copy(prev[support]);
+        }
+        const before = orientation();
+        for (let i = 0; i < count; i++) {
+          const now = frame(anim, i, count);
+          if (!i && (anim === 'walk' || anim === 'windup' || anim === 'idle')) {
+            const after = orientation();
+            for (let j = 0; j < 2; j++) {
+              expect(now[j].distanceTo(prev[j]), `${boss} ${anim} foot ${j}`).toBeLessThan(0.003);
+              if (anim !== 'walk') expect(after[j].angleTo(before[j])).toBeLessThan(0.015);
+            }
+          }
+          if (anim === 'walk' && i === 1 && hz === 15) expect(Math.max(now[0].y, now[1].y)).toBeGreaterThan(0.06);
+          if (anim === 'windup' && i / hz < 0.12) expect(now[support].distanceTo(anchor)).toBeLessThan(0.003);
+          if (anim === 'idle' && i > 0)
+            expect(Math.min(now[0].distanceTo(prev[0]), now[1].distanceTo(prev[1]))).toBeLessThan(0.003);
+          prev = now;
+        }
+      }
+      for (const p of prev) expect(p.y).toBeLessThan(0.046);
+      r.dispose();
+    }
+  });
+
   it('breathes in guard and leads a turn with the head, then shoulders and hips', () => {
     const rig = new Rig(library, 'shogun', 'shogun');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2 };
