@@ -51,10 +51,13 @@ describe.skipIf(env.RN_BENCH !== '1')('pursuit cost (RN_BENCH=1)', () => {
     let rN = 0;
     let rT = 0;
     let rMax = 0;
+    let rRelax = 0;
     proto.route = function (this: unknown, ...a: unknown[]) {
+      const r0 = (this as { relaxed: number }).relaxed;
       const t1 = performance.now();
       const r = orig.apply(this, a);
       const d = performance.now() - t1;
+      rRelax += (this as { relaxed: number }).relaxed - r0;
       rN++;
       rT += d;
       rMax = Math.max(rMax, d);
@@ -75,7 +78,7 @@ describe.skipIf(env.RN_BENCH !== '1')('pursuit cost (RN_BENCH=1)', () => {
     }
     PURSUIT.enabled = true;
     proto.route = orig;
-    rows.push(`routes: ${rN} queries, ${(rT / Math.max(1, rN)).toFixed(2)} ms mean, ${rMax.toFixed(1)} ms max (3 rounds)`);
+    rows.push(`routes: ${rN} queries, ${(rT / Math.max(1, rN)).toFixed(2)} ms mean, ${rMax.toFixed(1)} ms max, ${(rRelax / Math.max(1, rN)).toFixed(0)} links relaxed per query (3 rounds)`);
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[1];
     console.log(`[bench] nav: ${g.links.length} links, build ${build.toFixed(0)} ms (graph ${g.buildMs.toFixed(0)} ms)\n[bench] ${rows.join('\n[bench] ')}\n[bench] p99 median: without ${med(off).toFixed(3)} · with ${med(on).toFixed(3)} ms · ratio ${(med(on) / med(off)).toFixed(2)} · median paired ratio ${med(ratios).toFixed(2)}`);
     expect(on.length).toBe(3);

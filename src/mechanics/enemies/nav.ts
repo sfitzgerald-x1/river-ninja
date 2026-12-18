@@ -18,7 +18,7 @@
 import { BODY_SIZE } from '../../core/contract';
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { distXZ, yawOf } from '../../core/math';
+import { boxesOverlap, distXZ, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
@@ -71,7 +71,9 @@ export const PURSUIT = {
   kickArc: 0.3, // m the kick arc bulges above the straight rise
   sweepStep: 0.05, // m between conservative body samples along a hop / kick arc (build, commit and execution)
   strandMin: 0.3, // m: a climbable strand at least this wide leads up its face to the top behind it (vines, S53)
+  sampleShifts: [0, 0.15, -0.15, 0.3, -0.3, 0.38, -0.38], // m: edge-sample shifts tried for standing room (≤ half the 0.75 m step)
   groundCell: 16, // m: ground links are indexed in cells this size (a query gathers only cells near pursuer / target)
+  liveRetries: 4, // re-runs of A* per query after excluding links a foreign solid (closed gate, added solid) blocks
   shoutGap: 10, // s: the first pursuit commit after this long shouts (a chase's first commit)
   kickMargin: 0.1, // m: a dodging player's body this close to a hanging / mantling ninja kicks it off
   kickReachDown: 0.4, // m: …including a hanging ninja's dangling legs below its body box
@@ -152,7 +154,7 @@ export function hopPose(a: Vec3, b: Vec3, k: number): Vec3 {
   return { x: a.x + (b.x - a.x) * kx, y, z: a.z + (b.z - a.z) * kx };
 }
 
-/** Is the whole hop arc free of solids and hazards (sampled every ≈ 0.1 m of travel)? */
+/** Is the whole hop arc free of solids and hazards (sampled every ≤ PURSUIT.sweepStep = 0.05 m of travel: sweepArc)? */
 function hopClear(phys: PhysicsWorld, a: Vec3, b: Vec3): boolean {
   return sweepArc(phys, (k) => hopPose(a, b, k), hopLength(a, b)) === null;
 }
@@ -213,6 +215,8 @@ function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, 
 
 const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
 
+
+
 /**
  * The whole kick-up from `from` through the wall contacts `seq`, swept densely along the executed arcs (kickPose)
  * against solids and hazards (and living bodies when given). Shared by the graph build and the commit check (B16).
@@ -242,6 +246,8 @@ export class NavGraph {
   private readonly phys: PhysicsWorld;
   /** Ground links bucketed by cell (PURSUIT.groundCell): a query gathers only the cells near pursuer and target. */
   private readonly groundCells = new Map<number, NavLink[]>();
+  /** Ids of the solids the graph was built against (anything else the live world reports is dynamic / new). */
+  private readonly staticIds = new Set<number>();
   /** Route-query work counters (tests / benches). */
   queries = 0;
   relaxed = 0;
@@ -250,6 +256,7 @@ export class NavGraph {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     // S51: a gate closed at build time must not be baked in — build against the static geometry only
     this.phys = new PhysicsWorld(live.level);
+    for (const s of live.level.solids) this.staticIds.add(s.id);
     for (const s of live.level.solids) if (s.tag !== 'trunk') this.edgesOf(s);
     for (const l of this.links) {
       let arr = this.out.get(l.from);
@@ -275,10 +282,36 @@ export class NavGraph {
       }
   }
 
-  /** Is a link blocked RIGHT NOW by a dynamic solid (a closed gate) at its take-off or landing? (S51) */
+  /**
+   * Is a link blocked RIGHT NOW by a solid the graph was NOT built with (a closed gate, a lift, a solid added at
+   * runtime)? Its whole conservative swept volume (take-off, the column / arc up to the top edge, the landing) is
+   * tested through the public querySolids, filtered against the static set captured at build (fails CLOSED).
+   * v4.2 S4: called LAZILY — only for the links of a route A* has already chosen (a handful per query), never per
+   * expanded link; a blocked one is excluded and the search re-run (bounded), see route().
+   */
   private liveBlocked(l: NavLink): boolean {
     if (l.kind === 'walk') return false;
-    return !this.live.isFree(climbBody({ ...l.end, y: l.end.y + 0.02 })) || !this.live.isFree(climbBody({ ...l.start, y: l.start.y + 0.02 }));
+    const vol = this.sweptVolume(l);
+    for (const s of this.live.querySolids(vol)) if (!this.staticIds.has(s.id) && boxesOverlap(s.box, vol)) return true;
+    return false;
+  }
+  /** Lazy foreign-solid checks done (tests / benches). */
+  liveChecks = 0;
+  private sBest = new Float64Array(0);
+  private sPrev = new Int32Array(0);
+  private sStamp = new Uint32Array(0);
+  private sGen = 0;
+
+  private readonly volumes = new Map<number, Box3>();
+  /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
+  private sweptVolume(l: NavLink): Box3 {
+    let v = this.volumes.get(l.id);
+    if (v) return v;
+    const top = Math.max(l.start.y, l.end.y, l.plan ? l.plan.top + CLIMB.lift : -Infinity, l.kind === 'hop' ? Math.max(l.start.y, l.end.y) + PURSUIT.hopClear : -Infinity);
+    v = unionBox(unionBox(climbBody({ ...l.start, y: l.start.y + 0.02 }), climbBody({ ...l.end, y: l.end.y + 0.02 })), unionBox(climbBody({ ...l.start, y: top }), climbBody({ ...l.end, y: top })));
+    if (l.kicks) for (const k of l.kicks) v = unionBox(v, climbBody({ ...k.pos, y: k.pos.y + PURSUIT.kickArc }));
+    this.volumes.set(l.id, v);
+    return v;
   }
 
   /**
@@ -390,7 +423,21 @@ export class NavGraph {
       const count = Math.max(1, Math.floor((f.hi - f.lo - 2 * R) / PURSUIT.sampleStep) + 1);
       const span = f.hi - f.lo - 2 * R;
       for (let k = 0; k < count; k++) {
-        const a = count === 1 ? (f.lo + f.hi) / 2 : f.lo + R + (span * k) / (count - 1);
+        const a0 = count === 1 ? (f.lo + f.hi) / 2 : f.lo + R + (span * k) / (count - 1);
+        // a sample whose outside spot has no standing room (a narrow corridor ending at this face) is shifted along
+        // the edge, up to ± PURSUIT.sampleShift, to the first spot where a body fits (S54: 1.1 m corridors)
+        let a = a0;
+        for (const sh of PURSUIT.sampleShifts) {
+          const aa = a0 + sh;
+          if (aa < f.lo + R - 1e-9 || aa > f.hi - R + 1e-9) continue;
+          const ox = (f.axis === 'x' ? f.at : aa) + f.n.x * (R + 0.03);
+          const oz = (f.axis === 'x' ? aa : f.at) + f.n.z * (R + 0.03);
+          const below = supportAt(phys, ox, oz, top - 0.05);
+          if (below.id !== null && Number.isFinite(below.y) && standable(phys, { x: ox, y: below.y, z: oz })) {
+            a = aa;
+            break;
+          }
+        }
         const ex = f.axis === 'x' ? f.at : a;
         const ez = f.axis === 'x' ? a : f.at;
         // on top, just inside the edge (narrow ledges: the body may overhang the edge a little, as the player's does)
@@ -479,12 +526,30 @@ export class NavGraph {
    * `rejected` link ids are skipped.
    */
   route(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[] = [], rejected: ReadonlySet<number> = new Set(), occupied: readonly Vec3[] = []): NavLink[] | null {
+    // A* over the static graph, then the chosen links are checked against solids the graph was not built with; a
+    // blocked one is excluded and the search re-run (at most PURSUIT.liveRetries times; then no route this query)
+    let skip: ReadonlySet<number> = rejected;
+    for (let k = 0; k <= PURSUIT.liveRetries; k++) {
+      const r = this.routeOnce(start, from, target, to, avoid, skip, occupied);
+      if (!r) return null;
+      const blocked = r.filter((l) => (this.liveChecks++, this.liveBlocked(l)));
+      if (blocked.length === 0) return r;
+      const next = new Set(skip);
+      for (const l of blocked) next.add(l.id);
+      skip = next;
+    }
+    return null;
+  }
+
+  private routeOnce(start: Vec3, from: number, target: Vec3, to: number, avoid: readonly NavLink[], rejected: ReadonlySet<number>, occupied: readonly Vec3[]): NavLink[] | null {
     if (from === to) return [];
     const speed = NINJA.chaseSpeed;
     const walk = (a: Vec3, b: Vec3, surf: number) => (distXZ(a, b) * (surf === GROUND ? PURSUIT.walkDetour : 1)) / speed;
     // a landing a living body stands on right now (a squad-mate already up there, the player) costs extra: pick
     // another column rather than wait under it
-    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < PURSUIT.occupiedRadius && Math.abs(o.y - l.end.y) < 1);
+    // (v4.1 S1: only an ACTUAL obstruction — a body overlapping the landing body — not mere proximity; the commit-time
+    // body check still guards the manoeuvre)
+    const landed = (l: NavLink) => l.kind !== 'walk' && l.kind !== 'drop' && occupied.some((o) => distXZ(o, l.end) < 2 * R && Math.abs(o.y - l.end.y) < H);
     const penalty = (l: NavLink) =>
       (avoid.some((o) => o.id !== l.id && o.kind !== 'walk' && distXZ(o.start, l.start) < PURSUIT.secondLinkRadius) || avoid.some((o) => o.id === l.id) ? PURSUIT.secondLinkPenalty : 0) +
       (landed(l) ? PURSUIT.occupiedPenalty : 0);
@@ -494,8 +559,18 @@ export class NavGraph {
     // expands the whole graph (measured 7–14 ms → see the report)
     const hk = (to === GROUND ? PURSUIT.walkDetour : 1) / speed;
     const h = (p: Vec3) => distXZ(p, target) * hk;
-    const best = new Map<number, number>();
-    const prev = new Map<number, number>();
+    // per-link search state in typed arrays reused across queries (a generation stamp instead of clearing; v4.2 S4)
+    const n = this.links.length;
+    if (this.sBest.length !== n) {
+      this.sBest = new Float64Array(n);
+      this.sPrev = new Int32Array(n);
+      this.sStamp = new Uint32Array(n);
+    }
+    const gen = ++this.sGen;
+    const sBest = this.sBest;
+    const sPrev = this.sPrev;
+    const sStamp = this.sStamp;
+    const bestOf = (id: number) => (sStamp[id] === gen ? sBest[id] : Infinity);
     const heap = new MinHeap();
     // ground links near the pursuer or the target, gathered ONCE per query from the cell index (S52)
     this.queries++;
@@ -509,10 +584,14 @@ export class NavGraph {
         if (work >= PURSUIT.routeWork) return; // the work budget is checked inside the relaxation loop (S52)
         work++;
         if (rejected.has(l.id)) continue;
-        const c = base + walk(fromPos, l.start, surf) + l.time + penalty(l);
-        if (c < (best.get(l.id) ?? Infinity)) {
-          best.set(l.id, c);
-          prev.set(l.id, parent);
+        const c0 = base + walk(fromPos, l.start, surf) + l.time;
+        const b = bestOf(l.id);
+        if (c0 >= b) continue; // (penalties are ≥ 0: no need to cost them)
+        const c = c0 + penalty(l);
+        if (c < b) {
+          sBest[l.id] = c;
+          sPrev[l.id] = parent;
+          sStamp[l.id] = gen;
           heap.push(l.id, c + h(l.end));
         }
       }
@@ -526,11 +605,10 @@ export class NavGraph {
       const [id, f] = heap.pop();
       if (f >= goalCost) break;
       const l0 = this.links[id];
-      const cost = best.get(id) ?? Infinity;
+      const cost = bestOf(id);
       if (f > cost + h(l0.end) + 1e-9) continue; // stale entry
       expansions++;
       const l = this.links[id];
-      if (this.liveBlocked(l)) continue; // S51: a dynamic solid (closed gate) blocks this manoeuvre now
       if (l.to === to) {
         const c = cost + walk(l.end, target, to);
         if (c < goalCost) {
@@ -544,7 +622,7 @@ export class NavGraph {
     this.relaxed += work;
     if (goal < 0) return null;
     const out: NavLink[] = [];
-    for (let id = goal; id >= 0; id = prev.get(id) ?? -1) out.unshift(this.links[id]);
+    for (let id = goal; id >= 0; id = sStamp[id] === gen ? sPrev[id] : -1) out.unshift(this.links[id]);
     return out;
   }
 }
