@@ -51,7 +51,7 @@ describe('the ascent relief', () => {
       {
         const feats = reliefFeatures(p.info);
         expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
-        expect(terrainRibs(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+        expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
         expect(feats.list.filter((f) => f.kind === 'cliff' && f.name.startsWith('the escarpment')).length).toBe(3);
       }
       expect(validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d)) }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);

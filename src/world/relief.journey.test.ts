@@ -11,6 +11,7 @@ import {
   bypassAnalysis,
   CONTAIN,
   containmentReport,
+  fallView,
   journeyOf,
   padErrors,
   pathGrades,
@@ -52,7 +53,7 @@ describe('the journey: leg 2', () => {
       const W = new PhysicsWorld(lv);
       const feats = reliefFeatures(p.info);
       expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
-      expect(terrainRibs(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
       // (the paddies' markers stand ON the water — World Art's convention: the structures coder's validator exempts them)
       expect(
@@ -94,12 +95,47 @@ describe('the journey: leg 2', () => {
       const lip = J.sideStream.points[J.sideStream.fallAt];
       const pf = falls.find((f) => Math.hypot(f.lip.x - lip[0], f.lip.z - lip[2]) < 3)!;
       expect(pf, "the pond's waterfall").toBeTruthy();
-      expect(pf.lip.y - pf.foot.y).toBeGreaterThanOrEqual(9);
-      expect(2 * (pf as { halfWidth?: number }).halfWidth!).toBeGreaterThanOrEqual(10);
+      expect(pf.lip.y - pf.foot.y).toBeGreaterThanOrEqual(12);
+      expect(2 * (pf as { halfWidth?: number }).halfWidth!).toBeGreaterThanOrEqual(14);
       expect(pf.foot.y).toBeCloseTo(L.pond.surfaceY, 2);
-      const first = L.paths.find((q) => q.id === 'pond-stairs')!.points.slice(-1)[0];
-      const view = sightClearance(lv, [first[0], first[1] + 1.7, first[2]], [pf.foot.x, pf.foot.y + 4, pf.foot.z]);
-      expect(view.min, `the fall from the road's first sight of the pond (blocked at ${view.at})`).toBeGreaterThan(0.3);
+      // FROM THE FIRST SIGHT (the pond stairs' top, eye height; the lead): the sheet covers ≥ 12 % of a 60° frame's height
+      // and ≥ 5 % of its width (91.5°), and ≤ 20 % of it is hidden (rays to a 9 × 7 grid on the sheet, against the
+      // terrain and every solid)
+      const fv = fallView(L)!;
+      const dir = (p: { x: number; y: number; z: number }) => {
+        const v = { x: p.x - fv.eye.x, y: p.y - fv.eye.y, z: p.z - fv.eye.z };
+        const n = Math.hypot(v.x, v.y, v.z);
+        return { x: v.x / n, y: v.y / n, z: v.z / n };
+      };
+      const ang = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => (Math.acos(Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z)) * 180) / Math.PI;
+      const vert = ang(dir(fv.lip), dir({ ...fv.lip, y: fv.foot.y }));
+      const L1 = { x: fv.lip.x + fv.across.x * fv.hw, y: fv.lip.y, z: fv.lip.z + fv.across.z * fv.hw };
+      const L2 = { x: fv.lip.x - fv.across.x * fv.hw, y: fv.lip.y, z: fv.lip.z - fv.across.z * fv.hw };
+      const hz = ang(dir({ ...L1, y: fv.eye.y }), dir({ ...L2, y: fv.eye.y }));
+      let hidden = 0;
+      let total = 0;
+      for (let u = 0.06; u < 1; u += 0.11)
+        for (let w = -0.85; w <= 0.86; w += 0.283) {
+          // (on the sheet as drawn: from the lip down to the foot — World Art's waterfall ribbon)
+          const P = { x: fv.lip.x + (fv.foot.x - fv.lip.x) * u + fv.across.x * fv.hw * w, y: fv.lip.y - (fv.lip.y - fv.foot.y) * u, z: fv.lip.z + (fv.foot.z - fv.lip.z) * u + fv.across.z * fv.hw * w };
+          total++;
+          const D = Math.hypot(P.x - fv.eye.x, P.z - fv.eye.z);
+          let blocked = false;
+          for (let s = 1; s < D - 1.5 && !blocked; s += 0.5) {
+            const t = s / D;
+            const x = fv.eye.x + (P.x - fv.eye.x) * t;
+            const y = fv.eye.y + (P.y - fv.eye.y) * t;
+            const z = fv.eye.z + (P.z - fv.eye.z) * t;
+            if (hf.height(x, z) > y) blocked = true;
+            else if (lv.solids.some((so) => x >= so.box.min.x && x <= so.box.max.x && z >= so.box.min.z && z <= so.box.max.z && y >= so.box.min.y && y <= so.box.max.y)) blocked = true;
+          }
+          if (blocked) hidden++;
+        }
+      console.log(`JOURNEY seed ${seed} the fall from the first sight: ${((vert / 60) * 100).toFixed(1)} % of the frame's height, ${((hz / 91.5) * 100).toFixed(1)} % of its width, ${((hidden / total) * 100).toFixed(0)} % hidden`);
+      expect(vert / 60).toBeGreaterThanOrEqual(0.12);
+      expect(hz / 91.5).toBeGreaterThanOrEqual(0.05);
+      expect(hidden / total).toBeLessThanOrEqual(0.2);
+      void sightClearance;
       // THE PADDIES: four still terraces, 0.15 m of water, banks ≤ 1.2 m, each a 'grass' zone tagged 'paddy' and one
       // 'reeds' marker on its water
       const still = lv.rivers.filter((r) => r.flow === 0 && r.points.length === 2);
@@ -110,11 +146,15 @@ describe('the journey: leg 2', () => {
         const w = W.waterAt(cx, cz);
         expect(w?.surfaceY, `paddy at (${cx}, ${cz})`).toBeCloseTo(q.surfaceY, 2);
         expect(w!.depth).toBeLessThanOrEqual(0.2);
-        expect(lv.zones.some((z) => z.kind === 'grass' && z.tag === 'paddy' && z.box.min.x <= q.rect.x0 && z.box.max.x >= q.rect.x1)).toBe(true);
+        const rows = lv.zones.filter((z) => z.kind === 'grass' && z.tag === 'paddy' && z.box.min.x >= q.rect.x0 && z.box.max.x <= q.rect.x1);
+        expect(rows.length).toBeGreaterThanOrEqual(8);
+        const covered = rows.reduce((a, z) => a + (z.box.max.z - z.box.min.z), 0) / (q.rect.z1 - q.rect.z0);
+        expect(covered).toBeGreaterThanOrEqual(0.55);
+        expect(covered).toBeLessThanOrEqual(0.7);
         expect(lv.decor.some((d) => d.kind === 'reeds' && d.tag === 'paddy' && Math.abs(d.pos.x - cx) < 0.1 && Math.abs(d.pos.y - q.surfaceY) < 0.01)).toBe(true);
       }
       const tiers = [...J.paddies].sort((a, b) => b.surfaceY - a.surfaceY).map((q) => q.surfaceY);
-      for (let k = 1; k < tiers.length; k++) expect(tiers[k - 1] + 0.25 - (tiers[k] - 0.15)).toBeLessThanOrEqual(1.2);
+      for (let k = 1; k < tiers.length; k++) expect(tiers[k - 1] + 0.3 - (tiers[k] - 0.15)).toBeLessThanOrEqual(1.2);
       // THE WASHED-OUT GAP: water ≥ 1.4 m deep under the whole gap; the bench ends dry; the way back up a ramp ≤ 25°
       const [fx, fz] = J.gap.from;
       const [gx, gz] = J.gap.to;

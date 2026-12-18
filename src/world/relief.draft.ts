@@ -232,9 +232,9 @@ export const LEG2_RIVER: P3[] = [
 
 /** Leg 2's features beyond the layout's own (read by the relief from `layout.journey`). */
 export const LEG2_FEATURES = {
-  /** The pond's waterfall as a SIDE STREAM from a hanging valley in the east (−x) valley side (≥ 9 m, as wide as the old
-   *  sheet: 10 m), its foot in the pond (the plunge pool is the pond). Downstream points; the last pair is the fall. */
-  sideStream: { width: 10, points: [[-124, 31.8, -22], [-108, 31.4, -26], [-96, 31, -30], [-88, 30.6, -32], [-86, 20, -32.3], [-59.5, 20, -33]] as P3[], fallAt: 3 },
+  /** The pond's waterfall as a SIDE STREAM from a hanging valley in the east (−x) valley side: 14.4 m, 15 m wide (the
+   *  lead: from the first sight of the pond the fall is the thing the eye goes to), its plunge channel into the pond. */
+  sideStream: { width: 15, points: [[-124, 35.6, -22], [-107, 35.0, -27], [-90, 34.4, -32], [-88, 20, -32.6], [-59.5, 20, -33]] as P3[], fallAt: 2 },
   /** The mill brook: off the west (+x) hillside, along the yard's north edge, a 1.8 m drop at the wheel, then beside the
    *  paddies to the river. */
   millBrook: { width: 3, points: [[58, 23.6, 121], [40, 23.35, 121], [20, 23.25, 121], [9.5, 23.2, 121], [8, 21.4, 121], [-10, 21.25, 121], [-24, 21.02, 120], [-36, 21.02, 118.5]] as P3[], fallAt: 3 },
@@ -242,8 +242,8 @@ export const LEG2_FEATURES = {
   paddies: [
     { rect: { x0: 0, z0: 90, x1: 8, z1: 116 }, surfaceY: 23.0 },
     { rect: { x0: -8, z0: 90, x1: 0, z1: 116 }, surfaceY: 22.4 },
-    { rect: { x0: -16, z0: 90, x1: -8, z1: 116 }, surfaceY: 21.85 },
-    { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.45 },
+    { rect: { x0: -16, z0: 90, x1: -8, z1: 116 }, surfaceY: 21.8 },
+    { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.2 },
   ],
   /** The washed-out cliff road: the gap along the road (from → to), the slab's side (−x), the sprint lane before it. */
   gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][] },
@@ -271,7 +271,7 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };
   // the new stops: the pond camp, the hamlet's yard, the cliff road, the spur's top stand
   L.stops.push(
-    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-63, -48], y: 21.5, pad: { x0: -68, z0: -52, x1: -58, z1: -44 } },
+    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-66, -52], y: 21.5, pad: { x0: -71, z0: -56, x1: -61, z1: -48 } },
     { id: 'village', name: 'the hamlet', kind: 'path', centre: [28, 102], y: 23.5, pad: { x0: 8, z0: 88, x1: 48, z1: 116 } },
     { id: 'cliff-road', name: 'the cliff road', kind: 'path', centre: [-28, 153.5], y: 24.4, pad: { x0: -30, z0: 151, x1: -26, z1: 156 } },
     { id: 'spur-top', name: 'the spur top', kind: 'path', centre: [-24, 190.5], y: 29.5, pad: { x0: -32, z0: 184, x1: -16, z1: 197 } },
