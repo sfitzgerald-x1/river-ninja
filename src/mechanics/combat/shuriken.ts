@@ -18,6 +18,7 @@ import { closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
+import { bodyless } from './drop';
 
 /** Knockback (m/s) a shuriken gives the body it hits — a nudge, not a launch. */
 const SHURIKEN_KNOCKBACK = 2.5;
@@ -69,12 +70,19 @@ export class Shuriken implements Cuttable {
   readonly kind: ProjectileView['kind'];
   /** Bodies that evaded it (i-frames): it passes through them for the rest of its flight. */
   private readonly passed = new Set<number>();
+  /** The bodies this projectile has passed through (they evaded it). */
+  passedIds(): ReadonlySet<number> {
+    return this.passed;
+  }
   /** Flight direction at the moment it stuck (arrow view). */
   private stuckDir: Vec3 = { x: 0, y: 0, z: 1 };
 
   constructor(
     id: number,
     readonly spec: ShurikenSpec,
+    /** V3 Ink Fire: a BURSTING projectile — on its first body, solid or the ground, or at the end of its life, it calls
+     *  this instead of hitting / sticking (the burst does the damage); then it is gone. */
+    private readonly burst?: (ctx: SimContext, at: Vec3, contact?: Actor) => 'ok' | 'evaded' | 'refused' | void,
   ) {
     this.id = id;
     this.pos = { ...spec.pos };
@@ -152,6 +160,24 @@ export class Shuriken implements Cuttable {
       if (!contact) break;
       const { target, t } = contact;
       const at = { x: this.pos.x + d.x * t, y: this.pos.y + d.y * t, z: this.pos.z + d.z * t };
+      if (this.burst) {
+        // the contacted body takes its hit first: dodged → fly on through it; refused → cut (the burst code emits the
+        // deflect), no burst; else the burst hits the others
+        const r = this.burst(ctx, at, target);
+        if (r === 'evaded') {
+          this.passed.add(target.id);
+          continue;
+        }
+        this.pos.x = at.x;
+        this.pos.y = at.y;
+        this.pos.z = at.z;
+        this.live = false;
+        if (r !== 'refused') {
+          const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
+          ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { x: -this.vel.x / sp, y: -this.vel.y / sp, z: -this.vel.z / sp }, onEntity: true });
+        }
+        return;
+      }
       const sneak = this.spec.faction === 'player' && target.awareness() === 'unaware' ? COMBAT.shurikenSneakMul : 1;
       const hit = makeHit({ id: this.spec.ownerId, pos: this.pos }, target, {
         kind: this.spec.hitKind,
@@ -161,6 +187,7 @@ export class Shuriken implements Cuttable {
         pos: at,
         lift: 0.2,
         ...(this.spec.poiseDamage !== undefined ? { poiseDamage: this.spec.poiseDamage } : {}),
+        ...((this.spec as { heavy?: boolean }).heavy ? { heavy: true } : {}),
       });
       // knocked back along the flight direction (horizontal), not away from where it was thrown
       const hl = Math.hypot(this.vel.x, this.vel.z);
@@ -178,6 +205,17 @@ export class Shuriken implements Cuttable {
       this.live = false;
       return;
     }
+    if (wall && this.burst) {
+      // (backed off the surface along its normal: the burst's sight lines start in the open)
+      const at = { x: wall.point.x + wall.normal.x * 0.05, y: wall.point.y + wall.normal.y * 0.05, z: wall.point.z + wall.normal.z * 0.05 };
+      ctx.events.emit('projectileImpact', { projectileId: this.id, pos: at, normal: { ...wall.normal }, onEntity: false });
+      this.pos.x = at.x;
+      this.pos.y = at.y;
+      this.pos.z = at.z;
+      this.live = false;
+      this.burst(ctx, at);
+      return;
+    }
     if (wall) {
       const sp = Math.hypot(this.vel.x, this.vel.y, this.vel.z) || 1;
       this.stuckDir = { x: this.vel.x / sp, y: this.vel.y / sp, z: this.vel.z / sp };
@@ -193,7 +231,10 @@ export class Shuriken implements Cuttable {
     this.pos.y = next.y;
     this.pos.z = next.z;
     if (SPINNING.has(this.kind)) this.spin += SPIN_RATE * dt;
-    if (this.age >= this.life - LIFE_EPS) this.live = false;
+    if (this.age >= this.life - LIFE_EPS) {
+      this.live = false;
+      if (this.burst) this.burst(ctx, { ...this.pos }); // at the end of its range: in the air
+    }
   }
 
   /** Earliest hostile body contact on this step's segment `d` before `limit` (the solid's t), or null. */
@@ -201,7 +242,7 @@ export class Shuriken implements Cuttable {
     let bestT = limit;
     let target: Actor | null = null;
     for (const a of ctx.actors) {
-      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id)) continue;
+      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || (this.burst && bodyless(a))) continue;
       const body = a.bounds();
       const h = segmentBox(this.pos, d, inflateBox(body, this.radius));
       if (!h || h.t >= bestT) continue;

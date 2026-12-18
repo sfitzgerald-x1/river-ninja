@@ -14,9 +14,10 @@ export class AutoAim {
   target: Actor | null = null;
 
   /** Re-pick from `origin` (the throwing hand / chest) with the camera `view`; the previous pick is the sticky candidate. */
-  update(ctx: SimContext, player: Actor, origin: Vec3, view: View): Actor | null {
-    const prev = this.target && this.target.alive() && ctx.actors.includes(this.target) ? this.target : null;
-    const pick = pickThrowTarget(ctx, player, origin, view, prev);
+  update(ctx: SimContext, player: Actor, origin: Vec3, view: View, eligible?: (a: Actor) => boolean): Actor | null {
+    const scan = eligible ? { ...ctx, actors: ctx.actors.filter(eligible) } : ctx;
+    const prev = this.target && this.target.alive() && scan.actors.includes(this.target) ? this.target : null;
+    const pick = pickThrowTarget(scan, player, origin, view, prev);
     // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked
     this.target = pick && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
     return this.target;

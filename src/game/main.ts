@@ -20,6 +20,7 @@ import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
+import { ShrineBells, type BellPlayer } from './shrines';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -43,6 +44,10 @@ const gates = new GateController(sim); // fort gates close while a shogun is eng
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 const pickups = Pickups.of(level);
+// shrine bells: each mini-boss's bell arms when it falls; ringing it unlocks that boss's ability and fully restores
+// the player. A practice start is granted the abilities of the bosses it skipped.
+const bells = new ShrineBells(level, sim.events);
+if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 prepareNav(sim.physics);
@@ -241,6 +246,7 @@ const loop = new Loop({
     }
     sim.step(si, FIXED_DT * scale);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
+    bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
     gates.step();
   },
