@@ -6,19 +6,20 @@ import { BENCH } from '../bench';
 import { checkRoute } from '../route';
 import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
 import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
+import { ascentOf } from './memo';
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
 import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
-const level = buildAscent(1);
+const level = ascentOf(1);
 const ofClass = (l: Level, c: string) => l.spawns.enemies.filter((e) => e.kind === 'ninja' && classOfSpawn(e) === c);
 
 describe('the ascent (buildAscent)', () => {
   it('is deterministic per seed, and the run (paths, arenas, posts) is the same on every seed', T, () => {
     expect(JSON.stringify(buildAscent(1))).toBe(JSON.stringify(level));
-    const l2 = buildAscent(2);
+    const l2 = ascentOf(2);
     expect(l2.forts).toEqual(level.forts);
     expect(l2.spawns.enemies.map((e) => [e.id, e.groupId, classOfSpawn(e)])).toEqual(level.spawns.enemies.map((e) => [e.id, e.groupId, classOfSpawn(e)]));
     expect(JSON.stringify(l2.decor)).not.toBe(JSON.stringify(level.decor)); // the dressing varies
@@ -26,7 +27,7 @@ describe('the ascent (buildAscent)', () => {
 
   it('validates clean on seeds 1–3 (all ascent rules) with the route walkable bottom to top', T, () => {
     for (const seed of [1, 2, 3]) {
-      const l = seed === 1 ? level : buildAscent(seed);
+      const l = ascentOf(seed);
       expect(validateAscent(l), `seed ${seed}`).toEqual([]);
       expect(checkAscentRoute(l), `seed ${seed} route`).toEqual([]);
     }
@@ -43,7 +44,7 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', () => {
+  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', T, () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
@@ -182,7 +183,7 @@ describe('the ascent (buildAscent)', () => {
 
   it('the validator reads the arenas of the level it is given (build seed 1, build seed 2, validate the seed-1 level)', T, () => {
     const before = validateAscent(level);
-    const l2 = buildAscent(2);
+    const l2 = ascentOf(2);
     expect(arenasOf(l2)).not.toBe(arenasOf(level));
     expect(validateAscent(level)).toEqual(before);
   });
@@ -193,7 +194,7 @@ describe('the ascent (buildAscent)', () => {
     expect(problems).toEqual([]);
   });
 
-  it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', () => {
+  it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', T, () => {
     const ph = new PhysicsWorld(level);
     for (let x = CHANNEL.x0 + 0.5; x <= CHANNEL.x1 - 0.5; x += 1) {
       const w = ph.waterAt(x, CHANNEL.z);
@@ -204,7 +205,7 @@ describe('the ascent (buildAscent)', () => {
     }
   });
 
-  it('the stairs are real treads; torii stand over the paths with round post colliders; the hall is enterable', () => {
+  it('the stairs are real treads; torii stand over the paths with round post colliders; the hall is enterable', T, () => {
     const phys = new PhysicsWorld(level);
     const steps = level.solids.filter((s) => s.tag === 'temple-step');
     expect(steps.length).toBeGreaterThan(200);
@@ -241,7 +242,7 @@ describe('the ascent (buildAscent)', () => {
     expect(mut((l) => (l.solids = l.solids.filter((s) => !(s.group === 2003 && s.box.min.z < -24 && s.box.max.z > -26)))).some((p) => /hop|water/.test(p))).toBe(true);
   });
 
-  it('the spawn is in the grove, out of sight; every checkpoint lies on the run', () => {
+  it('the spawn is in the grove, out of sight; every checkpoint lies on the run', T, () => {
     const s = level.spawns.player;
     expect(Math.hypot(s.x - stop('spawn').centre[0], s.z - stop('spawn').centre[1])).toBeLessThan(0.01);
     expect(level.zones.some((z) => z.kind === 'thicket')).toBe(true);
@@ -257,7 +258,7 @@ describe('the ascent (buildAscent)', () => {
 });
 
 describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
-  it('every tree is one its leg allows; trunks are plain and never climbable — a maple on leg 1, a pine on leg 4 and a climbable trunk are caught', () => {
+  it('every tree is one its leg allows; trunks are plain and never climbable — a maple on leg 1, a pine on leg 4 and a climbable trunk are caught', T, () => {
     const { problems, table } = legProblems(level);
     console.log('trees by leg:', JSON.stringify(table));
     expect(problems).toEqual([]);
@@ -277,7 +278,7 @@ describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
     expect(p).toMatch(new RegExp(`tree trunk ${tr.id} .*climbable`));
   });
 
-  it('the rounded paths: ≤ 15° per point, radius ≥ 8 m on roads, ≤ 2 m between points on curves, and they meander (rms ≥ 0.25 m, ≤ 1.6 m)', () => {
+  it('the rounded paths: ≤ 15° per point, radius ≥ 8 m on roads, ≤ 2 m between points on curves, and they meander (rms ≥ 0.25 m, ≤ 1.6 m)', T, () => {
     expect(pathShapeProblems()).toEqual([]);
     for (const id of ROUNDED_PATHS) {
       const p = ASCENT.paths.find((q) => q.id === id)!;
@@ -294,7 +295,7 @@ describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
 });
 
 describe('the ascent: debug starts (Level.sections)', () => {
-  it('a start at every beat, each skipping the bosses behind it; a missing beat, a short skip and a start in the air are caught', () => {
+  it('a start at every beat, each skipping the bosses behind it; a missing beat, a short skip and a start in the air are caught', T, () => {
     const secs = level.sections ?? [];
     console.log('sections:', secs.map((q) => `${q.id}${q.skip ? `(skip ${q.skip})` : ''}`).join(' '));
     expect(sectionProblems(level)).toEqual([]);
