@@ -57,6 +57,8 @@ const GEOS: Geo[] = [
   { name: 'disappearing 5 m platform before the wall', solids: (h) => [P(5271, -20, -1, 23, 20, h, 29)], never: 7.5, vanish: P(5272, -20, -1, 20, 20, 5, 23) },
   // the reviewer's 2 × 2 cm toe sliver at y 5.05 on the west wall of a 3 m alley (S1)
   { name: 'alley 3 m with a toe sliver at 5 m', solids: (h) => [P(5281, -3, -1, -10, -1.5, h, 90), P(5282, 1.5, -1, -10, 3, h, 90), P(5283, -1.5, 4.85, 23.12, -1.48, 5.05, 23.14)], never: 7.5 },
+  // a single wall under a 0.6 m eave (slab top at h): its eave is a ledge, under the same budget
+  { name: 'eaved wall (0.6 m eave)', solids: (h) => [P(5291, -25, -1, 20, 25, h - 0.5, 23), P(5292, -25, h - 0.5, 19.4, 25, h, 23)], never: 7.5 },
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 

@@ -137,10 +137,10 @@ const telegraphs: { id: number; until: number }[] = [];
 pocOverlay('Movement & Parkour', [
   'Click the view to capture the mouse (look around); Esc releases it',
   'W A S D: move (camera-relative)',
-  'Sword: left click or F (hold: charge the spin) · shuriken: E, R or right click · assassinate: left click or F when the prompt shows · lock-on: Q (or middle click) · abilities when unlocked: V Rush · G Ink Fire · Z Shadow Step',
+  'Sword: left click (hold: charge the spin) · assassinate: left click when the prompt shows · shuriken: E (or right click) · lock-on: Q (or middle click) · abilities when unlocked: X Berserk · R Fire · F Phase',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
-  'Shift: dodge roll / air dash at once (i-frames) · keep holding and you sprint out of the roll · X: sprint without a roll (only while held)',
-  'Hold Left Ctrl or tap C to toggle sneak · press while running to slide · release a wall / ledge',
+  'Shift: tap = dodge roll / air dash (i-frames) · hold = sprint (out of the roll; only while held)',
+  'Sneak: hold Left Ctrl or tap C to toggle · press while running to slide · release a wall / ledge',
   'Jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall) · running into a climbable face just stops you · run into plain walls to wall-run (along or up; along climbable ones only at an angle; never on trees)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',

@@ -44,6 +44,8 @@ export const LOCAL = {
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
   hangDrop: 0.1,
+  /** m from the body centre to an overhanging slab's outer edge that can still be grabbed (an eave ≤ ≈ 1 m deep). */
+  eaveReach: 0.9,
   /** Input (or velocity) counts as "toward the wall" above this dot product with −normal. */
   towardDot: 0.3,
   skidTime: 0.15,
@@ -841,6 +843,13 @@ export class Motor implements MotorView {
         break;
       default: // 'air'
         this.airStep(k);
+    }
+    // AN OVERHANG EDGE IS A LEDGE (eaves, lips, wall-walk parapets): airborne, or in a run up / wall run / cling /
+    // climb beneath a slab whose outer edge is within hand reach → hang on that edge (takes priority over a run up /
+    // kick; a run up or climb that reaches the underside transfers to the edge instead of stalling under it)
+    if (d.allowParkour && this.attachCd <= 0 && (this.mode === 'air' || this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'climb')) {
+      const L = this.eaveAhead();
+      if (L) this.eaveHang(L.ledge, L.hang, k);
     }
     if (this.mode !== 'ground') {
       this.skimming = false;
@@ -2938,6 +2947,90 @@ export class Motor implements MotorView {
       }
     }
     return null;
+  }
+
+  /**
+   * An overhanging slab's OUTER edge in hand reach (see the step hook). The approach direction d is toward the wall
+   * while attached, else the horizontal velocity (or the facing). The slab: above the chest, its underside at most
+   * 0.6 m above the head, its top in the overhang grab band (chest … overhangReach above the head) and within the
+   * airtime's edge cap (unless climbing). Its outer edge: where a ray from the body centre leaves the slab backward
+   * (the body is under it) or enters it forward (about to pass under), within eaveReach (0.9 m) of the centre — an
+   * overhang deeper than ≈ 1 m is not grabbed from the wall. The hang pose (outside the edge, facing the building), the
+   * way there and a standing destination on top must all be free. Null when nothing qualifies.
+   */
+  eaveAhead(): { ledge: Ledge; hang: Vec3 } | null {
+    const ph = this.ctx.physics;
+    let d: Vec3;
+    if (this.mode !== 'air') d = { x: -this.attachN.x, y: 0, z: -this.attachN.z };
+    else if (this.speedXZ() > 0.5) d = unitXZ(this.vel);
+    else d = forwardFromYaw(this.yaw);
+    const top = this.pos.y + this.height;
+    const reach = LOCAL.eaveReach;
+    const probe: Box3 = {
+      min: { x: this.pos.x - reach - BODY_R, y: top - 0.05, z: this.pos.z - reach - BODY_R },
+      max: { x: this.pos.x + reach + BODY_R, y: top + MOVE.overhangReach + 0.05, z: this.pos.z + reach + BODY_R },
+    };
+    const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
+    const climbing = this.mode === 'climb';
+    for (const o of ph.querySolids(probe)) {
+      const b = o.box;
+      if (this.thinStem(o) || o.shape === 'cylinder') continue;
+      if (b.min.y < this.pos.y + STAND_HEIGHT * 0.5 || b.min.y > top + 0.6) continue; // a slab above the chest, near the head
+      const T = b.max.y;
+      if (T < top - MOVE.ledgeReachDown || T > top + MOVE.overhangReach + EPS) continue;
+      if (!climbing && !o.climbable && T > edgeCap) continue;
+      // the edge along d: backward out of the slab (under it) or forward into it (about to pass under)
+      const inside = boxContainsXZ(b, this.pos.x, this.pos.z);
+      const dir = inside ? { x: -d.x, z: -d.z } : { x: d.x, z: d.z };
+      let t = Infinity;
+      let nrm: Vec3 | null = null;
+      const tx = dir.x > 1e-6 ? ((inside ? b.max.x : b.min.x) - this.pos.x) / dir.x : dir.x < -1e-6 ? ((inside ? b.min.x : b.max.x) - this.pos.x) / dir.x : Infinity;
+      const tz = dir.z > 1e-6 ? ((inside ? b.max.z : b.min.z) - this.pos.z) / dir.z : dir.z < -1e-6 ? ((inside ? b.min.z : b.max.z) - this.pos.z) / dir.z : Infinity;
+      if (inside) {
+        t = Math.min(tx, tz);
+        nrm = tx < tz ? { x: Math.sign(dir.x), y: 0, z: 0 } : { x: 0, y: 0, z: Math.sign(dir.z) };
+      } else {
+        // entering: the later of the two slab-plane crossings, if it lands on the slab's face
+        const tt = Math.max(tx === Infinity ? -Infinity : tx, tz === Infinity ? -Infinity : tz);
+        if (!Number.isFinite(tt) || tt < 0) continue;
+        const ex = this.pos.x + dir.x * tt, ez = this.pos.z + dir.z * tt;
+        if (ex < b.min.x - 1e-6 || ex > b.max.x + 1e-6 || ez < b.min.z - 1e-6 || ez > b.max.z + 1e-6) continue;
+        t = tt;
+        nrm = tx >= tz ? { x: -Math.sign(dir.x), y: 0, z: 0 } : { x: 0, y: 0, z: -Math.sign(dir.z) };
+      }
+      if (!nrm || t > reach) continue;
+      const ex = this.pos.x + dir.x * t, ez = this.pos.z + dir.z * t;
+      // hang outside the edge, facing the building; the way out from under it and up must be free
+      const hang = { x: ex + nrm.x * (BODY_R + 0.03), y: T - LOCAL.hangDrop - STAND_HEIGHT, z: ez + nrm.z * (BODY_R + 0.03) };
+      if (nrm.x !== 0) hang.z = this.pos.z;
+      else hang.x = this.pos.x;
+      if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) continue;
+      const via = { x: hang.x, y: Math.min(this.pos.y, hang.y), z: hang.z };
+      if (!this.pathFree([{ ...this.pos }, { x: via.x, y: this.pos.y, z: via.z }, hang], this.height)) continue;
+      // a standing (or crouched) place on top, just inside the edge
+      for (const dd of [2 * BODY_R + 0.05, BODY_R + 0.05]) {
+        const cx = hang.x - nrm.x * (BODY_R + 0.03 + dd), cz = hang.z - nrm.z * (BODY_R + 0.03 + dd);
+        if (!boxContainsXZ(b, cx, cz)) continue;
+        for (const h of [STAND_HEIGHT, CROUCH_HEIGHT]) {
+          const dest = { x: cx, y: T + 0.01, z: cz };
+          if (ph.isFree(this.bounds(h, dest))) return { ledge: { top: T, normal: nrm, dest, destH: h, solid: o }, hang };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Move to the eave's hang pose (validated by eaveAhead) and hang there; the normal mantle follows. */
+  private eaveHang(L: Ledge, hang: Vec3, k: Ctl): void {
+    // a climb upward that reaches the underside carries straight on over the edge (as climbing to any top does)
+    const climbingUp = this.mode === 'climb' && k.stick.y > 0.1;
+    if (this.mode === 'climb' || this.mode === 'wallRun' || this.mode === 'wallSlide') this.leaveWall(this.attachN);
+    this.pos.x = hang.x;
+    this.pos.z = hang.z;
+    this.pos.y = hang.y;
+    this.runUp = false;
+    if (climbingUp && this.tryMantle(L, k)) return;
+    if (!this.tryHang(L, k)) this.tryMantle(L, k);
   }
 
   // ------------------------------------------------------------------ safe ground (hazard return)
