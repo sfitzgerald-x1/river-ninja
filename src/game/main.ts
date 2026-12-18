@@ -105,6 +105,7 @@ world.init(level, stage.scene, stage.renderer, sim.events);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
+chars.attach?.(sim.events); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
