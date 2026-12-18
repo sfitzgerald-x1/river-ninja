@@ -2,7 +2,7 @@
 // PhysicsWorld, the ink renderers, VFX, HUD, post) and the WebGLRenderer instance they draw with, BEFORE the game's
 // entry module runs. Each wrapper adds its wall time to a Probe channel. Call `instrument()` once, then
 // `await import('../game/main')`.
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import type { Actor, HitResult, Level } from '../core/contract';
 import { ThirdPersonCamera, type FollowOptions } from '../core/camera';
 import { Loop, type LoopHooks } from '../core/loop';
@@ -15,6 +15,7 @@ import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
 import { InkHud } from '../ui';
 import { Probe, type Channel } from './probe';
+import { countRekeys } from './rekeys';
 
 /** Hooks a scripted run installs: it drives the player before each fixed step and the camera before each follow. */
 export interface Driver {
@@ -42,16 +43,16 @@ export interface Captured {
   driver: Driver | null;
   /** a driver hook threw: it is detached (the game keeps running) and the error is reported here */
   driverError(e: unknown): void;
-  /** program re-keys per material (three recomputes a material's program parameters + cache key whenever an object
-   *  drawn with it differs in program-relevant state from the previous one: receiveShadow, instancing, fog, target
-   *  colour space, lights, …). Counted from the first frame; > 0 per frame in steady state is wasted CPU + garbage. */
-  rekeys: Map<THREE.Material, number>;
+  /** Count program re-keys per material for a measurement window (src/perf/rekeys.ts): call the returned stop() in
+   *  `finally`; drop the returned map once reported. */
+  countRekeys(): () => Map<object, number>;
   /** called with the level just before the world renderer builds it (the stress generator adds decor here) */
   beforeWorldInit?: (level: Level) => void;
   onDriverError?: (e: unknown) => void;
 }
 
 const now = () => performance.now();
+
 type AnyFn = (this: unknown, ...a: unknown[]) => unknown;
 
 function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
@@ -74,19 +75,12 @@ function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
 const PHYSICS = ['querySolids', 'isFree', 'groundHeight', 'zonesAt', 'inZone', 'waterAt', 'moveAndCollide', 'raycast', 'lineOfSight'];
 
 export function instrument(probe: Probe): Captured {
-  const cap: Captured = { rekeys: new Map(), world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
+  const cap: Captured = { countRekeys, world: null, post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
     driverError(e) {
       console.error('[perf] driver failed:', e);
       cap.driver = null;
       cap.onDriverError?.(e);
     },
-  };
-
-  // --- program re-keys (WebGLPrograms.getParameters calls material.customProgramCacheKey once per re-key) ---------
-  const origKey = THREE.Material.prototype.customProgramCacheKey;
-  THREE.Material.prototype.customProgramCacheKey = function (this: THREE.Material) {
-    cap.rekeys.set(this, (cap.rekeys.get(this) ?? 0) + 1);
-    return origKey.call(this);
   };
 
   // --- the loop: frame boundaries, fixed steps, the render hook --------------------------------------------------

@@ -146,7 +146,9 @@ void (async () => {
   cap.invulnerable = true;
   const player = cap.player!;
   const startFrame = probe.frame;
-  cap.rekeys.clear();
+  // program re-keys are counted only for the scripted run's window (the counter is removed in `finally`)
+  const stopRekeys = cap.countRekeys();
+  let rekeys = new Map<unknown, number>();
   const allocStart = probe.allocMB;
   const whereByFrame: { frame: number; where: string }[] = [];
   let s = 0;
@@ -181,7 +183,7 @@ void (async () => {
     // the real player exposes yaw as a getter over its motor body
     const body = (player as unknown as { body?: { yaw?: number } }).body;
     if (body && typeof body.yaw === 'number') body.yaw = p.yaw;
-    if (held >= tail) finished = true;
+    if (s >= rail.length && held >= tail) finished = true; // tail=0: stop on arrival, not at the start
   };
   driver.beforeFollow = (cam) => {
     const p = rail.sample(s);
@@ -190,10 +192,14 @@ void (async () => {
     cam.pitch = l.pitch;
     return { autoYaw: null };
   };
-  await new Promise<void>((res) => {
-    const check = () => (finished ? res() : requestAnimationFrame(check));
-    check();
-  });
+  try {
+    await new Promise<void>((res) => {
+      const check = () => (finished ? res() : requestAnimationFrame(check));
+      check();
+    });
+  } finally {
+    rekeys = stopRekeys();
+  }
   const end = probe.frame;
   const where = (f: number) => {
     let w = 'start';
@@ -213,10 +219,14 @@ void (async () => {
     }
   });
   const frameCount = Math.max(1, end - startFrame);
-  perf.rekeys = [...cap.rekeys]
+  perf.rekeys = [...rekeys]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 15)
-    .map(([m, n]) => ({ material: `${m.type}${m.name ? ':' + m.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount }));
+    .map(([m, n]) => {
+      const mat = m as { type: string; name: string };
+      return { material: `${mat.type}${mat.name ? ':' + mat.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount };
+    });
+  rekeys.clear(); // drop the material references
   perf.report = report;
   perf.csv = () => framesCsv(probe, startFrame, end);
   perf.done = true;
