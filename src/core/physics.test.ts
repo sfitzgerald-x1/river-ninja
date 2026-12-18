@@ -121,3 +121,16 @@ describe('PhysicsWorld 3D', () => {
     expect(w.isFree(box3(18.6, 12.01, 89.6, 19.4, 13.3, 90.4))).toBe(false);
   });
 });
+
+import { ThirdPersonCamera } from './camera';
+describe('ThirdPersonCamera shake', () => {
+  it('keeps position/target unshaken (shake is render-only)', () => {
+    const a = new ThirdPersonCamera();
+    const b = new ThirdPersonCamera();
+    b.shake = { x: 0.3, y: -0.2, z: 0.1 };
+    a.snap({ x: 1, y: 0, z: 2 }, 0.5);
+    b.snap({ x: 1, y: 0, z: 2 }, 0.5);
+    expect(b.position).toEqual(a.position);
+    expect(b.target).toEqual(a.target);
+  });
+});
