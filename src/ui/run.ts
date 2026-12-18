@@ -1,4 +1,4 @@
-import type { AbilityView, RunView } from '../core/contract';
+import { ABILITY_ORDER, type AbilityId, type AbilityView, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -8,9 +8,10 @@ type Ctx = CanvasRenderingContext2D;
 const type = '"Iowan Old Style", Georgia, serif';
 const script = '"Kaiti SC", "Baskerville", Georgia, serif';
 const roman = ['I', 'II', 'III', 'IV'];
-const skills = ['Rush', 'Ink Fire', 'Shadow Step'];
-export const keys = ['V', 'G', 'Z'];
-const instructions = ['Rush forward', 'Hold to charge · release to throw', 'Teleport through danger'];
+export const powers = {
+  berserk: ['X', 'Berserk'], fire: ['R', 'Fire'], phase: ['F', 'Phase'],
+} as const satisfies Record<AbilityId, readonly [string, string]>;
+const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · 3 charges', 'Move to teleport (½) · Stand still to vanish for 5 s (full)'];
 const pad = (v: number) => String(v).padStart(2, '0');
 export function clock(seconds: number, precise = false) {
   const ticks = Math.round(seconds * 1000);
@@ -44,7 +45,7 @@ export function inscription(c: Ctx, w: number, h: number, age: number, index: nu
   c.textAlign = 'center'; seal(c, index, -167, 0, 1.5);
   heading(c, unlock ? 'NEW ABILITY' : `BOSS   ${roman[index]}   /   IV`, 25, -14, dye[index]);
   c.fillStyle = P.eyeWhite; c.font = `italic bold ${unlock ? 37 : 39}px ${script}`;
-  c.fillText(unlock ? `${skills[index]}    ·    ${key}` : bossName, 24, 25, 294);
+  c.fillText(unlock ? `${powers[ABILITY_ORDER[index]][1]}    ·    ${key}` : bossName, 24, 25, 294);
   if (unlock) {
     c.font = `bold 17px ${type}`; c.strokeStyle = P.paper; c.lineWidth = 4; c.lineJoin = 'round';
     c.strokeText(instructions[index], 0, 69); c.fillStyle = P.ink; c.fillText(instructions[index], 0, 69);
@@ -62,23 +63,49 @@ export function counter(c: Ctx, w: number, scale: number, time: string, kills: n
   c.restore();
 }
 
-export function slot(c: Ctx, index: number, unlocked: boolean, remaining: number, duration: number, charging = 0) {
-  if (!unlocked) {
+function slot(c: Ctx, index: number, skill: AbilityView) {
+  if (!skill.unlocked) {
     c.save(); c.globalAlpha *= 0.62; c.fillStyle = P.paper;
     c.beginPath(); c.arc(0, 0, 18, 0, Math.PI * 2); c.fill();
     seal(c, index, 0, 0, 0.8, 0); c.restore(); return;
   }
-  const ready = remaining <= 0, key = keys[index];
-  seal(c, index, 0, 0, 1 + 0.2 * charging, ready ? charging || 1 : clamp(1 - remaining / Math.max(duration, 0.001), 0, 1));
-  c.textAlign = 'center'; c.font = `bold 16px ${type}`; c.lineWidth = 3;
-  if (!ready) {
-    c.strokeStyle = P.ink; c.strokeText(String(Math.ceil(remaining)), 0, 5);
-    c.fillStyle = P.paper; c.fillText(String(Math.ceil(remaining)), 0, 5);
+  const { cooldown, cooldownMax, charges = 0, chargesMax = 0, active = 0 } = skill;
+  const key = powers[skill.id][0];
+  // A partially filled dial is not a lockout if there's a pip left to spend.
+  const refill = clamp(1 - cooldown / Math.max(cooldownMax, 0.001), 0, 1);
+  const phase = skill.id === 'phase';
+  const timer = active > 0 ? clamp(active / 5, 0, 1) : refill;
+  seal(c, index, 0, 0, 1, phase ? 0 : timer, charges > 0);
+  if (phase) {
+    // Two split outer strokes show spendable halves, never fractional refill.
+    // A thin inner sweep is the timer (remaining veil or next recharge).
+    for (let j = 0; j < 2; j++) {
+      const start = Math.PI * (j - 0.5);
+      c.strokeStyle = charges * 2 > j ? dye[index] : P.washDeep; c.lineWidth = 3.8;
+      c.beginPath(); c.arc(0, 0, 20, start + 0.09, start + Math.PI - 0.09); c.stroke();
+    }
+    if (active > 0 || cooldown > 0) {
+      c.strokeStyle = P.eyeWhite; c.lineWidth = 1.4;
+      c.beginPath(); c.arc(0, 0, 16, -Math.PI / 2, Math.PI * (2 * timer - 0.5)); c.stroke();
+    }
   }
-  c.strokeStyle = P.paper; c.strokeText(key, 0, 39); c.fillStyle = P.ink; c.fillText(key, 0, 39);
+  c.textAlign = 'center'; c.font = `bold 16px ${type}`; c.lineWidth = 3;
+  if (active > 0 || (cooldown > 0 && !charges)) {
+    const text = active > 0 ? `${Math.ceil(active)}s` : String(Math.ceil(cooldown));
+    if (active > 0) {
+      c.fillStyle = phase ? '#19304c' : P.scarfRed; c.beginPath(); c.arc(0, 0, 15, 0, Math.PI * 2); c.fill();
+    }
+    c.strokeStyle = active > 0 && !phase ? P.enemyRedDark : P.ink; c.strokeText(text, 0, 5);
+    c.fillStyle = P.eyeWhite; c.fillText(text, 0, 5);
+  }
+  for (let j = 0; !phase && j < chargesMax; j++) {
+    const x = (j - (chargesMax - 1) / 2) * 11;
+    c.fillStyle = P.ink; c.beginPath(); c.arc(x, 26, 5, 0, 7); c.fill();
+    c.fillStyle = j < charges ? dye[index] : P.washDeep;
+    c.beginPath(); c.arc(x, 26, j < charges ? 3.4 : 1.6, 0, 7); c.fill();
+  }
+  c.strokeStyle = P.paper; c.strokeText(key, 0, 48); c.fillStyle = P.ink; c.fillText(key, 0, 48);
 }
-
-type Skill = Omit<AbilityView, 'id'>;
 
 /** All temporal state is cosmetic. The game supplies elapsed run time and remaining
  * cooldowns, including during a pause, so no second game clock can drift here. */
@@ -98,22 +125,22 @@ export class RunInk {
     this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
   }
   update(dt: number) { this.age += dt; }
-  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, powers?: readonly Skill[], hidden = false) {
+  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false) {
     if (elapsed !== undefined) {
       const tick = Math.floor(elapsed);
       if (tick !== this.tick) { this.label = clock(tick); this.tick = tick; }
       counter(c, w, Math.min(scale, (w - 34) / 362), this.label, kills);
     }
-    if (powers?.length) {
+    if (abilities?.length) {
       c.save(); c.translate(17 + 27 * scale, 17 + (hidden ? 121 : 83) * scale);
       c.scale(scale, scale);
-      for (let i = 0; i < Math.min(3, powers.length); i++) {
-        const a = powers[i]; slot(c, i, a.unlocked, a.cooldown, a.cooldownMax, a.charging);
-        c.translate(54, 0);
+      for (const skill of abilities) {
+        const i = ABILITY_ORDER.indexOf(skill.id);
+        c.save(); c.translate(54 * i, 0); slot(c, i, skill); c.restore();
       }
       c.restore();
     }
-    if (this.age < 3.7) inscription(c, w, h, this.age, this.index, this.boss, this.boss ? undefined : keys[this.index]);
+    if (this.age < 3.7) inscription(c, w, h, this.age, this.index, this.boss, this.boss ? undefined : powers[ABILITY_ORDER[this.index]][0]);
   }
 }
 
