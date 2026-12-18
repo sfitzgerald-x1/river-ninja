@@ -23,6 +23,7 @@ import type { Actor, SimContext } from '../../core/contract';
 import { BODY_SIZE, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, forwardFromYaw, Rng } from '../../core/math';
+import type { BodyContact } from '../shared/separation';
 import { bodyBox } from '../../core/physics';
 import { groundTop, hazardAt, safeFooting } from '../enemies';
 import { inPlayerView, type PlayerCamera } from '../shared/perception';
@@ -121,7 +122,8 @@ export function bodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Actor[],
   if (!bodies) return true;
   const m = APPEAR.bodyMargin;
   const grown = { min: { x: b.min.x - m, y: b.min.y, z: b.min.z - m }, max: { x: b.max.x + m, y: b.max.y, z: b.max.z + m } };
-  for (const a of ctx.actors) if (a.alive() && !exclude.includes(a) && boxesOverlap(a.bounds(), grown)) return false;
+  // a vanished body (shared BodyContact.noBodyContact: the Hollow Ronin mid-teleport, another phantom) occupies nothing
+  for (const a of ctx.actors) if (a.alive() && !(a as BodyContact).noBodyContact && !exclude.includes(a) && boxesOverlap(a.bounds(), grown)) return false;
   return true;
 }
 

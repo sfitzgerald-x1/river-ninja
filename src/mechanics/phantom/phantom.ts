@@ -30,7 +30,6 @@ import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawa
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { KNOCKDOWN, MOVE, NINJA, PHANTOM } from '../shared/tuning';
-import { animOf, hitIs } from '../heavy/ambush';
 import { APPEAR, bodyFree, bodyInHazard, CHEST, groundAtLanding, H, inBounds, landingFor, landingOk, leapClear, leapPoint, R, searchAppearPoint, standable, type AppearFilter, type AppearSearch } from './appear';
 
 /** Phantom timings not in the tuning table. */
@@ -123,6 +122,90 @@ function takeSearch(ctx: SimContext, id: number): boolean {
 
 /** One phantom per squad sequences at a time: the squad → phantom id holding the "teleport" lock. */
 const seqLock = new WeakMap<Squad, number>();
+/** A member that wants the lock with PRIORITY (the Hollow Ronin's strikes): phantoms do not start while it waits. */
+const seqPriority = new WeakMap<Squad, number>();
+
+/**
+ * THE squad teleport-attack lock, shared by phantoms and the Hollow Ronin: one teleport ATTACK sequence at a time in a
+ * squad. A member takes part by implementing `sequencing()`; a priority member's pending claim blocks new phantom
+ * sequences. Evades are not sequences and never take it.
+ */
+export interface TeleportSequencer {
+  readonly id: number;
+  alive(): boolean;
+  sequencing(): boolean;
+}
+const isSequencer = (a: unknown): a is TeleportSequencer => !!a && typeof (a as Partial<TeleportSequencer>).sequencing === 'function';
+/** Is the lock free for `id` (no other member sequencing; no other priority claim when `respectPriority`)? */
+export function teleportLockFree(sq: Squad, id: number, respectPriority = true): boolean {
+  const holder = seqLock.get(sq);
+  if (holder !== undefined && holder !== id) {
+    const other = sq.members.get(holder);
+    if (isSequencer(other) && other.sequencing()) return false;
+  }
+  if (respectPriority) {
+    const pri = seqPriority.get(sq);
+    if (pri !== undefined && pri !== id) {
+      const want = sq.members.get(pri);
+      if (want && want.alive()) return false;
+    }
+  }
+  return true;
+}
+/** Take the lock (callers check teleportLockFree first). */
+export function claimTeleportLock(sq: Squad, id: number): void {
+  seqLock.set(sq, id);
+  if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+export function releaseTeleportLock(sq: Squad, id: number): void {
+  if (seqLock.get(sq) === id) seqLock.delete(sq);
+  if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+/** A priority member announces (or withdraws) that it wants the lock as soon as it is free. */
+export function wantTeleportLock(sq: Squad, id: number, want: boolean): void {
+  if (want) seqPriority.set(sq, id);
+  else if (seqPriority.get(sq) === id) seqPriority.delete(sq);
+}
+/**
+ * STRIKE INTERVALS (emulates `Squad.reserveInterval(key, ownerId, from, to)` from rn/enemies until it is on main — TODO:
+ * replace with it): an owner reserves the whole window in which its strike may touch the player (the Ronin's iai dash);
+ * a phantom may not land a strike within the squad's slash spacing of another owner's window.
+ */
+const intervals = new WeakMap<Squad, Map<number, { from: number; to: number }>>();
+export function reserveInterval(sq: Squad, ownerId: number, from: number, to: number): void {
+  let m = intervals.get(sq);
+  if (!m) intervals.set(sq, (m = new Map()));
+  m.set(ownerId, { from, to });
+}
+export function cancelInterval(sq: Squad, ownerId: number): void {
+  intervals.get(sq)?.delete(ownerId);
+}
+/** May `id` land a strike at `at` (not within `spacing` of another owner's reserved window)? */
+export function intervalAllows(sq: Squad, id: number, at: number, spacing = 0.25): boolean {
+  const m = intervals.get(sq);
+  if (!m) return true;
+  for (const [owner, w] of m) {
+    if (owner === id || !sq.members.has(owner)) continue;
+    if (at > w.from - spacing && at < w.to + spacing) return false;
+  }
+  return true;
+}
+/** Tests / debug: an owner's reserved window. */
+export function intervalOf(sq: Squad, ownerId: number): { from: number; to: number } | null {
+  return intervals.get(sq)?.get(ownerId) ?? null;
+}
+
+/** Tests: the raw lock record (whoever claimed it last and has not released it) and the pending priority claim. */
+export function teleportLockRecord(sq: Squad): { holder: number | null; priority: number | null } {
+  return { holder: seqLock.get(sq) ?? null, priority: seqPriority.get(sq) ?? null };
+}
+/** Which member holds the lock while sequencing (debug / tests). */
+export function teleportLockHolder(sq: Squad): number | null {
+  const holder = seqLock.get(sq);
+  if (holder === undefined) return null;
+  const other = sq.members.get(holder);
+  return isSequencer(other) && other.sequencing() ? holder : null;
+}
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
@@ -254,6 +337,10 @@ export class PhantomActor implements EnemyActor {
   private bodyPresent(): boolean {
     return this.presence >= PHANTOM.hittablePresence - 1e-9;
   }
+  /** shared/separation BodyContact: no body in the world while vanished (pushes nobody, is pushed by nobody). */
+  get noBodyContact(): boolean {
+    return !this.dead && !this.bodyPresent();
+  }
   hp(): number {
     return this.health.hp;
   }
@@ -378,7 +465,7 @@ export class PhantomActor implements EnemyActor {
     // LEG SWEEP that lands on an eligible (not downed, not knockdown-immune) phantom: it knocks a light enemy down
     // whatever it is doing
     const downed = this.react === 'down' || this.react === 'getUp';
-    const sweepDown = hitIs(hit, 'legSweep') && !downed && ctx.time >= this.knockImmuneUntil;
+    const sweepDown = hit.kind === 'legSweep' && !downed && ctx.time >= this.knockImmuneUntil;
     const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed && !sweepDown;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
@@ -837,11 +924,12 @@ export class PhantomActor implements EnemyActor {
 
   /** The squad's phantom lock is free for this phantom (nobody else is sequencing). */
   private lockFree(): boolean {
-    const sq = this.squad!;
-    const holder = seqLock.get(sq);
-    if (holder === undefined || holder === this.id) return true;
-    const other = sq.members.get(holder);
-    return !(other && other instanceof PhantomActor && !other.dead && other.seq !== 'none');
+    return teleportLockFree(this.squad!, this.id);
+  }
+
+  /** TeleportSequencer: a teleport attack sequence in progress (vanish → recovery). */
+  sequencing(): boolean {
+    return !this.dead && this.seq !== 'none';
   }
 
   /** Goals are clamped inside the leash. */
@@ -888,7 +976,7 @@ export class PhantomActor implements EnemyActor {
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
     // S3: the slash slot first, then the token — a rejected attempt never keeps a token
-    if (!sq.canSlash(this.id, landAt)) {
+    if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) {
       this.releaseStrikeWindow();
       this.releaseMelee();
       return;
@@ -922,13 +1010,9 @@ export class PhantomActor implements EnemyActor {
   private claimStrikeWindow(ctx: SimContext): boolean {
     void ctx;
     const sq = this.squad!;
-    const holder = seqLock.get(sq);
-    if (holder !== undefined && holder !== this.id) {
-      const other = sq.members.get(holder);
-      if (other && other instanceof PhantomActor && !other.dead && other.seq !== 'none') return false;
-    }
+    if (!teleportLockFree(sq, this.id)) return false;
     this.holdsStrike = true;
-    seqLock.set(sq, this.id);
+    claimTeleportLock(sq, this.id);
     return true;
   }
 
@@ -938,7 +1022,7 @@ export class PhantomActor implements EnemyActor {
    */
   private reserveStrike(landAt: number): boolean {
     const sq = this.squad!;
-    if (!sq.canSlash(this.id, landAt)) return false;
+    if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) return false;
     sq.reserveSlash(this.id, landAt);
     return true;
   }
@@ -948,7 +1032,7 @@ export class PhantomActor implements EnemyActor {
     this.holdsStrike = false;
     if (!sq) return;
     sq.cancelSlash(this.id);
-    if (seqLock.get(sq) === this.id) seqLock.delete(sq);
+    releaseTeleportLock(sq, this.id);
   }
 
   private releaseMelee(): void {
@@ -1377,8 +1461,8 @@ export class PhantomActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
-    if (this.react === 'down') return animOf('knockdown');
-    if (this.react === 'getUp') return animOf('getUp');
+    if (this.react === 'down') return 'knockdown';
+    if (this.react === 'getUp') return 'getUp';
     switch (this.seq) {
       case 'vanish':
       case 'gone':

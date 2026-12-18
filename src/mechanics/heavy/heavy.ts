@@ -26,7 +26,7 @@ import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sightin
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { hitIs, isAmbushHit } from './ambush';
+import { isAmbushHit } from './ambush';
 
 export const R = HEAVY.radius;
 export const H = HEAVY.height;
@@ -358,7 +358,7 @@ export class HeavyActor implements EnemyActor {
     // LEG SWEEP (slide attack): not in a wind-up / strike → it buckles to a knee (KNOCKDOWN.heavyBuckle, anim 'stagger',
     // normal damage), then heavyImmunity; inside a committed strike: only the hit's poise damage (below)
     const committedNow = this.action === 'windup' || this.action === 'active';
-    if (hitIs(hit, 'legSweep') && !committedNow && this.action !== 'stagger' && ctx.time >= this.buckleImmuneUntil) {
+    if (hit.kind === 'legSweep' && !committedNow && this.action !== 'stagger' && ctx.time >= this.buckleImmuneUntil) {
       this.abortAttack();
       this.action = 'stagger';
       this.actionT = 0;
