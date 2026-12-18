@@ -63,7 +63,7 @@ describe('the Bandit King: identity', () => {
     expect(findAssassinationTarget(w.ctx(), s)).toBeNull();
   });
 
-  it(`AMBUSH: the first hit from behind on the unaware King deals × ${AMBUSH.damageMul} (after × ${KING_AI.damageTakenMul}) and × ${AMBUSH.bossPoiseMul} poise; later hits are normal`, () => {
+  it(`AMBUSH: the first hit from behind on the unaware King deals × ${AMBUSH.damageMul} (after × ${K.damageTakenMul}) and × ${AMBUSH.bossPoiseMul} poise; later hits are normal`, () => {
     // a SNEAKING player inside his arena, behind him: entering sneaking does not engage him (his senses would)
     class Sneaky extends StubPlayer {
       stealth(): StealthProfile {
@@ -78,25 +78,25 @@ describe('the Bandit King: identity', () => {
     const k = w.king();
     expect(k.engaged).toBe(false);
     const r = hitKing(w, k, 'swipe', 10, 8, sn);
-    expect(r.damage).toBeCloseTo(10 * KING_AI.damageTakenMul * AMBUSH.damageMul, 6);
+    expect(r.damage).toBeCloseTo(10 * K.damageTakenMul * AMBUSH.damageMul, 6);
     expect(k.poise).toBeCloseTo(K.poise - 8 * AMBUSH.bossPoiseMul, 6);
     expect(k.engaged).toBe(true);
     const r2 = hitKing(w, k, 'swipe', 10, 8, sn);
-    expect(r2.damage).toBeCloseTo(10 * KING_AI.damageTakenMul * KING_AI.guardedTakenMul, 6); // engaged now, not in an opening
+    expect(r2.damage).toBeCloseTo(10 * K.damageTakenMul * K.guardedTakenMul, 6); // engaged now, not in an opening
     // from the FRONT: no ambush
     const w2 = setup([KSPAWN(0, 0, Math.PI)], at(0, 0, -1.6), flatLevel(), 0, { henchmen: false });
     const sn2 = new Sneaky({ spawn: at(0, 0, -1.6), yaw: 0 });
     w2.sim.actors[0] = sn2;
     w2.sim.player = sn2;
-    expect(hitKing(w2, w2.king(), 'swipe', 10, 8, sn2).damage).toBeCloseTo(10 * KING_AI.damageTakenMul * KING_AI.guardedTakenMul, 6);
+    expect(hitKing(w2, w2.king(), 'swipe', 10, 8, sn2).damage).toBeCloseTo(10 * K.damageTakenMul * K.guardedTakenMul, 6);
   });
 
-  it(`armour: × ${KING_AI.damageTakenMul}, × ${KING_AI.guardedTakenMul} outside his openings; light hits never interrupt a tell and take no poise there (hyper-armour); a poise break (${K.poise}) staggers him ${K.staggerTime} s`, () => {
+  it(`armour: × ${K.damageTakenMul}, × ${K.guardedTakenMul} outside his openings; light hits never interrupt a tell and take no poise there (hyper-armour); a poise break (${K.poise}) staggers him ${K.staggerTime} s`, () => {
     const { w, k } = duel(2.5);
     expect(k.debugStartAttack('flurry', w.ctx())).toBe(true);
     w.run(0.2);
     const r = hitKing(w, k, 'swipe', 10, 8);
-    expect(r.damage).toBeCloseTo(10 * KING_AI.damageTakenMul * KING_AI.guardedTakenMul, 6);
+    expect(r.damage).toBeCloseTo(10 * K.damageTakenMul * K.guardedTakenMul, 6);
     expect(k.poise).toBe(K.poise);
     expect(k.currentState()).toBe('tell');
     expect(k.view().telegraphCommitted).toBe(true);
@@ -109,7 +109,7 @@ describe('the Bandit King: identity', () => {
     k.debugStartAttack('flurry', w.ctx());
     untilState(w, k, () => k.currentState() === 'recover');
     const r2 = hitKing(w, k, 'swipe', 10, 8);
-    expect(r2.damage).toBeCloseTo(10 * KING_AI.damageTakenMul, 6);
+    expect(r2.damage).toBeCloseTo(10 * K.damageTakenMul, 6);
     expect(k.poise).toBe(K.poise - 8);
   });
 });
@@ -177,7 +177,7 @@ describe('the Bandit King: CHARGE', () => {
     }, 120000);
   }
 
-  it(`WALL STUN into a palisade: ${K.charge.wallStun} s 'stagger', damage × ${KING_AI.stunDamageMul}; he never passes through`, () => {
+  it(`WALL STUN into a palisade: ${K.charge.wallStun} s 'stagger', damage × ${K.stunDamageMul}; he never passes through`, () => {
     const lvl = flatLevel([solid(box3(-6, 0, -4.6, 6, 3.2, -4), 'wood', 'palisade')]);
     const { w, k } = duel(8, false, lvl);
     k.debugStartAttack('charge', w.ctx());
@@ -189,7 +189,7 @@ describe('the Bandit King: CHARGE', () => {
     w.step();
     expect(k.view().anim).toBe('stagger');
     const r = hitKing(w, k, 'swipe', 10, 8);
-    expect(r.damage).toBeCloseTo(10 * KING_AI.damageTakenMul * KING_AI.stunDamageMul, 6);
+    expect(r.damage).toBeCloseTo(10 * K.damageTakenMul * K.stunDamageMul, 6);
     const m = untilState(w, k, () => k.currentState() !== 'stun');
     expect(Math.abs((m + 1) * DT - K.charge.wallStun)).toBeLessThanOrEqual(2 * DT);
   });

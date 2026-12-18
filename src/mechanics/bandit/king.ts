@@ -68,10 +68,6 @@ export const KING_AI = {
   chargeLift: 0.3,
   chargeMinLaneClear: 3, // m: he only charges down a lane that is clear at least this far
   chargeChainPause: 0.25, // s between the two charges of an enraged pair
-  stunDamageMul: 1.5, // the wall stun (THE intended punish); a poise stagger is an opening at × 1
-  guardedTakenMul: 0.5, // damage multiplier outside his openings (approach, tells, strikes)
-  damageTakenMul: 1.0, // (BANDIT_KING.damageTakenMul 0.8) — the openings are the only real damage now; 0.8 made a skilled fight 100–130 s
-  armourBreakPoise: 25, // a single hit with this much poise (a full spin, a drop attack's direct hit, a fire burst) is never guarded
   // leap
   leapFlight: 0.6, // s airborne: the landing ring stays this long (≥ 8 frames to leave a 3 m ring at run speed)
   leapApex: 2.4, // m above the higher end
@@ -96,10 +92,6 @@ export const KING_AI = {
   vaultHeight: 2.6, // m above the landing (over the palisade)
   entryInset: 1.4, // m inside the courtyard edge where a henchman lands
   returnCap: 25, // s walking home before he is simply placed there
-  walkMaxDrop: 1.6, // m he steps down while walking (a crate he was knocked onto never traps him)
-  idleRelax: 1.2, // s in 'approach' without an attack: the variety rule gives way
-  unreachableThrowAfter: 2.5, // s in 'approach' without an attack (the player in a nook he cannot reach): he throws from closer
-  unreachableThrowMin: 3,
 } as const;
 
 export type KingAttack = 'charge' | 'flurry' | 'chop' | 'throw';
@@ -170,10 +162,12 @@ export class BanditKing implements BossActor {
   private phase: 1 | 2 | 3 = 1;
   private enraged = false;
   private pendingWaves = 0;
+  /** Phase changes to announce (bossPhase) on the next update — receiveHit has the context, the order matters. */
+  private phaseEvents: (2 | 3)[] = [];
   private ambushUsed = false;
   private poiseIdle = Infinity;
   private decideIn = 0;
-  /** Seconds in 'approach' since his last attack (the variety rule relaxes after KING_AI.idleRelax). */
+  /** Seconds in 'approach' since his last attack (the variety rule relaxes after K.idleRelax). */
   private idleT = 0;
   private history: KingAttack[] = [];
   private throwReadyAt = 0;
@@ -307,9 +301,9 @@ export class BanditKing implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
     // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
-    const big = poiseOf(hit) >= KING_AI.armourBreakPoise || hit.kind === 'drop';
-    const openMul = this.state === 'stun' ? KING_AI.stunDamageMul : this.isOpen() || big || dmgMul > 1 ? 1 : KING_AI.guardedTakenMul;
-    const r = this.health.damage(raw * KING_AI.damageTakenMul * openMul * dmgMul);
+    const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
+    const openMul = this.state === 'stun' ? K.stunDamageMul : this.isOpen() || big || dmgMul > 1 ? 1 : K.guardedTakenMul;
+    const r = this.health.damage(raw * K.damageTakenMul * openMul * dmgMul);
     this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
     this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
     if (fromPlayer) this.know(p!.pos, ctx.time);
@@ -352,6 +346,7 @@ export class BanditKing implements BossActor {
     if (ph > this.phase) {
       this.pendingWaves += ph - this.phase;
       this.phase = ph;
+      this.phaseEvents.push(ph as 2 | 3); // ph > phase ≥ 1
     }
     if (f < K.enrageBelow) this.enraged = true;
   }
@@ -363,6 +358,8 @@ export class BanditKing implements BossActor {
     if (!this.defeatedEmitted) {
       this.defeatedEmitted = true;
       ctx.events.emit('bossDefeated', { enemyId: this.id, fortId: this.fortId, boss: this.boss });
+      // his henchmen lose heart: they FLEE to the nearest way out of the camp and leave (no corpse)
+      for (const h of this.aliveHenchmen()) h.flee(ctx, this.exitFor(ctx, h.pos));
     }
   }
 
@@ -437,6 +434,8 @@ export class BanditKing implements BossActor {
         this.disengage(ctx);
       }
     }
+    for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
+    this.phaseEvents = [];
     if (this.engaged && this.pendingWaves > 0) this.spawnWave(ctx);
     if (this.refillPending && !this.engaged) this.refillHenchmen(ctx);
     // poise regen (not while the player is lost to a phase: no regen then)
@@ -641,7 +640,7 @@ export class BanditKing implements BossActor {
   /** Rash: at range he charges or leaps (or throws), close in he flurries; at range never the same thing three times running. */
   private choose(ctx: SimContext, at: Vec3, d: number): KingAttack | null {
     // the variety rule gives way when it would leave him with nothing to do (he never stands idle for long)
-    const ok = (a: KingAttack) => this.idleT >= KING_AI.idleRelax || !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
+    const ok = (a: KingAttack) => this.idleT >= K.idleRelax || !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
     const opts: [KingAttack, number][] = [];
     // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option)
     if (d <= KING_AI.flurryStart) return 'flurry';
@@ -649,7 +648,7 @@ export class BanditKing implements BossActor {
     if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
     if (d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
     // the throw from cleaverThrow.minRange — or from closer when he has been unable to get at the player for a while
-    const throwFrom = this.idleT >= KING_AI.unreachableThrowAfter ? KING_AI.unreachableThrowMin : K.cleaverThrow.minRange;
+    const throwFrom = this.idleT >= K.unreachableThrow.after ? K.unreachableThrow.minRange : K.cleaverThrow.minRange;
     if (d >= throwFrom && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
     if (!opts.length) return null;
     let sum = 0;
@@ -1130,6 +1129,21 @@ export class BanditKing implements BossActor {
     return out;
   }
 
+  /** The nearest way out for a body at `from`: the nearest marked entrance (pulled to the courtyard edge), else the
+   *  nearest point of the courtyard edge. */
+  private exitFor(ctx: SimContext, from: Vec3): Vec3 {
+    const c = this.courtyard;
+    const fort = this.level.forts.find((f) => f.id === this.fortId);
+    const onEdge = (x: number, z: number): Vec3 => ({ x: clamp(x, c.min.x + 0.6, c.max.x - 0.6), y: from.y, z: clamp(z, c.min.z + 0.6, c.max.z - 0.6) });
+    const cands: Vec3[] = (fort?.entrances ?? []).map((e) => onEdge((e.min.x + e.max.x) / 2, (e.min.z + e.max.z) / 2)).filter((q) => q.y === from.y && Math.abs(ctx.physics.groundHeight(q.x, q.z, from.y + 1).y - from.y) < 1);
+    if (!cands.length) {
+      const dx = Math.min(from.x - c.min.x, c.max.x - from.x);
+      const dz = Math.min(from.z - c.min.z, c.max.z - from.z);
+      cands.push(dx < dz ? onEdge(from.x - c.min.x < c.max.x - from.x ? c.min.x : c.max.x, from.z) : onEdge(from.x, from.z - c.min.z < c.max.z - from.z ? c.min.z : c.max.z));
+    }
+    return cands.sort((a, b) => distXZ(a, from) - distXZ(b, from))[0];
+  }
+
   /** After a reset: refill to `start` living henchmen at the camp posts (posts nobody stands on). */
   private refillHenchmen(ctx: SimContext): void {
     if (!this.withHenchmen) {
@@ -1181,7 +1195,7 @@ export class BanditKing implements BossActor {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const inside = this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
-      if (!inside || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, KING_AI.walkMaxDrop)) {
+      if (!inside || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
         this.vel.x = 0;
         this.vel.z = 0;
       }

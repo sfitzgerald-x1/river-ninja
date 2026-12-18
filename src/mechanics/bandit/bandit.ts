@@ -78,6 +78,7 @@ export const BANDIT_AI = {
   bodyFoundRange: 2,
   patrolPause: 1.5,
   footstep: 0.3,
+  fleeMax: 10, // s a fleeing henchman runs before it leaves anyway
   rejectMemory: 0.5, // s a refused move direction stays a blocking contact for the steerer
   edgeFlipAfter: 1.0, // s following an edge on one side without moving → the other side (once), then give up
 } as const;
@@ -208,6 +209,11 @@ export class BanditActor implements EnemyActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   private stepT = 0;
+  /** FLEE: where it runs to, and until when. */
+  private fleeTo: Vec3 | null = null;
+  private fleeUntil = -Infinity;
+  /** Updates received (tests: an actor added mid-step is updated exactly once that step). */
+  updateCount = 0;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
   private rejects: { nx: number; nz: number; until: number }[] = [];
   private walls: WallContact[] = [];
@@ -364,13 +370,17 @@ export class BanditActor implements EnemyActor {
   /** A relayed observation stamped with when it was OBSERVED: alert, learning it only if it is newer than its own. */
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
     if (this.dead) return;
+    // the squad may share a fresher — or an equally fresh but better-ranked (a mate's direct sighting) — observation:
+    // take that with its own rank (the blades' (time, rank) precedence)
     const sq = this.squad;
-    if (sq?.center && sq.centerTime > observedAt) {
+    let rank: number = BANDIT_KNOW.relayed;
+    if (sq?.center && (sq.centerTime > observedAt || (sq.centerTime === observedAt && sq.centerRank > BANDIT_KNOW.relayed))) {
       at = sq.center;
       observedAt = sq.centerTime;
+      rank = sq.centerRank;
     }
     if (observedAt === -Infinity && this.lastKnown) this.becomeAlert(ctx, 'group', null);
-    else this.becomeAlert(ctx, 'group', at, observedAt === -Infinity ? ctx.time : observedAt, BANDIT_KNOW.relayed);
+    else this.becomeAlert(ctx, 'group', at, observedAt === -Infinity ? ctx.time : observedAt, rank);
   }
 
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
@@ -462,9 +472,28 @@ export class BanditActor implements EnemyActor {
     for (const a of ctx.actors) if (!a.alive() && hasCorpse(a)) this.bodiesSeen.add(a.id);
     this.bodyAt = null;
   }
-  /** Leave without a corpse (an extra henchman on an arena reset). */
+  /**
+   * FLEE (its King fell): drop the fight, run to `exit` and leave the world there (no corpse). It does not attack or
+   * perceive meanwhile; hits still land (a fleeing bandit can be cut down). Gives up after fleeMax s and leaves anyway.
+   */
+  flee(ctx: SimContext, exit: Vec3): void {
+    if (this.dead) return;
+    this.abortSwing(true);
+    this.shoutIn = null;
+    this.seated = false;
+    this.fleeTo = { ...exit };
+    this.fleeUntil = ctx.time + BANDIT_AI.fleeMax;
+    this.flourish = 0;
+    this.becomeUnaware(ctx);
+  }
+  isFleeing(): boolean {
+    return !!this.fleeTo && !this.dead;
+  }
+
+  /** Leave without a corpse (an extra henchman on an arena reset; a fleeing one at its exit). */
   despawn(): void {
     if (this.dead) return;
+    this.fleeTo = null;
     this.abortSwing(true);
     this.squad?.cancelSlash(this.id);
     this.endAction();
@@ -486,6 +515,7 @@ export class BanditActor implements EnemyActor {
       placeOnGround(ctx.physics, this.pos, R);
     }
     this.now = ctx.time;
+    this.updateCount++;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     if (!this.gone) this.squad.join(this);
     this.health.tick(dt);
@@ -503,6 +533,20 @@ export class BanditActor implements EnemyActor {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.fleeTo) {
+      // fleeing: no senses, no shouts, no swings — run for the exit, then leave
+      if (this.action === 'none') {
+        const r = this.moveTo(ctx, this.fleeTo, BANDIT.chaseSpeed, 0.6);
+        if (r !== 'moving' || ctx.time >= this.fleeUntil) {
+          this.despawn();
+          this.updateAnim(dt);
+          return;
+        }
+      } else this.runAction(ctx);
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
     if (this.action !== 'vault') this.perceive(ctx);
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
@@ -594,7 +638,7 @@ export class BanditActor implements EnemyActor {
       case 'searching':
         if (s.seen) this.becomeAlert(ctx, 'sight', p.pos);
         else if (this.heard) {
-          this.know(p.pos, ctx.time);
+          this.know(p.pos, ctx.time, BANDIT_KNOW.heard);
           this.searchT = 0;
           this.arrived = false;
         }

@@ -103,6 +103,7 @@ function reset(): void {
   log.length = 0;
   forced = false;
   frozen = false;
+  paused = false; // a reset from the pause card resumes (Tab → Z left the card up)
   cam.snap(player.pos, sc.yaw);
   sim.events.on('timeScale', (e: GameEvents['timeScale']) => {
     slowScale = e.scale;

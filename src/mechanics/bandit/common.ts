@@ -8,15 +8,13 @@ import { steepDescentBottom } from '../enemies/steer';
 import type { ShurikenSpec } from '../shared/enemy';
 import { MOVE } from '../shared/tuning';
 
-// ------------------------------------------------------------------ contract seams (until the contract has them)
-/**
- * The slide attack's leg cut (plan §11.7). HitKind 'legSweep' is not in the contract yet: the ONE place that detects it.
- */
-export const isLegSweep = (hit: HitInfo): boolean => (hit.kind as string) === 'legSweep';
+// ------------------------------------------------------------------ contract seams
+/** The slide attack's leg cut (plan §11.7; HitKind 'legSweep'). */
+export const isLegSweep = (hit: HitInfo): boolean => hit.kind === 'legSweep';
 
-/** Anim states the contract does not have yet (plan §11.7): the ONE place that names them. Renderers fall back. */
-export const ANIM_KNOCKDOWN = 'knockdown' as AnimState;
-export const ANIM_GET_UP = 'getUp' as AnimState;
+/** The knockdown anim states (plan §11.7). */
+export const ANIM_KNOCKDOWN: AnimState = 'knockdown';
+export const ANIM_GET_UP: AnimState = 'getUp';
 
 /**
  * The cleaver: contract ProjectileView.kind has 'cleaver', but shared ShurikenSpec.kind is still
