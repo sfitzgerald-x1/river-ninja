@@ -238,3 +238,17 @@ it('hides Fire’s mark on the throw mark’s own foe, without a ready charge, a
   at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: p.x === flame.x ? 724 : 287 }); expect(flames()).toBe(0);
   at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: 287 }); expect(flames()).toBe(1);
 });
+
+it('hides the shuriken mark just outside the viewport too (inside the projector’s overscan)', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: v3(3, 1.3, -12) };
+  const arc = vi.fn();
+  const c = new Proxy({ arc, globalAlpha: 1 }, { get(t, key) { return Reflect.get(t, key) ?? (() => {}); } }) as unknown as CanvasRenderingContext2D;
+  const pips = (x: number, y: number) => {
+    arc.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1120, 630, 0, () => ({ visible: true, x, y }));
+    return arc.mock.calls.filter(([px, py, r]) => px === 0 && py === 0 && r === 6.5).length;
+  };
+  expect(pips(-4.03, 300)).toBe(0); expect(pips(1124, 300)).toBe(0); expect(pips(500, -2)).toBe(0); expect(pips(500, 633)).toBe(0);
+  expect(pips(4, 300)).toBe(1); expect(pips(1116, 626)).toBe(1);
+});

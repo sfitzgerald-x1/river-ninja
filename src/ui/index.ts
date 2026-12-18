@@ -305,7 +305,7 @@ export class InkHud implements Hud {
       if (this.aimSince < 0 || moved > 1) this.aimSince = time;
       this.aimX = aim.x; this.aimY = aim.y; this.aimZ = aim.z;
       const p = project(aim);
-      if (p.visible) throwMark(c, p.x, p.y, clamp((time - this.aimSince) / 0.18, 0, 1), height);
+      if (onScreen(p, width, height)) throwMark(c, p.x, p.y, clamp((time - this.aimSince) / 0.18, 0, 1), height);
     } else this.aimSince = -1;
     // Fire's own pick, only when it differs from the throw's (a fat bolt can meet another body first) and a Fire
     // charge is ready now. Projected only when it will be drawn, and only inside the actual viewport.
@@ -315,7 +315,7 @@ export class InkHud implements Hud {
       if (this.fireSince < 0 || moved > 1) this.fireSince = time;
       this.fireX = flame.x; this.fireY = flame.y; this.fireZ = flame.z;
       const p = project(flame);
-      if (p.visible && p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) {
+      if (onScreen(p, width, height)) {
         fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
       }
     } else this.fireSince = -1;
@@ -349,10 +349,17 @@ const near = (a: Vec3, b: Vec3) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - 
  *  system in the view: trust combat, which publishes `fireTarget` only when Fire is ready. */
 function fireReady(v: HudView) {
   if (!v.abilities) return true;
-  const fire = v.abilities.find(a => a.id === 'fire');
-  if (!fire?.unlocked) return false;
-  return fire.charges !== undefined ? fire.charges >= 1 : fire.cooldown <= 0;
+  for (let i = 0; i < v.abilities.length; i++) {
+    const fire = v.abilities[i];
+    if (fire.id !== 'fire') continue;
+    if (!fire.unlocked) return false;
+    return fire.charges !== undefined ? fire.charges >= 1 : fire.cooldown <= 0;
+  }
+  return false;
 }
+/** Inside the real canvas, not just the projector's overscan. */
+const onScreen = (p: { x: number; y: number; visible: boolean }, w: number, h: number) =>
+  p.visible && p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h;
 /** Flame tints for Fire's own mark. */
 const vermilion = '#e8481c', ember = '#ffb23d';
 /**
