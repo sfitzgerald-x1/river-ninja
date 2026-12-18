@@ -473,6 +473,14 @@ export class PlayerCombat implements PlayerCombatModule {
   private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean; holding: boolean; held: number; level: 1 | 2 | 3 } | null = null;
   /** A9: the last committed Phase step's clock (the motor's stepLockout, mirrored for the cue and the press). */
   private lastStepAt = -Infinity;
+  /** A9 (the demo-video bug): R / F pressed while busy (a swing, a throw, a dodge, a landing) are BUFFERED like the
+   *  attack — COMBAT.attackBuffer of REAL time — and fire on the first legal frame; a hurt, a dodge or death clears them.
+   *  The buffer spends nothing by itself and fires once per press. F keeps the stick it was pressed with. */
+  private fireBuf = 0;
+  private phaseBuf = 0;
+  private phaseBufMove = { x: 0, y: 0 };
+  /** This step's real (un-hit-stopped) length. */
+  private realDtNow = 0;
   // ---- A10 the fodder-kill reward
   readonly streak = new StreakState();
   /** The player's hits seen on the bus since the last update (kills → streak / spill / heal; sword hits → ink beads). */
@@ -612,6 +620,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.heavySnap = null;
     this.releaseYaw = null;
     this.casting = null;
+    this.fireBuf = 0; // (A9: a hurt, a dodge or death clears the ability buffers)
+    this.phaseBuf = 0;
     this.shadow = null;
     this.phaseDir = null;
     // (v4.4 seam) a Phase attempt pending this step is dropped when the step's update is interrupted: a hit or death
@@ -662,6 +672,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const realDt = scaled ? dt / this.freezeScale : dt;
     if (this.freezeLeft > 0) this.freezeLeft = Math.max(0, this.freezeLeft - realDt);
     this.rclock += realDt;
+    this.realDtNow = realDt;
     this.cameraYaw = input.cameraYaw;
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
@@ -2508,26 +2519,42 @@ export class PlayerCombat implements PlayerCombatModule {
       ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'berserk', pos: { ...motor.pos }, dir: forwardFromYaw(motor.yaw) });
     }
     const idle = this.action === null && !this.casting;
+    // A9 BUFFERS (real time): a press older than COMBAT.attackBuffer is dropped
+    this.fireBuf = Math.max(0, this.fireBuf - this.realDtNow);
+    this.phaseBuf = Math.max(0, this.phaseBuf - this.realDtNow);
+    const fireLegal = idle && this.ab.fireReady() && canThrowIn(motor.mode);
+    if (pr.ability2 && !fireLegal && !this.casting && this.ab.unlocked('fire')) this.fireBuf = COMBAT.attackBuffer;
     // FIRE (R): a cast, upper body only (it never slows a run); the bolt leaves the hand at ABILITY.fire.startup.
     // A2: its target is picked AT THE PRESS with the throw's eligibility rules — the live lock in sight, else a fresh
     // auto pick (never the shuriken's cached one, whatever the shuriken ammo) — and led at the BOLT's speed
-    if (pr.ability2 && idle && this.ab.fireReady() && canThrowIn(motor.mode)) {
-      // A9: nothing is spent at the press — the charges go on RELEASE (a dodge, a stagger or death cancels for free)
+    if ((pr.ability2 || this.fireBuf > 0) && fireLegal) {
+      // A9: nothing is spent at the press — the charges go on RELEASE (a dodge, a stagger or death cancels for free).
+      // A BUFFERED press casts here: if R is still held the hold starts NOW (its charge time counts from this frame);
+      // released already, it is a tap
+      const buffered = !pr.ability2;
+      this.fireBuf = 0;
       const origin = motor.center();
       const target = this.fireTargetAt(ctx, self, origin, input);
-      this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target, holding: true, held: 0, level: 1 };
+      const holding = !buffered || !!(input.down as Record<string, boolean>).ability2;
+      this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target, holding, held: 0, level: 1 };
       this.lastAttackAt = this.clock; // an attack: it ends a still Phase
     }
-    // PHASE (F): with the stick → the 6 m step (half a charge); standing still → invisibility (the whole charge)
-    if (pr.ability3 && idle && this.ab.unlocked('phase') && this.ab.stillLeft <= 0) {
-      const mv = input.move;
+    // PHASE (F): with the stick → the 6 m step (free); standing still → invisibility (the whole charge). Pressed while
+    // busy, it is buffered with the stick it was pressed with
+    if (pr.ability3 && !idle && this.ab.unlocked('phase')) {
+      this.phaseBuf = COMBAT.attackBuffer;
+      this.phaseBufMove = { x: input.move.x, y: input.move.y };
+    }
+    if ((pr.ability3 || this.phaseBuf > 0) && idle && this.ab.unlocked('phase') && this.ab.stillLeft <= 0) {
+      const mv = pr.ability3 ? input.move : this.phaseBufMove;
+      this.phaseBuf = 0;
       if (Math.hypot(mv.x, mv.y) > ABILITY.phase.stickDeadzone) {
         // A9: the step is FREE; the motor enforces stepLockout (mirrored here so a press inside it sends nothing)
         if (!this.ab.stepReady() || !this.stepLockoutOver()) return;
         // in the air only while the motor reports air steps left (ABILITY.phase.airSteps per airborne period; absent = unknown)
         const airLeft = (motor as { airPhaseLeft?: number }).airPhaseLeft;
         if (!motor.grounded && airLeft !== undefined && airLeft <= 0) return;
-        const w = moveDirWorld(input);
+        const w = moveDirWorld(mv === input.move ? input : { ...input, move: mv });
         const l = Math.hypot(w.x, w.z) || 1;
         const dir = { x: w.x / l, y: 0, z: w.z / l };
         // A3: the MOTOR owns every rule of the step (MotorDirective.phaseStep). Here combat only SENDS the direction and

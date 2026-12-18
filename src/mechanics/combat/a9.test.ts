@@ -227,3 +227,82 @@ describe('A9: Fire follows a lock that changes during the cast (one rule with th
     expect(fireHits(w).find((h) => (h.damage as number) === F.damage)?.targetId).toBe(50);
   });
 });
+
+describe('A9: R (and F) pressed while busy are BUFFERED like an attack press (real time), and fire once', () => {
+  useDepth(ALL_ON);
+  type Scn = { name: string; script: (w: Arena, k: number) => string[]; berserk?: boolean };
+  const busy = (w: Arena) => (w.kit.combat as unknown as { action: unknown }).action !== null || w.m.mode === 'dodge';
+  const SCN: Scn[] = [
+    { name: 'light one', script: (_w, k) => (k === 0 ? ['attack'] : []) },
+    { name: 'light two', script: (_w, k) => (k === 0 || k === 14 ? ['attack'] : []) },
+    { name: 'light three', script: (_w, k) => (k === 0 || k === 14 || k === 28 ? ['attack'] : []) },
+    { name: "a heavy's recovery", script: (_w, k) => (k === 0 ? ['heavy'] : []) },
+    { name: 'a dodge', script: (_w, k) => (k === 0 ? ['dodge'] : []) },
+    { name: 'light one in Berserk', script: (_w, k) => (k === 0 ? ['attack'] : []), berserk: true },
+  ];
+  /** Run the scenario; R pressed at step `rAt` (or never), held for `holdFor` steps; returns the step the first
+   *  legal frame fell on (busy → not busy), the bolts thrown, and the Fire damage dealt. */
+  const run = (sc: Scn, rAt: number | null, holdFor = 0) => {
+    const w = arena([dummy(50, AT(-20, 9), { hp: 999, awareness: 'alert' })]);
+    if (sc.berserk) w.step(view(w, [], [X]));
+    w.clear();
+    let legal = -1;
+    let wasBusy = false;
+    for (let k = 0; k < 160; k++) {
+      const pressed = [...sc.script(w, k)];
+      const down: string[] = [];
+      if (rAt !== null && k === rAt) pressed.push(R);
+      if (rAt !== null && k >= rAt && k < rAt + Math.max(1, holdFor)) down.push(R);
+      if (sc.name === 'a dodge' && k === 0) down.push('forward');
+      w.step(view(w, down, pressed));
+      const b = busy(w);
+      if (wasBusy && !b && legal < 0) legal = k;
+      wasBusy = b;
+    }
+    return { legal, bolts: ev(w, 'throw').filter((e) => e.kind === 'fireBolt').length, castAt: -1, w };
+  };
+  const BUF = stepAt(COMBAT.attackBuffer);
+  for (const sc of SCN) {
+    it(`${sc.name}: an R press ${BUF - 3} steps before the first legal frame casts exactly once; ${BUF + 3} steps before (0.05 s outside the window) nothing`, () => {
+      const probe = run(sc, null);
+      expect(probe.legal).toBeGreaterThan(BUF + 3);
+      const inside = run(sc, probe.legal - (BUF - 3));
+      expect(inside.bolts).toBe(1);
+      const outside = run(sc, probe.legal - (BUF + 3));
+      expect(outside.bolts).toBe(0);
+      expect(fireView(outside.w).charges).toBe(F.charges); // nothing spent
+    });
+  }
+  it('during a throw R casts at once (a throw does not block a cast): exactly one bolt', () => {
+    const w = arena([dummy(50, AT(-20, 9), { hp: 999, awareness: 'alert' })]);
+    (w.kit.combat as unknown as { ammo: number }).ammo = 5;
+    w.step(view(w, [], ['throw']));
+    w.step(view(w, [], [R]));
+    w.step(view(w), 60);
+    expect(ev(w, 'throw').filter((e) => e.kind === 'fireBolt')).toHaveLength(1);
+  });
+  it('R HELD through a swing\'s recovery: the hold starts at the first legal frame — level 2 one second after it, not one second after the press', () => {
+    const sc = SCN[0];
+    const probe = run(sc, null);
+    const pressAt = probe.legal - (BUF - 3);
+    const toLegal = probe.legal - pressAt; // steps held before the cast could start
+    const L2 = Math.round(F.levelTimes[0] / FIXED_DT);
+    const early = run(sc, pressAt, toLegal + L2 - 4); // released just before level 2 (counted from the legal frame)
+    expect(fireHits(early.w).find((h) => h.targetId === 50)?.damage).toBe(F.levels[0].damage);
+    const late = run(sc, pressAt, toLegal + L2 + 4);
+    expect(fireHits(late.w).find((h) => h.targetId === 50)?.damage).toBe(F.levels[1].damage);
+  });
+  it('a hurt clears a buffered R (nothing is cast later)', () => {
+    const sc = SCN[0];
+    const probe = run(sc, null);
+    const w = arena([dummy(50, AT(-20, 9), { hp: 999, awareness: 'alert' })]);
+    w.clear();
+    for (let k = 0; k < 160; k++) {
+      const pressed = [...sc.script(w, k)];
+      if (k === probe.legal - (BUF - 3)) pressed.push(R);
+      w.step(view(w, [], pressed));
+      if (k === probe.legal - (BUF - 3)) w.kit.combat.interrupt('hurt');
+    }
+    expect(ev(w, 'throw').filter((e) => e.kind === 'fireBolt')).toHaveLength(0);
+  });
+});
