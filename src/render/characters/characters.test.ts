@@ -56,17 +56,269 @@ function hero(): CharacterView {
 }
 
 // Read the same rigid joint palette used by the vertex shader.
-function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint) => void) {
+function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint, dye: number) => void) {
   const { position, swatch } = g.attributes;
   const point = new T.Vector3(),
     turn = new T.Matrix4().makeRotationY(r.yaw);
   for (let i = 0; i < position.count; ++i) {
     const j = swatch.getX(i);
-    measure(point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn), joints[j]);
+    measure(
+      point.fromBufferAttribute(position, i).applyMatrix4(r.matrices[j]).applyMatrix4(turn),
+      joints[j],
+      swatch.getY(i),
+    );
   }
 }
 
 describe('3D character renderer', () => {
+  it('staggers character LOD, carries only unposed time and draws attached scarves between poses', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    const a: CharacterView = { ...hero(), id: 4, kind: 'ninja' };
+    const b: CharacterView = { ...hero(), id: 5, kind: 'ninja' };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    const steps = (id: number) =>
+      spy.mock.calls.filter(([v]) => v.id === id).map(([, dt]) => Math.round(dt / FIXED_DT));
+    let tick = 0;
+    function frame(distance: number) {
+      tick++;
+      me.pos.x = distance;
+      b.pos.z = a.pos.z = tick * 0.07;
+      renderer.sync([a, b, me], FIXED_DT, tick * FIXED_DT);
+    }
+    try {
+      frame(91);
+      const root = scene.getObjectByName('ninja')!;
+      const scarf = scene.children.find((o) => o instanceof T.Mesh)!;
+      const offset = scarf.position.clone().sub(root.position);
+      frame(91);
+      expect(root.position.distanceTo(a.pos)).toBeLessThan(1e-6);
+      expect(scarf.position.clone().sub(root.position).distanceTo(offset)).toBeLessThan(1e-6);
+      for (let i = 3; i <= 8; i++) frame(91);
+      expect(steps(a.id)).toEqual([1, 3, 4]);
+      expect(steps(b.id)).toEqual([1, 2, 4]);
+      frame(60);
+      frame(60);
+      frame(60);
+      frame(44);
+      frame(44);
+      expect(steps(a.id)).toEqual([1, 3, 4, 2, 2, 1]);
+      expect(steps(b.id)).toEqual([1, 2, 4, 2, 2, 1, 1]);
+      expect(steps(me.id)).toEqual(Array(13).fill(1));
+      frame(91);
+      a.ninjaClass = 'phantom';
+      frame(91);
+      expect(steps(a.id).at(-1)).toBe(1);
+      expect(scene.children).not.toContain(root);
+      frame(91);
+      a.presence = 0;
+      frame(91);
+      expect(scene.children.filter((o) => o.name === 'ninja' && !o.visible)).toHaveLength(1);
+      a.presence = 1;
+      frame(91);
+      expect(scene.children.filter((o) => o.name === 'ninja' && o.visible)).toHaveLength(2);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('keeps off-beat danger cues, later contacts and exposure changes at full rate', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    me.pos.x = 99;
+    const v: CharacterView = { ...hero(), id: 4, kind: 'ninja', ninjaClass: 'archer' };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    let tick = 0;
+    const sync = () => renderer.sync([me, v], FIXED_DT, ++tick * FIXED_DT);
+    try {
+      sync();
+      v.telegraph = 'shoot';
+      sync();
+      v.telegraph = undefined;
+      sync();
+      expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(3);
+      for (const anim of ['bowDraw', 'attack', 'thrust', 'knockdown', 'cast'] as const) {
+        v.anim = anim;
+        v.aim = anim === 'bowDraw' ? { x: 1, y: 0, z: 0 } : null;
+        v.animProgress = 0;
+        sync();
+        if (v.aim) v.aim.y = 0.35;
+        v.animProgress = 0.5;
+        sync();
+        expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
+      }
+      v.kind = 'shogun';
+      v.boss = 'hollowRonin';
+      v.anim = 'idle';
+      sync();
+      const coat = (scene.getObjectByName('shogun')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
+        .material;
+      for (const exposed of [true, false, true, false]) {
+        v.exposed = exposed;
+        sync();
+        expect(coat.uniforms.spectral.value).toBe(exposed ? 0 : 1);
+      }
+      v.boss = 'banditKing';
+      v.height = 2.6;
+      sync();
+      for (let i = 0; i < 6; i++) {
+        v.pos.z += 0.05;
+        sync();
+      }
+      expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('freezes a hitch remainder on pause but refreshes ink, then spends it on resume', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    const spy = vi.spyOn(Scarf.prototype, 'update');
+    const poses = vi.spyOn(Rig.prototype, 'pose');
+    try {
+      renderer.sync([me], 0.1, 0.1);
+      const scarf = spy.mock.instances[0] as unknown as Scarf;
+      const positions = scarf.mesh.geometry.attributes.position.array;
+      const before = positions.slice();
+      me.hitFlash = 0.75;
+      renderer.sync([me], 0, 0.1);
+      renderer.sync([me], 0, 0.1);
+      expect(positions).toEqual(before);
+      const coat = (scene.getObjectByName('player')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>)
+        .material;
+      expect(coat.uniforms.flash.value).toBe(0.75);
+      renderer.sync([me], FIXED_DT, 0.1 + FIXED_DT);
+      const deltas = spy.mock.calls.map((call) => call[3]);
+      expect(deltas.slice(0, 3)).toEqual([0.067, 0, 0]);
+      expect(deltas[3]).toBeCloseTo(0.033 + FIXED_DT, 9);
+      expect(positions).not.toEqual(before);
+      expect(poses.mock.calls.map(([, dt]) => dt)).toEqual([0.1, 0, 0, FIXED_DT]);
+      expect(poses.mock.calls.map(([, , step]) => step)).toEqual(deltas);
+    } finally {
+      poses.mockRestore();
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('keeps Empress breathing and wrist sway on elapsed time but defers sleeve springs across a pause', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', anim: 'cast', grounded: false };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    try {
+      let elapsed = 0;
+      for (const dt of [0.1, 0, FIXED_DT]) {
+        renderer.sync([v], dt, (elapsed += dt));
+        const rig = spy.mock.instances[0] as unknown as Rig;
+        expect(rig.parts.hips.matrixWorld.elements[13]).toBeCloseTo(0.878 + 0.008 * Math.sin(2.7 * elapsed), 8);
+        expect(rig.silks!.wave).toBeCloseTo(0.035 * Math.sin(3 * elapsed), 8);
+        const springTime = elapsed === 0.1 ? 0.067 : elapsed;
+        expect(rig.silks!.wind).toBeCloseTo(1 - Math.exp(-7 * springTime), 8);
+      }
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('updates King fury and bristle immediately while only the fur links carry hitch debt', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
+    const spy = vi.spyOn(Pelt.prototype, 'update');
+    try {
+      let elapsed = 0;
+      for (const dt of [0.1, 0, FIXED_DT]) {
+        renderer.sync([v], dt, (elapsed += dt));
+        const pelt = spy.mock.instances[0] as unknown as Pelt;
+        const coat = scene.getObjectByName('shogun')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        expect(coat.material.uniforms.fury.value).toBe(1);
+        expect(pelt['bristle']).toBeCloseTo(1 - Math.exp(-6 * elapsed), 8);
+        expect(spy.mock.calls.at(-1)![4]).toBeCloseTo(dt === 0.1 ? 0.067 : dt === 0 ? 0 : 0.033 + dt, 9);
+      }
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('retains scarf time across two skipped frames and a 50 ms hitch', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', id: 4 },
+      me = hero();
+    me.pos.x = 99;
+    const spy = vi.spyOn(Scarf.prototype, 'update');
+    let t = 0;
+    try {
+      for (const dt of [FIXED_DT, FIXED_DT, FIXED_DT, 0.05]) renderer.sync([me, v], dt, (t += dt));
+      me.pos.x = 0;
+      renderer.sync([me, v], FIXED_DT, (t += FIXED_DT));
+      const deltas = spy.mock.calls.filter(([a]) => a === v).map((call) => call[3]);
+      expect(deltas).toHaveLength(3);
+      expect(Math.max(...deltas)).toBeLessThanOrEqual(0.067);
+      expect(deltas.reduce((a, b) => a + b, 0)).toBeCloseTo(t, 9);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it.each(['banditKing', 'dragonEmpress', 'hollowRonin'] as const)(
+    'keeps %s LOD integration bounded across distance bands',
+    async (boss) => {
+      const renderer = new InkCharacterRenderer(),
+        scene = new T.Scene();
+      renderer.init(scene);
+      await renderer.ready;
+      const me = hero();
+      const v: CharacterView = { ...hero(), kind: 'shogun', boss, id: 8, height: boss === 'banditKing' ? 2.6 : 1.8 };
+      if (boss === 'dragonEmpress') {
+        v.anim = 'levitate';
+        v.pos.y = 2;
+        v.grounded = false;
+      }
+      const spy = vi.spyOn(Rig.prototype, 'pose');
+      let time = 0;
+      try {
+        for (let i = 0; i < 72; i++) {
+          const dt = i < 36 ? FIXED_DT : 2 * FIXED_DT;
+          time += dt;
+          me.pos.x = [44, 46, 89, 91, 95, 87, 46, 43, 40][Math.floor(i / 4) % 9];
+          v.animTime = time;
+          v.yaw += dt * 0.6;
+          v.pos.z += dt * 0.25;
+          renderer.sync([me, v], dt, time);
+          const root = scene.getObjectByName('shogun')!;
+          expect(root.position.distanceTo(v.pos)).toBeLessThan(1e-6);
+          const mat = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material;
+          expect(mat.uniforms.updraft.value.y).toBe(time);
+          expect(mat.uniforms.sockets.value.every((m: T.Matrix4) => m.elements.every(Number.isFinite))).toBe(true);
+          if (boss === 'banditKing') {
+            const fur = (root.children[2] as T.Mesh).geometry.attributes.position.array;
+            expect(fur.every((x) => Math.abs(x) < 4)).toBe(true);
+          }
+        }
+        const steps = spy.mock.calls.filter(([view]) => view === v).map(([, dt]) => dt);
+        expect(steps).toHaveLength(72);
+        expect(Math.max(...steps)).toBeCloseTo(2 * FIXED_DT);
+        expect(steps.reduce((a, b) => a + b, 0)).toBeCloseTo(time);
+      } finally {
+        spy.mockRestore();
+        renderer.dispose();
+      }
+    },
+  );
   it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
@@ -2535,6 +2787,8 @@ describe('3D character renderer', () => {
         if (o instanceof T.Mesh && o.material.uniforms?.ghost && o.visible) layers.push(o.material);
       });
       expect(layers).toHaveLength(5);
+      // Skin and costume cannot share a program key, even for their outlines.
+      expect(new Set(layers).size).toBe(5);
       expect(layers.find((m) => m.uniforms.unfurl)?.uniforms.unfurl.value).toBe(1);
       const { fade, ghost, presence } = layers[0].uniforms;
       for (const m of layers) {
@@ -2756,15 +3010,37 @@ describe('3D character renderer', () => {
     for (let i = 0; i < 12; i++) {
       v.animTime = i * 0.134;
       r.pose(v, FIXED_DT);
-      samples(r, g, (p, j) => {
+      samples(r, g, (p, j, dye) => {
         if (j === 'offhand' || j === 'sword') return;
         box.expandByPoint(p);
+        // The torn reed brim is costume overhang, not the skull.
+        if (boss === 'hollowRonin' && (dye === 35 || dye === 36)) return;
         if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
       });
     }
     expect(box.max.y).toBeLessThan(height + 0.025);
-    expect(box.max.y).toBeGreaterThan(height * 0.92);
+    expect(box.max.y).toBeGreaterThan(height * (boss === 'hollowRonin' ? 0.79 : 0.92));
     expect(torso).toBeLessThan(radius + 0.055);
+    g.dispose();
+    r.dispose();
+  });
+  it('frames a low, wide Hollow Ronin with three head widths of torn reeds', () => {
+    const r = new Rig(library, 'shogun', 'hollowRonin'),
+      g = model('shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    r.pose(v, FIXED_DT);
+    const brim = new T.Box3(),
+      skull = new T.Box3();
+    samples(r, g, (p, j, dye) => {
+      if (j !== 'hood') return;
+      if (dye === 35 || dye === 36) brim.expandByPoint(p);
+      if (dye === 3) skull.expandByPoint(p);
+    });
+    const ratio = (brim.max.x - brim.min.x) / (skull.max.x - skull.min.x);
+    expect(ratio).toBeGreaterThan(2.5);
+    expect(ratio).toBeLessThan(3.2);
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(0.56);
+    expect(r.parts.footL.matrixWorld.elements[12] - r.parts.footR.matrixWorld.elements[12]).toBeGreaterThan(1.09);
     g.dispose();
     r.dispose();
   });
@@ -3240,6 +3516,29 @@ describe('3D character renderer', () => {
       r.dispose();
     },
   );
+  it('keeps the Ronin in a wide low guard, then draws clear of the sheath on the iai dash', () => {
+    const rig = new Rig(library, 'shogun', 'hollowRonin');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'hollowRonin', height: 1.85 };
+    const { footL, footR, sword, handR } = rig.parts;
+    const tip = () => new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    rig.pose(v, FIXED_DT);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.74);
+    expect(tip().y).toBeGreaterThan(0);
+    expect(tip().y).toBeLessThan(handR.matrixWorld.elements[13]);
+    v.anim = 'thrust';
+    v.animProgress = 0;
+    rig.pose(v, FIXED_DT);
+    const atHip = tip();
+    v.animProgress = 0.71;
+    rig.pose(v, FIXED_DT);
+    expect(tip().distanceTo(atHip)).toBeGreaterThan(1);
+    expect(
+      new T.Vector3()
+        .setFromMatrixPosition(handR.matrixWorld)
+        .distanceTo(new T.Vector3().setFromMatrixPosition(sword.matrixWorld)),
+    ).toBeLessThan(0.061);
+    rig.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

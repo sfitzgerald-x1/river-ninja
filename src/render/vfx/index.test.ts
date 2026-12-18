@@ -162,6 +162,84 @@ describe('combat variety', () => {
       } else expect(params.getW(0)).toBeCloseTo(-0.4);
     }
   });
+  describe('ink hit mark', () => {
+    // The mark's strokes sit exactly in line with an impact (the camera looks down −z from the
+    // origin), unlike the spray flying off it.
+    const marks = (stamps: T.InstancedMesh, ...hits: { x: number; y: number }[]) => {
+      const params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3(), out: { len: number; dir: T.Vector3; at: T.Vector3 }[] = [];
+      for (let i = 0; i < stamps.count; i++) {
+        if (params.getY(i) !== Stamp.Brush) continue;
+        stamps.getMatrixAt(i, m); axis.setFromMatrixColumn(m, 0);
+        const at = new T.Vector3().setFromMatrixPosition(m);
+        if (!hits.some(h => Math.abs(h.x - at.x) < 1e-4 && Math.abs(h.y - at.y) < 1e-4)) continue;
+        out.push({ len: axis.length(), dir: axis.clone().normalize(), at });
+      }
+      return out;
+    };
+    const ordinary = { ...hit, kind: 'swipe', heavy: false, killed: false, dir: v3(1, 0, 0) } as const;
+    it('cuts across the line of the blow and dries out on simulation time', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+      vfx.update(0, [a], 0); bus.emit('hit', ordinary); vfx.update(0.1, [a], 0.1);
+      const [stroke] = marks(stamps, ordinary.pos);
+      expect(stroke.len).toBeGreaterThan(0.8); expect(Math.abs(stroke.dir.y)).toBeGreaterThan(0.8);
+      // Hit-stop: real time passes, the simulation clock does not. The mark holds.
+      vfx.update(0.2, [a], 0.1); expect(marks(stamps, ordinary.pos)[0].len).toBeCloseTo(stroke.len, 5);
+      vfx.update(0.3, [a], 0.4); expect(marks(stamps, ordinary.pos)).toHaveLength(0);
+    });
+    it('spans at most a third of the shorter screen side on a close-up hit', () => {
+      const { vfx, bus, stamps, camera } = harness(); const a = windup(); a.pos = v3(0, 0, -1.6);
+      vfx.update(0, [a], 0); bus.emit('hit', { ...ordinary, pos: v3(0, 1, -1.6), killed: true }); vfx.update(0.2, [a], 0.2);
+      const zoom = Math.max(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
+      const all = marks(stamps, v3(0, 1, -1.6)); expect(all.length).toBeGreaterThan(0);
+      for (const { len, at } of all) expect(len * zoom / (2 * -at.z)).toBeLessThanOrEqual(1 / 3 + 1e-6);
+    });
+    it('coalesces a flurry into one mark per spot', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+      vfx.update(0, [a], 0);
+      for (let i = 0; i < 5; i++) {
+        bus.emit('hit', { ...ordinary, targetId: 10 + i, pos: v3(0.2 * i, 1, -6) });
+        vfx.update(0.02, [a], 0.02 * (i + 1));
+      }
+      // One ink stroke and its red core.
+      expect(marks(stamps, ...[0, 1, 2, 3, 4].map(i => v3(0.2 * i, 1, -6)))).toHaveLength(2);
+    });
+    it('leaves heavy, launcher, heavy-flagged and heavy-attacker hits to their own marks', () => {
+      for (const e of [{ kind: 'heavy' }, { kind: 'launcher' }, { kind: 'enemySlash', heavy: true }, { kind: 'enemySlash', attackerId: 2 }] as const) {
+        const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point; a.ninjaClass = 'heavy';
+        vfx.update(0, [a], 0); bus.emit('hit', { ...ordinary, targetId: 1, ...e }); vfx.update(0.1, [a], 0.1);
+        // Their own marks may also draw brushes at the impact: check the ink-mark strokes themselves.
+        const live = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life && s.type === 'inkHit');
+        expect(live).toHaveLength(0); expect(stamps.count).toBeGreaterThan(0);
+      }
+    });
+    it('projects with the camera turned just before the update, not last frame’s view', () => {
+      const shot = (refresh: boolean) => {
+        const { vfx, bus, stamps, camera } = harness(); const a = windup(); a.pos = v3(0, 0, -6);
+        vfx.update(0, [a], 0);
+        // As stage.applyCamera does: a new quaternion, no matrix refresh.
+        camera.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4);
+        if (refresh) camera.updateMatrixWorld();
+        bus.emit('hit', { ...ordinary, pos: v3(-3, 1, -5), dir: v3(1, 0.4, -0.6) }); vfx.update(0.05, [a], 0.05);
+        const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+        return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return params.getY(i) === Stamp.Brush ? m.elements.slice(0, 3) : []; }).flat();
+      };
+      const fresh = shot(true), stale = shot(false);
+      expect(stale.length).toBe(fresh.length);
+      stale.forEach((v, i) => expect(v).toBeCloseTo(fresh[i], 6));
+    });
+    it('projects a blow aimed into the screen off-centre at its impact point', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = v3(0, 0.5, -6);
+      vfx.update(0, [a], 0);
+      // Straight away from the camera, high in the view: no camera-axis component, but on screen it
+      // runs down towards the centre, so the brush cuts across horizontally.
+      bus.emit('hit', { ...ordinary, pos: v3(0, 2, -6), dir: v3(0, 0, -1) }); vfx.update(0.1, [a], 0.1);
+      expect(Math.abs(marks(stamps, v3(0, 2, -6))[0].dir.x)).toBeGreaterThan(0.9);
+      // Pointing straight at the eye keeps a stable diagonal, never NaN.
+      bus.emit('hit', { ...ordinary, targetId: 3, pos: v3(0, 0, -6), dir: v3(0, 0, 1) }); vfx.update(0.1, [a], 0.2);
+      const centre = marks(stamps, v3(0, 0, -6)); expect(centre.length).toBeGreaterThan(0);
+      for (const { dir } of centre) expect(dir.toArray().every(Number.isFinite)).toBe(true);
+    });
+  });
   it.each(['heavy', 'banditKing', 'blade'] as const)('splits the gold seal only against armour: %s', armour => {
     const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
     if (armour === 'banditKing') a.boss = armour; else a.ninjaClass = armour;
@@ -1070,7 +1148,11 @@ describe('InkVfx', () => {
     const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
     bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
     vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
-    expect(held.equals(snap)).toBe(true); expect(tiles()).toEqual(locked);
+    // The light hit's own ink mark (Mist bloom, Brush strokes) also holds through hit-stop.
+    // Everything else is exactly the locked seal and its glints.
+    expect(held.equals(snap)).toBe(true);
+    expect(tiles().filter(t => t !== Stamp.Mist && t !== Stamp.Brush)).toEqual(locked);
+    expect(tiles().filter(t => t === Stamp.Brush).length).toBeGreaterThan(0);
     a.animProgress = 1;
     vfx.update(0.3, [a], 0.5); stamps.getMatrixAt(0, held);
     const diameter = (m: T.Matrix4) => new T.Vector3().setFromMatrixColumn(m, 0).length();
