@@ -112,25 +112,40 @@ export function roundBoulder(radius:number,h:number,seed:number) {
   return g.setIndex(index);
 }
 
-/** Worn crossing discs. Carry the full contact rim through every notch;
- * chip only below that ring. The slight crown separates overlapping tops. */
+/** Grove crossing: one rolled shoulder down to the stream, a cleaved
+ * back and a pitched crown. Only the tread has to cover the collision disc. */
 export function steppingStone(radius:number,h:number,seed:number) {
-  const random=new Rng(seed),phase=random.range(0,2*Math.PI);
-  const n=Math.max(36,Math.ceil(Math.PI/Math.acos(radius/(radius+.003))));
-  const cap=radius/Math.cos(Math.PI/n),xyz:number[]=[],patina:number[]=[],idx:number[]=[];
-  const rows=7,peak=n*rows;
-  const lean=random.range(-.25,.25),facets=random.int(3,6);
-  const roll=Math.min(1,h/.55),cut=Math.min(.034,radius*.08);
+  // Alternate the long axis across the trail: avoid burying the swept
+  // shoulder inside the next stone in the row.
+  const random=new Rng(seed),phase=(seed%2)*Math.PI-.32+.74*Math.sin(seed*2.4);
+  const n=16,cap=radius/Math.cos(Math.PI/n),xyz:number[]=[],patina:number[]=[],idx:number[]=[];
+  const rows=8,peak=n*rows;
+  // Change the amount of exposed apron as well as its azimuth. A narrow
+  // stone has a scooped back; a broad one flares on both long ends.
+  const broad=[.96,.04,.52,.28][seed%4],pitch=random.range(.018,.027);
+  const crown=random.range(.009,.036),breaks=random.int(3,5);
   for(let i=0;i<n;i++) {
-    const a=i*Math.PI*2/n+phase, x=Math.cos(a),z=Math.sin(a);
-    const chip=random.next(),fault=.5+.5*Math.cos(facets*a+phase);
-    const worn=T.MathUtils.clamp(Math.cos(a*3+phase)*.52+fault*.41+chip*.16,0,1);
-    const levels=[0,h*.58,h-roll*(.11+.082*fault),h,h,h-roll*.028*worn,h+.016*chip];
-    // Cut the cheeks and dip the inner shoulder, but leave the tangent
-    // rim itself dead level. Even a grazing toe lands at the physics height.
-    const cheek=radius-cut*(.7*fault+.3*chip);
-    const radii=[radius-cut*.7,radius-cut*chip,cheek,cap,radius*.986,cap*(.91-.22*worn),radius*(.43+.22*chip)];
-    const pressure=[.16,.15+.4*fault,.08+.16*chip,.06+.29*fault,.18+.49*fault,.89-.86*worn,1-.08*chip];
+    const t=i*Math.PI*2/n,a=t+phase,x=Math.cos(a),z=Math.sin(a);
+    const lean=Math.cos(t),fault=.5+.5*Math.cos(breaks*t+phase),chip=random.next();
+    const cleft=chip>.78 ? .115 : .023*chip;
+    const oval=2*lean*lean-1;
+    const hip=.098*lean+.141*oval+.195*broad-.024+.067*fault-cleft;
+    const apron=T.MathUtils.clamp(hip,-.146,.277);
+    const knee=.093+.062*fault+.029*chip;
+    const roll=.5+.5*Math.cos(t+.4*Math.sin(phase));
+    // A polygon tangent to the full disc, not an inscribed bevel. The
+    // tilted edge dips on the long side, well inside the 4 cm foot budget.
+    const lip=cap+.022*chip*fault;
+    const tilt=-pitch*lean,edge=h+tilt-.01*chip;
+    // At 4 cm down the stone must still hug the walking radius; below
+    // this line the apron can sweep out into the water or cut back sharply.
+    const collar=T.MathUtils.clamp(.25*apron,-.024,.037);
+    const levels=[0,h-.36,h-.24,h-knee,h-.04,edge,h+.82*tilt+.009*(fault-.5),h+.46*tilt+crown*.56];
+    const radii=[radius*.94,radius+.91*apron,radius+apron,
+      radius+T.MathUtils.lerp(collar,apron,(knee-.04)/.20)-.045*(1-roll)*chip,
+      radius+collar,lip,radius*(.92-.29*roll-.075*chip),radius*(.39+.1*fault)];
+    const pressure=[.12,.06,.14+.33*fault,.2+.5*fault-.16*chip,.13+.54*fault,
+      .16+.59*fault,.81-.5*chip,.86+.14*fault];
     for(let j=0;j<rows;j++) {
       const at=i*rows+j,next=((i+1)%n)*rows+j;
       xyz.push(x*radii[j],levels[j],z*radii[j]);
@@ -140,7 +155,8 @@ export function steppingStone(radius:number,h:number,seed:number) {
       if(!j) idx.push(at,next,peak+1);
     }
   }
-  xyz.push(radius*lean,h+.021,radius*.12,0,0,0); patina.push(1,.5+lean/2,.56,.12,.5,.5);
+  xyz.push(-radius*.13*Math.cos(phase),h+crown,-radius*.13*Math.sin(phase),0,0,0);
+  patina.push(1,.5,.5,.12,.5,.5);
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));

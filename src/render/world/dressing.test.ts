@@ -33,7 +33,7 @@ it('caps both gate wings at the authored parapet without extending into the door
   }
 });
 
-it('keeps every worn disc under a player landing, including the last millimetre of the rim',()=>{
+it('keeps every worn tread under a player landing, including the last millimetre of the rim',()=>{
   const material=new T.MeshBasicMaterial(),physics=new PhysicsWorld(level);
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
   expect(stones.length).toBeGreaterThan(3);
@@ -44,16 +44,51 @@ it('keeps every worn disc under a player landing, including the last millimetre 
     const body={pos:{x,y:max.y+.3,z},vel:{x:0,y:-5,z:0},...BODY_SIZE.player};
     for(let i=0;i<8 && body.vel.y<0;i++) physics.moveAndCollide(body,1/60);
     expect(body.vel.y).toBe(0);expect(body.pos.y).toBeCloseTo(max.y,2);
-    for(let i=0;i<96;i++) for(const radius of [0,.65*r,r-.001]) {
+    for(let i=0;i<96;i++) for(const radius of [0,.65*r,r-.001,r]) {
       const a=i*Math.PI/48;
       ray.ray.origin.set(x+radius*Math.cos(a),max.y+1,z+radius*Math.sin(a));
       const top=ray.intersectObject(mesh)[0]?.point.y;
       expect(Math.abs(top-body.pos.y)).toBeLessThan(.04);
     }
     const p=mesh.geometry.attributes.position;
-    for(let i=0;i<p.count;i++) expect(Math.hypot(p.getX(i)-x,p.getZ(i)-z)).toBeLessThan(r+.0031);
+    // Only the steep wet flanks may widen. At tread height retain the
+    // collision footprint; below it allow at most 1.25 m run per metre down.
+    for(let i=0;i<p.count;i++) {
+      const drop=max.y-p.getY(i),out=Math.hypot(p.getX(i)-x,p.getZ(i)-z)-r;
+      expect(out).toBeLessThan(.04+1.25*Math.max(0,drop-.04));
+    }
     mesh.geometry.dispose();
   }
+  material.dispose();
+});
+
+it('varies worn profiles at the waterline, with pitched treads instead of matching drums',()=>{
+  const material=new T.MeshBasicMaterial(),ray=new T.Raycaster(),widths:number[]=[];
+  for(const s of stones) {
+    const f=new Forms(),{min,max}=s.box;
+    f.solid(s,field);const mesh=f.mesh(material);
+    const x=(min.x+max.x)/2,z=(min.z+max.z)/2,r=(max.x-min.x)/2;
+    const flanks:number[]=[],rim:number[]=[];
+    for(let i=0;i<96;i++) {
+      const dx=Math.cos(i*Math.PI/48),dz=Math.sin(i*Math.PI/48);
+      ray.ray.direction.set(-dx,0,-dz);
+      ray.ray.origin.set(x+dx*2,max.y-.22,z+dz*2);
+      flanks.push(2-ray.intersectObject(mesh)[0].distance);
+      ray.ray.direction.set(0,-1,0);
+      ray.ray.origin.set(x+dx*r,max.y+1,z+dz*r);
+      rim.push(ray.intersectObject(mesh)[0].point.y);
+      // Outside the tread tolerance the nearest surface must already
+      // be a descending cheek, not a second unbacked landing shelf.
+      ray.ray.origin.set(x+dx*(r+.04),max.y+1,z+dz*(r+.04));
+      const cheek=ray.intersectObject(mesh)[0];
+      if(cheek) expect(cheek.point.y).toBeLessThan(max.y-.04);
+    }
+    expect(Math.max(...rim)-Math.min(...rim)).toBeGreaterThan(.021);
+    expect(Math.max(...flanks)-Math.min(...flanks)).toBeGreaterThan(.15);
+    widths.push(flanks.reduce((a,b)=>a+b)/flanks.length);
+    mesh.geometry.dispose();
+  }
+  expect(Math.max(...widths)-Math.min(...widths)).toBeGreaterThan(.075);
   material.dispose();
 });
 

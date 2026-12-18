@@ -235,7 +235,9 @@ export class Forms extends Architecture {
       return;
     }
     if (this.landmark(s,w,h,d)) return;
-    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group!==2003) {
+    // The grove crossing has a shallow exposed shoulder. Pond and range
+    // cylinders use the exact, vertical roundBoulder contact profile below.
+    if(s.tag==='stepping-stone' && s.shape==='cylinder' && s.group===1320) {
       const g=steppingStone(Math.min(w,d)/2,h,s.id);
       this.add(g,basalt,0,0,0,1,1,1);g.dispose();
       return;
