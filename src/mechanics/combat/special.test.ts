@@ -93,13 +93,14 @@ describe('SPRINT ATTACK (real player)', () => {
     expect(w.log.filter((e) => (e[0] as string) === 'swipeWindow').length).toBeLessThanOrEqual(1); // only swipe 1's own
   });
 
-  it('a sprint shorter than minSprint gives a normal swipe', () => {
+  it('a sprint shorter than minSprint is not a sprint attack (forward with nothing ahead: the V2 thrust)', () => {
     const w = makeArena(real, AT(-20, -30), 0);
     w.settle();
     sprintFor(w, S.minSprint - 0.15);
     w.clear();
     w.step(w.input(RUN, ['attack']));
-    expect(w.directives[0].anim?.anim).toBe('swipe');
+    expect(w.directives[0].anim?.anim).not.toBe(SPRINT_ANIM);
+    expect(w.directives[0].anim?.anim).toBe('lunge');
   });
 
   it('a miss pays the whiff costs: + whiffRecoverExtra and the dodge lock', () => {

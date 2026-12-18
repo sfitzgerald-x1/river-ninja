@@ -6,6 +6,7 @@ import { box3 } from '../../core/math';
 import { createPlayer } from '../player';
 import { poiseOf } from '../shared/damage';
 import type { PlayerOptions } from '../shared/player';
+import { TrainingDummy } from '../shared/testing/stubs';
 import { DROP } from '../shared/tuning';
 import { terrainFromFn } from '../../core/terrain';
 import { DROP_ANIM, dropNumbers, LAND_GRAZE } from './drop';
@@ -412,3 +413,42 @@ describe('drop attack — cue', () => {
 });
 
 void box3;
+
+describe('drop attack — V3 prep: actors without a body (noBodyContact / presence below the hittable threshold)', () => {
+  class Bodyless extends TrainingDummy {
+    noBodyContact = false;
+    presence = 1;
+    override view() {
+      return { ...super.view(), presence: this.presence };
+    }
+  }
+  for (const how of ['noBodyContact', 'presence 0'] as const) {
+    it(`${how}: never the landing support, the dive target or the clearance — the dive lands on the ground under it`, () => {
+      const make = () => {
+        const d = new Bodyless(dummy(50, AT(-20, 0), { hp: 100 }));
+        if (how === 'noBodyContact') d.noBodyContact = true;
+        else d.presence = 0;
+        return d;
+      };
+      // 7 m up, straight above it (a vaulting henchman under a deck)
+      const at = (h: number) => {
+        const w = makeArena(real, AT(-20, 0, h), 0, []);
+        w.sim.add(make());
+        w.step();
+        w.clear();
+        return w;
+      };
+      const w = at(7);
+      attackAndRun(w);
+      expect(starts(w)).toHaveLength(1);
+      expect(starts(w)[0].to.y).toBeCloseTo(0, 1); // the ring on the GROUND, not on its head
+      const i = impacts(w)[0];
+      expect(i.pos.y).toBeLessThan(0.2); // never a miss impact in the air above the ground
+      // clearance: 3.2 m above its head (1.8 m tall) is 3.2 m of air over the ground → a dive, not a refused one
+      const v = at(3.2);
+      attackAndRun(v);
+      expect(starts(v)).toHaveLength(1);
+      expect(impacts(v)[0].pos.y).toBeLessThan(0.2);
+    });
+  }
+});

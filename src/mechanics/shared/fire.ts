@@ -28,6 +28,13 @@ export interface FireSpec {
   hitKind: HitKind;
   /** Override the per-faction tick (FIRE.playerTick / FIRE.enemyTick). */
   tick?: { damage: number; interval: number };
+  /**
+   * Optional admission gate, asked just before a tick is DELIVERED to `victim` (after grace and interval): return
+   * false to hold this tick back — it is retried on the following steps, not skipped for a whole interval. A boss
+   * uses it to keep its one "no two hits on the player within 0.25 s" rule across sword, bolt and burn; when a tick
+   * is delivered the owner hears it through the normal hit path.
+   */
+  admit?: (ctx: SimContext, victim: Actor) => boolean;
 }
 
 interface Patch extends FireSpec {
@@ -106,6 +113,7 @@ function createFireField(): FireField {
         let st = burning.get(a.id);
         if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + FIRE.graceFirst }));
         if (ctx.time + 1e-9 < st.next) continue;
+        if (patch.admit && !patch.admit(ctx, a)) continue; // held back: retried next step
         st.next = ctx.time + tick.interval;
         burn(ctx, a, patch, tick.damage);
       }
