@@ -22,7 +22,7 @@
 import type { AnimState, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
-import { boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
+import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
@@ -65,6 +65,17 @@ export const LOCAL = {
   wadeMinDepth: 0.05,
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
+  // --- sprint feel (v2.3, user feedback): sprint only while X / Shift is HELD; carve turns at speed ---
+  /** rad/s the velocity direction (and the body yaw) rotates toward the stick while carving at speed (not scaled). */
+  sprintTurnRate: 15,
+  /** A wish change up to this angle carves (speed kept); a larger one brakes and turns (skid). */
+  carveMaxDeg: 120,
+  /** Carving applies from this fraction of run speed up (fast running and sprinting). */
+  carveMinSpeedFrac: 0.9,
+  /** m/s² from run to sprint speed once sprint engages (8.5 → 12.5 m/s in ≈ 0.22 s). */
+  sprintAccel: 18,
+  /** m/s² brake from sprint back to run speed after releasing the key ON THE GROUND (12.5 → 8.5 m/s in ≈ 0.13 s). */
+  sprintReleaseDecel: 30,
   // --- steep-slope slide (terrain steeper than core's MAX_WALK_SLOPE_DEG under an airborne body) ---
   /** Coulomb friction along the slope (× normal force): 52° still clearly slides. */
   steepFriction: 0.3,
@@ -189,8 +200,10 @@ export class Motor implements MotorView {
   private jumpCutArmed = false;
   lastJump: JumpKind | null = null;
   // --- sprint ---
+  /** The sprint key (X, or Shift held ≥ sprintHold) is held this step (no latch any more). */
   sprintLatched = false;
-  private sprintLowT = 0;
+  /** Released sprint on the ground: brake to run speed firmly (sprintReleaseDecel) until at or below it. */
+  private sprintBrake = false;
   // --- walls ---
   wallCoyoteT = Infinity;
   private lastWallN: Vec3 = { x: 0, y: 0, z: -1 };
@@ -363,7 +376,7 @@ export class Motor implements MotorView {
     this.sneaking = false;
     this.sprinting = false;
     this.sprintLatched = false;
-    this.sprintLowT = 0;
+    this.sprintBrake = false;
     this.dodgeInvulnerable = false;
     this.dodgeCd = 0;
     this.jumpPending = false;
@@ -603,7 +616,6 @@ export class Motor implements MotorView {
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
     // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
     this.sneaking = live && input.down.sneak && this.mode === 'ground' && this.grounded && this.crouched && this.speedXZ() <= MOVE.sneakSpeed + 0.5;
-    if (this.sneaking) this.sprintLatched = false;
     const wallMode = this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'ledgeHang' || (this.mode === 'climb' && !this.climbZone);
     this.wallNormal = wallMode ? { ...this.attachN } : null;
     this.sprinting = this.sprintLatched && !this.crouched && (this.mode === 'ground' || this.mode === 'air' || this.mode === 'slide' || this.mode === 'wallRun');
@@ -663,21 +675,20 @@ export class Motor implements MotorView {
   }
 
   // ------------------------------------------------------------------ sprint latch
+  /**
+   * Sprint lasts only while its key is held (v2.3): X down, or Shift held ≥ MOVE.sprintHold (the Shift PRESS is the
+   * dodge roll; a hold becomes sprint when the roll ends — it never cuts a roll). No latch: the stick does not keep a
+   * sprint alive. A held sprint key beats a toggled sneak (lead ruling).
+   */
   private updateSprintLatch(k: Ctl): void {
     const { input } = k;
-    const trigger = input.down.sprint || input.held.dodge >= MOVE.sprintHold - EPS;
     const m = this.mode;
-    if (m === 'hurt' || m === 'dead') {
-      this.sprintLatched = false;
-      return;
-    }
-    const runCapable = m === 'ground' || m === 'air' || m === 'slide' || m === 'wallRun' || m === 'dodge' || m === 'airDash';
-    if (trigger && k.wishMag > 0.1 && runCapable) this.sprintLatched = true;
-    if (!this.sprintLatched) return;
-    // the latch holds while the stick stays pushed; brief dips (and wall / climb / mantle time) get MOVE.sprintGrace
-    const low = (!trigger && k.wishMag <= MOVE.sprintLatchInput) || !runCapable;
-    this.sprintLowT = low ? this.sprintLowT + this.ctx.dt : 0;
-    if (this.sprintLowT > MOVE.sprintGrace + EPS) this.sprintLatched = false;
+    const was = this.sprintLatched;
+    const trigger = input.down.sprint || input.held.dodge >= MOVE.sprintHold - EPS;
+    const live = m !== 'hurt' && m !== 'dead';
+    this.sprintLatched = live && trigger && k.wishMag > 0.1;
+    if (was && !this.sprintLatched && m === 'ground' && this.grounded) this.sprintBrake = true;
+    if (this.sprintLatched || m !== 'ground') this.sprintBrake = false;
   }
 
   // ------------------------------------------------------------------ modes
@@ -697,7 +708,7 @@ export class Motor implements MotorView {
       return this.slideStep(k);
     }
     // (no climb from the ground — climb zones and climbable faces attach only from the air, after a jump or a fall)
-    if (input.down.sneak) this.crouch();
+    if (input.down.sneak && !this.sprintLatched) this.crouch(); // a held sprint key beats a toggled sneak
     else if (this.crouched) this.tryStand();
     this.groundRun(k);
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale);
@@ -2361,23 +2372,48 @@ export class Motor implements MotorView {
     const mag = Math.min(1, k.wishMag) * d.moveScale;
     const sp = this.speedXZ();
     const along = dotXZ(this.vel, dir);
+    const target = top * mag;
+    // CARVE at speed: a wish change ≤ carveMaxDeg rotates the velocity toward the stick at sprintTurnRate, speed kept
+    const turn = sp > 0.5 ? Math.abs(angleDiff(yawOf(k.wish), yawOf(this.vel))) / DEG : 0;
+    if (!this.crouched && !this.wading && !strafing && sp >= MOVE.runSpeed * LOCAL.carveMinSpeedFrac && turn <= LOCAL.carveMaxDeg) {
+      const vy = yawOf(this.vel);
+      const diff = angleDiff(vy, yawOf(k.wish)); // signed, from the velocity heading to the wish
+      const ny = vy + clamp(diff, -LOCAL.sprintTurnRate * dt, LOCAL.sprintTurnRate * dt);
+      const spd = this.nextSpeed(sp, target, dt);
+      const f = forwardFromYaw(ny);
+      this.vel.x = f.x * spd;
+      this.vel.z = f.z * spd;
+      return this.turnBody(k, strafing, turnLock);
+    }
     if (sp > MOVE.skidSpeed && along < -0.5 * sp) this.skidT = LOCAL.skidTime;
-    let target = top * mag;
+    let t = target;
     if (along > target) {
-      // momentum: speed above the cap (slide, wall run, wall jump) bleeds slowly; sneaking brakes normally
-      if (this.crouched || this.wading) {
+      // above the cap: sneaking / wading / a deliberate walk-magnitude stick brake normally; a released sprint brakes
+      // firmly; momentum from a slide, wall run or wall jump bleeds slowly
+      if (this.crouched || this.wading || target < MOVE.runSpeed * 0.9) {
         steerXZ(this.vel, dir.x * target, dir.z * target, MOVE.groundDecel * dt);
         return this.turnBody(k, strafing, turnLock);
       }
-      target = Math.max(target, Math.min(along, sp - MOVE.overspeedDecel * dt));
-    }
-    steerXZ(this.vel, dir.x * target, dir.z * target, MOVE.groundAccel * dt);
+      t = Math.max(target, Math.min(along, sp - (this.sprintBrake ? LOCAL.sprintReleaseDecel : MOVE.overspeedDecel) * dt));
+    } else if (this.sprintBrake) this.sprintBrake = false;
+    const accel = t > MOVE.runSpeed && sp >= MOVE.runSpeed * 0.98 ? LOCAL.sprintAccel : MOVE.groundAccel;
+    steerXZ(this.vel, dir.x * t, dir.z * t, accel * dt);
     this.turnBody(k, strafing, turnLock);
+  }
+
+  /** Speed magnitude toward `target`: up at groundAccel (sprintAccel above run speed), down per the brake rules. */
+  private nextSpeed(sp: number, target: number, dt: number): number {
+    if (sp < target) return Math.min(target, sp + (sp >= MOVE.runSpeed * 0.98 ? LOCAL.sprintAccel : MOVE.groundAccel) * dt);
+    if (target < MOVE.runSpeed * 0.9) return Math.max(target, sp - MOVE.groundDecel * dt);
+    const rate = this.sprintBrake ? LOCAL.sprintReleaseDecel : MOVE.overspeedDecel;
+    const v = Math.max(target, sp - rate * dt);
+    if (v <= target + 1e-9) this.sprintBrake = false;
+    return v;
   }
 
   private turnBody(k: Ctl, strafing: boolean, turnLock: boolean): void {
     if (!strafing && k.d.allowTurn && !turnLock && this.speedXZ() > 0.5) {
-      this.yaw = dampAngle(this.yaw, yawOf(this.vel), this.sprintLatched ? MOVE.sprintTurnRate : MOVE.turnRate, this.ctx.dt);
+      this.yaw = dampAngle(this.yaw, yawOf(this.vel), this.sprintLatched ? LOCAL.sprintTurnRate : MOVE.turnRate, this.ctx.dt);
     }
   }
 
@@ -2524,7 +2560,7 @@ export class Motor implements MotorView {
         if (this.crouched) return sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast = still braking
         if (sp < 0.3) return 'idle';
         if (sp <= MOVE.walkSpeed + 0.5) return 'walk';
-        if (sp > MOVE.runSpeed + 1 || (this.sprintLatched && sp > MOVE.runSpeed * 0.95)) return 'sprint';
+        if (this.sprinting && sp > MOVE.runSpeed) return 'sprint';
         return 'run';
       case 'air':
         if (this.steepSliding) return 'slide';
