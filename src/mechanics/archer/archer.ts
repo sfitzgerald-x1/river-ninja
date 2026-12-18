@@ -885,6 +885,9 @@ export class ArcherActor implements EnemyActor {
     if ((hit.kind as string) === FINISHER_KIND) {
       const r = this.health.damage(Math.max(hit.damage, this.health.hp));
       this.abortShot('hit');
+      // A-FINISH.1: an EXECUTED archer's arrow in flight is cut on the hit (before die() lets go of it) — the
+      // execution's reward must not be a pip lost to its victim's last arrow (an ORDINARY death keeps its arrow flying)
+      this.cutArrow();
       this.die(ctx, false);
       this.finished = true;
       const by = ctx.actors.find((a) => a.id === hit.attackerId);

@@ -203,3 +203,34 @@ describe('A-FINISH: the finisher hit', () => {
     void NINJA;
   });
 });
+
+describe('A-FINISH.1: an executed archer\'s arrow in flight is cut; an ordinary death keeps it flying', () => {
+  // the reviewer's probe: the archer looses at the player, then is executed before the arrow lands
+  const fire = () => {
+    const w = arena([archerSpawn(994, at(0, 0, 20), Math.PI)], at(0, 0, 0));
+    const a = w.archers[0];
+    w.run(0.1);
+    w.alertAll();
+    let k = 0;
+    while (!e(a).arrowProj && k++ < 600) w.step();
+    expect(e(a).arrowProj, 'an arrow in flight').toBeTruthy();
+    return { w, a, proj: e(a).arrowProj as { alive(): boolean } };
+  };
+  it('executed with its arrow in the air: the arrow is cut on the hit, no arrow hit on the player afterwards', () => {
+    const { w, a, proj } = fire();
+    e(a).react = 'down'; // finishable (a knocked-down archer)
+    const hp0 = w.player.hp();
+    const r = deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: FINISHER, damage: 1, knockback: 0 }));
+    expect((r as { executed?: boolean }).executed).toBe(true);
+    expect(proj.alive()).toBe(false);
+    w.run(2);
+    expect(w.arrowHits().length).toBe(0);
+    expect(w.player.hp()).toBe(hp0);
+  });
+  it('an ORDINARY death with its arrow in the air: the arrow flies on (unchanged)', () => {
+    const { w, a, proj } = fire();
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 999, knockback: 0 }));
+    expect(a.alive()).toBe(false);
+    expect(proj.alive()).toBe(true);
+  });
+});
