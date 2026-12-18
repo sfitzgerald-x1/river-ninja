@@ -1,7 +1,8 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { Awareness, CharacterView, HitInfo, SimContext } from '../../core/contract';
+import type { Awareness, CharacterView, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
@@ -29,6 +30,15 @@ export class Player implements PlayerActor {
   private inThicket = false;
   /** The third-person camera of the last step's input (perception.inPlayerView); null before the first step. */
   private cam: PlayerCamera | null = null;
+  /**
+   * SPAWN-IN (GameEvents.playerSpawn, emitted by the game at start and on respawn): for `duration` s the body stands at
+   * the spawn facing its yaw, presence ramps 0 → 1, all input is ignored (combat is not updated), hits evade, it is
+   * hidden and silent and no hazard is processed. Without a playerSpawn event nothing changes.
+   */
+  private spawnT = 0;
+  private spawnDur = 0;
+  private pendingSpawn: GameEvents['playerSpawn'] | null = null;
+  private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
   private regenT = 0;
@@ -81,6 +91,7 @@ export class Player implements PlayerActor {
   }
 
   stealth(): StealthProfile {
+    if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0 };
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
   hud(): PlayerHud {
@@ -124,8 +135,14 @@ export class Player implements PlayerActor {
     ctx.events.emit('playerDied', { pos: { ...this.body.pos } });
   }
 
+  /** Inside a spawn-in sequence (presence < 1). */
+  get spawning(): boolean {
+    return this.spawnT > 0 || this.pendingSpawn !== null;
+  }
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
+    if (this.spawning) return EVADED; // stepping out of the ink swipe: not there yet
     if (this.body.dodgeInvulnerable) {
       if (this.perfectSerial !== this.body.dodgeSerial) {
         this.perfectSerial = this.body.dodgeSerial;
@@ -151,6 +168,15 @@ export class Player implements PlayerActor {
     const dt = ctx.dt;
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
+    if (this.spawnBus !== ctx.events) {
+      this.spawnBus = ctx.events;
+      ctx.events.on('playerSpawn', (e) => {
+        this.pendingSpawn = { ...e, pos: { ...e.pos } };
+        this.spawnDur = Math.max(1e-3, e.duration);
+        this.spawnT = this.spawnDur;
+      });
+    }
+    if (this.spawning && this.alive()) return this.spawnStep(ctx);
     // 1. timers: health, respawn, regen, checkpoints
     this.health.tick(dt);
     this.revealT = Math.max(0, this.revealT - dt);
@@ -214,6 +240,27 @@ export class Player implements PlayerActor {
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
     const quiet = dd.quiet || d.quiet; // (d: the directive the motor stepped with, before any interrupt strip)
     this.noise = Math.max(quiet ? 0 : this.moveNoise(res.landImpact), dd.noise ?? 0);
+  }
+
+  /** One step of the spawn-in: stand at the spawn, no input, nothing combat; at its end no buffered action fires. */
+  private spawnStep(ctx: SimContext): void {
+    const m = this.body;
+    if (this.pendingSpawn) {
+      const e = this.pendingSpawn;
+      this.pendingSpawn = null;
+      m.reset(e.pos, ctx.physics, e.yaw); // (ground-snapped; clears every motor buffer)
+      this.clearCombatState();
+      this.combat.interrupt('respawn');
+    }
+    this.health.tick(ctx.dt);
+    this.spawnT = Math.max(0, this.spawnT - ctx.dt);
+    const none = { ...emptyInput(), cameraYaw: ctx.input.cameraYaw, cameraPitch: ctx.input.cameraPitch, cameraPos: ctx.input.cameraPos, aimDir: ctx.input.aimDir };
+    m.prepare(ctx.physics, ctx.dt);
+    m.step(ctx, none, FREE);
+    this.directive = FREE;
+    this.hidden = true;
+    this.noise = 0;
+    // (the sequence ends with no press pending: the motor only ever saw empty input, combat was not updated)
   }
 
   /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
@@ -296,6 +343,7 @@ export class Player implements PlayerActor {
       hidden: this.hidden,
       aim: o?.aim ?? null,
       targetId: this.directive.targetId ?? null,
+      ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : {}),
     };
   }
 }
