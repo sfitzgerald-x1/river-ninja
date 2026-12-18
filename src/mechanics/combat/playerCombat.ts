@@ -15,7 +15,7 @@
 import type { Actor, AnimState, CharacterView, ControlCue, HitKind, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -71,6 +71,8 @@ const WALK_GRADE = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const WATER_EDGE = 0.1;
 /** A stepped move held back by the support limits may make its distance up this long past its planned time (s). */
 const STEP_CATCHUP = 0.1;
+/** The cap on an attack-driven speed over water the body is not already skimming / swimming (below MOVE.skimMinSpeed). */
+const SHALLOW_SPEED = MOVE.skimMinSpeed * 0.8;
 /** A lock without a clear throw line for longer than this (s) yields the THROW to the auto pick (review S3). */
 const LOCK_THROW_YIELD = 0.5;
 
@@ -413,6 +415,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.sprintT = 0;
     if (reason === 'dead' || reason === 'respawn') {
       this.lockUntil = -Infinity;
+      this.autoAim.clear(); // (S2) no sticky pick survives death
+      this.throwPossible = false;
+      this.lockOccludedT = 0;
       this.launchY = NaN;
     }
     this.chargeNow = 0;
@@ -639,6 +644,9 @@ export class PlayerCombat implements PlayerCombatModule {
       const tl = this.throwLock(ctx);
       intended = tl ? (ctx.physics.lineOfSight(motor.center(), chestOf(tl)) ? tl : null) : this.autoAim.target && this.autoAim.target.alive() ? this.autoAim.target : null;
     }
+    // S1: the mark names the FIRST body the throw would really hit — a swept preview of the aimed (led) path, at the
+    // projectile's radius, against living hostile bodies (aim priority stays with the lock / auto pick)
+    if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
     this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
@@ -1001,6 +1009,7 @@ export class PlayerCombat implements PlayerCombatModule {
       } else {
         const est = clamp((motor.pos.y - target.bounds().max.y) / COMBAT.assassinPlungeSpeed, MIN_IMPACT_TIME, COMBAT.assassinPlungeMaxTime);
         this.action = { kind: 'plunge', t: 0, first: true, target, yaw: yawToward(motor.pos, target.pos), airborne: !motor.grounded, est };
+        this.lastAttackAt = this.clock; // (S3) the attack starts at the press, not at the impact
       }
       this.assassin = null;
       return;
@@ -1109,6 +1118,28 @@ export class PlayerCombat implements PlayerCombatModule {
     const want = this.wantDir(ctx);
     const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? pickSoftTarget(ctx, self, want)) : pickSoftTarget(ctx, self, want);
     return { target, yaw: target ? yawToward(motor.pos, target.pos) : yawOf(want) };
+  }
+
+  /** The first living hostile body a throw at `aimed` would meet (straight, at COMBAT.shurikenRadius), or null when
+   *  cover comes first. */
+  private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor): Actor | null {
+    const o = motor.center();
+    const dir = this.throwDir(ctx, self, o, ctx.input, aimed);
+    const reach = Math.hypot(chestOf(aimed).x - o.x, chestOf(aimed).y - o.y, chestOf(aimed).z - o.z) + 1;
+    const d = { x: dir.x * reach, y: dir.y * reach, z: dir.z * reach };
+    let best: Actor | null = null;
+    let bestT = Infinity;
+    for (const a of ctx.actors) {
+      if (a === self || !a.alive() || a.faction === self.faction) continue;
+      const h = segmentBox(o, d, inflateBox(a.bounds(), COMBAT.shurikenRadius));
+      if (h && h.t < bestT) {
+        bestT = h.t;
+        best = a;
+      }
+    }
+    if (!best) return null;
+    const at = { x: o.x + d.x * bestT, y: o.y + d.y * bestT, z: o.z + d.z * bestT };
+    return ctx.physics.lineOfSight(o, at) ? best : null;
   }
 
   /** The lock target if it is alive and in the world. */
@@ -1318,7 +1349,8 @@ export class PlayerCombat implements PlayerCombatModule {
       if (!onFoot) {
         a.driving = false;
         a.loose = true; // once off the ground (or in the water) the swipe is never forced again
-        return null;
+        // a ground step found AIRBORNE mid-step (it went over an edge anyway): its drive is zeroed at once (B1)
+        return motor.mode !== 'swim' && a.stepDist > 0 ? { x: 0, z: 0 } : null;
       }
       if (a.move === 'slide' && a.carry) {
         // the slide's momentum carries the body (decaying to 0) for `carry` of start-up + active, then it plants
@@ -1328,8 +1360,9 @@ export class PlayerCombat implements PlayerCombatModule {
         const sp = Math.hypot(a.carry.x, a.carry.z) * k;
         if (sp <= 1e-6) return { x: 0, z: 0 };
         const dir = { x: a.carry.x / Math.hypot(a.carry.x, a.carry.z), y: 0, z: a.carry.z / Math.hypot(a.carry.x, a.carry.z) };
-        const sr = this.supportedRun(ctx, motor, dir, sp * ctx.dt);
-        const run = Math.min(sp * ctx.dt, sr.run);
+        const spd = Math.min(sp, this.supportedRun(ctx, motor, dir, sp * ctx.dt).slow ? SHALLOW_SPEED : sp);
+        const sr = this.supportedRun(ctx, motor, dir, spd * ctx.dt);
+        const run = Math.min(spd * ctx.dt, sr.run);
         if (sr.stop) a.carry = { x: 0, z: 0 }; // a ledge / water edge ahead: brake now
         return { x: (dir.x * run) / ctx.dt, z: (dir.z * run) / ctx.dt };
       }
@@ -1349,7 +1382,10 @@ export class PlayerCombat implements PlayerCombatModule {
       const T = DEPTH.stepFrac.spin * s.active;
       const f = forwardFromYaw(a.yaw);
       // a spin that started on the ground and is now airborne (it went over a lip anyway): no more forcing (B4)
-      if (a.ground0 && !onFoot) a.loose = true;
+      if (a.ground0 && !onFoot && !a.loose) {
+        a.loose = true;
+        return { x: 0, z: 0 }; // airborne mid-step: the drive zeroed at once (B1)
+      }
       if (a.loose) return null;
       const dist = spinFor(a.charge).speed * s.active;
       if (a.done < dist - 1e-3 && a.t < s.active + STEP_CATCHUP - EPS) {
@@ -1410,8 +1446,12 @@ export class PlayerCombat implements PlayerCombatModule {
     if (left <= 1e-3 || t >= Math.max(T, lungeEnd) + STEP_CATCHUP - EPS) return { v: 0, finished: true };
     const want = Math.max(0, Math.min(left, stepDisplacement(dist, T, t + dt, k) - done));
     let v = cap(want / dt);
-    const sr = this.supportedRun(ctx, motor, f, v * dt);
-    if (sr.stop) return { v: sr.run / dt, finished: true };
+    let sr = this.supportedRun(ctx, motor, f, v * dt);
+    if (sr.slow && v > SHALLOW_SPEED) {
+      v = SHALLOW_SPEED;
+      sr = this.supportedRun(ctx, motor, f, v * dt);
+    }
+    if (sr.stop) return { v: Math.min(v, sr.run / dt), finished: true };
     v = Math.min(v, sr.run / dt);
     return { v, finished: false };
   }
@@ -1426,25 +1466,31 @@ export class PlayerCombat implements PlayerCombatModule {
    *  - on a continuous slope the tick's travel is limited so the support under it drops no more than snapDown in one
    *    tick (the motor follows it down; the stepped move makes the distance up on the next ticks).
    */
-  private supportedRun(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): { run: number; stop: boolean } {
-    if (dist <= 0) return { run: 0, stop: false };
+  private supportedRun(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): { run: number; stop: boolean; slow: boolean } {
     const ph = ctx.physics;
-    const r = BODY_SIZE.player.radius;
+    // B2 (review of ecb1701): the motor may start a skim on ANY water — a stepped attack whose path (or the feet) touches
+    // water while the body is not already skimming / swimming stays below MOVE.skimMinSpeed (deep water ends it below)
+    const depthAt = (x: number, z: number) => ph.waterAt(x, z)?.depth ?? 0;
+    const settled = !!motor.skimming || motor.mode === 'swim';
+    let slow = !settled && depthAt(motor.pos.x, motor.pos.z) > 0;
+    if (dist <= 0) return { run: 0, stop: false, slow };
+    // the footprint, slightly inset (0.9 r, as the motor samples terrain): a corner exactly on a tread's edge must not
+    // count as still supported (a point query includes the edge, the motor's box overlap does not)
+    const r = BODY_SIZE.player.radius * 0.9;
     const fromY = motor.pos.y + 0.5;
     const foot = (x: number, z: number) =>
       Math.max(ph.groundHeight(x, z, fromY).y, ph.groundHeight(x - r, z - r, fromY).y, ph.groundHeight(x + r, z - r, fromY).y, ph.groundHeight(x - r, z + r, fromY).y, ph.groundHeight(x + r, z + r, fromY).y);
-    const wetAt = (x: number, z: number) => {
-      const w = ph.waterAt(x, z);
-      return !!w && w.depth > WATER_EDGE;
-    };
-    const inWater = !!motor.skimming || motor.mode === 'swim' || wetAt(motor.pos.x, motor.pos.z);
+    const deepHere = settled || depthAt(motor.pos.x, motor.pos.z) > WATER_EDGE;
     const span = dist + LEDGE_PROBE;
     const stepLen = Math.min(r / 2, 0.15);
     const n = Math.max(1, Math.ceil(span / stepLen));
-    const base = foot(motor.pos.x, motor.pos.z);
-    // one tick may lower the support by at most this (the motor snaps the feet down; a margin under its snapDown)
-    const tickDrop = MOVE.snapDown * 0.8;
-    let prev = base;
+    // B1 (review of ecb1701): every drop is measured from the motor's CURRENT FEET — one legal riser (≤ snapDown) per
+    // tick, and the next riser only once the motor has snapped the feet down onto the new tread
+    const feet = motor.pos.y;
+    const tickDrop = MOVE.snapDown - 0.02;
+    // a change between consecutive samples larger than a walkable slope explains is an EDGE (never interpolated across)
+    const edgeJump = stepLen * WALK_GRADE + 0.02;
+    let prev = foot(motor.pos.x, motor.pos.z);
     let prevS = 0;
     let run = dist;
     for (let kk = 1; kk <= n; kk++) {
@@ -1452,18 +1498,23 @@ export class PlayerCombat implements PlayerCombatModule {
       const x = motor.pos.x + f.x * sk;
       const z = motor.pos.z + f.z * sk;
       const g = foot(x, z);
-      const ledge = prev - g > MOVE.snapDown + 0.002 || base - g > LEDGE_DROP + sk * WALK_GRADE || (!inWater && wetAt(x, z));
-      if (ledge) return { run: Math.max(0, Math.min(run, prevS - LEDGE_PROBE)), stop: true };
-      if (prevS < run && base - g > tickDrop) {
-        // the slope descends faster than one tick may follow: stop where the drop reaches tickDrop (interpolated)
-        const d0 = base - prev;
-        const d1 = base - g;
-        run = Math.min(run, prevS + ((sk - prevS) * Math.max(0, tickDrop - d0)) / Math.max(1e-6, d1 - d0));
+      const dep = depthAt(x, z);
+      if (!settled && dep > 0) slow = true;
+      const ledge = prev - g > MOVE.snapDown + 0.002 || feet - g > LEDGE_DROP + sk * WALK_GRADE || (!deepHere && dep > WATER_EDGE);
+      if (ledge) return { run: Math.max(0, Math.min(run, prevS - LEDGE_PROBE)), stop: true, slow };
+      if (prevS < run && feet - g > tickDrop) {
+        if (prev - g > edgeJump) run = Math.min(run, prevS); // an edge: stop before it this tick
+        else {
+          // a continuous slope descending faster than one tick may follow: stop where the drop reaches tickDrop
+          const d0 = feet - prev;
+          const d1 = feet - g;
+          run = Math.min(run, prevS + ((sk - prevS) * Math.max(0, tickDrop - d0)) / Math.max(1e-6, d1 - d0));
+        }
       }
       prev = g;
       prevS = sk;
     }
-    return { run, stop: false };
+    return { run, stop: false, slow };
   }
 
   // ------------------------------------------------------------------------------------------ hits

@@ -56,7 +56,7 @@ export const DEPTH = {
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */
-export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false };
+export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false, riposte: false, footPlant: false, throwAuto: false };
 
 /**
  * The ease-out step: of a total `dist` covered over `T` s, the velocity that moves exactly s(t0 + dt) − s(t0) in the

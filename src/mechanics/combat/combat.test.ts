@@ -837,7 +837,7 @@ describe('review S4: the swipe lunge is constrained', () => {
     expect(w.p.pos.z - afterFirst).toBeLessThan(0.05); // re-aimed: no further step
     expect(w.events('hit')).toHaveLength(1);
   });
-  it('stops forcing once airborne', () => {
+  it('stops forcing once airborne: the drive is zeroed once on the first airborne step (review B1), then never forced again', () => {
     const w = arena(AT(-20, 0), 0);
     w.settle();
     w.clear();
@@ -846,7 +846,9 @@ describe('review S4: the swipe lunge is constrained', () => {
     w.step(w.input([], [], ['attack']));
     w.step(emptyInput(), 3);
     expect(w.p.grounded).toBe(false);
-    expect(w.directives.slice(2).every((d) => d.setVelXZ === undefined)).toBe(true);
+    const after = w.directives.slice(2);
+    expect(after[0].setVelXZ).toEqual({ x: 0, z: 0 });
+    expect(after.slice(1).every((d) => d.setVelXZ === undefined)).toBe(true);
   });
   it('opposed move input: a held back press turns the swipe around; input steering returns in recovery', () => {
     const w = arena(AT(-20, 0), 0);
