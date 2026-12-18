@@ -1,12 +1,14 @@
 import { MathUtils } from 'three';
 import type { Decor, DecorKind, Level, Solid } from '../../core/contract';
-import { dirFromYawPitch, Rng } from '../../core/math';
+import { box3, dirFromYawPitch, Rng } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { portalPosts } from '../../render/world/portal';
 
 /** Composition studies only. World owns the shipped route and combat bounds. */
 export const ascentViews:Record<string,[number,number,number,number,number,number]>={
-  bandit:[-3,1.65,-14,.18,.09,65], pond:[-10.5,1.69,35,.42,.18,66],
+  bandit:[-3,1.65,-14,.18,.09,65], seal:[-.4,1.65,7,.05,.091,64],
+  throat:[.92,1.65,19,-.095,.24,60], bell:[-1.84,1.56,1.21,-.285,.038,59], binding:[.31,1.63,-.65,-.17,.054,60],
+  pond:[-10.5,1.69,35,.42,.18,66],
   island:[-19,6.4,44,.88,.062,69], crossing:[.41,1.66,42,.028,.27,71],
   empress:[-5,1.66,114,.26,.105,64], ronin:[2.6,1.68,188,-.14,.063,62],
   torii:[.74,1.62,244,-.037,.27,67], stairs:[4.3,1.65,275,-.18,.305,63],
@@ -30,7 +32,11 @@ export function ascent():Level {
     const cliffs=smooth(rim,32,65)*(1-smooth(z,250,317)*.85);
     // A split ridge encloses the gates; its irregular toes stop short of the path.
     const spur=23*(1-smooth(Math.abs(z-257),6,21))*(1-smooth(Math.abs(rim-14),1,8))*smooth(Math.abs(x),6,10);
-    return tiers+pass+lake+forest*grade+cliffs*ridges+spur*(.84+grade*.127);
+    // The outer shoulders span |x| = 9..26. Start the bank inside that
+    // footprint, then keep the steep approach continuous to both map edges.
+    const bankRise = smooth(Math.abs(x),12,21)*smooth(z,25,28)*(1-smooth(z,29,36));
+    const divide = bankRise*(21+3*Math.cos(x*.37)+2*Math.sin(x*.84));
+    return tiers+pass+lake+forest*grade+cliffs*ridges+spur*(.84+grade*.127)+divide;
   });
   const field=new Heightfield(terrain);
   terrain.paint=terrain.heights.map((_,i)=>{
@@ -133,5 +139,18 @@ export function ascent():Level {
       put(i%6?'grass':'rock',x,z,r.range(.42,1.49),i%7===1?'fern':i%5===1?'shrub':undefined,r.range(-3.14,3.14));
     }
   }
+  // Permanent shoulders tie the high panel into the outer outcrops.
+  // Only the six-metre opening between the jambs clears on defeat.
+  for (const side of [-1,1]) {
+    solid('rock',side*6,28,6,side < 0 ? 9.6 : 10.4,4.6,'rock',-1);
+    solid('rock',side*17.5,28,17,side < 0 ? 13 : 11,6.8,'rock',-2);
+  }
+  // Two exits, one shrine. The POC drives the same GateController as the game.
+  const gate = box3(-3.2,0,-13.8,3.2,3.32,-13.2);
+  const shrine = { x:-3.46, y:0, z:5.3 };
+  put('stoneLantern',shrine.x,shrine.z,1,'shrine-bell',Math.PI-.23);
+  level.forts.push({ id:1, name:'Bandit camp', bossSpawnId:900, shrine, gate, entrances:[gate],
+    bounds:box3(-14,0,-14,14,8,14), courtyard:box3(-13,0,-13,13,8,13),
+    seal:[box3(-3.2,0,13.2,3.2,4.5,13.8), box3(-3,0,27.7,3,8,28.3)] });
   return level;
 }
