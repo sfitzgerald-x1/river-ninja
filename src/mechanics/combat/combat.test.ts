@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { forwardFromYaw, type Vec3 } from '../../core/math';
@@ -1279,5 +1280,148 @@ describe('swim rule', () => {
     expect(ds.filter((d) => d.anim?.anim === 'swipe').length).toBeGreaterThan(0);
     expect(ds.every((d) => d.setVelY === undefined)).toBe(true);
     expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+});
+
+describe('swim hardening (v2.1)', () => {
+  /** Drive combat directly with a fake MotorView (main's motors never report 'swim'); the StubPlayer is `self`. */
+  const rig = (mode: MotorView['mode'], grounded: boolean, at = AT(-20, -10), dummies: Parameters<typeof arena>[2] = []) => {
+    const w = arena(at, 0, dummies);
+    w.settle();
+    const pos = { ...w.p.pos };
+    const motor = {
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode,
+      modeTime: 1,
+      grounded,
+      wallNormal: null,
+      height: 1.7,
+      sneaking: false,
+      sprinting: false,
+      dodgeInvulnerable: false,
+      center: () => ({ x: pos.x, y: pos.y + 1.02, z: pos.z }),
+    } as { -readonly [K in keyof MotorView]: MotorView[K] };
+    const ds: MotorDirective[] = [];
+    const step = (pressed: Action[] = [], down: Action[] = [], released: Action[] = []) => {
+      const i = w.input(down, pressed, released);
+      ds.push(w.kit.combat.update(w.sim.context(i, FIXED_DT), w.p, motor));
+    };
+    return { w, motor, ds, step };
+  };
+
+  it('a swim motor that reports grounded gets no forced swipe drive', () => {
+    const { w, ds, step } = rig('swim', true);
+    step(['attack']);
+    for (let n = 0; n < 20; n++) step();
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+
+  it('an air swipe that reaches the water ends there: no late hit, no pogo (control: in the air it hits and pogoes)', () => {
+    for (const splash of [false, true]) {
+      const { w, motor, ds, step } = rig('air', false, AT(-20, 0), [dummy(50, AT(-20, 1.5))]);
+      step(['attack']);
+      expect(w.events('swipe')[0]).toMatchObject({ air: true });
+      if (splash) motor.mode = 'swim';
+      for (let n = 0; n < 20; n++) step();
+      expect(w.events('hit')).toHaveLength(splash ? 0 : 1);
+      expect(ds.some((d) => d.setVelY !== undefined)).toBe(!splash);
+      if (splash) expect(w.kit.combat.phase()).toBe('idle');
+    }
+  });
+
+  it('the charge spin works in the water but requests no drive there', () => {
+    const { w, ds, step } = rig('swim', false);
+    step(['attack'], ['attack']);
+    for (let n = 0; n < 60; n++) step([], ['attack']);
+    step([], [], ['attack']);
+    const k = ds.length;
+    for (let n = 0; n < 40; n++) step();
+    expect(w.events('chargeRelease')).toHaveLength(1);
+    expect(ds.slice(k - 1).some((d) => d.anim?.anim === 'chargeSpin')).toBe(true);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
+  });
+
+  it('no plunge from the water: an unaware target 3.8 m below shows no prompt, E does nothing; a swipe still works', () => {
+    for (const mode of ['air', 'swim'] as const) {
+      const { w, motor, step } = rig(mode, false, AT(-20, 0), [dummy(50, AT(-20, 1.0), { awareness: 'unaware', hp: 30 })]);
+      // feet 3.8 m above the target's feet, 1 m out: an 'above' opening by geometry
+      w.p.pos.y = motor.pos.y = 3.8;
+      step();
+      expect(w.kit.combat.hud().prompt, mode).toBe(mode === 'air' ? 'Assassinate' : null);
+      if (mode === 'air') continue;
+      step(['interact']);
+      expect(w.kit.combat.phase()).toBe('idle');
+      expect(w.events('assassinate')).toHaveLength(0);
+      for (let n = 0; n < 5; n++) step();
+      step(['attack']);
+      expect(w.events('swipe')).toHaveLength(1);
+      expect(w.events('swipe')[0].air).toBe(false);
+    }
+  });
+});
+
+describe('silent assassinations (MotorDirective.quiet)', () => {
+  it('behind kill: quiet on every assassinate step and the player emits no noise', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    w.settle();
+    w.step(w.input(['sneak']), 10);
+    w.clear();
+    w.step(w.input(['sneak'], ['interact']));
+    const noise: number[] = [w.p.stealth().noiseRadius];
+    while (w.kit.combat.phase() !== 'idle') {
+      w.step(w.input(['sneak']));
+      noise.push(w.p.stealth().noiseRadius);
+    }
+    expect(w.events('assassinate')).toHaveLength(1);
+    const steps = w.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(steps.length).toBe(stepAt(COMBAT.assassinTime));
+    expect(steps.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
+    expect(noise.every((n) => n === 0)).toBe(true);
+  });
+
+  it('a plunge started while RUNNING at the ledge is silent from the E press through the strike pose', () => {
+    // run across the 6.4 m cliff ledge (z 79–80) toward its edge, above the unaware dummy; E when the prompt shows
+    const w = arena(AT(0, 79.6, 6.45), Math.PI, [dummy(50, AT(0, 77.5), { awareness: 'unaware', hp: 30 })]);
+    w.settle();
+    let n = 0;
+    while (w.kit.combat.hud().prompt === null && n++ < 120) w.step(w.input(['forward']));
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running: audible right up to the press
+    w.clear();
+    w.step(w.input(['forward'], ['interact']));
+    const noise: number[] = [w.p.stealth().noiseRadius];
+    n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 120) {
+      w.step(w.input(['forward']));
+      if (w.kit.combat.phase() !== 'idle') noise.push(w.p.stealth().noiseRadius);
+    }
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.ds[0].alive()).toBe(false);
+    const steps = w.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(steps.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
+    expect(noise.every((x) => x === 0)).toBe(true);
+  });
+
+  it('an aborted plunge is quiet until the abort step, then normal noise returns', () => {
+    const w = arena(AT(-20, 0, 5), 0, [dummy(50, AT(-18.6, 0), { awareness: 'unaware', hp: 30 })]);
+    w.step();
+    w.clear();
+    w.step(w.input([], ['attack']));
+    expect(w.kit.combat.phase()).toBe('plunge');
+    w.ds[0].pos.x += 14; // out of reach: the plunge will abort at contact
+    let n = 0;
+    while (w.kit.combat.phase() === 'plunge' && n++ < 60) w.step();
+    const k = w.directives.findIndex((d) => d.anim?.anim !== 'assassinate');
+    expect(k).toBeGreaterThan(0);
+    expect(w.directives.slice(0, k).every((d) => d.quiet === true)).toBe(true);
+    expect(w.directives.slice(k).every((d) => d.quiet === undefined)).toBe(true);
+    expect(w.events('assassinate')).toHaveLength(0);
+    n = 0;
+    while (!w.m.grounded && n++ < 60) w.step();
+    w.step(w.input(['forward']), 20);
+    expect(w.p.stealth().noiseRadius).toBeGreaterThan(0); // running again: audible
   });
 });
