@@ -31,6 +31,10 @@ chars.init(stage.scene);
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
+vfx?.setGroundSampler?.((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
 const hud = components.createHud();
 hud?.attach(sim.events);
 const post = components.createPost();
