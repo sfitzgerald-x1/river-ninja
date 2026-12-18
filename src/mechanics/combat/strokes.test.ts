@@ -316,3 +316,43 @@ describe('V1 for VFX: the strokes\' real planes; the heavy cue from the first en
     }
   });
 });
+
+describe('V2 bench item: the launcher string at LAUNCH.vy (SKILLED on an isolated light blade stand-in)', () => {
+  useDepth(ALL_ON);
+  const twoLights = (w: Arena) => {
+    w.tap('attack');
+    let n = 0;
+    while (!w.log.some((e) => (e[0] as string) === 'swipeWindow') && n++ < 60) w.step();
+    w.step();
+    w.tap('attack');
+    const seen = w.log.filter((e) => (e[0] as string) === 'swipeWindow').length;
+    n = 0;
+    while (w.log.filter((e) => (e[0] as string) === 'swipeWindow').length === seen && n++ < 60) w.step();
+  };
+  const dmgOn = (w: Arena, id: number) => w.events('hit').filter((h) => h.targetId === id).reduce((a, h) => a + h.damage, 0);
+  it('L, L, launcher, jump-cancel and TWO air swipes land; the string vs the plain timed three-hit combo', () => {
+    const d = new ReactionDummy(dummy(50, AT(-20, 1.6), { hp: 9999 }));
+    const w = arenaWith(d);
+    twoLights(w);
+    w.step(w.input([], [HEAVY]));
+    let n = 0;
+    while ((w.directives.at(-1)?.anim as { attackPhase?: string } | undefined)?.attackPhase !== 'recovery' && n++ < 30) w.step();
+    // jump-cancel toward it, an air swipe at once, the second 8 steps later (the best timing of a 0–14 × 6–20 step search)
+    w.step(w.input(['jump', 'forward'], ['jump']));
+    w.step(w.input(['forward'], ['attack']));
+    w.step(w.input(['forward'], [], ['attack']));
+    w.step(w.input(['forward']), 8);
+    w.step(w.input(['forward'], ['attack']));
+    w.step(w.input(['forward'], [], ['attack']));
+    w.step(emptyInput(), 60);
+    const string = dmgOn(w, 50);
+    // the plain timed three-hit combo on a fresh dummy
+    const p = arenaWith(new ReactionDummy(dummy(51, AT(-20, 1.6), { hp: 9999 })));
+    twoLights(p);
+    p.tap('attack');
+    p.step(emptyInput(), 40);
+    const plain = dmgOn(p, 51);
+    console.log(`[launcher string] LAUNCH.vy ${LAUNCH.vy}: air hits ${d.airHits}; damage L, L, launcher + juggle ${string.toFixed(1)} vs the plain timed combo ${plain.toFixed(1)} (${((100 * string) / plain - 100).toFixed(0)} %)`);
+    expect(d.airHits).toBeGreaterThanOrEqual(2);
+  });
+});

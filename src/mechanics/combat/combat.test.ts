@@ -21,6 +21,12 @@ import { createShuriken } from './shuriken';
 /** Flat meadow arena with the StubPlayer (pure combat-logic tests; seam tests run both players in seam.test.ts). */
 const arena = (spawn: Vec3 = AT(-20, 0), yaw = 0, dummies: DummyOptions[] = []) => makeArena((o) => new StubPlayer(o), spawn, yaw, dummies);
 
+/** The stick at 0.4 (below STROKES.dirDeflection): a plain swipe steered by the stick, never a directional light. */
+const lightStick = <T extends { move: { x: number; y: number } }>(i: T): T => {
+  i.move = { x: i.move.x * 0.4, y: i.move.y * 0.4 };
+  return i;
+};
+
 describe('shadow swipe', () => {
   it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
@@ -104,14 +110,14 @@ describe('shadow swipe', () => {
     expect(w.p.yaw).toBeCloseTo(0, 2);
   });
 
-  it('soft target: of two dummies the one along the held move direction is chosen', () => {
-    // cameraYaw 0: 'right' = world -X
+  it('soft target: of two dummies the one along the held move direction is chosen (a light stick, below STROKES.dirDeflection)', () => {
+    // cameraYaw 0: 'right' = world -X; a stick past dirDeflection would be a directional light (V2)
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8)), dummy(51, AT(-21.8, 0))]);
     w.settle();
     w.clear();
-    w.step(w.input(['right'], ['attack']));
-    w.step(w.input(['right'], [], ['attack']));
-    w.step(w.input(['right']), 8);
+    w.step(lightStick(w.input(['right'], ['attack'])));
+    w.step(lightStick(w.input(['right'], [], ['attack'])));
+    w.step(lightStick(w.input(['right'])), 8);
     expect(w.events('swipe')[0].dir.x).toBeCloseTo(-1, 2);
     expect(w.events('hit')[0].targetId).toBe(51);
   });
@@ -850,12 +856,12 @@ describe('review S4: the swipe lunge is constrained', () => {
     expect(after[0].setVelXZ).toEqual({ x: 0, z: 0 });
     expect(after.slice(1).every((d) => d.setVelXZ === undefined)).toBe(true);
   });
-  it('opposed move input: a held back press turns the swipe around; input steering returns in recovery', () => {
+  it('opposed move input: a held back press turns the swipe around (a light stick: a full one is the V2 back slash); input steering returns in recovery', () => {
     const w = arena(AT(-20, 0), 0);
     w.settle();
-    w.step(w.input(['back'], ['attack']));
+    w.step(lightStick(w.input(['back'], ['attack'])));
     expect(w.events('swipe')[0].dir.z).toBeCloseTo(-1, 5);
-    w.step(w.input(['back'], [], ['attack']), 3);
+    w.step(lightStick(w.input(['back'], [], ['attack'])), 3);
     expect(w.p.vel.z).toBeLessThan(0);
     // forward-facing lunge at a target, then the player pulls back: the step holds, the feet stay planted through the
     // recovery (FOOT PLANT), and the stick moves him again once the swipe is over

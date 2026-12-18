@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, PLAYER } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -576,6 +576,75 @@ export const withStrokes =
       return i;
     };
   };
+
+/**
+ * HEAVY PLAY vs armour (V2 bench, the lead's policy): `inner` (SKILLED), but against an armoured target the heavy
+ * button only where it pays — as the counter-heavy right after a perfect dodge, and into the target's recovery /
+ * stagger (L, L, H when its third press would land in an opening); everything else stays light.
+ */
+export const withHeavyPlay =
+  (inner: BotMaker): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let perfectAt = -Infinity;
+    let lastIdx = -1;
+    let lastSwipeAt = -Infinity;
+    return (s) => {
+      for (const e of s.events) {
+        const p = e.p as { id?: number; ownerId?: number; comboIndex?: number; style?: string };
+        if (e.type === 'perfectDodge' && p.id === s.me.id) perfectAt = s.t;
+        if (e.type === 'swipe' && p.ownerId === s.me.id) {
+          lastIdx = p.style ? -1 : (p.comboIndex ?? -1);
+          lastSwipeAt = s.t;
+        }
+      }
+      const i = bot(s);
+      const near = nearest(s);
+      if (!near) return i;
+      const pr = i.pressed as Record<string, boolean>;
+      const armoured = near.ninjaClass === 'heavy' || near.kind === 'shogun';
+      if (!armoured || !pr.attack) return i;
+      const open = OPEN.has(near.anim as string);
+      const counter = s.t - perfectAt < STROKES.heavy.counterStartup + 0.5;
+      const third = lastIdx === 1 && s.t - lastSwipeAt < 0.6;
+      if (counter || (open && (third || lastIdx < 0))) {
+        pr.attack = false;
+        pr.heavy = true;
+      }
+      return i;
+    };
+  };
+
+/** BACK-SLASH KITER (V2 fairness): back + attack whenever the back slash is off cooldown and a blade is within 3.5 m,
+ *  backing away otherwise; never dodges. */
+export const backKiterBot: BotMaker = () => {
+  let lastBack = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const d = s.dist(near);
+    if (d <= 3.5 && s.t - lastBack >= STROKES.backSlash.cooldown + 0.05) {
+      lastBack = s.t;
+      return s.aim(s.chest(near), ['back'], ['attack']);
+    }
+    return s.aim(s.chest(near), d < 6 ? ['back'] : ['forward']);
+  };
+};
+
+/** CIRCLE-MASH (V2 fairness): circle the nearest with A / D (switching every second) and press attack every 7 frames
+ *  within 3.5 m — sideways presses are wide arcs. Never dodges. */
+export const circleMashBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const side = Math.floor(s.t) % 2 === 0 ? 'left' : 'right';
+    const d = s.dist(near);
+    const press = d <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return s.aim(s.chest(near), d > 2.5 ? ['forward', side] : [side], press ? ['attack'] : []);
+  };
+};
 
 /**
  * PIERCE SHIM (until the enemy modules honour MechanicsHitInfo.pierce in their own commit): a hit with `pierce` reaches
