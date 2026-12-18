@@ -1,0 +1,215 @@
+// Resume points (Checkpoint.shrine) and the resume pose. Owned by the captain. Pure (physics in, poses out).
+// Rules (Mechanics Lead):
+//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, outside any
+//     boss fight. Each shrine is reached once; the most recent one is the resume point.
+//   - A death (after the death beat) or a page reload resumes at the last shrine reached — its pos, facing its `yaw` or
+//     toward the next main-path point — or at the run's spawn when none was reached.
+//   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
+//     position (searched around, then as authored: the player's respawn snaps it to the ground).
+import type { Checkpoint, Level, Solid, ZoneKind } from '../core/contract';
+import type { Box3, Vec3 } from '../core/math';
+import { yawOf } from '../core/math';
+import { RETURN_POSE } from '../mechanics/shared/tuning';
+
+export const SHRINE_RADIUS = 4;
+
+/** The physics a pose check needs (PhysicsWorld satisfies it). */
+export interface PoseProbe {
+  readonly level: Pick<Level, 'bounds'>;
+  readonly terrain: { normal(x: number, z: number): Vec3 };
+  groundHeight(x: number, z: number, fromY?: number): { y: number; solid: Solid | null };
+  isFree(b: Box3): boolean;
+  inZone(b: Box3, kind: ZoneKind): boolean;
+  waterAt(x: number, z: number): { surfaceY: number } | null;
+  moveAndCollide(body: { pos: Vec3; vel: Vec3; radius: number; height: number }, dt: number, opts?: { wasGrounded?: boolean; stepHeight?: number; snapDown?: number }): unknown;
+}
+
+export interface ResumePoint {
+  pos: Vec3;
+  yaw: number;
+  /** The shrine (Checkpoint.id), or null for the run's spawn. */
+  shrineId: number | null;
+  name?: string;
+}
+
+export const shrinesOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine);
+
+/** Facing on resume: the shrine's `yaw`, else toward the next point of the main path (Level.paths `main`), else the
+ *  level's spawn yaw. */
+export function resumeYaw(level: Pick<Level, 'paths' | 'spawns'>, cp: Pick<Checkpoint, 'pos' | 'yaw'>): number {
+  if (cp.yaw !== undefined && Number.isFinite(cp.yaw)) return cp.yaw;
+  let best: { pts: Vec3[]; i: number; d: number } | null = null;
+  for (const p of level.paths ?? []) {
+    if (!p.main) continue;
+    p.points.forEach((q, i) => {
+      const d = Math.hypot(q.x - cp.pos.x, q.z - cp.pos.z);
+      if (!best || d < best.d) best = { pts: p.points, i, d };
+    });
+  }
+  if (best) {
+    const { pts, i } = best as { pts: Vec3[]; i: number };
+    // the next point at least 1 m away along the path; at the path's end, keep its last direction
+    for (let j = i + 1; j < pts.length; j++) {
+      const dx = pts[j].x - cp.pos.x;
+      const dz = pts[j].z - cp.pos.z;
+      if (Math.hypot(dx, dz) > 1) return yawOf({ x: dx, y: 0, z: dz });
+    }
+    if (i > 0) return yawOf({ x: pts[i].x - pts[i - 1].x, y: 0, z: pts[i].z - pts[i - 1].z });
+  }
+  return level.spawns.playerYaw;
+}
+
+/** Where a resume puts the player: the shrine `shrineId` (when it is a shrine of this level) or the run's spawn. */
+export function resumePoint(level: Pick<Level, 'checkpoints' | 'paths' | 'spawns'>, shrineId: number | null, runSpawn: { pos: Vec3; yaw: number }): ResumePoint {
+  const cp = shrineId === null ? undefined : shrinesOf(level).find((c) => c.id === shrineId);
+  if (!cp) return { pos: { ...runSpawn.pos }, yaw: runSpawn.yaw, shrineId: null };
+  return { pos: { ...cp.pos }, yaw: resumeYaw(level, cp), shrineId: cp.id, ...(cp.name ? { name: cp.name } : {}) };
+}
+
+const R = RETURN_POSE;
+
+/**
+ * The settled, validated standing pose at (x, z) near height `p.y` (the motor's return-pose rules, RETURN_POSE): on the
+ * ground under the centre, supported at the centre and four footprint corners, free, inside the bounds, dry, clear of
+ * kill volumes / deep water by the hazard margin, above the kill cutoff, and still after one idle physics step. Null when
+ * it fails.
+ */
+export function validReturnPose(ph: PoseProbe, p: Vec3): Vec3 | null {
+  const centre = ph.groundHeight(p.x, p.z, p.y + 1.5);
+  if (!Number.isFinite(centre.y)) return null;
+  const f = R.footprint * R.radius;
+  const from = centre.y + R.maxLift + 0.05;
+  const samples = [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]].map(([dx, dz]) => ph.groundHeight(p.x + dx, p.z + dz, from));
+  let top = -Infinity;
+  for (const s of samples) top = Math.max(top, s.y);
+  if (!Number.isFinite(top) || top - centre.y > R.maxLift + 1e-6) return null; // straddles a wall / step
+  const onSolid = samples[0].solid !== null;
+  if (onSolid && Math.abs(samples[0].y - top) > R.solidCentreTol) return null;
+  const reach = onSolid ? R.supportReach : R.terrainSampleDrop;
+  for (const s of samples) if (top - s.y > reach + 1e-6) return null; // an edge under the feet
+  if (!onSolid && ph.terrain.normal(p.x, p.z).y < R.terrainNormalY - 1e-6) return null; // too steep
+  const feet = { x: p.x, y: top + 0.001, z: p.z };
+  const B = ph.level.bounds;
+  const box: Box3 = { min: { x: feet.x - R.radius, y: feet.y, z: feet.z - R.radius }, max: { x: feet.x + R.radius, y: feet.y + R.height, z: feet.z + R.radius } };
+  if (box.min.x < B.min.x || box.max.x > B.max.x || box.min.z < B.min.z || box.max.z > B.max.z || box.max.y > B.max.y) return null;
+  if (!(feet.y > B.min.y + R.killCutoffAbove)) return null;
+  if (!ph.isFree({ min: { ...box.min, y: box.min.y + 0.01 }, max: box.max })) return null;
+  const haz: Box3 = {
+    min: { x: box.min.x - R.hazardMarginXZ, y: box.min.y - R.hazardMarginY, z: box.min.z - R.hazardMarginXZ },
+    max: { x: box.max.x + R.hazardMarginXZ, y: box.max.y, z: box.max.z + R.hazardMarginXZ },
+  };
+  if (ph.inZone(haz, 'killVolume') || ph.inZone(haz, 'deepWater')) return null;
+  const w = ph.waterAt(feet.x, feet.z);
+  if (w && feet.y <= w.surfaceY + R.dryAbove) return null;
+  // settles: one idle physics step leaves it where it is
+  const body = { pos: { ...feet }, vel: { x: 0, y: 0, z: 0 }, radius: R.radius, height: R.height };
+  ph.moveAndCollide(body, 1 / 60, { wasGrounded: true, stepHeight: R.maxLift, snapDown: 0.3 });
+  if (Math.abs(body.pos.y - feet.y) > R.settleTolY + 0.002 || Math.hypot(body.pos.x - feet.x, body.pos.z - feet.z) > R.settleTolXZ + 1e-4) return null;
+  return feet;
+}
+
+/** First valid pose at `c` or on rings around it (0.5 m steps out to `radius`). */
+export function searchReturnPose(ph: PoseProbe, c: Vec3, radius = 3): Vec3 | null {
+  const at = validReturnPose(ph, c);
+  if (at) return at;
+  for (let r = 0.5; r <= radius + 1e-9; r += 0.5) {
+    const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const hit = validReturnPose(ph, { x: c.x + Math.cos(a) * r, y: c.y, z: c.z + Math.sin(a) * r });
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
+ * The pose a resume uses: the stored pose if it still validates, else the resume point's own position (validated, or
+ * searched around), else that position as authored (the respawn snaps it to the ground). `source` says which.
+ */
+export function resolveResumePose(ph: PoseProbe, point: ResumePoint, stored?: Vec3 | null): { pos: Vec3; source: 'stored' | 'point' | 'authored' } {
+  if (stored) {
+    const s = validReturnPose(ph, stored);
+    if (s) return { pos: s, source: 'stored' };
+  }
+  const p = searchReturnPose(ph, point.pos);
+  if (p) return { pos: p, source: 'point' };
+  return { pos: { ...point.pos }, source: 'authored' };
+}
+
+/** What the reach check reads of the player. */
+export interface ReachProbe {
+  pos: Vec3;
+  alive: boolean;
+  grounded: boolean;
+}
+
+/** Tracks the shrines reached; `step` returns a shrine the moment it is first reached. */
+export class ShrineTracker {
+  private readonly seen = new Set<number>();
+  /** The resume point: the most recently reached shrine (Checkpoint.id), or null. */
+  last: number | null = null;
+
+  constructor(private readonly shrines: readonly Checkpoint[]) {}
+
+  restore(last: number | null, seen: readonly number[]): void {
+    for (const id of seen) this.seen.add(id);
+    this.last = last !== null && this.shrines.some((s) => s.id === last) ? last : null;
+    if (this.last !== null) this.seen.add(this.last);
+  }
+
+  reached(): number[] {
+    return [...this.seen];
+  }
+
+  step(p: ReachProbe, inBossFight: boolean): Checkpoint | null {
+    if (!p.alive || !p.grounded || inBossFight) return null;
+    for (const s of this.shrines) {
+      if (this.seen.has(s.id)) continue;
+      const dx = s.pos.x - p.pos.x;
+      const dz = s.pos.z - p.pos.z;
+      if (dx * dx + dz * dz > SHRINE_RADIUS * SHRINE_RADIUS) continue;
+      this.seen.add(s.id);
+      this.last = s.id;
+      return s;
+    }
+    return null;
+  }
+}
+
+/** The boss-fight state the game knows: forts whose boss is engaged (bossEngaged … bossDisengaged / bossDefeated). */
+export class BossFights {
+  readonly engaged = new Map<number, number>(); // fortId → boss enemy id
+  readonly beaten = new Set<number>();
+  engage(fortId: number, enemyId: number): void {
+    if (!this.beaten.has(fortId)) this.engaged.set(fortId, enemyId);
+  }
+  disengage(fortId: number): void {
+    this.engaged.delete(fortId);
+  }
+  defeat(fortId: number): void {
+    this.engaged.delete(fortId);
+    this.beaten.add(fortId);
+  }
+  /** In a boss fight: a boss is engaged, or the player stands in the courtyard of a fort whose boss still lives. */
+  inFight(pos: Vec3, forts: readonly { id: number; courtyard: Box3 }[], hasBoss: (fortId: number) => boolean): boolean {
+    if (this.engaged.size) return true;
+    for (const f of forts) {
+      if (this.beaten.has(f.id) || !hasBoss(f.id)) continue;
+      const c = f.courtyard;
+      if (pos.x >= c.min.x && pos.x <= c.max.x && pos.z >= c.min.z && pos.z <= c.max.z && pos.y >= c.min.y - 1 && pos.y <= c.max.y + 4) return true;
+    }
+    return false;
+  }
+}
+
+/** The actors a group respawn removes: the group's spawn ids, and runtime actors (ids ≥ 10000, e.g. the Bandit King's
+ *  reinforcements) carrying one of the groups' groupIds. Never the player. */
+export function groupActorIds(actors: readonly { id: number; faction: string; groupId?: number }[], spawnIds: ReadonlySet<number>, groupIds: ReadonlySet<number>): number[] {
+  const out: number[] = [];
+  for (const a of actors) {
+    if (a.faction === 'player') continue;
+    if (spawnIds.has(a.id) || (a.id >= 10_000 && a.groupId !== undefined && groupIds.has(a.groupId))) out.push(a.id);
+  }
+  return out;
+}

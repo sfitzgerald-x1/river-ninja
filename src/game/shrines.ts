@@ -58,6 +58,26 @@ export class ShrineBells {
     return this.bells;
   }
 
+  /** Fort ids whose bell has been rung (for the run save). */
+  rungForts(): number[] {
+    return this.bells.filter((b) => b.rung).map((b) => b.fortId);
+  }
+
+  /** Restore a saved run: every beaten fort's bell is armed (with its boss's ability), the rung ones rung. Abilities are
+   *  granted by the caller from the save (a rung bell's ability was granted when it rang). */
+  restore(beaten: readonly { fortId: number; boss?: BossId }[], rung: readonly number[]): void {
+    const rungSet = new Set(rung);
+    for (const { fortId, boss } of beaten) {
+      const b = this.bells.find((x) => x.fortId === fortId);
+      if (!b) continue;
+      const named = boss ? BOSS_ABILITY[boss] : undefined;
+      if (boss && !named) continue; // no bell for this boss (the Shogun)
+      if (named) b.ability = named;
+      b.rung = rungSet.has(fortId);
+      b.armed = !b.rung;
+    }
+  }
+
   /** A practice start that skipped `fortsBefore` forts: their bells count as rung and their abilities are granted. */
   skip(fortsBefore: number, player: BellPlayer): void {
     for (let i = 0; i < Math.min(fortsBefore, this.bells.length); i++) {

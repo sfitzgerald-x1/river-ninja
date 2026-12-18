@@ -3,7 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { CharacterView, GameEvents, GroundSampler, HudView } from '../core/contract';
+import type { AbilityId, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, SimContext } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -13,14 +13,16 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
-import { prepareNav } from '../mechanics/enemies';
+import { prepareNav, squadsOf } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
-import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { EndClock, RunTracker, formatRunTime, levelLink, type RunViewEx } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, type BellPlayer } from './shrines';
+import { BossFights, ShrineTracker, groupActorIds, resolveResumePose, resumePoint, shrinesOf } from './resume';
+import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -38,6 +40,54 @@ const params = new URLSearchParams(location.search);
 const DEBUG_UI = import.meta.env.DEV || params.has('debug');
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
+
+// The run save (user: "Resume from reached village shrines, timer keeps running" · "Reloading the site should start you
+// back at the last checkpoint with the latest timer"). One save per level + seed in localStorage; practice starts never
+// read or write it; ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
+// player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
+const PRACTICE = !!debugStart || isPractice(params);
+const storage = ((): SaveStorage | null => {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+})();
+const store = new RunStore(storage, levelKey(params), PRACTICE);
+if (params.has('newrun')) {
+  store.clear(false); // a fresh run that saves as it goes; drop the param so a reload resumes it
+  const q = new URLSearchParams(location.search);
+  q.delete('newrun');
+  history.replaceState(null, '', `${location.pathname}${q.toString() ? `?${q}` : ''}${location.hash}`);
+}
+const saved: RunSave | null = params.has('newrun') ? null : store.load();
+// the run's own spawn (a death before any shrine resumes here) and the spawns as at load, for fort groups coming back fresh
+const runSpawn = { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
+const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
+const groups = fortGroups(level, loadSpawns);
+const shrineTracker = new ShrineTracker(shrinesOf(level));
+const fights = new BossFights();
+const beaten: BeatenFort[] = [];
+const killedIds = new Set<number>();
+const spentIds = new Set<number>();
+const granted = new Set<AbilityId>();
+let resumePose: SavedPose | null = null; // the validated pose of the current resume shrine
+let spawnYaw = level.spawns.playerYaw; // facing of the next playerSpawn (start / resume)
+if (saved) {
+  applySaveToLevel(level, saved);
+  for (const b of saved.beaten) {
+    beaten.push(b);
+    fights.defeat(b.fortId);
+  }
+  for (const id of saved.killed) killedIds.add(id);
+  for (const id of saved.spent) spentIds.add(id);
+  shrineTracker.restore(saved.shrine, saved.shrines);
+  const pt = resumePoint(level, shrineTracker.last, runSpawn);
+  const pose = resolveResumePose(sim.physics, pt, shrineTracker.last !== null ? saved.pose : null);
+  resumePose = shrineTracker.last !== null ? { ...pose.pos, yaw: pt.yaw } : null;
+  level.spawns.player = pose.pos;
+  level.spawns.playerYaw = spawnYaw = pt.yaw;
+}
 // after the debug start: the controller snapshots the arena seals into solids at construction
 const gates = new GateController(sim); // fort gates close while a shogun is engaged
 
@@ -48,6 +98,13 @@ const pickups = Pickups.of(level);
 // the player. A practice start is granted the abilities of the bosses it skipped.
 const bells = new ShrineBells(level, sim.events);
 if (debugStart) bells.skip(debugStart.fortsBefore, player as BellPlayer);
+if (saved) {
+  bells.restore(saved.beaten, saved.rung);
+  for (const a of saved.abilities) {
+    (player as BellPlayer).grantAbility?.(a); // abilities stay granted across deaths and reloads
+    granted.add(a);
+  }
+}
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 prepareNav(sim.physics);
@@ -62,7 +119,8 @@ const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined)
 // screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;
 // only then does the run end and the end screen fade in.
 const FALL_BEAT = 2.2;
-const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT);
+// a death no longer ends the run: it is counted, the clock keeps running, and the player resumes at the last shrine
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL, undefined, FALL_BEAT, { resumeOnDeath: true });
 const shareLink = document.createElement('a');
 shareLink.className = 'rn-share';
 shareLink.target = '_blank';
@@ -83,7 +141,8 @@ const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
 const endClock = new EndClock();
 // the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
 // Same clock as the HUD's fade (the render frame deltas), so a stalled frame can't show the link before the score.
-sim.events.on('runEnd', () => {
+sim.events.on('runEnd', (e) => {
+  if (e.result.completed) store.clear(); // a completed run is over: the next visit starts fresh
   runEnded = true;
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
@@ -177,13 +236,170 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
     // the run clock starts as the player steps out of the ink swipe; a practice start counts the bosses it skipped,
     // so beating the next one (e.g. the Shogun from ?at=arena4) still reaches the victory screen
     run.start(debugStart?.fortsBefore ?? 0);
+    if (saved) {
+      run.restore(saved); // the timer continues from the saved time; kills, deaths and bosses carry on
+      const pt = resumePoint(level, shrineTracker.last, runSpawn);
+      if (pt.name) toast(pt.name);
+    }
+    runLive = true;
     hideBootVeil();
   }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
-  sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
+  sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: spawnYaw, reason, duration: SPAWN_DURATION });
 }
 sim.events.on('playerRespawn', () => playerSpawn('respawn'));
+
+// --- run save + resume -------------------------------------------------------------------------
+let runLive = false; // the run clock has started (and a saved run is restored): only then may the save be written
+let saveDue = false;
+sim.events.on('bossEngaged', (e) => fights.engage(e.fortId, e.enemyId));
+sim.events.on('bossDisengaged', (e) => fights.disengage(e.fortId));
+sim.events.on('bossDefeated', (e) => {
+  if (fights.beaten.has(e.fortId)) return;
+  fights.defeat(e.fortId);
+  beaten.push(e.boss ? { fortId: e.fortId, boss: e.boss } : { fortId: e.fortId });
+  saveDue = true;
+});
+sim.events.on('hit', (e) => {
+  if (e.killed && e.targetId !== player.id && e.targetId < 10_000) killedIds.add(e.targetId);
+});
+sim.events.on('pickup', (e) => spentIds.add(e.id));
+sim.events.on('abilityUnlocked', (e) => {
+  granted.add(e.id);
+  saveDue = true;
+});
+sim.events.on('playerDied', () => (saveDue = true)); // after the RunTracker counted it (it subscribed first)
+
+function buildSave(): RunSave {
+  const r = run.snapshot();
+  const k = store.key;
+  return {
+    v: 1,
+    level: k.level,
+    seed: k.seed,
+    shrine: shrineTracker.last,
+    shrines: shrineTracker.reached(),
+    pose: resumePose,
+    time: r.time,
+    kills: r.kills,
+    deaths: r.deaths,
+    bosses: r.bosses,
+    beaten: [...beaten],
+    rung: bells.rungForts(),
+    abilities: [...granted],
+    killed: persistableKilled(killedIds, groups, fights.beaten),
+    counted: r.counted,
+    spent: [...spentIds].sort((a, b) => a - b),
+    savedAt: 0,
+  };
+}
+function writeSave(throttled = false): void {
+  if (!runLive || !run.running) return; // never before the restore (it would save a zeroed clock), never after the end
+  store.write(buildSave(), throttled);
+}
+window.addEventListener('pagehide', () => writeSave(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') writeSave(true);
+});
+
+/** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
+function stepShrines(): void {
+  const v = player.view();
+  const hasBoss = (fortId: number) => groups.some((g) => g.fortId === fortId && loadSpawns.some((s) => s.id === g.bossSpawnId));
+  const inFight = fights.inFight(player.pos, level.forts, hasBoss);
+  const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  if (!cp) return;
+  const pt = resumePoint(level, cp.id, runSpawn);
+  const pose = resolveResumePose(sim.physics, pt, null);
+  resumePose = { ...pose.pos, yaw: pt.yaw };
+  toast(cp.name ?? 'Shrine reached');
+  saveDue = true;
+}
+
+/** Every fort whose boss is NOT beaten gets its whole group back fresh, exactly as at load (Mechanics Lead amendment):
+ *  the boss, guards, phantoms, the Bandit King's henchmen and any reinforcements are removed and re-spawned. */
+function respawnUnbeatenGroups(): void {
+  const spawnIds = new Set<number>();
+  const groupIds = new Set<number>();
+  const disengage: { fortId: number; enemyId: number }[] = [];
+  for (const g of groups) {
+    if (fights.beaten.has(g.fortId) || !loadSpawns.some((s) => s.id === g.bossSpawnId)) continue; // beaten / skipped by a practice start
+    for (const id of g.ids) spawnIds.add(id);
+    if (g.groupId !== null) groupIds.add(g.groupId);
+    const enemyId = fights.engaged.get(g.fortId);
+    if (enemyId !== undefined) disengage.push({ fortId: g.fortId, enemyId });
+  }
+  if (!spawnIds.size) return;
+  const gone = new Set(groupActorIds(sim.actors.map((a) => ({ id: a.id, faction: a.faction, groupId: (a as { groupId?: number }).groupId })), spawnIds, groupIds));
+  for (const sq of squadsOf(sim.physics))
+    for (const id of gone) {
+      sq.release(id); // no token stays held by a body that left the sim
+      sq.members.delete(id);
+    }
+  sim.actors = sim.actors.filter((a) => !gone.has(a.id));
+  // the removed boss can no longer disengage itself: open its gate and clear the boss bar
+  for (const d of disengage) sim.events.emit('bossDisengaged', d);
+  components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } })));
+}
+
+/** After the death beat: back at the last shrine reached (or the run's spawn), abilities kept, fully restored. */
+function resumeAfterDeath(si: SimContext['input']): void {
+  const pt = resumePoint(level, shrineTracker.last, runSpawn);
+  const stored = shrineTracker.last !== null ? resumePose : null;
+  const pose = resolveResumePose(sim.physics, pt, stored);
+  if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
+  respawnUnbeatenGroups();
+  spawnYaw = pt.yaw;
+  const ctx = sim.context(si, FIXED_DT);
+  const p = player as unknown as { respawn(pos: Vec3, ctx: SimContext): void; restore?(ctx: SimContext): void };
+  // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
+  // starts the ink-swipe spawn facing spawnYaw); restore() then refills HP, shurikens and ability charges
+  p.respawn(pose.pos, ctx);
+  p.restore?.(ctx);
+  cam.snap(player.pos, pt.yaw);
+  if (pt.name) toast(pt.name);
+  saveDue = true;
+}
+
+// dev / ?debug only: drive a death and read the save from a headless check (window.__rnRun.kill() / .save())
+if (DEBUG_UI)
+  (window as unknown as { __rnRun?: unknown }).__rnRun = {
+    kill: () =>
+      player.receiveHit(
+        { attackerId: 0, kind: 'hazard', damage: 999, knockback: { x: 0, y: 2, z: -3 }, pos: { ...player.pos }, heavy: true },
+        sim.context(emptyInput(), FIXED_DT),
+      ),
+    save: () => buildSave(),
+    stored: () => store.load(),
+  };
+
+// a brief game-side toast (shrine names); the ink HUD has no slot for it yet
+const toastEl = document.createElement('div');
+toastEl.className = 'rn-toast';
+toastEl.style.cssText =
+  'position:fixed;left:50%;top:16%;transform:translateX(-50%);font:italic 26px Georgia,serif;color:#151515;background:rgba(242,238,228,.72);padding:6px 22px;border-radius:3px;pointer-events:none;z-index:25;opacity:0;transition:opacity .5s';
+document.body.appendChild(toastEl);
+let toastTimer = 0;
+function toast(text: string): void {
+  toastEl.textContent = text;
+  toastEl.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (toastEl.style.opacity = '0'), 2600);
+}
+
+// New run (pause screen): forget the saved run and start over. Practice starts have no save, so no button.
+const newRunBtn = document.createElement('button');
+newRunBtn.className = 'rn-newrun';
+newRunBtn.textContent = 'New run (forget this run)';
+newRunBtn.hidden = true;
+newRunBtn.style.cssText =
+  'position:fixed;left:50%;bottom:14%;transform:translateX(-50%);font:16px Georgia,serif;color:#151515;background:rgba(242,238,228,.9);border:1px solid #151515;padding:6px 16px;cursor:pointer;z-index:26';
+newRunBtn.addEventListener('click', () => {
+  store.clear(); // closed: the reload's pagehide must not write this run back
+  location.reload();
+});
+document.body.appendChild(newRunBtn);
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
@@ -253,7 +469,13 @@ const loop = new Loop({
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
+    stepShrines(); // village shrines: the resume point
+    if (run.takeResume()) resumeAfterDeath(si);
     gates.step();
+    if (saveDue) {
+      saveDue = false;
+      writeSave();
+    }
   },
   render(alpha, frameDt) {
     const t = sim.time;
@@ -290,6 +512,8 @@ const loop = new Loop({
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
+    const showNewRun = paused && store.active && !runEnded;
+    if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
     if (hv.run.shareUrl && !debugStart) { // a practice (debug) start is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;
@@ -310,8 +534,9 @@ const loop = new Loop({
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     // run over and the HUD does not draw HudView.run yet (`drawsRun`): the fallback end screen INSTEAD of the HUD (its
     // old "Defeated — press to respawn" card must not show behind it)
-    const rv = hv.run;
+    const rv = hv.run as RunViewEx;
     if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
+    else if (!hud) drawRunLine(ctx, rv);
     else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
@@ -357,7 +582,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady)])
   .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
-function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run']>): void {
+function drawRunEnd(ctx: CanvasRenderingContext2D, rv: RunViewEx): void {
   const w = stage.width;
   const h = stage.height;
   ctx.save();
@@ -370,11 +595,24 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run'
   ctx.font = '20px Georgia, serif';
   const r = rv.result;
   if (r) {
-    const line = r.completed ? `Time ${formatRunTime(r.time)} · ${r.kills} kills · no deaths` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${formatRunTime(r.time)} · ${r.kills} kills`;
+    const d = r.deaths ?? rv.deaths ?? 0;
+    const deaths = d ? `${d} ${d === 1 ? 'death' : 'deaths'}` : 'no deaths';
+    const line = r.completed ? `Time ${formatRunTime(r.time)} · ${r.kills} kills · ${deaths}` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${formatRunTime(r.time)} · ${r.kills} kills · ${deaths}`;
     ctx.fillText(line, w / 2, h * 0.28 + 44, w - 32);
   }
   ctx.fillStyle = '#151515';
   ctx.fillText('R · Space · click — run again', w / 2, h * 0.9, w - 32);
+  ctx.restore();
+}
+
+/** Fallback HUD's run line (no ink HUD wired): time · kills · deaths, top left. */
+function drawRunLine(ctx: CanvasRenderingContext2D, rv: RunViewEx): void {
+  const d = rv.deaths ?? 0;
+  ctx.save();
+  ctx.font = '16px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(21,21,21,0.8)';
+  ctx.fillText(`${formatRunTime(rv.time)} · ${rv.kills} ${rv.kills === 1 ? 'kill' : 'kills'} · ${d} ${d === 1 ? 'death' : 'deaths'}`, 14, 24);
   ctx.restore();
 }
 
