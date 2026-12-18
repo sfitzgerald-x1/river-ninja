@@ -284,6 +284,10 @@ export class Player implements PlayerActor {
     this.passThrough.clear();
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
+    // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
+    // him near where he respawned, never back to an older shoreline / checkpoint)
+    this.lastPhysics = ctx.physics;
+    this.resetHazardReturnAnchors();
     this.health.reset();
     this.deadTime = 0;
     this.regenT = 0;
@@ -298,6 +302,32 @@ export class Player implements PlayerActor {
       this.onSpawn({ ...e, pos: { ...this.body.pos } });
     }
   }
+
+  /**
+   * P-ANCHORS: put EVERY hazard-return anchor at the nearest VALID return pose to where the player is now (the current
+   * pose when it validates; else the nearest within MOVE.safeReturnRadius — the RETURN_POSE rules, as the return search
+   * applies them). The anchors the return search consults, all of them (add any new one here):
+   *   - motor `shore`      — the last dry, hazard-free grounded pose (the search's first base)
+   *   - motor `lastSafe`   — the last safe ground (its second base)
+   *   - `respawnPoint`     — the checkpoint anchor (copied to the motor's `checkpoint` before every search; also where an
+   *                          auto-respawn puts him)
+   *   (the level spawn is the search's last base: level data, not an anchor — unchanged)
+   * Idempotent; no event, no heal, no change to velocity, abilities or health. When nothing near validates (in the air
+   * over a pit, in deep water…) nothing changes: the previous anchors stay, so this call never makes a hazard lethal.
+   * Uses the physics of the last simulated step; before any step it takes effect at the start of the next one.
+   */
+  resetHazardReturnAnchors(): void {
+    const ph = this.lastPhysics;
+    if (!ph) {
+      this.pendingAnchorReset = true;
+      return;
+    }
+    this.pendingAnchorReset = false;
+    const pose = this.body.resetReturnAnchors(ph);
+    if (pose) this.respawnPoint = { ...pose };
+  }
+  private lastPhysics: SimContext['physics'] | null = null;
+  private pendingAnchorReset = false;
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -380,6 +410,8 @@ export class Player implements PlayerActor {
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    this.lastPhysics = ctx.physics;
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
