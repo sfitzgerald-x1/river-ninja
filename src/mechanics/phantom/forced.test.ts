@@ -7,7 +7,6 @@ import type { Vec3 } from '../../core/math';
 import { box3, distXZ } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
-import { animOf } from '../heavy/ambush';
 import { alertOn, at, flatLevel, setup, solid, spawn, zone, type World } from './testkit';
 import type { PhantomActor } from './phantom';
 import { H } from './appear';
@@ -93,13 +92,13 @@ describe('S1 / S2: a downed phantom is pushed; a leg sweep knocks down even a co
     const ph = w.phantoms[0];
     push(w, ph, 'legSweep', { x: 0, y: 0, z: 0 });
     w.run(0.1);
-    expect(ph.view().anim).toBe(animOf('knockdown'));
+    expect(ph.view().anim).toBe('knockdown');
     const from = { ...ph.pos };
     const t0 = ph.view().animProgress;
     push(w, ph, 'sprintSlash', { x: 0, y: 0, z: 9 });
     w.run(0.2);
     expect(distXZ(from, ph.pos)).toBeGreaterThan(0.5);
-    expect(ph.view().anim).toBe(animOf('knockdown'));
+    expect(ph.view().anim).toBe('knockdown');
     expect(ph.view().animProgress).toBeGreaterThan(t0);
   });
 
@@ -118,7 +117,7 @@ describe('S1 / S2: a downed phantom is pushed; a leg sweep knocks down even a co
     expect(ph.debug().holdsStrike).toBe(false);
     expect(ph.debug().holdsMelee).toBe(false);
     w.step();
-    expect(ph.view().anim).toBe(animOf('knockdown'));
+    expect(ph.view().anim).toBe('knockdown');
     const w2 = setup([spawn(101, at(0, 0, 8), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w2.run(0.05);
     const ph2 = w2.phantoms[0];
