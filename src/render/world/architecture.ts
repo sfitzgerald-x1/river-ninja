@@ -47,7 +47,16 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
 /** Local-space kit. Forms bakes these into the same spatial ink batches as
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
-  constructor(protected readonly winter=false) {}
+  constructor(protected readonly winter=false, protected readonly cover?: T.Box3[]) {}
+  protected points: number[] = [];
+  // Measure only roof vertices, after yaw, scale and translation. Exclude
+  // supports and hanging decorations: they are not the eave underside.
+  protected recordRoof(start:number) {
+    if (!this.cover || start===this.points.length) return;
+    const box=new T.Box3(), p=new T.Vector3();
+    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
+    this.cover.push(box);
+  }
   protected yaw=0;
   protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
   protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
@@ -62,6 +71,7 @@ export abstract class Architecture {
   }
 
   protected roof(y:number,w:number,d:number,h:number,trim:string) {
+    const start=this.points.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
     this.add(skin,slate,0,y,0,1,1,1);
@@ -90,11 +100,13 @@ export abstract class Architecture {
       this.box(ink,x,y+h+.14,0,.68,.23,.41,side*.52);
       this.add(point,trim,x+side*.19,y+h+.42,0,.27,.54,.31,-side*.39);
     }
+    this.recordRoof(start);
   }
 
   // Shallow tiled cap, including the ridge, entirely within the authored
   // envelope. Unlike the palace these gates meet the cut on both sides.
   protected gateRoof(y:number,w:number,d:number,h:number) {
+    const start=this.points.length;
     this.box(ink,0,y+h*.092,0,w*.99,h*.184,d*.83);
     const skin=hip(w,d,h*.69,0,1);
     this.add(skin,slate,0,y+h*.16,0,1,1,1);
@@ -110,6 +122,7 @@ export abstract class Architecture {
         this.add(bead,'#516276',w*.5*u,y+h*(.215+.159*u**4),side*d*.461,w*.56/n,h*.29,d*.076);
       }
     }
+    this.recordRoof(start);
   }
 
   private barredDoor(w:number,h:number,d:number,r:Rng) {
@@ -174,7 +187,7 @@ export abstract class Architecture {
   // Bell-shaped porch gable. Two mirrored cheeks descend into a slight
   // kick at each end; the copper chrysanthemum sits over the entry bay.
   private porch(y:number,z:number,w:number,red:boolean) {
-    const h=w*.27;
+    const start=this.points.length, h=w*.27;
     for(const sign of [-1,1]) {
       const lift=(u:number)=>h*(.8*Math.exp(-5*u*u)+.18*u**6);
       for(let i=0;i<12;i++) {
@@ -185,9 +198,10 @@ export abstract class Architecture {
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
       }
-      this.pendant(sign*w*.38,y,z,1.14);
     }
     this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
+    this.recordRoof(start);
+    for(const sign of [-1,1]) this.pendant(sign*w*.38,y,z,1.14);
     for(let i=0;i<12;i++) {
       const a=i*Math.PI/6, r=h*.126;
       this.add(bead,gold,r*Math.cos(a),y+h*.33+r*Math.sin(a),z+.21,r*1.43,r*.58,.088,a);
@@ -274,6 +288,7 @@ export abstract class Architecture {
   // The hard-line roof doubles as a landing. Sweep the *underside* of
   // the tiled course and keep its crown flush across the whole lintel.
   private sealRoof(w:number,h:number,d:number) {
+    const start=this.points.length;
     if(d>w) this.yaw=Math.PI/2;
     const span=Math.max(w,d),depth=Math.min(w,d);
     this.box(lacquer,0,h*.48,0,span-.05,h*.96,depth-.16);
@@ -295,6 +310,7 @@ export abstract class Architecture {
       this.sweep(ink,.307*h,side*(depth/2-.046),span,.168*h,.077,.25*h);
       this.sweep('#aa773c',.212*h,side*(depth/2-.036),span,.036*h,.068,.25*h);
     }
+    this.recordRoof(start);
   }
 
   protected landmark(s:Solid,w:number,h:number,d:number) {
@@ -543,8 +559,10 @@ export abstract class Architecture {
       this.box(red,0,3.74,0,5.63,.24,.26);
       this.box(ink,0,4.16,0,.68,1.02,.46);
       for(const side of [-1,1]) this.add(bead,gold,0,4.17,side*.23,.32,.32,.038);
+      const start=this.points.length;
       this.sweep(ink,4.97,0,7.24,.22,.69,.48);
       this.sweep(red,4.75,0,7.04,.27,.43,.43);
+      this.recordRoof(start);
       this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
       for(let j=-6;j<=6;j+=2) {
         const u=j/6;

@@ -13,6 +13,24 @@ const level=buildAscent(1),field=new Heightfield(level.terrain),paths=new Walkin
 const ford=level.solids.find(s=>s.tag==='ford-paving')!;
 const stones=level.solids.filter(s=>s.tag==='stepping-stone' && s.group===ford.group);
 
+it('covers the A4 porch outside the collision slab, not the open court',()=>{
+  const hall=level.solids.find(s=>s.tag==='temple-hall')!;
+  const roofs:T.Box3[]=[], forms=new Forms(true,roofs);
+  forms.solid(hall);
+  const mesh=forms.mesh(new T.MeshBasicMaterial({side:T.DoubleSide}));
+  const ray=new T.Raycaster(new T.Vector3(0,74.5,243.5),new T.Vector3(0,1,0));
+  const hit=ray.intersectObject(mesh)[0].point;
+  expect(hit.y).toBeCloseTo(81.16,1);
+  expect(hit.z).toBeLessThan(hall.box.min.z);
+  const eave=roofs.find(b=>b.containsPoint(hit)&&b.min.x<-21)!;
+  expect(eave.min.y).toBeGreaterThan(80.6);
+  expect(eave.min.z).toBeLessThanOrEqual(hall.box.min.z-2.3);
+  ray.ray.origin.z=236;
+  expect(roofs.some(b=>ray.ray.intersectsBox(b))).toBe(false);
+  expect(ray.intersectObject(mesh)).toHaveLength(0);
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
 it('caps both gate wings at the authored parapet without extending into the doorway',()=>{
   const gate=level.solids.find(s=>s.tag==='gate-door')!;
   const wings=level.solids.filter(s=>s.group===gate.group && (s.tag==='palisade' || s.tag==='grate'));
