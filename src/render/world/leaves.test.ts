@@ -34,6 +34,19 @@ it('sheds from dense crowns across cell seams, not from isolated trees or the cl
   mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
 });
 
+it('keeps red leaves out of summer stands and suppresses shedding above the snow line',()=>{
+  const level=makeTestLevel();level.terrain=terrainFromFn(-16,-16,1,33,33,()=>10);
+  level.decor=Array.from({length:5},(_,i)=>({kind:'maple',seed:i,id:i,tag:'summer',pos:{x:i,y:10,z:0},scale:1,yaw:0}));
+  const count=()=>{
+    const {mesh,update}=mapleLeaves(level);update(new T.Vector3(0,10,0),0);
+    mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();return mesh.count;
+  };
+  expect(count()).toBe(0);
+  for(const d of level.decor) d.kind='bamboo';
+  level.backdrop.snow={line:11,full:15};expect(count()).toBe(10);
+  level.backdrop.snow.line=9;expect(count()).toBe(0);
+});
+
 it('shares the same six hardwood variants and a single bounded wind buffer', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(-16,-16,1,40,40,(x,z) => x*.27+z*.06);

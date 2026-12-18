@@ -688,8 +688,8 @@ export const ABILITY = {
     burstRadius: 3.5, // m, needs a clear line from the burst point
     damage: 18, // the DIRECT hit (HitKind 'fire', `thrown`); not `heavy`
     poise: 25,
-    splashDamage: 11, // everyone else in the burst (`splash`): 3 charges on a clustered squad no longer kill four 40 HP blades (3 × 18) — the direct target dies, the rest are left for the sword. Was 18 for all: with an accurate bolt SPAM + all three cleared the gauntlet 5 of 15 (target ≤ 4)
-    splashPoise: 15,
+    splashDamage: 18, // everyone else in the burst (`splash`). MEASURED on 45 carry-over gauntlets (SPAM + all three): 11 / 15 → 21 clears, 18 / 25 → 15 clears (the gate: ≤ one third). A weaker splash leaves half-dead blades standing round a masher; the full burst does not help him. Kept as its own key so the direct hit and the splash can differ later
+    splashPoise: 25,
     knockback: 10, // m/s radially away from the burst point: the push-back
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player

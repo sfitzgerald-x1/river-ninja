@@ -14,7 +14,7 @@ function release(grove: Grove) {
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
-it.each(['cedar','pine','maple','blossom','bamboo'])('pairs all %s study stems with authored solids',kind=>{
+it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s study stems with authored solids',kind=>{
   const level=walkStudy(false,false,kind);
   const solids=level.solids.filter(s=>s.tag==='trunk');
   expect(level.decor.filter(d=>d.tag===kind).length).toBeGreaterThan(50);
@@ -22,6 +22,11 @@ it.each(['cedar','pine','maple','blossom','bamboo'])('pairs all %s study stems w
   const grove=new Grove(level);
   expect(grove.stems.length).toBe(solids.length);
   expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
+  if(kind==='summer') {
+    expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
+    expect(grove.meshes.some(m=>m.name==='summer-horizon')).toBe(true);
+  }
   release(grove);
 });
 
