@@ -28,7 +28,7 @@ import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../
 import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
-import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
+import { cancelInterval, claimTeleportLock, purgePredecessor, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
@@ -603,7 +603,10 @@ export class HollowRonin implements BossActor {
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
       }
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      purgePredecessor(this.squad, this); // (B-RESUME) a re-spawned group inherits nothing of the removed one
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();

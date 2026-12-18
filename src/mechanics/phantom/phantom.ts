@@ -181,6 +181,21 @@ export function reserveInterval(sq: Squad, ownerId: number, from: number, to: nu
 export function cancelInterval(sq: Squad, ownerId: number): void {
   intervals.get(sq)?.delete(ownerId);
 }
+/**
+ * (B-RESUME) A FRESH actor taking its squad finds a DIFFERENT member under its own id — its predecessor, removed by the
+ * game's resume (the unbeaten boss's whole group re-spawned from the same spawns): drop every claim keyed by that id so
+ * the fresh actor inherits nothing — melee / throw / climb tokens, ring slot, slash reservation, the squad's intervals,
+ * this module's teleport lock / priority and strike interval. Call BEFORE `join`.
+ */
+export function purgePredecessor(sq: Squad, self: { id: number }): void {
+  const prev = sq.members.get(self.id);
+  if (!prev || prev === (self as unknown)) return;
+  sq.release(self.id);
+  sq.cancelSlash(self.id);
+  sq.releaseIntervalsOf(self.id);
+  releaseTeleportLock(sq, self.id);
+  cancelInterval(sq, self.id);
+}
 /** May `id` land a strike at `at` (not within `spacing` of another owner's reserved window)? */
 export function intervalAllows(sq: Squad, id: number, at: number, spacing = 0.25): boolean {
   const m = intervals.get(sq);
@@ -638,7 +653,10 @@ export class PhantomActor implements EnemyActor {
         if (e.fortId === fortId) this.gateClosed = e.closed;
       });
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      purgePredecessor(this.squad, this); // (B-RESUME) a re-spawned group inherits nothing of the removed one
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();

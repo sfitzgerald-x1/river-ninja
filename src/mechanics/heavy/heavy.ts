@@ -484,7 +484,17 @@ export class HeavyActor implements EnemyActor {
     }
     this.now = ctx.time;
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
+      // inherits none of its tokens, slot, slash reservation or intervals
+      const prev = this.squad.members.get(this.id);
+      if (prev && prev !== (this as unknown)) {
+        this.squad.release(this.id);
+        this.squad.cancelSlash(this.id);
+        this.squad.releaseIntervalsOf(this.id);
+      }
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
