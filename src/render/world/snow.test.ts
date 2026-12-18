@@ -51,12 +51,14 @@ it('keeps both evergreen LODs and horizon in the snow band without tinting grass
   const dry=new Grove(level);
   expect(winter.meshes.map(m=>m.name)).toEqual(dry.meshes.map(m=>m.name));
   for(const grove of [winter,dry]) {
-    const names=new Set<string>();
+    const names=new Set<string>(), stamps=new Set<T.Texture>();
     for(const mesh of grove.meshes) {
       const material=mesh.material as T.MeshLambertMaterial;
       if(material.defines?.FROST) names.add(mesh.name);
+      if(material.map) stamps.add(material.map);
       mesh.dispose();
     }
+    expect(stamps.size).toBe(1);
     expect([...names].sort()).toEqual(grove===dry ? [] : ['bamboo-3-far','bamboo-3-near','bamboo-horizon','pine-3-far','pine-3-near','pine-horizon']);
     for(const g of new Set(grove.meshes.map(m=>m.geometry))) g.dispose();
     for(const m of new Set(grove.meshes.map(m=>m.material as T.Material))) m.dispose();

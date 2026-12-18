@@ -35,13 +35,15 @@ export function frost(material:T.MeshLambertMaterial | T.MeshBasicMaterial,backd
       .replace('#include <opaque_fragment>',`
         #ifdef INK_NEEDLE
           // Reuse the loaded pine's existing pooled ink, not another sampler.
-          float tuft=.65*wet.r+.35*wet.g;
+          float tuft=clamp(.41+1.72*(wet.r-.5)+.88*(wet.g-.5)+.23*inkPos.y,0.,1.);
         #else
           float tuft=smoothstep(.025,.31,diffuseColor.g);
         #endif
-        float drift=smoothstep(.06,.61,up)*smoothstep(.12,.57,tuft+.23*up);
-        vec3 ice=mix(vec3(.255,.361,.49),vec3(.98,.975,.93),clamp(.65*up+.5*tuft,0.,1.));
-        outgoingLight=mix(outgoingLight,ice,.94*snowAt(snowPos.y)*drift);
+        float drift=smoothstep(.06,.61,up)*smoothstep(.09,.76,tuft+.13*up);
+        // Preserve the loose needle strokes, with cooler ink in the hollows.
+        float paper=smoothstep(.29,1.,.84*tuft+.26*up);
+        vec3 ice=mix(vec3(.24,.345,.48),vec3(.98,.975,.93),paper);
+        outgoingLight=mix(outgoingLight,ice,.92*snowAt(snowPos.y)*drift);
         #include <opaque_fragment>`);
   };
 }

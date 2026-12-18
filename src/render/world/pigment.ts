@@ -548,8 +548,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             depth*=1.-surfaceMix.b*(.12+.54*slope+.21*shale);
             #ifdef WALKING_PATHS
               float trampled=mask*min(1.,.49+.33*wear+.23*tread+.25*track.g);
-              depth*=1.-.91*trampled;
-              paperInk*=1.-snow*trampled*(.39-.22*tooth);
+              depth*=1.-.96*trampled;
+              paperInk*=1.-snow*trampled*(.49-.22*tooth);
             #endif
           #else
             // A fine wet rim, even from below the torii. The dark fascia
