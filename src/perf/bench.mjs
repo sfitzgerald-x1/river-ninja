@@ -89,7 +89,7 @@ for (let run = 1; run <= runs; run++) {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, notes: window.__perf.probe.events.filter((e) => e.kind === 'note').map((e) => `${e.t.toFixed(0)} ms #${e.frame}: ${e.detail}`), gpu: window.__perf.gpu, warm: window.__perf.warm, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   closing = true;
   await browser.close();
@@ -106,6 +106,7 @@ for (let run = 1; run <= runs; run++) {
   console.log(`\n== ${r.label}  [${res.gpu}]  ${unlimited ? 'uncapped' : 'vsync'}  ${fmt(r.durationS)} s, ${f.frames} frames  (wall ${fmt((Date.now() - navStart) / 1000)} s)`);
   console.log(`load: module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
   const lv = res.level ?? {};
+  console.log(`notes: ${res.notes.slice(0, 8).join(' | ')}`);
   if (res.warm) console.log(`warm-up: ${fmt(res.warm.ms, 0)} ms, +${res.warm.programs} programs, ${res.warm.objects} objects`);
   if (lv.stress) console.log(`synthetic foliage: +${lv.stress.added} (${Object.entries(lv.stress.byKind).map(([k, v]) => `${k} ${v}`).join(', ')})`);
   console.log(`level: ${lv.decor} decor (${Object.entries(lv.byKind ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}), ${lv.solids} solids, ${lv.zones} zones, ${lv.actors} actors`);

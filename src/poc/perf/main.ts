@@ -36,10 +36,21 @@ if (warm) {
     const ready = (this as { ready?: Promise<void> }).ready ?? Promise.resolve();
     (this as { ready?: Promise<void> }).ready = ready.then(async () => {
       await frames(2);
+      // the forest kit (CC0 tree models) streams in after the level: wait for it (≤ 4 s) so its programs warm too.
+      // The game needs this as a world-renderer ready promise (proposed); here the private field is polled.
+      const tw = performance.now();
+      const hasTrees = () => {
+        const w = cap.world as unknown as { forest?: unknown; grove?: { trees?: unknown[] } } | null;
+        return !w || !!w.forest || !w.grove?.trees?.length;
+      };
+      while (!hasTrees() && performance.now() - tw < 4000) await frames(1);
+      const w = cap.world as unknown as { forest?: unknown; grove?: { trees?: unknown[] } } | null;
+      probe.note(`forest wait ${(performance.now() - tw).toFixed(0)} ms (forest ${w?.forest ? 'in' : 'missing'}, ${w?.grove?.trees?.length ?? 0} trees)`);
       const { renderer, scene: sc, three, post } = cap;
       if (!renderer || !sc || !three) return;
       perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)));
-      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs, ${perf.warm.objects} objects`);
+      await frames(3); // spawn after the GPU has drained the warm-up draw (everything unculled: ~40 ms of GPU work)
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw pass, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects`);
     });
   };
 }
@@ -52,7 +63,7 @@ const perf = {
   load: {} as Record<string, number>,
   csv: () => '',
   gpu: '',
-  warm: null as null | { ms: number; programs: number; objects: number },
+  warm: null as null | { ms: number; programs: number; drawPrograms: number; objects: number },
   level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;

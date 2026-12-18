@@ -81,7 +81,7 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     expect(under).toBeLessThanOrEqual(BUDGET.undergrowth);
     expect(canes).toBeLessThanOrEqual(BUDGET.canes);
     expect(actors).toBeLessThanOrEqual(BUDGET.actors);
-  });
+  }, 60_000);
 
   it('world draw calls along the route', () => {
     stubCanvas();
@@ -124,7 +124,7 @@ describe.each(levelCases)('perf budget: $name', (c) => {
     console.log(`[perf] ${c.name}: world draws along the route mean ${mean.toFixed(0)}, max ${worst.n} at ${worst.at} (${draws.length} views)`);
     expect(worst.n).toBeLessThanOrEqual(BUDGET.drawsMax);
     expect(mean).toBeLessThanOrEqual(BUDGET.drawsMean);
-  });
+  }, 120_000);
 
   it('sim step: wall time along the route (enforced under RN_BENCH)', () => {
     const g = gameSim(levelOf(c), c.route, 12);

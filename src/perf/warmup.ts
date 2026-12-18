@@ -9,8 +9,9 @@ import type * as THREE from 'three';
 
 export interface WarmStats {
   ms: number;
-  /** programs compiled by the warm-up */
+  /** programs compiled by the warm-up (compile pass + draw pass) */
   programs: number;
+  drawPrograms: number;
   objects: number;
 }
 
@@ -57,6 +58,7 @@ export async function warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
     restore();
   }
   await compiled;
+  const p1 = renderer.info.programs?.length ?? 0;
   // 2. one real draw of everything, through the game's own passes and targets (pipeline states, shadow depth programs)
   restore = exposeAll();
   try {
@@ -64,7 +66,8 @@ export async function warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, 
   } finally {
     restore();
   }
-  return { ms: performance.now() - t0, programs: (renderer.info.programs?.length ?? 0) - p0, objects };
+  const p2 = renderer.info.programs?.length ?? 0;
+  return { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects };
 }
 
 /** Resolve after `n` animation frames (let a renderer build what it creates lazily on its first sync). */
