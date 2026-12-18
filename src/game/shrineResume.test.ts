@@ -12,7 +12,10 @@ import { createCombatKit } from '../mechanics/combat';
 import { createPlayer } from '../mechanics/player';
 import { BossFights, ShrineTracker, resolveResumePose, resumePoint, shrinesOf } from './resume';
 import { RunTracker } from './run';
-import { RunStore, applySaveToLevel, type RunSave, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, type LockManagerLike, type RunSave, type SaveStorage } from './runSave';
+
+/** A lock manager that always grants (and holds until the test ends). */
+const grantAll: LockManagerLike = { request: (_n, _o, cb) => Promise.resolve(cb({})) };
 
 const SHRINE: Checkpoint = { id: 7, pos: { x: 0, y: 0, z: 0 }, shrine: true, name: 'Sakura clearing shrine', yaw: Math.PI / 2 };
 
@@ -36,10 +39,6 @@ class Mem implements SaveStorage {
   getItem = (k: string) => this.map.get(k) ?? null;
   setItem = (k: string, v: string) => void this.map.set(k, v);
   removeItem = (k: string) => void this.map.delete(k);
-  get length() {
-    return this.map.size;
-  }
-  key = (i: number) => [...this.map.keys()][i] ?? null;
 }
 
 type P = ReturnType<typeof createPlayer>;
@@ -112,13 +111,14 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
     expect(v.time).toBeGreaterThan(before + 2.2 - 1e-6); // the clock ran through the death beat
   });
 
-  it('reach → save → reload → resume at the shrine with the timer continuing from the saved time', { timeout: 30_000 }, () => {
+  it('reach → save → reload → resume at the shrine with the timer continuing from the saved time', { timeout: 30_000 }, async () => {
     const mem = new Mem();
     const key = { level: 'test', seed: 0 };
     const level = shrineLevel();
     const g = boot(level);
-    const store = new RunStore(mem, key, false, null); // (no locks: the single-writer fallback)
+    const store = new RunStore(mem, key, false, grantAll); // this tab holds the writer lock
     store.load();
+    expect(await store.acquire()).toBe('writer');
     walkToShrine(g);
     for (let i = 0; i < 60; i++) step(g, ['forward']);
     const r = g.run.snapshot();
@@ -130,7 +130,7 @@ describe('resume shrines, end to end (a level with a shrine: true checkpoint)', 
 
     // reload: a new page, a fresh level and sim
     const level2 = shrineLevel();
-    const store2 = new RunStore(mem, key, false, null);
+    const store2 = new RunStore(mem, key, false, grantAll);
     const saved = store2.load()!;
     expect(saved).toMatchObject({ shrine: SHRINE.id, time: r.time });
     applySaveToLevel(level2, saved);

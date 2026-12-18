@@ -139,7 +139,10 @@ export interface LockManagerLike {
   request(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
 }
 
-export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'single' | 'gone';
+export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'gone';
+/** Why a page is read-only: another tab holds the lock, or this browser cannot give the guarantee (no Web Locks, or the
+ *  lock manager failed). */
+export type ReaderReason = 'other-tab' | 'unsupported';
 
 /**
  * The run save for one level + seed, with ONE writer at a time (no cross-tab merging: localStorage has no
@@ -155,7 +158,8 @@ export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'single' 
  * - release() (pagehide) ends this document's store for good (`gone`): no more writes, and a lock grant that arrives
  *   after it is handed straight back and ignored. A document restored from the bfcache is never resumed: the game
  *   reloads it, and the fresh page reads the key and asks for the lock like any new page.
- * - No navigator.locks: `single`, a best-effort single writer (load, save, clear; no cross-tab guarantee).
+ * - FAIL CLOSED: no navigator.locks, or any lock failure (a synchronous throw, a rejection): the page still loads the save
+ *   (resume works) but is read-only (`reader`, reason 'unsupported'); every route to read-only calls `onReader`.
  * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; ordering is
  *   the record's monotonic `rev`, never the wall clock; storage / lock failures never throw. Keys other than this
  *   level + seed's are never touched.
@@ -170,8 +174,9 @@ export class RunStore {
   /** ?newrun / New run asked for before the lock was granted: done when it is. */
   private newRunPending = false;
   private releaseLock: (() => void) | null = null;
-  /** The lock was not available: another tab is the writer. */
-  onReader: (() => void) | null = null;
+  /** This page became read-only (once): another tab is the writer, or this browser cannot guarantee one writer. */
+  onReader: ((reason: ReaderReason) => void) | null = null;
+  readerReason: ReaderReason | null = null;
   /** The save changed between this page's boot read and getting the lock. */
   onConflict: (() => void) | null = null;
 
@@ -181,7 +186,7 @@ export class RunStore {
     readonly practice: boolean,
     private readonly locks: LockManagerLike | null = null,
   ) {
-    this.role = practice || !storage ? 'practice' : locks ? 'pending' : 'single';
+    this.role = practice || !storage ? 'practice' : 'pending'; // pending: read-only until the lock says otherwise
   }
 
   get name(): string {
@@ -190,7 +195,7 @@ export class RunStore {
 
   /** May this tab write right now? */
   get active(): boolean {
-    return (this.role === 'writer' || this.role === 'single') && !this.closed;
+    return this.role === 'writer' && !this.closed;
   }
 
   private get(): string | null {
@@ -228,44 +233,68 @@ export class RunStore {
     return s;
   }
 
-  /** Ask for the writer lock, once per document. Resolves with the role. */
+  /** The one route to read-only (from `pending` only): records why and calls onReader once. */
+  private toReader(reason: ReaderReason): void {
+    if (this.role !== 'pending') return;
+    this.role = 'reader';
+    this.readerReason = reason;
+    try {
+      this.onReader?.(reason);
+    } catch {
+      /* a notice failing must not leave the store half-switched */
+    }
+  }
+
+  /** Ask for the writer lock, once per document. Resolves with the role; never rejects. */
   acquire(): Promise<StoreRole> {
-    if (this.role !== 'pending' || this.requested || !this.locks) return Promise.resolve(this.role);
+    if (this.role !== 'pending' || this.requested) return Promise.resolve(this.role);
     this.requested = true;
+    if (!this.locks) {
+      this.toReader('unsupported'); // no Web Locks: resume, but never write (fail closed)
+      return Promise.resolve(this.role);
+    }
     return new Promise<StoreRole>((resolve) => {
-      this.locks!.request(this.name, { ifAvailable: true }, (lock) => {
-        // a grant after release() (pagehide) belongs to a document that is going away: hand it back, take nothing
-        if (this.role !== 'pending') {
-          resolve(this.role);
-          return;
-        }
-        if (!lock) {
-          this.role = 'reader';
-          this.onReader?.();
-          resolve(this.role);
-          return;
-        }
-        if (this.newRunPending) {
-          this.newRunPending = false;
-          this.wipe();
-        } else {
-          const now = parseSave(this.get(), this.key);
-          if ((now ? serializeSave(now) : null) !== this.bootPick) {
-            // the previous writer flushed after this page read the save: never overwrite it
-            this.role = 'reader';
-            this.onConflict?.();
+      const failed = () => {
+        this.toReader('unsupported'); // any lock failure: read-only, with the notice
+        resolve(this.role);
+      };
+      let req: Promise<unknown>;
+      try {
+        req = this.locks!.request(this.name, { ifAvailable: true }, (lock) => {
+          // a grant after release() (pagehide) belongs to a document that is going away: hand it back, take nothing
+          if (this.role !== 'pending') {
             resolve(this.role);
-            return; // the lock goes straight back (for the reloaded page)
+            return;
           }
-        }
-        this.role = 'writer';
-        resolve(this.role);
-        // hold the lock until release() (pagehide) or the page goes away
-        return new Promise<void>((done) => (this.releaseLock = done));
-      }).catch(() => {
-        if (this.role === 'pending') this.role = 'reader'; // the lock manager failed: never write without the guarantee
-        resolve(this.role);
-      });
+          if (!lock) {
+            this.toReader('other-tab');
+            resolve(this.role);
+            return;
+          }
+          if (this.newRunPending) {
+            this.newRunPending = false;
+            this.wipe();
+          } else {
+            const now = parseSave(this.get(), this.key);
+            if ((now ? serializeSave(now) : null) !== this.bootPick) {
+              // the previous writer flushed after this page read the save: never overwrite it
+              this.role = 'reader';
+              this.readerReason = 'other-tab';
+              resolve(this.role);
+              this.onConflict?.();
+              return; // the lock goes straight back (for the reloaded page)
+            }
+          }
+          this.role = 'writer';
+          resolve(this.role);
+          // hold the lock until release() (pagehide) or the page goes away
+          return new Promise<void>((done) => (this.releaseLock = done));
+        });
+      } catch {
+        failed(); // a synchronous throw from request()
+        return;
+      }
+      Promise.resolve(req).catch(failed); // an asynchronous rejection
     });
   }
 

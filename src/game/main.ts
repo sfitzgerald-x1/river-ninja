@@ -22,7 +22,7 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
 import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePoint, shrinesOf } from './resume';
-import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type RunSave, type SavedPose, type SaveStorage } from './runSave';
+import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
@@ -248,7 +248,7 @@ function playerSpawn(reason: 'start' | 'respawn'): void {
       if (pt.name) toast(pt.name);
     }
     runLive = true;
-    if (store.role === 'reader') readerNotice();
+    if (store.role === 'reader') readerNotice(store.readerReason);
     hideBootVeil();
   }
   awaitingStart = false;
@@ -312,16 +312,22 @@ bindPageLifecycle(window, store, () => writeSave(), () => location.reload());
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') writeSave();
 });
-const readerNotice = () =>
-  toast(NEW_RUN ? 'A new run here, but another tab holds this run: progress here isn’t saved' : 'This run continues in another tab; progress here isn’t saved');
+const readerNotice = (reason: ReaderReason | null) =>
+  toast(
+    reason === 'unsupported'
+      ? 'Progress isn’t saved in this browser'
+      : NEW_RUN
+        ? 'A new run here, but another tab holds this run: progress here isn’t saved'
+        : 'This run continues in another tab; progress here isn’t saved',
+  );
 // (the lock answers during loading, behind the boot veil: show the notice once the run starts)
-store.onReader = () => runLive && readerNotice();
+store.onReader = (reason) => runLive && readerNotice(reason);
 store.onConflict = () => {
   // the previous writer saved after this page read the save: start again from the newest one (before the run starts)
   if (!runLive) location.reload();
   else toast('This run moved on in another tab; progress here isn’t saved');
 };
-void store.acquire();
+store.acquire().catch(() => undefined); // (never rejects: every lock failure turns read-only with the notice)
 
 /** Reach check, once per step: a living, grounded player within 4 m of a shrine, outside any boss fight. */
 function stepShrines(): void {

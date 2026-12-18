@@ -245,18 +245,63 @@ describe('run save', () => {
     expect(resumeOf(mem)).toBeNull();
   });
 
-  it('no navigator.locks: a best-effort single writer (load, save, clear)', async () => {
+  it('no navigator.locks fails closed: the save still loads (resume works) but is never written or cleared', async () => {
+    // the reviewer repro: A at 100 s, B loads, A at 140 s, B would save 101 s; then A's victory clear and B resurrecting
     const mem = new MemStorage();
-    const { store, role } = await page(mem, null);
-    expect(role).toBe('single');
-    expect(store.write(fresh0())).toBe(true);
-    expect(resumeOf(mem)?.time).toBe(11);
-    expect(store.finish()).toBe(true);
-    expect(resumeOf(mem)).toBeNull();
-    const fresh = new RunStore(mem, KEY, false, null);
-    expect(fresh.active).toBe(true); // writable at once (no lock to wait for)
-    expect(fresh.clear(false)).toBe(true);
-    expect(fresh.write(fresh0({ time: 2 }))).toBe(true);
+    mem.map.set(saveKey(KEY), serializeSave(sample({ time: 100 })));
+    const reasons: string[] = [];
+    const a = new RunStore(mem, KEY, false, null);
+    a.onReader = (r) => void reasons.push(`A ${r}`);
+    expect(a.load()?.time).toBe(100); // resume works
+    const b = new RunStore(mem, KEY, false, null);
+    b.onReader = (r) => void reasons.push(`B ${r}`);
+    expect(b.load()?.time).toBe(100);
+    expect(a.active).toBe(false); // read-only even before acquire() answers
+    expect(await a.acquire()).toBe('reader');
+    expect(await b.acquire()).toBe('reader');
+    expect(reasons).toEqual(['A unsupported', 'B unsupported']); // the "not saved in this browser" notice
+    mem.writes = 0;
+    expect(a.write(sample({ time: 140 }))).toBe(false);
+    expect(b.write(sample({ time: 101 }))).toBe(false);
+    expect(a.finish()).toBe(false);
+    expect(b.clear(false)).toBe(false);
+    expect(b.write(sample({ time: 102 }))).toBe(false);
+    expect(mem.writes).toBe(0);
+    expect(resumeOf(mem)?.time).toBe(100);
+  });
+
+  it('every lock failure turns read-only with the notice; acquire() never rejects', async () => {
+    for (const [what, locks] of [
+      ['sync throw', { request: () => { throw new Error('SecurityError'); } }],
+      ['async rejection', { request: () => Promise.reject(new Error('AbortError')) }],
+      ['a late rejection that never calls back', { request: (_n: string, _o: unknown, cb: (l: unknown) => unknown) => Promise.resolve().then(() => { throw new Error('x'); }).finally(() => void cb) }],
+    ] as [string, LockManagerLike][]) {
+      const mem = new MemStorage();
+      mem.map.set(saveKey(KEY), serializeSave(sample({ time: 50 })));
+      const s = new RunStore(mem, KEY, false, locks);
+      let notices = 0;
+      s.onReader = (r) => {
+        expect(r).toBe('unsupported');
+        notices++;
+      };
+      expect(s.load()?.time).toBe(50);
+      await expect(s.acquire()).resolves.toBe('reader');
+      expect(notices, what).toBe(1);
+      expect(s.readerReason).toBe('unsupported');
+      expect(s.write(sample({ time: 60 }))).toBe(false);
+      expect(s.clear(false)).toBe(false);
+      expect(s.finish()).toBe(false);
+      expect(resumeOf(mem)?.time).toBe(50);
+    }
+    // a lock held elsewhere: read-only for the other reason
+    const locks = new FakeLocks();
+    const mem = new MemStorage();
+    await page(mem, locks);
+    const r = new RunStore(mem, KEY, false, locks);
+    let reason = '';
+    r.onReader = (x) => void (reason = x);
+    expect(await r.acquire()).toBe('reader');
+    expect(reason).toBe('other-tab');
   });
 
   it('practice starts never read or write the save', async () => {
@@ -303,8 +348,6 @@ describe('run save', () => {
     const none = new RunStore(null, KEY, false);
     expect(none.load()).toBeNull();
     expect(none.write(sample())).toBe(false);
-    const failing = new RunStore(new MemStorage(), KEY, false, { request: () => Promise.reject(new Error('locks off')) });
-    expect(await failing.acquire()).toBe('reader'); // no guarantee: never write
   });
 
   it('a victory (RunTracker) in the writer clears the save', async () => {
