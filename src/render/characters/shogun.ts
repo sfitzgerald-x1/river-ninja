@@ -171,7 +171,7 @@ export function drawShogun(c: Ctx, v: CharacterView, q: BossPose) {
   for (const side of [-1, 1]) {
     c.save();
     c.scale(side, 1);
-    foot(c, 34 + side * step * 9, step ? Math.min(0, side * cos(v.animTime * 5) * 6) : 0, [side * x + 7, y + 22]);
+    foot(c, 34 + step * 9, v.anim === 'walk' ? Math.min(0, side * cos(v.animTime * 5) * 6) : 0, [side * x + 7, y + 22]);
     c.restore();
   }
   c.translate(x, y);

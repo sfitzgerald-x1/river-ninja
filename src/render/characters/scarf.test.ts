@@ -36,6 +36,30 @@ function advance(s: Scarf, v: CharacterView, dt: number) {
   return v.pos.x + neck[0] - s.points.at(-1)![0];
 }
 
+describe('low-body poses', () => {
+  it.each(['idle', 'throw', 'hurt', 'sneak', 'crouch', 'slide', 'swipe'] as const)(
+    'keeps the hood and scarf on the lowered neck during %s without moving the feet', (anim) => {
+      const v = runner();
+      v.anim = anim;
+      v.aim = { x: 0, y: -1 };
+      v.height = 30;
+      v.vel.x = 0;
+      const scarf = new Scarf();
+      for (let i = 0; i <= 10; i++) {
+        v.animTime = i / 10;
+        v.animProgress = i / 10;
+        const pose = ninjaPose(v);
+        const neck = neckOffset(pose, v.facing);
+        expect(neck[1] - 19).toBeGreaterThanOrEqual(-v.height);
+        expect(pose.nearArm[3] - 2).toBeGreaterThanOrEqual(-v.height);
+        expect(Math.max(pose.nearLeg[3], pose.farLeg[3])).toBe(-1);
+        scarf.advance(v, neck, 1 / 60);
+        expect(scarf.points[0]).toEqual([v.pos.x + pose.neck[0], v.pos.y + pose.neck[1]]);
+      }
+    },
+  );
+});
+
 describe('scarf secondary motion', () => {
   it.each([30, 60, 144])('streams at %i Hz and settles behind the new facing', (fps) => {
     const v = runner(),
