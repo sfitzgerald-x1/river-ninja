@@ -207,7 +207,9 @@ const toDescent = (w: Court) => {
 describe('E8 3: the descent — swept, re-validated at touchdown, a standable top is ground, a 2.5 s deadline', () => {
   it('ten real pursuits (sprint / sprint + jumps) starting within 0.7 m of her descent axis: 0 frames where her own step overlaps him; grounded within the deadline + one descent', () => {
     const rows: string[] = [];
-    const limit = EMPRESS_DEADLINE + 0.3 + 0.3; // the deadline + a short glide + one descent
+    // E9: a pursuer that stays within 2 m of every column she would touch down on keeps her up — at 4.0 s she casts from
+    // the air (the descent ends either way: landed, or a new charge)
+    const limit = 4.0 + dt;
     for (let k = 0; k < 10; k++) {
       const w = start('fan');
       for (let i = 0; i < 900 && act(w) !== 'cast'; i++) {
@@ -249,7 +251,7 @@ describe('E8 3: the descent — swept, re-validated at touchdown, a standable to
         }
         return { frames, selfOverlap, solid, grounded: act(w) !== 'descend' };
       })();
-      rows.push(`${jumper ? 'jump' : 'sprint'} from ${r} m @ ${Math.round((ang * 180) / Math.PI)}°: ${res.frames} f, self-overlap ${res.selfOverlap}, solid ${res.solid}`);
+      rows.push(`${jumper ? 'jump' : 'sprint'} from ${r} m @ ${Math.round((ang * 180) / Math.PI)}°: ${res.frames} f → ${act(w) === 'charge' ? 'air cast' : 'landed'}, self-overlap ${res.selfOverlap}, solid ${res.solid}`);
       expect(res.grounded).toBe(true);
       expect(res.frames * dt).toBeLessThanOrEqual(limit);
       expect(res.selfOverlap + res.solid).toBe(0);

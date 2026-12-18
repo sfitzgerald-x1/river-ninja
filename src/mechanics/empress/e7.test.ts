@@ -143,7 +143,8 @@ describe('E7 4: the descent is bounded and never overlaps', () => {
       rows.push(`under her: ${JSON.stringify(r)}`);
       console.log(rows.at(-1));
       expect(r.grounded).toBe(true);
-      expect(r.frames * dt).toBeLessThanOrEqual(2.5);
+      // E9: a body that keeps under her (≤ 2 m at every touchdown) never gets her down: at 4.0 s she casts from the air
+      expect(r.frames * dt).toBeLessThanOrEqual(4.0 + dt);
       expect(r.overlap + r.solid + r.bad).toBe(0);
       expect(r.anims).toEqual(['levitate']);
     }
@@ -154,7 +155,7 @@ describe('E7 4: the descent is bounded and never overlaps', () => {
       rows.push(`sprinter: ${JSON.stringify(r)}`);
       console.log(rows.at(-1));
       expect(r.grounded).toBe(true);
-      expect(r.frames * dt).toBeLessThanOrEqual(2.5);
+      expect(r.frames * dt).toBeLessThanOrEqual(4.0 + dt); // E9: down, or casting again from the air at 4.0 s
       expect(r.overlap + r.solid + r.bad).toBe(0);
     }
     // (c) a slab at y 1 … 1.3 under her, added after take-off
@@ -249,7 +250,7 @@ describe('E7 6 / 7: cues', () => {
     const casts = w.events('throw', (p) => p.ownerId === w.empress.id);
     const cues = w.events('enemyTelegraph', (p) => p.enemyId === w.empress.id && p.kind === 'fire').map((e) => [Math.round(e.time / dt), +(e.p.duration as number).toFixed(3)]);
     console.log(`E7 7: fire cues [frame, duration] ${JSON.stringify(cues)}; bolts thrown ${casts.length}`);
-    expect(cues.some(([, d]) => Math.abs((d as number) - 0.4) < 1e-6)).toBe(true);
+    expect(cues.some(([, d]) => Math.abs((d as number) - (0.4 + dt)) < 1e-3)).toBe(true); // E9: the real time to the staged commit
   });
 });
 

@@ -84,6 +84,8 @@ export const EMPRESS_AI = {
   bodyMargin: 0.1, // m: E8 (a) her own step stops this short of contact with a living body
   touchCheck: 0.5, // m: E8 (b) in the last metres of a descent the column is re-validated (rise + re-plan once)
   descentDeadline: 2.5, // s: E8 (d) after the descent began she commits to the best column found and comes down there
+  airRecastAt: 4.0, // s: E9 not down this long after the descent began → she glides toward her post and casts from the air
+  airGlideMax: 1.0, // s: that glide's longest leg before the cast
   commitRadius: 4, // m: the deadline's search round her
   landClear: 0.2, // m kept between her body and another's when she lands
   stuckDash: 1.0, // s without progress toward her band → she dashes out / hops
@@ -229,7 +231,10 @@ export class EmpressActor implements BossActor {
   /** B7: the last bossPhase emitted (0 = none this engagement). */
   private phaseSent: 0 | 1 | 2 = 0;
   /** B4: the release decided this step, committed at the start of the next update (after this step's hits resolve). */
-  private pendingRelease: { pat: Pattern; P: Vec3 } | null = null;
+  /** The staged release and the sim tick (ctx.time) on which it was DECIDED (E9: the break cutoff is that tick). */
+  private pendingRelease: { pat: Pattern; P: Vec3; at: number } | null = null;
+  /** E9: his death silences her until the encounter restarts (no new fire, damage or cue of hers). */
+  private silenced = false;
   /** E7: the release made this step (its bolts / effects), undone by a breaking hit or his death on the same step. */
   /** E8: a poise break after the release was committed — the cast stands; she descends and staggers on landing. */
   private staggerOnLanding = false;
@@ -270,7 +275,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0 };
+  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -364,6 +369,7 @@ export class EmpressActor implements BossActor {
   private engage(ctx: SimContext): void {
     if (this.engaged || this.dead) return;
     this.engaged = true;
+    this.silenced = false;
     this.stats.engagements++;
     this.takeToken();
     this.lostRingDone = false;
@@ -449,6 +455,7 @@ export class EmpressActor implements BossActor {
    * nearest solid round its centre (16 directions, knee to chest height), so no burning ground lies behind a wall.
    */
   private ignite(ctx: SimContext, pos: Vec3, radius: number): number | null {
+    if (this.silenced) return null;
     let r = radius;
     for (let k = 0; k < 16 && r > 0.3; k++) {
       const f = forwardFromYaw((k * Math.PI) / 8);
@@ -520,7 +527,7 @@ export class EmpressActor implements BossActor {
     // E7 / E8: latched against him: anything of his that is not a BLADE — a shuriken, his Fire bolt or its burst, a burn
     // tick of his fire — is burned / refused (no damage, no engage); only a blade hit ends the latch
     if (this.latched !== null && !this.engaged && p && hit.attackerId === p.id) {
-      if (isThrownHit(hit) || hit.kind === 'fire') {
+      if (!isBladeHit(hit)) {
         this.stats.deflected++;
         return NO_HIT;
       }
@@ -566,7 +573,7 @@ export class EmpressActor implements BossActor {
     // on which her release is DECIDED (E8: the release is STAGED — nothing of it exists until it is committed at the start
     // of her next update; from that commit step on, the cast HAS HAPPENED and hits are ordinary hits)
     const his = !!p && hit.attackerId === p.id;
-    if (this.breakable() && his) {
+    if (this.breakable(ctx) && his) {
       const m = hit as MechanicsHitInfo;
       if (hit.kind === 'shuriken') this.shurikenHits++;
       else if (hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true) this.shurikenHits += 2;
@@ -581,10 +588,10 @@ export class EmpressActor implements BossActor {
       if (this.poise <= 0) {
         this.poise = 0;
         this.stats.staggers++;
-        if (this.breakable()) {
+        if (this.breakable(ctx)) {
           // E8: a poise break during a levitation IS a broken cast (same path: 'fall', then the stun from her landing)
           this.breakCast(ctx);
-        } else if (this.act === 'cast' || this.act === 'descend') {
+        } else if (this.act === 'cast' || this.act === 'descend' || (this.act === 'charge' && this.pendingRelease)) {
           // the release was committed: the cast stands (no rollback) — no second pattern; she descends, then staggers
           this.castQueue = [];
           this.staggerOnLanding = true;
@@ -658,9 +665,38 @@ export class EmpressActor implements BossActor {
     deliverHit(ctx, this, makeHit(p, this, { kind: DROP_HIT_KIND, damage: n.directDamage, knockback: 0, heavy: true, poiseDamage: n.directPoise, from: { ...p.pos } }));
   }
 
-  /** E8: can a hit still break her cast? Rising or charging — incl. the step her release is decided (staged, not out). */
-  private breakable(): boolean {
-    return this.act === 'rise' || this.act === 'charge';
+  /** E9: would this update reset the encounter (checked before a staged release is committed)? */
+  private resetDue(ctx: SimContext): boolean {
+    if (!this.engaged || this.silenced) return true;
+    const p = ctx.player;
+    if (!p || !p.alive()) return true;
+    if (this.respawned || (!!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > EMPRESS_AI.respawnJump)) return true;
+    const c = this.court;
+    const inCourt = p.pos.x >= c.min.x - 1 && p.pos.x <= c.max.x + 1 && p.pos.z >= c.min.z - 1 && p.pos.z <= c.max.z + 1;
+    if (distXZ(p.pos, this.post) > EMPRESS.leash && !inCourt) return true;
+    return !this.reachable && ctx.time < this.reachCheckAt && this.unreachT + ctx.dt >= EMPRESS_AI.unreachReset - 1e-9;
+  }
+  private silence(ctx: SimContext): void {
+    if (this.dead) return;
+    this.silenced = true;
+    this.pendingRelease = null;
+    this.castQueue = [];
+    this.effects.length = 0;
+    for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
+    this.boltProj.clear();
+    this.bolts.clear();
+    void ctx;
+  }
+
+  /**
+   * E8 / E9: can a hit still break her cast? Rising or charging up to and INCLUDING the sim tick on which her release is
+   * decided. The cutoff is a tick boundary, never "has her update run yet": on any later tick the release is already
+   * decided — a hit that arrives before her update on the next tick is an ordinary hit, and the release is still
+   * published at that update.
+   */
+  private breakable(ctx: SimContext): boolean {
+    if (this.act !== 'rise' && this.act !== 'charge') return false;
+    return !this.pendingRelease || ctx.time <= this.pendingRelease.at + 1e-9;
   }
 
   private levitating(): boolean {
@@ -710,6 +746,9 @@ export class EmpressActor implements BossActor {
           this.boltLanded(this.liveCtx ?? ctx, e.pos);
         }),
         ctx.events.on('fireZoneEnd', (e) => void this.myPatches.delete(e.id)),
+        // E9: his death (synchronously, whatever the actor order): her live bolts are cut, her staged release dropped, and
+        // nothing new of hers — ignition, damage, cue — is published until the encounter restarts
+        ctx.events.on('playerDied', () => this.silence(this.liveCtx ?? ctx)),
         // (c) a committed drop attack: its dive column through her RAISED body strikes her when the dive gets there
         ctx.events.on('dropStart', (e) => this.onDropStart(this.liveCtx ?? ctx, e)),
       );
@@ -717,8 +756,9 @@ export class EmpressActor implements BossActor {
     this.liveCtx = ctx;
     this.phys = ctx.physics;
     this.installGate(ctx);
-    // E8: the release DECIDED last step is COMMITTED now, before anything else of hers moves — last step's hits, his death,
-    // a reset or her defeat have all resolved against a cast that was still charging (a break simply dropped it)
+    // E8 / E9: the release DECIDED last tick is COMMITTED now, before anything else of hers moves — unless a reset is due
+    // this step (leash, his death / respawn, the unreachable reset): resets resolve FIRST and cancel it unpublished
+    if (this.pendingRelease && this.resetDue(ctx)) this.pendingRelease = null;
     if (this.pendingRelease) this.commitRelease(ctx);
     this.squad!.join(this);
     this.fire.update(ctx);
@@ -880,8 +920,12 @@ export class EmpressActor implements BossActor {
       this.finalChecked = false;
       this.committed = false;
       this.col = null;
+      this.airGlide = false;
     }
   }
+  /** E9 (b): past airRecastAt she glides toward her post at hover height and re-casts from the air. */
+  private airGlide = false;
+  private airGlideT = 0;
   private descT = 0;
   /** E8: time since the descent began (the 2.5 s deadline), the vertical leg's start height, its landing column. */
   private descAge = 0;
@@ -966,6 +1010,24 @@ export class EmpressActor implements BossActor {
    */
   private descendStep(ctx: SimContext): void {
     this.descAge += ctx.dt;
+    // E9 (b): she never has to land — not down airRecastAt s after the descent began, she glides toward her post at hover
+    // height and casts again from the air (a full charge and tell); after that cast she tries to come down again
+    if (!this.airGlide && this.descAge >= EMPRESS_AI.airRecastAt - 1e-9) {
+      this.airGlide = true;
+      this.airGlideT = 0;
+      this.col = null;
+      this.glideTo = { ...this.post };
+    }
+    if (this.airGlide) {
+      this.airGlideT += ctx.dt;
+      if (this.glideTo && this.airGlideT < EMPRESS_AI.airGlideMax - 1e-9) {
+        const before = { ...this.pos };
+        this.glideStep(ctx, true);
+        if (this.glideTo && distXZ(before, this.pos) > 1e-6) return;
+      }
+      this.airCast(ctx);
+      return;
+    }
     if (!this.committed && this.descAge >= EMPRESS_AI.descentDeadline - 1e-9) this.commitColumn(ctx);
     if (this.glideTo) {
       this.glideStep(ctx);
@@ -1025,6 +1087,19 @@ export class EmpressActor implements BossActor {
         }
       }
     }
+    // E9 (a): the column is validated ON THE STEP SHE WOULD TOUCH DOWN, on every attempt (after a retry, after the
+    // deadline): ≥ glideClear m from every living body, dry, unburnt, in her court, standable — else she rises back to her
+    // hover height and re-plans (she never accepts a known-bad floor)
+    if (t >= 1 - 1e-9 && !this.touchOk(ctx, col)) {
+      this.stats.touchdownsRefused++;
+      this.col = null;
+      this.finalChecked = false;
+      this.startGlide(ctx);
+      if (!this.glideTo) this.glideTo = { x: this.pos.x, y: col.y, z: this.pos.z }; // up again where she is
+      this.glideRetries = Math.max(this.glideRetries, 1);
+      this.glideStep(ctx);
+      return;
+    }
     this.descT += ctx.dt;
     this.baseY = col.y;
     this.levH = next.y - col.y;
@@ -1046,6 +1121,38 @@ export class EmpressActor implements BossActor {
   }
   private holdStill(): void {
     this.vel = { x: 0, y: 0, z: 0 };
+  }
+
+  /** E9 (b): a new cast from the air — an ordinary charge with its full tell, the pattern by her usual rules. */
+  private airCast(ctx: SimContext): void {
+    this.airGlide = false;
+    this.glideTo = null;
+    this.descAge = 0;
+    const P = this.perceived ?? this.lastKnown ?? this.pos;
+    const n = this.phase() === 2 ? 2 : 1;
+    const patterns: Pattern[] = [];
+    for (let i = 0; i < n; i++) patterns.push(this.unreachT >= EMPRESS_AI.unreachAnswer ? 'fan' : this.pickPattern());
+    const first = this.silenced || !this.engaged ? null : this.choose(ctx, patterns[0], P);
+    const charge = this.phase() === 2 ? 1.6 : EMPRESS.levitate.charge;
+    const landAt = ctx.time + charge + FIXED_DT + (first ? this.landDelay(first, P) : 0);
+    if (!first || !this.mayLand('cast', landAt - 0.05, landAt + 0.05)) {
+      this.setAct('descend'); // nothing to cast now: another descent (and, failing that, another try in airRecastAt s)
+      return;
+    }
+    this.land('cast', landAt - 0.05, landAt + 0.05);
+    this.castQueue = [first, ...patterns.slice(1)];
+    this.castTarget = { ...P };
+    this.shurikenHits = 0;
+    const g = this.columnBelow(ctx, this.pos.x, this.pos.z, this.pos.y);
+    this.baseY = g ? g.y : Math.min(this.baseY, this.pos.y);
+    this.levH = this.pos.y - this.baseY;
+    this.levTarget = this.levH;
+    this.charge = charge;
+    this.recast = true;
+    this.holdCue = false;
+    this.stats.airCasts++;
+    this.setAct('charge');
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: this.pos.x, y: this.baseY, z: this.pos.z }, kind: 'fire', duration: charge + FIXED_DT });
   }
 
   /** (d) the deadline: the best column within commitRadius m (dry, unburnt, in court, reachable) by body clearance. */
@@ -1122,12 +1229,27 @@ export class EmpressActor implements BossActor {
         }
       }
     if (!best && this.glideTargetOk(ctx, this.post, hoverY)) best = { ...this.post };
+    if (!best) {
+      // E9: nothing near (deep water all round her, say): the nearest valid column anywhere in her court (2 m grid)
+      let bd = Infinity;
+      const c = this.courtRect;
+      for (let x = c.x0 + 1; x < c.x1; x += 2)
+        for (let z = c.z0 + 1; z < c.z1; z += 2) {
+          const d = Math.hypot(x - this.pos.x, z - this.pos.z);
+          if (d >= bd) continue;
+          const q = this.columnBelow(ctx, x, z, hoverY);
+          if (q && this.glideTargetOk(ctx, q, hoverY)) {
+            bd = d;
+            best = q;
+          }
+        }
+    }
     this.glideTo = best;
     this.col = null;
     if (best) this.stats.glides++;
   }
   /** The glide: up to her hover height, then across at it, at her dash speed, swept every step; then the descent there. */
-  private glideStep(ctx: SimContext): void {
+  private glideStep(ctx: SimContext, air = false): void {
     const to = this.glideTo!;
     const speed = EMPRESS.dash.distance / EMPRESS.dash.time;
     const hoverY = Math.max(this.baseY + this.levTarget, Math.min(this.pos.y, this.baseY + this.levTarget));
@@ -1145,9 +1267,9 @@ export class EmpressActor implements BossActor {
     const d = distXZ(this.pos, to);
     const st = Math.min(d, speed * ctx.dt);
     const next = { x: this.pos.x + ((to.x - this.pos.x) / (d || 1)) * st, y: this.pos.y, z: this.pos.z + ((to.z - this.pos.z) / (d || 1)) * st };
-    if (!ctx.physics.isFree(this.standBox(next)) || this.selfBlocked(ctx, next)) {
+    if (!ctx.physics.isFree(this.standBox(next)) || this.selfBlocked(ctx, next) || (air && !this.insideCourt(next, R))) {
       this.holdStill();
-      if (this.committed) return; // committed: she waits at contact + margin
+      if (this.committed || air) return; // committed: she waits at contact + margin; the air glide: she casts from here
       // something moved into the way: re-plan (one retry, then her post)
       this.glideTo = null;
       if (this.glideRetries < 1) {
@@ -1161,6 +1283,7 @@ export class EmpressActor implements BossActor {
     this.levH = Math.max(0, this.pos.y - this.baseY);
     if (d - st < 1e-6) {
       this.glideTo = null;
+      if (air) return;
       this.col = null; // the column is taken again (columnBelow) on the next step: arrival is re-validated there
       this.finalChecked = false;
       if (!this.committed && !(this.landingOk(ctx, to) && this.columnClear(ctx, to, this.pos.y))) {
@@ -1905,7 +2028,7 @@ export class EmpressActor implements BossActor {
             this.stats.releaseHeld++;
             if (this.holdCue) cue(FIXED_DT);
           }
-          this.pendingRelease = { pat: this.castQueue.shift()!, P: { ...(this.castTarget ?? this.pos) } };
+          this.pendingRelease = { pat: this.castQueue.shift()!, P: { ...(this.castTarget ?? this.pos) }, at: ctx.time };
         }
       }
     } else if (this.act === 'cast') {
@@ -1924,7 +2047,8 @@ export class EmpressActor implements BossActor {
               this.holdCue = false;
               this.setAct('charge');
               // E7: phase two's second charge has its own charge-start cue (the ground point, as every cast cue)
-              ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: this.pos.x, y: this.baseY, z: this.pos.z }, kind: 'fire', duration: this.charge });
+              // E9: its duration is the real time to the staged commit (decided after `charge`, published one tick later)
+              ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: this.pos.x, y: this.baseY, z: this.pos.z }, kind: 'fire', duration: this.charge + FIXED_DT });
               return;
             }
           }
@@ -1947,7 +2071,7 @@ export class EmpressActor implements BossActor {
   private commitRelease(ctx: SimContext): void {
     const pr = this.pendingRelease;
     this.pendingRelease = null;
-    if (!pr || this.act !== 'charge' || this.dead || !this.engaged) return;
+    if (!pr || this.act !== 'charge' || this.dead || !this.engaged || this.silenced) return;
     if (!ctx.player || !ctx.player.alive()) return; // he died this step: no release (the reset follows)
     let pat = pr.pat;
     // B3: a line / ring is admitted again at its release against the fire and the player as they are now
@@ -2021,7 +2145,7 @@ export class EmpressActor implements BossActor {
 
   /** A bolt's patch where it landed — admitted again there (B3): in her court, placeable, and a way out kept. */
   private boltLanded(ctx: SimContext, at: Vec3): void {
-    if (this.dead || !this.engaged) return;
+    if (this.dead || !this.engaged || this.silenced) return;
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
     const disc = this.placeable(ctx, [{ pos: { x: at.x, y: g.y, z: at.z }, r: TUNE.fanPatch }]);
     const P = ctx.player && ctx.player.alive() ? ctx.player.pos : null;
@@ -2512,6 +2636,14 @@ export class EmpressActor implements BossActor {
     return [...this.bolts];
   }
 }
+
+/**
+ * E9: a hit of his SWORD (the only thing that ends her latch): the swipe, the circular charge, the heavy stroke and its
+ * launcher, the sprint slash, the slide's leg cut, a drop attack, an assassination, the rush — never a thrown hit, his
+ * Fire or its burn, a hazard, or anything an enemy deals.
+ */
+const BLADE_KINDS: ReadonlySet<HitInfo['kind']> = new Set<HitInfo['kind']>(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop', 'assassination', 'rush']);
+const isBladeHit = (hit: HitInfo): boolean => BLADE_KINDS.has(hit.kind) && !isThrownHit(hit);
 
 function segNearestXZ(a: Vec3, b: Vec3, p: Vec3): { x: number; z: number } {
   const dx = b.x - a.x;
