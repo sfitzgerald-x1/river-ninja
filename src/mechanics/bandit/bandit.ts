@@ -221,7 +221,9 @@ export class BanditActor implements EnemyActor {
   // death / anim
   private dead = false;
   private assassinated = false;
-  private gone = false;
+  /** It LEFT the world (despawned / fled / vault called off): `gone()` — the Sim removes it. A killed bandit is dead,
+   *  not gone: its corpse stays. */
+  private left = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
   private animTime = 0;
@@ -259,7 +261,7 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
     // a body that has left takes no room anywhere (nothing can collide with or target it)
-    if (this.gone) return { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
+    if (this.left) return { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
     return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? BANDIT_AI.seatedHeight : H });
   }
   private lowPose(): boolean {
@@ -289,7 +291,11 @@ export class BanditActor implements EnemyActor {
   }
   /** Removed from the world without a corpse (a henchman sent away on an arena reset). */
   isGone(): boolean {
-    return this.gone;
+    return this.left;
+  }
+  /** Contract `Actor.gone()`: true once it LEFT (never for a corpse) — the Sim removes it after the actor loop. */
+  gone(): boolean {
+    return this.left;
   }
 
   debug(): BanditDebug {
@@ -477,6 +483,8 @@ export class BanditActor implements EnemyActor {
     this.vaultRetargeted = false;
     this.placed = true;
     this.setAction('vault', duration);
+    this.anim = 'vault'; // its view is read before its first update (it joins after the step's actor loop)
+    this.animTime = 0;
     this.becomeAlert(ctx, 'boss', alertAt);
     this.flourish = 0;
     ctx.events.emit('jump', { id: this.id, pos: { ...from }, kind: 'ground' });
@@ -611,7 +619,7 @@ export class BanditActor implements EnemyActor {
     this.squad?.members.delete(this.id); // S4: a body that left is no squad member
     this.endAction();
     this.dead = true;
-    this.gone = true;
+    this.left = true;
     this.deadTime = NINJA.corpseTime;
     this.vel = { x: 0, y: 0, z: 0 };
   }
@@ -629,10 +637,8 @@ export class BanditActor implements EnemyActor {
     }
     this.now = ctx.time;
     this.updateCount++;
-    // GONE (despawned / fled / vault called off): fully inert until something prunes it from the actor list.
-    // TODO(captain): SimContext.spawnActor + a post-loop prune of actors flagged gone in core/sim.ts — then drop the
-    // King's own prune (king.ts pruneGone).
-    if (this.gone) return;
+    // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
+    if (this.left) return;
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
     this.health.tick(dt);
@@ -642,7 +648,7 @@ export class BanditActor implements EnemyActor {
     this.jumpWish = false;
     if (this.dead) {
       this.deadTime += dt;
-      if (!this.gone) this.integrate(ctx);
+      if (!this.left) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -1540,7 +1546,7 @@ export class BanditActor implements EnemyActor {
       hidden: false,
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
-      ...(this.gone ? { presence: 0 } : {}),
+      ...(this.left ? { presence: 0 } : {}),
       ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };

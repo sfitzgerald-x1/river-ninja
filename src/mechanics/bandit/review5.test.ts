@@ -166,20 +166,23 @@ describe('K3 S2: wave timers reset with the fight', () => {
   });
 });
 
-describe('K3 S3: a gone bandit is fully inert (until the Sim can prune it)', () => {
-  it('a gone bandit BEFORE the King in sim.actors: no update work, no squad membership, no bounds anywhere a blow or a body can reach, presence 0', () => {
+describe('K3 S3 / K5: a gone bandit leaves the simulation; a killed one stays a corpse', () => {
+  it('a gone bandit BEFORE the King in sim.actors: gone() → true, the Sim removes it after the actor loop, it is out of the squad, inert, with no bounds anywhere a blow or a body can reach', () => {
     const w = setup([spawn(503, at(-3, 0, 3), 0, { groupId: CAMP.groupId }), kingSpawn()], at(0, 0, -20), campLevel(), 0);
     w.run(0.3);
     const b = w.bandits().find((x) => x.id === 503)!;
     const k = w.king();
     expect(w.sim.actors.indexOf(b)).toBeLessThan(w.sim.actors.indexOf(k));
+    const n = w.sim.actors.length;
     b.despawn();
+    expect(b.gone()).toBe(true);
     w.step();
+    expect(w.sim.actors.includes(b)).toBe(false);
+    expect(w.sim.actors).toHaveLength(n - 1);
+    expect(w.sim.actors.includes(k)).toBe(true);
     const c0 = b.updateCount;
-    const p0 = { ...b.pos };
     w.run(1);
-    expect(b.updateCount).toBe(c0 + Math.round(1 / DT)); // called, but…
-    expect(b.pos).toEqual(p0); // …does nothing
+    expect(b.updateCount).toBe(c0); // never updated again
     expect(b.alive()).toBe(false);
     expect(b.view().presence).toBe(0);
     expect(b.bounds().max.y).toBeLessThan(-1e5);
@@ -187,6 +190,17 @@ describe('K3 S3: a gone bandit is fully inert (until the Sim can prune it)', () 
     const wedge = facingWedge({ x: b.pos.x, y: 1, z: b.pos.z - 1 }, 0, 3, 360, 0);
     expect(targetsInWedge(w.ctx(), { ...wedge, yMin: -1, yMax: 3 }, hostileTo('player')).some((t) => t.id === b.id)).toBe(false);
     expect(deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 10, knockback: 1 })).applied).toBe(false);
+  });
+
+  it('a KILLED bandit is not gone: its corpse stays in the simulation (gone() false)', () => {
+    const w = setup([spawn(504, at(-3, 0, 3), 0, { groupId: 71 })], at(0, 0, -20), flatLevel(), 0);
+    w.run(0.2);
+    const b = w.bandits()[0];
+    deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 999, knockback: 1 }));
+    w.run(2);
+    expect(b.alive()).toBe(false);
+    expect(b.gone()).toBe(false);
+    expect(w.sim.actors.includes(b)).toBe(true);
   });
 });
 

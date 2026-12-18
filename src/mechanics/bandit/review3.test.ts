@@ -46,15 +46,26 @@ describe('the Bandit King: bossPhase, fleeing henchmen, mid-step henchmen', () =
     for (const b of living) expect(Math.max(Math.abs(b.pos.x), Math.abs(b.pos.z))).toBeGreaterThan(CAMP.inner - 4);
   }, 60000);
 
-  it('a henchman added during the King\'s update (a wave) is updated exactly once that tick, and once per tick after', () => {
+  it("a henchman spawned during the King's update (a wave) joins after the actor loop: NOT updated in its spawn step, once per step after — and for that one step it already stands at its vault start (invulnerable, off the ground, clear of geometry)", () => {
     const w = setup([kingSpawn()], at(0, 0, -10), campLevel(), 0);
     w.run(0.5);
     const k = w.king();
     const before = new Set(w.bandits().map((b) => b.id));
     k.debugSetHpFrac(0.6);
-    w.step(); // the wave spawns inside this step (from the King's update)
+    w.step(); // the wave spawns inside this step (from the King's update); the per-tick body check ran after it
     const fresh = w.bandits().filter((b) => !before.has(b.id));
     expect(fresh.length).toBeGreaterThan(0);
+    for (const b of fresh) {
+      expect(w.sim.actors.includes(b)).toBe(true); // visible to this step's projectiles and the next step's bodies
+      expect(b.updateCount).toBe(0);
+      const v = b.view();
+      expect(v.anim).toBe('vault');
+      expect(v.invulnerable).toBe(true);
+      expect(b.pos.y).toBeGreaterThan(2); // its vault start (landing + 2.6 m), never the origin
+      expect(Math.hypot(b.pos.x, b.pos.z)).toBeGreaterThan(5);
+      expect(deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'shuriken', damage: 5, knockback: 1 })).applied).toBe(false);
+    }
+    w.step();
     for (const b of fresh) expect(b.updateCount).toBe(1);
     w.step();
     for (const b of fresh) expect(b.updateCount).toBe(2);

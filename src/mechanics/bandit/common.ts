@@ -115,14 +115,12 @@ export class SlashEchoes {
 
 // ------------------------------------------------------------------ adding actors mid-simulation
 /**
- * Add an actor to the running simulation. SimContext has no spawn hook yet (requested: `spawnActor?(a: Actor)`); until
- * then `ctx.actors` IS the Sim's actor list (core/sim.ts passes it by reference), so pushing appends it — the Sim's
- * update loop reaches it on this very step, after the caller.
+ * Add an actor to the running simulation (`SimContext.spawnActor`): it joins AFTER this step's actor loop — visible to
+ * this step's projectiles and to the next step's bodies — and gets its first update on the next step. So an actor
+ * spawned mid-step must already stand in a valid pose (a vaulter at its vault start, invulnerable).
  */
 export function addActor(ctx: SimContext, a: Actor): void {
-  const hook = (ctx as SimContext & { spawnActor?: (a: Actor) => void }).spawnActor;
-  if (hook) hook(a);
-  else ctx.actors.push(a);
+  ctx.spawnActor(a);
 }
 
 // ------------------------------------------------------------------ the squad's CONTACT gate (K2 S2)

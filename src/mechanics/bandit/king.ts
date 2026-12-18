@@ -445,17 +445,10 @@ export class BanditKing implements BossActor {
   }
 
   /**
-   * S4: henchmen that left (despawned) leave the simulation. Sim has no removal hook: the King prunes them here, at the
-   * start of his own update, and only AFTER his own index in the actor list (the Sim's loop is mid-iteration; removing
-   * an earlier element would make it skip one).
+   * Henchmen that LEFT (despawned / fled / vault called off) report `gone()`; the Sim removes them after its actor loop.
+   * Here only the King's own bookkeeping: they leave his roster, and a called-off arrival is owed again.
    */
   private pruneGone(ctx: SimContext): void {
-    const i = ctx.actors.indexOf(this);
-    if (i < 0) return;
-    for (let k = ctx.actors.length - 1; k > i; k--) {
-      const a = ctx.actors[k];
-      if (isBandit(a) && a.isGone()) ctx.actors.splice(k, 1);
-    }
     // a henchman whose vault was called off (no safe landing) is owed again: it arrives with the next wave attempt
     const aborted = this.henchmen.filter((h) => h.wasVaultAborted()).length;
     if (aborted && this.engaged && this.alive()) {
